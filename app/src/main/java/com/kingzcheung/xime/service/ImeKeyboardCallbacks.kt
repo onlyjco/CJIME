@@ -61,16 +61,33 @@ internal fun rememberImeKeyboardCallbacks(
             startDeleteDrag = {
                 val generation = service.beginDeleteDrag()
                 val clearSentence = service.keyboardCallbacks?.onSentenceHorizontalDelete
-                val move = if (clearSentence == null) ImeDistanceBackspace(service, state.inputSessionId)::move
-                else {
-                    var cleared = false
-                    val handler: (Int) -> Unit = { distance ->
-                        if (!cleared && distance != 0) {
-                            cleared = true
-                            clearSentence()
+                val clearRadical = service.uiState.value.isRadicalLookupMode && service.schemaController.hasRadicalInput()
+                val move = when {
+                    clearSentence != null -> {
+                        var cleared = false
+                        val handler: (Int) -> Unit = { distance ->
+                            if (!cleared && distance != 0) {
+                                cleared = true
+                                clearSentence()
+                            }
                         }
+                        handler
                     }
-                    handler
+                    clearRadical -> {
+                        var cleared = false
+                        val handler: (Int) -> Unit = { distance ->
+                            if (!cleared && distance != 0) {
+                                cleared = true
+                                if (service.schemaController.handleRadicalKey("clear_composition", isShifted = false, hardwareEvent = null)) {
+                                    service.composeViewRef?.let { view ->
+                                        service.feedbackManager.performKeyPressEffect(keyType = "clear_composition", view = view)
+                                    }
+                                }
+                            }
+                        }
+                        handler
+                    }
+                    else -> ImeDistanceBackspace(service, state.inputSessionId)::move
                 }
                 DeleteDragSession(move) { service.finishDeleteDrag(generation) }
             },

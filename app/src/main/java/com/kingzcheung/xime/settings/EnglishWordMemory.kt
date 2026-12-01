@@ -577,11 +577,25 @@ object EnglishWordMemory {
 
     private fun write(file: File, words: List<String>) {
         file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, "${file.name}.tmp")
-        tmp.writeText(words.joinToString("") { "$it\n" })
-        if (!tmp.renameTo(file)) {
-            file.delete()
-            tmp.renameTo(file)
+        val tmp = File(file.parentFile, "${file.name}.${java.util.UUID.randomUUID()}.tmp")
+        try {
+            tmp.writeText(words.joinToString("") { "$it\n" })
+            try {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Exception) {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
         }
     }
 }

@@ -63,7 +63,11 @@ fun BackupSettingsContent(onBack: () -> Unit) {
     var busyOp by remember { mutableStateOf<String?>(null) }
     val busy = busyOp != null
     var message by remember { mutableStateOf<String?>(null) }
-    var pendingImport by remember { mutableStateOf<ByteArray?>(null) }
+    val pendingImportState = remember { mutableStateOf<java.io.File?>(null) }
+    var pendingImport by pendingImportState
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { BackupManager.discardStagedBackup(pendingImportState.value) }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
@@ -75,7 +79,10 @@ fun BackupSettingsContent(onBack: () -> Unit) {
             val result = withContext(Dispatchers.IO) { BackupManager.exportTo(context, uri, includePersonal, includeClipboardHistory) }
             busyOp = null
             message = result.fold(
-                onSuccess = { "备份已导出" + if (includePersonal) "(含个人词库与学习数据)" else "" },
+                onSuccess = { report ->
+                    val base = "备份已导出" + if (includePersonal) "(含个人词库与学习数据)" else ""
+                    if (report.clipboardWarning != null) "$base；${report.clipboardWarning}" else base
+                },
                 onFailure = { "导出失败：${it.message ?: "未知错误"}" }
             )
         }
@@ -88,18 +95,24 @@ fun BackupSettingsContent(onBack: () -> Unit) {
         busyOp = "import"
         message = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) { BackupManager.readBackup(context, uri) }
+            val result = withContext(Dispatchers.IO) { BackupManager.stageBackup(context, uri) }
             busyOp = null
             result.fold(
-                onSuccess = { pendingImport = it },
+                onSuccess = { file ->
+                    BackupManager.discardStagedBackup(pendingImport)
+                    pendingImport = file
+                },
                 onFailure = { message = "无法导入：${it.message ?: "未知错误"}" }
             )
         }
     }
 
-    pendingImport?.let { bytes ->
+    pendingImport?.let { archiveFile ->
         AlertDialog(
-            onDismissRequest = { pendingImport = null },
+            onDismissRequest = {
+                BackupManager.discardStagedBackup(archiveFile)
+                pendingImport = null
+            },
             title = { Text("从备份恢复") },
             text = { Text("备份里的设置和词库会覆盖现在的，剪贴板记录会合并。") },
             confirmButton = {
@@ -108,16 +121,44 @@ fun BackupSettingsContent(onBack: () -> Unit) {
                     busyOp = "import"
                     message = null
                     scope.launch {
-                        val result = withContext(Dispatchers.IO) { BackupManager.importBackup(context, bytes) }
+                        val result = withContext(Dispatchers.IO) { BackupManager.importBackup(context, archiveFile) }
                         busyOp = null
                         message = result.fold(
-                            onSuccess = { "恢复完成，设置已生效" },
+                            onSuccess = { report ->
+                                when (val clip = report.clipboardStatus) {
+                                    BackupManager.ClipboardRestoreStatus.Absent -> "恢复完成，设置已生效"
+                                    BackupManager.ClipboardRestoreStatus.TooLarge ->
+                                        "设置已恢复，但备份中的剪贴板数据过大未导入，请保留原备份"
+                                    is BackupManager.ClipboardRestoreStatus.Failed ->
+                                        "设置已恢复，但剪贴板恢复失败，请保留原备份"
+                                    is BackupManager.ClipboardRestoreStatus.Imported -> {
+                                        if (clip.notSaved == 0 && clip.trimmed == 0) {
+                                            if (clip.added > 0 || clip.existing > 0) {
+                                                "恢复完成，设置已生效（剪贴板新增 ${clip.added} 条，已有 ${clip.existing} 条）"
+                                            } else {
+                                                "恢复完成，设置已生效"
+                                            }
+                                        } else {
+                                            val extra = buildList {
+                                                if (clip.notSaved > 0) add("未保存 ${clip.notSaved} 条")
+                                                if (clip.trimmed > 0) add("超上限清理 ${clip.trimmed} 条")
+                                            }.joinToString("，")
+                                            "设置已恢复，但剪贴板部分记录未保存（新增 ${clip.added} 条，已有 ${clip.existing} 条，$extra），请保留原备份"
+                                        }
+                                    }
+                                }
+                            },
                             onFailure = { "恢复失败：${it.message ?: "未知错误"}" }
                         )
                     }
                 }) { Text("覆盖并恢复") }
             },
-            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("取消") } }
+            dismissButton = {
+                TextButton(onClick = {
+                    BackupManager.discardStagedBackup(archiveFile)
+                    pendingImport = null
+                }) { Text("取消") }
+            }
         )
     }
 

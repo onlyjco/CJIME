@@ -42,6 +42,7 @@ val prepareChineseDictionaries by tasks.registering {
     val extraMixedWords = file("data/cyime_mixed_words.tsv")
     inputs.file(extraMixedWords)
     inputs.property("particleShortcuts", 2)
+    inputs.property("meltEngMixedLetterWords", 1)
     inputs.property("pinyinFinalNe", 1)
     inputs.property("pinyin26WordModel", 5)
     inputs.property("pinyinUAsV", 1)
@@ -53,7 +54,7 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.property("symbolNames", 1)
     inputs.property("greekLetters", 1)
     inputs.property("unicodeCodes", 2)
-    inputs.property("doublePinyinSentences", 2)
+    inputs.property("doublePinyinSentences", 3)
     inputs.property("shortcutOrder", 1)
     val extWeights = file("data/rime_ice_ext_weights.tsv.gz")
     inputs.file(extWeights)
@@ -452,6 +453,16 @@ val prepareChineseDictionaries by tasks.registering {
         }
         val mixedFloors = extraMixed.associate { it[0] to it[2].toLong() }
         fun mixedWeight(word: String) = maxOf(mixedWeights[word] ?: 1L, mixedFloors[word] ?: 1L)
+        // The letters-only ones (CyIME, Cyletix, CySync, PPT, PDF) also go into melt_eng, the English that Chinese
+        // 26 keys type without mixed input (off by default). Words upstream already has are left alone.
+        run {
+            val enExt = File(root, "en_dicts/en_ext.dict.yaml")
+            val known = listOf("en_ext", "en").flatMap { File(root, "en_dicts/$it.dict.yaml").readLines() }
+                .map { it.substringBefore('\t') }.toSet()
+            val rows = extraMixed.map { it[0] }.filter { w -> w.all { it in 'A'..'Z' || it in 'a'..'z' } && w !in known }
+                .map { w -> w + "\t" + w + "\t" + mixedWeight(w) }
+            if (rows.isNotEmpty()) enExt.appendText((if (enExt.readText().endsWith("\n")) "" else "\n") + rows.joinToString("\n", postfix = "\n"))
+        }
         // cn_en.txt's lines, then the words it lacks, as "text<TAB>code".
         fun mixedSourceLines(): List<String> =
             File(root, "en_dicts/cn_en.txt").readLines() + extraMixed.map { it[0] + "\t" + it[1] }
@@ -910,6 +921,12 @@ val prepareChineseDictionaries by tasks.registering {
         val flypySeparatorRules = listOf("derive/^aa\$/a'/", "derive/^oo\$/o'/", "derive/^ee\$/e'/", "abbrev/^(.).+\$/\$1'/")
             .joinToString("") { "    - \"$it\"\n" }
         doublePinyin.writeText(doublePinyin.readText().replace(flypyAbbrevOff, flypySeparatorRules + flypyAbbrevOff))
+        // Raise double-pinyin cn_en quality so mixed words (B站, T恤, U盘) compete cleanly even with 双拼简拼 on.
+        val flypyCnEn = "\ncn_en:\n  dictionary: \"\"\n  user_dict: en_dicts/cn_en_flypy\n  db_class: stabledb\n" +
+            "  enable_completion: true\n  enable_sentence: false\n  initial_quality: 0.5\n"
+        check(doublePinyin.readText().split(flypyCnEn).size == 2) { "Upstream double_pinyin_flypy cn_en changed" }
+        doublePinyin.writeText(doublePinyin.readText().replace(flypyCnEn,
+            flypyCnEn.replace("initial_quality: 0.5", "initial_quality: 1.6")))
         // enable_correction: upstream flypy has no such line, so the replace below never applied and double pinyin had
         // no corrector at all. With it on, the keyboard decides: 双拼邻键纠错 on sends its layout (full correction), off
         // sends it marked "~;" so only a pair that spells nothing is corrected (wp for wo had no candidate at all).
@@ -952,6 +969,8 @@ val prepareChineseDictionaries by tasks.registering {
                 schema.replace("    - script_translator\n", "    - script_translator\n    - lua_translator@*cyime_mixed_input\n    - lua_translator@*cyime_rare_chars\n") +
                     "\ncyime_rare_double_pinyin: true\ncyime_mixed_double_pinyin: true\n" +
                     "\nt9:\n  sentence_rescore: true\n  rescore_keys_per_syllable: 2\n  ngram_model: t9_ngram\n" +
+                    "  slip_correction_margin: 7.0\n  slip_whole_words: true\n" +
+                    "  extra_corrections_pay_margin: true\n  correction_lead_bias: 2.3\n" +
                     "  ngram_sentence_start: false\n  rescore_rime_weight: 0.15\n  near_homophone_penalty: 3.0\n" +
                     "  menu_sentences: 2\n  menu_sentence_margin: 1.8\n  menu_prefixes: 3\n" +
                     "  model_sentences: 4\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.0\n" +

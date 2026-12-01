@@ -361,9 +361,18 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
                 val goodCode = segments.joinToString("") { it.code }
                 val sentenceAfter = owner.sentence(goodWord)
                 if (goodWord != owner.originalWord || goodCode != owner.originalCode) {
-                    service.predictionManager.recordSentenceEditAssociationFeedback(
-                        leftCtx, owner.snapshot.sentence, owner.start, owner.end,
-                        owner.originalWord, goodWord, sentenceAfter
+                    // 局部改字的联想反馈与双侧上下文回选学习一并延后至最终上屏时落盘：
+                    // 改来改去（如 有 -> 又 -> 有）自动抵消，取消上屏不留脏记录。
+                    SentenceEditPairLearning.onSentenceEditApplied(
+                        sessionId = owner.inputSessionId,
+                        schemaGroup = SentenceEditPairLearning.schemaGroupFor(owner.schema, schemaKey),
+                        leftCommittedCtx = leftCtx,
+                        sentenceBefore = owner.snapshot.sentence,
+                        start = owner.start,
+                        end = owner.end,
+                        originalWord = owner.originalWord,
+                        chosenWord = goodWord,
+                        sentenceAfter = sentenceAfter,
                     )
                     if (learnGlide) {
                         // 仅在内存中更新待提交轨迹的真实编码与原始错码（同步执行避免与紧随其后的 selectCandidateAsync 竞态），

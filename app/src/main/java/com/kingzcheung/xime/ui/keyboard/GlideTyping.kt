@@ -6,7 +6,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -29,12 +29,50 @@ internal val LocalLetterGlide = androidx.compose.runtime.staticCompositionLocalO
  * [gesture] 在每次确认为滑行时加一：上一笔还没算完的预览对不上就丢掉。
  */
 internal class GlideTrail {
-    var points by mutableStateOf<List<Offset>>(emptyList())
+    private val buffer = ArrayList<Offset>(128)
+    val points: List<Offset> get() = buffer
+    var version by mutableIntStateOf(0)
+        private set
     var gesture = 0
         private set
     var lastTraceTs: LongArray = LongArray(0)
 
     fun startGesture() { gesture++ }
+
+    fun updateFrom(source: List<Offset>) {
+        val oldSize = buffer.size
+        if (oldSize > 0 && source.size >= oldSize && buffer[0] == source[0] && buffer[oldSize - 1] == source[oldSize - 1]) {
+            for (i in oldSize until source.size) buffer.add(source[i])
+        } else {
+            buffer.clear()
+            buffer.ensureCapacity(source.size)
+            for (i in source.indices) buffer.add(source[i])
+        }
+        version++
+    }
+
+    fun clear() {
+        if (buffer.isNotEmpty()) {
+            buffer.clear()
+            version++
+        }
+    }
+}
+
+private class GlideTrailScratch {
+    val rev = ArrayList<Offset>(96)
+    var dist = FloatArray(96)
+    var left = Array(96) { Offset.Zero }
+    var right = Array(96) { Offset.Zero }
+
+    fun ensureCapacity(n: Int) {
+        if (dist.size < n) {
+            val cap = maxOf(n, dist.size * 2)
+            dist = FloatArray(cap)
+            left = Array(cap) { Offset.Zero }
+            right = Array(cap) { Offset.Zero }
+        }
+    }
 }
 
 /**
@@ -161,13 +199,13 @@ internal fun Modifier.glideTyping(
                     if (tracker.claimed) {
                         if (trail.points.isEmpty()) trail.startGesture()
                         change.consume()
-                        trail.points = local.toList()
+                        trail.updateFrom(local)
                         currentOnProgress?.invoke { Triple(tracker.xs(), tracker.ys(), tracker.ts()) }
                     }
                 }
             } finally {
                 if (tracker.claimed && !traced) currentOnEnd?.invoke()
-                trail.points = emptyList()
+                trail.clear()
             }
         }
     } }
@@ -197,7 +235,10 @@ internal suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.aw
 internal fun GlideTrailOverlay(trail: GlideTrail, color: Color, modifier: Modifier = Modifier) {
     val stroke = glideTrailColor(color)
     val path = remember { Path() }
+    val scratch = remember { GlideTrailScratch() }
     Canvas(modifier) {
+        // 只在绘制阶段订阅版本号，避免每次 MOVE 触发重组并复用绘制数组消除逐帧分配。
+        if (trail.version < 0) return@Canvas
         val raw = trail.points
         if (raw.size < 2) return@Canvas
         val tail = GLIDE_TRAIL_LENGTH.toPx()
@@ -205,7 +246,8 @@ internal fun GlideTrailOverlay(trail: GlideTrail, color: Color, modifier: Modifi
         val thin = GLIDE_TRAIL_TAIL_WIDTH.toPx()
 
         // 从手指往回截取最近 tail 长度的轨迹点，并过滤过近重复点，避免折角法线抖动。
-        val rev = ArrayList<Offset>(raw.size)
+        val rev = scratch.rev
+        rev.clear()
         rev.add(raw.last())
         var walked = 0f
         for (i in raw.size - 2 downTo 0) {
@@ -225,9 +267,11 @@ internal fun GlideTrailOverlay(trail: GlideTrail, color: Color, modifier: Modifi
         // 转为从尾(0)到头(n-1)
         rev.reverse()
         val n = rev.size
+        scratch.ensureCapacity(n)
 
         // 计算每个点到尾部的累计弧长，用于平滑渐变宽度（尾细头粗）。
-        val dist = FloatArray(n)
+        val dist = scratch.dist
+        dist[0] = 0f
         var total = 0f
         for (i in 1 until n) {
             total += (rev[i] - rev[i - 1]).getDistance()
@@ -236,8 +280,8 @@ internal fun GlideTrailOverlay(trail: GlideTrail, color: Color, modifier: Modifi
         if (total < 0.5f) return@Canvas
 
         // 计算平滑左右轮廓点，用单一闭合 Path 一次性填充，彻底消除分段圆帽叠色产生的点状残留。
-        val left = Array(n) { Offset.Zero }
-        val right = Array(n) { Offset.Zero }
+        val left = scratch.left
+        val right = scratch.right
         for (i in 0 until n) {
             val prev = rev[(i - 1).coerceAtLeast(0)]
             val next = rev[(i + 1).coerceAtMost(n - 1)]

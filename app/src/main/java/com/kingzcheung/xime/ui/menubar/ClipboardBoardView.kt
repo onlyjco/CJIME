@@ -3,7 +3,12 @@ package com.kingzcheung.xime.ui.menubar
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.staggeredgrid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,11 +21,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import com.kingzcheung.xime.ui.common.CompactActionMenu
 import com.kingzcheung.xime.ui.common.CompactActionMenuEntry
 import androidx.compose.ui.graphics.Color
@@ -138,13 +152,23 @@ internal fun ConnectedClipboardBoard(
     }
     DisposableEffect(manager) { onDispose { if (!keepQueryOnDispose) manager.boardQuery.value = "" } }
     val shownText = searchResults ?: textItems
-    val shownFavorites = remember(favoriteCards, liveQuery, boardQuery) {
-        when {
-            liveQuery != null -> if (liveQuery.isBlank) favoriteCards else favoriteStore.search(liveQuery)
-            boardQuery.isNotBlank() -> favoriteStore.search(ClipboardLiveQuery(boardQuery))
-            else -> favoriteCards
+    var favoriteSearchResults by remember { mutableStateOf<List<ClipboardCard>?>(null) }
+    LaunchedEffect(favoriteCards, liveQuery, boardQuery) {
+        val activeQuery = when {
+            liveQuery != null -> if (liveQuery.isBlank) null else liveQuery
+            boardQuery.isNotBlank() -> ClipboardLiveQuery(boardQuery)
+            else -> null
+        }
+        if (activeQuery == null) {
+            favoriteSearchResults = null
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(120)
+        favoriteSearchResults = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            favoriteStore.search(activeQuery)
         }
     }
+    val shownFavorites = favoriteSearchResults ?: favoriteCards
     val pins = remember(shownText, storedPins, pendingTextPins) {
         clipboardPinnedKeys(shownText, storedPins, pendingTextPins)
     }
@@ -264,6 +288,14 @@ internal fun ConnectedClipboardBoard(
             }
         },
         onRemoveFavorites = favoriteStore::removeCards,
+        onReorderFavorites = favoriteStore::reorder,
+        onImageLoadFailed = { uri ->
+            if (favoritesMode) {
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) { favoriteStore.pruneUnavailable(uri) }
+            } else {
+                store.pruneUnavailable(uri)
+            }
+        },
         onHapticFeedback = onHapticFeedback)
 }
 
@@ -395,6 +427,8 @@ internal fun ClipboardBoardView(
     onAddFavorite: (() -> Unit)? = null,
     onEditFavoriteText: ((Long, String, String) -> Unit)? = null,
     onRemoveFavorites: ((List<ClipboardCard>) -> Unit)? = null,
+    onReorderFavorites: ((List<String>) -> Unit)? = null,
+    onImageLoadFailed: ((String) -> Unit)? = null,
     onHapticFeedback: (() -> Unit)? = null,
 ) {
     val haptic: () -> Unit = { onHapticFeedback?.invoke() }
@@ -430,6 +464,31 @@ internal fun ClipboardBoardView(
     var deleting by remember { mutableStateOf<List<ClipboardCard>?>(null) }
     // True while the delete confirmation is the "clear all unfixed" one.
     var clearingAll by remember { mutableStateOf(false) }
+    // 常用语拖动排序编辑态（交互与悬浮预览参考工具栏卡片 InlineQuickActionEditor）。
+    var reorderingFavorites by remember { mutableStateOf(false) }
+    var favoriteOrderDraft by remember { mutableStateOf<List<String>>(emptyList()) }
+    var draggingFavoriteKey by remember { mutableStateOf<String?>(null) }
+    var draggingFavoriteCard by remember { mutableStateOf<ClipboardCard?>(null) }
+    var draggingFavoriteFixed by remember { mutableStateOf(false) }
+    var dragPointerRoot by remember { mutableStateOf(Offset.Zero) }
+    var dragGrabOffset by remember { mutableStateOf(Offset.Zero) }
+    var dragCardSize by remember { mutableStateOf(Size.Zero) }
+    var dragLastHover by remember { mutableStateOf<String?>(null) }
+    fun clearFavoriteDrag() {
+        draggingFavoriteKey = null
+        draggingFavoriteCard = null
+        draggingFavoriteFixed = false
+        dragCardSize = Size.Zero
+        dragLastHover = null
+    }
+    fun exitFavoriteReorder() {
+        reorderingFavorites = false
+        favoriteOrderDraft = emptyList()
+        clearFavoriteDrag()
+    }
+    LaunchedEffect(favoritesMode, searchQuery) {
+        if (!favoritesMode || searchQuery != null) exitFavoriteReorder()
+    }
     val activePins = if (favoritesMode) favoritePins else pins
     val activeOnPinsChange: (Set<String>) -> Unit = if (favoritesMode) {
         { updated -> onFavoritePinsChange?.invoke(updated) }
@@ -437,9 +496,22 @@ internal fun ClipboardBoardView(
     val normalAll = remember(textItems, images, pins, removing) {
         clipboardCards(textItems, images, ClipboardFilter.ALL, pins).filterNot { it.key in removing }
     }
-    val favoritesAll = remember(favoriteItems, favoritePins, removing) {
-        favoriteItems.filterNot { it.key in removing }
-            .sortedWith(compareByDescending<ClipboardCard> { it.key in favoritePins }.thenByDescending { it.timestamp })
+    val favoritesAll = remember(favoriteItems, favoritePins, removing, reorderingFavorites, favoriteOrderDraft) {
+        val base = favoriteItems.filterNot { it.key in removing }
+        val ordered = if (reorderingFavorites && favoriteOrderDraft.isNotEmpty()) {
+            val byKey = base.associateBy { it.key }
+            val seen = hashSetOf<String>()
+            buildList(base.size) {
+                favoriteOrderDraft.forEach { key ->
+                    byKey[key]?.let { if (seen.add(key)) add(it) }
+                }
+                base.forEach { if (seen.add(it.key)) add(it) }
+            }
+        } else {
+            base
+        }
+        // Kotlin sortedByDescending 为稳定排序：置顶在前，同时严格保留用户拖动排序后的相对顺序。
+        ordered.sortedByDescending { it.key in favoritePins }
     }
     val all = if (favoritesMode) favoritesAll else normalAll
     LaunchedEffect(textItems, images, favoriteItems, favoritesMode) {
@@ -676,7 +748,20 @@ internal fun ClipboardBoardView(
                     bottom = 2.dp,
                 ),
                 verticalAlignment = Alignment.CenterVertically) {
-                if (selecting) {
+                if (reorderingFavorites) {
+                    Icon(Icons.Default.SwapVert, null, Modifier.size(16.dp), tint = colors.primary)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "拖动卡片调整常用语顺序",
+                        color = colors.onSurface,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).testTag("clipboard-reorder-hint"),
+                    )
+                } else if (selecting) {
                     CompactClipboardAction(Icons.Default.Close, "退出多选", {
                         haptic()
                         selecting = false
@@ -720,14 +805,120 @@ internal fun ClipboardBoardView(
                     }
                 }
             }
+            val currentVisibleCards by rememberUpdatedState(visibleCards)
+            val currentActivePins by rememberUpdatedState(activePins)
+            fun reorderFavoriteAt(pointInRoot: Offset) {
+                val source = draggingFavoriteKey ?: return
+                val sourceFixed = draggingFavoriteFixed
+                val visibleKeySet = currentVisibleCards.mapTo(hashSetOf()) { it.key }
+                val candidates = cardBounds.entries.filter { (key, _) ->
+                    key in visibleKeySet && (key in currentActivePins) == sourceFixed
+                }
+                val target = candidates.firstOrNull { (_, rect) -> rect.contains(pointInRoot) }?.key
+                    ?: candidates.filter { (_, rect) ->
+                        rect.inflate(minOf(rect.width, rect.height) * 0.25f).contains(pointInRoot)
+                    }.minByOrNull { (_, rect) -> (rect.center - pointInRoot).getDistanceSquared() }?.key
+                if (target == null || target == source) {
+                    if (target == source) dragLastHover = null
+                    return
+                }
+                if (target == dragLastHover) return
+                val currentOrder = favoriteOrderDraft.ifEmpty { favoritesAll.map { it.key } }
+                val from = currentOrder.indexOf(source)
+                val to = currentOrder.indexOf(target)
+                if (from >= 0 && to >= 0 && from != to) {
+                    dragLastHover = target
+                    favoriteOrderDraft = currentOrder.toMutableList().apply { add(to, removeAt(from)) }
+                    haptic()
+                }
+            }
+            val autoScrollEdgePx = with(LocalDensity.current) { 30.dp.toPx() }
+            LaunchedEffect(reorderingFavorites, draggingFavoriteKey) {
+                while (reorderingFavorites && draggingFavoriteKey != null) {
+                    val region = recordsCoordinates[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                    if (region != null) {
+                        val delta = when {
+                            dragPointerRoot.y < region.top + autoScrollEdgePx -> -12f
+                            dragPointerRoot.y > region.bottom - autoScrollEdgePx -> 12f
+                            else -> 0f
+                        }
+                        if (delta != 0f && gridState.scrollBy(delta) != 0f) {
+                            withFrameNanos { }
+                            reorderFavoriteAt(dragPointerRoot)
+                        }
+                    }
+                    delay(24L)
+                }
+            }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()
                 .padding(bottom = if (showRightRail) keyBottom else 0.dp)
                 .testTag("clipboard-records-region")
                 .onGloballyPositioned { recordsCoordinates[0] = it }
-                .clipboardPanelCollapseGesture(!selecting && !menu && itemMenu == null && deleting == null) {
+                .pointerInput(reorderingFavorites) {
+                    if (!reorderingFavorites) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val region = recordsCoordinates[0]?.takeIf { it.isAttached }?.boundsInRoot() ?: return@awaitEachGesture
+                        val startRoot = region.topLeft + down.position
+                        val hit = cardBounds.entries.firstOrNull { (key, rect) ->
+                            rect.contains(startRoot) && currentVisibleCards.any { it.key == key }
+                        } ?: return@awaitEachGesture
+                        val hitCard = currentVisibleCards.firstOrNull { it.key == hit.key } ?: return@awaitEachGesture
+                        val scrollable = gridState.canScrollForward || gridState.canScrollBackward
+                        var started = false
+                        fun beginDrag(currentRoot: Offset) {
+                            if (started) return
+                            started = true
+                            val rect = cardBounds[hit.key] ?: hit.value
+                            draggingFavoriteKey = hit.key
+                            draggingFavoriteCard = hitCard
+                            draggingFavoriteFixed = hit.key in currentActivePins
+                            dragCardSize = rect.size
+                            dragGrabOffset = currentRoot - rect.topLeft
+                            dragPointerRoot = currentRoot
+                            dragLastHover = null
+                            haptic()
+                        }
+                        val holdTimer = if (scrollable) {
+                            scope.launch {
+                                delay(160L)
+                                beginDrag(startRoot)
+                            }
+                        } else null
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                val currentRoot = (recordsCoordinates[0]?.takeIf { it.isAttached }?.boundsInRoot()?.topLeft
+                                    ?: region.topLeft) + change.position
+                                if (!started) {
+                                    if (!change.pressed) break
+                                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                        if (scrollable) {
+                                            // 列表可滚且未到短按阈值：放行给网格做上下滚动
+                                            break
+                                        } else {
+                                            beginDrag(currentRoot)
+                                        }
+                                    }
+                                }
+                                if (started) {
+                                    change.consume()
+                                    dragPointerRoot = currentRoot
+                                    reorderFavoriteAt(currentRoot)
+                                    if (!change.pressed) break
+                                }
+                            }
+                        } finally {
+                            holdTimer?.cancel()
+                            if (started) clearFavoriteDrag()
+                        }
+                    }
+                }
+                .clipboardPanelCollapseGesture(!reorderingFavorites && !selecting && !menu && itemMenu == null && deleting == null) {
                     !gridState.canScrollBackward
                 }
-                .clipboardCategorySwipe(!selecting && !menu && itemMenu == null && deleting == null) { delta ->
+                .clipboardCategorySwipe(!reorderingFavorites && !selecting && !menu && itemMenu == null && deleting == null) { delta ->
                     chosenTab = tabs.afterSwipe(tab, delta)
                 }) {
                 val expansion = LocalClipboardPanelExpansion.current
@@ -751,10 +942,15 @@ internal fun ClipboardBoardView(
                     ClipboardRecordCard(card = card, pinned = card.key in activePins, chosen = chosen, maxLines = cardMaxLines,
                         masked = !favoritesMode && card is ClipboardCard.Text && card.item.sensitive && card.key !in revealed,
                         selecting = selecting, keyboardFocused = keyboard?.active == true && card.key == focused,
+                        reordering = reorderingFavorites,
                         previewHeight = previewHeight,
                         imageHeight = imageHeight, recordsHeightDp = stableRecordsHeight,
-                        modifier = modifier.onGloballyPositioned { cardBounds[card.key] = it.boundsInRoot() },
+                        onImageLoadFailed = onImageLoadFailed,
+                        modifier = modifier
+                            .onGloballyPositioned { cardBounds[card.key] = it.boundsInRoot() }
+                            .graphicsLayer { alpha = if (reorderingFavorites && draggingFavoriteKey == card.key) 0f else 1f },
                         onClick = {
+                            if (reorderingFavorites) return@ClipboardRecordCard
                             haptic()
                             focusedKey = card.key
                             if (selecting) selected = if (chosen) selected - card.key else selected + card.key
@@ -763,6 +959,7 @@ internal fun ClipboardBoardView(
                                 is ClipboardCard.Image -> onSelectImage(card.item)
                             }
                         }, onLongClick = {
+                            if (reorderingFavorites) return@ClipboardRecordCard
                             haptic()
                             if (selecting) {
                                 selected = if (chosen) selected - card.key else selected + card.key
@@ -770,9 +967,9 @@ internal fun ClipboardBoardView(
                         })
                     }
                 }
-                // A different category or photo feed must own a different lazy composition.
+                // A different category, column count, or photo feed must own a different lazy composition.
                 // Merely clearing records does not immediately clear fade-out item layers.
-                key(tab.key, searchQuery, listLayout, photoAccess, galleryPhotosEnabled, favoritesMode) {
+                key(tab.key, searchQuery, listLayout, columns, photoAccess, galleryPhotosEnabled, favoritesMode) {
                     LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(columns), Modifier.fillMaxSize().testTag("clipboard-records"),
                     state = gridState,
                     contentPadding = if (showRightRail) PaddingValues(start = keyStart, end = keyEnd, top = 4.dp, bottom = 0.dp)
@@ -813,7 +1010,8 @@ internal fun ClipboardBoardView(
                                 // grid so collapsing pins does not flash or replace recent history.
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = keyboardPanelMotion(true),
-                                    placementSpec = keyboardPanelMotion(pinsActuallyExpanded),
+                                    placementSpec = if (reorderingFavorites) tween(180, easing = FastOutSlowInEasing)
+                                        else keyboardPanelMotion(pinsActuallyExpanded),
                                     fadeOutSpec = keyboardPanelMotion(false)))
                         }
                     }
@@ -887,34 +1085,45 @@ internal fun ClipboardBoardView(
                     else Modifier.weight(1f).fillMaxWidth()
                 }
                 ClipboardRailButton(
-                    icon = com.kingzcheung.xime.keyboard.ToolbarButton.CLIPBOARD.icon,
-                    label = "剪贴板",
-                    selected = !favoritesMode,
+                    icon = if (reorderingFavorites) Icons.Default.Close else com.kingzcheung.xime.keyboard.ToolbarButton.CLIPBOARD.icon,
+                    label = if (reorderingFavorites) "取消" else "剪贴板",
+                    selected = !reorderingFavorites && !favoritesMode,
                     enabled = true,
-                    tag = "clipboard-rail-clipboard",
+                    destructive = reorderingFavorites,
+                    tag = if (reorderingFavorites) "clipboard-reorder-cancel" else "clipboard-rail-clipboard",
                     modifier = railItemModifier(),
                     onClick = {
                         haptic()
-                        if (favoritesMode) onToggleFavoritesMode?.invoke()
+                        if (reorderingFavorites) {
+                            exitFavoriteReorder()
+                        } else if (favoritesMode) {
+                            onToggleFavoritesMode?.invoke()
+                        }
                     },
                 )
                 ClipboardRailButton(
-                    icon = if (favoritesMode) Icons.Default.Star else Icons.Default.StarBorder,
-                    label = "常用语",
-                    selected = favoritesMode,
-                    enabled = onToggleFavoritesMode != null,
-                    tag = "clipboard-favorites",
+                    icon = if (reorderingFavorites) Icons.Default.Check
+                        else if (favoritesMode) Icons.Default.Star else Icons.Default.StarBorder,
+                    label = if (reorderingFavorites) "完成" else "常用语",
+                    selected = reorderingFavorites || favoritesMode,
+                    enabled = reorderingFavorites || onToggleFavoritesMode != null,
+                    tag = if (reorderingFavorites) "clipboard-reorder-confirm" else "clipboard-favorites",
                     modifier = railItemModifier(),
                     onClick = {
                         haptic()
-                        if (!favoritesMode) onToggleFavoritesMode?.invoke()
+                        if (reorderingFavorites) {
+                            onReorderFavorites?.invoke(favoriteOrderDraft)
+                            exitFavoriteReorder()
+                        } else if (!favoritesMode) {
+                            onToggleFavoritesMode?.invoke()
+                        }
                     },
                 )
                 ClipboardRailButton(
                     icon = Icons.Default.Add,
                     label = "添加",
                     selected = false,
-                    enabled = topAddAction != null,
+                    enabled = !reorderingFavorites && topAddAction != null,
                     tag = if (favoritesMode) "clipboard-top-add-favorite" else "clipboard-top-add",
                     modifier = railItemModifier(),
                     onClick = {
@@ -926,7 +1135,7 @@ internal fun ClipboardBoardView(
                     icon = Icons.Default.Settings,
                     label = "设置",
                     selected = menu,
-                    enabled = true,
+                    enabled = !reorderingFavorites,
                     tag = "clipboard-more",
                     modifier = railItemModifier()
                         .onGloballyPositioned { moreBounds[0] = it.boundsInRoot() },
@@ -935,7 +1144,7 @@ internal fun ClipboardBoardView(
                         moreAnchor = menuPosition(moreBounds[0], false)
                         menu = !menu
                     },
-                    onLongClick = onOpenSettings?.let { open ->
+                    onLongClick = if (reorderingFavorites) null else onOpenSettings?.let { open ->
                         {
                             haptic()
                             menu = false
@@ -949,6 +1158,49 @@ internal fun ClipboardBoardView(
         }
         }
         }
+        // 常用语拖动排序时的悬浮跟手卡片（视觉样式对齐工具栏卡片 InlineQuickActionOverlay）。
+        if (reorderingFavorites) {
+            val draggedCard = draggingFavoriteCard
+            val boardOrigin = boardCoordinates[0]?.takeIf { it.isAttached }?.boundsInRoot()?.topLeft
+            if (draggedCard != null && boardOrigin != null && dragCardSize.width > 0f && dragCardSize.height > 0f) {
+                val overlayDensity = LocalDensity.current
+                val cardDensity = if (cardTextPercent == 100) overlayDensity
+                    else androidx.compose.ui.unit.Density(overlayDensity.density, overlayDensity.fontScale * cardTextPercent / 100f)
+                val previewCorner = clipboardCardCorner(draggingFavoriteFixed)
+                val previewWidthDp = with(overlayDensity) { dragCardSize.width.toDp() }
+                val previewHeightDp = with(overlayDensity) { dragCardSize.height.toDp() }
+                val offsetInBoard = dragPointerRoot - boardOrigin - dragGrabOffset
+                Box(
+                    Modifier
+                        .offset { IntOffset(offsetInBoard.x.roundToInt(), offsetInBoard.y.roundToInt()) }
+                        .size(previewWidthDp, previewHeightDp)
+                        .zIndex(21f)
+                        .graphicsLayer {
+                            scaleX = 1.03f
+                            scaleY = 1.03f
+                        }
+                        .shadow(8.dp, RoundedCornerShape(previewCorner))
+                        .testTag("clipboard-reorder-drag-preview")
+                ) {
+                    CompositionLocalProvider(LocalDensity provides cardDensity) {
+                        ClipboardRecordCard(
+                            card = draggedCard,
+                            pinned = draggingFavoriteFixed,
+                            chosen = false,
+                            selecting = false,
+                            keyboardFocused = true,
+                            reordering = true,
+                            previewHeight = if (draggingFavoriteFixed) ClipboardPinnedRowHeight else null,
+                            maxLines = cardMaxLines,
+                            imageHeight = imageHeight,
+                            onClick = {},
+                            onLongClick = {},
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        }
         itemMenu?.let { anchor ->
             val card = anchor.card
             val favorited = favoritesMode || isFavorited(card)
@@ -959,14 +1211,33 @@ internal fun ClipboardBoardView(
                         activeOnPinsChange(if (card.key in activePins) activePins - card.key else activePins + card.key)
                     })
                 }
-                onToggleFavorite?.let { toggleFav ->
-                    add(LongPressMenuEntry(
-                        if (favorited) Icons.Default.Star else Icons.Default.StarBorder,
-                        if (favorited) "移出常用语" else "加入常用语",
-                        tag = "clipboard-item-favorite",
-                    ) { haptic(); toggleFav(card) })
+                val isSensitiveText = !favoritesMode && card is ClipboardCard.Text && card.item.sensitive
+                if (favoritesMode) {
+                    // 常用语模式长按不再展示「移出常用语」（只保留下方删除），替换为拖动排序入口。
+                    if (onReorderFavorites != null && searchQuery == null && favoritesAll.size > 1) {
+                        add(LongPressMenuEntry(Icons.Default.SwapVert, "排序", tag = "clipboard-item-reorder") {
+                            haptic()
+                            reorderingFavorites = true
+                            favoriteOrderDraft = favoritesAll.map { it.key }
+                            selecting = false
+                            selected = emptySet()
+                            menu = false
+                            deleting = null
+                            if (activePins.isNotEmpty()) pinsExpanded = true
+                        })
+                    }
+                } else {
+                    onToggleFavorite?.let { toggleFav ->
+                        if (!isSensitiveText || favorited) {
+                            add(LongPressMenuEntry(
+                                if (favorited) Icons.Default.Star else Icons.Default.StarBorder,
+                                if (favorited) "移出常用语" else "加入常用语",
+                                tag = "clipboard-item-favorite",
+                            ) { haptic(); toggleFav(card) })
+                        }
+                    }
                 }
-                if (!favoritesMode && card is ClipboardCard.Text && card.item.sensitive) {
+                if (isSensitiveText) {
                     // A kept password: no 拆字 (its pieces would be ordinary records), shown only on request.
                     val shown = card.key in revealed
                     add(LongPressMenuEntry(if (shown) Icons.Default.VisibilityOff else Icons.Default.Visibility,
@@ -1109,6 +1380,8 @@ private fun ClipboardRecordCard(
     imageHeight: ClipboardImageHeight = ClipboardImageHeight.STANDARD, recordsHeightDp: Float = Float.MAX_VALUE,
     /** A kept password not asked to be shown: dots instead of its text (#95). */
     masked: Boolean = false,
+    reordering: Boolean = false,
+    onImageLoadFailed: ((String) -> Unit)? = null,
     onClick: () -> Unit, onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1126,15 +1399,25 @@ private fun ClipboardRecordCard(
             colors.onSurface, glass))
         // 黑白主题深色是纯黑底：卡片不铺灰，靠描边看出边界（与设置页卡片的 idleBorderAlpha 一致，#82）。
         // 液态玻璃：没选中的卡片用按键同款细亮边代替淡描边；选中、键盘焦点的 2dp 强调色描边不变。
-        .then(if (!highlighted && liquid) Modifier.liquidGlassEdge(clipboardCardCorner(oneLine))
-            else Modifier.border(if (highlighted) 2.dp else .5.dp,
-                if (highlighted) colors.primary
-                else colors.onSurface.copy(alpha = if (panelSurface.isNearBlack()) idleBorderAlpha(panelSurface) else .08f), shape))
+        .then(
+            when {
+                highlighted -> Modifier.border(2.dp, colors.primary, shape)
+                reordering -> Modifier.border(1.dp, colors.primary.copy(alpha = 0.35f), shape)
+                liquid -> Modifier.liquidGlassEdge(clipboardCardCorner(oneLine))
+                else -> Modifier.border(.5.dp,
+                    colors.onSurface.copy(alpha = if (panelSurface.isNearBlack()) idleBorderAlpha(panelSurface) else .08f), shape)
+            }
+        )
         .semantics { focused = keyboardFocused; if (selecting) selected = chosen }
         .testTag("clipboard-card:${card.key}")
-        .combinedClickable(role = if (selecting) Role.Checkbox else Role.Button,
-            onClick = onClick, onLongClick = onLongClick,
-            onLongClickLabel = if (selecting) "切换选择" else "更多操作")) {
+        .combinedClickable(
+            enabled = !reordering,
+            role = if (selecting) Role.Checkbox else Role.Button,
+            hapticFeedbackEnabled = false,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = if (selecting) "切换选择" else "更多操作",
+        )) {
         when (card) {
             is ClipboardCard.Text -> Text(if (masked) com.kingzcheung.xime.clipboard.ClipboardLinkChoices.SENSITIVE_MASK
                 else clipboardPreviewText(card.item.text),
@@ -1174,6 +1457,7 @@ private fun ClipboardRecordCard(
                 val keepTop = previewHeight == null && imageHeight == ClipboardImageHeight.FULL
                 AsyncImage(thumbnail, card.item.label, contentScale = ContentScale.Crop,
                     alignment = if (keepTop) Alignment.TopCenter else Alignment.Center,
+                    onError = { onImageLoadFailed?.invoke(uri) },
                     modifier = if (previewHeight == null) Modifier.fillMaxWidth().height(cardHeight)
                     else Modifier.fillMaxSize())
             }
@@ -1293,6 +1577,7 @@ private fun ClipboardRailButton(
     enabled: Boolean,
     tag: String,
     modifier: Modifier = Modifier,
+    destructive: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -1303,19 +1588,24 @@ private fun ClipboardRailButton(
     val corner = LocalKeyCornerRadius.current
     val shape = RoundedCornerShape(corner)
     val liquid = com.kingzcheung.xime.ui.theme.LiquidGlass.surfacesOn()
-    val baseColor = if (selected) {
-        androidx.compose.ui.graphics.lerp(clipboardCardColor(), accent, 0.22f)
-    } else {
-        clipboardCardColor()
+    val baseColor = when {
+        destructive -> if (glass.enabled) colors.error.copy(alpha = 0.82f) else colors.error
+        selected -> androidx.compose.ui.graphics.lerp(clipboardCardColor(), accent, 0.22f)
+        else -> clipboardCardColor()
     }
-    val fgColor = (if (selected) accent else colors.onSurface).copy(alpha = if (enabled) 1f else .38f)
+    val fgColor = when {
+        destructive -> colors.onError.copy(alpha = if (enabled) 1f else .38f)
+        selected -> accent.copy(alpha = if (enabled) 1f else .38f)
+        else -> colors.onSurface.copy(alpha = if (enabled) 1f else .38f)
+    }
     Column(
         modifier = modifier
             .padding(scaledKeyVisualPadding())
             .clip(shape)
-            .background(frostedKeyColor(baseColor, colors.onSurface, glass))
+            .background(if (destructive) baseColor else frostedKeyColor(baseColor, colors.onSurface, glass))
             .then(
                 when {
+                    destructive -> Modifier.border(1.dp, colors.error, shape)
                     selected -> Modifier.border(1.dp, accent.copy(alpha = 0.55f), shape)
                     liquid -> Modifier.liquidGlassEdge(corner)
                     else -> Modifier.border(.5.dp, colors.onSurface.copy(alpha = .10f), shape)
@@ -1326,6 +1616,7 @@ private fun ClipboardRailButton(
             .combinedClickable(
                 enabled = enabled,
                 role = Role.Button,
+                hapticFeedbackEnabled = false,
                 onClick = onClick,
                 onLongClick = onLongClick,
             )

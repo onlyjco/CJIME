@@ -2099,6 +2099,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         if (pendingWord.isNotEmpty() && !wasGlided) {
                             recordFinishedDirectEnglishWord(pendingWord, wasAutoCapped, picked = false)
                         }
+                        SentenceEditPairLearning.discardSession(state.inputSessionId)
                         service.rimeEngine.clearComposition()
                         withEditor {
                             if (state.showQuickSendForm) {
@@ -2447,6 +2448,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 else service.rimeEngine.processQueuedKeyAndGetResult(keyCode, mask)
                             if (result.processed) {
                                 if (isShiftedChinese && !capitalsInRime && result.committedText != char) {
+                                    SentenceEditPairLearning.discardSession(state.inputSessionId)
                                     service.rimeEngine.clearComposition()
                                     committedText = char
                                     needsUIUpdate = true
@@ -3128,6 +3130,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }
                 val associationsToRestore = previousAssociations.takeIf { result.inputText.isEmpty() }
                 if (result.inputText.isEmpty()) {
+                    SentenceEditPairLearning.discardSession(owner)
                     com.kingzcheung.xime.glide.PersonalGlideCalibration.noteGlideDeleted(owner)
                 }
                 sendTransformedResult(result) {

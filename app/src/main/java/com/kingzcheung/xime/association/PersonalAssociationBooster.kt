@@ -374,13 +374,19 @@ object PersonalAssociationBooster {
         return true
     }
 
+    private fun removeFromIndexLocked(byCtx: HashMap<String, ArrayList<Entry>>, entry: Entry) {
+        val bucket = byCtx[entry.ctx] ?: return
+        bucket.remove(entry)
+        if (bucket.isEmpty()) byCtx.remove(entry.ctx)
+    }
+
     private fun decayPenaltyLocked(ctx: String, word: String, factor: Float): Boolean {
         val k = "$ctx\t$word"
         val cur = penalties[k] ?: return false
         cur.score *= factor
         if (cur.score < 0.25f) {
             penalties.remove(k)
-            penaltiesByCtx[ctx]?.remove(cur)
+            removeFromIndexLocked(penaltiesByCtx, cur)
         }
         return true
     }
@@ -395,7 +401,7 @@ object PersonalAssociationBooster {
             .take(map.size - cap)
         for ((k, e) in victims) {
             map.remove(k)
-            byCtx[e.ctx]?.remove(e)
+            removeFromIndexLocked(byCtx, e)
         }
     }
 
@@ -421,10 +427,12 @@ object PersonalAssociationBooster {
                     dropped = true
                     return@forEachLine
                 }
-                val e = Entry(ctx, word, score, count, ts)
-                map["$ctx\t$word"] = e
-                byCtx.getOrPut(ctx) { ArrayList(4) }.add(e)
+                map["$ctx\t$word"] = Entry(ctx, word, score, count, ts)
             }
+        }
+        byCtx.clear()
+        for (e in map.values) {
+            byCtx.getOrPut(e.ctx) { ArrayList(4) }.add(e)
         }
         if (dropped) saveEntries(file, map)
     }

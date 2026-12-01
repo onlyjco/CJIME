@@ -155,4 +155,22 @@ class PinyinEditBufferTest {
         assertEquals(2, segmented.approximateExternalEditOffset("nǐ'hǎo", 2))
         assertEquals(5, segmented.approximateExternalEditOffset("nǐ'hǎo", 5))
     }
+
+    @Test fun mixedPreeditKeepsChineseSyllableApostrophesAndRendersEnglishWordIntact() {
+        val formatted = pinyinPreviewText("wo xx yd ve ge  feature  ni")
+        assertEquals("wo'xx'yd've'ge\u00A0feature\u00A0ni", formatted)
+        // Must stay idempotent across repeated preview formatting passes (ImeSessionController + CandidateBar).
+        assertEquals(formatted, pinyinPreviewText(formatted))
+
+        assertEquals("wo'xiang'yao'zhe'ge\u00A0featu", pinyinPreviewText("wo xiang yao zhe ge  featu"))
+        assertEquals("feature\u00A0ni'hao", pinyinPreviewText("feature  ni hao"))
+        assertEquals("wo'de\u00A0Debug", pinyinPreviewText("wo de  Debug"))
+
+        // Caret mapping and edit offset remain 1-to-1 with raw letters across intact English boundaries.
+        val session = PinyinEditSession(1, "double_pinyin_shoudao", "woxxydvegefeatureni", "", "", "woxxydvegefeatureni", 17, false)
+        assertEquals("wo'xx'yd've'ge'feature'ni", PinyinEditBuffer.normalized(formatted))
+        assertEquals(22, session.inlineOffset(formatted))
+        assertEquals(10, session.editOffset(formatted, 14))
+        assertEquals(17, session.editOffset(formatted, 22))
+    }
 }

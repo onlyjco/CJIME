@@ -21,7 +21,7 @@ data class PinyinEditSession(
 /** The host and engine can use different separators for the same syllable boundary. */
 internal fun PinyinEditSession.inlineOffset(code: String): Int? {
     if (!code.startsWith(protectedText)) return null
-    val suffix = code.drop(protectedText.length).replace(' ', '\'')
+    val suffix = code.drop(protectedText.length).replace(' ', '\'').replace('\u00A0', '\'')
     if (suffix == text) return protectedText.length + caret
     if (suffix.replace("'", "") != text.replace("'", ""))
         return doublePinyinCaretMap(suffix)?.let { protectedText.length + it.displayOffset(caret) }
@@ -30,7 +30,7 @@ internal fun PinyinEditSession.inlineOffset(code: String): Int? {
 
 internal fun PinyinEditSession.editOffset(code: String, offset: Int): Int? {
     if (!code.startsWith(protectedText)) return null
-    val suffix = code.drop(protectedText.length).replace(' ', '\'')
+    val suffix = code.drop(protectedText.length).replace(' ', '\'').replace('\u00A0', '\'')
     val local = (offset - protectedText.length).coerceIn(0, suffix.length)
     if (suffix == text) return local
     if (suffix.replace("'", "") == text.replace("'", "")) return mapCodeOffset(suffix, text, local)
@@ -49,7 +49,7 @@ internal fun PinyinEditSession.approximateExternalEditOffset(code: String, initi
     if (initialLetters <= 0) return 0
     if (initialLetters >= totalLetters) return text.length
 
-    val shownParts = suffix.split(' ', '\'', '\u200B', '›').filter { part -> part.any(::isPreeditLetter) }
+    val shownParts = suffix.split(' ', '\u00A0', '\'', '\u200B', '›').filter { part -> part.any(::isPreeditLetter) }
     val rawParts = text.split('\'').filter { it.isNotEmpty() }
     if (shownParts.size >= 2) {
         var seen = 0
@@ -113,20 +113,20 @@ internal object PinyinEditBuffer {
         com.kingzcheung.xime.settings.InputProfiles.describe(schema).capabilities.editablePinyin
 
     fun normalizedT9(text: String): String = text.lowercase().replace('ü', 'v')
-        .replace(' ', '\'').filter { it in 'a'..'z' || it in '2'..'9' || it == '\'' }
+        .replace(' ', '\'').replace('\u00A0', '\'').filter { it in 'a'..'z' || it in '2'..'9' || it == '\'' }
 
     fun normalized(text: String): String = text.lowercase().replace('ü', 'v')
-        .replace(' ', '\'').filter { it in 'a'..'z' || it == '\'' }
+        .replace(' ', '\'').replace('\u00A0', '\'').filter { it in 'a'..'z' || it == '\'' }
 
     /** 编码分大小写的方案（英文单词，打 Hello 出 Hello）留着大写字母，别的同 [normalized]。 */
     fun normalized(text: String, keepCase: Boolean): String = if (!keepCase) normalized(text)
-        else text.replace(' ', '\'').filter { it in 'a'..'z' || it in 'A'..'Z' || it == '\'' }
+        else text.replace(' ', '\'').replace('\u00A0', '\'').filter { it in 'a'..'z' || it in 'A'..'Z' || it == '\'' }
 
     /** 外部方案（如万象 Pro）保留方案字母表里声明的数字声调、辅助符号与大小写。 */
     fun normalizedExternal(text: String, keepCase: Boolean, isAllowed: (Char) -> Boolean): String = buildString(text.length) {
         for (raw in text) {
             val c = when {
-                raw == ' ' -> '\''
+                raw == ' ' || raw == '\u00A0' -> '\''
                 raw == 'ü' && !isAllowed('ü') -> 'v'
                 raw == 'Ü' && !isAllowed('Ü') -> if (keepCase) 'V' else 'v'
                 !keepCase && raw in 'A'..'Z' -> raw.lowercaseChar()
@@ -211,7 +211,7 @@ internal class PinyinEditDisplay(raw: String, preedit: String, isT9: Boolean = f
  * 返回与 [text] 逐字对齐的按键（分隔符照抄）；字母数和按键数对不上时 null，调用方照旧送 [text]。
  */
 internal fun merged14KeysOf(text: String, engineCode: String): String? {
-    val keys = engineCode.filter { it != '\'' && !it.isWhitespace() }
+    val keys = engineCode.filter { it != '\'' && it != '\u00A0' && !it.isWhitespace() }
     if (keys.length != text.count { it != '\'' }) return null
     var next = 0
     return text.map { if (it == '\'') '\'' else keys[next++] }.joinToString("")
@@ -253,13 +253,19 @@ internal fun offsetAfterPreeditLetters(text: String, letters: Int): Int {
 
 /** The reading after its first [keys] keys, keeping its own syllable boundaries. */
 internal fun dropReadingKeys(reading: String, keys: Int): String {
-    val start = offsetAfterCodeKeys(reading.replace(' ', '\''), keys)
-    return reading.drop(start).trimStart(' ', '\'')
+    val start = offsetAfterCodeKeys(reading.replace(' ', '\'').replace('\u00A0', '\''), keys)
+    return reading.drop(start).trimStart(' ', '\u00A0', '\'')
 }
 
-/** Preserve confirmed Chinese text and real codes; make Latin syllable spaces visible. */
+/**
+ * Preserve confirmed Chinese text and real codes; make Latin syllable spaces visible.
+ * Double spaces (`"  "`) emitted by mixed Chinese-English preedit mark Chinese/English word boundaries
+ * and render as an intact space (`\u00A0`) so English words stand cleanly on their own without internal `'`,
+ * while staying idempotent across repeated preview formatting passes.
+ */
 internal fun pinyinPreviewText(preedit: String): String = preedit.trim()
-    .replace(Regex("(?<=[a-zA-ZüÜ'|])\\s+(?=[a-zA-ZüÜ'])"), "'")
+    .replace(Regex("(?<=[a-zA-ZüÜ'|]) (?=[a-zA-ZüÜ'])"), "'")
+    .replace(Regex(" {2,}"), "\u00A0")
 
 /**
  * 光标停在编码中间时，Rime 只对光标前分词、光标后原样输出未分词字母；
@@ -273,7 +279,7 @@ internal fun restorePreeditTailSeparators(
     visibleReading: String,
 ): String {
     if (preedit.isEmpty() || visibleReading.isEmpty() || caret !in confirmed until input.length) return preedit
-    fun isSep(c: Char) = c == ' ' || c == '\''
+    fun isSep(c: Char) = c == ' ' || c == '\u00A0' || c == '\''
     val afterLetters = input.substring(caret).filterNot(::isSep)
     if (afterLetters.isEmpty()) return preedit
     var preeditIdx = preedit.length
@@ -299,7 +305,7 @@ internal fun restorePreeditTailSeparators(
     val boundaryBefore = readingIdx > 0 && isSep(visibleReading[readingIdx - 1])
     val prefixHasBoundary = preeditIdx > 0 && isSep(preedit[preeditIdx - 1])
     val join = if (boundaryBefore && !prefixHasBoundary && preeditIdx > 0) "'" else ""
-    val segmentedTail = visibleReading.substring(readingIdx).trimStart(' ', '\'')
+    val segmentedTail = visibleReading.substring(readingIdx).trimStart(' ', '\u00A0', '\'')
     return preedit.substring(0, preeditIdx) + join + segmentedTail
 }
 
@@ -312,13 +318,33 @@ internal fun merged14Representative(c: Char): Char = merged14Groups.firstOrNull 
 /** Only substitute a dictionary reading when every entered key is accounted for. */
 internal fun groupRepresentative(c: Char, groups: List<String>): Char = groups.firstOrNull { c.lowercaseChar() in it }?.first() ?: c
 internal fun merged14Preedit(raw: String, preedit: String, spelling: String, groups: List<String> = merged14Groups): String {
-    val reading = spelling.trim()
-    if (reading.isEmpty() || reading.any { it !in 'a'..'z' && it != '\'' && !it.isWhitespace() && it != 'ü' }) return preedit
+    val full = spelling.trim()
+    if (full.isEmpty() || full.any { it !in 'a'..'z' && it != '\'' && !it.isWhitespace() && it != 'ü' }) return preedit
     val input = PinyinEditBuffer.normalized(raw).replace("'", "")
-    val letters = PinyinEditBuffer.normalized(reading).replace("'", "")
-    if (input.isEmpty() || input.length != letters.length || input.indices.any {
-            groupRepresentative(input[it], groups) != groupRepresentative(letters[it], groups) }) return preedit
+    fun fits(reading: String): Boolean {
+        val letters = PinyinEditBuffer.normalized(reading).replace("'", "")
+        return input.isNotEmpty() && input.length == letters.length && input.indices.all {
+            groupRepresentative(input[it], groups) == groupRepresentative(letters[it], groups) }
+    }
+    val reading = full.takeIf(::fits) ?: shortenedReading(preedit, full, groups)?.takeIf(::fits) ?: return preedit
     return PinyinEditDisplay(raw, reading, groups = groups).text
+}
+
+/**
+ * 最后（或中间）的音节只按了开头几个键时（GUABGG 的首选广告，gao 只按了 g），读音按 Rime 编码里每段的键数截短：
+ * guang g。读音比键多就对不上，编码条以前退回键上第一个字母 guabg'g（11-29 平板 14 键）。
+ * 段数和音节数不同、或某段的键不是那个音节的开头时 null。一个键只算一个字母，zh 打了 z 就显示 z。
+ */
+internal fun shortenedReading(preedit: String, reading: String, groups: List<String>): String? {
+    val segments = PinyinEditBuffer.normalized(preedit).split('\'').filter { it.isNotEmpty() }
+    val syllables = PinyinEditBuffer.normalized(reading).split('\'').filter { it.isNotEmpty() }
+    if (segments.isEmpty() || segments.size != syllables.size) return null
+    val shortened = segments.zip(syllables).map { (keys, syllable) ->
+        if (keys.length > syllable.length || keys.indices.any {
+                groupRepresentative(keys[it], groups) != groupRepresentative(syllable[it], groups) }) return null
+        syllable.take(keys.length)
+    }
+    return shortened.joinToString(" ").takeIf { it != syllables.joinToString(" ") }
 }
 
 /**

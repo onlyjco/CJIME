@@ -365,7 +365,6 @@ object PersonalGlideCalibration {
      * [deferredUntilCommit] 为 true 时仅在内存中更新待提交轨迹的真实编码与原始错码，
      * 等真正 [onCommitted] 上屏时再按最终定稿一次性落盘，避免同一句连续多次局部改错写入中间态。
      */
-    @Synchronized
     fun onSentenceEditApplied(
         dir: File,
         sessionId: Long,
@@ -377,179 +376,197 @@ object PersonalGlideCalibration {
         fullInputCode: String = "",
         deferredUntilCommit: Boolean = false,
     ) {
-        if (!deferredUntilCommit) ensureLoaded(dir)
-        val candidate = (listOfNotNull(pendingGlide, lastCommittedGlide) + recentPendingGlides.reversed())
-            .firstOrNull { g ->
-                g.sessionId == sessionId && g.schemaKey == schemaKey && !g.learnedConsumed &&
-                    (g.committedText.isEmpty() || g.committedText in sentenceBefore || sentenceBefore in g.committedText)
-            } ?: return
-        val cleanBadPart = badPartCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
-        val cleanGoodPart = goodPartCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
-        val baseCode = candidate.code.replace("'", "").lowercase().filter { it in 'a'..'z' }
-        if (cleanBadPart.isEmpty() || cleanGoodPart.isEmpty() || baseCode.isEmpty()) return
+        val sampleSnapshot = synchronized(this) {
+            if (!deferredUntilCommit) ensureLoaded(dir)
+            val candidate = (listOfNotNull(pendingGlide, lastCommittedGlide) + recentPendingGlides.reversed())
+                .firstOrNull { g ->
+                    g.sessionId == sessionId && g.schemaKey == schemaKey && !g.learnedConsumed &&
+                        (g.committedText.isEmpty() || g.committedText in sentenceBefore || sentenceBefore in g.committedText)
+                } ?: return
+            val cleanBadPart = badPartCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
+            val cleanGoodPart = goodPartCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
+            val baseCode = candidate.code.replace("'", "").lowercase().filter { it in 'a'..'z' }
+            if (cleanBadPart.isEmpty() || cleanGoodPart.isEmpty() || baseCode.isEmpty()) return
 
-        val cleanFullInput = fullInputCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
-        val idx = baseCode.indexOf(cleanBadPart)
-        val fullIdx = if (idx < 0 && cleanFullInput.isNotEmpty()) cleanFullInput.indexOf(cleanBadPart) else -1
-        val correctedCode = when {
-            idx >= 0 -> baseCode.substring(0, idx) + cleanGoodPart + baseCode.substring(idx + cleanBadPart.length)
-            fullIdx >= 0 -> cleanFullInput.substring(0, fullIdx) + cleanGoodPart + cleanFullInput.substring(fullIdx + cleanBadPart.length)
-            else -> cleanGoodPart
-        }
-        val origBad = candidate.originalBadCode.ifEmpty { baseCode }
-        if (correctedCode.length < 2 || !isCompatibleCodeLength(origBad, correctedCode)) return
-        val isTailOnly = cleanFullInput.length > baseCode.length && cleanFullInput.endsWith(baseCode) && idx >= 0
-        val sampleText = if (isTailOnly && schemaKey != "pinyin") {
-            val expectedChars = max(1, (correctedCode.length + 1) / 2)
-            if (sentenceAfter.length > expectedChars) sentenceAfter.takeLast(expectedChars) else sentenceAfter
-        } else {
-            sentenceAfter
-        }
-        if (candidate.originalBadCode.isEmpty()) candidate.originalBadCode = baseCode
-        candidate.code = correctedCode
-        candidate.committedText = sampleText
-        candidate.editedBySentenceEdit = true
-        if (deferredUntilCommit) return
-
-        if (origBad != correctedCode) {
-            recordConfusionLocked(dir, schemaKey, origBad, correctedCode)
-        }
-        calibrateOffsetsFromTraceLocked(dir, candidate.bucket, candidate.keyboard, candidate.xs, candidate.ys, correctedCode)
-        recordSampleLocked(dir, schemaKey, candidate.bucket, candidate.keyboard, correctedCode, sampleText,
-            candidate.xs, candidate.ys, candidate.ts,
-            badCode = if (origBad != correctedCode) origBad else "", source = "sentence_edit")
-        recordPhraseLocked(dir, schemaKey, correctedCode, sampleText)
-        candidate.learnedConsumed = true
-        recentPendingGlides.remove(candidate)
-    }
-
-    @Synchronized
-    fun onAlternativeChosen(dir: File, sessionId: Long, schemaKey: String, chosenCode: String, chosenText: String) {
-        ensureLoaded(dir)
-        val cleanChosen = chosenCode.replace("'", "").lowercase()
-        if (cleanChosen.isEmpty() || chosenText.isEmpty()) return
-        val pending = pendingGlide?.takeIf { it.sessionId == sessionId && it.schemaKey == schemaKey && !it.learnedConsumed }
-        if (pending != null) {
-            val bad = pending.code.replace("'", "").lowercase()
-            if (bad.isNotEmpty() && bad != cleanChosen) {
-                recordConfusionLocked(dir, schemaKey, bad, cleanChosen)
+            val cleanFullInput = fullInputCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
+            val idx = baseCode.indexOf(cleanBadPart)
+            val fullIdx = if (idx < 0 && cleanFullInput.isNotEmpty()) cleanFullInput.indexOf(cleanBadPart) else -1
+            val correctedCode = when {
+                idx >= 0 -> baseCode.substring(0, idx) + cleanGoodPart + baseCode.substring(idx + cleanBadPart.length)
+                fullIdx >= 0 -> cleanFullInput.substring(0, fullIdx) + cleanGoodPart + cleanFullInput.substring(fullIdx + cleanBadPart.length)
+                else -> cleanGoodPart
             }
-            calibrateOffsetsFromTraceLocked(dir, pending.bucket, pending.keyboard, pending.xs, pending.ys, cleanChosen)
-            recordSampleLocked(dir, schemaKey, pending.bucket, pending.keyboard, cleanChosen, chosenText,
-                pending.xs, pending.ys, pending.ts, badCode = if (bad != cleanChosen) bad else "", source = "alt")
-            pending.code = cleanChosen
-            pending.committedText = chosenText
-            pending.learnedConsumed = true
-            recentPendingGlides.remove(pending)
-        }
-        recordPhraseLocked(dir, schemaKey, cleanChosen, chosenText)
-    }
-
-    @Synchronized
-    fun onCommitted(dir: File, sessionId: Long, schemaKey: String, rawCode: String, committedText: String) {
-        ensureLoaded(dir)
-        val cleanCode = rawCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
-        if (cleanCode.length < 2 || committedText.isEmpty()) {
-            pendingGlide = null
-            return
-        }
-
-        val now = System.currentTimeMillis()
-        val matchedFromQueue = recentPendingGlides.lastOrNull { g ->
-            val pc = g.code.replace("'", "").lowercase()
-            g.sessionId == sessionId && g.schemaKey == schemaKey && pc.isNotEmpty() &&
-                (pc == cleanCode || cleanCode.endsWith(pc))
-        }
-        val pending = matchedFromQueue
-            ?: pendingGlide?.takeIf { it.sessionId == sessionId && it.schemaKey == schemaKey }
-            ?: lastCommittedGlide?.takeIf {
-                it.sessionId == sessionId && it.schemaKey == schemaKey && it.deletedAtMs > 0L && now - it.deletedAtMs <= REJECT_WINDOW_MS
-            }
-        if (matchedFromQueue != null) recentPendingGlides.remove(matchedFromQueue)
-        if (pending === pendingGlide) pendingGlide = null
-        val alreadyLearnedSameTail = pending != null && pending.learnedConsumed &&
-            pending.code.replace("'", "").lowercase() == cleanCode
-        if (!alreadyLearnedSameTail) {
-            recordPhraseLocked(dir, schemaKey, cleanCode, committedText)
-        }
-        if (pending == null || pending.sessionId != sessionId || pending.schemaKey != schemaKey || pending.learnedConsumed) return
-
-        val pendingClean = pending.code.replace("'", "").lowercase()
-        if (pending.deletedAtMs > 0L) {
-            val lenDiff = abs(cleanCode.length - pendingClean.length)
-            val shortLen = min(cleanCode.length, pendingClean.length)
-            val longLen = max(cleanCode.length, pendingClean.length)
-            val compatibleLen = longLen <= shortLen * 2 + 2 && lenDiff <= maxOf(5, (cleanCode.length + 1) / 2)
-            if (now - pending.deletedAtMs <= REJECT_WINDOW_MS && pendingClean.isNotEmpty() && pendingClean != cleanCode &&
-                compatibleLen && isPlausibleDeleteRetype(pendingClean, cleanCode, pending.keyboard)) {
-                recordConfusionLocked(dir, schemaKey, pendingClean, cleanCode)
-                // 就算识别偏离很多（比如 12 键错认成 6 键），只要在删除后手动补打出了真实拼音，仍可把原始偏离轨迹对齐回去校准指腹落点。
-                if (pending.hadManualEditAfterDelete) {
-                    calibrateOffsetsFromTraceLocked(dir, pending.bucket, pending.keyboard, pending.xs, pending.ys, cleanCode)
-                    recordSampleLocked(dir, schemaKey, pending.bucket, pending.keyboard, cleanCode, committedText,
-                        pending.xs, pending.ys, pending.ts, badCode = pendingClean, source = "delete_retype")
-                }
-            }
-            lastCommittedGlide = null
-            return
-        }
-
-        if (pendingClean == cleanCode || cleanCode.endsWith(pendingClean)) {
-            val isWholeTrace = pendingClean == cleanCode
-            val sampleText = if (isWholeTrace) {
-                committedText
+            val origBad = candidate.originalBadCode.ifEmpty { baseCode }
+            if (correctedCode.length < 2 || !isCompatibleCodeLength(origBad, correctedCode)) return
+            val isTailOnly = cleanFullInput.length > baseCode.length && cleanFullInput.endsWith(baseCode) && idx >= 0
+            val sampleText = if (isTailOnly && schemaKey != "pinyin") {
+                val expectedChars = max(1, (correctedCode.length + 1) / 2)
+                if (sentenceAfter.length > expectedChars) sentenceAfter.takeLast(expectedChars) else sentenceAfter
             } else {
-                // 多笔连输入同一组词后再一次上屏时，[pending] 只包含最后一笔轨迹，截出末尾对应字数避免把整句误标给末笔编码。
-                val rawSyls = rawCode.trim('\'', ' ').split('\'').filter { it.isNotEmpty() }
-                var sumLen = 0
-                var sylCount = 0
-                for (s in rawSyls.asReversed()) {
-                    val cleanS = s.lowercase().filter { it in 'a'..'z' }
-                    if (cleanS.isEmpty()) continue
-                    sumLen += cleanS.length
-                    sylCount++
-                    if (sumLen >= pendingClean.length) break
-                }
-                val tailCount = if (schemaKey != "pinyin") max(1, (pendingClean.length + 1) / 2)
-                else max(1, sylCount)
-                if (committedText.length > tailCount) committedText.takeLast(tailCount) else committedText
+                sentenceAfter
             }
-            calibrateOffsetsFromTraceLocked(dir, pending.bucket, pending.keyboard, pending.xs, pending.ys, pendingClean)
-            if (!isWholeTrace && sampleText.isNotEmpty()) {
-                recordPhraseLocked(dir, schemaKey, pendingClean, sampleText)
+            if (candidate.originalBadCode.isEmpty()) candidate.originalBadCode = baseCode
+            candidate.code = correctedCode
+            candidate.committedText = sampleText
+            candidate.editedBySentenceEdit = true
+            if (deferredUntilCommit) return
+
+            if (origBad != correctedCode) {
+                recordConfusionLocked(dir, schemaKey, origBad, correctedCode)
             }
-            val origBad = pending.originalBadCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
-            val validBad = if (pending.editedBySentenceEdit && origBad.isNotEmpty() && origBad != pendingClean &&
-                isCompatibleCodeLength(origBad, pendingClean)) origBad else ""
-            if (validBad.isNotEmpty()) {
-                recordConfusionLocked(dir, schemaKey, validBad, pendingClean)
-            }
-            recordSampleLocked(dir, schemaKey, pending.bucket, pending.keyboard, pendingClean, sampleText,
-                pending.xs, pending.ys, pending.ts,
-                badCode = validBad, source = if (pending.editedBySentenceEdit) "sentence_edit" else "confirm")
-            lastCommittedGlide = pending.copy(code = pendingClean, createdAtMs = now, committedText = sampleText, learnedConsumed = true)
+            calibrateOffsetsFromTraceLocked(dir, candidate.bucket, candidate.keyboard, candidate.xs, candidate.ys, correctedCode)
+            val snapshot = recordSampleLocked(schemaKey, candidate.bucket, candidate.keyboard, correctedCode, sampleText,
+                candidate.xs, candidate.ys, candidate.ts,
+                badCode = if (origBad != correctedCode) origBad else "", source = "sentence_edit")
+            recordPhraseLocked(dir, schemaKey, correctedCode, sampleText)
+            candidate.learnedConsumed = true
+            recentPendingGlides.remove(candidate)
+            snapshot
         }
+        if (sampleSnapshot != null) persistSamplesSnapshot(File(dir, SAMPLES_FILE), sampleSnapshot.first, sampleSnapshot.second)
     }
 
-    @Synchronized
-    fun clear(dir: File) {
-        loadedDir = dir.absolutePath
-        offsets.clear()
-        phrases.clear()
-        confusions.clear()
-        localConfusions.clear()
-        samples.clear()
-        currentParams = SyllableGlideParams()
-        pendingGlide = null
-        lastCommittedGlide = null
-        recentPendingGlides.clear()
-        samplesSinceAutoTune = 0
-        listOf(OFFSETS_FILE, PHRASES_FILE, CONFUSIONS_FILE, SAMPLES_FILE, PARAMS_FILE).forEach {
-            File(dir, it).delete()
+    fun onAlternativeChosen(dir: File, sessionId: Long, schemaKey: String, chosenCode: String, chosenText: String) {
+        val sampleSnapshot = synchronized(this) {
+            ensureLoaded(dir)
+            val cleanChosen = chosenCode.replace("'", "").lowercase()
+            if (cleanChosen.isEmpty() || chosenText.isEmpty()) return
+            val pending = pendingGlide?.takeIf { it.sessionId == sessionId && it.schemaKey == schemaKey && !it.learnedConsumed }
+            var snapshot: Pair<Long, List<SampleEntry>>? = null
+            if (pending != null) {
+                val bad = pending.code.replace("'", "").lowercase()
+                if (bad.isNotEmpty() && bad != cleanChosen) {
+                    recordConfusionLocked(dir, schemaKey, bad, cleanChosen)
+                }
+                calibrateOffsetsFromTraceLocked(dir, pending.bucket, pending.keyboard, pending.xs, pending.ys, cleanChosen)
+                snapshot = recordSampleLocked(schemaKey, pending.bucket, pending.keyboard, cleanChosen, chosenText,
+                    pending.xs, pending.ys, pending.ts, badCode = if (bad != cleanChosen) bad else "", source = "alt")
+                pending.code = cleanChosen
+                pending.committedText = chosenText
+                pending.learnedConsumed = true
+                recentPendingGlides.remove(pending)
+            }
+            recordPhraseLocked(dir, schemaKey, cleanChosen, chosenText)
+            snapshot
         }
-        phraseRevisionCounter.incrementAndGet()
-        offsetRevisionCounter.incrementAndGet()
-        paramsRevisionCounter.incrementAndGet()
+        if (sampleSnapshot != null) persistSamplesSnapshot(File(dir, SAMPLES_FILE), sampleSnapshot.first, sampleSnapshot.second)
+    }
+
+    fun onCommitted(dir: File, sessionId: Long, schemaKey: String, rawCode: String, committedText: String) {
+        val sampleSnapshot = synchronized(this) {
+            ensureLoaded(dir)
+            val cleanCode = rawCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
+            if (cleanCode.length < 2 || committedText.isEmpty()) {
+                pendingGlide = null
+                return
+            }
+
+            val now = System.currentTimeMillis()
+            val matchedFromQueue = recentPendingGlides.lastOrNull { g ->
+                val pc = g.code.replace("'", "").lowercase()
+                g.sessionId == sessionId && g.schemaKey == schemaKey && pc.isNotEmpty() &&
+                    (pc == cleanCode || cleanCode.endsWith(pc))
+            }
+            val pending = matchedFromQueue
+                ?: pendingGlide?.takeIf { it.sessionId == sessionId && it.schemaKey == schemaKey }
+                ?: lastCommittedGlide?.takeIf {
+                    it.sessionId == sessionId && it.schemaKey == schemaKey && it.deletedAtMs > 0L && now - it.deletedAtMs <= REJECT_WINDOW_MS
+                }
+            if (matchedFromQueue != null) recentPendingGlides.remove(matchedFromQueue)
+            if (pending === pendingGlide) pendingGlide = null
+            val alreadyLearnedSameTail = pending != null && pending.learnedConsumed &&
+                pending.code.replace("'", "").lowercase() == cleanCode
+            if (!alreadyLearnedSameTail) {
+                recordPhraseLocked(dir, schemaKey, cleanCode, committedText)
+            }
+            if (pending == null || pending.sessionId != sessionId || pending.schemaKey != schemaKey || pending.learnedConsumed) return
+
+            val pendingClean = pending.code.replace("'", "").lowercase()
+            if (pending.deletedAtMs > 0L) {
+                var snapshot: Pair<Long, List<SampleEntry>>? = null
+                val lenDiff = abs(cleanCode.length - pendingClean.length)
+                val shortLen = min(cleanCode.length, pendingClean.length)
+                val longLen = max(cleanCode.length, pendingClean.length)
+                val compatibleLen = longLen <= shortLen * 2 + 2 && lenDiff <= maxOf(5, (cleanCode.length + 1) / 2)
+                if (now - pending.deletedAtMs <= REJECT_WINDOW_MS && pendingClean.isNotEmpty() && pendingClean != cleanCode &&
+                    compatibleLen && isPlausibleDeleteRetype(pendingClean, cleanCode, pending.keyboard)) {
+                    recordConfusionLocked(dir, schemaKey, pendingClean, cleanCode)
+                    // 就算识别偏离很多（比如 12 键错认成 6 键），只要在删除后手动补打出了真实拼音，仍可把原始偏离轨迹对齐回去校准指腹落点。
+                    if (pending.hadManualEditAfterDelete) {
+                        calibrateOffsetsFromTraceLocked(dir, pending.bucket, pending.keyboard, pending.xs, pending.ys, cleanCode)
+                        snapshot = recordSampleLocked(schemaKey, pending.bucket, pending.keyboard, cleanCode, committedText,
+                            pending.xs, pending.ys, pending.ts, badCode = pendingClean, source = "delete_retype")
+                    }
+                }
+                lastCommittedGlide = null
+                return@synchronized snapshot
+            }
+
+            if (pendingClean == cleanCode || cleanCode.endsWith(pendingClean)) {
+                val isWholeTrace = pendingClean == cleanCode
+                val sampleText = if (isWholeTrace) {
+                    committedText
+                } else {
+                    // 多笔连输入同一组词后再一次上屏时，[pending] 只包含最后一笔轨迹，截出末尾对应字数避免把整句误标给末笔编码。
+                    val rawSyls = rawCode.trim('\'', ' ').split('\'').filter { it.isNotEmpty() }
+                    var sumLen = 0
+                    var sylCount = 0
+                    for (s in rawSyls.asReversed()) {
+                        val cleanS = s.lowercase().filter { it in 'a'..'z' }
+                        if (cleanS.isEmpty()) continue
+                        sumLen += cleanS.length
+                        sylCount++
+                        if (sumLen >= pendingClean.length) break
+                    }
+                    val tailCount = if (schemaKey != "pinyin") max(1, (pendingClean.length + 1) / 2)
+                    else max(1, sylCount)
+                    if (committedText.length > tailCount) committedText.takeLast(tailCount) else committedText
+                }
+                calibrateOffsetsFromTraceLocked(dir, pending.bucket, pending.keyboard, pending.xs, pending.ys, pendingClean)
+                if (!isWholeTrace && sampleText.isNotEmpty()) {
+                    recordPhraseLocked(dir, schemaKey, pendingClean, sampleText)
+                }
+                val origBad = pending.originalBadCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
+                val validBad = if (pending.editedBySentenceEdit && origBad.isNotEmpty() && origBad != pendingClean &&
+                    isCompatibleCodeLength(origBad, pendingClean)) origBad else ""
+                if (validBad.isNotEmpty()) {
+                    recordConfusionLocked(dir, schemaKey, validBad, pendingClean)
+                }
+                val snapshot = recordSampleLocked(schemaKey, pending.bucket, pending.keyboard, pendingClean, sampleText,
+                    pending.xs, pending.ys, pending.ts,
+                    badCode = validBad, source = if (pending.editedBySentenceEdit) "sentence_edit" else "confirm")
+                lastCommittedGlide = pending.copy(code = pendingClean, createdAtMs = now, committedText = sampleText, learnedConsumed = true)
+                snapshot
+            } else {
+                null
+            }
+        }
+        if (sampleSnapshot != null) persistSamplesSnapshot(File(dir, SAMPLES_FILE), sampleSnapshot.first, sampleSnapshot.second)
+    }
+
+    fun clear(dir: File) {
+        synchronized(this) {
+            loadedDir = dir.absolutePath
+            offsets.clear()
+            phrases.clear()
+            confusions.clear()
+            localConfusions.clear()
+            samples.clear()
+            currentParams = SyllableGlideParams()
+            pendingGlide = null
+            lastCommittedGlide = null
+            recentPendingGlides.clear()
+            samplesSinceAutoTune = 0
+            sampleSaveGeneration.incrementAndGet()
+            phraseRevisionCounter.incrementAndGet()
+            offsetRevisionCounter.incrementAndGet()
+            paramsRevisionCounter.incrementAndGet()
+        }
+        synchronized(sampleDiskLock) {
+            listOf(OFFSETS_FILE, PHRASES_FILE, CONFUSIONS_FILE, SAMPLES_FILE, PARAMS_FILE).forEach {
+                File(dir, it).delete()
+            }
+        }
     }
 
     /** 共用离线调参入口：按当前方案解析双拼编码、应用个人键位偏移后执行 80/20 留出验证调参。 */
@@ -883,8 +900,10 @@ object PersonalGlideCalibration {
         return true
     }
 
+    private val sampleDiskLock = Any()
+    private val sampleSaveGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
     private fun recordSampleLocked(
-        dir: File,
         schemaKey: String,
         bucket: String,
         keyboard: GlideKeyboard,
@@ -895,12 +914,12 @@ object PersonalGlideCalibration {
         ts: LongArray,
         badCode: String = "",
         source: String = "confirm",
-    ) {
-        if (xs.size < 2 || ys.size != xs.size || '\t' in text || '\n' in text) return
-        if (!isPlausibleSampleCodeForText(schemaKey, code, text)) return
+    ): Pair<Long, List<SampleEntry>>? {
+        if (xs.size < 2 || ys.size != xs.size || '\t' in text || '\n' in text) return null
+        if (!isPlausibleSampleCodeForText(schemaKey, code, text)) return null
         val unit = keyboard.keyUnit
-        val minCenterX = keyboard.centers.values.minOfOrNull { it.first } ?: return
-        val minCenterY = keyboard.centers.values.minOfOrNull { it.second } ?: return
+        val minCenterX = keyboard.centers.values.minOfOrNull { it.first } ?: return null
+        val minCenterY = keyboard.centers.values.minOfOrNull { it.second } ?: return null
         val cap = min(xs.size, 160)
         val (rx, ry) = if (xs.size <= cap) xs to ys else GlideDecoder.resampleTo(xs, ys, cap)
         val normXs = FloatArray(rx.size) { ((rx[it] - minCenterX) / unit * 100f).roundToInt() / 100f }
@@ -934,7 +953,7 @@ object PersonalGlideCalibration {
                     while (rawIdx < cumDist.size - 2 && cumDist[rawIdx + 1] < targetD) rawIdx++
                     val segLen = cumDist[rawIdx + 1] - cumDist[rawIdx]
                     val frac = if (segLen > 1e-4f) ((targetD - cumDist[rawIdx]) / segLen).coerceIn(0f, 1f) else 0f
-                    (ts[rawIdx] + (ts[rawIdx + 1] - ts[rawIdx]) * frac - baseT).toLong()
+                    (ts[rawIdx] - baseT) + kotlin.math.round((ts[rawIdx + 1] - ts[rawIdx]).toDouble() * frac.toDouble()).toLong()
                 }
                 val monotonicT = max(prevT, rawT)
                 normTs[idx] = monotonicT
@@ -949,7 +968,7 @@ object PersonalGlideCalibration {
         if (samples.size >= MAX_SAMPLES) samples.removeAt(0)
         samples += SampleEntry(schemaKey, bucket, code, text, normXs, normYs, normTs, cleanBad, cleanSource, xs.size, layoutMeta)
         samplesSinceAutoTune++
-        saveSamples(File(dir, SAMPLES_FILE))
+        return sampleSaveGeneration.incrementAndGet() to samples.toList()
     }
 
     /** 记录三行归一化行距与二三行缩进（单位：键宽），便于离线回放精确重建真机键盘布局。 */
@@ -1086,11 +1105,18 @@ object PersonalGlideCalibration {
         }
     }
 
-    private fun saveSamples(file: File) {
+    private fun persistSamplesSnapshot(file: File, generation: Long, snapshot: List<SampleEntry>) {
+        synchronized(sampleDiskLock) {
+            if (generation != sampleSaveGeneration.get()) return
+            saveSamples(file, snapshot)
+        }
+    }
+
+    private fun saveSamples(file: File, snapshot: List<SampleEntry> = samples) {
         writeAtomicBuffered(file) { writer ->
             val sb = StringBuilder(32)
             val buf = CharArray(64)
-            samples.forEach { s ->
+            snapshot.forEach { s ->
                 writer.write(s.schema); writer.write('\t'.code)
                 writer.write(s.bucket); writer.write('\t'.code)
                 writer.write(s.code); writer.write('\t'.code)

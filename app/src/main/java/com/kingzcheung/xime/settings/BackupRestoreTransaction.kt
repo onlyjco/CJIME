@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.settings
 
 import java.io.File
+import java.io.InputStream
 import java.util.UUID
 import java.util.zip.ZipInputStream
 
@@ -13,7 +14,18 @@ internal interface BackupPreferenceStore {
 /** Validate the complete archive, then commit files and preferences with rollback. */
 internal object BackupRestoreTransaction {
     @Synchronized
-    fun restore(filesDir: File, preferences: BackupPreferenceStore, bytes: ByteArray): Result<Unit> {
+    fun restore(filesDir: File, preferences: BackupPreferenceStore, bytes: ByteArray): Result<Unit> =
+        restoreInternal(filesDir, preferences) { bytes.inputStream() }
+
+    @Synchronized
+    fun restore(filesDir: File, preferences: BackupPreferenceStore, archiveFile: File): Result<Unit> =
+        restoreInternal(filesDir, preferences) { archiveFile.inputStream().buffered() }
+
+    private fun restoreInternal(
+        filesDir: File,
+        preferences: BackupPreferenceStore,
+        openStream: () -> InputStream,
+    ): Result<Unit> {
         val staging = File(filesDir, ".restore-${UUID.randomUUID()}")
         val changes = mutableListOf<Pair<File, File>>()
         val oldFiles = linkedMapOf<File, File?>()
@@ -34,7 +46,7 @@ internal object BackupRestoreTransaction {
             check(staging.mkdirs()) { "无法创建恢复暂存目录" }
             var count = 0
             val seen = hashSetOf<String>()
-            ZipInputStream(bytes.inputStream()).use { input ->
+            ZipInputStream(openStream()).use { input ->
                 while (true) {
                     val entry = input.nextEntry ?: break
                     if (entry.isDirectory) { input.closeEntry(); continue }

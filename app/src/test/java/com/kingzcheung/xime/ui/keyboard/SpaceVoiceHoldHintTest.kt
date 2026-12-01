@@ -181,21 +181,14 @@ class SpaceVoiceHoldHintTest {
 
     @Test fun `sliding to the top-left corner and letting go keeps listening until space is tapped`() {
         setKeyWithBar(swipeCancel = false)
-        holdAndSlide { androidx.compose.ui.geometry.Offset(4f, -height * 0.4f) }
+        holdAndSlide { androidx.compose.ui.geometry.Offset(4f, -height * 0.8f) }
         assertEquals(state(), listOf("松手锁定"), hint())
         // 按住说话时锁按钮浮出来，松手后收起（锁定后空格自己带锁）。
         assertEquals(state(), 1, rule.onAllNodesWithTag("space-voice-lock-button", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertTrue("the button looks armed, so letting go must lock\n${state()}", lock.lockReady)
-        // 松手那一刻就锁上，外框闪一下（停住时钟看闪的那一下）。
-        rule.mainClock.autoAdvance = false
+        // 松手那一刻即刻锁定，按钮收起，空格切为「点按结束」并显示锁图标。
         rule.onNodeWithTag("space").performTouchInput { up() }
-        // 时钟停着时手势里改的状态要自己通知，下一帧才会重组（自动推进时由测试规则代办）。
-        rule.runOnUiThread { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
-        rule.mainClock.advanceTimeBy(100L)
-        assertTrue("locked the moment the finger lifted\n${state()}", listening && lock.locked)
-        assertEquals(state(), 1, rule.onAllNodesWithTag("space-voice-lock-flash", useUnmergedTree = true).fetchSemanticsNodes().size)
         settle()
-        assertEquals(state(), 0, rule.onAllNodesWithTag("space-voice-lock-flash", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertTrue("letting go in the corner must not end voice\n${state()}", listening && lock.locked)
         assertEquals(state(), 0, rule.onAllNodesWithTag("space-voice-lock-button", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(state(), listOf("点按结束"), hint())
@@ -207,25 +200,27 @@ class SpaceVoiceHoldHintTest {
         assertEquals(state(), emptyList<String>(), hint())
     }
 
-    @Test fun `the top-left corner wins over swipe-up cancel even above the cancel line, while top-right cancels`() {
+    @Test fun `top-left locks normal voice and top-right locks continuous voice even above the cancel line`() {
         setKeyWithBar(swipeCancel = true)
-        // 高过取消线（空格顶边以上一个键高），但在左上角那一格：锁定，不取消。
+        // 高过取消线（空格顶边以上一个键高），但在左上角锁定区：普通锁定，不取消。
         holdAndSlide { androidx.compose.ui.geometry.Offset(4f, -height * 1.3f) }
         assertEquals(state(), listOf("松手锁定"), hint())
+        assertEquals(state(), -1, lock.side)
         rule.onNodeWithTag("space").performTouchInput { up() }
         settle()
         assertTrue("top-left corner locks instead of cancelling\n${state()}", listening && lock.locked && !cancelled)
 
-        // 重置状态并测试右上角高过取消线：已去掉右上角锁定，因此触发取消而非锁定。
+        // 重置状态并测试右上角高过取消线：右侧对称连续语音锁定，同样优先于取消。
         rule.onNodeWithTag("space").performTouchInput { down(center); up() }
         settle()
         cancelled = false
         holdAndSlide { androidx.compose.ui.geometry.Offset(width - 4f, -height * 1.3f) }
-        assertFalse("top-right must not lock\n${state()}", lock.lockReady)
-        assertEquals(state(), listOf("松手取消"), hint())
+        assertTrue("top-right arms continuous lock\n${state()}", lock.lockReady)
+        assertEquals(state(), 1, lock.side)
+        assertEquals(state(), listOf("松手连续"), hint())
         rule.onNodeWithTag("space").performTouchInput { up() }
         settle()
-        assertTrue("top-right above line cancels\n${state()}", cancelled && !listening && !lock.locked)
+        assertTrue("top-right corner locks continuous voice instead of cancelling\n${state()}", listening && lock.locked && !cancelled)
     }
 
     @Test fun `straight up past the line still cancels`() {
@@ -237,16 +232,15 @@ class SpaceVoiceHoldHintTest {
         assertTrue("straight up past the line cancels\n${state()}", cancelled && !listening && !lock.locked)
     }
 
-    // 用户 11-22：右上一把锁不对称，左右各一把、中间取消。
+    // 左右各一把锁（左普通锁、右连续锁）、中间取消。
     @Test fun `sliding to the left lock locks just like the right one`() {
         setKeyWithBar(swipeCancel = true)
-        holdAndSlide { androidx.compose.ui.geometry.Offset(4f, -height * 0.4f) }
+        holdAndSlide { androidx.compose.ui.geometry.Offset(4f, -height * 0.8f) }
         assertEquals(state(), listOf("松手锁定"), hint())
         assertEquals(state(), -1, lock.side)
         rule.onNodeWithTag("space").performTouchInput { up() }
         settle()
         assertTrue("left lock locks\n${state()}", listening && lock.locked && !cancelled)
-        assertEquals(state(), -1, lock.lockedSide)
         rule.onNodeWithTag("space").performTouchInput { down(center); up() }
         settle()
         assertFalse("tapping space ends locked voice\n${state()}", listening || lock.locked)

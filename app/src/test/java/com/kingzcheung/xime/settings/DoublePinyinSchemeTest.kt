@@ -671,9 +671,10 @@ class DoublePinyinSchemeTest {
 
     @Test fun flypyFourteenKeyAssetMatchesTheGeneratedRules() {
         // 随应用内置的 14 键小鹤双拼和由键位表生成的 14 键版本打出同样的编码（两边都有 ju→jv 的写法）。
-        val asset = base14.substringAfter("  algebra:\n").lines().takeWhile { it.startsWith("    - ") || it.startsWith("    #") }
+        val normalizedBase14 = base14.replace("\r\n", "\n")
+        val asset = normalizedBase14.substringAfter("  algebra:\n").lines().takeWhile { it.startsWith("    - ") || it.startsWith("    #") }
             .filter { it.startsWith("    - ") }.map { it.removePrefix("    - ").removeSurrounding("\"") }
-        val generated = DoublePinyinScheme.FLYPY.copy(id = DoublePinyinScheme.ZIRANMA_ID).k14Schema(base14)
+        val generated = DoublePinyinScheme.FLYPY.copy(id = DoublePinyinScheme.ZIRANMA_ID).k14Schema(normalizedBase14)
             .substringAfter("  algebra:\n").lines().takeWhile { it.startsWith("    - ") }
             .map { it.removePrefix("    - \"").removeSuffix("\"").replace("\\\"", "\"").replace("\\\\", "\\") }
         for (syllable in DoublePinyinScheme.SYLLABLES) {

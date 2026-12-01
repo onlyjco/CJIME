@@ -1,6 +1,8 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import com.kingzcheung.xime.ui.theme.KeyShapes
+import com.kingzcheung.xime.ui.theme.keyDividerColor
+import com.kingzcheung.xime.ui.theme.keyDividerFrame
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -405,7 +407,7 @@ private fun StrokeKeyboardContent(
     val density = LocalDensity.current
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val symbolPanelShadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, keyBackgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadowElevation.toPx() }
             val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
             val color = crispShadowColor(keyBackgroundColor)
@@ -476,6 +478,7 @@ private fun StrokeKeyboardContent(
                     .then(symbolPanelShadowModifier)
                     .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
                     .background(frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
+                    .then(if (KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(keyTextColor)) else Modifier)
             ) {
                 // 和九键左栏一样：一屏四格，多出的上下滑，右缘有滚动条；末尾一格「编辑」打开「按键符号 → 笔画侧栏」（11-18 贡献者）。
                 BoxWithConstraints(Modifier.fillMaxSize()) {

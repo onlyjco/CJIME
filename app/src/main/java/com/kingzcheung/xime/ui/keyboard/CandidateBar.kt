@@ -59,6 +59,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -195,11 +196,42 @@ internal fun sentenceMagnifierCenter(
 
 internal const val CANDIDATE_LONG_PRESS_TIMEOUT_MS = 1000L
 
+/**
+ * 长句替代候选（index > 0）与首选长度相同、至少 4 字（含至少 3 个汉字）且仅有 1..2 个字符不同时，
+ * 返回差异字符在 [text] 中的索引，便于用主题强调色标出改字位置、免去整句扫读。
+ */
+internal fun alternativeSentenceDiffIndices(text: String, primary: String?): List<Int> {
+    if (primary.isNullOrEmpty() || text.length < 4 || text.length != primary.length || text == primary) {
+        return emptyList()
+    }
+    var hanCount = 0
+    val diffs = ArrayList<Int>(2)
+    for (i in text.indices) {
+        val ch = text[i]
+        if (ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF') hanCount++
+        if (ch != primary[i]) {
+            diffs.add(i)
+            if (diffs.size > 2) return emptyList()
+        }
+    }
+    return if (hanCount >= 3 && diffs.isNotEmpty()) diffs else emptyList()
+}
+
 internal fun sentenceCandidateText(text: String, index: Int, drag: IntRange?,
                                    active: SentenceCandidateHighlight?, color: Color,
-                                   isDarkTheme: Boolean = false): AnnotatedString =
+                                   isDarkTheme: Boolean = false,
+                                   diffIndices: List<Int> = emptyList()): AnnotatedString =
     androidx.compose.ui.text.buildAnnotatedString {
         append(text)
+        if (index > 0 && diffIndices.isNotEmpty()) {
+            val diffStyle = androidx.compose.ui.text.SpanStyle(
+                color = color,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+            )
+            diffIndices.forEach { pos ->
+                if (pos in text.indices) addStyle(diffStyle, pos, pos + 1)
+            }
+        }
         val selected = drag ?: active?.takeIf { index == 0 && text.endsWith(it.sentence) }
             ?.let { item ->
                 val prefix = text.length - item.sentence.length
@@ -373,7 +405,7 @@ fun CandidateBar(
     // 拼字输入模式始终显示带声调读音注释。
     val commentsAllowed = rememberCandidateCommentsAllowed().let {
         when {
-            isRadicalLookupMode -> CandidateCommentMode.SHOW
+            isRadicalLookupMode || (state is CandidateBarState.ChineseCandidates && state.preeditText.contains("〔拆字〕")) -> CandidateCommentMode.SHOW
             it == CandidateCommentMode.AUTO && page is KeyboardPage.Main && page.type == MainType.HANDWRITING -> CandidateCommentMode.SHOW
             else -> it
         }
@@ -1361,6 +1393,8 @@ fun CandidateItem(
     horizontalPadding: androidx.compose.ui.unit.Dp = CANDIDATE_ITEM_PADDING,
     /** 比整条还宽的长候选缩小后的字号／两行，见 [CandidateFit]；平常为空。 */
     fit: CandidateFit? = null,
+    /** 与首选仅差 1..2 字的同长度长句替代候选里，差异字符在 [text] 中的下标。 */
+    diffIndices: List<Int> = emptyList(),
 ) {
     // 登记位置给 Shift 拖动：从 Shift 拖到这里松手，按住 Shift 选它（释义模式上屏英文）。
     val dropId = remember { Any() }
@@ -1421,8 +1455,10 @@ fun CandidateItem(
             if (twoLineWidth != null) candidateTwoLineTextStyle(it, textSize) else it
         }.copy(shadow = textShadow).withInputTextLocale()
         Text(
-            text = sentenceCandidateText(text, index, dragSelection, sentenceHighlight, accentColor, isDarkTheme),
+            text = sentenceCandidateText(text, index, dragSelection, sentenceHighlight, accentColor, isDarkTheme, diffIndices),
+            // 两行时高度不受候选行限制：差一两个像素也画出第二行，不把它挤成「…」。
             modifier = (if (twoLineWidth != null) Modifier.width(with(LocalDensity.current) { twoLineWidth.toDp() })
+                .wrapContentHeight(unbounded = true)
                 else Modifier.candidateBaseline(textSize)).then(if (interactive && onSentenceSelection != null && text.isNotEmpty()) Modifier
                 .onGloballyPositioned { textTopInWindow = it.positionInWindow().y }
                 .magnifier(
@@ -1515,6 +1551,7 @@ fun CandidateItem(
             style = primaryStyle,
             overflow = TextOverflow.Ellipsis,
         )
+        val followed = fit?.hideSecondary != true && (correction.isNotEmpty() || comment.isNotEmpty())
         if (learned) {
             // 不占宽度：画在字的右上角外面、候选自己的留白里，候选之间的距离和没有角标时一样（用户 11-19：编辑按钮太宽）。
             // 11-25 他：小铅笔缩到字高 0.3 看不出是铅笔，像一道斜线，难看；改成一个实心小圆点（同 Windows）。
@@ -1534,7 +1571,7 @@ fun CandidateItem(
                     .testTag("candidate-learned:$index"),
             )
         }
-        if (correction.isNotEmpty() || comment.isNotEmpty()) {
+        if (followed) {
             // 后面跟着注释时让出角标那一点，免得压到注释。
             Spacer(modifier = Modifier.width(if (learned) learnedCommentGap(fontSize) else 3.dp))
             val commentColor = if (isSelected) selectedTextColor.copy(alpha = if (opaqueComment) 1f else 0.6f) else textColor.copy(alpha = if (opaqueComment) 1f else 0.5f)
@@ -1742,6 +1779,8 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     // 气泡在键盘外面（上方），键盘的玻璃模糊盖不到它：开玻璃时给气泡单独垫一块同样的实时模糊（用户反馈 10-31
     // 「字母显示栏的模糊会消失」：气泡底色和按键一样半透明，后面却是没模糊的应用）。区域按气泡在输入法窗口里的位置算。
     val bubbleBounds = remember { mutableStateOf<IntRect?>(null) }
+    val root = androidx.compose.ui.platform.LocalView.current.rootView
+    val rootWidthPx = { root.width.takeIf { it > 0 } }
     val currentOnBubbleTop by rememberUpdatedState(onBubbleTopInWindow)
     DisposableEffect(Unit) { onDispose { currentOnBubbleTop(null) } }
     // 气泡贴着键盘左边（用户 10-20 要求恢复）：不跟光标，所有应用位置一样。
@@ -1749,9 +1788,10 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
                 layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                val width = minOf(windowSize.width, rootWidthPx() ?: windowSize.width)
                 return IntOffset(
                     anchorBounds.left.coerceIn(margin,
-                        (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin)),
+                        (width - popupContentSize.width - margin).coerceAtLeast(margin)),
                     (anchorBounds.top - popupContentSize.height - gap).coerceIn(0,
                         (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
                 ).also { offset ->
@@ -1772,10 +1812,13 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     Popup(popupPositionProvider = positionProvider,
         properties = PopupProperties(focusable = false, dismissOnBackPress = false,
             dismissOnClickOutside = false, clippingEnabled = true)) {
+        val popupDensity = LocalDensity.current
+        val maxWidth = rootWidthPx()?.let { px -> with(popupDensity) { (px - 2 * margin).coerceAtLeast(0).toDp() } }
+            ?: (screenWidth - 16.dp)
         if (floatingEditor != null && !hidden) {
-            floatingEditor(screenWidth - 16.dp, bubbleColor, null)
+            floatingEditor(maxWidth, bubbleColor, null)
         } else {
-            PreeditLabel(text, visuals, onEdit.takeUnless { hidden }, Modifier.widthIn(max = screenWidth - 16.dp)
+            PreeditLabel(text, visuals, onEdit.takeUnless { hidden }, Modifier.widthIn(max = maxWidth)
                 .heightIn(min = 44.dp).padding(vertical = 6.dp).then(if (hidden) HiddenPreeditBubble else Modifier),
                 solidBackground = bubbleColor, maxLines = PREEDIT_BUBBLE_MAX_LINES, underlineRanges = underlineRanges)
         }
@@ -2063,13 +2106,18 @@ private class CandidateStripWindow(val split: CandidateWindowSplit, val complete
  * 两行也放不下的仍照旧一行，滑着看完。放得下的候选不受影响。[textWidth] 只在两行时用于折行。
  */
 class CandidateFit(val fontSize: androidx.compose.ui.unit.TextUnit, val twoLines: Boolean,
-    val textWidth: Int, val totalWidth: Int)
+    val textWidth: Int, val totalWidth: Int,
+    /** 带着拼音注释（或纠错）怎么缩都放不下：这个候选不画注释，字本身缩字或折两行露全。拼音在拼音栏里还看得到。 */
+    val hideSecondary: Boolean = false)
 
 /** 两行时的行高（字号的倍数）。 */
 private const val CANDIDATE_TWO_LINE_SPACING = 1.2f
 
 /** 长候选一行缩字的下限（原字号的倍数）。 */
 private const val CANDIDATE_SHRINK_FLOOR = 0.75f
+
+/** 长候选缩到两行时字号的下限（原字号的倍数）：再小就照旧一行、滑着看。 */
+private const val CANDIDATE_TWO_LINE_FLOOR = 0.6f
 
 /** One measured row. Keyboard focus can move its window without changing candidate identities. */
 @Composable
@@ -2205,30 +2253,44 @@ internal fun FixedCandidateStrip(
                 if (index !in candidates.indices || shownComments.getOrNull(index).isNullOrEmpty() || !correctedCandidates[all[index]].isNullOrEmpty()) null
                 else bodyWidth(index)
             } else null
+            fun fitIn(index: Int, text: AnnotatedString, primary: Int, others: Int, hideSecondary: Boolean): CandidateFit? {
+                val room = constraints.maxWidth - others
+                if (room <= 0) return null
+                // 一行：按比例缩，每级 0.5sp，不低于原字号 3/4。
+                var size = kotlin.math.floor(fontSize.value * room / primary * 2f) / 2f
+                while (size >= fontSize.value * CANDIDATE_SHRINK_FLOOR) {
+                    val width = textWidths.of(text, candidatePrimaryTextStyle(size.sp, AppFonts.candidateFontFamily,
+                        index == focused))
+                    if (width <= room) return CandidateFit(size.sp, twoLines = false, width, others + width, hideSecondary)
+                    size -= 0.5f
+                }
+                // 两行：字号最大取原字号 3/4，两行要真的放进候选的高度（扣掉上下留白），按实际排版量高度。
+                val twoLineRoom = with(density) { (twoLineHeight - CANDIDATE_ITEM_VERTICAL_PADDING * 2).roundToPx() }
+                val twoLineCap = with(density) { ((twoLineHeight - 4.dp) / (2 * CANDIDATE_TWO_LINE_SPACING)).toSp().value }
+                var twoSize = kotlin.math.floor(minOf(fontSize.value * CANDIDATE_SHRINK_FLOOR, twoLineCap) * 2f) / 2f
+                while (twoSize >= fontSize.value * CANDIDATE_TWO_LINE_FLOOR) {
+                    val wrapped = measurer.measure(text, candidateTwoLineTextStyle(candidatePrimaryTextStyle(twoSize.sp,
+                        AppFonts.candidateFontFamily, index == focused), twoSize.sp)
+                            .let { st -> inheritedTextStyle.localeList?.let { st.copy(localeList = it) } ?: st }, maxLines = 2,
+                        constraints = androidx.compose.ui.unit.Constraints(maxWidth = room))
+                    if (!wrapped.hasVisualOverflow && wrapped.size.height <= twoLineRoom)
+                        return CandidateFit(twoSize.sp, twoLines = true, room, others + room, hideSecondary)
+                    twoSize -= 0.5f
+                }
+                return null
+            }
             fun measureFit(index: Int): CandidateFit? {
                 val full = widthAt(index)
                 if (full <= constraints.maxWidth) return null
                 val text = AnnotatedString(candidateNumberedText(all[index], index, showNumberLabels && index < candidates.size))
                 val primary = textWidths.of(text, candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily,
                     index == focused))
-                val others = full - primary
-                val room = constraints.maxWidth - others
-                if (room <= 0 || primary <= 0) return null
-                // 一行：按比例缩，每级 0.5sp，不低于原字号 3/4。
-                var size = kotlin.math.floor(fontSize.value * room / primary * 2f) / 2f
-                while (size >= fontSize.value * CANDIDATE_SHRINK_FLOOR) {
-                    val width = textWidths.of(text, candidatePrimaryTextStyle(size.sp, AppFonts.candidateFontFamily,
-                        index == focused))
-                    if (width <= room) return CandidateFit(size.sp, twoLines = false, width, others + width)
-                    size -= 0.5f
-                }
-                // 两行：字号取原字号 3/4，且两行要放进 40dp 高。两行还放不下就照旧一行，滑着看。
-                val twoLineCap = with(density) { ((twoLineHeight - 4.dp) / (2 * CANDIDATE_TWO_LINE_SPACING)).toSp().value }
-                val twoSize = (kotlin.math.floor(minOf(fontSize.value * CANDIDATE_SHRINK_FLOOR, twoLineCap) * 2f) / 2f).sp
-                val wrapped = measurer.measure(text, candidateTwoLineTextStyle(candidatePrimaryTextStyle(twoSize,
-                    AppFonts.candidateFontFamily, index == focused), twoSize), maxLines = 2,
-                    constraints = androidx.compose.ui.unit.Constraints(maxWidth = room))
-                return if (wrapped.hasVisualOverflow) null else CandidateFit(twoSize, twoLines = true, room, others + room)
+                if (primary <= 0) return null
+                fitIn(index, text, primary, full - primary, hideSecondary = false)?.let { return it }
+                val bare = bodyWidth(index)
+                if (bare == full) return null
+                if (bare <= constraints.maxWidth) return CandidateFit(fontSize, twoLines = false, primary, bare, hideSecondary = true)
+                return fitIn(index, text, primary, bare - primary, hideSecondary = true)
             }
             // 比整条还宽的长候选先缩字、再缩到两行（用户 11-01：整句候选后半截看不到）。分体中缝时照旧。
             val fits = HashMap<Int, CandidateFit?>()
@@ -2312,7 +2374,12 @@ internal fun FixedCandidateStrip(
             segmentIndices.forEachIndexed { position, index ->
                 // 联想按词定身份：按下后联想换了一组，手指松开不选中换上来的那个词（和展开页一样）。
                 androidx.compose.runtime.key(index, if (index < candidates.size) "" else all[index]) {
-                CandidateItem(candidateNumberedText(all[index], index, showNumberLabels && index < candidates.size), index, {
+                val displayText = candidateNumberedText(all[index], index, showNumberLabels && index < candidates.size)
+                val diffIndices = if (index > 0 && index < candidates.size) {
+                    val prefixOffset = displayText.length - all[index].length
+                    alternativeSentenceDiffIndices(all[index], candidates.firstOrNull()).map { it + prefixOffset }
+                } else emptyList()
+                CandidateItem(displayText, index, {
                     if (index < candidates.size) callbacks.onCandidateSelect(index)
                     else callbacks.onAssociationSelect?.invoke(index - candidates.size)
                 }, visuals.textColor,
@@ -2334,7 +2401,8 @@ internal fun FixedCandidateStrip(
                     onSentenceSelectionEnd = stripCallbacks.onSentenceSelectionEnd.takeIf { index == 0 && !showNumberLabels },
                     learned = index < candidates.size && all[index] in learnedCandidates,
                     correction = if (index < candidates.size) correctedCandidates[all[index]].orEmpty() else "",
-                    selectionFill = shiftDragFree && !highlightShown, horizontalPadding = itemPadding, fit = window.fits[index])
+                    selectionFill = shiftDragFree && !highlightShown, horizontalPadding = itemPadding, fit = window.fits[index],
+                    diffIndices = diffIndices)
                 }
             }
         }
@@ -2448,7 +2516,12 @@ private fun ScrollableCandidateRow(
             if (index == focused) DisposableEffect(Unit) { onDispose { onFocusedGone() } }
             // 选中的候选停在栏边被藏起来：选中底色也先不画。
             if (index == focused && hidden) SideEffect { onFocusedGone() }
-            CandidateItem(candidateNumberedText(all[index], index, showNumberLabels && numbered), index, {
+            val displayText = candidateNumberedText(all[index], index, showNumberLabels && numbered)
+            val diffIndices = if (index > 0 && numbered) {
+                val prefixOffset = displayText.length - all[index].length
+                alternativeSentenceDiffIndices(all[index], candidates.firstOrNull()).map { it + prefixOffset }
+            } else emptyList()
+            CandidateItem(displayText, index, {
                 if (numbered) callbacks.onCandidateSelect(index)
                 else callbacks.onAssociationSelect?.invoke(index - candidates.size)
             }, visuals.textColor,
@@ -2469,7 +2542,8 @@ private fun ScrollableCandidateRow(
                 learned = numbered && all[index] in LocalLearnedCandidates.current,
                 correction = if (numbered) corrections[all[index]].orEmpty() else "",
                 selectionFill = selectionFill,
-                interactive = !hidden, horizontalPadding = itemPadding, fit = fits[index])
+                interactive = !hidden, horizontalPadding = itemPadding, fit = fits[index],
+                diffIndices = diffIndices)
         }
     }
 }

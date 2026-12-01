@@ -147,9 +147,9 @@ internal fun Modifier.t9GlideTyping(
                             } else next = awaitNextDown(event)
                             break
                         }
-                        if (claimed) trail.points = path.toList()
+                        if (claimed) trail.updateFrom(path)
                     }
-                } finally { trail.points = emptyList() }
+                } finally { trail.clear() }
             }
         }
     }

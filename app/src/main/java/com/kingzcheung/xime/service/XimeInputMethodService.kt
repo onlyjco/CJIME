@@ -502,23 +502,49 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private val hardwareInputManager by lazy { getSystemService(android.hardware.input.InputManager::class.java) }
     private val hardwareInputListener = object : android.hardware.input.InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) = refresh()
-        override fun onInputDeviceRemoved(deviceId: Int) = refresh()
+        override fun onInputDeviceRemoved(deviceId: Int) {
+            typedHardwareDeviceIds -= deviceId
+            refresh()
+        }
         override fun onInputDeviceChanged(deviceId: Int) = refresh()
-        private fun refresh() {
-            val previous = hasHardwareKeyboard
-            updateHardwareKeyboardConnection()
-            if (previous != hasHardwareKeyboard) {
-                applyCompactMode()
-                requestHardwareCursorUpdates()
-                // 玩游戏途中接上实体键盘：已经弹出的键盘收起，按键交给游戏。
-                if (hardwareGamePassthrough && isInputViewShown) requestHideSelf(0)
-            }
+        private fun refresh() = refreshHardwareKeyboardConnection()
+    }
+
+    private fun refreshHardwareKeyboardConnection() {
+        val previous = hasHardwareKeyboard
+        updateHardwareKeyboardConnection()
+        if (previous != hasHardwareKeyboard) {
+            applyCompactMode()
+            requestHardwareCursorUpdates()
+            // 玩游戏途中接上实体键盘：已经弹出的键盘收起，按键交给游戏。
+            if (hardwareGamePassthrough && isInputViewShown) requestHideSelf(0)
         }
     }
 
+    /** 这次运行里已经确认过的设备 id：之后每一键不再去查设备。 */
+    private val typedHardwareDeviceIds = mutableSetOf<Int>()
+
     private fun updateHardwareKeyboardConnection() {
         val devices = hardwareInputManager.inputDeviceIds.map(hardwareInputManager::getInputDevice).filterNotNull()
-        hardwareKeyboardDisplay = hardwareKeyboardDisplay.withConnection(hasPhysicalTextKeyboard(devices))
+        hardwareKeyboardDisplay = hardwareKeyboardDisplay.withConnection(hasPhysicalTextKeyboard(devices,
+            com.kingzcheung.xime.settings.HardwareKeyboardPreferences.typedKeyboards(this)))
+    }
+
+    /**
+     * 一台只声明了字母键的设备第一次真打出字母、数字或空格：从这一键起算接了实体键盘（屏幕键盘缩成浮条），
+     * 记下来，下次一接上就是。车、遥控器、鼠标接收器只发方向、媒体、返回这类键，永远不会走到这里。
+     */
+    private fun noteTypedHardwareKeyboard(keyCode: Int, event: KeyEvent?) {
+        if (event == null || event.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD ||
+            event.deviceId in typedHardwareDeviceIds || !isTypingKey(keyCode)) return
+        val device = event.device ?: return
+        if (!isTextKeyboardCandidate(device)) return
+        val descriptor = device.descriptor?.takeIf { it.isNotEmpty() } ?: return
+        typedHardwareDeviceIds += event.deviceId
+        if (descriptor in com.kingzcheung.xime.settings.HardwareKeyboardPreferences.typedKeyboards(this)) return
+        com.kingzcheung.xime.settings.HardwareKeyboardPreferences.noteTypedKeyboard(this, descriptor)
+        debugLog("Hardware keyboard: first typing key from ${device.name}, counts as a physical keyboard now")
+        refreshHardwareKeyboardConnection()
     }
     private val hardwareToolbarPosition = mutableStateOf(HardwareToolbarPosition())
     private var hardwareViewportWidthDp = 0f
@@ -960,6 +986,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         connectionFor = { box: android.widget.EditText -> schemaController.internalConnectionFor(box) },
         host = { currentInputConnection },
     )
+
+    internal fun voiceTargetConnection(): InputConnection? = voiceTarget.connection()
 
     internal val voiceRecognitionHandler = VoiceRecognitionHandler(
         context = this,
@@ -2391,6 +2419,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 endVoiceSession()
             },
             onTouchCancel = {
+                pendingVoiceAction = null
                 uiState.value = uiState.value.copy(
                     swipeCancelEpoch = uiState.value.swipeCancelEpoch + 1
                 )
@@ -3397,8 +3426,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         when (actionId) {
             android.R.id.undo, android.R.id.redo ->
                 editorConnection()?.let { sendUndoShortcut(it, redo = actionId == android.R.id.redo) }
-            android.R.id.paste -> if (!pasteIntoTerminal() && editorConnection()?.performContextMenuAction(actionId) == true)
-                hideClipboardSuggestionsAfterPaste()
+            // 手势的全选、复制、剪切、粘贴和编辑面板同一条路（同一个按键队列、同样的兜底）。
+            android.R.id.selectAll -> schemaController.handleToolbarEditingAction("select_all")
+            android.R.id.copy -> schemaController.handleToolbarEditingAction("copy")
+            android.R.id.cut -> schemaController.handleToolbarEditingAction("cut")
+            android.R.id.paste -> schemaController.handleToolbarEditingAction("paste")
             else -> editorConnection()?.performContextMenuAction(actionId)
         }
     }
@@ -3764,6 +3796,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        noteTypedHardwareKeyboard(keyCode, event)
         syncPhysicalShift(keyCode, event, down = true)
         if (settingsPreviewEditor) {
             if (keyCode == KeyEvent.KEYCODE_BACK) return true
@@ -4310,6 +4343,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         
         // 从地址栏这类单独记语言的框出来，方案回到进框前的，名字要等准备时重读（#353：空格显示意大利语，打的是中文）。
         if (editorPresentation.currentSchemaId != uiState.value.currentSchemaId) schemaNameStale = true
+        SentenceEditPairLearning.discardSession(uiState.value.inputSessionId)
         val nextSessionId = System.nanoTime()
         uiState.value = uiState.value.copy(
             inputSessionId = nextSessionId,
@@ -4427,6 +4461,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        // #404「打开键盘时退出英文」：每次弹出都查（收起再打开、回到应用时系统不一定再调 onStartInput）。
+        EditorInputPreparation(this).leaveEnglishOnShow(restarting)
         ensureInputAreaFits()
         // 收起后很快又弹出（游戏里一句一句发）：手写模型不卸载；已经卸载了而手写板开着，就趁弹出先在后台加载，
         // 不等第一个字写完才加载。没开手写不加载。
@@ -5268,6 +5304,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (uiState.value.voiceCollapsed) uiState.value = uiState.value.copy(voiceCollapsed = false)
         voicePillByUser = false
         // 即使 Compose 在隐藏时尚未销毁，旧手写回调也不能再写入宿主。
+        SentenceEditPairLearning.discardSession(uiState.value.inputSessionId)
         uiState.value = uiState.value.copy(inputSessionId = System.nanoTime())
         closeToolPanel()
         // 输入会话结束：关闭残留的面板页面（表情/符号等 overlay），
@@ -5733,15 +5770,23 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     /** 终端不接系统粘贴菜单：直接上屏剪贴板文字。不是终端返回 false，由调用方照常交给宿主。 */
     internal fun pasteIntoTerminal(): Boolean {
         if (!isTerminalEditor()) return false
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        val text = runCatching { clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this) }
-            .getOrNull()?.toString().orEmpty()
+        val text = clipboardTextForPaste().orEmpty()
         if (text.isNotEmpty()) {
             dismissPredictionsForPaste()
             commitPastedText(text)
             hideClipboardSuggestionsAfterPaste()
         }
         return true
+    }
+
+    /**
+     * 输入法自己读系统剪贴板里的文字，用来直接上屏（终端、不接粘贴或没粘上的输入框，见 [EditorPaste]）。
+     * 输入法是默认输入法，系统允许它读；应用被单独关了剪贴板权限时这里照样读得到。没有文字（图片等）返回 null。
+     */
+    internal fun clipboardTextForPaste(): String? {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        return runCatching { clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this) }
+            .getOrNull()?.toString()?.takeIf { it.isNotEmpty() }
     }
 
     /**
@@ -6573,6 +6618,31 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 ?.takeIf { it.endsWith(delivered) }
                 ?.let { com.kingzcheung.xime.settings.EnglishWordMemory.rememberTyped(SchemaManager.getRimeDir(this), it) }
         if (isChineseMode) {
+            if (!isPaste) {
+                val commitSessionId = uiState.value.inputSessionId
+                val confirmedEdits = SentenceEditPairLearning.takeConfirmedEdits(
+                    sessionId = commitSessionId,
+                    committedText = delivered,
+                    incognito = com.kingzcheung.xime.settings.IncognitoState.active,
+                )
+                if (confirmedEdits.isNotEmpty()) {
+                    val rimeDir = SchemaManager.getRimeDir(this)
+                    val nowMs = System.currentTimeMillis()
+                    serviceScope.launch(Dispatchers.IO) {
+                        SentenceEditPairLearning.persistConfirmedEdits(
+                            rimeUserDir = rimeDir,
+                            sessionId = commitSessionId,
+                            confirmed = confirmedEdits,
+                            nowMs = nowMs,
+                        ) { fb ->
+                            predictionManager.recordSentenceEditAssociationFeedback(
+                                fb.leftCommittedCtx, fb.sentenceBefore, fb.start, fb.end,
+                                fb.originalWord, fb.chosenWord, fb.sentenceAfter,
+                            )
+                        }
+                    }
+                }
+            }
             val before = runCatching { connection.getTextBeforeCursor(25, 0)?.toString() }.getOrNull()
             // 有的宿主（抖音直播间评论框等）上屏后马上问，回的是空串或上屏前的旧文字：拿它当联想上下文就没有联想。
             // 读到的末尾不是刚上屏的字时不信它，接着记住的上下文往后接。

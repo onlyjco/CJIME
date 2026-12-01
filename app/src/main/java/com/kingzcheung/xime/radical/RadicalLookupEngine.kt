@@ -47,12 +47,22 @@ object RadicalLookupEngine {
         val sortedKeys: Array<String>,
     )
 
+    private class CachedSchemeIndex(
+        val scheme: DoublePinyinScheme,
+        val index: CodeIndex,
+    )
+
+    private class CachedReverseMap(
+        val scheme: DoublePinyinScheme,
+        val map: Map<String, String>,
+    )
+
     private val loadLock = Any()
     @Volatile private var rawEntries: List<RawEntry>? = null
     @Volatile private var pinyinMap: Map<String, String> = emptyMap()
     @Volatile private var fullIndex: CodeIndex? = null
-    private val schemeIndexes = ConcurrentHashMap<String, CodeIndex>()
-    private val schemeReverseMaps = ConcurrentHashMap<String, Map<String, String>>()
+    private val schemeIndexes = ConcurrentHashMap<String, CachedSchemeIndex>()
+    private val schemeReverseMaps = ConcurrentHashMap<String, CachedReverseMap>()
 
     private val glyphLock = Any()
     private val glyphPaint: Paint? by lazy { runCatching { Paint() }.getOrNull() }
@@ -146,17 +156,19 @@ object RadicalLookupEngine {
     }
 
     private fun getOrBuildReverseMap(scheme: DoublePinyinScheme): Map<String, String> {
-        schemeReverseMaps[scheme.id]?.let { return it }
-        val map = LinkedHashMap<String, String>(512)
-        for ((syl, code) in scheme.zero) {
-            map.putIfAbsent(code, syl)
-        }
-        for (syl in DoublePinyinScheme.SYLLABLES) {
-            if (syl in scheme.zero) continue
-            scheme.code(syl)?.let { map.putIfAbsent(it, syl) }
-        }
-        schemeReverseMaps[scheme.id] = map
-        return map
+        schemeReverseMaps[scheme.id]?.takeIf { it.scheme == scheme }?.let { return it.map }
+        return schemeReverseMaps.compute(scheme.id) { _, existing ->
+            if (existing != null && existing.scheme == scheme) return@compute existing
+            val map = LinkedHashMap<String, String>(512)
+            for ((syl, code) in scheme.zero) {
+                map.putIfAbsent(code, syl)
+            }
+            for (syl in DoublePinyinScheme.SYLLABLES) {
+                if (syl in scheme.zero) continue
+                scheme.code(syl)?.let { map.putIfAbsent(it, syl) }
+            }
+            CachedReverseMap(scheme, map)
+        }!!.map
     }
 
     /**
@@ -243,7 +255,12 @@ object RadicalLookupEngine {
             pos++
         }
         if (prefixCandidates.isNotEmpty()) {
-            prefixCandidates.sortWith(compareBy<Pair<Int, IndexedEntry>> { it.first }.thenByDescending { it.second.weight })
+            prefixCandidates.sortWith(
+                compareByDescending<Pair<Int, IndexedEntry>> { it.second.text in readings }
+                    .thenByDescending { it.second.text.length == 1 }
+                    .thenByDescending { it.second.weight }
+                    .thenBy { it.first }
+            )
             for ((_, entry) in prefixCandidates) {
                 if (tryAdd(entry)) return out
             }
@@ -299,51 +316,57 @@ object RadicalLookupEngine {
     }
 
     private fun getOrBuildSchemeIndex(scheme: DoublePinyinScheme): CodeIndex {
-        schemeIndexes[scheme.id]?.let { return it }
+        schemeIndexes[scheme.id]?.takeIf { it.scheme == scheme }?.let { return it.index }
         val entries = rawEntries ?: return CodeIndex(HashMap(), emptyArray())
-        val sylCache = HashMap<String, String>(512)
-        fun encodeSyllable(syl: String): String = sylCache.getOrPut(syl) {
-            scheme.code(syl) ?: syl
-        }
-        val built = buildIndex(entries) { raw ->
-            val dotted = raw.dottedCode
-            if ('\'' !in dotted) {
-                val c = encodeSyllable(dotted)
-                c to c
-            } else {
-                val flat = StringBuilder(dotted.length)
-                val sep = StringBuilder(dotted.length)
-                var start = 0
-                while (start <= dotted.length) {
-                    val end = dotted.indexOf('\'', start).let { if (it < 0) dotted.length else it }
-                    if (end > start) {
-                        val enc = encodeSyllable(dotted.substring(start, end))
-                        if (sep.isNotEmpty()) sep.append('\'')
-                        sep.append(enc)
-                        flat.append(enc)
-                    }
-                    start = end + 1
-                }
-                flat.toString() to sep.toString()
+        return schemeIndexes.compute(scheme.id) { _, existing ->
+            if (existing != null && existing.scheme == scheme) return@compute existing
+            val sylCache = HashMap<String, String>(512)
+            fun encodeSyllable(syl: String): String = sylCache.getOrPut(syl) {
+                scheme.code(syl) ?: syl
             }
-        }
-        schemeIndexes[scheme.id] = built
-        return built
+            val built = buildIndex(entries) { raw ->
+                val dotted = raw.dottedCode
+                if ('\'' !in dotted) {
+                    val c = encodeSyllable(dotted)
+                    c to c
+                } else {
+                    val flat = StringBuilder(dotted.length)
+                    val sep = StringBuilder(dotted.length)
+                    var start = 0
+                    while (start <= dotted.length) {
+                        val end = dotted.indexOf('\'', start).let { if (it < 0) dotted.length else it }
+                        if (end > start) {
+                            val enc = encodeSyllable(dotted.substring(start, end))
+                            if (sep.isNotEmpty()) sep.append('\'')
+                            sep.append(enc)
+                            flat.append(enc)
+                        }
+                        start = end + 1
+                    }
+                    flat.toString() to sep.toString()
+                }
+            }
+            CachedSchemeIndex(scheme, built)
+        }!!.index
     }
 
     private inline fun buildIndex(
         entries: List<RawEntry>,
         encode: (RawEntry) -> Pair<String, String>,
     ): CodeIndex {
+        val readings = pinyinMap
         val exact = HashMap<String, ArrayList<IndexedEntry>>(entries.size / 2)
         for (raw in entries) {
             val (flat, dotted) = encode(raw)
             if (flat.isEmpty()) continue
             exact.getOrPut(flat) { ArrayList(2) }.add(IndexedEntry(raw.text, dotted, raw.dottedCode, raw.weight))
         }
+        val entryOrder = compareByDescending<IndexedEntry> { it.weight }
+            .thenByDescending { it.text in readings }
+            .thenByDescending { it.text.length == 1 }
         for ((_, list) in exact) {
             if (list.size > 1) {
-                list.sortByDescending { it.weight }
+                list.sortWith(entryOrder)
             }
         }
         val keys = exact.keys.toTypedArray()

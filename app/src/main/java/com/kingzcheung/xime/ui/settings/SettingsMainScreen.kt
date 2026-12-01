@@ -439,7 +439,8 @@ internal fun readMainEntryStatus(context: android.content.Context): MainEntrySta
     return MainEntryStatus(
         imeEnabled = imm?.enabledInputMethodList?.any { it.packageName == context.packageName } == true,
         imeSelected = isCyimeSelected(context),
-        keyboardConnected = com.kingzcheung.xime.service.hasPhysicalTextKeyboard(devices),
+        keyboardConnected = com.kingzcheung.xime.service.hasPhysicalTextKeyboard(devices,
+            com.kingzcheung.xime.settings.HardwareKeyboardPreferences.typedKeyboards(context)),
         themeName = if (glass) context.getString(R.string.status_glass_suffix, theme) else theme,
         sttEnabled = SettingsPreferences.isSttEnabled(context),
     )

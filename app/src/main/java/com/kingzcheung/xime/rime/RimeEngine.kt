@@ -330,8 +330,11 @@ class RimeEngine {
         if (updated.input != result.inputText) return result
         val formatted = buildString {
             updated.boundaries.zipWithNext().forEachIndexed { index, (startOffset, endOffset) ->
-                if (startOffset < 0 || endOffset > updated.input.length || startOffset >= endOffset) return result
-                if (index > 0 && lastOrNull() != '\'' && lastOrNull()?.isWhitespace() != true &&
+                if (startOffset < 0 || endOffset > updated.input.length || startOffset > endOffset) return result
+                if (startOffset == endOffset) return@forEachIndexed
+                val prevAscii = index > 0 && updated.sentence.getOrNull(index - 1)?.code?.let { it < 128 } == true
+                val currAscii = updated.sentence.getOrNull(index)?.code?.let { it < 128 } == true
+                if (index > 0 && !(prevAscii && currAscii) && lastOrNull() != '\'' && lastOrNull()?.isWhitespace() != true &&
                     updated.input[startOffset] != '\'' && !updated.input[startOffset].isWhitespace()) append('\'')
                 append(updated.input, startOffset, endOffset)
             }

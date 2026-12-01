@@ -96,7 +96,9 @@ val downloadOnnx by tasks.registering {
     val cppDir = file("src/main/jni/onnxruntime")
     val jniLibsDir = file("src/main/jniLibs")
     val nnapiMarker = file("$buildDir/onnxruntime-nnapi-marker")
+    val versionMarker = file("$cppDir/.onnxruntime-version")
 
+    inputs.property("onnxVersion", onnxVersion)
     outputs.dir(cppDir)
     outputs.dir(jniLibsDir)
     outputs.file(nnapiMarker)
@@ -104,14 +106,15 @@ val downloadOnnx by tasks.registering {
     doLast {
         val abis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 
-        // 已全部就绪则跳过
+        // 已全部就绪且版本一致才跳过，防止旧版本 CI 缓存混入新版构建
         val allSoPresent = abis.all {
             file("${jniLibsDir.absolutePath}/$it/libonnxruntime.so").exists() &&
             file("${cppDir.absolutePath}/lib/$it/libonnxruntime.so").exists()
         }
         val headersPresent = file("$cppDir/include/onnxruntime_c_api.h").exists()
-        if (allSoPresent && headersPresent) {
-            println("ONNX Runtime (official AAR) already deployed for all ABIs, skipping")
+        val versionMatches = versionMarker.isFile && versionMarker.readText().trim() == onnxVersion
+        if (allSoPresent && headersPresent && versionMatches) {
+            println("ONNX Runtime v${onnxVersion} (official AAR) already deployed for all ABIs, skipping")
             return@doLast
         }
 
@@ -163,6 +166,8 @@ val downloadOnnx by tasks.registering {
         println("Deployed ${headerFiles.size} onnxruntime headers from AAR")
 
         // 4. Marker
+        versionMarker.parentFile.mkdirs()
+        versionMarker.writeText("$onnxVersion\n")
         nnapiMarker.parentFile.mkdirs()
         nnapiMarker.writeText("ONNX Runtime v${onnxVersion} (official AAR, CPU+NNAPI) deployed on ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(Date())}")
         println("ONNX Runtime deployed to: ${abis.joinToString()}")

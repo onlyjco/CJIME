@@ -430,10 +430,218 @@ public:
         clear_undo_.reset();
     }
 
+    static bool parseSizeT(const std::string& tok, size_t* out) {
+        if (tok.empty()) return false;
+        size_t val = 0;
+        for (char ch : tok) {
+            if (ch < '0' || ch > '9') return false;
+            val = val * 10 + static_cast<size_t>(ch - '0');
+        }
+        *out = val;
+        return true;
+    }
+
+    static bool utf16ByteOffsets(const std::string& text, std::vector<size_t>* offsets) {
+        offsets->clear();
+        offsets->push_back(0);
+        for (size_t i = 0; i < text.size();) {
+            const auto c = static_cast<unsigned char>(text[i]);
+            if (c < 0x80) {
+                i += 1;
+            } else if ((c & 0xe0) == 0xc0 && i + 1 < text.size() &&
+                       (static_cast<unsigned char>(text[i + 1]) & 0xc0) == 0x80) {
+                i += 2;
+            } else if ((c & 0xf0) == 0xe0 && i + 2 < text.size() &&
+                       (static_cast<unsigned char>(text[i + 1]) & 0xc0) == 0x80 &&
+                       (static_cast<unsigned char>(text[i + 2]) & 0xc0) == 0x80) {
+                i += 3;
+            } else {
+                return false;
+            }
+            offsets->push_back(i);
+        }
+        return true;
+    }
+
+    static bool isPureCjkUtf8(const std::string& text, size_t* outChars) {
+        size_t chars = 0;
+        for (size_t i = 0; i < text.size();) {
+            const auto c = static_cast<unsigned char>(text[i]);
+            if (c < 0xe4 || c > 0xe9 || i + 2 >= text.size() ||
+                (static_cast<unsigned char>(text[i + 1]) & 0xc0) != 0x80 ||
+                (static_cast<unsigned char>(text[i + 2]) & 0xc0) != 0x80) return false;
+            i += 3;
+            ++chars;
+        }
+        if (outChars) *outChars = chars;
+        return chars > 0;
+    }
+
+    static bool isPrintableAsciiToken(const std::string& text) {
+        if (text.empty()) return false;
+        for (unsigned char c : text) {
+            if (c < 0x21 || c > 0x7e) return false;
+        }
+        return true;
+    }
+
+    void resolveChinesePieceBounds(const rime::Context* sourceCtx, const std::string& schema,
+                                   const std::string& rawPiece, const std::string& textPiece,
+                                   size_t rawOffset, std::vector<size_t>* outBounds) {
+        std::vector<size_t> textOffs;
+        if (!utf16ByteOffsets(textPiece, &textOffs) || textOffs.size() < 2) return;
+        const size_t charCount = textOffs.size() - 1;
+        bool resolved = false;
+        if (rime && !schema.empty() && !rawPiece.empty()) {
+            const auto id = rime->create_session();
+            if (id) {
+                struct Guard { RimeApi* api; RimeSessionId id; ~Guard() { api->destroy_session(id); } } guard{rime, id};
+                if (rime->select_schema(id, schema.c_str())) {
+                    auto isolated = rime::Service::instance().GetSession(static_cast<rime::SessionId>(id));
+                    if (isolated && isolated->context()) {
+                        auto ictx = isolated->context();
+                        for (const auto& option : sourceCtx->options()) ictx->set_option(option.first, option.second);
+                        ictx->set_option("cyime_mixed_input", false);
+                        ictx->set_input(rawPiece);
+                        if (!ictx->composition().empty() && ictx->composition().back().menu) {
+                            auto menu = ictx->composition().back().menu;
+                            menu->Prepare(16);
+                            rime::an<rime::Phrase> best;
+                            for (size_t i = 0; i < menu->candidate_count(); ++i) {
+                                auto cand = menu->GetCandidateAt(i);
+                                if (!cand) continue;
+                                auto p = rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(cand));
+                                if (!p || !p->is_exact_match() || p->start() != 0 || p->end() != rawPiece.size()) continue;
+                                const auto sp = p->spans();
+                                if (sp.Count() != charCount || sp.start() != 0 || sp.end() != rawPiece.size()) continue;
+                                if (p->text() == textPiece) { best = p; break; }
+                                if (!best) best = p;
+                            }
+                            if (best) {
+                                const auto sp = best->spans();
+                                size_t off = 0;
+                                std::vector<size_t> temp;
+                                temp.reserve(charCount);
+                                bool ok = true;
+                                for (size_t i = 0; i < charCount; ++i) {
+                                    const auto nxt = sp.NextStop(off);
+                                    if (nxt <= off || nxt > rawPiece.size()) { ok = false; break; }
+                                    temp.push_back(rawOffset + nxt);
+                                    off = nxt;
+                                }
+                                if (ok && off == rawPiece.size()) {
+                                    outBounds->insert(outBounds->end(), temp.begin(), temp.end());
+                                    resolved = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!resolved) {
+            for (size_t i = 1; i <= charCount; ++i) {
+                outBounds->push_back(rawOffset + (i * rawPiece.size()) / charCount);
+            }
+        }
+    }
+
+    std::vector<std::string> mixedSentenceEditSnapshot(const rime::Context* ctx, const rime::an<rime::Candidate>& candidate) {
+        const auto& input = ctx->input();
+        const auto& text = candidate->text();
+        std::vector<size_t> textOffs;
+        if (!utf16ByteOffsets(text, &textOffs) || textOffs.size() < 3) return {};
+        const size_t totalChars = textOffs.size() - 1;
+        const auto meta = ctx->get_property("cyime_mixed_meta");
+        const auto header = input + "\x1d";
+        if (meta.size() <= header.size() || meta.compare(0, header.size(), header) != 0) return {};
+        const auto targetPrefix = text + "\x1e";
+        std::string spec;
+        size_t pos = header.size();
+        while (pos <= meta.size()) {
+            const auto sep = meta.find('\x1c', pos);
+            const auto entry = (sep == std::string::npos) ? meta.substr(pos) : meta.substr(pos, sep - pos);
+            if (entry.size() > targetPrefix.size() && entry.compare(0, targetPrefix.size(), targetPrefix) == 0) {
+                spec = entry.substr(targetPrefix.size());
+                break;
+            }
+            if (sep == std::string::npos) break;
+            pos = sep + 1;
+        }
+        if (spec.empty()) return {};
+
+        std::vector<size_t> bounds;
+        if (spec.size() > 2 && spec[0] == 'b' && spec[1] == ':') {
+            size_t p = 2;
+            while (p <= spec.size()) {
+                const auto comma = spec.find(',', p);
+                const auto tok = (comma == std::string::npos) ? spec.substr(p) : spec.substr(p, comma - p);
+                size_t val = 0;
+                if (!parseSizeT(tok, &val) || val > input.size()) return {};
+                if (!bounds.empty() && val < bounds.back()) return {};
+                bounds.push_back(val);
+                if (comma == std::string::npos) break;
+                p = comma + 1;
+            }
+            if (bounds.size() != totalChars + 1 || bounds.front() != 0 || bounds.back() != input.size()) return {};
+        } else {
+            struct Part { char kind; size_t rawLen; size_t textLen; };
+            std::vector<Part> parts;
+            size_t sumRaw = 0, sumText = 0;
+            size_t p = 0;
+            while (p <= spec.size()) {
+                const auto comma = spec.find(',', p);
+                const auto tok = (comma == std::string::npos) ? spec.substr(p) : spec.substr(p, comma - p);
+                const auto c1 = tok.find(':');
+                const auto c2 = (c1 == std::string::npos) ? std::string::npos : tok.find(':', c1 + 1);
+                if (c1 != 1 || c2 == std::string::npos) return {};
+                const char kind = tok[0];
+                if (kind != 'p' && kind != 'e') return {};
+                size_t rawLen = 0, textLen = 0;
+                if (!parseSizeT(tok.substr(c1 + 1, c2 - c1 - 1), &rawLen) ||
+                    !parseSizeT(tok.substr(c2 + 1), &textLen) || rawLen == 0 || textLen == 0) return {};
+                parts.push_back({kind, rawLen, textLen});
+                sumRaw += rawLen;
+                sumText += textLen;
+                if (comma == std::string::npos) break;
+                p = comma + 1;
+            }
+            if (sumRaw != input.size() || sumText != text.size()) return {};
+            const auto schema = getCurrentSchema();
+            bounds.reserve(totalChars + 1);
+            bounds.push_back(0);
+            size_t rawOff = 0, textOff = 0;
+            for (const auto& part : parts) {
+                const auto rawSub = input.substr(rawOff, part.rawLen);
+                const auto textSub = text.substr(textOff, part.textLen);
+                if (part.kind == 'p') {
+                    resolveChinesePieceBounds(ctx, schema, rawSub, textSub, rawOff, &bounds);
+                } else {
+                    std::vector<size_t> subOffs;
+                    if (!utf16ByteOffsets(textSub, &subOffs) || subOffs.size() < 2) return {};
+                    const size_t m = subOffs.size() - 1;
+                    for (size_t i = 1; i <= m; ++i) {
+                        bounds.push_back(rawOff + (i * part.rawLen) / m);
+                    }
+                }
+                rawOff += part.rawLen;
+                textOff += part.textLen;
+            }
+            if (bounds.size() != totalChars + 1 || bounds.back() != input.size()) return {};
+        }
+
+        std::vector<std::string> result;
+        result.reserve(bounds.size() + 2);
+        result.push_back(input);
+        result.push_back(text);
+        for (size_t b : bounds) result.push_back(std::to_string(b));
+        return result;
+    }
+
     // Editable suffix only: confirmed segments stay owned by Rime and are never replayed.
     // Only expose mappings which Rime can prove: one BMP Chinese character for
-    // each exact syllable of the complete first candidate. Ambiguous mappings
-    // must leave the live composition untouched.
+    // each exact syllable of the complete first candidate, or a cyime_mixed candidate
+    // with exact per-piece metadata. Ambiguous mappings leave the live composition untouched.
     std::vector<std::string> sentenceEditSnapshot() {
         if (!rime || !session_id_ || rime::T9ProcessorRequire()) return {};
         auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
@@ -445,7 +653,10 @@ public:
         if (!segment.menu || segment.start != 0 || segment.end != ctx->input().size()) return {};
         auto candidate = segment.menu->GetCandidateAt(0);
         if (!candidate) return {};
-        if (composition.GetConfirmedPosition() != 0 && candidate->type() != "cyime_sentence_edit") return {};
+        const bool isMixedEdit = candidate->type() == "mixed" || candidate->type() == "cyime_mixed_edit";
+        if (composition.GetConfirmedPosition() != 0 && candidate->type() != "cyime_sentence_edit" &&
+            candidate->type() != "cyime_mixed_edit") return {};
+        if (isMixedEdit) return mixedSentenceEditSnapshot(ctx, candidate);
         auto phrase = rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(candidate));
         if (!phrase || !phrase->is_exact_match() || phrase->text() != candidate->text()) return {};
         const auto& text = phrase->text();
@@ -553,25 +764,34 @@ public:
             if (ctx->composition().empty() || !ctx->composition().back().menu) return;
             auto menu = ctx->composition().back().menu;
             menu->Prepare(500);
+            std::vector<std::string> asciiExtras;
+            std::set<std::string> seenAscii;
             for (size_t i = 0; i < menu->candidate_count(); ++i) {
                 auto candidate = menu->GetCandidateAt(i);
                 if (!candidate) continue;
                 auto phrase = rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(candidate));
-                if (!phrase || !phrase->is_exact_match() || phrase->start() != 0 || phrase->end() == 0 ||
-                    phrase->end() > query.size() || phrase->text() != candidate->text()) continue;
-                const auto& text = phrase->text();
-                size_t characters = 0;
-                bool valid = true;
-                for (size_t p = 0; p < text.size(); p += 3, ++characters) {
-                    if (static_cast<unsigned char>(text[p]) < 0xe4 || static_cast<unsigned char>(text[p]) > 0xe9 ||
-                        p + 2 >= text.size() || (static_cast<unsigned char>(text[p + 1]) & 0xc0) != 0x80 ||
-                        (static_cast<unsigned char>(text[p + 2]) & 0xc0) != 0x80) { valid = false; break; }
+                if (phrase && phrase->is_exact_match() && phrase->start() == 0 && phrase->end() > 0 &&
+                    phrase->end() <= query.size() && phrase->text() == candidate->text()) {
+                    const auto& text = phrase->text();
+                    size_t characters = 0;
+                    if (isPureCjkUtf8(text, &characters)) {
+                        const auto spans = phrase->spans();
+                        if (phrase->code().size() == characters && spans.Count() == characters &&
+                            spans.start() == 0 && spans.end() == phrase->end()) {
+                            result.push_back(std::to_string(phrase->end()) + "\t" + text);
+                            continue;
+                        }
+                    }
                 }
-                const auto spans = phrase->spans();
-                if (valid && characters > 0 && phrase->code().size() == characters && spans.Count() == characters &&
-                    spans.start() == 0 && spans.end() == phrase->end())
-                    result.push_back(std::to_string(phrase->end()) + "\t" + text);
+                if (candidate->start() == 0 && candidate->end() == query.size() &&
+                    isPrintableAsciiToken(candidate->text()) && seenAscii.insert(candidate->text()).second) {
+                    asciiExtras.push_back(std::to_string(query.size()) + "\t" + candidate->text());
+                }
             }
+            if (isPrintableAsciiToken(query) && seenAscii.insert(query).second) {
+                asciiExtras.push_back(std::to_string(query.size()) + "\t" + query);
+            }
+            for (const auto& extra : asciiExtras) result.push_back(extra);
         };
         const auto firstWord = result.size();
         appendCandidates(code);
@@ -607,11 +827,61 @@ public:
             begin >= end || end + 2 >= snapshot.size() || code.empty() != replacement.empty()) return false;
         auto source = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
         auto ctx = source->context();
-        auto original = rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(
-            ctx->composition().back().menu->GetCandidateAt(0)));
-        if (!original || !original->language()) return false;
+        auto topCandidate = ctx->composition().back().menu->GetCandidateAt(0);
+        if (!topCandidate) return false;
         const size_t start = std::stoul(snapshot[begin + 2]);
         const size_t finish = std::stoul(snapshot[end + 2]);
+        if (topCandidate->type() == "mixed" || topCandidate->type() == "cyime_mixed_edit") {
+            std::vector<size_t> textOffs;
+            if (!utf16ByteOffsets(sentence, &textOffs) || end >= textOffs.size()) return false;
+            const auto nextInput = input.substr(0, start) + code + input.substr(finish);
+            if (nextInput.empty()) {
+                ctx->set_input("");
+                ctx->set_property("cyime_mixed_meta", "");
+                return true;
+            }
+            const auto nextSentence = sentence.substr(0, textOffs[begin]) + replacement + sentence.substr(textOffs[end]);
+            std::vector<size_t> newBounds;
+            newBounds.reserve(snapshot.size() + replacement.size());
+            for (size_t i = 0; i <= begin; ++i) newBounds.push_back(std::stoul(snapshot[i + 2]));
+            if (!replacement.empty()) {
+                std::vector<size_t> repOffs;
+                if (!utf16ByteOffsets(replacement, &repOffs) || repOffs.size() < 2) return false;
+                const size_t repChars = repOffs.size() - 1;
+                size_t cjkChars = 0;
+                if (isPureCjkUtf8(replacement, &cjkChars) && cjkChars == repChars && !code.empty()) {
+                    resolveChinesePieceBounds(ctx, getCurrentSchema(), code, replacement, start, &newBounds);
+                } else {
+                    for (size_t i = 1; i <= repChars; ++i) {
+                        newBounds.push_back(start + (i * code.size()) / repChars);
+                    }
+                }
+            }
+            for (size_t i = end + 1; i + 2 < snapshot.size(); ++i) {
+                newBounds.push_back(start + code.size() + std::stoul(snapshot[i + 2]) - finish);
+            }
+            std::string boundSpec = "b:";
+            for (size_t i = 0; i < newBounds.size(); ++i) {
+                if (i > 0) boundSpec.push_back(',');
+                boundSpec += std::to_string(newBounds[i]);
+            }
+            auto edited = rime::New<rime::SimpleCandidate>("cyime_mixed_edit", 0, nextInput.size(), nextSentence, "");
+            rime::Segment segment(0, nextInput.size());
+            segment.status = rime::Segment::kSelected;
+            segment.menu = rime::New<rime::Menu>();
+            segment.menu->AddTranslation(rime::New<rime::UniqueTranslation>(edited));
+            segment.menu->Prepare(1);
+            rime::Composition combined;
+            combined.Reset(nextInput);
+            combined.push_back(std::move(segment));
+            ctx->set_input(nextInput);
+            ctx->set_composition(std::move(combined));
+            ctx->set_property("cyime_mixed_meta", nextInput + "\x1d" + nextSentence + "\x1e" + boundSpec);
+            ctx->BeginEditing();
+            return true;
+        }
+        auto original = rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(topCandidate));
+        if (!original || !original->language()) return false;
         if (code.empty()) {
             const auto next = input.substr(0, start) + input.substr(finish);
             if (next.empty()) {
@@ -1450,6 +1720,8 @@ public:
             // Not in that dictionary (another translator's word): Rime's own deletion by the owning translator.
             if (sentence && sentence->components().size() > 1) return 0;
             if (!context->DeleteCandidate(nativeIndex)) return 0;
+            // DeleteCandidate 只通知词典：词典不认这个词时（别的翻译器的词）它不刷新，候选栏要再按一个键才变。
+            context->RefreshNonConfirmedComposition();
         }
         return stillOffered(context, text) ? 1 : 3;
     }

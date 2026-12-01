@@ -101,32 +101,76 @@ object BackupManager {
         com.kingzcheung.xime.clipboard.ClipboardExport.order(
             items.filter { !it.sensitive && (includeHistory || it.isPinned || inGroup(it)) }, includePinned = true)
 
-    /** 本机要备份的剪贴板记录，写成 JSON；没有可带的或读不到时为 null（不影响其余备份）。 */
-    private fun clipboardBackupJson(context: Context, includeHistory: Boolean): String? = runCatching {
+    internal sealed interface ClipboardEntryRead {
+        data object Absent : ClipboardEntryRead
+        data object TooLarge : ClipboardEntryRead
+        data class Present(val json: String) : ClipboardEntryRead
+    }
+
+    sealed interface ClipboardRestoreStatus {
+        data object Absent : ClipboardRestoreStatus
+        data class Imported(
+            val added: Int,
+            val pinned: Int,
+            val existing: Int,
+            val notSaved: Int,
+            val trimmed: Int,
+        ) : ClipboardRestoreStatus
+        data object TooLarge : ClipboardRestoreStatus
+        data class Failed(val reason: String?) : ClipboardRestoreStatus
+    }
+
+    data class BackupExportReport(
+        val fileCount: Int,
+        val clipboardWarning: String? = null,
+    )
+
+    data class BackupImportReport(
+        val clipboardStatus: ClipboardRestoreStatus = ClipboardRestoreStatus.Absent,
+    )
+
+    /** 本机要备份的剪贴板记录，写成 JSON；没有可带的返回 null，读取失败返回错误说明。 */
+    private fun clipboardBackupJson(context: Context, includeHistory: Boolean): Pair<String?, String?> = runCatching {
         val all = kotlinx.coroutines.runBlocking {
             com.kingzcheung.xime.clipboard.ClipboardManager.getInstance(context).exportItems()
         }
         val items = clipboardBackupItems(all, includeHistory)
-        if (items.isEmpty()) return@runCatching null
+        if (items.isEmpty()) return@runCatching null to null
         java.io.StringWriter().also { out ->
             com.kingzcheung.xime.clipboard.ClipboardExport.write(items,
                 com.kingzcheung.xime.clipboard.ClipboardExportFormat.JSON, out, System.currentTimeMillis())
-        }.toString()
-    }.onFailure { Log.w(TAG, "clipboard backup skipped", it) }.getOrNull()
+        }.toString() to null
+    }.getOrElse {
+        Log.w(TAG, "clipboard backup skipped", it)
+        null to "剪贴板记录读取失败，未包含在本次备份中"
+    }
 
-    /** 备份包里的剪贴板记录；没有（旧备份）或太大时为 null。 */
-    internal fun clipboardEntry(bytes: ByteArray): String? = ZipInputStream(bytes.inputStream()).use { input ->
-        generateSequence { input.nextEntry }.firstOrNull { incomingEntry(it.name) == CLIPBOARD_ENTRY } ?: return null
+    /** 区分旧备份无剪贴板条目、条目过大超限、以及正常读取三种情况。 */
+    internal fun readClipboardEntry(bytes: ByteArray): ClipboardEntryRead =
+        readClipboardEntry(bytes.inputStream())
+
+    internal fun readClipboardEntry(archiveFile: File): ClipboardEntryRead =
+        readClipboardEntry(archiveFile.inputStream().buffered())
+
+    private fun readClipboardEntry(stream: java.io.InputStream): ClipboardEntryRead = ZipInputStream(stream).use { input ->
+        generateSequence { input.nextEntry }.firstOrNull { incomingEntry(it.name) == CLIPBOARD_ENTRY }
+            ?: return ClipboardEntryRead.Absent
         val out = java.io.ByteArrayOutputStream()
         val chunk = ByteArray(64 * 1024)
         while (true) {
             val read = input.read(chunk)
             if (read < 0) break
             out.write(chunk, 0, read)
-            if (out.size() > com.kingzcheung.xime.clipboard.ClipboardImport.MAX_FILE_BYTES) return null
+            if (out.size() > com.kingzcheung.xime.clipboard.ClipboardImport.MAX_FILE_BYTES) {
+                return ClipboardEntryRead.TooLarge
+            }
         }
-        out.toString(Charsets.UTF_8.name())
+        ClipboardEntryRead.Present(out.toString(Charsets.UTF_8.name()))
     }
+
+    /** 备份包里的剪贴板记录；没有（旧备份）或太大时为 null。 */
+    internal fun clipboardEntry(bytes: ByteArray): String? =
+        (readClipboardEntry(bytes) as? ClipboardEntryRead.Present)?.json
 
     /** 分类词库目录（[CellDictionaryManager.store]）。 */
     internal const val CELLS_DIR = "cell-dictionaries"
@@ -159,6 +203,8 @@ object BackupManager {
             relative == EnglishWordMemory.FILE_NAME ||
             relative == EnglishWordMemory.FREQ_FILE_NAME ||
             relative == EnglishWordMemory.DEMOTED_FILE_NAME ||
+            // 设置页「删掉的候选」：旧版本长按删掉、现在还屏蔽着的候选（九键、26 键各一份）
+            relative == "t9-suppressed-v1.txt" || relative == "cyime-hidden-candidates.txt" ||
             relative == "cyime_zh_word_freq.txt" ||
             // 补充词库生成的 user_cyime_cells_* 由补充词库设置重建，不算个人词库
             (relative.startsWith("user_") && !relative.startsWith("user_cyime_cells_") && relative.endsWith(".dict.yaml"))
@@ -247,11 +293,41 @@ object BackupManager {
     }
 
     /** 导出到用户选择的文档 Uri。 */
-    fun exportTo(context: Context, uri: Uri, includePersonal: Boolean, includeClipboardHistory: Boolean = false): Result<Int> = runCatching {
-        val clipboard = clipboardBackupJson(context, includeClipboardHistory)
+    fun exportTo(context: Context, uri: Uri, includePersonal: Boolean, includeClipboardHistory: Boolean = false): Result<BackupExportReport> = runCatching {
+        val (clipboard, clipboardWarning) = clipboardBackupJson(context, includeClipboardHistory)
         val output = context.contentResolver.openOutputStream(uri, "wt") ?: error("无法写入所选位置")
-        output.use { writeLocalBackup(context, it, includePersonal, clipboard) }
+        val count = output.use { writeLocalBackup(context, it, includePersonal, clipboard) }
+        BackupExportReport(fileCount = count, clipboardWarning = clipboardWarning)
     }.onFailure { Log.e(TAG, "exportTo failed", it) }
+
+    /** 流式暂存用户选择的备份包到私有缓存文件，避免大型备份占满应用堆内存；不是 CJIME 备份时拒绝并清理暂存。 */
+    fun stageBackup(context: Context, uri: Uri): Result<File> {
+        val staged = File(context.cacheDir, "pending-backup-${java.util.UUID.randomUUID()}.zip")
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                staged.outputStream().buffered().use { output ->
+                    val chunk = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read < 0) break
+                        total += read
+                        require(total <= MAX_ARCHIVE_BYTES) { "备份文件过大" }
+                        output.write(chunk, 0, read)
+                    }
+                }
+            } ?: error("无法读取所选文件")
+            require(isCyimeBackup(staged)) { "所选文件不是 CJIME 备份" }
+            staged
+        }.onFailure {
+            discardStagedBackup(staged)
+        }
+    }
+
+    /** 清理取消、失败或已完成的暂存备份文件。 */
+    fun discardStagedBackup(file: File?) {
+        runCatching { if (file != null && file.isFile) file.delete() }
+    }
 
     /** 读取用户选择的备份包；不是 CyIME 备份时拒绝，避免把任意 zip 解进 rime 目录。 */
     fun readBackup(context: Context, uri: Uri): Result<ByteArray> = runCatching {
@@ -272,22 +348,62 @@ object BackupManager {
         bytes
     }
 
-    internal fun isCyimeBackup(bytes: ByteArray): Boolean = runCatching {
-        ZipInputStream(bytes.inputStream()).use { input ->
+    internal fun isCyimeBackup(bytes: ByteArray): Boolean = isCyimeBackup(bytes.inputStream())
+
+    internal fun isCyimeBackup(archiveFile: File): Boolean = runCatching {
+        isCyimeBackup(archiveFile.inputStream().buffered())
+    }.getOrDefault(false)
+
+    private fun isCyimeBackup(stream: java.io.InputStream): Boolean = runCatching {
+        ZipInputStream(stream).use { input ->
             generateSequence { input.nextEntry }.any { incomingEntry(it.name) == META_PREFIX + "settings.json" }
         }
     }.getOrDefault(false)
 
+    /** 从暂存文件恢复备份并在结束时清理暂存，保持低堆内存峰值。 */
+    suspend fun importBackup(context: Context, archiveFile: File): Result<BackupImportReport> = try {
+        restoreArchive(context, archiveFile).onFailure { return Result.failure(it) }
+        val clipboardStatus = importClipboardEntry(context) { readClipboardEntry(archiveFile) }
+        finalizeImport(context, clipboardStatus)
+    } finally {
+        discardStagedBackup(archiveFile)
+    }
+
     /** 恢复后重新部署 Rime 并刷新自定义布局缓存，使设置立即生效。 */
-    suspend fun importBackup(context: Context, bytes: ByteArray): Result<Unit> {
+    suspend fun importBackup(context: Context, bytes: ByteArray): Result<BackupImportReport> {
         restoreArchive(context, bytes).onFailure { return Result.failure(it) }
-        // 剪贴板记录合并进来，已有的不重复；这一步失败不算恢复失败。
-        runCatching {
-            clipboardEntry(bytes)?.let { json ->
-                com.kingzcheung.xime.clipboard.ClipboardManager.getInstance(context)
-                    .importItems(com.kingzcheung.xime.clipboard.ClipboardImport.parse(json))
+        val clipboardStatus = importClipboardEntry(context) { readClipboardEntry(bytes) }
+        return finalizeImport(context, clipboardStatus)
+    }
+
+    private suspend fun importClipboardEntry(
+        context: Context,
+        readEntry: () -> ClipboardEntryRead,
+    ): ClipboardRestoreStatus = runCatching {
+        when (val entry = readEntry()) {
+            ClipboardEntryRead.Absent -> ClipboardRestoreStatus.Absent
+            ClipboardEntryRead.TooLarge -> ClipboardRestoreStatus.TooLarge
+            is ClipboardEntryRead.Present -> {
+                val imported = com.kingzcheung.xime.clipboard.ClipboardManager.getInstance(context)
+                    .importItems(com.kingzcheung.xime.clipboard.ClipboardImport.parse(entry.json))
+                ClipboardRestoreStatus.Imported(
+                    added = imported.added,
+                    pinned = imported.pinned,
+                    existing = imported.existing,
+                    notSaved = imported.notSaved,
+                    trimmed = imported.trimmed,
+                )
             }
-        }.onFailure { Log.w(TAG, "restore clipboard failed", it) }
+        }
+    }.getOrElse {
+        Log.w(TAG, "restore clipboard failed", it)
+        ClipboardRestoreStatus.Failed(it.message)
+    }
+
+    private suspend fun finalizeImport(
+        context: Context,
+        clipboardStatus: ClipboardRestoreStatus,
+    ): Result<BackupImportReport> {
         runCatching { CustomKeyboardLayouts.load(context) }
             .onFailure { Log.w(TAG, "reload custom layouts failed", it) }
         runCatching { com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.getInstance(context).reload() }
@@ -298,12 +414,25 @@ object BackupManager {
         runCatching { DoublePinyinSchemes.install(context, SchemaManager.getRimeDir(context)) }
             .onFailure { Log.w(TAG, "regenerate double pinyin schemes failed", it) }
         val deployed = runCatching { com.kingzcheung.xime.rime.RimeConfigHelper.redeploy(context) }.getOrDefault(false)
-        return if (deployed) Result.success(Unit)
+        return if (deployed) Result.success(BackupImportReport(clipboardStatus = clipboardStatus))
         else Result.failure(Exception("设置已恢复，但输入方案重新部署失败，请在方案设置中重新部署"))
     }
 
     /** 校验 zip 条目路径并解压覆盖（rime 文件 + META 元数据路由），Android 入口。 */
-    fun restoreArchive(context: Context, bytes: ByteArray): Result<Unit> {
+    fun restoreArchive(context: Context, bytes: ByteArray): Result<Unit> =
+        restoreArchiveInternal(context) { filesDir, store ->
+            BackupRestoreTransaction.restore(filesDir, store, bytes)
+        }
+
+    fun restoreArchive(context: Context, archiveFile: File): Result<Unit> =
+        restoreArchiveInternal(context) { filesDir, store ->
+            BackupRestoreTransaction.restore(filesDir, store, archiveFile)
+        }
+
+    private fun restoreArchiveInternal(
+        context: Context,
+        execute: (File, BackupPreferenceStore) -> Result<Unit>,
+    ): Result<Unit> {
         val filesDir = context.filesDir
         val store = object : BackupPreferenceStore {
             override fun validate(json: ByteArray) { parsePrefs(json) }
@@ -321,7 +450,7 @@ object BackupManager {
             }
         }
         return com.kingzcheung.xime.rime.RimeEngine.getInstance().restoreUserData {
-            BackupRestoreTransaction.restore(filesDir, store, bytes)
+            execute(filesDir, store)
         }.onSuccess {
             Log.i(TAG, "Restore done -> ${filesDir.path}")
         }.onFailure { e ->

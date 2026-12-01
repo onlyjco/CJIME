@@ -47,6 +47,21 @@ class ClipboardImages private constructor(private val context: Context) {
         @Volatile private var instance: ClipboardImages? = null
         private const val MEDIA_SETTLE_MS = 1_000L
         private const val KEY_RECENT_PHOTOS_ALL = "recent_photos_all"
+        private const val IMAGE_DIRECTORY = "clipboard_images"
+        /** Image keys kept out of clearing and the recent budget: fixed ones and ones in a group (members are "groupId\tkey"). */
+        private fun keptKeys(boardPrefs: android.content.SharedPreferences): Set<String> =
+            boardPrefs.getStringSet("pins", emptySet()).orEmpty().toSet() +
+                boardPrefs.getStringSet("group_members", emptySet()).orEmpty().map { it.substringAfter('\t') }.filter { it.startsWith("image:") }
+
+        private fun keptNames(keys: Set<String>): Set<String> = keys.mapNotNull { key ->
+            key.removePrefix("image:").takeIf { it != key }?.let { Uri.parse(it).lastPathSegment } }.toSet()
+
+        /** Copied image files neither fixed nor in a group: what storage settings counts as clipboard history. */
+        fun unkeptFiles(context: Context): List<File> {
+            val kept = keptNames(keptKeys(context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE)))
+            return File(context.filesDir, IMAGE_DIRECTORY).listFiles().orEmpty().filter { it.isFile && it.name !in kept }
+        }
+
         fun getInstance(context: Context): ClipboardImages = instance ?: synchronized(this) {
             instance ?: ClipboardImages(context.applicationContext).also { instance = it }
         }
@@ -61,7 +76,9 @@ class ClipboardImages private constructor(private val context: Context) {
     private val pinListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "pins" || key == "group_members") refresh()
     }
-    private val directory = File(context.cacheDir, "clipboard_images")
+    // 11-29: in filesDir, not cacheDir. Clearing the cache (storage settings or the system) used to delete
+    // fixed and grouped images too. Same folder name: the FileProvider URIs and the saved keys stay valid.
+    private val directory = File(context.filesDir, IMAGE_DIRECTORY)
     private val _images = MutableStateFlow<List<ClipboardImage>>(emptyList())
     val images = _images.asStateFlow()
     private val previewState = ClipboardImagePreviewState(prefs.getString("last_dismissed_preview_copy_v2", null))
@@ -82,6 +99,7 @@ class ClipboardImages private constructor(private val context: Context) {
     private var mediaSizes = emptyMap<String, Long>()
     private val mediaHashCache = LinkedHashMap<String, String>(64, 0.75f, true)
     private var hidden = prefs.getStringSet("hidden_images", emptySet()).orEmpty().toSet()
+    private val unavailableUris = mutableSetOf<String>()
     private var observing = false
     private var expiry: Job? = null
     private val cachedSources = mutableMapOf<String, ClipboardImage>()
@@ -118,6 +136,8 @@ class ClipboardImages private constructor(private val context: Context) {
         boardPrefs.registerOnSharedPreferenceChangeListener(pinListener)
         scope.launch {
             mutex.withLock {
+                moveOutOfCache()
+                var normalizedAny = false
                 history = runCatching {
                     val array = JSONArray(prefs.getString("history", "[]"))
                     (0 until array.length()).mapNotNull { index ->
@@ -126,13 +146,19 @@ class ClipboardImages private constructor(private val context: Context) {
                             val item = array.getJSONObject(index)
                             val uri = item.getString("uri")
                             val name = Uri.parse(uri).lastPathSegment ?: return@runCatching null
-                            if (!File(directory, name).isFile) null
-                            else ClipboardImage(uri, item.getString("mime"), item.getLong("time"),
-                                source = item.optString("src").ifEmpty { null },
-                                sha256 = item.optString("sha").ifEmpty { null })
+                            val file = File(directory, name)
+                            if (!file.isFile || file.length() <= 0L) null
+                            else {
+                                val normalizedUri = normalizeOwnedUri(uri, file)
+                                if (normalizedUri != uri) normalizedAny = true
+                                ClipboardImage(normalizedUri, item.getString("mime"), item.getLong("time"),
+                                    source = item.optString("src").ifEmpty { null },
+                                    sha256 = item.optString("sha").ifEmpty { null })
+                            }
                         }.getOrNull()
                     }
                 }.getOrDefault(emptyList())
+                if (normalizedAny) save()
                 publish()
             }
             refresh()
@@ -182,6 +208,7 @@ class ClipboardImages private constructor(private val context: Context) {
             runCatching {
                 val image = prepare(ClipboardImage(uri.toString(), mimeType, timestamp))
                 mutex.withLock {
+                    unavailableUris.remove(image.uri)
                     hidden = hidden - image.uri
                     prefs.edit().putStringSet("hidden_images", hidden).apply()
                     history = retainHistory(listOf(image.copy(timestamp = timestamp)) + history.filterNot { it.uri == image.uri })
@@ -220,21 +247,52 @@ class ClipboardImages private constructor(private val context: Context) {
         return items.filter { "image:${it.uri}" in pins || recent++ < RECENT_CLIPBOARD_IMAGE_LIMIT }
     }
 
-    /** Images kept out of the recent budget: fixed ones and ones in a group (group members are "groupId\tkey"). */
-    private fun pinnedKeys(): Set<String> = boardPrefs.getStringSet("pins", emptySet()).orEmpty().toSet() +
-        boardPrefs.getStringSet("group_members", emptySet()).orEmpty().map { it.substringAfter('\t') }.filter { it.startsWith("image:") }
+    /** Images kept out of the recent budget: fixed ones and ones in a group. */
+    private fun pinnedKeys(): Set<String> = keptKeys(boardPrefs)
+
+    /** Readers may still hold a granted URI: delete only files no record uses that are [ageMs] old. Call under [mutex]. */
+    private fun reclaimUnreferenced(ageMs: Long = 24 * 60 * 60_000L) {
+        val retained = history.mapNotNull { Uri.parse(it.uri).lastPathSegment }.toSet() + pinnedNames()
+        directory.listFiles()?.filter { it.isFile && it.name !in retained && it.lastModified() < System.currentTimeMillis() - ageMs }
+            ?.forEach { it.delete() }
+    }
+
+    private fun pinnedNames(): Set<String> = keptNames(pinnedKeys())
+
+    /**
+     * Copies made before 11-29 are in cacheDir; move them once, keeping their names. Call under [mutex],
+     * before the saved history is read (it drops records whose file is missing).
+     */
+    private fun moveOutOfCache() {
+        val old = File(context.cacheDir, IMAGE_DIRECTORY)
+        val files = old.listFiles() ?: return
+        directory.mkdirs()
+        files.filter { it.isFile }.forEach { file ->
+            val target = File(directory, file.name)
+            // A complete copy from an earlier run whose delete failed is already there.
+            val moved = target.isFile || file.renameTo(target) ||
+                runCatching { file.copyTo(target) }.onFailure { target.delete() }.isSuccess
+            if (moved) file.delete()
+        }
+        old.delete()
+    }
 
     suspend fun prepare(image: ClipboardImage): ClipboardImage = withContext(Dispatchers.IO) {
         mutex.withLock {
             val source = Uri.parse(image.uri)
             val ownName = source.lastPathSegment
-            if (source.authority == "${context.packageName}.fileprovider" && source.pathSegments.firstOrNull() == "clipboard_images" && ownName != null && File(directory, ownName).isFile) {
-                if (history.none { it.uri == image.uri && it.timestamp == image.timestamp }) {
-                    history = retainHistory(listOf(image) + history.filter { it.uri != image.uri })
+            val isOwnProvider = source.authority == "${context.packageName}.fileprovider" &&
+                (source.pathSegments.firstOrNull() == IMAGE_DIRECTORY ||
+                    (source.pathSegments.size >= 3 && source.pathSegments[0] == "files" && source.pathSegments[1] == IMAGE_DIRECTORY))
+            val ownFile = if (isOwnProvider && ownName != null) File(directory, ownName) else null
+            if (ownFile != null && ownFile.isFile && ownFile.length() > 0L) {
+                val normalized = image.copy(uri = normalizeOwnedUri(image.uri, ownFile))
+                if (history.none { it.uri == normalized.uri && it.timestamp == normalized.timestamp }) {
+                    history = retainHistory(listOf(normalized) + history.filter { it.uri != normalized.uri && it.uri != image.uri })
                     save()
                     publish()
                 }
-                return@withLock image
+                return@withLock normalized
             }
             // 按地址加复制时间记：有的应用每次复制都用同一个地址放不同的图，只按地址认会一直拿到第一次那张（#174）。
             val sourceKey = "${image.timestamp}:${image.uri}"
@@ -280,10 +338,7 @@ class ClipboardImages private constructor(private val context: Context) {
                     mimeType = mime, source = image.uri, sha256 = hash)
                 history = retainHistory(listOf(cached) + history)
                 cachedSources[sourceKey] = cached
-                // Readers may still hold a granted URI. Reclaim only old, unreferenced files.
-                val retained = history.mapNotNull { Uri.parse(it.uri).lastPathSegment }.toSet()
-                directory.listFiles()?.filter { it.name !in retained && it.lastModified() < System.currentTimeMillis() - 24 * 60 * 60_000L }
-                    ?.forEach { it.delete() }
+                reclaimUnreferenced()
                 evictOverBudget(keep = setOf(file.name))
                 save()
                 publish()
@@ -294,6 +349,63 @@ class ClipboardImages private constructor(private val context: Context) {
 
     private fun cachedFile(image: ClipboardImage): File? =
         Uri.parse(image.uri).lastPathSegment?.let { File(directory, it) }
+
+    /** 把旧构建因 filepaths.xml 未更新产生的 /files/clipboard_images/ URI 归一化回 /clipboard_images/。 */
+    private fun normalizeOwnedUri(uri: String, file: File): String {
+        val legacyPrefix = "content://${context.packageName}.fileprovider/files/$IMAGE_DIRECTORY/"
+        if (!uri.startsWith(legacyPrefix)) return uri
+        return runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file).toString()
+        }.getOrDefault(uri)
+    }
+
+    private fun isUriUnavailable(parsed: Uri): Boolean {
+        val ownName = parsed.lastPathSegment
+        val isOwnProvider = parsed.authority == "${context.packageName}.fileprovider" &&
+            (parsed.pathSegments.firstOrNull() == IMAGE_DIRECTORY ||
+                (parsed.pathSegments.size >= 3 && parsed.pathSegments[0] == "files" && parsed.pathSegments[1] == IMAGE_DIRECTORY))
+        if (isOwnProvider) {
+            val file = ownName?.let { File(directory, it) } ?: return true
+            return !file.isFile || file.length() <= 0L
+        }
+        if (parsed.scheme == "file") {
+            val file = parsed.path?.let(::File) ?: return true
+            return !file.isFile || file.length() <= 0L
+        }
+        if (parsed.scheme == "content") {
+            return runCatching {
+                context.contentResolver.openAssetFileDescriptor(parsed, "r")?.use { it.length == 0L } ?: true
+            }.getOrDefault(true)
+        }
+        return false
+    }
+
+    /** 图片卡片解码失败时异步核实是否已从磁盘/相册删除；若确实不可读则立即剔除，避免残留空白卡片。 */
+    fun pruneUnavailable(uri: String) {
+        if (uri.isBlank()) return
+        scope.launch {
+            val parsed = runCatching { Uri.parse(uri) }.getOrNull() ?: return@launch
+            if (!isUriUnavailable(parsed)) return@launch
+            mutex.withLock {
+                var changed = unavailableUris.add(uri)
+                val nextHistory = history.filterNot { it.uri == uri }
+                if (nextHistory.size != history.size) {
+                    history = nextHistory
+                    save()
+                    changed = true
+                }
+                val nextMedia = media.filterNot { it.uri == uri }
+                if (nextMedia.size != media.size) {
+                    media = nextMedia
+                    changed = true
+                }
+                if (changed) {
+                    dismissPreview(uri)
+                    publish()
+                }
+            }
+        }
+    }
 
     /** A history copy with the same bytes. Old records without a hash are hashed only when the size matches. */
     private fun findSameContent(hash: String, size: Long): ClipboardImage? = history.firstOrNull { item ->
@@ -351,6 +463,24 @@ class ClipboardImages private constructor(private val context: Context) {
         } }
     }
 
+    /**
+     * Storage settings 「剪贴板历史 清空」: drop the copied images that are neither fixed nor in a group,
+     * like the text history. Their files go too, except ones copied in the last ten minutes (a receiving app may
+     * still be reading a granted URI); those are reclaimed later.
+     */
+    fun clearUnkept() {
+        scope.launch { mutex.withLock {
+            val kept = pinnedKeys()
+            val dropped = history.filterNot { "image:${it.uri}" in kept }
+            if (dropped.isEmpty()) return@withLock
+            dropped.forEach { dismissPreview(it.uri) }
+            history = history - dropped.toSet()
+            cachedSources.entries.removeAll { entry -> dropped.any { it.uri == entry.value.uri } }
+            reclaimUnreferenced(10 * 60_000L)
+            save()
+            publish()
+        } }
+    }
     /** Hide gallery entries and remove copied references; never delete the user's photos or granted files. */
     fun removeImages(uris: Set<String>) {
         scope.launch { mutex.withLock {
@@ -372,6 +502,14 @@ class ClipboardImages private constructor(private val context: Context) {
 
     private suspend fun refreshNow() {
         mutex.withLock {
+            // 同步剔除磁盘文件已丢失或空文件的历史项，避免残留空白图片卡片。
+            val aliveHistory = history.filter { item ->
+                cachedFile(item)?.let { it.isFile && it.length() > 0L } == true
+            }
+            if (aliveHistory.size != history.size) {
+                history = aliveHistory
+                save()
+            }
             // Disabling the automatic feed does not discard explicitly pinned images.
             val includeRecent = recentScreenshotsEnabled()
             val queried = if (hasPhotoAccess()) runCatching { queryRecentScreenshots(includeRecent) }
@@ -464,9 +602,21 @@ class ClipboardImages private constructor(private val context: Context) {
     private fun queryRecentScreenshots(includeRecent: Boolean): Pair<List<ClipboardImage>, Map<String, Long>> {
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val pathColumn = if (AndroidPlatform.mediaStoreDownloads) MediaStore.Images.Media.RELATIVE_PATH else null
+        val pendingColumn = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) MediaStore.MediaColumns.IS_PENDING else null
+        val trashedColumn = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) MediaStore.MediaColumns.IS_TRASHED else null
         val columns = listOfNotNull(MediaStore.Images.Media._ID, MediaStore.Images.Media.MIME_TYPE,
             MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.BUCKET_DISPLAY_NAME, MediaStore.Images.Media.SIZE, pathColumn).toTypedArray()
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME, MediaStore.Images.Media.SIZE,
+            pathColumn, pendingColumn, trashedColumn).toTypedArray()
+        val pathIdx = pathColumn?.let { columns.indexOf(it) } ?: -1
+        val pendingIdx = pendingColumn?.let { columns.indexOf(it) } ?: -1
+        val trashedIdx = trashedColumn?.let { columns.indexOf(it) } ?: -1
+        fun rowUsable(cursor: android.database.Cursor): Boolean {
+            if (cursor.getLong(5) <= 0L) return false
+            if (pendingIdx >= 0 && cursor.getInt(pendingIdx) != 0) return false
+            if (trashedIdx >= 0 && cursor.getInt(trashedIdx) != 0) return false
+            return true
+        }
         val sizes = HashMap<String, Long>()
         val filter = ScreenshotImageSource.queryFilter(MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.BUCKET_DISPLAY_NAME, pathColumn)
@@ -484,9 +634,10 @@ class ClipboardImages private constructor(private val context: Context) {
                 var scanned = 0
                 while (scanned < ScreenshotImageSource.MAX_QUERY_ROWS && cursor.moveToNext()) {
                     scanned++
+                    if (!rowUsable(cursor)) continue
                     val mime = cursor.getString(1) ?: continue
                     if (mime.startsWith("image/") && ScreenshotImageSource.matches(cursor.getString(3),
-                            cursor.getString(4), if (pathColumn != null) cursor.getString(6) else null)) {
+                            cursor.getString(4), if (pathIdx >= 0) cursor.getString(pathIdx) else null)) {
                         val uri = ContentUris.withAppendedId(collection, cursor.getLong(0)).toString()
                         sizes[uri] = cursor.getLong(5)
                         add(ClipboardImage(uri, mime, cursor.getLong(2) * 1000, "截图"))
@@ -495,7 +646,7 @@ class ClipboardImages private constructor(private val context: Context) {
             }
         } else emptyList()
         val shown = if (includeRecent && recentPhotosWanted())
-            ScreenshotImageSource.withRecentPhotos(screenshots, queryRecentPhotos(collection, columns, sizes)) else screenshots
+            ScreenshotImageSource.withRecentPhotos(screenshots, queryRecentPhotos(collection, columns, sizes, pendingIdx, trashedIdx)) else screenshots
         val found = shown.mapTo(mutableSetOf()) { it.uri }
         val pinned = ScreenshotImageSource.pinnedMediaImages(pinnedKeys()).filterNot { it.uri in found || it.uri in hidden }
         // A lower recent limit must never evict an explicitly fixed image. Fetch only
@@ -516,6 +667,7 @@ class ClipboardImages private constructor(private val context: Context) {
                     var scanned = 0
                     while (scanned < batch.size && cursor.moveToNext()) {
                         scanned++
+                        if (!rowUsable(cursor)) continue
                         val mime = cursor.getString(1)?.takeIf { it.startsWith("image/") } ?: continue
                         val rowSize = cursor.getLong(5)
                         byId[cursor.getLong(0)].orEmpty().forEach { source ->
@@ -530,7 +682,10 @@ class ClipboardImages private constructor(private val context: Context) {
     }
 
     /** The newest few pictures in the photo library, any folder: one small sorted query, no filter. */
-    private fun queryRecentPhotos(collection: Uri, columns: Array<String>, sizes: MutableMap<String, Long>): List<ClipboardImage> {
+    private fun queryRecentPhotos(
+        collection: Uri, columns: Array<String>, sizes: MutableMap<String, Long>,
+        pendingIdx: Int, trashedIdx: Int,
+    ): List<ClipboardImage> {
         val args = Bundle().apply {
             putStringArray(android.content.ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DATE_ADDED))
             putInt(android.content.ContentResolver.QUERY_ARG_SORT_DIRECTION, android.content.ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
@@ -541,6 +696,9 @@ class ClipboardImages private constructor(private val context: Context) {
         }.use { cursor ->
             buildList {
                 while (size < ScreenshotImageSource.RECENT_PHOTO_LIMIT && cursor.moveToNext()) {
+                    if (cursor.getLong(5) <= 0L) continue
+                    if (pendingIdx >= 0 && cursor.getInt(pendingIdx) != 0) continue
+                    if (trashedIdx >= 0 && cursor.getInt(trashedIdx) != 0) continue
                     val mime = cursor.getString(1)?.takeIf { it.startsWith("image/") } ?: continue
                     val uri = ContentUris.withAppendedId(collection, cursor.getLong(0)).toString()
                     sizes[uri] = cursor.getLong(5)
@@ -563,7 +721,7 @@ class ClipboardImages private constructor(private val context: Context) {
 
     private fun publish() {
         val screenshotsEnabled = recentScreenshotsEnabled()
-        val publishedImages = retainedClipboardImages(history, media, pinnedKeys(), hidden)
+        val publishedImages = retainedClipboardImages(history, media, pinnedKeys(), hidden + unavailableUris)
         _boardSnapshot.value = ClipboardImageBoardSnapshot(
             publishedImages, screenshotsEnabled, screenshotsEnabled && recentPhotosWanted())
         _recentScreenshotsEnabled.value = screenshotsEnabled

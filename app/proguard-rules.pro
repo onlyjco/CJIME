@@ -39,3 +39,7 @@
 # OCR native bindings construct these classes and access their members by name.
 -keep class ai.onnxruntime.** { *; }
 -keep class org.opencv.** { *; }
+# 九键主体 T9KeyboardContent 和它的 lambda 钉住，不让 R8 往里内联、不改参数表（防止正式包寄存器超 256 导致闪退）。
+-keepclassmembers,allowobfuscation,allowshrinking class com.kingzcheung.xime.ui.keyboard.T9KeyboardLayoutKt {
+    *** T9KeyboardContent*(...);
+}

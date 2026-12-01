@@ -79,9 +79,10 @@ internal fun retainedClipboardImages(
     pinnedKeys: Set<String>, hiddenUris: Set<String>,
 ): List<ClipboardImage> {
     var recent = 0
+    val canonicalHidden = hiddenUris.mapTo(hashSetOf(), ::canonicalMediaUri)
     val (keptCopied, keptShots) = withoutFeedDuplicates(copied, screenshots, pinnedKeys)
     return (keptCopied + keptShots).distinctBy { it.uri }
-        .filterNot { it.uri in hiddenUris }
+        .filterNot { it.uri in hiddenUris || canonicalMediaUri(it.uri) in canonicalHidden }
         .sortedByDescending { it.timestamp }
         .filter { "image:${it.uri}" in pinnedKeys || recent++ < RECENT_CLIPBOARD_IMAGE_LIMIT }
 }

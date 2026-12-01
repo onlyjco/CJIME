@@ -398,6 +398,10 @@ private fun CandidatePageContent(
                     val rowWidthUnits = with(LocalDensity.current) {
                         ExpandedCandidatePager.rowWidthUnits(maxWidth.toPx(), density * fontScale * candidateTextSize / 18f)
                     }
+                    val primaryCandidateText = state.candidates.firstOrNull()?.text
+                    val diffAccentColor = com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.accent
+                        ?: state.railAccentColor.takeIf { it != Color.Unspecified }
+                        ?: Color(0xFF1A73E8)
                     val candidateRows = remember(state.candidates, rowWidthUnits, showComments) {
                         // Only layout measurements omit annotations; selection keeps the original entry.
                         val all = state.candidates.map { RimeCandidate(it.text, if (showComments) it.comment else "") }
@@ -425,6 +429,9 @@ private fun CandidatePageContent(
                             FlexRow(Modifier.fillMaxWidth(), horizontalSpacing = 6.dp, verticalSpacing = 0.dp) {
                                 row.forEachIndexed { colIndex, entry ->
                                     if (colIndex > 0) FlexRowDivider(dividerColor)
+                                    val diffIndices = if (entry.globalIndex > 0) {
+                                        alternativeSentenceDiffIndices(entry.text, primaryCandidateText)
+                                    } else emptyList()
                                     CandidatePageItem(
                                         entry = entry,
                                         textSizeSp = candidateTextSize,
@@ -432,6 +439,8 @@ private fun CandidatePageContent(
                                         onClick = { callbacks.onCandidateSelect(entry) },
                                         onLongClick = { callbacks.onCandidateLongPress?.invoke(entry) },
                                         textColor = state.textColor,
+                                        diffIndices = diffIndices,
+                                        diffAccentColor = diffAccentColor,
                                         modifier = Modifier.testTag("expanded-candidate:${entry.globalIndex}")
                                     )
                                 }
@@ -573,10 +582,13 @@ private fun CandidatePageItem(
     onLongClick: (() -> Unit)? = null,
     showComment: Boolean = false,
     textSizeSp: Int = 18,
+    diffIndices: List<Int> = emptyList(),
+    diffAccentColor: Color = Color(0xFF1A73E8),
 ) {
     val displayComment = if (showComment) entry.comment.replace("~", "") else ""
-    val annotated = remember(entry.text, displayComment, textColor, textSizeSp) {
+    val annotated = remember(entry.text, displayComment, textColor, textSizeSp, diffIndices, diffAccentColor) {
         buildAnnotatedString {
+            val shown = com.kingzcheung.xime.settings.PhraseLineBreaks.shown(entry.text)
             withStyle(
                 SpanStyle(
                     color = textColor,
@@ -584,7 +596,16 @@ private fun CandidatePageItem(
                     fontFamily = AppFonts.candidateFontFamily
                 )
             ) {
-                append(com.kingzcheung.xime.settings.PhraseLineBreaks.shown(entry.text))
+                append(shown)
+            }
+            if (diffIndices.isNotEmpty() && shown.length == entry.text.length) {
+                val diffStyle = SpanStyle(
+                    color = diffAccentColor,
+                    fontWeight = FontWeight.Medium,
+                )
+                diffIndices.forEach { pos ->
+                    if (pos in shown.indices) addStyle(diffStyle, pos, pos + 1)
+                }
             }
             if (displayComment.isNotEmpty()) {
                 withStyle(

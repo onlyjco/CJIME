@@ -126,14 +126,13 @@ local function remember(word)
             kept[#kept + 1] = w
         end
     end
-    local tmp = dir .. FILE .. ".tmp"
+    local tmp = dir .. FILE .. "." .. tostring(math.floor(os.clock() * 1000000)) .. ".tmp"
     local f = io.open(tmp, "w")
     if not f then return end
     for i = #kept, 1, -1 do f:write(kept[i], "\n") end
     f:close()
     if not os.rename(tmp, dir .. FILE) then
-        os.remove(dir .. FILE)
-        os.rename(tmp, dir .. FILE)
+        os.remove(tmp)
     end
 end
 
@@ -179,7 +178,7 @@ local function bump_freq(word)
         order = trimmed
     end
     freq_cache.order = order
-    local tmp = dir .. FREQ_FILE .. ".tmp"
+    local tmp = dir .. FREQ_FILE .. "." .. tostring(math.floor(os.clock() * 1000000)) .. ".tmp"
     local f = io.open(tmp, "w")
     if not f then return end
     for _, k in ipairs(order) do
@@ -188,8 +187,7 @@ local function bump_freq(word)
     end
     f:close()
     if not os.rename(tmp, dir .. FREQ_FILE) then
-        os.remove(dir .. FREQ_FILE)
-        os.rename(tmp, dir .. FREQ_FILE)
+        os.remove(tmp)
     end
     freq_cache.key = nil
 end

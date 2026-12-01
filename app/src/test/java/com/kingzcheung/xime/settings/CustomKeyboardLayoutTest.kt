@@ -60,10 +60,10 @@ class CustomKeyboardLayoutTest {
         // qw、er 两组：点按的代表字母和长按选的另一个字母都能打（不用整表 xlit，xlit 会把 wen 解成“额”）。
         assertEquals(listOf("derive/[w]/q/", "derive/[r]/e/"), rules.takeLast(2))
         assertFalse(rules.any { it.startsWith("xlit/abcdefghijklmnopqrstuvwxyz/") })
-        // 合并键方案把 26 键自动纠错规则标为 /correction，避免 shou→hsou→hso 经 as 合并撞成零惩罚 hao。
-        assertTrue(rules.any { it.startsWith("derive/([zcs])h(") && it.endsWith("/correction") })
-        assertTrue(rules.any { it == "derive/([rtsdghkzc])o(u|ng)\$/\$1o/correction" })
-        // v/u 等正常转换规则不标 /correction。
+        // 拼错的写法降成 fuzz（as 合并时 hso 撞上 hao，haole 出瘦了）；它前面的 v/u 写法仍是 derive。
+        assertTrue(rules.contains("fuzz/([zcs])h([aeiu])\$/\$1\$2h/"))
+        assertFalse(rules.any { it.startsWith("derive/([zcs])h") })
+        assertTrue(rules.contains("derive/^([jqxy])u/\$1v/"))
         assertTrue(rules.any { it == "derive/^([nl])ve\$/\$1ue/" })
         assertEquals(layout.name, (entry(entry(node, "schema") as YamlMap, "name") as YamlScalar).content)
     }

@@ -29,7 +29,8 @@ class ClipboardBoardTest {
         assertFalse(clipboardMatches(text("こんにちは"), ClipboardFilter.ADDRESS))
     }
     @Test fun gridAdaptsToPanelWidthInsteadOfOrientation() {
-        assertEquals(1, clipboardColumnCount(240f))
+        assertEquals(1, clipboardColumnCount(180f))
+        assertEquals(2, clipboardColumnCount(240f))
         assertEquals(2, clipboardColumnCount(360f))
         assertEquals(3, clipboardColumnCount(500f))
         assertEquals(5, clipboardColumnCount(1000f))

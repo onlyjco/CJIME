@@ -40,6 +40,9 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
     @Volatile
     private var searchInFavorites: Boolean = false
 
+    /** 按正文缓存拼音首字母与九键码检索键；随正文更新/删除自动失效，避免每次搜索重算。 */
+    private val searchKeyCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+
     init {
         load()
     }
@@ -52,7 +55,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
     }
 
     fun addCard(card: ClipboardCard): Boolean = when (card) {
-        is ClipboardCard.Text -> addText(card.item.text, card.item.code)
+        is ClipboardCard.Text -> if (card.item.sensitive) false else addText(card.item.text, card.item.code)
         is ClipboardCard.Image -> addImage(card.item)
     }
 
@@ -160,6 +163,23 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         }
     }
 
+    /** 按用户拖动结果持久化常用语显示顺序；仅调整传入集合的相对槽位，未参与排序的条目保持原位。 */
+    fun reorder(orderedKeys: List<String>) {
+        if (orderedKeys.size < 2) return
+        synchronized(lock) {
+            val current = _items.value
+            val byKey = current.associateBy { it.key }
+            val orderedPresent = orderedKeys.distinct().mapNotNull { byKey[it] }
+            if (orderedPresent.size < 2) return
+            val movedKeys = orderedPresent.mapTo(hashSetOf()) { it.key }
+            val iterator = orderedPresent.iterator()
+            val updated = current.map { card -> if (card.key in movedKeys) iterator.next() else card }
+            if (updated != current) {
+                saveLocked(updated)
+            }
+        }
+    }
+
     fun removeMatching(card: ClipboardCard) {
         synchronized(lock) {
             val current = _items.value
@@ -214,6 +234,17 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
 
     fun isSearchInFavorites(): Boolean = searchInFavorites
 
+    private fun cachedSearchKey(text: String): Pair<String, String> =
+        searchKeyCache.computeIfAbsent(text) {
+            val key = ClipboardSearch.key(text, AndroidPinyinInitials::initialOf)
+            key to ClipboardSearch.t9Digits(key)
+        }
+
+    private fun pruneSearchKeyCache(list: List<ClipboardCard>) {
+        val activeTexts = list.mapNotNullTo(hashSetOf()) { (it as? ClipboardCard.Text)?.item?.text }
+        searchKeyCache.keys.retainAll(activeTexts)
+    }
+
     /**
      * 按正常剪贴板一致的口径搜索收藏内容（原文、拼音首字母、T9 数字、编码或图片标签）。
      */
@@ -233,9 +264,9 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                     if (display.isNotEmpty() && (text.contains(display, ignoreCase = true) ||
                             card.item.code.contains(display, ignoreCase = true))) return@filter true
                     if (textPart.isNotEmpty() && text.contains(textPart, ignoreCase = true)) return@filter true
-                    val recordKey = ClipboardSearch.key(text, AndroidPinyinInitials::initialOf)
+                    val (recordKey, recordT9) = cachedSearchKey(text)
                     (combinedKey.isNotEmpty() && recordKey.contains(combinedKey, ignoreCase = true)) ||
-                        (t9Key.isNotEmpty() && ClipboardSearch.t9Digits(recordKey).contains(t9Key))
+                        (t9Key.isNotEmpty() && recordT9.contains(t9Key))
                 }
                 is ClipboardCard.Image -> display.isNotEmpty() && card.item.label.contains(display, ignoreCase = true)
             }
@@ -271,23 +302,88 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
 
     private fun copyLocalImageIfOwned(uriString: String): String? {
         val dir = File(context.filesDir, FAVORITE_IMAGES_DIR).apply { mkdirs() }
+        val ownProviderPrefix = "content://${context.packageName}.fileprovider/clipboard_images/"
+        val legacyProviderPrefix = "content://${context.packageName}.fileprovider/files/clipboard_images/"
         val sourceFile = when {
             uriString.startsWith("file://") ->
                 runCatching { File(android.net.Uri.parse(uriString).path ?: return null) }.getOrNull()
-            uriString.startsWith("content://${context.packageName}.fileprovider/clipboard_images/") -> {
+            uriString.startsWith(ownProviderPrefix) || uriString.startsWith(legacyProviderPrefix) -> {
                 val name = android.net.Uri.parse(uriString).lastPathSegment ?: return null
-                File(File(context.cacheDir, "clipboard_images"), name)
+                File(File(context.filesDir, "clipboard_images"), name).takeIf { it.isFile }
+                    ?: File(File(context.cacheDir, "clipboard_images"), name)
             }
             else -> null
-        } ?: return null
-        if (!sourceFile.isFile) return null
-        if (sourceFile.parentFile?.canonicalPath == dir.canonicalPath) return uriString
-        val ext = sourceFile.extension.takeIf { it.isNotBlank() }?.let { ".$it" } ?: ".jpg"
-        val dest = File(dir, "fav_${System.currentTimeMillis()}_${sourceFile.name.hashCode().toUInt()}$ext")
-        return runCatching {
-            sourceFile.copyTo(dest, overwrite = true)
-            android.net.Uri.fromFile(dest).toString()
-        }.getOrNull()
+        }
+        if (sourceFile != null) {
+            if (!sourceFile.isFile || sourceFile.length() <= 0L) return null
+            if (sourceFile.parentFile?.canonicalPath == dir.canonicalPath) return uriString
+            val ext = sourceFile.extension.takeIf { it.isNotBlank() }?.let { ".$it" } ?: ".jpg"
+            val dest = File(dir, "fav_${System.currentTimeMillis()}_${sourceFile.name.hashCode().toUInt()}$ext")
+            return runCatching {
+                sourceFile.copyTo(dest, overwrite = true)
+                android.net.Uri.fromFile(dest).toString()
+            }.getOrNull()
+        }
+        if (uriString.startsWith("content://")) {
+            val parsed = runCatching { android.net.Uri.parse(uriString) }.getOrNull() ?: return null
+            val mime = runCatching { context.contentResolver.getType(parsed) }.getOrNull()
+            val ext = when (mime) {
+                "image/png" -> ".png"
+                "image/webp" -> ".webp"
+                "image/gif" -> ".gif"
+                "image/heic" -> ".heic"
+                "image/avif" -> ".avif"
+                else -> ".jpg"
+            }
+            val dest = File(dir, "fav_${System.currentTimeMillis()}_${uriString.hashCode().toUInt()}$ext")
+            return runCatching {
+                val copied = context.contentResolver.openInputStream(parsed)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                } ?: 0L
+                if (copied > 0L) android.net.Uri.fromFile(dest).toString()
+                else {
+                    dest.delete()
+                    null
+                }
+            }.onFailure { dest.delete() }.getOrNull()
+        }
+        return null
+    }
+
+    private fun isLocalImageMissing(uriString: String): Boolean {
+        val parsed = runCatching { android.net.Uri.parse(uriString) }.getOrNull() ?: return true
+        val ownProviderPrefix = "content://${context.packageName}.fileprovider/clipboard_images/"
+        val legacyProviderPrefix = "content://${context.packageName}.fileprovider/files/clipboard_images/"
+        return when {
+            uriString.startsWith("file://") -> {
+                val file = parsed.path?.let(::File) ?: return true
+                !file.isFile || file.length() <= 0L
+            }
+            uriString.startsWith(ownProviderPrefix) || uriString.startsWith(legacyProviderPrefix) -> {
+                val name = parsed.lastPathSegment ?: return true
+                val primary = File(File(context.filesDir, "clipboard_images"), name)
+                val legacy = File(File(context.cacheDir, "clipboard_images"), name)
+                !(primary.isFile && primary.length() > 0L) && !(legacy.isFile && legacy.length() > 0L)
+            }
+            else -> false
+        }
+    }
+
+    /** 常用语/收藏图片解码失败时核实是否已失效，失效则从列表移除避免显示空白卡片。 */
+    fun pruneUnavailable(uriString: String) {
+        if (uriString.isBlank()) return
+        val missing = isLocalImageMissing(uriString) || (uriString.startsWith("content://") && runCatching {
+            val parsed = android.net.Uri.parse(uriString)
+            context.contentResolver.openAssetFileDescriptor(parsed, "r")?.use { it.length == 0L } ?: true
+        }.getOrDefault(true))
+        if (!missing) return
+        synchronized(lock) {
+            val current = _items.value
+            val remaining = current.filterNot { it is ClipboardCard.Image && it.item.uri == uriString }
+            if (remaining.size != current.size) {
+                saveLocked(remaining)
+            }
+        }
     }
 
     fun reload() {
@@ -339,7 +435,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                         TYPE_IMAGE -> {
                             val rawUri = obj.optString("uri", "")
                             val uri = normalizeRestoredImageUri(rawUri)
-                            if (uri.isNotEmpty()) {
+                            if (uri.isNotEmpty() && !isLocalImageMissing(uri)) {
                                 add(
                                     ClipboardCard.Image(
                                         ClipboardImage(
@@ -360,6 +456,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             }
         }.getOrDefault(emptyList())
         _items.value = parsed
+        pruneSearchKeyCache(parsed)
         val validKeys = parsed.mapTo(mutableSetOf()) { it.key }
         _pinnedKeys.value = prefs.getStringSet(KEY_PINNED, emptySet()).orEmpty().intersect(validKeys)
     }
@@ -383,6 +480,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
 
     private fun saveLocked(list: List<ClipboardCard>) {
         _items.value = list
+        pruneSearchKeyCache(list)
         val validKeys = list.mapTo(mutableSetOf()) { it.key }
         val filteredPins = _pinnedKeys.value.intersect(validKeys)
         val array = JSONArray()

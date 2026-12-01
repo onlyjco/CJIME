@@ -27,6 +27,8 @@ import com.kingzcheung.xime.ui.theme.MaterialLevel
 import com.kingzcheung.xime.ui.theme.VisualStyle
 import com.kingzcheung.xime.ui.theme.VisualStyles
 import com.kingzcheung.xime.ui.theme.KeyShape
+import com.kingzcheung.xime.ui.theme.keyDividerColor
+import com.kingzcheung.xime.ui.theme.keyDividerFrame
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.ui.theme.visualMaterial
 import com.kingzcheung.xime.ui.theme.visualEnvironment
@@ -103,24 +105,58 @@ internal fun KeyShapePicker(selected: KeyShape, onSelect: (KeyShape) -> Unit) {
     Column(Modifier.settingsSearchAnchor("按键形状", bleed = 6.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("按键形状：${shown.title}", style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary)
-        Text("所有布局的按键一起改。",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            when (shown) {
+                KeyShape.BORDERLESS -> "所有按键无间距、无边框，连成一体显示。"
+                KeyShape.DIVIDER_GRID -> "所有按键无间距拼接，仅保留细分割框。"
+                else -> "所有布局的按键一起改。"
+            },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         val palette = MaterialTheme.colorScheme
         val surface = keyboard?.background ?: palette.surface
         val accent = keyboard?.accent ?: palette.primary
         val key = keyboard?.key ?: palette.surfaceContainerHigh
         val ink = keyboard?.text ?: palette.onSurface
+        val fnKey = keyboard?.function ?: palette.surfaceContainerHighest
+        val fnInk = keyboard?.functionText ?: ink
         val radius = shown.radius(configured).dp
+        val seamless = shown.isSeamless
+        val keyGap = if (seamless) 0.dp else 5.dp
         val cardShape = RoundedCornerShape(16.dp)
+        val previewRows = listOf(
+            listOf("Q" to false, "W" to false, "E" to false, "R" to false),
+            listOf("A" to false, "S" to false, "D" to false, "⌫" to true),
+        )
         CompositionLocalProvider(LocalMaterialPalette provides MaterialPalette(surface, accent)) {
-            Row(Modifier.fillMaxWidth().testTag("key-shape-preview").clip(cardShape).background(surface)
-                .visualEnvironment(style).border(1.dp, accent.copy(alpha = .24f), cardShape).padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                listOf("A", "S", "D", "F").forEach { label ->
-                    Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(radius))
-                        .background(key)
-                        .visualMaterial(style, radius), contentAlignment = Alignment.Center) {
-                        Text(label, color = ink, fontSize = 16.sp)
+            Box(
+                Modifier.fillMaxWidth().testTag("key-shape-preview").clip(cardShape).background(surface)
+                    .visualEnvironment(style).border(1.dp, accent.copy(alpha = .24f), cardShape)
+                    .padding(10.dp),
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().height(81.dp).clip(RoundedCornerShape(if (seamless) 8.dp else 0.dp)),
+                    verticalArrangement = Arrangement.spacedBy(keyGap),
+                ) {
+                    previewRows.forEach { row ->
+                        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
+                            row.forEach { (label, isFn) ->
+                                val bg = if (isFn) fnKey else key
+                                val fg = if (isFn) fnInk else ink
+                                val keySurface = when {
+                                    shown.isBorderless -> Modifier
+                                    shown.hasDividerFrame -> Modifier.keyDividerFrame(keyDividerColor(ink))
+                                    else -> Modifier.visualMaterial(style, radius)
+                                }
+                                Box(
+                                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(radius))
+                                        .background(bg).then(keySurface),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(label, color = fg, fontSize = 15.sp)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -133,15 +169,25 @@ internal fun KeyShapePicker(selected: KeyShape, onSelect: (KeyShape) -> Unit) {
             valueRange = 0f..stops.lastIndex.toFloat(), steps = stops.size - 2,
             modifier = Modifier.fillMaxWidth().testTag("key-shape-slider")
                 .semantics { stateDescription = shown.title })
-        // Stop names under the track: first and last at the ends, the two middle ones evenly between, like the ticks.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            stops.forEach { shape ->
-                Text(shape.title, style = MaterialTheme.typography.bodySmall,
-                    color = if (shape == shown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        // Stop names under the track: clickable labels matching every slider tick from borderless to roundest.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            stops.forEachIndexed { index, shape ->
+                Text(
+                    shape.title,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    color = if (shape == shown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clickable {
+                        position = index.toFloat()
+                        if (shape != selected) onSelect(shape)
+                    }.padding(vertical = 2.dp),
+                )
             }
         }
     }
 }
 
-/** Slider stops from square to round. Same four stored shapes as before; only the order on screen is by radius. */
-internal val KEY_SHAPE_SLIDER_STOPS = listOf(KeyShape.SHARP, KeyShape.SQUARE, KeyShape.ROUNDED, KeyShape.ROUNDER)
+/** Slider stops from borderless/seamless to roundest. All stored IDs remain upgrade compatible. */
+internal val KEY_SHAPE_SLIDER_STOPS = listOf(
+    KeyShape.BORDERLESS, KeyShape.DIVIDER_GRID, KeyShape.SHARP, KeyShape.SQUARE, KeyShape.ROUNDED, KeyShape.ROUNDER,
+)

@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -50,7 +51,12 @@ std::shared_ptr<const T9NgramModel> T9NgramModel::Open(const std::string& path) 
   auto found = models.find(path);
   if (found != models.end()) return found->second;
   std::shared_ptr<T9NgramModel> model(new T9NgramModel());
-  if (path.empty() || !model->Map(path)) model.reset();
+  if (path.empty() || !model->Map(path)) {
+    model.reset();
+  } else {
+    static std::atomic<uint64_t> next_instance_id{1};
+    model->instance_id_ = next_instance_id.fetch_add(1, std::memory_order_relaxed);
+  }
   // A missing file is also remembered: installing a model takes effect after restart,
   // like the grammar, and the decoder never stats the file on every key.
   models[path] = model;
@@ -120,10 +126,11 @@ bool T9NgramModel::MapV2(const char* bytes) {
 bool T9NgramModel::MapV3(const char* bytes) {
   const Header3& h = *reinterpret_cast<const Header3*>(bytes);
   const uint64_t words = h.words, bigrams = h.bigrams, trigrams = h.trigrams;
+  if (h.version != cyime_t9_ngram::kVersion3 || h.tri_block_shift > 16) return false;
   const uint64_t blocks = (bigrams >> h.tri_block_shift) + 1;
-  const bool valid = h.version == cyime_t9_ngram::kVersion3 && h.hash_capacity &&
+  const bool valid = h.hash_capacity &&
       !(h.hash_capacity & (h.hash_capacity - 1)) && h.eos < words && h.bos < words &&
-      words <= cyime_t9_ngram::kMaxCompactWords && h.tri_block_shift <= 16 &&
+      words <= cyime_t9_ngram::kMaxCompactWords &&
       h.hash_offset + h.hash_capacity * sizeof(uint64_t) <= size_ &&
       h.word_offset + words * 3 * sizeof(int16_t) <= size_ &&
       h.begin_offset + (words + 1) * sizeof(uint32_t) <= size_ &&
@@ -216,20 +223,25 @@ double T9NgramModel::LogProb(int32_t history, int32_t word) const {
   return LnBackoff(history) + lower;
 }
 
+bool T9NgramModel::HasBigram(int32_t history, int32_t word) const {
+  if (history == kUnseen || word == kUnseen) return false;
+  return FindBigram(begin_[history], begin_[history + 1], static_cast<uint32_t>(word)) >= 0;
+}
+
 double T9NgramModel::LogProb3(int32_t history2, int32_t history, int32_t word) const {
   const double bigram = LogProb(history, word);
   if (history2 == kUnseen || history == kUnseen) return bigram;
   // The decoder scores every candidate word after one path before moving to the next path, so the
   // same (history2, history) pair comes many times in a row: remember its index per thread.
   struct PairMemo {
-    const T9NgramModel* model = nullptr;
+    uint64_t model_id = 0;
     int32_t history2 = 0, history = 0;
     int64_t pair = -1;
   };
   static thread_local PairMemo memo;
-  if (memo.model != this || memo.history2 != history2 || memo.history != history) {
+  if (memo.model_id != instance_id_ || memo.history2 != history2 || memo.history != history) {
     memo.pair = FindBigram(begin_[history2], begin_[history2 + 1], static_cast<uint32_t>(history));
-    memo.model = this;
+    memo.model_id = instance_id_;
     memo.history2 = history2;
     memo.history = history;
   }

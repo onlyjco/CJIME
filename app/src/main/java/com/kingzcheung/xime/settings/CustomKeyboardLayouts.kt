@@ -181,7 +181,7 @@ data class CustomKeyboardLayout(
                 ?: error("中文26键缺少拼写器配置")
             check(speller.value.contains("  algebra:")) { "中文26键缺少编码规则" }
             text = text.replaceRange(speller.range,
-                markTypoDerivationsAsCorrection(speller.value.trimEnd()) + "\n" + mergedRules() + "\n")
+                typoRulesAsFuzz(speller.value).trimEnd() + "\n" + mergedRules() + "\n")
             text = text.replace(Regex("(?m)^  prism:.*$"), "  prism: $id")
             if (!text.contains("  prism: $id")) text = text.replace("translator:\n", "translator:\n  prism: $id\n")
             val letters = "abcdefghijklmnopqrstuvwxyz"
@@ -191,19 +191,17 @@ data class CustomKeyboardLayout(
         return text
     }
     /**
-     * 合并键方案把 26 键模板的「### 自动纠错」段加上 /correction 标记：保留全部换位与省音容错，
-     * 同时避免纠错派生出的非合法串（如 shou → hsou → hso）再经合并键（as → a）变成零惩罚精确音节（hao），
-     * 进而反客为主顶替合法拼音（「好了很多」被「瘦了很多」压过）。
+     * 雾凇「自动纠错」那段拼错的写法（hzi → zhi、shou 写成 hsou 再省成 hso）原来是 derive，和打对的同权。26 键上这些写法
+     * 不是任何正确的拼音，合并键把组里的字母换成代表字母以后就撞上了：a、s 合并时 hso 成了 hao，haole 第二个是「瘦了」，
+     * haolea 首选「瘦了啊」，纠错全关也一样。合并键布局上把这段改成 fuzz：拼错的照样打得出，排在打对的后面，
+     * 同 14 键容错拼写降权。找不到这段的开头（abbrev 大写转小写那条或「### 自动纠错」）时原样不动。
      */
-    private fun markTypoDerivationsAsCorrection(spellerBlock: String): String {
-        val bareDerive = Regex("""^(\s*-\s*derive/[^/\r\n]+/[^/\r\n]*/)([ \t]*(?:#.*)?)$""")
-        var inTypoSection = false
-        return spellerBlock.lines().joinToString("\n") { line ->
-            if (line.contains("### 自动纠错")) inTypoSection = true
-            if (inTypoSection) {
-                bareDerive.matchEntire(line)?.let { m -> "${m.groupValues[1]}correction${m.groupValues[2]}" } ?: line
-            } else line
-        }
+    internal fun typoRulesAsFuzz(speller: String): String {
+        val at = speller.indexOf(TYPO_RULES_AFTER).takeIf { it >= 0 }
+            ?: speller.indexOf("### 自动纠错")
+        if (at < 0) return speller
+        val end = speller.indexOf('\n', at).let { if (it < 0) speller.length else it }
+        return speller.substring(0, end) + speller.substring(end).replace(Regex("(?m)^(\\s*)- derive/"), "\$1- fuzz/")
     }
     /**
      * 合并键的拼写规则：每组派生一条，把组里其他字母换成代表字母（键上第一个字母，点按送的就是它），原拼写保留。
@@ -214,6 +212,8 @@ data class CustomKeyboardLayout(
 
     companion object {
         const val EMPTY_SLOT = "_"
+        /** 雾凇方案「v u 转换」的最后一条；它后面到拼写器结束都是「自动纠错」的拼错写法。 */
+        internal const val TYPO_RULES_AFTER = "- abbrev/^(.*[A-Z].*)\$/\\L\$1/"
         /** 单键可调的最窄/最宽格数；再宽会挤压同排其它键的可点区域。 */
         const val MIN_WIDTH = 0.5f
         const val MAX_WIDTH = 3f

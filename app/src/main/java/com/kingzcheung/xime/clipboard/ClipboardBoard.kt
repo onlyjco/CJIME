@@ -61,7 +61,12 @@ internal fun legacyClipboardTextPinIds(storedPins: Set<String>): Set<Long> = sto
     .filter { it.startsWith("text:") }.mapNotNull { it.removePrefix("text:").toLongOrNull() }
     .filter { it > 0 }.toSet()
 
-internal fun clipboardColumnCount(widthDp: Float): Int = (widthDp / 160f).toInt().coerceIn(1, 5)
+/**
+ * 平铺模式列数：右侧功能栏占位后，悬浮键盘与横屏收窄键盘的内容区常见在 220–315dp 之间；
+ * 只要达到 200dp 即保底 2 列，避免平铺模式静默退化成和列表一样的单列。
+ */
+internal fun clipboardColumnCount(widthDp: Float): Int =
+    if (widthDp < 200f) 1 else (widthDp / 150f).toInt().coerceIn(2, 5)
 
 /**
  * Preference (board prefs): 列表显示（用户 11-14：有人想要剪贴板文字一条一横排；平铺 / 列表用顶栏按钮切换，记住上次）。

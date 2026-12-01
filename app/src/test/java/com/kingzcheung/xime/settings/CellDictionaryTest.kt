@@ -264,7 +264,7 @@ class CellDictionaryTest {
 
     @Test fun `every bundled dictionary is a valid pinyin table with one syllable per character`() {
         for (builtin in CellDictionaryCatalog.builtins) {
-            val text = File("src/main/assets/${builtin.asset}").readText()
+            val text = File("src/main/assets/${builtin.asset}").readText().replace("\r\n", "\n")
             assertTrue(builtin.id, text.contains("\nname: cell_${builtin.id}\n"))
             val rows = text.substringAfter("\n...\n").lines().filter { it.isNotBlank() }.map { it.split('\t') }
             assertTrue(builtin.id, rows.size >= 200)
@@ -275,7 +275,7 @@ class CellDictionaryTest {
     }
 
     @Test fun `bundled arknights dictionary is a valid pinyin table with the core community terms`() {
-        val text = File("src/main/assets/cell_dictionaries/cell_builtin_arknights.dict.yaml").readText()
+        val text = File("src/main/assets/cell_dictionaries/cell_builtin_arknights.dict.yaml").readText().replace("\r\n", "\n")
         assertTrue(text.contains("\nname: cell_builtin_arknights\n"))
         val rows = text.substringAfter("\n...\n").lines().filter { it.isNotBlank() }.map { it.split('\t') }
         assertTrue(rows.size > 1000)
@@ -323,7 +323,8 @@ class CellDictionaryTest {
         assertEquals(0, entry.skipped)
         assertTrue(entry.id.startsWith("local_"))
         val text = store.dictionaryFile(entry.id).readText()
-        assertTrue(text.endsWith("阿爸\ta ba\t100\n阿坝\ta ba\t100\n三月\tsan yue\t100\n世界\tshi jie\t100\n"))
+        // #773：Rime 词典留原权重。这里第三列是行号，每个词留第一次出现的那个。
+        assertTrue(text.endsWith("阿爸\ta ba\t0\n阿坝\ta ba\t1\n三月\tsan yue\t2\n世界\tshi jie\t3\n"))
         assertTrue(directoryHasNoTemp(store.directory))
         val rime = temp.newFolder()
         val schemas = listOf(SchemaMeta("rime_ice", "拼音"))

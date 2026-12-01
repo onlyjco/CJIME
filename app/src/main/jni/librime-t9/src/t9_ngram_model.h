@@ -37,10 +37,13 @@ class T9NgramModel {
   int32_t Eos() const { return eos_; }
   uint32_t Words() const { return words_count_; }
   uint32_t Version() const { return version_; }
+  uint64_t InstanceId() const { return instance_id_; }
   // First word of a composition: corpus frequency, or P(word | <s>) if sentence_start.
   double Start(int32_t word, bool sentence_start) const;
   // ln P(word | history). An unseen history backs off to the lower order.
   double LogProb(int32_t history, int32_t word) const;
+  // Whether (history, word) is an observed bigram in the model (not backed off to unigram).
+  bool HasBigram(int32_t history, int32_t word) const;
   // ln P(word | history2, history); without a trigram it backs off to the bigram.
   double LogProb3(int32_t history2, int32_t history, int32_t word) const;
   // A text that is not one model word (an entry never seen in the corpus, or a learned
@@ -91,6 +94,7 @@ class T9NgramModel {
   int64_t FindTrigram(uint64_t first, uint64_t last, uint32_t word) const;
 
   bool compact_ = false;
+  uint64_t instance_id_ = 0;
   uint32_t version_ = 0;
   uint32_t words_count_ = 0;
   int32_t eos_ = kUnseen;

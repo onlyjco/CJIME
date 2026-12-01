@@ -25,7 +25,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.random.Random
+import com.kingzcheung.xime.ui.theme.KeyShapes
 import com.kingzcheung.xime.ui.theme.VisualStyles
+import com.kingzcheung.xime.ui.theme.keyDividerColor
+import com.kingzcheung.xime.ui.theme.keyDividerFrame
 import com.kingzcheung.xime.ui.theme.visualMaterial
 import com.kingzcheung.xime.ui.theme.liquidGlassCap
 
@@ -62,16 +65,21 @@ internal fun Modifier.keyGlow(
 ): Modifier = composed {
     val visibility by rememberUpdatedState(glowVisibility.coerceIn(0f, 1f))
     val preferences = LocalKeyboardInputPreferences.current
+    val keyShape = KeyShapes.current
+    val dividerInk = com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.text
+        ?: androidx.compose.material3.MaterialTheme.colorScheme.onSurface
     // 液态玻璃（玻璃开着才生效）代替按键上的视觉样式；蜂窝布局的六边形键不画（高光按圆角矩形画）。
     val liquidCap = applyMaterial && liquid && preferences.frostedGlass.enabled && !LocalHoneycombKeys.current &&
         com.kingzcheung.xime.ui.theme.LiquidGlass.enabled(androidx.compose.ui.platform.LocalContext.current)
     val paintedCap = when {
+        keyShape.isBorderless -> cap
+        keyShape.hasDividerFrame -> if (applyMaterial && liquid) cap.keyDividerFrame(keyDividerColor(dividerInk)) else cap
         liquidCap -> Modifier.liquidGlassCap(cap, LocalKeyCornerRadius.current)
         applyMaterial -> cap.visualMaterial(VisualStyles.current, LocalKeyCornerRadius.current, materialLevel)
         else -> cap
     }
     val glowEnabled = preferences.keyGlowEnabled
-    val motionEnabled = preferences.keyAnimationEnabled && animateCap
+    val motionEnabled = preferences.keyAnimationEnabled && animateCap && !keyShape.isSeamless
     // 键缝动效：在键帽上登记位置、旁观按下；没开时是空的。放在键帽缩放之前，登记的是不缩放的位置。
     val gapSource = keyGapLightSource(gapLight, holdMillis = gapLightHoldMillis, trigger = gapLightTrigger,
         slideLit = slideLit == true)

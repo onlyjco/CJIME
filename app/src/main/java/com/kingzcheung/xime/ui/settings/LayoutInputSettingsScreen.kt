@@ -69,7 +69,7 @@ internal fun LayoutInputSettingsContent(category: LayoutInputCategory, onBack: (
                 })
                 SettingsSection(title = "混输", content = {
                     SettingsToggleItem(Icons.TwoTone.Abc, "中英混输",
-                        "全拼和双拼 26 键整句连打夹着英文单词时，自动识别并优先展示",
+                        "全拼、双拼及 14/17 键整句连打夹着英文单词时，自动识别并优先展示",
                         checked = settings.mixedInput, onCheckedChange = {
                             settings = settings.copy(mixedInput = it); settings.save(context)
                         }, costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.MIXED_INPUT)

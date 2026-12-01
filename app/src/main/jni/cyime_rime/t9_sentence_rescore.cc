@@ -2,15 +2,19 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <set>
+#include <sys/stat.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <rime/gear/poet.h>
@@ -278,6 +282,337 @@ class PersonalZhWordFreq {
   vector<string> pending_;
   std::unordered_map<string, uint32_t> counts_;
 };
+
+// Personal bilateral-context word-pair learning persisted by Kotlin in
+// `<user_data_dir>/cyime_context_pairs.tsv` after confirmed sentence-edit commits.
+constexpr double kContextPairHalfLifeMs = 45.0 * 86400.0 * 1000.0;
+constexpr double kContextPairBiasCapBoth = 2.0;
+constexpr double kContextPairBiasCapSingle = 0.6;
+constexpr double kContextPairTier1MinScore = 0.8;
+constexpr double kContextPairTier1MaxDeficit = -3.0;
+constexpr double kContextPairTier2MinScore = 2.5;
+constexpr int kContextPairTier2MinSessions = 2;
+constexpr double kContextPairTier2MinBias = 1.0;
+
+struct ContextPairRecord {
+  string schema_group;
+  string left_ctx;
+  string right_ctx;
+  string word_a;
+  string word_b;
+  double score_a = 0.0;
+  double score_b = 0.0;
+  int sessions_a = 0;
+  int sessions_b = 0;
+  int64_t updated_at_ms = 0;
+};
+
+struct PairBiasInfo {
+  double bias = 0.0;
+  double cand_score = 0.0;
+  double base_score = 0.0;
+  int cand_sessions = 0;
+  bool both_sides = false;
+};
+
+inline int64_t NowEpochMs() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+inline int CompareUtf8Bytes(const string& a, const string& b) {
+  const size_t n = std::min(a.size(), b.size());
+  const int cmp = n > 0 ? std::memcmp(a.data(), b.data(), n) : 0;
+  if (cmp != 0) return cmp;
+  return a.size() < b.size() ? -1 : (a.size() > b.size() ? 1 : 0);
+}
+
+inline bool EndsWith(const string& text, const string& suffix) {
+  return text.size() >= suffix.size() &&
+         std::memcmp(text.data() + (text.size() - suffix.size()), suffix.data(), suffix.size()) == 0;
+}
+
+inline bool StartsWith(const string& text, const string& prefix) {
+  return text.size() >= prefix.size() &&
+         std::memcmp(text.data(), prefix.data(), prefix.size()) == 0;
+}
+
+inline double ContextPairDecay(int64_t age_ms) {
+  if (age_ms <= 0) return 1.0;
+  static const double kLn2 = std::log(2.0);
+  return std::exp(-kLn2 * (static_cast<double>(age_ms) / kContextPairHalfLifeMs));
+}
+
+string TrailingHanSubstr(const string& text, size_t max_chars) {
+  if (text.empty() || max_chars == 0) return "";
+  vector<size_t> starts;
+  vector<bool> is_han;
+  for (size_t i = 0; i < text.size();) {
+    starts.push_back(i);
+    is_han.push_back(IsHanCodepoint(DecodeUtf8Codepoint(text, i)));
+  }
+  size_t count = 0;
+  size_t idx = starts.size();
+  while (idx > 0 && count < max_chars && is_han[idx - 1]) {
+    --idx;
+    ++count;
+  }
+  return count > 0 ? text.substr(starts[idx]) : "";
+}
+
+string LeadingHanSubstr(const string& text, size_t max_chars) {
+  if (text.empty() || max_chars == 0) return "";
+  size_t count = 0;
+  size_t end = 0;
+  for (size_t i = 0; i < text.size() && count < max_chars;) {
+    const size_t prev = i;
+    if (!IsHanCodepoint(DecodeUtf8Codepoint(text, i))) {
+      end = prev;
+      break;
+    }
+    end = i;
+    ++count;
+  }
+  return count > 0 ? text.substr(0, end) : "";
+}
+
+bool ExtractSingleSpanDiff(const string& base_text, const string& cand_text,
+                           string& out_left, string& out_right,
+                           string& out_base_word, string& out_cand_word) {
+  if (base_text == cand_text || base_text.empty() || cand_text.empty()) return false;
+  auto offsets = [](const string& s) {
+    vector<size_t> at{0};
+    for (size_t i = 0; i < s.size();) {
+      DecodeUtf8Codepoint(s, i);
+      at.push_back(std::min(i, s.size()));
+    }
+    return at;
+  };
+  const auto base_at = offsets(base_text);
+  const auto cand_at = offsets(cand_text);
+  const size_t nb = base_at.size() - 1;
+  const size_t nc = cand_at.size() - 1;
+  size_t pref = 0;
+  while (pref < nb && pref < nc) {
+    const size_t blen = base_at[pref + 1] - base_at[pref];
+    const size_t clen = cand_at[pref + 1] - cand_at[pref];
+    if (blen != clen || std::memcmp(base_text.data() + base_at[pref], cand_text.data() + cand_at[pref], blen) != 0)
+      break;
+    ++pref;
+  }
+  size_t suff = 0;
+  while (pref + suff < nb && pref + suff < nc) {
+    const size_t bi = nb - 1 - suff;
+    const size_t ci = nc - 1 - suff;
+    const size_t blen = base_at[bi + 1] - base_at[bi];
+    const size_t clen = cand_at[ci + 1] - cand_at[ci];
+    if (blen != clen || std::memcmp(base_text.data() + base_at[bi], cand_text.data() + cand_at[ci], blen) != 0)
+      break;
+    ++suff;
+  }
+  const size_t b_span = nb - pref - suff;
+  const size_t c_span = nc - pref - suff;
+  if (b_span < 1 || b_span > 4 || c_span < 1 || c_span > 4) return false;
+  out_base_word = base_text.substr(base_at[pref], base_at[nb - suff] - base_at[pref]);
+  out_cand_word = cand_text.substr(cand_at[pref], cand_at[nc - suff] - cand_at[pref]);
+  if (CountHanCharsIfPureHan(out_base_word) == 0 || CountHanCharsIfPureHan(out_cand_word) == 0) return false;
+  out_left = TrailingHanSubstr(base_text.substr(0, base_at[pref]), 3);
+  out_right = LeadingHanSubstr(base_text.substr(base_at[nb - suff]), 3);
+  return !out_left.empty() || !out_right.empty();
+}
+
+PairBiasInfo EvalPairBias(const vector<ContextPairRecord>& records,
+                          const string& schema_group,
+                          const string& query_left,
+                          const string& query_right,
+                          const string& cand_word,
+                          const string& base_word,
+                          int64_t now_ms) {
+  PairBiasInfo empty;
+  if (records.empty() || cand_word.empty() || base_word.empty() || cand_word == base_word) return empty;
+  const bool cand_is_a = CompareUtf8Bytes(cand_word, base_word) < 0;
+  const string& word_a = cand_is_a ? cand_word : base_word;
+  const string& word_b = cand_is_a ? base_word : cand_word;
+
+  bool has_both = false;
+  PairBiasInfo best_both;
+  size_t best_both_len = 0;
+
+  bool has_single = false;
+  PairBiasInfo best_single;
+  size_t best_single_len = 0;
+
+  for (const auto& rec : records) {
+    if (rec.schema_group != schema_group || rec.word_a != word_a || rec.word_b != word_b) continue;
+    const bool rec_left = !rec.left_ctx.empty();
+    const bool rec_right = !rec.right_ctx.empty();
+    if (!rec_left && !rec_right) continue;
+    if (rec_left && !EndsWith(query_left, rec.left_ctx)) continue;
+    if (rec_right && !StartsWith(query_right, rec.right_ctx)) continue;
+
+    const double decay = ContextPairDecay(now_ms - rec.updated_at_ms);
+    const double n_a = rec.score_a * decay;
+    const double n_b = rec.score_b * decay;
+    const double n_cand = cand_is_a ? n_a : n_b;
+    const double n_base = cand_is_a ? n_b : n_a;
+    const int sess_cand = cand_is_a ? rec.sessions_a : rec.sessions_b;
+    const double raw_bias = std::log((1.0 + n_cand) / (1.0 + n_base));
+    const size_t ctx_len = rec.left_ctx.size() + rec.right_ctx.size();
+
+    if (rec_left && rec_right) {
+      const double capped = std::max(-kContextPairBiasCapBoth, std::min(kContextPairBiasCapBoth, raw_bias));
+      if (!has_both || ctx_len > best_both_len) {
+        has_both = true;
+        best_both_len = ctx_len;
+        best_both = {capped, n_cand, n_base, sess_cand, true};
+      }
+    } else {
+      const double capped = std::max(-kContextPairBiasCapSingle, std::min(kContextPairBiasCapSingle, raw_bias));
+      if (!has_single || ctx_len > best_single_len) {
+        has_single = true;
+        best_single_len = ctx_len;
+        best_single = {capped, n_cand, n_base, sess_cand, false};
+      }
+    }
+  }
+  if (has_both) return best_both;
+  if (has_single) return best_single;
+  return empty;
+}
+
+std::unordered_set<string> CollectSingleCharPairTargets(const vector<ContextPairRecord>& records,
+                                                        const string& schema_group,
+                                                        const string& query_left,
+                                                        const string& query_right,
+                                                        const string& base_char,
+                                                        int64_t now_ms) {
+  std::unordered_set<string> targets;
+  if (records.empty() || base_char.empty()) return targets;
+  for (const auto& rec : records) {
+    if (rec.schema_group != schema_group) continue;
+    const bool base_is_a = (rec.word_a == base_char);
+    const bool base_is_b = (!base_is_a && rec.word_b == base_char);
+    if (!base_is_a && !base_is_b) continue;
+    const string& other = base_is_a ? rec.word_b : rec.word_a;
+    if (CountHanCharsIfPureHan(other) != 1) continue;
+    const bool rec_left = !rec.left_ctx.empty();
+    const bool rec_right = !rec.right_ctx.empty();
+    if (!rec_left && !rec_right) continue;
+    if (rec_left && !EndsWith(query_left, rec.left_ctx)) continue;
+    if (rec_right && !StartsWith(query_right, rec.right_ctx)) continue;
+    const double decay = ContextPairDecay(now_ms - rec.updated_at_ms);
+    const double n_other = (base_is_a ? rec.score_b : rec.score_a) * decay;
+    const double n_base = (base_is_a ? rec.score_a : rec.score_b) * decay;
+    if (n_other >= kContextPairTier1MinScore && n_other > n_base) {
+      targets.insert(other);
+    }
+  }
+  return targets;
+}
+
+class PersonalContextPairStore {
+ public:
+  static PersonalContextPairStore& Instance() {
+    static PersonalContextPairStore instance;
+    return instance;
+  }
+
+  void SetDir(const string& dir) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (dir_ == dir) return;
+    dir_ = dir;
+    last_mtime_ = 0;
+    last_size_ = -1;
+    last_stat_ms_.store(0, std::memory_order_release);
+    records_.clear();
+    generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  void MarkDirty() {
+    last_stat_ms_.store(0, std::memory_order_release);
+  }
+
+  void SyncSnapshot(vector<ContextPairRecord>& local_records, uint64_t& local_gen) {
+    const int64_t now_ms = NowEpochMs();
+    const int64_t prev_stat = last_stat_ms_.load(std::memory_order_acquire);
+    if (prev_stat == 0 || now_ms - prev_stat >= 400) {
+      CheckReload(now_ms);
+    }
+    const uint64_t cur = generation_.load(std::memory_order_acquire);
+    if (local_gen == cur) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    local_records = records_;
+    local_gen = generation_.load(std::memory_order_acquire);
+  }
+
+ private:
+  void CheckReload(int64_t now_ms) {
+    std::lock_guard<std::mutex> lock(mu_);
+    last_stat_ms_.store(now_ms, std::memory_order_release);
+    if (dir_.empty()) return;
+    const string path = dir_ + "/cyime_context_pairs.tsv";
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) {
+      if (!records_.empty() || last_size_ != -1) {
+        records_.clear();
+        last_mtime_ = 0;
+        last_size_ = -1;
+        generation_.fetch_add(1, std::memory_order_release);
+      }
+      return;
+    }
+    const int64_t mtime = static_cast<int64_t>(st.st_mtime);
+    const int64_t size = static_cast<int64_t>(st.st_size);
+    if (mtime == last_mtime_ && size == last_size_) return;
+    last_mtime_ = mtime;
+    last_size_ = size;
+    vector<ContextPairRecord> parsed;
+    std::ifstream in(path);
+    if (in.is_open()) {
+      string line;
+      while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        vector<string> cols;
+        size_t start = 0;
+        while (start <= line.size()) {
+          const size_t tab = line.find('\t', start);
+          if (tab == string::npos) {
+            cols.push_back(line.substr(start));
+            break;
+          }
+          cols.push_back(line.substr(start, tab - start));
+          start = tab + 1;
+        }
+        if (cols.size() < 10) continue;
+        if (cols[3].empty() || cols[4].empty() || cols[3] == cols[4]) continue;
+        ContextPairRecord rec;
+        rec.schema_group = std::move(cols[0]);
+        rec.left_ctx = std::move(cols[1]);
+        rec.right_ctx = std::move(cols[2]);
+        rec.word_a = std::move(cols[3]);
+        rec.word_b = std::move(cols[4]);
+        rec.score_a = std::strtod(cols[5].c_str(), nullptr);
+        rec.score_b = std::strtod(cols[6].c_str(), nullptr);
+        rec.sessions_a = static_cast<int>(std::strtol(cols[7].c_str(), nullptr, 10));
+        rec.sessions_b = static_cast<int>(std::strtol(cols[8].c_str(), nullptr, 10));
+        rec.updated_at_ms = static_cast<int64_t>(std::strtoll(cols[9].c_str(), nullptr, 10));
+        if (!std::isfinite(rec.score_a) || !std::isfinite(rec.score_b)) continue;
+        parsed.push_back(std::move(rec));
+      }
+    }
+    records_.swap(parsed);
+    generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  std::mutex mu_;
+  string dir_;
+  int64_t last_mtime_ = 0;
+  int64_t last_size_ = -1;
+  std::atomic<int64_t> last_stat_ms_{0};
+  std::atomic<uint64_t> generation_{1};
+  vector<ContextPairRecord> records_;
+};
 // Whether the typed letters read in full syllables without any correction, the last syllable included
 // (aniu reads a'niu, so the corrected 按钮 never leads 阿牛). Abbreviated or unreadable letters do not count,
 // except a mixed word's syllable typed whole (bzhan for B站), which is spelled as an abbreviation.
@@ -297,6 +632,250 @@ bool TypedReadsInFull(const SyllableGraph& graph) {
         }
   }
   return reached.count(end) > 0;
+}
+
+// Whether code[depth..] reads over the graph from pos to target without a fuzzy spelling (模糊音), corrections
+// allowed (2026-11-29). A corrected sentence that also needs a fuzzy syllable (aoxianle: 我想了, a for w and xian
+// for xiang) deviates from the letters twice, and the rules below charge it for both.
+bool ReadsWithoutFuzzy(const SyllableGraph& graph, const Code& code, size_t depth, size_t pos, size_t target) {
+  if (depth == code.size()) return pos == target;
+  const auto from = graph.edges.find(pos);
+  if (from == graph.edges.end()) return false;
+  for (const auto& to : from->second) {
+    if (to.first > target) continue;
+    const auto spelling = to.second.find(code[depth]);
+    if (spelling != to.second.end() && spelling->second.type != kFuzzySpelling &&
+        ReadsWithoutFuzzy(graph, code, depth + 1, to.first, target))
+      return true;
+  }
+  return false;
+}
+
+// The typed sentences nearest to a corrected one (2026-11-29): each run of corrected words is replaced by words the
+// letters spell as typed over the same span (up to three words, the dictionary's first few over each part). One
+// sentence takes the replacement of highest dictionary weight in every run; the others change one run to another
+// of its replacements. The caller lets the word model choose among them. Empty when a run has no typed reading.
+vector<an<Sentence>> TypedCounterparts(const T9ScriptQuery& q, const Sentence& fixed, const WordGraph* graph) {
+  vector<an<Sentence>> result;
+  if (!graph || !q.translator || fixed.start() != q.start) return result;
+  const auto& words = fixed.components();
+  const auto& lengths = fixed.word_lengths();
+  if (words.empty() || lengths.size() != words.size()) return result;
+  vector<size_t> at{0};
+  for (size_t length : lengths) at.push_back(at.back() + length);
+  auto typed_words = [&](size_t from, size_t to, size_t most) {
+    vector<const DictEntry*> found;
+    const auto a = graph->find(static_cast<int>(from));
+    if (a == graph->end()) return found;
+    const auto b = a->second.find(static_cast<int>(to));
+    if (b == a->second.end()) return found;
+    for (const auto& entry : b->second) {
+      if (q.IsCorrection(entry->code, to, from)) continue;
+      found.push_back(entry.get());
+      if (found.size() >= most) break;
+    }
+    return found;
+  };
+  constexpr double kWordCost = -13.815510557964274;
+  using Words = vector<std::pair<const DictEntry*, size_t>>;
+  struct Option { Words words; double weight; };
+  struct Run { size_t first, last; double weight; vector<Option> options; };
+  vector<std::pair<size_t, size_t>> spans;
+  for (size_t i = 0; i < words.size(); ++i) {
+    if (!q.IsCorrection(words[i].code, at[i + 1], at[i])) continue;
+    const size_t first = i > 0 ? i - 1 : i, last = std::min(words.size(), i + 2);
+    if (!spans.empty() && first <= spans.back().second) spans.back().second = std::max(spans.back().second, last);
+    else spans.emplace_back(first, last);
+  }
+  vector<Run> runs;
+  for (const auto& span : spans) {
+    Run run{span.first, span.second, 0, {}};
+    for (size_t k = run.first; k < run.last; ++k) run.weight += words[k].weight + kWordCost;
+    const size_t from = at[run.first], to = at[run.last];
+    std::function<void(size_t, Words&, double)> walk = [&](size_t pos, Words& path, double weight) {
+      if (pos == to) { run.options.push_back({path, weight}); return; }
+      if (path.size() == 5 || run.options.size() >= 64) return;
+      const auto a = graph->find(static_cast<int>(pos));
+      if (a == graph->end()) return;
+      for (const auto& next : a->second) {
+        if (static_cast<size_t>(next.first) > to) break;
+        for (const DictEntry* entry : typed_words(pos, next.first, path.empty() && next.first == static_cast<int>(to) ? 4 : 2)) {
+          path.emplace_back(entry, next.first);
+          walk(next.first, path, weight + entry->weight + kWordCost);
+          path.pop_back();
+        }
+      }
+    };
+    Words path;
+    walk(from, path, 0);
+    if (run.options.empty()) continue;
+    std::stable_sort(run.options.begin(), run.options.end(),
+                     [](const Option& x, const Option& y) { return x.weight > y.weight; });
+    if (run.options.size() > 8) run.options.resize(8);
+    runs.push_back(std::move(run));
+  }
+  auto make = [&](size_t changed_run, size_t option) {
+    auto sentence = New<Sentence>(q.translator->language());
+    double weight = fixed.weight();
+    for (size_t r = 0; r < runs.size(); ++r)
+      weight += runs[r].options[r == changed_run ? option : 0].weight - runs[r].weight;
+    size_t r = 0;
+    for (size_t i = 0; i < words.size();) {
+      if (r < runs.size() && i == runs[r].first) {
+        for (const auto& word : runs[r].options[r == changed_run ? option : 0].words)
+          sentence->Extend(*word.first, word.second, weight);
+        i = runs[r].last;
+        ++r;
+        continue;
+      }
+      sentence->Extend(words[i], at[i + 1], weight);
+      ++i;
+    }
+    sentence->Offset(q.start);
+    sentence->set_syllabifier(q.syllabifier);
+    sentence->set_quality(fixed.quality());
+    return sentence;
+  };
+  if (!runs.empty()) result.push_back(make(runs.size(), 0));
+  for (size_t r = 0; r < runs.size(); ++r)
+    for (size_t o = 1; o < runs[r].options.size(); ++o) result.push_back(make(r, o));
+  struct Step { size_t from, to; bool corrected; };
+  vector<Step> steps;
+  const Code& code = fixed.code();
+  const auto chars = [&] {
+    vector<string> out;
+    const string& text = fixed.text();
+    for (size_t i = 0; i < text.size();) {
+      const unsigned char c = static_cast<unsigned char>(text[i]);
+      const size_t n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+      out.push_back(text.substr(i, n));
+      i += n;
+    }
+    return out;
+  }();
+  const size_t whole = fixed.end() - q.start;
+  std::function<bool(size_t, size_t)> align = [&](size_t depth, size_t pos) -> bool {
+    if (depth == code.size()) return pos == whole;
+    const auto from = q.syllables.edges.find(pos);
+    if (from == q.syllables.edges.end()) return false;
+    for (const auto& to : from->second) {
+      if (to.first > whole) continue;
+      const auto spelling = to.second.find(code[depth]);
+      if (spelling == to.second.end()) continue;
+      steps.push_back({pos, to.first, spelling->second.is_correction});
+      if (align(depth + 1, to.first)) return true;
+      steps.pop_back();
+    }
+    return false;
+  };
+  if (chars.size() != code.size() || !align(0, 0)) return result;
+  vector<size_t> word_of;
+  for (size_t w = 0; w < words.size(); ++w) word_of.insert(word_of.end(), words[w].code.size(), w);
+  if (word_of.size() != steps.size()) return result;
+  struct Edit { size_t first, last; vector<Option> options; };
+  vector<Edit> edits;
+  auto options_over = [&](size_t from, size_t to) {
+    vector<Option> options;
+    std::function<void(size_t, Words&, double)> walk = [&](size_t pos, Words& path, double weight) {
+      if (pos == to) { options.push_back({path, weight}); return; }
+      if (path.size() == 3 || options.size() >= 24) return;
+      const auto a = graph->find(static_cast<int>(pos));
+      if (a == graph->end()) return;
+      for (const auto& next : a->second) {
+        if (static_cast<size_t>(next.first) > to) break;
+        for (const DictEntry* entry : typed_words(pos, next.first, 4)) {
+          path.emplace_back(entry, next.first);
+          walk(next.first, path, weight + entry->weight + kWordCost);
+          path.pop_back();
+        }
+      }
+    };
+    Words path;
+    walk(from, path, 0);
+    std::stable_sort(options.begin(), options.end(), [](const Option& x, const Option& y) { return x.weight > y.weight; });
+    if (options.size() > 4) options.resize(4);
+    return options;
+  };
+  vector<std::pair<size_t, size_t>> bare;
+  for (size_t i = 0; i < steps.size();) {
+    if (!steps[i].corrected) { ++i; continue; }
+    size_t j = i;
+    while (j < steps.size() && steps[j].corrected) ++j;
+    bare.emplace_back(i, j);
+    i = j;
+  }
+  for (size_t b = 0; b < bare.size(); ++b) {
+    const size_t lo = b > 0 ? bare[b - 1].second : 0, hi = b + 1 < bare.size() ? bare[b + 1].first : steps.size();
+    for (int grow = 0; grow < 4; ++grow) {
+      const size_t first = bare[b].first - ((grow & 1) && bare[b].first > lo ? 1 : 0);
+      const size_t last = bare[b].second + ((grow & 2) && bare[b].second < hi ? 1 : 0);
+      if (grow && first == bare[b].first && last == bare[b].second) continue;
+      Edit edit{first, last, options_over(steps[first].from, steps[last - 1].to)};
+      if (!edit.options.empty()) edits.push_back(std::move(edit));
+    }
+  }
+  if (edits.empty()) return result;
+  auto kept_piece = [&](size_t first, size_t last) {
+    auto entry = New<DictEntry>();
+    const size_t w = word_of[first];
+    for (size_t k = first; k < last; ++k) { entry->text += chars[k]; entry->code.push_back(code[k]); }
+    entry->weight = words[w].weight;
+    for (const DictEntry* typed : typed_words(steps[first].from, steps[last - 1].to, 16))
+      if (typed->text == entry->text) { entry->weight = typed->weight; break; }
+    return entry;
+  };
+  vector<an<DictEntry>> owned;
+  vector<size_t> base_of(bare.size(), edits.size());
+  for (size_t e = 0; e < edits.size(); ++e)
+    for (size_t b = 0; b < bare.size(); ++b)
+      if (base_of[b] == edits.size() && edits[e].first == bare[b].first && edits[e].last == bare[b].second) base_of[b] = e;
+  auto make_edit = [&](size_t changed, size_t option) -> an<Sentence> {
+    vector<std::pair<size_t, size_t>> chosen;
+    for (size_t b = 0; b < bare.size(); ++b) {
+      if (edits[changed].first <= bare[b].first && bare[b].second <= edits[changed].last) {
+        if (chosen.empty() || chosen.back().first != changed) chosen.emplace_back(changed, option);
+        continue;
+      }
+      if (base_of[b] == edits.size()) return nullptr;
+      chosen.emplace_back(base_of[b], 0);
+    }
+    for (size_t k = 1; k < chosen.size(); ++k)
+      if (edits[chosen[k].first].first < edits[chosen[k - 1].first].last) return nullptr;
+    auto sentence = New<Sentence>(q.translator->language());
+    vector<std::pair<const DictEntry*, size_t>> pieces;
+    size_t c = 0;
+    for (size_t i = 0; i < steps.size();) {
+      if (c < chosen.size() && i == edits[chosen[c].first].first) {
+        for (const auto& word : edits[chosen[c].first].options[chosen[c].second].words) pieces.push_back(word);
+        i = edits[chosen[c].first].last;
+        ++c;
+        continue;
+      }
+      const size_t stop = c < chosen.size() ? edits[chosen[c].first].first : steps.size();
+      size_t j = i;
+      while (j < stop && word_of[j] == word_of[i]) ++j;
+      const size_t w = word_of[i];
+      const bool whole_word = (i == 0 || word_of[i - 1] != w) && (j == steps.size() || word_of[j] != w);
+      if (whole_word) {
+        pieces.emplace_back(&words[w], steps[j - 1].to);
+      } else {
+        owned.push_back(kept_piece(i, j));
+        pieces.emplace_back(owned.back().get(), steps[j - 1].to);
+      }
+      i = j;
+    }
+    double weight = 0;
+    for (const auto& piece : pieces) weight += piece.first->weight + kWordCost;
+    for (const auto& piece : pieces) sentence->Extend(*piece.first, piece.second, weight);
+    sentence->Offset(q.start);
+    sentence->set_syllabifier(q.syllabifier);
+    sentence->set_quality(fixed.quality());
+    return sentence;
+  };
+  for (size_t e = 0; e < edits.size(); ++e)
+    for (size_t o = 0; o < edits[e].options.size(); ++o)
+      if (auto sentence = make_edit(e, o)) result.push_back(sentence);
+  return result;
 }
 
 // Whether the sentence's only corrections lie in its last word and that word spans at least three letters
@@ -344,6 +923,11 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     return q.enable_correction && q.IsCorrection(sentence->code(), sentence->end() - q.start);
   };
   an<Sentence> chosen = sentences->front();
+  auto needs_fuzzy = [&](const an<Sentence>& sentence) {
+    return !ReadsWithoutFuzzy(q.syllables, sentence->code(), 0, sentence->start() - q.start, sentence->end() - q.start);
+  };
+  an<Sentence> fuzzy_choice;
+  double fuzzy_score = -std::numeric_limits<double>::infinity();
   if (runners_up) {
     runners_up->clear();
     for (const auto& sentence : *sentences)
@@ -372,8 +956,9 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
   if (ngram && (initials || (!consonants_only && groups >= 2))) {
     // Substring -> model word id, kept across keys (consecutive n-bests share most substrings).
     thread_local std::unordered_map<string, int32_t> ids;
-    thread_local const T9NgramModel* ids_model = nullptr;
-    if (ids_model != ngram || ids.size() > 65536) { ids.clear(); ids_model = ngram; }
+    thread_local uint64_t ids_model_id = 0;
+    const uint64_t cur_model_id = ngram->InstanceId();
+    if (ids_model_id != cur_model_id || ids.size() > 65536) { ids.clear(); ids_model_id = cur_model_id; }
     thread_local uint64_t personal_gen = 0;
     thread_local std::unordered_map<string, uint32_t> personal_counts;
     PersonalZhWordFreq::Instance().SyncSnapshot(ngram, personal_gen, personal_counts);
@@ -440,13 +1025,13 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       // a sentence starts from its longest prefix kept: the same states and the same sum, without working them
       // out again for every sentence. A sentence with a mixed word scored whole is worked out on its own.
       thread_local std::unordered_map<string, vector<State>> kept;
-      thread_local const T9NgramModel* kept_model = nullptr;
+      thread_local uint64_t kept_model_id = 0;
       thread_local bool kept_start = false;
       thread_local uint64_t kept_personal_gen = 0;
-      if (kept_model != ngram || kept_start != ngram_sentence_start ||
+      if (kept_model_id != cur_model_id || kept_start != ngram_sentence_start ||
           kept_personal_gen != personal_gen || kept.size() > 2048) {
         kept.clear();
-        kept_model = ngram;
+        kept_model_id = cur_model_id;
         kept_start = ngram_sentence_start;
         kept_personal_gen = personal_gen;
       }
@@ -647,9 +1232,14 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         if (value > chosen_score) { chosen_score = value; chosen = sentence; }
       }
     }
+    const bool plain = std::any_of(pool.begin(), pool.end(), [](const auto& s) { return !s->fuzzy_spelling(); });
     for (const auto& sentence : pool) {
       const double value = total(*sentence);
       if (runners_up) ranked.emplace_back(value, sentence);
+      if (plain && sentence->fuzzy_spelling()) {
+        if (value > fuzzy_score) { fuzzy_score = value; fuzzy_choice = sentence; }
+        continue;
+      }
       if (near_words(*sentence)) {
         if (value > near_score) { near_score = value; near_choice = sentence; }
         continue;
@@ -680,6 +1270,10 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         const double value = total(*sentence) + built_rime_weight * (sentence->weight() - chosen->weight()) -
                              fuzzy * fuzzy_penalty;
         if (runners_up) ranked.emplace_back(value, sentence);
+        if (fuzzy && plain) {
+          if (value > fuzzy_score) { fuzzy_score = value; fuzzy_choice = sentence; }
+          continue;
+        }
         if (value > near_score) { near_score = value; near_choice = sentence; }
         if (!fuzzy && value > typed_score) { typed_score = value; typed_choice = sentence; }
       }
@@ -689,6 +1283,352 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       if (near_led && (near_led == near_choice || near_led->text() == near_choice->text() ||
                        near_led->text() == chosen->text() || (typed_led && near_led->text() == typed_led->text())))
         near_led.reset();
+    }
+    if (fuzzy_choice && !(fuzzy_score > std::max(chosen_score, near_score))) fuzzy_choice.reset();
+    // Single-character homophone probe + boundary-backoff local context check:
+    // 1) On long sentences (especially with typo corrections where Poet's 24-sentence beam is crowded and
+    //    model_sentences skips), frequent single-char homophones (又 beside 有, 打 beside 大, 再 beside 在)
+    //    can fall out of the pool. Probing single-char slots directly from sentence_graph recovers them.
+    // 2) When two 1-char homophone variants are close in full DP (|d8| < 1.5) and BOTH had the disputed char
+    //    swallowed at the edge of a >=4-char chunk that immediately backed off to an unseen bigram
+    //    (e.g. 是不是有|进一步提升 vs 是不是又|进一步提升), a short local window with max word length 3
+    //    restores the real word-level context (又 -> 进一步 -> 提升) without hurting genuine 4+ char phrases.
+    auto char_offsets = [](const string& text) {
+      vector<size_t> at{0};
+      for (size_t i = 0; i < text.size();) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        i += c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        at.push_back(std::min(i, text.size()));
+      }
+      return at;
+    };
+    auto has_swallowed_edge_backoff = [&](const string& text, size_t target_char) -> bool {
+      const auto at = char_offsets(text);
+      const size_t n = at.size() - 1;
+      if (target_char >= n || n < 5) return false;
+      struct Node {
+        double value;
+        int32_t prev2, prev1;
+        bool started;
+        size_t start_pos;
+        int prev_state;
+        bool bigram_hit;
+      };
+      constexpr size_t kStates = 4;
+      auto log_add = [](double a, double b) {
+        if (!std::isfinite(a)) return b;
+        if (!std::isfinite(b)) return a;
+        return std::max(a, b) + std::log1p(std::exp(-std::fabs(a - b)));
+      };
+      const int32_t root = ngram_sentence_start ? ngram->Bos() : ::T9NgramModel::kUnseen;
+      vector<vector<Node>> states(n + 1);
+      states[0].push_back({0.0, root, root, false, 0, -1, true});
+      for (size_t end = 1; end <= n; ++end) {
+        auto& here = states[end];
+        for (size_t start = end > 8 ? end - 8 : 0; start < end; ++start) {
+          if (states[start].empty()) continue;
+          const string sub = text.substr(at[start], at[end] - at[start]);
+          const int32_t id = word_id(sub);
+          if (id == ::T9NgramModel::kUnseen && end - start > 1) continue;
+          for (size_t si = 0; si < states[start].size(); ++si) {
+            const Node& from = states[start][si];
+            const double value = from.value + (from.started
+                ? ngram->LogProb3(from.prev2, from.prev1, id) : ngram->Start(id, ngram_sentence_start));
+            const bool hit = !from.started || ngram->HasBigram(from.prev1, id);
+            const Node next{value, from.started ? from.prev1 : root, id, true, start, static_cast<int>(si), hit};
+            auto same = std::find_if(here.begin(), here.end(), [&](const Node& s) { return s.prev1 == id; });
+            if (same != here.end()) {
+              const double sum = log_add(same->value, value);
+              if (value > same->value) *same = next;
+              same->value = sum;
+              continue;
+            }
+            if (here.size() < kStates) { here.push_back(next); continue; }
+            auto worst = std::min_element(here.begin(), here.end(),
+                                          [](const Node& a, const Node& b) { return a.value < b.value; });
+            if (value > worst->value) *worst = next;
+          }
+        }
+      }
+      if (states[n].empty()) return false;
+      auto best_it = std::max_element(states[n].begin(), states[n].end(),
+                                      [](const Node& a, const Node& b) { return a.value < b.value; });
+      struct Span { size_t start, end; bool hit_in; };
+      vector<Span> spans;
+      size_t cur_end = n;
+      int cur_idx = static_cast<int>(best_it - states[n].begin());
+      while (cur_end > 0 && cur_idx >= 0 && static_cast<size_t>(cur_idx) < states[cur_end].size()) {
+        const Node& node = states[cur_end][cur_idx];
+        spans.push_back({node.start_pos, cur_end, node.bigram_hit});
+        cur_end = node.start_pos;
+        cur_idx = node.prev_state;
+      }
+      std::reverse(spans.begin(), spans.end());
+      for (size_t i = 0; i < spans.size(); ++i) {
+        if (target_char < spans[i].start || target_char >= spans[i].end) continue;
+        if (spans[i].end - spans[i].start < 4) return false;
+        const bool right_backoff = (i + 1 < spans.size()) && !spans[i + 1].hit_in;
+        const bool left_backoff = (i > 0) && !spans[i].hit_in;
+        return (target_char == spans[i].end - 1 && right_backoff) ||
+               (target_char == spans[i].start && left_backoff);
+      }
+      return false;
+    };
+    auto local_window_score = [&](const string& text, size_t target_char) -> double {
+      const auto at = char_offsets(text);
+      const size_t total_chars = at.size() - 1;
+      const size_t lo = target_char > 4 ? target_char - 4 : 0;
+      const size_t hi = std::min(total_chars, target_char + 5);
+      const size_t n = hi - lo;
+      if (n == 0) return -std::numeric_limits<double>::infinity();
+      struct State { double value; int32_t prev2, prev1; bool started; };
+      constexpr size_t kStates = 4;
+      constexpr size_t kMaxLocalWord = 3;
+      auto log_add = [](double a, double b) {
+        if (!std::isfinite(a)) return b;
+        if (!std::isfinite(b)) return a;
+        return std::max(a, b) + std::log1p(std::exp(-std::fabs(a - b)));
+      };
+      vector<vector<State>> states(n + 1);
+      states[0].push_back({0.0, ::T9NgramModel::kUnseen, ::T9NgramModel::kUnseen, false});
+      for (size_t end = 1; end <= n; ++end) {
+        auto& here = states[end];
+        for (size_t start = end > kMaxLocalWord ? end - kMaxLocalWord : 0; start < end; ++start) {
+          if (states[start].empty()) continue;
+          const string sub = text.substr(at[lo + start], at[lo + end] - at[lo + start]);
+          const int32_t id = word_id(sub);
+          if (id == ::T9NgramModel::kUnseen && end - start > 1) continue;
+          for (const State& from : states[start]) {
+            const double value = from.value + (from.started
+                ? ngram->LogProb3(from.prev2, from.prev1, id) : ngram->Start(id, false));
+            const State next{value, from.started ? from.prev1 : ::T9NgramModel::kUnseen, id, true};
+            auto same = std::find_if(here.begin(), here.end(), [&](const State& s) { return s.prev1 == id; });
+            if (same != here.end()) {
+              const double sum = log_add(same->value, value);
+              if (value > same->value) *same = next;
+              same->value = sum;
+              continue;
+            }
+            if (here.size() < kStates) { here.push_back(next); continue; }
+            auto worst = std::min_element(here.begin(), here.end(),
+                                          [](const State& a, const State& b) { return a.value < b.value; });
+            if (value > worst->value) *worst = next;
+          }
+        }
+      }
+      double best = -std::numeric_limits<double>::infinity();
+      for (const State& s : states[n]) best = log_add(best, s.value);
+      return best;
+    };
+    thread_local vector<ContextPairRecord> pair_records;
+    thread_local uint64_t pair_gen = 0;
+    PersonalContextPairStore::Instance().SyncSnapshot(pair_records, pair_gen);
+    const string pair_schema_group = keys_per_syllable > 0 ? "dp" : "full";
+    const int64_t pair_now_ms = pair_records.empty() ? 0 : NowEpochMs();
+    std::unordered_set<string> tier1_boosted_texts;
+    auto refine_single_char_homophones = [&](an<Sentence>& lead, double& lead_total, bool add_to_ranked) -> an<Sentence> {
+      if (!sentence_graph || !q.translator || !lead || lead->start() != q.start) return nullptr;
+      const auto& words = lead->components();
+      const auto& lengths = lead->word_lengths();
+      if (words.size() < 2 || lengths.size() != words.size()) return nullptr;
+      const double lead_lm = score(*lead);
+      if (!std::isfinite(lead_lm)) return nullptr;
+      const double base_total = std::isfinite(lead_total) ? lead_total : total(*lead);
+      const string lead_text = lead->text();
+      const auto lead_offsets = char_offsets(lead_text);
+      an<Sentence> winner;
+      double winner_gain = 0.0;
+      double winner_total = base_total;
+      bool winner_from_pair_t2 = false;
+      an<Sentence> tier1_alt;
+      double tier1_alt_bias = -1.0;
+      size_t span_from = 0;
+      size_t char_pos = 0;
+      int probed_slots = 0;
+      constexpr int kMaxProbedSlots = 12;
+      for (size_t i = 0; i < words.size() && probed_slots < kMaxProbedSlots; ++i) {
+        const size_t span_to = span_from + lengths[i];
+        const size_t han = CountHanCharsIfPureHan(words[i].text);
+        if (han == 1 && !(q.enable_correction && q.IsCorrection(words[i].code, span_to, span_from))) {
+          const auto row = sentence_graph->find(static_cast<int>(span_from));
+          if (row != sentence_graph->end()) {
+            const auto bucket = row->second.find(static_cast<int>(span_to));
+            if (bucket != row->second.end()) {
+              ++probed_slots;
+              const string slot_left = (!pair_records.empty() && char_pos < lead_offsets.size())
+                  ? TrailingHanSubstr(lead_text.substr(0, lead_offsets[char_pos]), 3) : "";
+              const string slot_right = (!pair_records.empty() && char_pos + 1 < lead_offsets.size())
+                  ? LeadingHanSubstr(lead_text.substr(lead_offsets[char_pos + 1]), 3) : "";
+              const auto pair_targets = (!pair_records.empty() && (!slot_left.empty() || !slot_right.empty()))
+                  ? CollectSingleCharPairTargets(pair_records, pair_schema_group, slot_left, slot_right,
+                                                 words[i].text, pair_now_ms)
+                  : std::unordered_set<string>();
+              int alts_tried = 0;
+              bool base_backoff_checked = false;
+              bool base_backoff = false;
+              double base_local = 0.0;
+              for (const auto& entry : bucket->second) {
+                const bool is_pair_target = !pair_targets.empty() && pair_targets.count(entry->text) > 0;
+                if (!is_pair_target && alts_tried >= 3) continue;
+                if (entry->near_homophone || entry->text == words[i].text) continue;
+                if (CountHanCharsIfPureHan(entry->text) != 1) continue;
+                if (q.enable_correction && q.IsCorrection(entry->code, span_to, span_from)) continue;
+                if (!is_pair_target && entry->weight < words[i].weight - 2.5) continue;
+                if (!is_pair_target) ++alts_tried;
+                auto variant = New<Sentence>(q.translator->language());
+                const double v_weight = lead->weight() + (entry->weight - words[i].weight);
+                size_t pos = 0;
+                for (size_t k = 0; k < words.size(); ++k) {
+                  pos += lengths[k];
+                  variant->Extend(k == i ? *entry : words[k], pos, v_weight);
+                }
+                variant->Offset(q.start);
+                variant->set_syllabifier(q.syllabifier);
+                variant->set_quality(lead->quality());
+                const double v_lm = score(*variant);
+                const double v_total = v_lm + user_word_extra(*variant) + rime_weight * variant->weight() -
+                                       effective_near_penalty(*variant);
+                const double d8 = v_lm - lead_lm;
+                const double dt = v_total - base_total;
+                double gain = dt;
+                bool promoted_by_pair_t2 = false;
+                if (gain <= 0.0 && std::fabs(d8) < 1.5) {
+                  if (!base_backoff_checked) {
+                    base_backoff_checked = true;
+                    base_backoff = has_swallowed_edge_backoff(lead_text, char_pos);
+                    if (base_backoff) base_local = local_window_score(lead_text, char_pos);
+                  }
+                  if (base_backoff && has_swallowed_edge_backoff(variant->text(), char_pos)) {
+                    const double dlw = local_window_score(variant->text(), char_pos) - base_local;
+                    if (dlw > 0.15) gain = dlw;
+                  }
+                }
+                PairBiasInfo pb;
+                if (!pair_records.empty() && (!slot_left.empty() || !slot_right.empty())) {
+                  pb = EvalPairBias(pair_records, pair_schema_group, slot_left, slot_right,
+                                    entry->text, words[i].text, pair_now_ms);
+                  if (pb.cand_score >= kContextPairTier2MinScore &&
+                      pb.cand_sessions >= kContextPairTier2MinSessions &&
+                      pb.cand_score > pb.base_score &&
+                      pb.bias >= kContextPairTier2MinBias &&
+                      (dt + pb.bias) > 0.0) {
+                    if (dt + pb.bias > gain) {
+                      gain = dt + pb.bias;
+                      promoted_by_pair_t2 = true;
+                    }
+                  }
+                }
+                if (gain > winner_gain) {
+                  winner_gain = gain;
+                  winner = variant;
+                  winner_total = std::max(v_total, base_total + gain);
+                  winner_from_pair_t2 = promoted_by_pair_t2;
+                } else if (pb.cand_score >= kContextPairTier1MinScore &&
+                           pb.cand_score > pb.base_score &&
+                           dt > kContextPairTier1MaxDeficit) {
+                  // Tier 1: one explicit confirmation guarantees the full alternative sentence
+                  // enters #2 in runners_up (or returns as fixed_alt when add_to_ranked == false).
+                  const double tier1_score = std::max(v_total, base_total - 0.01);
+                  if (add_to_ranked && runners_up) {
+                    tier1_boosted_texts.insert(variant->text());
+                    auto existing = std::find_if(ranked.begin(), ranked.end(),
+                                                 [&](const auto& item) { return item.second->text() == variant->text(); });
+                    if (existing == ranked.end()) {
+                      ranked.emplace_back(tier1_score, variant);
+                    } else {
+                      existing->first = std::max(existing->first, tier1_score);
+                    }
+                  } else if (pb.bias > tier1_alt_bias) {
+                    tier1_alt_bias = pb.bias;
+                    tier1_alt = variant;
+                  }
+                } else if (add_to_ranked && runners_up && dt > -1.8) {
+                  if (std::none_of(ranked.begin(), ranked.end(),
+                                   [&](const auto& item) { return item.second->text() == variant->text(); })) {
+                    ranked.emplace_back(v_total, variant);
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (han > 0) {
+          char_pos += han;
+        } else {
+          const auto sub_at = char_offsets(words[i].text);
+          char_pos += sub_at.size() - 1;
+        }
+        span_from = span_to;
+      }
+      if (!winner) return tier1_alt;
+      an<Sentence> displaced = lead;
+      lead = winner;
+      lead_total = winner_total;
+      if (add_to_ranked && runners_up) {
+        const double displaced_rank_score = winner_from_pair_t2
+            ? std::max(base_total, winner_total - 0.01) : base_total;
+        auto disp_it = std::find_if(ranked.begin(), ranked.end(),
+                                    [&](const auto& item) { return item.second->text() == displaced->text(); });
+        if (disp_it == ranked.end()) {
+          ranked.emplace_back(displaced_rank_score, displaced);
+        } else {
+          disp_it->first = std::max(disp_it->first, displaced_rank_score);
+        }
+        auto win_it = std::find_if(ranked.begin(), ranked.end(),
+                                   [&](const auto& item) { return item.second->text() == winner->text(); });
+        if (win_it == ranked.end()) {
+          ranked.emplace_back(winner_total, winner);
+        } else {
+          win_it->first = std::max(win_it->first, winner_total);
+        }
+      }
+      return displaced;
+    };
+    if (chosen && (!near_choice || near_score <= chosen_score)) {
+      refine_single_char_homophones(chosen, chosen_score, true);
+    } else if (!pair_records.empty() && near_choice && near_score > chosen_score) {
+      refine_single_char_homophones(near_choice, near_score, true);
+    }
+    // Multi-char (and existing-pool) personal bilateral-context pair rescore:
+    // covers 2..4 Han-char word-pair edits (e.g. 有一次 -> 又一次) as well as pool/built pairs.
+    if (!pair_records.empty() && chosen && (!near_choice || near_score <= chosen_score) && runners_up) {
+      const string lead_text = chosen->text();
+      an<Sentence> t2_winner;
+      double t2_score = chosen_score;
+      for (auto& item : ranked) {
+        if (!item.second || item.second->text() == lead_text) continue;
+        if (tier1_boosted_texts.count(item.second->text()) > 0) continue;
+        string left_ctx, right_ctx, base_word, cand_word;
+        if (!ExtractSingleSpanDiff(lead_text, item.second->text(), left_ctx, right_ctx, base_word, cand_word)) {
+          continue;
+        }
+        const PairBiasInfo pb = EvalPairBias(pair_records, pair_schema_group, left_ctx, right_ctx,
+                                             cand_word, base_word, pair_now_ms);
+        if (pb.cand_score < kContextPairTier1MinScore || pb.cand_score <= pb.base_score) continue;
+        const double base_diff = item.first - chosen_score;
+        if (pb.cand_score >= kContextPairTier2MinScore &&
+            pb.cand_sessions >= kContextPairTier2MinSessions &&
+            pb.bias >= kContextPairTier2MinBias &&
+            (base_diff + pb.bias) > 0.0) {
+          const double cand_t2 = chosen_score + base_diff + pb.bias;
+          if (cand_t2 > t2_score) {
+            t2_score = cand_t2;
+            t2_winner = item.second;
+          }
+        } else if (base_diff > kContextPairTier1MaxDeficit) {
+          item.first = std::max(item.first, chosen_score - 0.01);
+        }
+      }
+      if (t2_winner) {
+        const string displaced_text = chosen->text();
+        const double keep_old_score = std::max(chosen_score, t2_score - 0.01);
+        for (auto& item : ranked) {
+          if (item.second->text() == displaced_text) item.first = std::max(item.first, keep_old_score);
+          if (item.second->text() == t2_winner->text()) item.first = std::max(item.first, t2_score);
+        }
+        chosen = t2_winner;
+        chosen_score = t2_score;
+      }
     }
     if (runners_up) {
       std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
@@ -709,7 +1649,8 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         double value = total(*sentence);
         if (pay) {
           const string marks = sentence->correction_marks();
-          value -= slip_margin * std::max<std::ptrdiff_t>(0, std::count(marks.begin(), marks.end(), '=') - 1);
+          value -= slip_margin * (std::max<std::ptrdiff_t>(0, std::count(marks.begin(), marks.end(), '=') - 1) +
+                                  (needs_fuzzy(sentence) && !needs_fuzzy(chosen) ? 1 : 0));
         }
         if (value > fixed_score) { fixed_score = value; fixed = sentence; }
       }
@@ -754,18 +1695,34 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     // typed choice by `slip_margin` for every corrected syllable (t9/slip_correction_margin, ln units; 0: off).
     // The typed choice follows.
     if (slip_margin > 0 && q.enable_correction && std::isfinite(chosen_score) && !corrected(chosen)) {
+      auto slips_of = [&](const an<Sentence>& sentence) {
+        const string marks = sentence->correction_marks();
+        return std::max<std::ptrdiff_t>(1, std::count(marks.begin(), marks.end(), '=')) +
+               (needs_fuzzy(sentence) && !needs_fuzzy(chosen) ? 1 : 0);
+      };
+      const bool chosen_fuzzy = needs_fuzzy(chosen);
+      for (const auto& sentence : *sentences) {
+        if (!corrected(sentence) || total(*sentence) - slip_margin * slips_of(sentence) <= chosen_score) continue;
+        for (const auto& typed : TypedCounterparts(q, *sentence, sentence_graph)) {
+          if (corrected(typed) || (!chosen_fuzzy && needs_fuzzy(typed))) continue;
+          const double value = total(*typed);
+          if (value > chosen_score) { chosen_score = value; chosen = typed; }
+        }
+      }
       an<Sentence> fixed;
       double fixed_score = chosen_score;
       for (const auto& sentence : *sentences) {
         if (!corrected(sentence)) continue;
-        const string marks = sentence->correction_marks();
-        const auto slips = std::max<std::ptrdiff_t>(1, std::count(marks.begin(), marks.end(), '='));
-        const double value = total(*sentence) - slip_margin * slips;
+        const double value = total(*sentence) - slip_margin * slips_of(sentence);
         if (value > fixed_score) { fixed_score = value; fixed = sentence; }
       }
       if (fixed) {
+        double fixed_raw = total(*fixed);
+        an<Sentence> fixed_alt = refine_single_char_homophones(fixed, fixed_raw, false);
         sentences->clear();
         sentences->push_back(fixed);
+        if (fixed_alt && fixed_alt->text() != fixed->text() && fixed_alt->text() != chosen->text())
+          sentences->push_back(fixed_alt);
         sentences->push_back(chosen);
         return;
       }
@@ -776,11 +1733,15 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       if (typed_led) sentences->push_back(typed_led);
       if (near_led) sentences->push_back(near_led);
       sentences->push_back(chosen);
+      if (fuzzy_choice && fuzzy_choice->text() != chosen->text() && fuzzy_choice->text() != near_choice->text())
+        sentences->push_back(fuzzy_choice);
       return;
     }
   }
   sentences->clear();
   sentences->push_back(chosen);
+  if (fuzzy_choice && fuzzy_choice->text() != chosen->text())
+    sentences->push_back(fuzzy_choice);
   if (rime_best && rime_best != chosen && corrected(rime_best)) sentences->push_back(rime_best);
 }
 
@@ -842,10 +1803,12 @@ void T9PreferMergedTailWord(const T9ScriptQuery& q, const T9NgramModel* ngram, d
 
 void T9SetPersonalWordFreqDir(const string& dir) {
   PersonalZhWordFreq::Instance().SetDir(dir);
+  PersonalContextPairStore::Instance().SetDir(dir);
 }
 
 void T9NoteCommittedText(const string& text) {
   PersonalZhWordFreq::Instance().NoteCommitted(text);
+  PersonalContextPairStore::Instance().MarkDirty();
 }
 
 bool T9ForgetPersonalWord(const string& text) {

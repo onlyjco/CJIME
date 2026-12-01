@@ -1,6 +1,8 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import com.kingzcheung.xime.ui.theme.KeyShapes
+import com.kingzcheung.xime.ui.theme.keyDividerColor
+import com.kingzcheung.xime.ui.theme.keyDividerFrame
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -309,7 +311,7 @@ private fun NumberSymbolRail(
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val shapes = KeyShapes.current
     val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, shapes, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !shapes.isSeamless) {
             val offsetPx = with(density) { shadowElevation.toPx() }
             val cornerPx = with(density) { shapes.radius(shadowShapeRadius).toPx() }
             val color = crispShadowColor(backgroundColor)
@@ -321,7 +323,8 @@ private fun NumberSymbolRail(
     BoxWithConstraints(modifier
         .then(shadowModifier)
         .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-        .background(frostedKeyColor(backgroundColor, textColor, frostedGlass))) {
+        .background(frostedKeyColor(backgroundColor, textColor, frostedGlass))
+        .then(if (shapes.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(textColor)) else Modifier)) {
         val rowHeight = maxHeight / NineGridFrame.SIDE_VISIBLE_SLOTS
         val railState = rememberLazyListState()
         LazyColumn(state = railState, modifier = Modifier.fillMaxSize().testTag("number-symbol-rail")

@@ -328,6 +328,31 @@ class VoiceRecognitionHandler(
         abandonSession()
     }
 
+    /**
+     * 撤销本次语音听写写入的内容（左滑撤销按钮触发）：
+     * 严格绑定本次听写的目标输入框与会话编号，核对光标及说话前尾文一致后在单次批编辑内撤掉本次写入；
+     * 目标变化、会话失效或核对不上时立即放弃删除，绝不误删另一处或说话前的正文。
+     */
+    fun undoLastDictation() {
+        val ic = if (acceptsInputSession()) getInputConnection() else null
+        if (ic != null && remoteSink == null && !TerminalEditor.active) {
+            ic.beginBatchEdit()
+            try {
+                if (!toolbarSession && lastPartialText.isNotEmpty()) {
+                    ic.setComposingText("", 1)
+                    ic.finishComposingText()
+                }
+                spokenLength(ic).takeIf { it > 0 }?.let { ic.deleteSurroundingText(it, 0) }
+            } finally {
+                ic.endBatchEdit()
+            }
+        }
+        lastPartialText = ""
+        textBeforeVoiceInput = ""
+        textLengthBeforeVoiceInput = 0
+        voiceStartCursor = null
+    }
+
     /** 这次说话写进输入框的字数；核对不上就返回 0，宁可留下字也不误删说话前的内容。 */
     private fun spokenLength(ic: InputConnection): Int {
         val before = textBeforeVoiceInput

@@ -54,9 +54,8 @@ internal class ChineseWordTrie private constructor(
             if (again != null && again.lm === lm) {
                 again
             } else {
-                val arr = AtomicIntegerArray(wordIndex.size)
-                for (i in 0 until wordIndex.size) arr.set(i, LM_ID_UNRESOLVED)
-                LmIdCache(lm, arr).also { lmIdCache = it }
+                // AtomicIntegerArray 默认全 0（即 LM_ID_UNRESOLVED），省去冷首滑期间逐节点原子写初始化。
+                LmIdCache(lm, AtomicIntegerArray(wordIndex.size)).also { lmIdCache = it }
             }
         }
     }
@@ -66,16 +65,16 @@ internal class ChineseWordTrie private constructor(
         val wIdx = wordIndex[node]
         if (wIdx < 0) return LM_ID_OOV
         val cached = cache.ids.get(node)
-        if (cached != LM_ID_UNRESOLVED) return cached
+        if (cached != LM_ID_UNRESOLVED) return if (cached > 0) cached - 1 else LM_ID_OOV
         val text = words.getOrNull(wIdx)
         val resolved = if (text.isNullOrEmpty()) LM_ID_OOV else cache.lm.id(text).let { if (it >= 0) it else LM_ID_OOV }
-        cache.ids.set(node, resolved)
+        cache.ids.set(node, if (resolved >= 0) resolved + 1 else LM_ID_OOV)
         return resolved
     }
 
     companion object {
         const val MAX_WORD_SYLLABLES = 4
-        const val LM_ID_UNRESOLVED = Int.MIN_VALUE
+        const val LM_ID_UNRESOLVED = 0
         const val LM_ID_OOV = -1
 
         fun build(

@@ -10,7 +10,17 @@ class VoicePillResumeTest {
 
     @Test fun `only sending or leaving the field from the user's own bar arms resuming`() {
         val arms = VoiceSessionEnd.entries.filter { voicePillResumeArmsAfter(it, pillByUser = true, enabled = true) }.toSet()
-        assertEquals(setOf(VoiceSessionEnd.FIELD_CLEARED, VoiceSessionEnd.FOCUS_LEAVES, VoiceSessionEnd.FOCUS_TO_OTHER_FIELD), arms)
+        assertEquals(
+            setOf(
+                VoiceSessionEnd.FIELD_CLEARED,
+                VoiceSessionEnd.FOCUS_LEAVES,
+                VoiceSessionEnd.FOCUS_TO_OTHER_FIELD,
+                VoiceSessionEnd.COLLAPSE_BUTTON,
+                VoiceSessionEnd.APP_HIDES_KEYBOARD,
+                VoiceSessionEnd.BACK_KEY,
+            ),
+            arms,
+        )
     }
 
     @Test fun `a bar the app made, or the setting off, never arms`() {

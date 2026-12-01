@@ -97,9 +97,9 @@ class VoiceKeyboardContainer(
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     // 系统手势（如三指截图）截走触摸流时，IME 收不到 UP，Compose 手势也不会被取消。
-                    // 这里把 cancel 上抛，触发活动键盘 remount 来取消所有进行中的手势协程。
-                    handleActionUp()
+                    // 先上抛 cancel 清掉挂起动作，再清理录音与按钮跟踪状态，绝不触发左撤销/右搜索确认动作。
                     onTouchCancel()
+                    handleActionCancel()
                 }
                 MotionEvent.ACTION_MOVE -> {
                     handleActionMove(it)
@@ -159,6 +159,24 @@ class VoiceKeyboardContainer(
         isTrackingVoiceButtons = false
         lastLeftActive = false
         lastRightActive = false
+    }
+
+    private fun handleActionCancel() {
+        val state = uiStateProvider()
+        isTrackingVoiceButtons = false
+        lastLeftActive = false
+        lastRightActive = false
+        if (state.voiceSticky) return
+        if (state.voiceButtonState.leftActive || state.voiceButtonState.rightActive || state.voiceButtonState.bottomActive) {
+            onUiStateChanged(state.copy(voiceButtonState = VoiceButtonState()))
+        }
+        if (isRecording()) {
+            onStopRecognition()
+            setRecording(false)
+        }
+        if (state.isVoiceMode) {
+            onVoiceDismiss()
+        }
     }
 
     private fun handleActionMove(ev: MotionEvent) {

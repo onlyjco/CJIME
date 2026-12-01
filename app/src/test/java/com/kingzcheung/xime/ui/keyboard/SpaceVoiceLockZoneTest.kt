@@ -64,15 +64,16 @@ class SpaceVoiceLockZoneTest {
         assertFalse(SpaceVoiceLockState().zoneContains(Offset(0f, 0f)))
     }
 
-    @Test fun `inside the left arc and overshooting outward lock while top-right does not lock`() {
+    @Test fun `inside the left and right arcs and overshooting outward lock on their own side`() {
         val l = phoneLayout()
         assertEquals("on the left button", -1, l.sideAt(Offset(95f, 795f)))
-        assertEquals("inside the left arc, lower-right", -1, l.sideAt(Offset(208f, 908f)))
+        assertEquals("inside the left button arc, lower-right", -1, l.sideAt(Offset(135f, 835f)))
         assertEquals("above the keyboard on the left", -1, l.sideAt(Offset(80f, 600f)))
         assertEquals("past the left edge", -1, l.sideAt(Offset(-20f, 760f)))
-        assertEquals("top-right button area does not lock", 0, l.sideAt(Offset(985f, 795f)))
-        assertEquals("above the keyboard on the right does not lock", 0, l.sideAt(Offset(1000f, 600f)))
-        assertEquals("past the right edge does not lock", 0, l.sideAt(Offset(1100f, 760f)))
+        assertEquals("on the right continuous-lock button", 1, l.sideAt(Offset(985f, 795f)))
+        assertEquals("inside the right button arc, lower-left", 1, l.sideAt(Offset(945f, 835f)))
+        assertEquals("above the keyboard on the right", 1, l.sideAt(Offset(1000f, 600f)))
+        assertEquals("past the right edge", 1, l.sideAt(Offset(1100f, 760f)))
     }
 
     @Test fun `the middle, right side and keys below do not lock`() {
@@ -91,12 +92,6 @@ class SpaceVoiceLockZoneTest {
         assertEquals(-1, state.zoneSide(Offset(95f, 795f)))
         assertTrue(spaceVoiceCancelArmed(lockArmed = false, yInKey = -50f, keyHeight = 100f, onCancelButton = true))
         assertFalse(spaceVoiceCancelArmed(lockArmed = true, yInKey = -50f, keyHeight = 100f, onCancelButton = true))
-    }
-
-    @Test fun `when armed the button leans toward the finger at most a little`() {
-        assertEquals(Offset(3f, 4f), spaceVoiceLockPull(Offset(0f, 0f), Offset(3f, 4f), 20f))
-        assertEquals(Offset(12f, 16f), spaceVoiceLockPull(Offset(0f, 0f), Offset(30f, 40f), 20f))
-        assertEquals(Offset.Zero, spaceVoiceLockPull(Offset(0f, 0f), Offset.Unspecified, 20f))
     }
 
     @Test fun `swipe-up cancel needs a full key height above the space and never fires on a lock`() {
