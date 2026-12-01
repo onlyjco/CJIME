@@ -176,16 +176,12 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
     // 25–48 s in 0.16 s steps; none below). Whole-sentence regions stop at 30 s and re-read blocks at 28 s.
     // It also fails (Conv input shape) below 1440 samples, so shorter input is padded with silence.
     private fun createXasr(dir: File): OfflineRecognizer {
-        val modelConfig = OfflineModelConfig(
-            transducer = OfflineTransducerModelConfig(
-                requireFile(dir, "encoder-epoch-99-avg-1.int8.onnx"),
-                requireFile(dir, "decoder-epoch-99-avg-1.onnx"),
-                requireFile(dir, "joiner-epoch-99-avg-1.int8.onnx"),
-            ),
-            tokens = requireFile(dir, "tokens.txt"),
-            numThreads = 2,
-            provider = "cpu",
+        val transducer = OfflineTransducerModelConfig(
+            requireFile(dir, "encoder-epoch-99-avg-1.int8.onnx"),
+            requireFile(dir, "decoder-epoch-99-avg-1.onnx"),
+            requireFile(dir, "joiner-epoch-99-avg-1.int8.onnx"),
         )
+        val tokensPath = requireFile(dir, "tokens.txt")
         val privateSession = com.kingzcheung.xime.settings.SettingsPreferences.isIncognito(appContext)
         val hotwordsFile = if (privateSession) null else runCatching {
             val rules = com.kingzcheung.xime.settings.SettingsPreferences.getSttCorrectionsText(appContext)
@@ -202,9 +198,17 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
 
         if (hotwordsFile != null) {
             try {
+                // sherpa-onnx C++ 校验要求带 hotwordsFile 时 modelingUnit 必须非空（否则直接 exit(-1) 杀进程）；
+                // XasrHotwords 已按 tokens.txt 逐 token 切分校验，cjkchar 模式直接查表且不依赖 bpe.vocab。
                 return OfflineRecognizer(
                     config = OfflineRecognizerConfig(
-                        modelConfig = modelConfig,
+                        modelConfig = OfflineModelConfig(
+                            transducer = transducer,
+                            tokens = tokensPath,
+                            numThreads = 2,
+                            provider = "cpu",
+                            modelingUnit = "cjkchar",
+                        ),
                         decodingMethod = "modified_beam_search",
                         maxActivePaths = XasrHotwords.DEFAULT_BEAM_SIZE,
                         hotwordsFile = hotwordsFile.absolutePath,
@@ -217,7 +221,12 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
         }
         return OfflineRecognizer(
             config = OfflineRecognizerConfig(
-                modelConfig = modelConfig,
+                modelConfig = OfflineModelConfig(
+                    transducer = transducer,
+                    tokens = tokensPath,
+                    numThreads = 2,
+                    provider = "cpu",
+                ),
                 decodingMethod = "greedy_search",
             )
         )
