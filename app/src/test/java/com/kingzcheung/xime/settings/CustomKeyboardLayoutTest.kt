@@ -56,9 +56,15 @@ class CustomKeyboardLayoutTest {
         assertEquals(layout.id, (entry(translator, "prism") as YamlScalar).content)
         assertEquals("rime_ice", (entry(translator, "dictionary") as YamlScalar).content)
         val algebra = entry(entry(node, "speller") as YamlMap, "algebra") as YamlList
+        val rules = algebra.items.map { (it as YamlScalar).content }
         // qw、er 两组：点按的代表字母和长按选的另一个字母都能打（不用整表 xlit，xlit 会把 wen 解成“额”）。
-        assertEquals(listOf("derive/[w]/q/", "derive/[r]/e/"), algebra.items.takeLast(2).map { (it as YamlScalar).content })
-        assertFalse(algebra.items.any { (it as YamlScalar).content.startsWith("xlit/abcdefghijklmnopqrstuvwxyz/") })
+        assertEquals(listOf("derive/[w]/q/", "derive/[r]/e/"), rules.takeLast(2))
+        assertFalse(rules.any { it.startsWith("xlit/abcdefghijklmnopqrstuvwxyz/") })
+        // 合并键方案把 26 键自动纠错规则标为 /correction，避免 shou→hsou→hso 经 as 合并撞成零惩罚 hao。
+        assertTrue(rules.any { it.startsWith("derive/([zcs])h(") && it.endsWith("/correction") })
+        assertTrue(rules.any { it == "derive/([rtsdghkzc])o(u|ng)\$/\$1o/correction" })
+        // v/u 等正常转换规则不标 /correction。
+        assertTrue(rules.any { it == "derive/^([nl])ve\$/\$1ue/" })
         assertEquals(layout.name, (entry(entry(node, "schema") as YamlMap, "name") as YamlScalar).content)
     }
     @Test fun legacyTransliterationIsReplacedByPerGroupDerivation() {

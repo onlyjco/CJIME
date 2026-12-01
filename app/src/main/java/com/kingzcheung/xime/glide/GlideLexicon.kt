@@ -1,8 +1,259 @@
 package com.kingzcheung.xime.glide
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import com.kingzcheung.xime.keyboard.LetterKeyRect
 import com.kingzcheung.xime.settings.DoublePinyinScheme
+import java.util.concurrent.CountDownLatch
+
+/**
+ * 滑行解码器与词组前缀树的有界缓存：
+ * - 中文 26 键方案上限 [MAX_CHINESE_DECODERS] = 1（当前方案的预览与抬手共享同一份解码器与词树，切换方案后旧方案立即可回收）；
+ * - 九键上限 [MAX_T9_DECODERS] = 1；
+ * - 跨输入模式（中文 26 键 / 英文 26 键 / 九键）总 LRU 上限 [MAX_TOTAL_DECODERS] = 2（中英 26 键切换不互相抖动）；
+ * - 词组前缀树上限 [MAX_WORD_TRIES] = 1；
+ * - 并发防重（同一建树/解码器请求单飞）+ 类别代际号防覆盖（旧方案/旧参数构建完成时不会覆写新缓存）；
+ * - 系统内存压力（[trimMemory]）下优先淘汰非活动模式/方案，收起键盘（UI_HIDDEN）保留当前热缓存。
+ */
+internal class GlideLexiconCache {
+    enum class DecoderCategory { CHINESE, ENGLISH, T9 }
+
+    private data class DecoderBuildKey(
+        val kind: String,
+        val source: Any?,
+        val keyboardRevision: Int,
+    )
+
+    private data class DecoderEntry(
+        val kind: String,
+        val category: DecoderCategory,
+        val source: Any?,
+        val keyboardRevision: Int,
+        val decoder: GlideDecoder,
+    )
+
+    private data class TrieBuildKey(
+        val schemeKey: Any,
+        val syllableCount: Int,
+    )
+
+    private data class TrieEntry(
+        val schemeKey: Any,
+        val syllableCount: Int,
+        val trie: ChineseWordTrie,
+    )
+
+    private class InFlight<T> {
+        private val latch = CountDownLatch(1)
+        @Volatile private var value: T? = null
+        @Volatile private var error: Throwable? = null
+
+        fun complete(v: T) {
+            value = v
+            latch.countDown()
+        }
+
+        fun fail(t: Throwable) {
+            error = t
+            latch.countDown()
+        }
+
+        fun await(): T {
+            latch.await()
+            error?.let { throw it }
+            @Suppress("UNCHECKED_CAST")
+            return value as T
+        }
+    }
+
+    private val lock = Any()
+    private val decoders = LinkedHashMap<String, DecoderEntry>(4, 0.75f, true)
+    private val inFlightDecoders = HashMap<DecoderBuildKey, InFlight<GlideDecoder>>()
+    private val categorySeq = LongArray(DecoderCategory.entries.size)
+    private var lastActiveDecoderKind: String? = null
+
+    private var activeTrie: TrieEntry? = null
+    private val inFlightTries = HashMap<TrieBuildKey, InFlight<ChineseWordTrie>>()
+    private var trieSeq = 0L
+
+    fun getOrBuildDecoder(
+        kind: String,
+        source: Any?,
+        keyboardRevision: Int,
+        builder: () -> GlideDecoder,
+    ): GlideDecoder {
+        val category = categoryOf(kind)
+        val buildKey = DecoderBuildKey(kind, source, keyboardRevision)
+        var joinFlight: InFlight<GlideDecoder>? = null
+        var ownedFlight: InFlight<GlideDecoder>? = null
+        var mySeq = 0L
+
+        synchronized(lock) {
+            val hit = decoders[kind]
+            if (hit != null && hit.source == source && hit.keyboardRevision == keyboardRevision) {
+                lastActiveDecoderKind = kind
+                categorySeq[category.ordinal]++
+                return hit.decoder
+            }
+            val existing = inFlightDecoders[buildKey]
+            if (existing != null) {
+                joinFlight = existing
+            } else {
+                mySeq = ++categorySeq[category.ordinal]
+                ownedFlight = InFlight<GlideDecoder>().also { inFlightDecoders[buildKey] = it }
+            }
+        }
+
+        joinFlight?.let { return it.await() }
+
+        val flight = ownedFlight!!
+        val built = try {
+            builder()
+        } catch (t: Throwable) {
+            synchronized(lock) {
+                if (inFlightDecoders[buildKey] === flight) inFlightDecoders.remove(buildKey)
+            }
+            flight.fail(t)
+            throw t
+        }
+
+        synchronized(lock) {
+            if (inFlightDecoders[buildKey] === flight) inFlightDecoders.remove(buildKey)
+            if (categorySeq[category.ordinal] == mySeq) {
+                val categoryCap = when (category) {
+                    DecoderCategory.CHINESE -> MAX_CHINESE_DECODERS
+                    DecoderCategory.T9 -> MAX_T9_DECODERS
+                    DecoderCategory.ENGLISH -> 1
+                }
+                if (categoryCap <= 1) {
+                    val iter = decoders.entries.iterator()
+                    while (iter.hasNext()) {
+                        val e = iter.next()
+                        if (e.value.category == category && e.key != kind) iter.remove()
+                    }
+                }
+                decoders[kind] = DecoderEntry(kind, category, source, keyboardRevision, built)
+                lastActiveDecoderKind = kind
+                while (decoders.size > MAX_TOTAL_DECODERS) {
+                    val eldest = decoders.entries.firstOrNull { it.key != kind } ?: break
+                    decoders.remove(eldest.key)
+                }
+            }
+        }
+        flight.complete(built)
+        return built
+    }
+
+    fun getOrBuildWordTrie(
+        schemeKey: Any,
+        syllableCount: Int,
+        builder: () -> ChineseWordTrie,
+    ): ChineseWordTrie {
+        val buildKey = TrieBuildKey(schemeKey, syllableCount)
+        var joinFlight: InFlight<ChineseWordTrie>? = null
+        var ownedFlight: InFlight<ChineseWordTrie>? = null
+        var mySeq = 0L
+
+        synchronized(lock) {
+            val hit = activeTrie
+            if (hit != null && hit.schemeKey == schemeKey && hit.syllableCount == syllableCount) {
+                trieSeq++
+                return hit.trie
+            }
+            val existing = inFlightTries[buildKey]
+            if (existing != null) {
+                joinFlight = existing
+            } else {
+                mySeq = ++trieSeq
+                ownedFlight = InFlight<ChineseWordTrie>().also { inFlightTries[buildKey] = it }
+            }
+        }
+
+        joinFlight?.let { return it.await() }
+
+        val flight = ownedFlight!!
+        val built = try {
+            builder()
+        } catch (t: Throwable) {
+            synchronized(lock) {
+                if (inFlightTries[buildKey] === flight) inFlightTries.remove(buildKey)
+            }
+            flight.fail(t)
+            throw t
+        }
+
+        synchronized(lock) {
+            if (inFlightTries[buildKey] === flight) inFlightTries.remove(buildKey)
+            if (trieSeq == mySeq) {
+                activeTrie = TrieEntry(schemeKey, syllableCount, built)
+            }
+        }
+        flight.complete(built)
+        return built
+    }
+
+    /**
+     * 在内存压力下淘汰非活动解码器与词树，保留当前最热方案以保住再次弹出首笔延迟。
+     * 返回当前保留的活动类别（用于外层决定是否顺带释放非活动词表）。
+     */
+    fun trimMemory(level: Int): DecoderCategory? {
+        if (!isMemoryPressure(level)) return activeCategory()
+        synchronized(lock) {
+            val keepKind = lastActiveDecoderKind ?: decoders.keys.lastOrNull()
+            val iter = decoders.entries.iterator()
+            while (iter.hasNext()) {
+                val e = iter.next()
+                if (e.key != keepKind) iter.remove()
+            }
+            val activeCat = keepKind?.let { decoders[it]?.category }
+            if (activeCat != DecoderCategory.CHINESE) {
+                activeTrie = null
+                trieSeq++
+            }
+            return activeCat
+        }
+    }
+
+    fun activeCategory(): DecoderCategory? = synchronized(lock) {
+        val keepKind = lastActiveDecoderKind ?: decoders.keys.lastOrNull()
+        keepKind?.let { decoders[it]?.category }
+    }
+
+    fun decoderCount(): Int = synchronized(lock) { decoders.size }
+    fun decoderKinds(): List<String> = synchronized(lock) { decoders.keys.toList() }
+    fun wordTrieCount(): Int = synchronized(lock) { if (activeTrie != null) 1 else 0 }
+    fun activeWordTrieKey(): Any? = synchronized(lock) { activeTrie?.schemeKey }
+
+    fun clearAll() = synchronized(lock) {
+        decoders.clear()
+        lastActiveDecoderKind = null
+        for (i in categorySeq.indices) categorySeq[i]++
+        activeTrie = null
+        trieSeq++
+    }
+
+    companion object {
+        const val MAX_CHINESE_DECODERS = 1
+        const val MAX_T9_DECODERS = 1
+        const val MAX_TOTAL_DECODERS = 2
+        const val MAX_WORD_TRIES = 1
+
+        fun categoryOf(kind: String): DecoderCategory = when {
+            kind == "en" -> DecoderCategory.ENGLISH
+            kind == "t9" || kind == "t9sp" -> DecoderCategory.T9
+            else -> DecoderCategory.CHINESE
+        }
+
+        fun isMemoryPressure(level: Int): Boolean =
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+
+        fun isCriticalMemoryPressure(level: Int): Boolean =
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE
+    }
+}
 
 /**
  * 滑行词表与模板缓存。
@@ -18,8 +269,8 @@ object GlideLexicon {
     private const val PINYIN_FILE = "glide_pinyin.txt"
     private const val PINYIN_WORDS_FILE = "glide_pinyin_words.txt"
     @Volatile private var pinyinWords: List<String>? = null
-    /** 九键编码 → 词表第几项（按 [T9Glide.codes] 的顺序）与同一条线的编码；全拼和各双拼方案各一份。 */
-    private val t9Codes = HashMap<Any, T9Codes>()
+    /** 九键编码 → 词表第几项（按 [T9Glide.codes] 的顺序）与同一条线的编码；仅保留当前活动方案（上限 1）。 */
+    @Volatile private var t9CodesEntry: Pair<Any, T9Codes>? = null
 
     private class T9Codes(val index: LinkedHashMap<String, Int>) {
         val lines: Map<String, List<String>> by lazy { T9Glide.lines(index.keys) }
@@ -44,10 +295,34 @@ object GlideLexicon {
     private const val EXTRA_FILE = "english_glide_words.txt"
     @Volatile private var contractions: EnglishContractions? = null
     @Volatile private var bigrams: EnglishBigrams? = null
-    /** 英文、全拼、双拼各留一份；双拼换方案（或改了键位）时按方案内容重建。 */
-    private val cached = HashMap<String, Pair<Any?, GlideDecoder>>()
-    /** P1 音节词组前缀树缓存：按 (方案, LM 实例) 复用。 */
-    private val wordTries = HashMap<Any, Pair<Int, ChineseWordTrie>>()
+    /** 有界滑行解码器与词组前缀树缓存：中文方案上限 1、总模式 LRU 上限 2、词树上限 1。 */
+    internal val cache = GlideLexiconCache()
+
+    /** 系统内存紧张时优先释放非活动模式/方案缓存；收起键盘（UI_HIDDEN）保留当前热缓存。 */
+    fun onTrimMemory(level: Int) {
+        if (!GlideLexiconCache.isMemoryPressure(level)) return
+        val activeCategory = cache.trimMemory(level)
+        synchronized(this) {
+            chineseWordsEntry = null
+            if (activeCategory != GlideLexiconCache.DecoderCategory.T9) {
+                t9CodesEntry = null
+                t9SyllableWordsEntry = null
+            }
+            if (GlideLexiconCache.isCriticalMemoryPressure(level)) {
+                if (activeCategory != GlideLexiconCache.DecoderCategory.ENGLISH) {
+                    words = null
+                    baseVocabulary = null
+                    extraLexicon = null
+                    mergedWords = null
+                    bigrams = null
+                    contractions = null
+                } else {
+                    pinyin = null
+                    pinyinWords = null
+                }
+            }
+        }
+    }
 
     private fun baseWords(context: Context): List<String> = words ?: synchronized(this) {
         words ?: vocabulary(context).filter { it.length >= 2 && it.all { char -> char in 'a'..'z' } }.also { words = it }
@@ -218,26 +493,18 @@ object GlideLexicon {
         context: Context,
         doublePinyin: DoublePinyinScheme?,
         decoder: GlideDecoder,
-        lm: com.kingzcheung.xime.speech.WordLanguageModel?,
     ): ChineseWordTrie? {
         val sylList = decoder.syllableList() ?: return null
         val sylMap = decoder.syllableToId() ?: return null
         val key: Any = doublePinyin ?: "py"
-        val lmIdentity = System.identityHashCode(lm)
-        return synchronized(this) {
-            val hit = wordTries[key]
-            if (hit != null && hit.first == lmIdentity && hit.second.syllableStrings.size == sylList.size) {
-                hit.second
-            } else {
-                ChineseWordTrie.build(
-                    entries = pinyin(context),
-                    words = pinyinWords(context),
-                    doublePinyin = doublePinyin,
-                    syllableList = sylList,
-                    syllableToId = sylMap,
-                    lm = lm,
-                ).also { wordTries[key] = lmIdentity to it }
-            }
+        return cache.getOrBuildWordTrie(key, sylList.size) {
+            ChineseWordTrie.build(
+                entries = pinyin(context),
+                words = pinyinWords(context),
+                doublePinyin = doublePinyin,
+                syllableList = sylList,
+                syllableToId = sylMap,
+            )
         }
     }
 
@@ -261,7 +528,7 @@ object GlideLexicon {
         val calibratedKeyboard = if (personalCalibration) PersonalGlideCalibration.applyOffsets(filesDir, bucket, keyboard) else keyboard
         val decoder = chineseDecoder(context, calibratedKeyboard, doublePinyin, schemaKey, personalCalibration)
         val lm = ChineseGlideContext.model(filesDir)
-        val wordTrie = chineseWordTrie(context, doublePinyin, decoder, lm)
+        val wordTrie = chineseWordTrie(context, doublePinyin, decoder)
         val previewLimit = if (left.isNullOrEmpty()) 2 else 6
         val raw = decoder.decodeWithJointLm(
             xs, ys,
@@ -309,7 +576,7 @@ object GlideLexicon {
         val calibratedKeyboard = if (personalCalibration) PersonalGlideCalibration.applyOffsets(filesDir, bucket, keyboard) else keyboard
         val decoder = chineseDecoder(context, calibratedKeyboard, doublePinyin, schemaKey, personalCalibration)
         val lm = ChineseGlideContext.model(filesDir)
-        val wordTrie = chineseWordTrie(context, doublePinyin, decoder, lm)
+        val wordTrie = chineseWordTrie(context, doublePinyin, decoder)
         val raw = decodeTrimmingTail(
             xs, ys, calibratedKeyboard.keyUnit,
             ts = ts, softCompeteThreshold = 1.05f, keyboard = calibratedKeyboard,
@@ -336,13 +603,13 @@ object GlideLexicon {
         else ChineseGlideContext.rerank(adjusted, left, chineseWordOf(context, doublePinyin), lm)
     }
 
-    /** 中文滑行编码（全拼或双拼）→ 它最常用的词；全拼、各双拼方案各一份。两份词表行数对不上时一律查不到。 */
-    private val chineseWords = HashMap<Any, Map<String, String>>()
+    /** 中文滑行编码（全拼或双拼）→ 它最常用的词；仅保留当前活动方案（上限 1）。两份词表行数对不上时一律查不到。 */
+    @Volatile private var chineseWordsEntry: Pair<Any, Map<String, String>>? = null
 
     private fun chineseWordOf(context: Context, doublePinyin: DoublePinyinScheme?): (String) -> String? {
-        val map = synchronized(this) {
-            val key: Any = doublePinyin ?: "py"
-            chineseWords[key] ?: run {
+        val key: Any = doublePinyin ?: "py"
+        val map = chineseWordsEntry?.takeIf { it.first == key }?.second ?: synchronized(this) {
+            chineseWordsEntry?.takeIf { it.first == key }?.second ?: run {
                 val entries = pinyin(context); val words = pinyinWords(context)
                 val out = HashMap<String, String>()
                 if (words.size == entries.size) entries.forEachIndexed { index, syllables ->
@@ -350,7 +617,7 @@ object GlideLexicon {
                         else syllables.map { doublePinyin.code(it) ?: return@forEachIndexed }.joinToString("")
                     out.putIfAbsent(code, words[index])
                 }
-                out.also { chineseWords[key] = it }
+                out.also { chineseWordsEntry = key to it }
             }
         }
         return { map[it] }
@@ -632,30 +899,33 @@ object GlideLexicon {
         return { code -> index[code]?.let { words.getOrNull(it) } }
     }
 
-    /** 九键编码 → 它最常用的单音节词（一体 和 追 都是 9484，这里给 追）；全拼、各双拼方案各一份。两份词表行数对不上时为空。 */
-    private val t9SyllableWords = HashMap<Any, Map<String, String>>()
+    /** 九键编码 → 它最常用的单音节词（一体 和 追 都是 9484，这里给 追）；仅保留当前活动方案（上限 1）。两份词表行数对不上时为空。 */
+    @Volatile private var t9SyllableWordsEntry: Pair<Any, Map<String, String>>? = null
 
-    private fun t9SyllableWords(context: Context, doublePinyin: DoublePinyinScheme?): Map<String, String> = synchronized(this) {
+    private fun t9SyllableWords(context: Context, doublePinyin: DoublePinyinScheme?): Map<String, String> {
         val key: Any = doublePinyin ?: "t9"
-        t9SyllableWords[key] ?: run {
-            val entries = pinyin(context); val words = pinyinWords(context)
-            val out = HashMap<String, String>()
-            if (words.size == entries.size) entries.forEachIndexed { index, syllables ->
-                if (syllables.size != 1) return@forEachIndexed
-                val letters = if (doublePinyin == null) syllables[0] else doublePinyin.code(syllables[0]) ?: return@forEachIndexed
-                T9Glide.digits(letters)?.let { out.putIfAbsent(it, words[index]) }
+        return t9SyllableWordsEntry?.takeIf { it.first == key }?.second ?: synchronized(this) {
+            t9SyllableWordsEntry?.takeIf { it.first == key }?.second ?: run {
+                val entries = pinyin(context); val words = pinyinWords(context)
+                val out = HashMap<String, String>()
+                if (words.size == entries.size) entries.forEachIndexed { index, syllables ->
+                    if (syllables.size != 1) return@forEachIndexed
+                    val letters = if (doublePinyin == null) syllables[0] else doublePinyin.code(syllables[0]) ?: return@forEachIndexed
+                    T9Glide.digits(letters)?.let { out.putIfAbsent(it, words[index]) }
+                }
+                out.also { t9SyllableWordsEntry = key to it }
             }
-            out.also { t9SyllableWords[key] = it }
         }
     }
 
-    private fun t9Codes(context: Context, doublePinyin: DoublePinyinScheme?): T9Codes =
-        synchronized(this) {
-            val key: Any = doublePinyin ?: "t9"
-            t9Codes[key] ?: T9Codes(LinkedHashMap<String, Int>().apply {
+    private fun t9Codes(context: Context, doublePinyin: DoublePinyinScheme?): T9Codes {
+        val key: Any = doublePinyin ?: "t9"
+        return t9CodesEntry?.takeIf { it.first == key }?.second ?: synchronized(this) {
+            t9CodesEntry?.takeIf { it.first == key }?.second ?: T9Codes(LinkedHashMap<String, Int>().apply {
                 for ((code, entry) in T9Glide.codeEntries(pinyin(context), doublePinyin)) put(code, entry)
-            }).also { t9Codes[key] = it }
+            }).also { t9CodesEntry = key to it }
         }
+    }
 
     /** 点了九键滑行的备选 [word]（这一笔打入的是 [digits]）：记下来，下次划同一条线先出它。须在后台线程调用。 */
     fun rememberT9Choice(context: Context, digits: String, word: String) {
@@ -671,9 +941,8 @@ object GlideLexicon {
         syllableParams: SyllableGlideParams = SyllableGlideParams(),
         minPath: Float = GlideDecoder.MIN_PATH_KEYS,
         words: () -> List<String>): GlideDecoder =
-        synchronized(this) {
-            cached[kind]?.takeIf { (cachedSource, decoder) -> cachedSource == source && decoder.revision == keyboard.revision }?.second
-                ?: GlideDecoder(keyboard, words(), maxEndpoint, syllables?.invoke(), syllableParams, minPath).also { cached[kind] = source to it }
+        cache.getOrBuildDecoder(kind, source, keyboard.revision) {
+            GlideDecoder(keyboard, words(), maxEndpoint, syllables?.invoke(), syllableParams, minPath)
         }
 
     fun keyboard(keys: Map<Char, LetterKeyRect>): GlideKeyboard {

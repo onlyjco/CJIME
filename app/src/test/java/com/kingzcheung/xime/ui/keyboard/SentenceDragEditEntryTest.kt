@@ -27,6 +27,8 @@ class SentenceDragEditEntryTest {
             InputLayout("custom_17", "自建", LayoutKind.MERGED))))
         assertFalse("五笔", usesSentenceDragEdit(profile(InputScheme.WUBI, InputLayout.QWERTY)))
         assertFalse("全拼九键", usesSentenceDragEdit(profile(InputScheme.PINYIN, InputLayout.T9)))
+        assertTrue("万象 Pro 26 键", usesSentenceDragEdit(
+            com.kingzcheung.xime.settings.InputProfiles.describe("wanxiang_pro")))
     }
 
     /** 14 键改局部时按合并键（qw）接的是大写代表字母（Q），同打字时送给引擎的；26 键照旧小写。 */

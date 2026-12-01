@@ -1008,7 +1008,6 @@ AI 模型	AI models
 顺序纠错	Order correction
 多键纠错	Extra-key correction
 漏键纠错	Missed-key correction
-双拼简拼	Shuangpin initials
 中英混输	Mixed Chinese–English
 时间日期候选	Date and time candidates
 打符号名出符号	Type symbol names for symbols
@@ -2962,8 +2961,6 @@ CommentDisplayCard - 显示注释	=
 字幕 插件	=
 输入	Input
 打拼音时{0}插入分词	While typing pinyin, {0} inserts a separator
-微信支付	=
-只打声母不出词	Typing only initials gives no words
 候选栏不给后缀	No domain suggestions in the candidate bar
 以后再说	Later
 现在用流量下载	Download on mobile data now
@@ -3541,7 +3538,6 @@ CJIME词库-{0}-{1}.{2}	=
 当前输入方案打字时记下的词	Words recorded while typing with the current input scheme
 导入的词库，{0} 个词	Imported dictionary, {0} words
 导出成	Export as
-26 键、14 键和自建合并键布局只打声母也出词，如 wxzf 出“微信支付”；zh、ch、sh 也可打 z、c、s。改完要几秒重新部署	On QWERTY, 14-key and custom merged-key layouts, typing just initials gives words, e.g. wxzf gives “微信支付”; zh, ch, sh can also be typed as z, c, s. Takes a few seconds to redeploy after changing
 按题写字，帮助改进手写识别	Write the prompted characters to help improve handwriting recognition
 锁定浮窗位置	Lock floating position
 长按语言键选择语言。	Long-press the language key to choose a language.
@@ -3730,7 +3726,6 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 只反转删除键的上下滑，角标方向不变	Reverse only the Delete key's swipes; hint direction stays
 只在本机计数，不记录输入内容，不联网。密码框和无痕模式不计数。	Counted on this device only; what you type isn't recorded and nothing goes online. Password fields and incognito aren't counted.
 只导出两个字以上、带拼音的词。	Only words of two or more characters with Pinyin are exported.
-只打声母也出词，如 wxzf 出“微信支付”	Type just the initials, e.g. wxzf for 微信支付
 只把这一个字母打成大写。	Types just this letter in uppercase.
 只改材质，颜色跟随主题。	Changes only the material; colors follow the theme.
 只改键上显示，不改输入	Only changes how keys look, not what they type
@@ -3994,3 +3989,4 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 ，其中 {0} 个没写拼音，按内置词库注上	; {0} had no pinyin and were read from the built-in dictionary
 ，{0} 个单字内置词库里已有	; {0} single characters are already in the built-in dictionary
 ，跳过 {0} 行（读不出拼音）	, {0} lines skipped (no pinyin could be found)
+拼字输入	Component lookup

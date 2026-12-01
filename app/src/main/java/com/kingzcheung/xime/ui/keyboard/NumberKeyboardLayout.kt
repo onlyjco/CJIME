@@ -248,8 +248,13 @@ private fun NumberRows(
             }
         }
         Row(Modifier.fillMaxWidth().weight(1f)) {
-            // 数字键盘左下角依次放「中文/返回」和「!@#」符号键（调换 slot 2 与 slot 1 位置），宽度与符号键盘对齐。
-            for (slot in listOf(2, 1)) KeyboardModeKey(slot = slot, page = KeyboardInputPage.NUMBERS,
+            // 数字键盘左下角默认依次放「中文/返回」和「!@#」符号键；开启互换开关后对调为「!@#」和「中文/返回」。
+            val modeSlots = if (LocalKeyboardInputPreferences.current.numberKeyboardSwapSymbolReturn) {
+                listOf(1, 2)
+            } else {
+                listOf(2, 1)
+            }
+            for (slot in modeSlots) KeyboardModeKey(slot = slot, page = KeyboardInputPage.NUMBERS,
                 onKeyPress = onKeyPress, backgroundColor = specialKeyBackgroundColor,
                 textColor = specialKeyTextColor, modifier = Modifier.weight(1f),
                 onKeyPressDown = onKeyPressDown, shadowEnabled = shadowEnabled,

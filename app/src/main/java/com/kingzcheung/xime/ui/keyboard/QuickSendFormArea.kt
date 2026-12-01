@@ -47,6 +47,9 @@ fun QuickSendFormArea(
     // Clipboard items no longer carry a trigger code; phrases with codes live in 自定义短语.
     showCode: Boolean = false,
     onRetake: (() -> Unit)? = null,
+    draftKey: Any? = editingItemId,
+    placeholder: String = if (onRetake == null) "输入剪贴板内容" else "",
+    singleLine: Boolean = false,
 ) {
     val glass = LocalKeyboardInputPreferences.current.frostedGlass.enabled
     // Drafts overlay other content, so they need their own opaque theme surface and matching text.
@@ -91,6 +94,20 @@ fun QuickSendFormArea(
             editor?.requestFocus()
         } else onClose(text, code)
     }
+    val currentSave by rememberUpdatedState(save)
+    DisposableEffect(singleLine) {
+        if (singleLine) {
+            val submit: () -> Unit = { currentSave() }
+            QuickSendFormEditTextHolder.onSubmit = submit
+            onDispose {
+                if (QuickSendFormEditTextHolder.onSubmit === submit) {
+                    QuickSendFormEditTextHolder.onSubmit = null
+                }
+            }
+        } else {
+            onDispose {}
+        }
+    }
     BoxWithConstraints(modifier.fillMaxWidth().height(0.dp).testTag("clipboard-editor-anchor")) {
         val width = (maxWidth - 16.dp).coerceAtLeast(1.dp).coerceAtMost(640.dp)
         Popup(popupPositionProvider = position,
@@ -111,7 +128,7 @@ fun QuickSendFormArea(
                 }
                 // Only a different record starts a new draft. Focus and theme recompositions must
                 // not replace text or move the cursor back to the initial saved content.
-                key(editingItemId) {
+                key(draftKey) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         AndroidView(
                             factory = { context ->
@@ -120,11 +137,11 @@ fun QuickSendFormArea(
                                     showSoftInputOnFocus = false
                                     onSelectionActionsChanged = { selectionActions = it }
                                     selectableEditor[0] = this
-                                    hint = if (onRetake == null) "输入剪贴板内容" else ""
+                                    hint = placeholder
                                     textSize = 16f
-                                    isSingleLine = false
+                                    isSingleLine = singleLine
                                     minLines = 1
-                                    isVerticalScrollBarEnabled = true
+                                    isVerticalScrollBarEnabled = !singleLine
                                     gravity = Gravity.TOP or Gravity.START
                                     setPadding(12, 8, 12, 8)
                                     setText(initialText)

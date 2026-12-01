@@ -38,6 +38,54 @@ internal fun PinyinEditSession.editOffset(code: String, offset: Int): Int? {
 }
 
 /**
+ * 外部方案（如万象 Pro 开启全拼/声调/› 辅码显示）的展示编码与底层键码字符不等长时，
+ * 按音节或字母比例把点击位置映射回底层键码偏移，避免点在编码中间时光标只能停在末尾。
+ */
+internal fun PinyinEditSession.approximateExternalEditOffset(code: String, initialLetters: Int): Int? {
+    if (isT9 || !code.startsWith(protectedText) || text.isEmpty()) return null
+    val suffix = code.drop(protectedText.length)
+    val totalLetters = suffix.count(::isPreeditLetter)
+    if (totalLetters == 0) return null
+    if (initialLetters <= 0) return 0
+    if (initialLetters >= totalLetters) return text.length
+
+    val shownParts = suffix.split(' ', '\'', '\u200B', '›').filter { part -> part.any(::isPreeditLetter) }
+    val rawParts = text.split('\'').filter { it.isNotEmpty() }
+    if (shownParts.size >= 2) {
+        var seen = 0
+        var partIndex = shownParts.lastIndex
+        var offsetInPart = shownParts.last().count(::isPreeditLetter)
+        for (i in shownParts.indices) {
+            val len = shownParts[i].count(::isPreeditLetter)
+            if (initialLetters <= seen + len) {
+                partIndex = i
+                offsetInPart = initialLetters - seen
+                break
+            }
+            seen += len
+        }
+        val shownPartLen = shownParts[partIndex].count(::isPreeditLetter).coerceAtLeast(1)
+        if (rawParts.size == shownParts.size) {
+            var rawStart = 0
+            for (i in 0 until partIndex) rawStart += rawParts[i].length + 1
+            val rawPartLen = rawParts[partIndex].length
+            val local = kotlin.math.round((offsetInPart.toFloat() / shownPartLen) * rawPartLen).toInt()
+                .coerceIn(0, rawPartLen)
+            return (rawStart + local).coerceIn(0, text.length)
+        }
+        if (rawParts.size == 1 && text.length == shownParts.size * 2) {
+            val local = when {
+                offsetInPart <= 0 -> 0
+                offsetInPart >= shownPartLen -> 2
+                else -> 1
+            }
+            return (partIndex * 2 + local).coerceIn(0, text.length)
+        }
+    }
+    return kotlin.math.round((initialLetters.toFloat() / totalLetters) * text.length).toInt().coerceIn(0, text.length)
+}
+
+/**
  * 26 键双拼的输入框显示全拼、编辑缓冲是双拼键：按方案键位对位置。不对的话，点了前面的拼音，
  * 编辑光标还留在末尾，删除删的是最后的键（11-08 小鹤双拼反馈）。
  */
@@ -73,6 +121,20 @@ internal object PinyinEditBuffer {
     /** 编码分大小写的方案（英文单词，打 Hello 出 Hello）留着大写字母，别的同 [normalized]。 */
     fun normalized(text: String, keepCase: Boolean): String = if (!keepCase) normalized(text)
         else text.replace(' ', '\'').filter { it in 'a'..'z' || it in 'A'..'Z' || it == '\'' }
+
+    /** 外部方案（如万象 Pro）保留方案字母表里声明的数字声调、辅助符号与大小写。 */
+    fun normalizedExternal(text: String, keepCase: Boolean, isAllowed: (Char) -> Boolean): String = buildString(text.length) {
+        for (raw in text) {
+            val c = when {
+                raw == ' ' -> '\''
+                raw == 'ü' && !isAllowed('ü') -> 'v'
+                raw == 'Ü' && !isAllowed('Ü') -> if (keepCase) 'V' else 'v'
+                !keepCase && raw in 'A'..'Z' -> raw.lowercaseChar()
+                else -> raw
+            }
+            if (c in 'a'..'z' || (keepCase && c in 'A'..'Z') || c == '\'' || isAllowed(c)) append(c)
+        }
+    }
 
     fun keepsCase(schema: String): Boolean =
         com.kingzcheung.xime.settings.InputProfiles.describe(schema).capabilities.caseSensitiveCode

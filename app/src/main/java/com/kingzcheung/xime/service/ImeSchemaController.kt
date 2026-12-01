@@ -49,6 +49,34 @@ internal fun settingsActivityIntent(context: android.content.Context, route: Str
  * 共享状态通过 service 引用访问。
  */
 internal class ImeSchemaController(private val service: XimeInputMethodService) {
+    private data class RadicalInputSegment(
+        val code: String,
+        val fromGlide: Boolean,
+    )
+
+    private data class RadicalLookupSession(
+        val prevSchemaId: String,
+        val prevSchemaName: String,
+        val prevAsciiMode: Boolean,
+        val prevHandwriting: Boolean,
+        val activeScheme: com.kingzcheung.xime.settings.DoublePinyinScheme?,
+        val displaySchemaId: String,
+        var input: String = "",
+        val segments: MutableList<RadicalInputSegment> = ArrayList(),
+        var queryGeneration: Long = 0L,
+    )
+
+    @Volatile private var radicalLookupSession: RadicalLookupSession? = null
+
+    private fun clearRadicalLookupState() {
+        radicalLookupSession = null
+        service.sessionController.resetGlideTracking()
+        if (service.uiState.value.isRadicalLookupMode) {
+            service.endComposingInputBox()
+            service.uiState.value = service.uiState.value.copy(isRadicalLookupMode = false)
+        }
+    }
+
     private fun currentLanguage(): InputLanguage = if (service.rimeEngine.isAsciiMode()) InputLanguage.ENGLISH
         else InputModes.languageOf(service.rimeEngine.getCurrentSchema(), service.uiState.value.schemas)
 
@@ -73,6 +101,9 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         languageSwitchMode: com.kingzcheung.xime.settings.LanguageSwitchMode? = null,
         englishProfile: String? = null): Boolean {
         if (service.editorInputPolicy.locksNativeInput) return false
+        if (service.uiState.value.isRadicalLookupMode || radicalLookupSession != null) {
+            withContext(Dispatchers.Main) { clearRadicalLookupState() }
+        }
         val fromLanguage = currentLanguage()
         val currentSchema = service.rimeEngine.getCurrentSchema()
         val schemaLanguage = InputModes.languageOf(currentSchema, service.uiState.value.schemas)
@@ -537,8 +568,519 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         }
     }
 
+    internal fun toggleRadicalLookup() {
+        if (service.editorInputPolicy.locksNativeInput) return
+        if (service.uiState.value.isRadicalLookupMode || radicalLookupSession != null) {
+            exitRadicalLookup()
+            return
+        }
+        val prevHandwriting = handwritingOpen()
+        val prevAscii = service.uiState.value.isAsciiMode
+        val prevSchema = service.uiState.value.currentSchemaId
+            .takeIf { it.isNotEmpty() }
+            ?: service.rimeEngine.getCurrentSchema().takeIf { it.isNotEmpty() }
+            ?: SettingsPreferences.getCurrentSchema(service)
+        val prevSchemaName = service.uiState.value.schemaName
+            .ifEmpty { SchemaManager.getSchemaDisplayName(service, prevSchema) ?: prevSchema }
+
+        var dpScheme = com.kingzcheung.xime.settings.DoublePinyinSchemes.find(prevSchema)
+        if (dpScheme == null &&
+            com.kingzcheung.xime.settings.DoublePinyinSchemes.isCustom(
+                com.kingzcheung.xime.settings.DoublePinyinSchemes.baseId(prevSchema)
+            )
+        ) {
+            runCatching { com.kingzcheung.xime.settings.DoublePinyinSchemes.load(service) }
+            dpScheme = com.kingzcheung.xime.settings.DoublePinyinSchemes.find(prevSchema)
+        }
+        // 自带合并键盘的双拼（如乱序十七）退回 26 键全拼拆字，其余双拼（含九键/14键/自建合并布局版）
+        // 统一在 26 键上按该双拼键位输入部件并保留双拼键位提示。
+        val activeScheme = dpScheme?.takeIf { it.ownLayout == null }
+        val displaySchemaId = if (activeScheme != null) {
+            com.kingzcheung.xime.settings.DoublePinyinSchemes.baseId(prevSchema)
+        } else {
+            "rime_ice"
+        }
+
+        val session = RadicalLookupSession(
+            prevSchemaId = prevSchema,
+            prevSchemaName = prevSchemaName,
+            prevAsciiMode = prevAscii,
+            prevHandwriting = prevHandwriting,
+            activeScheme = activeScheme,
+            displaySchemaId = displaySchemaId,
+        )
+        radicalLookupSession = session
+
+        // 清空可能残留的 Rime 未上屏组合，不切换 Rime 方案，零延迟进入拼字模式。
+        service.keyRouter.postRimeJob {
+            service.rimeEngine.clearQueuedComposition()
+            com.kingzcheung.xime.radical.RadicalLookupEngine.preload(service, activeScheme)
+        }
+
+        val model = service.keyboardViewModel
+        model.closeOverlay()
+        model.setCandidatePageExpanded(false)
+        com.kingzcheung.xime.handwriting.HandwritingEngine.release()
+        model.discardTemporaryHandwriting()
+        model.asciiStateMachine.reset()
+        model.switchMain(com.kingzcheung.xime.keyboard.MainType.FULL)
+        model.dispatch(com.kingzcheung.xime.ui.keyboard.KeyboardDispatchAction.AsciiModeChanged(false, displaySchemaId))
+        service.sessionController.resetGlideTracking()
+        service.endGlidePreview()
+        service.endComposingInputBox()
+        service.candidateState.value = CandidateState()
+        service.uiState.value = service.uiState.value.copy(
+            isRadicalLookupMode = true,
+            isAsciiMode = false,
+            currentSchemaId = displaySchemaId,
+            schemaName = RADICAL_LOOKUP_LABEL,
+        )
+    }
+
+    internal fun exitRadicalLookup() {
+        val ret = radicalLookupSession
+        radicalLookupSession = null
+        service.sessionController.resetGlideTracking()
+        service.endGlidePreview()
+        service.endComposingInputBox()
+        service.keyboardViewModel.setCandidatePageExpanded(false)
+        service.candidateState.value = CandidateState()
+        if (ret == null) {
+            if (service.uiState.value.isRadicalLookupMode) {
+                service.uiState.value = service.uiState.value.copy(isRadicalLookupMode = false)
+            }
+            return
+        }
+        val targetSchema = ret.prevSchemaId.ifEmpty { SettingsPreferences.getCurrentSchema(service) }
+        val restoreHandwritingSchema = isHandwritingSchema(targetSchema)
+        val model = service.keyboardViewModel
+        model.asciiStateMachine.reset()
+        if (restoreHandwritingSchema) {
+            model.switchMain(com.kingzcheung.xime.keyboard.MainType.HANDWRITING)
+        } else {
+            model.switchMain(com.kingzcheung.xime.keyboard.MainType.FULL)
+            model.dispatch(com.kingzcheung.xime.ui.keyboard.KeyboardDispatchAction.AsciiModeChanged(ret.prevAsciiMode, targetSchema))
+            if (ret.prevHandwriting) model.enterTemporaryHandwriting()
+        }
+        service.uiState.value = service.uiState.value.copy(
+            isRadicalLookupMode = false,
+            isAsciiMode = ret.prevAsciiMode,
+            currentSchemaId = targetSchema,
+            schemaName = ret.prevSchemaName,
+        )
+        service.sessionController.updateSchemaName()
+    }
+
+    internal fun handleRadicalKey(
+        key: String,
+        isShifted: Boolean,
+        hardwareEvent: android.view.KeyEvent?,
+    ): Boolean {
+        val session = radicalLookupSession ?: return false
+        val allowSemi = session.activeScheme?.usesSemicolon == true
+        val lower = if (key.length == 1) key[0].lowercaseChar() else null
+
+        if (lower != null && (lower in 'a'..'z' || lower == '\'' || (allowSemi && lower == ';' && session.input.isNotEmpty()))) {
+            if (isShifted && hardwareEvent == null) {
+                service.keyboardViewModel.onCharacterTyped()
+            }
+            if (lower != '\'') {
+                service.sessionController.recordTypedLetters(1, fromGlide = false)
+            }
+            session.segments.add(RadicalInputSegment(lower.toString(), fromGlide = false))
+            session.input = session.segments.joinToString("") { it.code }
+            refreshRadicalCandidates(session)
+            return true
+        }
+
+        return when (key) {
+            "delete" -> {
+                if (session.input.isEmpty()) return false
+                val deleteGlideBySyllable = SettingsPreferences.getPrefsPublic(service).getBoolean(
+                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DELETE_CHINESE_GLIDE_CHARACTER_KEY,
+                    false,
+                )
+                val last = session.segments.lastOrNull()
+                if (last != null) {
+                    if (last.fromGlide && deleteGlideBySyllable) {
+                        session.segments.removeAt(session.segments.lastIndex)
+                    } else if (last.code.length <= 1) {
+                        session.segments.removeAt(session.segments.lastIndex)
+                    } else {
+                        session.segments[session.segments.lastIndex] = last.copy(code = last.code.dropLast(1))
+                    }
+                    session.input = session.segments.joinToString("") { it.code }
+                } else {
+                    session.input = session.input.dropLast(1)
+                }
+                refreshRadicalCandidates(session)
+                true
+            }
+            "clear_composition" -> {
+                if (session.input.isEmpty()) return false
+                session.segments.clear()
+                session.input = ""
+                service.sessionController.resetGlideTracking()
+                refreshRadicalCandidates(session)
+                true
+            }
+            "space" -> {
+                if (session.input.isEmpty()) return false
+                val top = service.candidateState.value.candidates.firstOrNull()
+                if (top != null) {
+                    commitRadicalTextAndExit(top)
+                }
+                true
+            }
+            "enter" -> {
+                if (session.input.isEmpty()) return false
+                val raw = session.input
+                commitRadicalTextAndExit(raw)
+                true
+            }
+            "ime_switch" -> {
+                exitRadicalLookup()
+                false
+            }
+            else -> {
+                if (session.input.isEmpty()) {
+                    false
+                } else {
+                    val top = service.candidateState.value.candidates.firstOrNull()
+                    if (top != null) {
+                        commitRadicalTextAndExit(top)
+                    } else {
+                        exitRadicalLookup()
+                    }
+                    false
+                }
+            }
+        }
+    }
+
+    internal fun selectRadicalCandidate(index: Int, global: Boolean): Boolean {
+        val session = radicalLookupSession ?: return false
+        if (session.input.isEmpty()) return false
+        val state = service.candidateState.value
+        val text = if (global) {
+            state.expandedCandidates.getOrNull(index)?.text
+        } else {
+            state.candidates.getOrNull(index)
+        } ?: return true
+        commitRadicalTextAndExit(text)
+        return true
+    }
+
+    private fun cleanRadicalGlideCode(raw: String, scheme: com.kingzcheung.xime.settings.DoublePinyinScheme?): String {
+        val allowSemi = scheme?.usesSemicolon == true
+        return buildString(raw.length) {
+            for (ch in raw) {
+                val c = ch.lowercaseChar()
+                if (c in 'a'..'z' || (allowSemi && c == ';')) append(c)
+            }
+        }
+    }
+
+    internal fun previewRadicalGlideCode(
+        code: String,
+        isCurrent: () -> Boolean,
+        onResult: (com.kingzcheung.xime.rime.RimeProcessResult) -> Unit,
+    ) {
+        val session = radicalLookupSession ?: return
+        val cleaned = cleanRadicalGlideCode(code, session.activeScheme)
+        if (cleaned.isEmpty()) return
+        val combined = session.input + cleaned
+        val rawDpPreedit = com.kingzcheung.xime.settings.SpellingPatches.doublePinyinRawPreedit(service)
+        service.keyRouter.postRimeJob("radical_glide_preview") {
+            if (!isCurrent() || radicalLookupSession !== session) return@postRimeJob
+            val hits = com.kingzcheung.xime.radical.RadicalLookupEngine.lookup(
+                service, combined, session.activeScheme, limit = 12
+            )
+            val rawPreedit = com.kingzcheung.xime.radical.RadicalLookupEngine.formatPreedit(
+                rawInput = combined,
+                scheme = session.activeScheme,
+                rawDoublePinyinPreedit = rawDpPreedit,
+                topFullDottedCode = hits.firstOrNull()?.fullDottedCode,
+            )
+            val displayPreedit = com.kingzcheung.xime.rime.editablePreeditText(
+                rawPreedit, session.displaySchemaId, isAscii = false
+            )
+            val shown = com.kingzcheung.xime.rime.RimeProcessResult(
+                processed = true,
+                committedText = "",
+                inputText = combined,
+                preeditText = displayPreedit,
+                candidates = hits.map { com.kingzcheung.xime.rime.RimeCandidate(it.text, it.comment) }.toTypedArray(),
+                isAsciiMode = false,
+                hasNextPage = hits.size > 6,
+                hasPrevPage = false,
+            )
+            withContext(Dispatchers.Main) {
+                if (isCurrent() && radicalLookupSession === session) {
+                    onResult(shown)
+                }
+            }
+        }
+    }
+
+    private fun splitRadicalGlideSyllables(
+        rawCode: String,
+        cleanedCode: String,
+        scheme: com.kingzcheung.xime.settings.DoublePinyinScheme?,
+        baseInput: String,
+        topFullDottedCode: String?,
+    ): List<String> {
+        if (cleanedCode.isEmpty()) return emptyList()
+        if (scheme != null) {
+            val out = ArrayList<String>(cleanedCode.length / 2 + 1)
+            var i = 0
+            while (i < cleanedCode.length) {
+                val end = minOf(i + 2, cleanedCode.length)
+                out.add(cleanedCode.substring(i, end))
+                i = end
+            }
+            return out
+        }
+        // 全拼：优先沿用滑行解码自带的 `'` 分隔；没有时按首选候选的全拼部件边界切音节
+        if ('\'' in rawCode) {
+            val parts = rawCode.split('\'').map { cleanRadicalGlideCode(it, null) }.filter { it.isNotEmpty() }
+            if (parts.joinToString("") == cleanedCode && parts.isNotEmpty()) return parts
+        }
+        if (!topFullDottedCode.isNullOrEmpty()) {
+            val finalInput = baseInput + cleanedCode
+            val flatTop = topFullDottedCode.replace("'", "")
+            if (flatTop.startsWith(finalInput)) {
+                val out = ArrayList<String>()
+                val buf = StringBuilder()
+                var matched = 0
+                for (ch in topFullDottedCode) {
+                    if (ch == '\'') {
+                        if (buf.isNotEmpty()) {
+                            out.add(buf.toString())
+                            buf.setLength(0)
+                        }
+                    } else {
+                        if (matched >= finalInput.length) break
+                        if (matched >= baseInput.length) buf.append(finalInput[matched])
+                        matched++
+                    }
+                }
+                if (buf.isNotEmpty()) out.add(buf.toString())
+                if (out.joinToString("") == cleanedCode && out.isNotEmpty()) return out
+            }
+        }
+        return listOf(cleanedCode)
+    }
+
+    internal fun submitRadicalGlideCode(code: String, previewToken: Long?) {
+        val session = radicalLookupSession ?: run {
+            previewToken?.let { service.finishGlidePreview(it, false) }
+            return
+        }
+        val cleaned = cleanRadicalGlideCode(code, session.activeScheme)
+        if (cleaned.isEmpty()) {
+            previewToken?.let { service.finishGlidePreview(it, false) }
+            return
+        }
+        val baseInput = session.input
+        val gen = ++session.queryGeneration
+        val rawDpPreedit = com.kingzcheung.xime.settings.SpellingPatches.doublePinyinRawPreedit(service)
+        service.keyRouter.postRimeJob("radical_glide_code") {
+            val finalInput = baseInput + cleaned
+            val hits = com.kingzcheung.xime.radical.RadicalLookupEngine.lookup(
+                service, finalInput, session.activeScheme, limit = 60
+            )
+            val topDotted = hits.firstOrNull()?.fullDottedCode
+            val rawPreedit = com.kingzcheung.xime.radical.RadicalLookupEngine.formatPreedit(
+                rawInput = finalInput,
+                scheme = session.activeScheme,
+                rawDoublePinyinPreedit = rawDpPreedit,
+                topFullDottedCode = topDotted,
+            )
+            val displayPreedit = com.kingzcheung.xime.rime.editablePreeditText(
+                rawPreedit, session.displaySchemaId, isAscii = false
+            )
+            val glideSyllables = splitRadicalGlideSyllables(code, cleaned, session.activeScheme, baseInput, topDotted)
+            withContext(Dispatchers.Main) {
+                if (radicalLookupSession !== session || session.queryGeneration != gen) {
+                    previewToken?.let { service.finishGlidePreview(it, false) }
+                    return@withContext
+                }
+                service.sessionController.recordTypedLetters(cleaned.count { it.isLetterOrDigit() }, fromGlide = true)
+                for (syl in glideSyllables) {
+                    session.segments.add(RadicalInputSegment(syl, fromGlide = true))
+                }
+                session.input = session.segments.joinToString("") { it.code }
+                applyRadicalCandidateState(session.input, displayPreedit, hits, previewToken)
+            }
+        }
+    }
+
+    internal fun submitRadicalGlideCandidates(
+        candidates: List<com.kingzcheung.xime.glide.GlideCandidate>,
+        previewToken: Long?,
+    ) {
+        val session = radicalLookupSession ?: run {
+            previewToken?.let { service.finishGlidePreview(it, false) }
+            return
+        }
+        val cleanedPairs = candidates.take(6)
+            .map { it.word to cleanRadicalGlideCode(it.word, session.activeScheme) }
+            .filter { it.second.isNotEmpty() }
+            .distinctBy { it.second }
+        if (cleanedPairs.isEmpty()) {
+            previewToken?.let { service.finishGlidePreview(it, false) }
+            return
+        }
+        val baseInput = session.input
+        val gen = ++session.queryGeneration
+        val rawDpPreedit = com.kingzcheung.xime.settings.SpellingPatches.doublePinyinRawPreedit(service)
+        service.keyRouter.postRimeJob("radical_glide_commit") {
+            var chosenRaw = cleanedPairs.first().first
+            var chosenCode = cleanedPairs.first().second
+            var chosenHits = com.kingzcheung.xime.radical.RadicalLookupEngine.lookup(
+                service, baseInput + chosenCode, session.activeScheme, limit = 60
+            )
+            if (chosenHits.isEmpty() && cleanedPairs.size > 1) {
+                for ((altRaw, altCode) in cleanedPairs.drop(1)) {
+                    val altHits = com.kingzcheung.xime.radical.RadicalLookupEngine.lookup(
+                        service, baseInput + altCode, session.activeScheme, limit = 60
+                    )
+                    if (altHits.isNotEmpty()) {
+                        chosenRaw = altRaw
+                        chosenCode = altCode
+                        chosenHits = altHits
+                        break
+                    }
+                }
+            }
+            val finalInput = baseInput + chosenCode
+            val topDotted = chosenHits.firstOrNull()?.fullDottedCode
+            val rawPreedit = com.kingzcheung.xime.radical.RadicalLookupEngine.formatPreedit(
+                rawInput = finalInput,
+                scheme = session.activeScheme,
+                rawDoublePinyinPreedit = rawDpPreedit,
+                topFullDottedCode = topDotted,
+            )
+            val displayPreedit = com.kingzcheung.xime.rime.editablePreeditText(
+                rawPreedit, session.displaySchemaId, isAscii = false
+            )
+            val glideSyllables = splitRadicalGlideSyllables(chosenRaw, chosenCode, session.activeScheme, baseInput, topDotted)
+            withContext(Dispatchers.Main) {
+                if (radicalLookupSession !== session || session.queryGeneration != gen) {
+                    previewToken?.let { service.finishGlidePreview(it, false) }
+                    return@withContext
+                }
+                service.sessionController.recordTypedLetters(chosenCode.count { it.isLetterOrDigit() }, fromGlide = true)
+                for (syl in glideSyllables) {
+                    session.segments.add(RadicalInputSegment(syl, fromGlide = true))
+                }
+                session.input = session.segments.joinToString("") { it.code }
+                applyRadicalCandidateState(session.input, displayPreedit, chosenHits, previewToken)
+            }
+        }
+    }
+
+    private fun refreshRadicalCandidates(session: RadicalLookupSession, previewToken: Long? = null) {
+        val input = session.input
+        val gen = ++session.queryGeneration
+        if (input.isEmpty()) {
+            previewToken?.let { service.finishGlidePreview(it, false) }
+            service.sessionController.resetGlideTracking()
+            service.endComposingInputBox()
+            service.keyboardViewModel.setCandidatePageExpanded(false)
+            service.candidateState.value = CandidateState()
+            return
+        }
+        val rawDpPreedit = com.kingzcheung.xime.settings.SpellingPatches.doublePinyinRawPreedit(service)
+        service.keyRouter.postRimeJob {
+            val hits = com.kingzcheung.xime.radical.RadicalLookupEngine.lookup(
+                service, input, session.activeScheme, limit = 60
+            )
+            val rawPreedit = com.kingzcheung.xime.radical.RadicalLookupEngine.formatPreedit(
+                rawInput = input,
+                scheme = session.activeScheme,
+                rawDoublePinyinPreedit = rawDpPreedit,
+                topFullDottedCode = hits.firstOrNull()?.fullDottedCode,
+            )
+            val displayPreedit = com.kingzcheung.xime.rime.editablePreeditText(
+                rawPreedit, session.displaySchemaId, isAscii = false
+            )
+            withContext(Dispatchers.Main) {
+                if (radicalLookupSession !== session || session.queryGeneration != gen) {
+                    previewToken?.let { service.finishGlidePreview(it, false) }
+                    return@withContext
+                }
+                applyRadicalCandidateState(input, displayPreedit, hits, previewToken)
+            }
+        }
+    }
+
+    private fun applyRadicalCandidateState(
+        input: String,
+        displayPreedit: String,
+        hits: List<com.kingzcheung.xime.radical.RadicalCandidate>,
+        previewToken: Long?,
+    ) {
+        val glideRanges = service.sessionController.syncGlideUnderlineRanges(input, displayPreedit, isComposing = true)
+        val texts = hits.map { it.text }
+        val comments = hits.map { it.comment }
+        val expanded = hits.map { com.kingzcheung.xime.rime.RimeCandidate(it.text, it.comment) }
+        service.candidateState.value = CandidateState(
+            inputText = input,
+            preeditText = displayPreedit,
+            candidates = texts,
+            candidateComments = comments,
+            isComposing = true,
+            glideUnderlineRanges = glideRanges,
+            hasNextPage = hits.size > 6,
+            expandedCandidates = expanded,
+            expandedCandidatesLoaded = true,
+        )
+        val codeInInputBox = TerminalEditor.inputTextLocation(service) == SettingsPreferences.INPUT_TEXT_INPUT_BOX
+        if (codeInInputBox && !service.uiState.value.inputTarget.isInternal) {
+            service.currentInputConnection?.let { ic ->
+                val styled = service.sessionController.styledInputBoxComposing(displayPreedit)
+                if (ic.setComposingText(styled, 1)) service.markInputBoxComposing(displayPreedit)
+            }
+        }
+        previewToken?.let { service.finishGlidePreview(it, keepComposition = codeInInputBox) }
+    }
+
+    private fun commitRadicalTextAndExit(text: String) {
+        if (text.isNotEmpty()) {
+            when {
+                service.uiState.value.toolPanelInputFocused -> {
+                    ToolPanelEditTextHolder.editText?.let { et ->
+                        val start = et.selectionStart.coerceAtLeast(0)
+                        val end = et.selectionEnd.coerceAtLeast(start)
+                        et.text?.replace(start, end, text)
+                        try { et.setSelection(start + text.length) } catch (_: Exception) {}
+                    }
+                }
+                service.uiState.value.showQuickSendForm -> {
+                    QuickSendFormEditTextHolder.editText?.let { et ->
+                        val start = et.selectionStart.coerceAtLeast(0)
+                        val end = et.selectionEnd.coerceAtLeast(start)
+                        et.text?.replace(start, end, text)
+                        try { et.setSelection(start + text.length) } catch (_: Exception) {}
+                    }
+                }
+                else -> {
+                    service.currentInputConnection?.let { ic ->
+                        ic.commitText(text, 1)
+                        service.finishComposingInputBoxKeepingText()
+                    }
+                }
+            }
+            service.predictionManager.appendCommittedText(text)
+        }
+        exitRadicalLookup()
+    }
+
     internal fun toggleHandwriting() {
         if (service.editorInputPolicy.locksNativeInput) return
+        clearRadicalLookupState()
         val model = service.keyboardViewModel
         val currentPage = model.page.value
         if (currentPage is com.kingzcheung.xime.keyboard.KeyboardPage.Overlay &&
@@ -584,6 +1126,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
     internal fun switchSchema(schemaId: String, stayInHandwriting: Boolean = true, quiet: Boolean = false,
                               fromPending: Boolean = false) {
         if (service.editorInputPolicy.locksNativeInput) return
+        clearRadicalLookupState()
         if (schemaId == com.kingzcheung.xime.settings.InputModes.ENGLISH) {
             service.keyRouter.postRimeJob {
                 // 点的是「英文 · 直接输入」：记下这个选择，之后语言键切英文也用直接输入（不是单词方案）。
@@ -789,8 +1332,10 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         service.restoreKeyboardDisplayMode(enabled, navBarDp, persist)
     }
 
-    private companion object {
+    internal companion object {
+        internal const val RADICAL_LOOKUP_SCHEMA_ID = "radical_pinyin"
+        internal const val RADICAL_LOOKUP_LABEL = "拼字输入"
         /** 等部署最多这么久；首次编译大词库也就一两分钟。 */
-        const val PENDING_SWITCH_LIMIT_MS = 180_000L
+        private const val PENDING_SWITCH_LIMIT_MS = 180_000L
     }
 }

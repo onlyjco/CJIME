@@ -817,6 +817,17 @@ class RimeEngine {
         }
     }
 
+    /** 强制重算当前未确认合成，供个人英文记忆/降权变更后立即刷新候选栏。 */
+    fun refreshComposition(): Boolean {
+        if (!isInitialized) return false
+        return tryMutating(false) {
+            if (!nativeHasSession() && !createSession()) return@tryMutating false
+            nativeRefreshComposition().also { refreshed ->
+                if (refreshed) candidateRevision.incrementAndGet()
+            }
+        }
+    }
+
     internal fun saveClearUndo(): Boolean = locked {
         isInitialized && nativeHasSession() && !nativeIsAsciiMode() && nativeSaveClearUndo()
     }
@@ -1508,6 +1519,7 @@ class RimeEngine {
     private external fun nativeCommit(): String?
     private external fun nativeClearComposition()
     private external fun nativeSetInput(input: String): Boolean
+    private external fun nativeRefreshComposition(): Boolean
     private external fun nativeToggleAsciiMode(): Boolean
     private external fun nativeIsAsciiMode(): Boolean
     private external fun nativeSetOption(option: String, value: Boolean)
@@ -1732,17 +1744,18 @@ class RimeEngine {
     @androidx.annotation.WorkerThread
     internal fun selectCandidateAtRevision(index: Int, revision: Long, global: Boolean = false): RimeProcessResult? = locked {
         if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked null
-        candidateRevision.incrementAndGet()
         val selected = if (global) nativeSelectCandidateByGlobalIndex(index) else nativeSelectCandidate(index)
         if (!selected) return@locked null
+        candidateRevision.incrementAndGet()
         withDisplayPreedit(nativeGetProcessResult(true))
     }
 
     @androidx.annotation.WorkerThread
     internal fun deleteCandidateAtRevision(index: Int, revision: Long, global: Boolean = false): Boolean = locked {
         if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked false
-        candidateRevision.incrementAndGet()
-        if (global) nativeDeleteCandidateByGlobalIndex(index) else nativeDeleteCandidateOnCurrentPage(index)
+        val deleted = if (global) nativeDeleteCandidateByGlobalIndex(index) else nativeDeleteCandidateOnCurrentPage(index)
+        if (deleted) candidateRevision.incrementAndGet()
+        deleted
     }
 
     /** Developer tool: the current schema's user dictionary as a Rime text snapshot (.userdb.txt). */
@@ -1785,8 +1798,9 @@ class RimeEngine {
     @androidx.annotation.WorkerThread
     internal fun forgetCandidateAtRevision(index: Int, revision: Long, global: Boolean = false): Int = locked {
         if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked 0
-        candidateRevision.incrementAndGet()
-        nativeForgetCandidate(index, global)
+        val result = nativeForgetCandidate(index, global)
+        if (result == 1) candidateRevision.incrementAndGet()
+        result
     }
 
     /**
@@ -1816,16 +1830,27 @@ class RimeEngine {
     @androidx.annotation.WorkerThread
     internal fun setCandidatePinnedAtRevision(text: String, pinned: Boolean, revision: Long): Boolean = locked {
         if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked false
-        candidateRevision.incrementAndGet()
-        nativeSetCandidatePinned(text, pinned)
+        val ok = nativeSetCandidatePinned(text, pinned)
+        if (ok) candidateRevision.incrementAndGet()
+        ok
+    }
+
+    /** 若当前编码下固定了 [text]，一并取消固定（英文记忆遗忘时防残留）。 */
+    @androidx.annotation.WorkerThread
+    internal fun unpinCandidateIfPinned(text: String): Boolean = locked {
+        if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked false
+        val ok = nativeSetCandidatePinned(text, false)
+        if (ok) candidateRevision.incrementAndGet()
+        ok
     }
 
     /** 固定在第 [place] 位：当前编码下锁在这个位置，没固定的词照常学习。候选过期时不做。 */
     @androidx.annotation.WorkerThread
     internal fun setCandidatePinnedAtPlace(text: String, place: Int, revision: Long): Boolean = locked {
         if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked false
-        candidateRevision.incrementAndGet()
-        nativeSetCandidatePinnedAt(text, place)
+        val ok = nativeSetCandidatePinnedAt(text, place)
+        if (ok) candidateRevision.incrementAndGet()
+        ok
     }
 
     /** 一条固定：编码（九键是数字）、词、第几位（0 排第一）。 */

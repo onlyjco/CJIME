@@ -277,14 +277,22 @@ data class KeyboardInputPreferences(
     val cursorSwipeLines: Float = 1f,
     /** 固定键盘底部留白（调节键盘里往上拖出的那一条）上左右滑动移动光标；默认关（用户 10-31 要求新增）。 */
     val bottomLiftCursor: Boolean = false,
+    /** 固定键盘底部留白移动光标增强：在留白空白区长按满 1 秒触发拖选模式，默认开。 */
+    val bottomLiftCursorLongPressSelect: Boolean = true,
     /** 有候选时从空格键滑动起笔触发笔画筛选；默认开。 */
     val spaceStrokeFilter: Boolean = true,
     /** 有候选时直接在按键区画笔画筛选候选；默认关，与中文/九键滑行、键盘面板滑动光标、九键拂动互锁。 */
     val keyboardStrokeFilter: Boolean = false,
-    /** 固定键盘底部留白达到一定高度时显示「切换中英文」「剪贴板」两个快捷按钮；默认开。 */
+    /** 固定键盘底部留白达到一定高度时显示左右快捷按钮；默认开。 */
     val bottomLiftActions: Boolean = true,
+    /** 固定键盘底部留白左侧按钮功能，默认语言切换。 */
+    val bottomLiftLeftAction: BottomLiftAction = BottomLiftAction.LANGUAGE,
+    /** 固定键盘底部留白右侧按钮功能，默认剪贴板。 */
+    val bottomLiftRightAction: BottomLiftAction = BottomLiftAction.CLIPBOARD,
     /** 打开底部留白快捷按钮后可选：合并符号与数字为 123（保留拖动功能）、隐藏键盘切换中英文键并居中延长空格；默认关。 */
     val bottomLiftCompactBottomRow: Boolean = false,
+    /** 数字键盘左下角互换「主键盘/返回」和「!@#」符号按钮位置；默认关。 */
+    val numberKeyboardSwapSymbolReturn: Boolean = false,
     /** 按住空格说话时上滑取消：手指往上滑出空格约一个键高再松手，这次说的话不上屏（默认关，别人提的需求，11-02）。 */
     val voiceSwipeCancel: Boolean = false,
     /** 固定键盘按键区左右两边不触发系统边缘手势（返回、侧边栏），默认关（11-20 荣耀用户：边缘手势吞掉贴边按键）。 */
@@ -393,14 +401,27 @@ data class KeyboardInputPreferences(
         const val CYLM_LONG_ALTERNATIVE_KEY = "cylm_long_alternative"
         /** 底部留白滑动移动光标，见 [bottomLiftCursor]。 */
         const val BOTTOM_LIFT_CURSOR_KEY = "bottom_lift_cursor"
+        /** 底部留白移动光标长按 1 秒拖选，见 [bottomLiftCursorLongPressSelect]。 */
+        const val BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY = "bottom_lift_cursor_long_press_select"
         /** 空格键笔画筛选，见 [spaceStrokeFilter]。 */
         const val SPACE_STROKE_FILTER_KEY = "space_stroke_filter"
         /** 按键区笔画筛选，见 [keyboardStrokeFilter]。 */
         const val KEYBOARD_STROKE_FILTER_KEY = "keyboard_stroke_filter"
-        /** 底部留白显示切换语言/剪贴板快捷按钮，见 [bottomLiftActions]。 */
+        /** 底部留白显示左右快捷按钮，见 [bottomLiftActions]。 */
         const val BOTTOM_LIFT_ACTIONS_KEY = "bottom_lift_actions"
+        /** 底部留白左侧按键功能，见 [bottomLiftLeftAction]。 */
+        const val BOTTOM_LIFT_LEFT_ACTION_KEY = "bottom_lift_left_action"
+        /** 底部留白右侧按键功能，见 [bottomLiftRightAction]。 */
+        const val BOTTOM_LIFT_RIGHT_ACTION_KEY = "bottom_lift_right_action"
         /** 底部留白子开关：合并符号与数字并隐藏键盘语言切换键，见 [bottomLiftCompactBottomRow]。 */
         const val BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY = "bottom_lift_compact_bottom_row"
+        /** 数字键盘互换符号与主键盘返回按钮，见 [numberKeyboardSwapSymbolReturn]。 */
+        const val NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY = "number_keyboard_swap_symbol_return"
+        /** 底部留白快捷按钮每次打开后的提示代数（每次从关打开递增，触发进入主键盘时提醒一次）。 */
+        const val BOTTOM_LIFT_ACTIONS_ENABLE_GEN_KEY = "bottom_lift_actions_enable_gen"
+        /** 底部留白左右槽位各自最近一次需要提醒的代数/动作标记。 */
+        const val BOTTOM_LIFT_LEFT_HINT_GEN_KEY = "bottom_lift_left_hint_gen"
+        const val BOTTOM_LIFT_RIGHT_HINT_GEN_KEY = "bottom_lift_right_hint_gen"
         /** 按住说话上滑取消，见 [voiceSwipeCancel]。 */
         const val VOICE_SWIPE_CANCEL_KEY = "voice_swipe_cancel"
         /** 按键区挡住屏幕边缘手势，见 [edgeGestureExclusion]。新键（11-20），读不到就是关。 */
@@ -432,7 +453,7 @@ data class KeyboardInputPreferences(
                 com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY,
                 SettingsPreferences.KEY_SWIPE_UP_HINTS_ENABLED, SettingsPreferences.KEY_SWIPE_DOWN_HINTS_ENABLED,
                 *SideSymbolTarget.entries.map { it.prefKey }.toTypedArray(),
-                BOTTOM_LIFT_CURSOR_KEY, SPACE_STROKE_FILTER_KEY, KEYBOARD_STROKE_FILTER_KEY, BOTTOM_LIFT_ACTIONS_KEY, BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, VOICE_SWIPE_CANCEL_KEY, EDGE_GESTURE_EXCLUSION_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY,
+                BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, SPACE_STROKE_FILTER_KEY, KEYBOARD_STROKE_FILTER_KEY, BOTTOM_LIFT_ACTIONS_KEY, BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY, BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, VOICE_SWIPE_CANCEL_KEY, EDGE_GESTURE_EXCLUSION_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY,
                 "handwriting_pause_seconds", "handwriting_pause_seconds_v2", "handwriting_formula_delimiter") + FrostedGlassPreferences.keys +
                 com.kingzcheung.xime.settings.KeyGapLightPreferences.keys
         }
@@ -500,10 +521,16 @@ data class KeyboardInputPreferences(
                 cursorStepHaptic = prefs.getBoolean("cursor_step_haptic", true),
                 cursorStepSound = prefs.getBoolean("cursor_step_sound", false),
                 bottomLiftCursor = prefs.getBoolean(BOTTOM_LIFT_CURSOR_KEY, false),
+                bottomLiftCursorLongPressSelect = prefs.getBoolean(BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, true),
                 spaceStrokeFilter = prefs.getBoolean(SPACE_STROKE_FILTER_KEY, true),
                 keyboardStrokeFilter = prefs.getBoolean(KEYBOARD_STROKE_FILTER_KEY, false),
                 bottomLiftActions = prefs.getBoolean(BOTTOM_LIFT_ACTIONS_KEY, true),
+                bottomLiftLeftAction = BottomLiftAction.fromId(
+                    prefs.getString(BOTTOM_LIFT_LEFT_ACTION_KEY, null), BottomLiftAction.LANGUAGE),
+                bottomLiftRightAction = BottomLiftAction.fromId(
+                    prefs.getString(BOTTOM_LIFT_RIGHT_ACTION_KEY, null), BottomLiftAction.CLIPBOARD),
                 bottomLiftCompactBottomRow = prefs.getBoolean(BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, false),
+                numberKeyboardSwapSymbolReturn = prefs.getBoolean(NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, false),
                 voiceSwipeCancel = prefs.getBoolean(VOICE_SWIPE_CANCEL_KEY, false),
                 edgeGestureExclusion = prefs.getBoolean(EDGE_GESTURE_EXCLUSION_KEY, false),
                 languageMenuHoldSeconds = normalizeLanguageMenuHoldSeconds(languageHold),
@@ -652,10 +679,14 @@ data class KeyboardInputPreferences(
             .putBoolean("cursor_step_haptic", cursorStepHaptic)
             .putBoolean("cursor_step_sound", cursorStepSound)
             .putBoolean(BOTTOM_LIFT_CURSOR_KEY, bottomLiftCursor)
+            .putBoolean(BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, bottomLiftCursorLongPressSelect)
             .putBoolean(SPACE_STROKE_FILTER_KEY, spaceStrokeFilter)
             .putBoolean(KEYBOARD_STROKE_FILTER_KEY, keyboardStrokeFilter)
             .putBoolean(BOTTOM_LIFT_ACTIONS_KEY, bottomLiftActions)
+            .putString(BOTTOM_LIFT_LEFT_ACTION_KEY, bottomLiftLeftAction.id)
+            .putString(BOTTOM_LIFT_RIGHT_ACTION_KEY, bottomLiftRightAction.id)
             .putBoolean(BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, bottomLiftCompactBottomRow)
+            .putBoolean(NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, numberKeyboardSwapSymbolReturn)
             .putBoolean(VOICE_SWIPE_CANCEL_KEY, voiceSwipeCancel)
             .putBoolean(EDGE_GESTURE_EXCLUSION_KEY, edgeGestureExclusion)
             .putFloat("key_text_scale", keyTextScale.coerceIn(0.8f, 1.6f))
@@ -719,6 +750,19 @@ data class KeyboardInputActions(
     val voiceSticky: Boolean = false,
     val onCommitExactText: ((String) -> Unit)? = null,
 )
+
+/** 固定键盘底部留白左右两个快捷按钮可选功能。 */
+enum class BottomLiftAction(val id: String, val label: String) {
+    LANGUAGE("language", "语言切换"),
+    CLIPBOARD("clipboard", "剪贴板"),
+    VOICE("voice", "语音"),
+    HIDE_KEYBOARD("hide_keyboard", "收起键盘");
+
+    companion object {
+        fun fromId(id: String?, default: BottomLiftAction): BottomLiftAction =
+            entries.firstOrNull { it.id == id || it.name == id } ?: default
+    }
+}
 
 val LocalKeyboardInputPreferences = staticCompositionLocalOf { KeyboardInputPreferences() }
 /** Transient resize material draft; never writes user settings until the resize is confirmed. */

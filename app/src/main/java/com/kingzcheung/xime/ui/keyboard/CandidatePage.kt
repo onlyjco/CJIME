@@ -123,6 +123,8 @@ data class CandidatePageState(
     val matchT9Geometry: Boolean = false,
     val qwertyGeometry: CandidateQwertyGeometry? = null,
     val floating: Boolean = false,
+    /** 拼字输入模式强制显示每个候选字的带声调拼音注释。 */
+    val forceShowComments: Boolean = false,
 )
 
 /**
@@ -389,8 +391,10 @@ private fun CandidatePageContent(
                 // ── 中间：候选行分组列表（LazyColumn 只渲染可见行），联想词在末尾
                 // 随内容一并滚动 ──
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-                    val showComments = candidateCommentsVisible(maxWidth.value, LocalDensity.current.fontScale,
-                        candidateTextSize.toFloat(), rememberCandidateCommentsAllowed())
+                    val showComments = if (state.forceShowComments) true else candidateCommentsVisible(
+                        maxWidth.value, LocalDensity.current.fontScale,
+                        candidateTextSize.toFloat(), rememberCandidateCommentsAllowed()
+                    )
                     val rowWidthUnits = with(LocalDensity.current) {
                         ExpandedCandidatePager.rowWidthUnits(maxWidth.toPx(), density * fontScale * candidateTextSize / 18f)
                     }

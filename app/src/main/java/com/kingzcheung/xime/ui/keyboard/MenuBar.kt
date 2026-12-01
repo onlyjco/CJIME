@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import com.kingzcheung.xime.keyboard.ToolbarAction
 import com.kingzcheung.xime.keyboard.ToolbarButton
@@ -122,7 +123,7 @@ fun MenuBar(
     val inlineEditor = LocalInlineQuickActionEditor.current
     val menuItems = (actions.map { it to false } + hiddenActions.map { it to true }).map { (action, hidden) ->
         val builtin = (action.item as? ToolbarButtonItem.Builtin)?.button
-        val toggle = builtin in ToolbarButton.TOGGLES || builtin == ToolbarButton.VOICE
+        val toggle = builtin in ToolbarButton.TOGGLES || builtin == ToolbarButton.VOICE || builtin == ToolbarButton.RADICAL_LOOKUP
         MenuItem(label = action.item.stateLabel(action.active), action = action.onClick, id = action.item.id,
             currentState = if (toggle) (if (action.active) "已开启" else "已关闭") else null,
             selected = if (toggle) action.active else null, toolbarItem = action.item, onLongClick = action.onLongClick,
@@ -155,20 +156,29 @@ fun MenuItemButton(
     val inlineEditor = LocalInlineQuickActionEditor.current
     val on = item.selected == true
     val isVoiceCard = item.id == "voice"
+    val isRadicalCard = item.id == ToolbarButton.RADICAL_LOOKUP.id
     val voiceContinuous = isVoiceCard && LocalVoiceContinuous.current
     val voiceLevel = LocalKeyGapLightVoice.current
     val accentColor = com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.accent ?: textColor
     val iconStateToggle = (item.toolbarItem as? ToolbarButtonItem.Builtin)?.button in ToolbarButton.ICON_STATE_TOGGLES
-    val showSelectedBox = on && !iconStateToggle && !isVoiceCard
+    val showSelectedBox = on && !iconStateToggle && !isVoiceCard && !isRadicalCard
     // 开了玻璃，格子和按键是同一种玻璃键帽（同一个透明度，透出后面）。
-    // 用图标形态本身区分状态的开关（全角、声音、无痕、简繁、滑行、玻璃）和语音动态光圈卡片不显示反色底。
+    // 用图标形态本身区分状态的开关（全角、声音、无痕、简繁、滑行、玻璃）和语音动态光圈卡片不显示反色底；
+    // 拼字输入卡片开启时沿用工具栏图标的强调色（普通主题 28% 强调色底 + 强调色图标文字，玻璃主题强调色底 + 反差色）。
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
     val fill = when {
         showSelectedBox -> if (glass.enabled) textColor.copy(alpha = MENU_ON_GLASS_ALPHA) else textColor
+        isRadicalCard && on -> {
+            if (glass.enabled) accentColor.copy(alpha = MENU_ON_GLASS_ALPHA)
+            else accentColor.copy(alpha = 0.28f).compositeOver(frostedKeyColor(bgColor, textColor, glass))
+        }
         else -> frostedKeyColor(bgColor, textColor, glass)
     }
     val content = when {
         showSelectedBox -> if (textColor.luminance() > .5f) Color.Black else Color.White
+        isRadicalCard && on -> if (glass.enabled) {
+            if (accentColor.luminance() > .5f) Color.Black else Color.White
+        } else accentColor
         isVoiceCard && on -> accentColor
         else -> textColor
     }
@@ -208,7 +218,7 @@ fun MenuItemButton(
         verticalArrangement = Arrangement.Center
     ) {
         if (item.toolbarItem != null) {
-            ToolbarButtonIcon(item = item.toolbarItem, tint = content.copy(alpha = if (showSelectedBox) 1f else 0.78f),
+            ToolbarButtonIcon(item = item.toolbarItem, tint = content.copy(alpha = if (showSelectedBox || (isRadicalCard && on)) 1f else 0.78f),
                 modifier = Modifier.size(26.dp), active = on, inToolbar = false)
         } else if (item.textIcon != null) {
             Text(

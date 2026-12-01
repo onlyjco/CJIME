@@ -23,7 +23,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.ui.settings.AutoSpaceLegend
 import com.kingzcheung.xime.ui.settings.CandidateExtraLegend
 import com.kingzcheung.xime.ui.settings.CandidateSpacingLegend
-import com.kingzcheung.xime.ui.settings.DoublePinyinAbbreviationLegend
 import com.kingzcheung.xime.ui.settings.EmailSuffixLegend
 import com.kingzcheung.xime.ui.settings.EvenMergedKeysLegend
 import com.kingzcheung.xime.ui.settings.SemicolonOnShiftLegend
@@ -132,7 +131,6 @@ class SettingsToggleLegendRenderTest {
         SyllableSplitKeyLegend(on, comma = true, period = false, reversed = false)
         ShiftSyllableSplitLegend(on)
         SemicolonOnShiftLegend(on)
-        DoublePinyinAbbreviationLegend(on)
         CandidateExtraLegend("rare-characters-legend", "chan", listOf("缠", "馋", "产"), "瀺", on, skipped = true)
         CandidateExtraLegend("japanese-kanji-legend", "ze", listOf("泽", "则", "责"), "沢", on, skipped = true)
         CandidateExtraLegend("korean-hanja-legend", "jia", listOf("家", "加", "假"), "乫", on, skipped = true)
@@ -152,7 +150,7 @@ class SettingsToggleLegendRenderTest {
     @Test fun legendsShowTheAddedItemOnlyWhenTheirSwitchIsOn() {
         val on = mutableStateOf(false)
         rule.setContent { XimeTheme(darkTheme = false) { AllLegends(on.value) } }
-        val added = listOf("瀺", "沢", "乫", "佢", "15:35", "😄", "+", "π", "微信支付", "qq.com", "分词", "␣")
+        val added = listOf("瀺", "沢", "乫", "佢", "15:35", "😄", "+", "π", "qq.com", "分词", "␣")
         fun count(text: String) = rule.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().size
         fun dividers() = rule.onAllNodesWithTag("candidate-spacing-legend-divider", useUnmergedTree = true)
             .fetchSemanticsNodes().size
@@ -165,7 +163,7 @@ class SettingsToggleLegendRenderTest {
         assertEquals(4, dividers())
         // 每个图例都在限宽卡片里（SettingsLegend 打的 tag）。
         listOf("syllable-split-key-legend", "shift-syllable-split-legend", "semicolon-on-shift-legend",
-            "double-pinyin-abbreviation-legend", "even-merged-keys-legend", "split-right-g-legend",
+            "even-merged-keys-legend", "split-right-g-legend",
             "candidate-spacing-legend", "email-suffix-legend").forEach {
             assertEquals(it, 1, rule.onAllNodesWithTag(it).fetchSemanticsNodes().size)
         }

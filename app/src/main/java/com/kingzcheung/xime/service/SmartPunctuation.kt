@@ -9,11 +9,20 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 internal object SmartPunctuation {
     const val PREF_KEY = "smart_punctuation"
 
+    /** 刚经智能标点转为半角的单个符号；紧接着输入汉字时自动回改为全角。 */
+    data class PendingRevert(val half: String, val full: String)
+
     fun isEnabled(context: Context): Boolean =
         SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, true)
 
     fun setEnabled(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(PREF_KEY, enabled).apply()
+    }
+
+    /** 上屏内容是否以汉字开头（用于决定是否将前一个智能半角标点回改为全角）。 */
+    fun startsWithHan(text: CharSequence?): Boolean {
+        if (text.isNullOrEmpty()) return false
+        return Character.UnicodeScript.of(Character.codePointAt(text, 0)) == Character.UnicodeScript.HAN
     }
 
     /** 光标前一个字符是否为数字（半角/全角）或英文字母（半角/全角）。 */

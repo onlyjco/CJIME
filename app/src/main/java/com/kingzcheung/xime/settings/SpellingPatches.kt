@@ -8,7 +8,7 @@ import com.charleskorn.kaml.YamlScalar
 import java.io.File
 
 /**
- * 中文全拼、双拼的模糊音，以及双拼 26 键的邻键纠错和简拼。改的是方案的拼写规则或翻译器配置，只能写进 `<方案>.custom.yaml` 再部署；
+ * 中文全拼、双拼的模糊音，以及双拼 26 键的邻键纠错。改的是方案的拼写规则或翻译器配置，只能写进 `<方案>.custom.yaml` 再部署；
  * 这里只增删自己标记的一段，个人词库、分类词库、短语等其他补丁原样保留。
  * 各组默认关闭，关闭时移除曾写入的规则。
  */
@@ -24,11 +24,6 @@ object SpellingPatches {
      * 关着时九键只在点左侧读音后查近音（拼写规则排在数字映射后面）；开着时把所开各组的派生排在最前，按数字也出近音字。
      */
     const val FUZZY_T9_DIGITS_KEY = "fuzzy_pinyin_t9_digits"
-    /**
-     * 双拼 26 键只打声母也出词，像全拼的简拼（zgrm 出中国人民）。别人提的需求（用户 11-02 转述），默认关。
-     * 雾凇的双拼方案特意关着简拼：打到一半的奇数个键会被拆成简拼，候选变杂，所以只做成开关。
-     */
-    const val DOUBLE_PINYIN_ABBREVIATION_KEY = "double_pinyin_abbreviation"
     /**
      * 打双拼时编码显示打的键（ul pb），不换回全拼（shuang pin）。默认显示双拼键，保留已保存的选择。
      * 26 键写方案补丁清空编码显示规则；九键在 [com.kingzcheung.xime.rime.RimeEngine] 显示层把读音换成双拼键。
@@ -86,7 +81,8 @@ object SpellingPatches {
         EN("en_eng", "en 和 eng", "chen 也出“成”，cheng 也出“陈”", listOf("derive/eng$/en/", "derive/en$/eng/")),
         IN("in_ing", "in 和 ing", "xin 也出“星”，xing 也出“新”", listOf("derive/ing$/in/", "derive/in$/ing/")),
         IAN("ian_iang", "ian 和 iang", "xian 也出“想”，xiang 也出“先”", listOf("derive/iang$/ian/", "derive/ian$/iang/")),
-        UAN("uan_uang", "uan 和 uang", "zhuan 也出“装”，zhuang 也出“专”", listOf("derive/uang$/uan/", "derive/uan$/uang/"));
+        UAN("uan_uang", "uan 和 uang", "zhuan 也出“装”，zhuang 也出“专”", listOf("derive/uang$/uan/", "derive/uan$/uang/")),
+        UV("u_v", "u 和 ü", "lu 也出“绿”，lv 也出“路”（含 nu / nv）", listOf("derive/^([nl])v$/\$1u/", "derive/^([nl])u$/\$1v/"));
 
         private val replacements = rules.map { rule ->
             val (_, pattern, replacement) = rule.split('/')
@@ -127,13 +123,6 @@ object SpellingPatches {
 
     fun setFuzzyT9Digits(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(FUZZY_T9_DIGITS_KEY, enabled).apply()
-    }
-
-    fun doublePinyinAbbreviation(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(DOUBLE_PINYIN_ABBREVIATION_KEY, false)
-
-    fun setDoublePinyinAbbreviation(context: Context, enabled: Boolean) {
-        SettingsPreferences.getPrefsPublic(context).edit().putBoolean(DOUBLE_PINYIN_ABBREVIATION_KEY, enabled).apply()
     }
 
     fun doublePinyinRawPreedit(context: Context): Boolean =
@@ -240,7 +229,6 @@ object SpellingPatches {
         val correction = doublePinyinCorrection(context)
         val doublePinyinFuzzy = if (fuzzyDoublePinyin(context)) fuzzy else emptySet()
         val t9Digits = fuzzyT9Digits(context)
-        val abbreviation = doublePinyinAbbreviation(context)
         val rawPreedit = doublePinyinRawPreedit(context)
         val strokeGlyphs = strokeGlyphPreedit(context)
         val typos = enabledTypos(context)
@@ -259,7 +247,7 @@ object SpellingPatches {
         // 双拼：拼写规则先按全拼派生模糊音，再换成双拼编码（同雾凇双拼方案注释里的位置），所以两段写在同一个文件里。
         for (id in doublePinyinSchemas(context)) {
             changed = write(rimeDir, id) { schema ->
-                listOf(doublePinyinPart(schema, doublePinyinFuzzy, abbreviation, id) ?: return@write null,
+                listOf(fuzzyPart(schema, doublePinyinFuzzy) ?: return@write null,
                     Part(CORRECTION, if (correction) listOf("\"$CORRECTION\": true") else emptyList()),
                     Part(PREEDIT_FORMAT, if (rawPreedit) rawPreeditLines(preeditFormatOf(schema()).orEmpty()) else emptyList())) +
                     auxCodeParts(if (auxCode == null) null else schema(), auxCode)
@@ -267,7 +255,7 @@ object SpellingPatches {
         }
         for (id in doublePinyinK14Schemas(context) + doublePinyinLayoutVariants(rimeDir)) {
             changed = write(rimeDir, id) { schema ->
-                listOf(doublePinyinPart(schema, doublePinyinFuzzy, abbreviation, id) ?: return@write null)
+                listOf(fuzzyPart(schema, doublePinyinFuzzy) ?: return@write null)
             } || changed
         }
         // 笔画：关着（默认）时什么都不写，方案自己显示 h s p n z。
@@ -406,30 +394,6 @@ object SpellingPatches {
     /** 读不出方案的拼写规则时为 null（整个文件保持原样）。 */
     private fun fuzzyPart(schema: () -> String, fuzzy: Set<Fuzzy>): Part? =
         if (fuzzy.isEmpty()) Part(ALGEBRA, emptyList()) else algebraOf(schema())?.let { Part(ALGEBRA, fuzzyLines(it, fuzzy)) }
-
-    /** 双拼 26 键及其自建布局版本的拼写规则：模糊音和简拼都关着时不写。 */
-    private fun doublePinyinPart(schema: () -> String, fuzzy: Set<Fuzzy>, abbreviation: Boolean, id: String): Part? {
-        if (!abbreviation) return fuzzyPart(schema, fuzzy)
-        val algebra = algebraOf(schema()) ?: return null
-        return Part(ALGEBRA, doublePinyinLines(algebra, fuzzy, abbreviationRules(DoublePinyinSchemes.find(id))))
-    }
-
-    /**
-     * 双拼简拼：按拼音取每个字的第一个字母（zh、ch、sh 取 z、c、s，同全拼的简拼），也取本方案 zh、ch、sh 所在的键
-     * （小鹤 v、i、u，同 Rime 双拼方案注释里的简拼）。新拼写先带上 #，双拼规则就不会把 a、o、e 当成零声母音节改掉；
-     * 双拼规则（含自建布局的合并键派生）做完后去掉 #。abbrev 派生的拼写权重低，完整的双拼编码仍排在前面。
-     * a、o、e 这种一个字母的音节也算（用户 11-19：开了简拼打 a 出不来啊、打 uia 出不来是啊）：a 本来就是 ai、an 等的简拼，
-     * 只是啊自己不在里面，开着简拼时单打 a 只查简拼、不再补全成 aa，啊就没了。
-     * 返回（排在双拼规则前面的，接在最后的）。
-     */
-    internal fun abbreviationRules(scheme: DoublePinyinScheme?): Pair<List<String>, List<String>> =
-        (listOf("abbrev/^([a-z]).*$/\$1#/") + listOf("zh", "ch", "sh").mapNotNull { initial ->
-            scheme?.initials?.get(initial)?.let { key -> "abbrev/^$initial.+$/$key#/" }
-        }) to listOf("xform/#$//")
-
-    /** 模糊音在最前，简拼规则夹在原有规则两头。 */
-    internal fun doublePinyinLines(algebra: List<String>, fuzzy: Set<Fuzzy>, abbreviation: Pair<List<String>, List<String>>): List<String> =
-        algebraLines(fuzzy.flatMap { it.penalized } + abbreviation.first + algebra + abbreviation.second)
 
     /** 补丁内容：模糊音派生排在原有拼写规则前面（同雾凇注释的位置），整张规则表一起写。 */
     internal fun fuzzyLines(algebra: List<String>, items: Set<Fuzzy>): List<String> = algebraLines(items.flatMap { it.penalized } + algebra)

@@ -252,6 +252,42 @@ private fun LayoutDisplayPage(
                         )
                     }
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    val numberSwapPrefs = remember(context) { SettingsPreferences.getPrefsPublic(context) }
+                    var numberSwapSymbolReturn by remember(context) {
+                        mutableStateOf(numberSwapPrefs.getBoolean(
+                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, false))
+                    }
+                    Row(
+                        modifier = Modifier.settingsSearchAnchor("数字键盘互换符号与返回键")
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "互换符号与返回键",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "对调数字键盘左下角「中文/返回」和「!@#」符号键的位置",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = numberSwapSymbolReturn,
+                            modifier = Modifier.testTag("number-swap-symbol-return-switch"),
+                            onCheckedChange = { enabled ->
+                                numberSwapSymbolReturn = enabled
+                                numberSwapPrefs.edit().putBoolean(
+                                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY,
+                                    enabled,
+                                ).apply()
+                            },
+                        )
+                    }
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     // 数字键盘左栏（用户 11-09）：进「按键符号 → 数字侧栏」改字、加减格子、调顺序。
                     SettingsItem(Icons.TwoTone.EmojiSymbols, "左栏符号",
                         "数字键盘左侧一列的符号",
@@ -715,6 +751,20 @@ private fun FixedBottomCalibrationSettings() {
         mutableStateOf(SettingsPreferences.getPrefsPublic(context)
             .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, true))
     }
+    var bottomLiftLeftAction by remember(context) {
+        mutableStateOf(com.kingzcheung.xime.ui.keyboard.BottomLiftAction.fromId(
+            SettingsPreferences.getPrefsPublic(context)
+                .getString(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY, null),
+            com.kingzcheung.xime.ui.keyboard.BottomLiftAction.LANGUAGE,
+        ))
+    }
+    var bottomLiftRightAction by remember(context) {
+        mutableStateOf(com.kingzcheung.xime.ui.keyboard.BottomLiftAction.fromId(
+            SettingsPreferences.getPrefsPublic(context)
+                .getString(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY, null),
+            com.kingzcheung.xime.ui.keyboard.BottomLiftAction.CLIPBOARD,
+        ))
+    }
     var bottomLiftCompactBottomRow by remember(context) {
         mutableStateOf(SettingsPreferences.getPrefsPublic(context)
             .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, false))
@@ -733,6 +783,18 @@ private fun FixedBottomCalibrationSettings() {
             if (key == com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY) {
                 bottomLiftActions = prefs.getBoolean(
                     com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, true)
+            }
+            if (key == com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY) {
+                bottomLiftLeftAction = com.kingzcheung.xime.ui.keyboard.BottomLiftAction.fromId(
+                    prefs.getString(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY, null),
+                    com.kingzcheung.xime.ui.keyboard.BottomLiftAction.LANGUAGE,
+                )
+            }
+            if (key == com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY) {
+                bottomLiftRightAction = com.kingzcheung.xime.ui.keyboard.BottomLiftAction.fromId(
+                    prefs.getString(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY, null),
+                    com.kingzcheung.xime.ui.keyboard.BottomLiftAction.CLIPBOARD,
+                )
             }
             if (key == com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY) {
                 bottomLiftCompactBottomRow = prefs.getBoolean(
@@ -798,7 +860,7 @@ private fun FixedBottomCalibrationSettings() {
             Column(Modifier.weight(1f)) {
                 Text("底部留白快捷按钮", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "底部留白足够高时，在左右两侧显示切换中英文与剪贴板按钮",
+                    "底部留白足够高时，在左右两侧显示可自定义的快捷按钮",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -807,10 +869,100 @@ private fun FixedBottomCalibrationSettings() {
                 checked = bottomLiftActions,
                 modifier = Modifier.testTag("bottom-lift-actions-switch"),
                 onCheckedChange = { enabled ->
-                    bottomLiftActions = enabled
-                    SettingsPreferences.getPrefsPublic(context).edit()
+                    val prefs = SettingsPreferences.getPrefsPublic(context)
+                    val editor = prefs.edit()
                         .putBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, enabled)
+                    if (enabled && !bottomLiftActions) {
+                        val nextGen = prefs.getInt(
+                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_ENABLE_GEN_KEY, 0) + 1
+                        editor.putInt(
+                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_ENABLE_GEN_KEY, nextGen)
+                    }
+                    editor.apply()
+                    bottomLiftActions = enabled
+                },
+            )
+        }
+        if (bottomLiftActions) {
+            HorizontalDivider(Modifier.padding(start = 32.dp, end = 16.dp))
+            @Composable
+            fun BottomLiftSlotPicker(
+                title: String,
+                selected: com.kingzcheung.xime.ui.keyboard.BottomLiftAction,
+                tagPrefix: String,
+                onSelect: (com.kingzcheung.xime.ui.keyboard.BottomLiftAction) -> Unit,
+            ) {
+                Column(
+                    Modifier.settingsSearchAnchor("底部留白$title", bleed = 16.dp, bleedVertical = 6.dp)
+                        .fillMaxWidth()
+                        .padding(start = 32.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        com.kingzcheung.xime.ui.keyboard.BottomLiftAction.entries.forEach { action ->
+                            val active = selected == action
+                            val bg = if (active) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
+                            val fg = if (active) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            androidx.compose.material3.Surface(
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                                color = bg,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("$tagPrefix:${action.id}")
+                                    .clickable { if (!active) onSelect(action) },
+                            ) {
+                                androidx.compose.foundation.layout.Box(
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        action.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = fg,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            BottomLiftSlotPicker(
+                title = "左侧按钮功能",
+                selected = bottomLiftLeftAction,
+                tagPrefix = "bottom-lift-left-action",
+                onSelect = { action ->
+                    val prefs = SettingsPreferences.getPrefsPublic(context)
+                    val nextGen = prefs.getInt(
+                        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY, 0) + 1
+                    prefs.edit()
+                        .putString(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY, action.id)
+                        .putInt(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY, nextGen)
                         .apply()
+                    bottomLiftLeftAction = action
+                },
+            )
+            HorizontalDivider(Modifier.padding(start = 32.dp, end = 16.dp))
+            BottomLiftSlotPicker(
+                title = "右侧按钮功能",
+                selected = bottomLiftRightAction,
+                tagPrefix = "bottom-lift-right-action",
+                onSelect = { action ->
+                    val prefs = SettingsPreferences.getPrefsPublic(context)
+                    val nextGen = prefs.getInt(
+                        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY, 0) + 1
+                    prefs.edit()
+                        .putString(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY, action.id)
+                        .putInt(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY, nextGen)
+                        .apply()
+                    bottomLiftRightAction = action
                 },
             )
         }
@@ -828,10 +980,16 @@ private fun FixedBottomCalibrationSettings() {
                     color = if (bottomLiftActions) MaterialTheme.colorScheme.onSurface
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val hasBottomLiftLanguage = bottomLiftLeftAction == com.kingzcheung.xime.ui.keyboard.BottomLiftAction.LANGUAGE ||
+                    bottomLiftRightAction == com.kingzcheung.xime.ui.keyboard.BottomLiftAction.LANGUAGE
                 Text(
-                    "将底排符号与数字合并为 123（保留拖动功能），去掉切换中英文键并居中延长空格",
+                    if (hasBottomLiftLanguage)
+                        "将底排符号与数字合并为 123（保留拖动功能），去掉切换中英文键并居中延长空格；若留白左右均未设「语言切换」，建议关闭此项或在工具栏保留语言切换入口"
+                    else
+                        "注意：当前留白左右按钮均未设为「语言切换」，开启此项后会隐藏主键盘底排的切换中英文键，请确认已保留其他切换入口",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (hasBottomLiftLanguage) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error,
                 )
             }
             Switch(

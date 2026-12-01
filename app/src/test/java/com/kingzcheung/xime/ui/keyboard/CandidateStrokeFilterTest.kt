@@ -61,5 +61,130 @@ class CandidateStrokeFilterTest {
         assertEquals('p', stroke(60f to 0f, 0f to 70f))
         assertEquals('n', stroke(0f to 0f, 60f to 70f))
         assertEquals('z', stroke(0f to 0f, 80f to 0f, 80f to 80f))
+        // Pure upward swipes belong to key symbol swipes and must not be classified as 竖.
+        assertEquals(null, stroke(0f to 80f, 1f to 0f))
+    }
+
+    @Test fun keyAreaStrokeYieldsUpwardAndDefersShortDownwardForSymbolSwipes() {
+        val slop = 8f
+        val actPx = 34f
+        val downPx = 80f
+        // Upward swipe (straight or slightly slanted thumb swipe) yields immediately to key swipe-up symbol
+        assertEquals(
+            KeyboardAreaStrokeDecision.YIELD_TO_KEY,
+            evaluateKeyboardAreaStrokeActivation(
+                dx = 3f, dy = -20f, elapsedMs = 50L,
+                touchSlopPx = slop, activationPx = actPx, minActivationMs = 75L,
+                deferDownwardSwipe = true, downwardActivationPx = downPx,
+            )
+        )
+        assertEquals(
+            KeyboardAreaStrokeDecision.YIELD_TO_KEY,
+            evaluateKeyboardAreaStrokeActivation(
+                dx = 16f, dy = -16f, elapsedMs = 50L,
+                touchSlopPx = slop, activationPx = actPx, minActivationMs = 75L,
+                deferDownwardSwipe = true, downwardActivationPx = downPx,
+            )
+        )
+        // Short downward swipe (straight or slightly slanted, < 80px) waits so symbol swipe-down can trigger on release
+        assertEquals(
+            KeyboardAreaStrokeDecision.WAIT,
+            evaluateKeyboardAreaStrokeActivation(
+                dx = 4f, dy = 56f, elapsedMs = 110L,
+                touchSlopPx = slop, activationPx = actPx, minActivationMs = 75L,
+                deferDownwardSwipe = true, downwardActivationPx = downPx,
+            )
+        )
+        assertEquals(
+            KeyboardAreaStrokeDecision.WAIT,
+            evaluateKeyboardAreaStrokeActivation(
+                dx = 30f, dy = 40f, elapsedMs = 110L,
+                touchSlopPx = slop, activationPx = actPx, minActivationMs = 75L,
+                deferDownwardSwipe = true, downwardActivationPx = downPx,
+            )
+        )
+        // Deliberate long vertical downward stroke (84px >= 80px, 150ms >= 140ms) activates as 丨
+        assertEquals(
+            KeyboardAreaStrokeDecision.ACTIVATE,
+            evaluateKeyboardAreaStrokeActivation(
+                dx = 4f, dy = 84f, elapsedMs = 150L,
+                touchSlopPx = slop, activationPx = actPx, minActivationMs = 75L,
+                deferDownwardSwipe = true, downwardActivationPx = downPx,
+            )
+        )
+        // When swipe symbol protection is off (deferDownwardSwipe = false), vertical down activates at standard 34px / 75ms
+        assertEquals(
+            KeyboardAreaStrokeDecision.ACTIVATE,
+            evaluateKeyboardAreaStrokeActivation(
+                dx = 3f, dy = 36f, elapsedMs = 80L,
+                touchSlopPx = slop, activationPx = actPx, minActivationMs = 75L,
+                deferDownwardSwipe = false, downwardActivationPx = downPx,
+            )
+        )
+        // Horizontal (横) and 45-degree diagonal (撇/捺) strokes stay responsive at standard 34px / 75ms
+        assertEquals(
+            KeyboardAreaStrokeDecision.ACTIVATE,
+            evaluateKeyboardAreaStrokeActivation(
+                dx = 38f, dy = 2f, elapsedMs = 80L,
+                touchSlopPx = slop, activationPx = actPx, minActivationMs = 75L,
+                deferDownwardSwipe = true, downwardActivationPx = downPx,
+            )
+        )
+        assertEquals(
+            KeyboardAreaStrokeDecision.ACTIVATE,
+            evaluateKeyboardAreaStrokeActivation(
+                dx = -28f, dy = 28f, elapsedMs = 80L,
+                touchSlopPx = slop, activationPx = actPx, minActivationMs = 75L,
+                deferDownwardSwipe = true, downwardActivationPx = downPx,
+            )
+        )
+    }
+
+    @Test fun keyboardStrokeFilterCommitsFirstCandidateOnAnySymbol() {
+        // When keyboard stroke filter is ON, non-sentence symbols (e.g. （, -, @) also commit 1st candidate first.
+        assertTrue(
+            com.kingzcheung.xime.service.shouldCommitCandidateBeforeLiteral(
+                hardware = false,
+                strokeKeyboard = false,
+                keyboardStrokeFilterOn = true,
+                isDigit = false,
+                isSentencePunctuation = false,
+                punctuationCommitsCandidate = false,
+            )
+        )
+        // Active stroke filter (e.g. spacebar stroke filter) also commits 1st candidate before symbol.
+        assertTrue(
+            com.kingzcheung.xime.service.shouldCommitCandidateBeforeLiteral(
+                hardware = false,
+                strokeKeyboard = false,
+                keyboardStrokeFilterOn = false,
+                strokeFiltered = true,
+                isDigit = false,
+                isSentencePunctuation = false,
+                punctuationCommitsCandidate = false,
+            )
+        )
+        // When keyboard stroke filter is OFF and punctuationCommitsCandidate is OFF, symbols keep raw code.
+        assertFalse(
+            com.kingzcheung.xime.service.shouldCommitCandidateBeforeLiteral(
+                hardware = false,
+                strokeKeyboard = false,
+                keyboardStrokeFilterOn = false,
+                isDigit = false,
+                isSentencePunctuation = true,
+                punctuationCommitsCandidate = false,
+            )
+        )
+        // Hardware keyboard keeps existing raw-code rules even if keyboard stroke filter is ON.
+        assertFalse(
+            com.kingzcheung.xime.service.shouldCommitCandidateBeforeLiteral(
+                hardware = true,
+                strokeKeyboard = false,
+                keyboardStrokeFilterOn = true,
+                isDigit = false,
+                isSentencePunctuation = true,
+                punctuationCommitsCandidate = true,
+            )
+        )
     }
 }

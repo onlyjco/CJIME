@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -147,12 +148,24 @@ internal fun DictionarySearchField(value: String, onValueChange: (String) -> Uni
                                    modifier: Modifier = Modifier) {
     // 进页面不抢焦点、不弹键盘：手指按到搜索框才允许它拿焦点（11-03：从键盘菜单进词库时搜索框自己弹出键盘）。
     var touched by remember { mutableStateOf(false) }
-    OutlinedTextField(value = value, onValueChange = onValueChange, placeholder = { Text(placeholder) },
-        singleLine = true, modifier = modifier
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = { Text(placeholder) },
+        singleLine = true,
+        trailingIcon = if (value.isNotEmpty()) {
+            {
+                IconButton(onClick = { onValueChange("") }) {
+                    Icon(Icons.Default.Close, contentDescription = "清除搜索")
+                }
+            }
+        } else null,
+        modifier = modifier
             .pointerInput(Unit) {
                 awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); touched = true }
             }
-            .focusProperties { canFocus = touched })
+            .focusProperties { canFocus = touched },
+    )
 }
 
 /** A tab with nothing to list: one plain line in the middle. */
@@ -172,13 +185,16 @@ private fun CustomPhraseTabContent(
     // 从文件导入短语（#298）：Gboard 导出的个人词库，或每行「短语 Tab 编码」的文本。
     val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::importPhrases) }
-    LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp)) {
-        item {
-            DictionarySearchField(uiState.searchQuery, viewModel::setSearchQuery, "搜索短语或编码",
-                Modifier.fillMaxWidth().padding(bottom = 12.dp))
-        }
-        item(key = "phrase_import") {
+    Column(Modifier.fillMaxSize()) {
+        DictionarySearchField(
+            uiState.searchQuery,
+            viewModel::setSearchQuery,
+            "搜索短语或编码",
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 88.dp)) {
+            item(key = "phrase_import") {
             Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 TextButton(onClick = { importLauncher.launch(arrayOf("text/*")) },
                     modifier = Modifier.testTag("phrase-import")) { Text("从文件导入短语") }
@@ -222,6 +238,7 @@ private fun CustomPhraseTabContent(
                     }
                 }
             }
+        }
         }
     }
 

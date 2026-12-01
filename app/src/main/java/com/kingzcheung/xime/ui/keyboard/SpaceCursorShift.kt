@@ -11,16 +11,29 @@ import com.kingzcheung.xime.viewmodel.ShiftMode
 internal object SpaceCursorShift {
     private var active = false
     private var latched: Boolean? = null
+    private var holdSelecting = false
     /** 正按住符号键当 Ctrl 的那块键盘；没按住时为 null。 */
     var ctrlHolder: ShiftSlideTargets? = null
 
-    fun begin() { active = true; latched = null }
+    fun begin(holdSelect: Boolean = false) {
+        active = true
+        latched = null
+        holdSelecting = holdSelect
+    }
 
-    fun end() { active = false; latched = null }
+    fun end() {
+        active = false
+        latched = null
+        holdSelecting = false
+    }
+
+    /** 底部留白空白区长按 1 秒触发的拖选模式：不消耗 Shift 状态。 */
+    val isHoldSelecting: Boolean get() = active && holdSelecting
 
     /** 返回这一步是否扩选；首次扩选的那一步之后调用方应把 Shift 记为已使用。 */
     fun selecting(mode: ShiftMode): Boolean {
         if (!active) return false
+        if (holdSelecting) return true
         val oneShot = latched ?: (mode == ShiftMode.SINGLE).also { latched = it }
         return oneShot || mode == ShiftMode.HELD || ctrlHolder?.ctrlSelect() == true
     }

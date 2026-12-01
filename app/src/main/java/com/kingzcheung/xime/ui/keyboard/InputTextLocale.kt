@@ -34,8 +34,17 @@ internal fun needsTextLocale(text: String, tag: String?): Boolean =
  */
 internal fun withTextLocale(text: String, tag: String?): CharSequence {
     if (!needsTextLocale(text, tag)) return text
+    // 系统默认语言已与目标写法一致时直接上屏纯 String，避免在每个中文词上附加多余的
+    // LocaleSpan（MetricAffectingSpan），减少部分宿主 EditText 跨行重排时漏算高度的风险。
+    val target = java.util.Locale.forLanguageTag(tag!!)
+    val system = java.util.Locale.getDefault()
+    if (system.language.equals(target.language, ignoreCase = true) &&
+        system.country.equals(target.country, ignoreCase = true) &&
+        (target.script.isEmpty() || system.script.isEmpty() || system.script.equals(target.script, ignoreCase = true))) {
+        return text
+    }
     return android.text.SpannableString(text).apply {
-        setSpan(android.text.style.LocaleSpan(java.util.Locale.forLanguageTag(tag!!)), 0, length,
+        setSpan(android.text.style.LocaleSpan(target), 0, length,
             android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 }

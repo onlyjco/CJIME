@@ -2,7 +2,13 @@ package com.kingzcheung.xime.glide
 
 import com.kingzcheung.xime.keyboard.LetterKeyRect
 import com.kingzcheung.xime.settings.DoublePinyinScheme
+import java.io.BufferedWriter
 import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStreamWriter
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -984,13 +990,16 @@ object PersonalGlideCalibration {
     }
 
     private fun saveOffsets(file: File) {
-        writeAtomic(file) {
-            buildString {
-                offsets.forEach { (bucket, map) ->
-                    map.forEach { (ch, off) ->
-                        append(bucket).append('\t').append(ch).append('\t')
-                            .append(off.dx).append('\t').append(off.dy).append('\t').append(off.count).append('\n')
-                    }
+        writeAtomicBuffered(file) { writer ->
+            val sb = StringBuilder(32)
+            val buf = CharArray(64)
+            offsets.forEach { (bucket, map) ->
+                map.forEach { (ch, off) ->
+                    writer.write(bucket); writer.write('\t'.code)
+                    writer.write(ch.code); writer.write('\t'.code)
+                    writeFloat(writer, sb, buf, off.dx); writer.write('\t'.code)
+                    writeFloat(writer, sb, buf, off.dy); writer.write('\t'.code)
+                    writeInt(writer, sb, buf, off.count); writer.write('\n'.code)
                 }
             }
         }
@@ -1017,12 +1026,15 @@ object PersonalGlideCalibration {
     }
 
     private fun savePhrases(file: File) {
-        writeAtomic(file) {
-            buildString {
-                phrases.values.forEach {
-                    append(it.schema).append('\t').append(it.code).append('\t')
-                        .append(it.text).append('\t').append(it.freq).append('\t').append(it.lastUsedMs).append('\n')
-                }
+        writeAtomicBuffered(file) { writer ->
+            val sb = StringBuilder(32)
+            val buf = CharArray(64)
+            phrases.values.forEach {
+                writer.write(it.schema); writer.write('\t'.code)
+                writer.write(it.code); writer.write('\t'.code)
+                writer.write(it.text); writer.write('\t'.code)
+                writeInt(writer, sb, buf, it.freq); writer.write('\t'.code)
+                writeLong(writer, sb, buf, it.lastUsedMs); writer.write('\n'.code)
             }
         }
     }
@@ -1044,9 +1056,12 @@ object PersonalGlideCalibration {
     }
 
     private fun saveConfusions(file: File) {
-        writeAtomic(file) {
-            buildString {
-                confusions.forEach { (k, count) -> append(k).append('\t').append(count).append('\n') }
+        writeAtomicBuffered(file) { writer ->
+            val sb = StringBuilder(32)
+            val buf = CharArray(64)
+            confusions.forEach { (k, count) ->
+                writer.write(k); writer.write('\t'.code)
+                writeInt(writer, sb, buf, count); writer.write('\n'.code)
             }
         }
     }
@@ -1072,19 +1087,21 @@ object PersonalGlideCalibration {
     }
 
     private fun saveSamples(file: File) {
-        writeAtomic(file) {
-            buildString {
-                samples.forEach { s ->
-                    append(s.schema).append('\t').append(s.bucket).append('\t')
-                        .append(s.code).append('\t').append(s.text).append('\t')
-                        .append(s.normXs.joinToString(",")).append('\t')
-                        .append(s.normYs.joinToString(",")).append('\t')
-                        .append(s.normTs.joinToString(",")).append('\t')
-                        .append(s.badCode).append('\t')
-                        .append(s.source).append('\t')
-                        .append(s.rawPoints).append('\t')
-                        .append(s.layoutMeta).append('\n')
-                }
+        writeAtomicBuffered(file) { writer ->
+            val sb = StringBuilder(32)
+            val buf = CharArray(64)
+            samples.forEach { s ->
+                writer.write(s.schema); writer.write('\t'.code)
+                writer.write(s.bucket); writer.write('\t'.code)
+                writer.write(s.code); writer.write('\t'.code)
+                writer.write(s.text); writer.write('\t'.code)
+                writeFloatCsv(writer, sb, buf, s.normXs); writer.write('\t'.code)
+                writeFloatCsv(writer, sb, buf, s.normYs); writer.write('\t'.code)
+                writeLongCsv(writer, sb, buf, s.normTs); writer.write('\t'.code)
+                writer.write(s.badCode); writer.write('\t'.code)
+                writer.write(s.source); writer.write('\t'.code)
+                writeInt(writer, sb, buf, s.rawPoints); writer.write('\t'.code)
+                writer.write(s.layoutMeta); writer.write('\n'.code)
             }
         }
     }
@@ -1109,17 +1126,17 @@ object PersonalGlideCalibration {
     }
 
     private fun saveParams(file: File, p: SyllableGlideParams) {
-        writeAtomic(file) {
-            buildString {
-                append("hitWeight=").append(p.hitWeight).append('\n')
-                append("segmentWeight=").append(p.segmentWeight).append('\n')
-                append("keyCost=").append(p.keyCost).append('\n')
-                append("repeatCost=").append(p.repeatCost).append('\n')
-                append("detourWeight=").append(p.detourWeight).append('\n')
-                append("syllableCost=").append(p.syllableCost).append('\n')
-                append("syllablePrior=").append(p.syllablePrior).append('\n')
-                append("pauseBonus=").append(p.pauseBonus).append('\n')
-            }
+        writeAtomicBuffered(file) { writer ->
+            val sb = StringBuilder(32)
+            val buf = CharArray(64)
+            writer.write("hitWeight="); writeFloat(writer, sb, buf, p.hitWeight); writer.write('\n'.code)
+            writer.write("segmentWeight="); writeFloat(writer, sb, buf, p.segmentWeight); writer.write('\n'.code)
+            writer.write("keyCost="); writeFloat(writer, sb, buf, p.keyCost); writer.write('\n'.code)
+            writer.write("repeatCost="); writeFloat(writer, sb, buf, p.repeatCost); writer.write('\n'.code)
+            writer.write("detourWeight="); writeFloat(writer, sb, buf, p.detourWeight); writer.write('\n'.code)
+            writer.write("syllableCost="); writeFloat(writer, sb, buf, p.syllableCost); writer.write('\n'.code)
+            writer.write("syllablePrior="); writeFloat(writer, sb, buf, p.syllablePrior); writer.write('\n'.code)
+            writer.write("pauseBonus="); writeFloat(writer, sb, buf, p.pauseBonus); writer.write('\n'.code)
         }
     }
 
@@ -1280,15 +1297,108 @@ object PersonalGlideCalibration {
         }
     }
 
-    private inline fun writeAtomic(file: File, content: () -> String) {
-        runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(content())
-            if (!tmp.renameTo(file)) {
-                file.delete()
-                tmp.renameTo(file)
+    private fun writeSb(writer: BufferedWriter, sb: StringBuilder, buf: CharArray) {
+        val len = sb.length
+        if (len <= buf.size) {
+            sb.getChars(0, len, buf, 0)
+            writer.write(buf, 0, len)
+        } else {
+            writer.write(sb.toString())
+        }
+    }
+
+    private fun writeInt(writer: BufferedWriter, sb: StringBuilder, buf: CharArray, value: Int) {
+        sb.setLength(0)
+        sb.append(value)
+        writeSb(writer, sb, buf)
+    }
+
+    private fun writeLong(writer: BufferedWriter, sb: StringBuilder, buf: CharArray, value: Long) {
+        sb.setLength(0)
+        sb.append(value)
+        writeSb(writer, sb, buf)
+    }
+
+    private fun writeFloat(writer: BufferedWriter, sb: StringBuilder, buf: CharArray, value: Float) {
+        if (value.isFinite() && value > -100_000f && value < 100_000f) {
+            val scaled = (value * 100.0).roundToInt()
+            if (scaled / 100f == value && !(scaled == 0 && java.lang.Float.floatToRawIntBits(value) < 0)) {
+                sb.setLength(0)
+                var absScaled = scaled
+                if (absScaled < 0) {
+                    sb.append('-')
+                    absScaled = -absScaled
+                }
+                sb.append(absScaled / 100).append('.')
+                val frac = absScaled % 100
+                when {
+                    frac == 0 -> sb.append('0')
+                    frac % 10 == 0 -> sb.append(frac / 10)
+                    frac < 10 -> sb.append('0').append(frac)
+                    else -> sb.append(frac)
+                }
+                writeSb(writer, sb, buf)
+                return
             }
+        }
+        sb.setLength(0)
+        sb.append(value)
+        writeSb(writer, sb, buf)
+    }
+
+    private fun writeFloatCsv(writer: BufferedWriter, sb: StringBuilder, buf: CharArray, arr: FloatArray) {
+        for (i in arr.indices) {
+            if (i > 0) writer.write(','.code)
+            writeFloat(writer, sb, buf, arr[i])
+        }
+    }
+
+    private fun writeLongCsv(writer: BufferedWriter, sb: StringBuilder, buf: CharArray, arr: LongArray) {
+        for (i in arr.indices) {
+            if (i > 0) writer.write(','.code)
+            writeLong(writer, sb, buf, arr[i])
+        }
+    }
+
+    private fun replaceFileAtomically(tmp: File, target: File): Boolean {
+        return try {
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+            true
+        } catch (_: LinkageError) {
+            tmp.renameTo(target) || (target.delete() && tmp.renameTo(target))
+        } catch (_: UnsupportedOperationException) {
+            tmp.renameTo(target) || (target.delete() && tmp.renameTo(target))
+        }
+    }
+
+    internal inline fun writeAtomicBuffered(file: File, write: (BufferedWriter) -> Unit): Boolean {
+        var tmp: File? = null
+        return try {
+            file.parentFile?.mkdirs()
+            tmp = File(file.parentFile, "${file.name}.tmp")
+            BufferedWriter(OutputStreamWriter(FileOutputStream(tmp), Charsets.UTF_8), 8192).use { writer ->
+                write(writer)
+                writer.flush()
+            }
+            val replaced = replaceFileAtomically(tmp, file)
+            if (!replaced) runCatching { tmp.delete() }
+            replaced
+        } catch (_: Throwable) {
+            runCatching { tmp?.delete() }
+            false
         }
     }
 }

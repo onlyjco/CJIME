@@ -180,7 +180,8 @@ data class CustomKeyboardLayout(
             val speller = Regex("(?ms)^speller:.*?(?=^[a-zA-Z_][a-zA-Z_0-9]*:|\\z)").find(text)
                 ?: error("中文26键缺少拼写器配置")
             check(speller.value.contains("  algebra:")) { "中文26键缺少编码规则" }
-            text = text.replaceRange(speller.range, speller.value.trimEnd() + "\n" + mergedRules() + "\n")
+            text = text.replaceRange(speller.range,
+                markTypoDerivationsAsCorrection(speller.value.trimEnd()) + "\n" + mergedRules() + "\n")
             text = text.replace(Regex("(?m)^  prism:.*$"), "  prism: $id")
             if (!text.contains("  prism: $id")) text = text.replace("translator:\n", "translator:\n  prism: $id\n")
             val letters = "abcdefghijklmnopqrstuvwxyz"
@@ -188,6 +189,21 @@ data class CustomKeyboardLayout(
                 "cyime_particle_shortcuts:/common\n  alphabet: ${encode(letters)}")
         }
         return text
+    }
+    /**
+     * 合并键方案把 26 键模板的「### 自动纠错」段加上 /correction 标记：保留全部换位与省音容错，
+     * 同时避免纠错派生出的非合法串（如 shou → hsou → hso）再经合并键（as → a）变成零惩罚精确音节（hao），
+     * 进而反客为主顶替合法拼音（「好了很多」被「瘦了很多」压过）。
+     */
+    private fun markTypoDerivationsAsCorrection(spellerBlock: String): String {
+        val bareDerive = Regex("""^(\s*-\s*derive/[^/\r\n]+/[^/\r\n]*/)([ \t]*(?:#.*)?)$""")
+        var inTypoSection = false
+        return spellerBlock.lines().joinToString("\n") { line ->
+            if (line.contains("### 自动纠错")) inTypoSection = true
+            if (inTypoSection) {
+                bareDerive.matchEntire(line)?.let { m -> "${m.groupValues[1]}correction${m.groupValues[2]}" } ?: line
+            } else line
+        }
     }
     /**
      * 合并键的拼写规则：每组派生一条，把组里其他字母换成代表字母（键上第一个字母，点按送的就是它），原拼写保留。

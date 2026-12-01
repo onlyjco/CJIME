@@ -36,7 +36,6 @@ object PerformanceCosts {
         EXTRA_LETTER_CORRECTION("extra_letter_correction", "多键纠错", redeploy = true),
         // 打字途中只多查重复字母那一处，主要的活在停顿 180 ms 后补查，那次不算进每键耗时。
         OMISSION_CORRECTION("omission_correction", "漏键纠错", redeploy = true),
-        DOUBLE_PINYIN_ABBREVIATION("double_pinyin_abbreviation", "双拼简拼", redeploy = true),
         MIXED_INPUT("mixed_input", "中英混输"),
         CHINESE_GLIDE("chinese_glide", "中文滑行"),
         TRADITIONAL("traditional_output", "繁体输出"),
@@ -89,6 +88,7 @@ object PerformanceCosts {
         FUZZY_IN("fuzzy_in_ing", "模糊音 in 和 ing", redeploy = true),
         FUZZY_IAN("fuzzy_ian_iang", "模糊音 ian 和 iang", redeploy = true),
         FUZZY_UAN("fuzzy_uan_uang", "模糊音 uan 和 uang", redeploy = true),
+        FUZZY_UV("fuzzy_u_v", "模糊音 u 和 ü", redeploy = true),
         // 九键按数字也模糊（[SpellingPatches.FUZZY_T9_DIGITS_KEY]）：同一组在九键上的代价另测，在九键上测（perf_cost_bench --layout t9）。
         // 开着 = 「九键按数字也模糊」开着且这一组开着。
         T9_FUZZY_Z("t9_fuzzy_z_zh", "九键模糊音 z 和 zh", redeploy = true),
@@ -102,6 +102,7 @@ object PerformanceCosts {
         T9_FUZZY_IN("t9_fuzzy_in_ing", "九键模糊音 in 和 ing", redeploy = true),
         T9_FUZZY_IAN("t9_fuzzy_ian_iang", "九键模糊音 ian 和 iang", redeploy = true),
         T9_FUZZY_UAN("t9_fuzzy_uan_uang", "九键模糊音 uan 和 uang", redeploy = true),
+        T9_FUZZY_UV("t9_fuzzy_u_v", "九键模糊音 u 和 ü", redeploy = true),
         // 11-03 补登记（用户：每个开关都要有代价）。滑行类只在划的时候干活，点按打字基本不经过它们。
         GLIDE_TYPING("glide_typing", "英文滑行"),
         GLIDE_PREVIEW("glide_preview", "滑行时实时显示词"),
@@ -172,7 +173,6 @@ object PerformanceCosts {
             Item.TRANSPOSITION_CORRECTION -> input.neighborCorrection && SpellingPatches.typo(context, SpellingPatches.Typo.TRANSPOSITION)
             Item.EXTRA_LETTER_CORRECTION -> input.neighborCorrection && SpellingPatches.typo(context, SpellingPatches.Typo.EXTRA)
             Item.OMISSION_CORRECTION -> SpellingPatches.typo(context, SpellingPatches.Typo.OMISSION)
-            Item.DOUBLE_PINYIN_ABBREVIATION -> SpellingPatches.doublePinyinAbbreviation(context)
             Item.MIXED_INPUT -> input.mixedInput
             Item.CHINESE_GLIDE -> input.chineseGlideTyping
             Item.TRADITIONAL -> input.traditionalOutput
@@ -241,9 +241,6 @@ object PerformanceCosts {
             Item.DOUBLE_PINYIN_CORRECTION -> {
                 input.copy(doublePinyinCorrection = on, neighborCorrection = on || input.neighborCorrection).save(context)
                 SpellingPatches.apply(context)
-            }
-            Item.DOUBLE_PINYIN_ABBREVIATION -> {
-                SpellingPatches.setDoublePinyinAbbreviation(context, on); SpellingPatches.apply(context)
             }
             // 同液态玻璃：开顺序、多键时邻键纠错没开就一起开；关只关这一项，邻键纠错留给 NEIGHBOR_CORRECTION 那一项管。
             Item.TRANSPOSITION_CORRECTION, Item.EXTRA_LETTER_CORRECTION, Item.OMISSION_CORRECTION -> {

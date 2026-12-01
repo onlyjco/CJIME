@@ -355,13 +355,25 @@ class PolicyTranslation : public Translation {
         return c->start() == 0 && c->end() == end_ && c->text() == input && c->type() == "table";
       });
       if (exact != head_.end()) {
+        // 5+ letter exact English words (e.g. feature, future, nature, meeting) should beat a stitched
+        // single-character Chinese Sentence (分+啊+图+热, 服+图+热, 么+额+听) while still yielding to
+        // real multi-character dictionary words (e.g. women -> 我们, name -> 那么).
+        auto fragmented_sentence = [&](const an<Phrase>& phrase) {
+          if (input.size() < 5) return false;
+          const auto sentence = As<Sentence>(phrase);
+          if (!sentence || sentence->components().size() < 2) return false;
+          for (const auto& part : sentence->components()) {
+            if (HanCharacters(part.text).size() > 1) return false;
+          }
+          return true;
+        };
         auto insertion = exact;
         while (insertion != head_.begin()) {
           auto previous = insertion - 1;
           const auto phrase = As<Phrase>(Candidate::GetGenuineCandidate(*previous));
           if (SameWordOtherCase(*previous, input, end_)) { insertion = previous; continue; }
           if (!phrase || HanCharacters(phrase->text()).empty() ||
-              (SpellingCoverage(phrase) >= 1.0 && !Corrected(phrase))) break;
+              (SpellingCoverage(phrase) >= 1.0 && !Corrected(phrase) && !fragmented_sentence(phrase))) break;
           insertion = previous;
         }
         std::rotate(insertion, exact, exact + 1);
@@ -922,7 +934,10 @@ class CandidatePolicy : public Filter {
         return Likely(edited, first, kind != kEditOmission ? pause_swap_margin_ : pause_margin_, start);
       };
     // The pause prism is opened only after a pause, never while typing.
-    auto* omission = idle && OmissionLookup(input.size()) ? Omission() : nullptr;
+    // Glided double-pinyin inputs carry syllable separators (`'`); they still run model_sentences
+    // refinement on pause, but skip typo-correction lookup so deliberate glide segments are not altered.
+    const bool has_separator = input.find('\'') != string::npos;
+    auto* omission = idle && !has_separator && OmissionLookup(input.size()) ? Omission() : nullptr;
     auto* letters = pause_letters_ ? dynamic_cast<Memory*>(omission) : nullptr;
     return New<PolicyTranslation>(source, input, numeric, omission,
                                   edits, idle && numeric ? pending_digit_edit : nullptr,
@@ -981,8 +996,8 @@ bool StoreHidden(const std::set<std::string>& next) {
 
 bool RefineOmission(rime::Context* context) {
   if (!context || context->input().size() < 4 || context->input().size() > 80 ||
-      // Letters: a-z, and the 14-key merged keys (QETUOADGJZCB); a scheme without a pause prism for them finds nothing.
-      (context->input().find_first_not_of("abcdefghijklmnopqrstuvwxyzQETUOADGJZCB") != std::string::npos &&
+      // Letters: a-z, syllable separator `'` (for glided double-pinyin model_sentences), and 14-key merged keys.
+      (context->input().find_first_not_of("abcdefghijklmnopqrstuvwxyzQETUOADGJZCB'") != std::string::npos &&
        (context->input().size() < 6 || context->input().size() > 32 ||
         context->input().find_first_not_of("23456789") != std::string::npos)) ||
       context->caret_pos() != context->input().size() || context->composition().size() != 1 ||
@@ -992,9 +1007,12 @@ bool RefineOmission(rime::Context* context) {
   if (!original.menu || original.menu->Prepare(2) < 2) return false;
   an<Candidate> digit_edit;
   const bool numeric = context->input().front() >= '2' && context->input().front() <= '9';
+  const bool has_separator = !numeric && context->input().find('\'') != std::string::npos;
   const auto registered = spelling_policies.find(context);
   // Letters: the sentences the word model builds are made now when the scheme leaves them to the pause.
   const bool sentences = !numeric && registered != spelling_policies.end() && registered->second->PauseSentences();
+  // Inputs containing `'` (glided double-pinyin) only run pause sentence rebuilding, never typo lookup.
+  if (has_separator && !sentences) return false;
   // Letters: nothing to look up when the scheme has no pause prism, its switches are all off or the input is too long.
   if (!numeric && !sentences &&
       (registered == spelling_policies.end() || !registered->second->PauseLookup(context->input().size())))

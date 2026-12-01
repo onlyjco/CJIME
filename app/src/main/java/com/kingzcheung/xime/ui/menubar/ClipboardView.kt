@@ -79,6 +79,7 @@ fun ClipboardView(
     onOpenSearch: (() -> Unit)? = null,
     onTranslateText: ((String) -> Unit)? = null,
     initialFavorites: Boolean = false,
+    onHapticFeedback: (() -> Unit)? = null,
 ) {
     // Old tab 1 bookmarks now open the same pinned clipboard records.
     ConnectedClipboardBoard(clipboardItems, selectedTab == 2, imagesExpanded,
@@ -94,6 +95,7 @@ fun ClipboardView(
         onOpenSearch = onOpenSearch,
         onTranslateText = onTranslateText,
         initialFavorites = initialFavorites,
+        onHapticFeedback = onHapticFeedback,
         modifier = modifier.padding(bottom = bottomPaddingDp.dp))
 }
 

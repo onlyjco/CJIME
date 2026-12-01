@@ -287,8 +287,31 @@ object SettingsPreferences {
     private val DEFAULT_TOOLBAR_BUTTONS = com.kingzcheung.xime.keyboard.ToolbarButton.DEFAULT_VISIBLE.joinToString(",") { it.id }
 
     fun getToolbarButtons(context: Context): List<String> {
+        insertToolbarItemOnce(
+            context,
+            com.kingzcheung.xime.keyboard.ToolbarButton.RADICAL_LOOKUP.id,
+            "quick_actions_radical_lookup_toolbar_inserted",
+            after = com.kingzcheung.xime.keyboard.ToolbarButton.HANDWRITING_LOOKUP.id,
+        )
         val raw = getPrefs(context).getString(KEY_TOOLBAR_BUTTONS, DEFAULT_TOOLBAR_BUTTONS) ?: DEFAULT_TOOLBAR_BUTTONS
         return com.kingzcheung.xime.keyboard.ToolbarButton.normalizeIds(raw.split(",").filter { it.isNotEmpty() })
+    }
+
+    private fun insertToolbarItemOnce(context: Context, id: String, flagKey: String, after: String? = null) {
+        val prefs = getPrefs(context)
+        if (prefs.getBoolean(flagKey, false)) return
+        val rawToolbar = prefs.getString(KEY_TOOLBAR_BUTTONS, null)
+        val rawMenu = prefs.getString(KEY_MENU_BUTTONS, null)
+        val editor = prefs.edit().putBoolean(flagKey, true)
+        if (rawToolbar != null) {
+            val toolbar = rawToolbar.split(",").filter { it.isNotEmpty() }
+            val menu = rawMenu?.split(",")?.filter { it.isNotEmpty() }.orEmpty()
+            if (id !in toolbar && id !in menu) {
+                val at = after?.let { toolbar.indexOf(it) }?.takeIf { it >= 0 }?.plus(1) ?: toolbar.size
+                editor.putString(KEY_TOOLBAR_BUTTONS, (toolbar.take(at) + id + toolbar.drop(at)).joinToString(","))
+            }
+        }
+        editor.apply()
     }
 
     fun setToolbarButtons(context: Context, buttons: List<String>) {

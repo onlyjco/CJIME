@@ -336,6 +336,7 @@ object DoublePinyinSchemes {
             }
         }
         SchemaManager.setEnabledSchemas(context, (SchemaManager.getEnabledSchemas(context) + scheme.id).distinct())
+        com.kingzcheung.xime.radical.RadicalLookupEngine.invalidateSchemeCache(scheme.id)
         notifyChanged(context)
     }
 
@@ -361,6 +362,7 @@ object DoublePinyinSchemes {
         if (removed(SettingsPreferences.getCurrentSchema(context))) SettingsPreferences.setCurrentSchema(context, fallback)
         SchemaManager.setEnabledSchemas(context, SchemaManager.getEnabledSchemas(context).filterNot(::removed)
             .ifEmpty { listOf(fallback) })
+        com.kingzcheung.xime.radical.RadicalLookupEngine.invalidateSchemeCache(id)
         notifyChanged(context)
     }
 

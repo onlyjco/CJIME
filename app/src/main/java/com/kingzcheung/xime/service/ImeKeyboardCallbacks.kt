@@ -112,6 +112,7 @@ internal fun rememberImeKeyboardCallbacks(
             onRetryRejectedCommit = service.keyRouter::retryRejectedCommit,
             onCancelRejectedCommit = service.keyRouter::cancelRejectedCommit,
             onOpenPreeditEditor = preeditEditor::open,
+            isExternalPreeditKey = { key -> service.keyRouter.schemeCodeKey(key) != null },
             onOpenSentenceEdit = sentenceEditor::open,
             onSentenceCandidates = sentenceEditor::candidates,
             onApplySentenceEdit = sentenceEditor::apply,
@@ -132,7 +133,8 @@ internal fun rememberImeKeyboardCallbacks(
                     service.keyRouter.handleKeyPress(key, isShifted)
                     return@keyPress
                 }
-                if (service.keyboardCallbacks?.onPreeditKeyInput?.invoke(key) != true) {
+                val preeditKey = if (isShifted && key.length == 1 && key[0] in 'a'..'z') key.uppercase() else key
+                if (service.keyboardCallbacks?.onPreeditKeyInput?.invoke(preeditKey) != true) {
                     val numberPanel = service.keyboardViewModel.keyboardState.value is com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState.Number
                     val separator = key == "'" && service.candidateState.value.isComposing && !service.uiState.value.isAsciiMode
                     // 微软双拼的 ing 在分号上：分号键交给按键队列，打字中送进 Rime 组码，没在打字时照旧按标点上屏（见 ImeKeyRouter）。
@@ -149,7 +151,8 @@ internal fun rememberImeKeyboardCallbacks(
                         service.keyRouter.handleKeyPress(schemeCode, false)
                     } else if (zhuyinKey) {
                         service.keyRouter.handleKeyPress(key, false)
-                    } else if (!numberPanel && !separator && !semicolonCode && !strokeWildcard && isLiteralPunctuation(key)) {
+                    } else if (!numberPanel && !separator && !semicolonCode && !strokeWildcard &&
+                        key.isNotEmpty() && key.all { isLiteralPunctuation(it.toString()) }) {
                         service.textCommit.commitLiteralText(key)
                     } else {
                         val mergedKey = com.kingzcheung.xime.rime.MergedLetterInput.isGroup(key,
@@ -372,6 +375,7 @@ internal fun rememberImeKeyboardCallbacks(
                 service.uiState.value = service.uiState.value.copy(handwritingExpanded = expanded, handwritingRestored = false)
             },
             onHandwritingToggle = { service.schemaController.toggleHandwriting() },
+            onRadicalLookupToggle = { service.schemaController.toggleRadicalLookup() },
             onToggleSchemaSwitch = { sw -> service.sessionController.toggleSchemaSwitch(sw) },
             onHideKeyboard = { service.hideKeyboard() },
             onSwitchKeyboard = {
@@ -379,6 +383,9 @@ internal fun rememberImeKeyboardCallbacks(
                 @Suppress("DEPRECATION")
                 imm.showInputMethodPicker()
             },
+            onSwitchSystemIme = { imeId -> service.switchToSystemInputMethod(imeId) },
+            onOpenSystemImeSettings = { service.openSystemInputMethodSettings() },
+            onBottomLiftDragSelectHaptic = { service.feedbackManager.hapticFeedback(view, longPress = true) },
             onToolbarEditingAction = { action -> service.schemaController.handleToolbarEditingAction(action) },
             onCommitImage = { imagePath ->
                 val success = service.textCommit.commitImage(imagePath)
@@ -713,11 +720,32 @@ internal fun rememberImeKeyboardCallbacks(
             },
             // 同 onShowQuickSendForm：编辑入口在剪贴板面板内，先退出 Overlay 防表单被盖
             onQuickSendEditItem = { id, text, code -> service.openQuickSend(itemId = id, text = text, code = code) },
+            canEditEnglishWord = { word ->
+                com.kingzcheung.xime.settings.EnglishWordMemory.isEditableCandidate(word) &&
+                    (supportsEnglishMemorySchema(service.uiState.value.currentSchemaId) ||
+                        service.uiState.value.inputProfile.typesLettersDirectly)
+            },
+            onEditEnglishMemoryWord = { word -> service.openEnglishMemoryEdit(word) },
+            onSaveEnglishMemoryWord = { oldWord, newWord ->
+                val res = com.kingzcheung.xime.settings.EnglishWordMemory.rename(
+                    com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service),
+                    oldWord,
+                    newWord,
+                    allowCreate = true,
+                )
+                if (res == com.kingzcheung.xime.settings.EnglishWordMemory.RenameResult.SAVED) {
+                    service.keyRouter.onEnglishMemoryUpdated()
+                }
+                res
+            },
             onReviewOcrText = { text -> service.openQuickSend(text = text, ocr = true) },
             onHideQuickSendForm = {
                 android.util.Log.d("QuickSendForm", "onHideQuickSendForm invoked")
+                val wasEnglishWord = service.uiState.value.quickSendEditingEnglishWord != null
                 service.closeQuickSend()
-                service.keyboardViewModel.showOverlay(OverlayRoute.Clipboard(0))
+                if (!wasEnglishWord) {
+                    service.keyboardViewModel.showOverlay(OverlayRoute.Clipboard(0))
+                }
             },
             // 关闭表单时由 closeQuickSend 统一还原回车键。
             onQuickSendFormFocusChange = { focused: Boolean ->
@@ -730,11 +758,13 @@ internal fun rememberImeKeyboardCallbacks(
     }
 }
 
-/** 空格移光标时按 Shift 扩选；扩选算用掉了 Shift：按住的松开后不切成单次大写，单次大写随即取消。 */
-private fun spaceCursorSelecting(service: XimeInputMethodService): Boolean =
-    com.kingzcheung.xime.ui.keyboard.SpaceCursorShift.selecting(service.keyboardViewModel.shiftMode.value).also {
+/** 空格移光标时按 Shift 扩选（或底部留白长按 1 秒拖选）；长按拖选不消耗 Shift。 */
+private fun spaceCursorSelecting(service: XimeInputMethodService): Boolean {
+    if (com.kingzcheung.xime.ui.keyboard.SpaceCursorShift.isHoldSelecting) return true
+    return com.kingzcheung.xime.ui.keyboard.SpaceCursorShift.selecting(service.keyboardViewModel.shiftMode.value).also {
         if (it) service.keyboardViewModel.onCharacterTyped()
     }
+}
 
 /** 数字面板上的 . / 是数字和运算符，不当方案编码键（#87）。 */
 private fun numberPanelShown(service: XimeInputMethodService): Boolean =

@@ -862,9 +862,9 @@ fun SwipeableKeyButton(
                     Text(
                         text = strokeLabel ?: mainLabel,
                         inlineContent = if (strokeLabel != null) keycapStrokeInlineContent(mainLabel.text, resolvedText) else emptyMap(),
-                        // 双拼键位提示的韵母在字母下面：字母上移半个提示高，两者一起居中。
+                        // 双拼键位提示的韵母在字母下面：同一排所有字母键统一上移，保证有无注音、单双行韵母的字母齐平。
                         modifier = Modifier.fillMaxWidth().offset(y = if (dpCornerLayout != null) dpCornerLayout.letterOffsetDp.dp
-                            else if (dpHint != null) (-(dpFinals?.heightDp ?: 0f) / 2f).dp
+                            else if (dpHidesCorners && hintsVisible) doublePinyinUniformLetterOffsetDp(effectiveSwipeFontSize.value, density.fontScale).dp
                             else if (hintsVisible && !upCornerLabel.isNullOrEmpty() && keyHeight >= 40.dp) 2.dp else 0.dp)
                             // 和角标一起显示：字母框固定为 1.2 倍字号高、居中、超出裁掉，备用字体（全角分号等）不会伸进上下层。
                             .then(if (dpCornerLayout != null) Modifier

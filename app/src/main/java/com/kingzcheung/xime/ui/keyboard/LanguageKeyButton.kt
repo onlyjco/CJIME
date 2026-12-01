@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.boundsInRoot
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.ui.theme.KeyboardPalette
 import androidx.compose.foundation.BorderStroke
@@ -159,6 +160,8 @@ fun LanguageKeyButton(
     val view = LocalView.current
     val suppressCursorMove = LocalSuppressCursorMove.current
     val keyBounds = remember { LanguageKeyBounds() }
+    var keyRootBounds by remember { mutableStateOf(Rect.Zero) }
+    val openSystemImePicker by rememberUpdatedState(LocalSystemImePickerOpener.current)
     var observedKeyWindowBounds by remember { mutableStateOf(Rect.Zero) }
     var menuSchemas by remember { mutableStateOf<List<SchemaInfo>>(emptyList()) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -270,6 +273,7 @@ fun LanguageKeyButton(
         modifier.fillMaxWidth().fillMaxHeight()
             .onGloballyPositioned {
                 keyBounds.update(it)
+                keyRootBounds = it.boundsInRoot()
                 if (menuOpenNow) {
                     val next = keyBounds.windowBounds
                     if (observedKeyWindowBounds != next) observedKeyWindowBounds = next
@@ -288,10 +292,15 @@ fun LanguageKeyButton(
                         delay((menuHoldSeconds * 1000).roundToLong())
                         pickerShown = true
                         view.performKeyboardHaptic(android.view.HapticFeedbackConstants.LONG_PRESS)
-                        val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
-                            as? android.view.inputmethod.InputMethodManager
-                        @Suppress("DEPRECATION")
-                        imm?.showInputMethodPicker()
+                        val customPicker = openSystemImePicker
+                        if (customPicker != null && keyRootBounds != Rect.Zero) {
+                            customPicker(keyRootBounds)
+                        } else {
+                            val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                                as? android.view.inputmethod.InputMethodManager
+                            @Suppress("DEPRECATION")
+                            imm?.showInputMethodPicker()
+                        }
                     } else if (hasMenu) scope.launch {
                         delay((menuHoldSeconds * 1000).roundToLong())
                         observedKeyWindowBounds = keyBounds.currentWindowBounds()

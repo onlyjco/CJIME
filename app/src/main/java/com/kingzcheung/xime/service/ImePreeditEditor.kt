@@ -1,11 +1,13 @@
 package com.kingzcheung.xime.service
 
 import com.kingzcheung.xime.rime.PinyinEditBuffer
+import com.kingzcheung.xime.rime.approximateExternalEditOffset
 import com.kingzcheung.xime.rime.editOffset
 import com.kingzcheung.xime.rime.PinyinEditSession
 import com.kingzcheung.xime.rime.PinyinEditDisplay
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /** No InputConnection writes: only the unconfirmed Rime code can be edited. */
@@ -19,96 +21,125 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
         if (t9Queue != null) t9Queue(block) else service.keyRouter.postRimeJob { block() }
     }
 
+    private fun isExternalSchema(schemaId: String): Boolean =
+        com.kingzcheung.xime.settings.InputProfiles.describe(schemaId).scheme ==
+            com.kingzcheung.xime.settings.InputScheme.EXTERNAL
+
+    private fun preservesCase(schemaId: String): Boolean =
+        PinyinEditBuffer.keepsCase(schemaId) ||
+            (isExternalSchema(schemaId) && ('A'..'Z').any { service.rimeEngine.spellerAlphabetHas(schemaId, it) })
+
+    private fun allowsExternalCodeChar(schemaId: String, c: Char): Boolean =
+        isExternalSchema(schemaId) && service.rimeEngine.spellerAlphabetHas(schemaId, c)
+
     fun open(initialLetters: Int? = null, reply: (PinyinEditSession?) -> Unit) {
         val state = service.uiState.value
         if (state.isAsciiMode || !PinyinEditBuffer.supports(state.currentSchemaId)) { reply(null); return }
         enqueue(state.currentSchemaId) {
-            // Drain a preceding nine-key UI snapshot before reading its protected partial segments.
-            withContext(Dispatchers.Main) { Unit }
-            if (service.uiState.value.inputSessionId != state.inputSessionId ||
-                service.uiState.value.currentSchemaId != state.currentSchemaId) return@enqueue
-            val engine = service.rimeEngine
-            val snapshot = engine.readPinyinEditSnapshot()
-            val input = snapshot.getOrNull(0).orEmpty()
-            val confirmed = snapshot.getOrNull(2)?.toIntOrNull()?.coerceIn(0, input.length) ?: 0
-            val t9 = isT9Schema(state.currentSchemaId)
-            val rawText = if (t9) snapshot.getOrNull(4).orEmpty() else input.drop(confirmed)
-            val normalized = PinyinEditBuffer.normalized(rawText, PinyinEditBuffer.keepsCase(state.currentSchemaId))
-            val unsupportedCode = rawText.any { it !in 'a'..'z' && it !in 'A'..'Z' && it != '\'' && !it.isWhitespace() && it != 'ü' }
-            val prefix = if (t9) service.t9PartialSegments.joinToString("") { it.text }
-                else snapshot.getOrNull(3).orEmpty()
-            val isMerged14 = com.kingzcheung.xime.settings.InputProfiles.describe(state.currentSchemaId).layout ==
-                com.kingzcheung.xime.settings.InputLayout.MERGED14
-            val groups = com.kingzcheung.xime.settings.CustomKeyboardLayouts.forSchema(state.currentSchemaId)?.rows?.flatten()
-                ?: if (isMerged14) com.kingzcheung.xime.rime.merged14Groups else emptyList()
-            val display = PinyinEditDisplay(normalized, snapshot.getOrNull(4).orEmpty().removePrefix(prefix).trim(), t9,
-                isMerged14 = isMerged14, groups = groups)
-            val text = display.text
-            // Keep the visible separators in the editor buffer. Merely opening/moving
-            // does not rewrite Rime or lock a nine-key translation; a real edit does.
-            val baseSession = if (input.isEmpty() || text.isEmpty() || unsupportedCode) null
-            else PinyinEditSession(state.inputSessionId, state.currentSchemaId, input,
-                if (t9) "" else input.take(confirmed), prefix, text,
-                if (t9) com.kingzcheung.xime.rime.offsetAfterCodeKeys(text, com.kingzcheung.xime.rime.codeKeysBefore(input, snapshot.getOrNull(1)?.toIntOrNull() ?: input.length)) else display.displayOffset(((snapshot.getOrNull(1)?.toIntOrNull() ?: input.length) - confirmed).coerceIn(0, normalized.length)), t9, if (t9) engine.t9GetRemainingDigits() else "", service.uiState.value.t9RightCandidateSelectedCount)
-            // 点拼音打开编辑时，在同一次 Rime 队列任务里直接落到目标光标，避免先用旧光标画一帧再跳到新位置。
-            var session = baseSession
-            var movedResult: com.kingzcheung.xime.rime.RimeProcessResult? = null
-            if (baseSession != null && initialLetters != null) {
-                val shownCode = service.candidateState.value.shownPreedit(service.uiState.value.inputProfile)
-                val targetCaret = baseSession.editOffset(
-                    shownCode,
-                    com.kingzcheung.xime.rime.offsetAfterPreeditLetters(shownCode, initialLetters),
-                )?.let { snapDoublePinyin(baseSession, it.coerceIn(0, baseSession.text.length), 0) }
-                if (targetCaret != null && targetCaret != baseSession.caret) {
-                    val result = engine.editPinyinAndReadState {
-                        if (baseSession.isT9) {
-                            engine.placeT9CodeCaret(
-                                com.kingzcheung.xime.rime.codeKeysBefore(baseSession.text, targetCaret),
-                                baseSession.expectedInput,
-                                baseSession.schemaId,
-                            ) { service.uiState.value.inputSessionId == state.inputSessionId }
-                        } else {
-                            val engineCaret = PinyinEditDisplay(
-                                baseSession.expectedInput.drop(baseSession.protectedInput.length),
-                                baseSession.text,
-                                isMerged14 = isMerged14,
-                                groups = groups,
-                            ).rawOffset(targetCaret)
-                            val placedCaret = if (engineCaret == 0) baseSession.expectedInput.length - baseSession.protectedInput.length else engineCaret
-                            engine.applyPinyinEdit(
-                                baseSession.expectedInput,
-                                baseSession.expectedInput,
-                                baseSession.protectedInput.length + placedCaret,
-                                baseSession.protectedInput.length,
-                                baseSession.protectedText,
-                                baseSession.schemaId,
-                                visibleReading = baseSession.text,
-                            ) { service.uiState.value.inputSessionId == state.inputSessionId }
+            var replied = false
+            try {
+                // Drain a preceding nine-key UI snapshot before reading its protected partial segments.
+                withContext(Dispatchers.Main) { Unit }
+                if (service.uiState.value.inputSessionId != state.inputSessionId ||
+                    service.uiState.value.currentSchemaId != state.currentSchemaId) return@enqueue
+                val engine = service.rimeEngine
+                val snapshot = engine.readPinyinEditSnapshot()
+                val input = snapshot.getOrNull(0).orEmpty()
+                val confirmed = snapshot.getOrNull(2)?.toIntOrNull()?.coerceIn(0, input.length) ?: 0
+                val t9 = isT9Schema(state.currentSchemaId)
+                val external = isExternalSchema(state.currentSchemaId)
+                val keepCase = preservesCase(state.currentSchemaId)
+                val rawText = if (t9) snapshot.getOrNull(4).orEmpty() else input.drop(confirmed)
+                val normalized = if (external) {
+                    PinyinEditBuffer.normalizedExternal(rawText, keepCase) { allowsExternalCodeChar(state.currentSchemaId, it) }
+                } else {
+                    PinyinEditBuffer.normalized(rawText, keepCase)
+                }
+                val unsupportedCode = rawText.any {
+                    it !in 'a'..'z' && it !in 'A'..'Z' && it != '\'' && !it.isWhitespace() && it != 'ü' &&
+                        !allowsExternalCodeChar(state.currentSchemaId, it)
+                }
+                val prefix = if (t9) service.t9PartialSegments.joinToString("") { it.text }
+                    else snapshot.getOrNull(3).orEmpty()
+                val isMerged14 = com.kingzcheung.xime.settings.InputProfiles.describe(state.currentSchemaId).layout ==
+                    com.kingzcheung.xime.settings.InputLayout.MERGED14
+                val groups = com.kingzcheung.xime.settings.CustomKeyboardLayouts.forSchema(state.currentSchemaId)?.rows?.flatten()
+                    ?: if (isMerged14) com.kingzcheung.xime.rime.merged14Groups else emptyList()
+                val display = PinyinEditDisplay(normalized, snapshot.getOrNull(4).orEmpty().removePrefix(prefix).trim(), t9,
+                    isMerged14 = isMerged14, groups = groups)
+                val text = display.text
+                // Keep the visible separators in the editor buffer. Merely opening/moving
+                // does not rewrite Rime or lock a nine-key translation; a real edit does.
+                val baseSession = if (input.isEmpty() || text.isEmpty() || unsupportedCode) null
+                else PinyinEditSession(state.inputSessionId, state.currentSchemaId, input,
+                    if (t9) "" else input.take(confirmed), prefix, text,
+                    if (t9) com.kingzcheung.xime.rime.offsetAfterCodeKeys(text, com.kingzcheung.xime.rime.codeKeysBefore(input, snapshot.getOrNull(1)?.toIntOrNull() ?: input.length)) else display.displayOffset(((snapshot.getOrNull(1)?.toIntOrNull() ?: input.length) - confirmed).coerceIn(0, normalized.length)), t9, if (t9) engine.t9GetRemainingDigits() else "", service.uiState.value.t9RightCandidateSelectedCount)
+                // 点拼音打开编辑时，在同一次 Rime 队列任务里直接落到目标光标，避免先用旧光标画一帧再跳到新位置。
+                var session = baseSession
+                var movedResult: com.kingzcheung.xime.rime.RimeProcessResult? = null
+                if (baseSession != null && initialLetters != null) {
+                    val shownCode = service.candidateState.value.shownPreedit(service.uiState.value.inputProfile)
+                    val targetCaret = (baseSession.editOffset(
+                        shownCode,
+                        com.kingzcheung.xime.rime.offsetAfterPreeditLetters(shownCode, initialLetters),
+                    ) ?: if (external) baseSession.approximateExternalEditOffset(shownCode, initialLetters) else null)
+                        ?.let { snapDoublePinyin(baseSession, it.coerceIn(0, baseSession.text.length), 0) }
+                    if (targetCaret != null && targetCaret != baseSession.caret) {
+                        val result = engine.editPinyinAndReadState {
+                            if (baseSession.isT9) {
+                                engine.placeT9CodeCaret(
+                                    com.kingzcheung.xime.rime.codeKeysBefore(baseSession.text, targetCaret),
+                                    baseSession.expectedInput,
+                                    baseSession.schemaId,
+                                ) { service.uiState.value.inputSessionId == state.inputSessionId }
+                            } else {
+                                val engineCaret = PinyinEditDisplay(
+                                    baseSession.expectedInput.drop(baseSession.protectedInput.length),
+                                    baseSession.text,
+                                    isMerged14 = isMerged14,
+                                    groups = groups,
+                                ).rawOffset(targetCaret)
+                                val placedCaret = if (engineCaret == 0) baseSession.expectedInput.length - baseSession.protectedInput.length else engineCaret
+                                engine.applyPinyinEdit(
+                                    baseSession.expectedInput,
+                                    baseSession.expectedInput,
+                                    baseSession.protectedInput.length + placedCaret,
+                                    baseSession.protectedInput.length,
+                                    baseSession.protectedText,
+                                    baseSession.schemaId,
+                                    visibleReading = baseSession.text,
+                                ) { service.uiState.value.inputSessionId == state.inputSessionId }
+                            }
+                        }
+                        if (result != null) {
+                            movedResult = result
+                            session = baseSession.copy(
+                                expectedInput = result.inputText,
+                                caret = targetCaret,
+                                t9RemainingDigits = if (baseSession.isT9) engine.t9GetRemainingDigits() else "",
+                            )
                         }
                     }
-                    if (result != null) {
-                        movedResult = result
-                        session = baseSession.copy(
-                            expectedInput = result.inputText,
-                            caret = targetCaret,
-                            t9RemainingDigits = if (baseSession.isT9) engine.t9GetRemainingDigits() else "",
-                        )
+                }
+                withContext(Dispatchers.Main) {
+                    if (service.uiState.value.inputSessionId == state.inputSessionId &&
+                        service.uiState.value.currentSchemaId == state.currentSchemaId) {
+                        if (t9 && unsupportedCode) android.widget.Toast.makeText(service, "请先选择左侧拼音，再编辑编码", android.widget.Toast.LENGTH_SHORT).show()
+                        multiTap.reset()
+                        liveOwner = session
+                        liveSession = session
+                        if (movedResult != null && session != null) {
+                            if (session.isT9) service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit?.invoke()
+                            service.sessionController.updateUIWithResult(movedResult, updateInputBoxComposition = false)
+                            service.showInlineEditCaret(session)
+                        }
+                        replied = true
+                        reply(session)
                     }
                 }
-            }
-            withContext(Dispatchers.Main) {
-                if (service.uiState.value.inputSessionId == state.inputSessionId &&
-                    service.uiState.value.currentSchemaId == state.currentSchemaId) {
-                    if (unsupportedCode) android.widget.Toast.makeText(service, "请先选择左侧拼音，再编辑编码", android.widget.Toast.LENGTH_SHORT).show()
-                    multiTap.reset()
-                    liveOwner = session
-                    liveSession = session
-                    if (movedResult != null && session != null) {
-                        if (session.isT9) service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit?.invoke()
-                        service.sessionController.updateUIWithResult(movedResult, updateInputBoxComposition = false)
-                        service.showInlineEditCaret(session)
-                    }
-                    reply(session)
+            } finally {
+                if (!replied) {
+                    withContext(NonCancellable + Dispatchers.Main) { reply(null) }
                 }
             }
         }
@@ -159,6 +190,9 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                 text = edited.first; caret = edited.second
             } else if (replacement != null) {
                 text = if (session.isT9) PinyinEditBuffer.normalizedT9(replacement)
+                    else if (isExternalSchema(session.schemaId)) PinyinEditBuffer.normalizedExternal(
+                        replacement, preservesCase(session.schemaId)
+                    ) { allowsExternalCodeChar(session.schemaId, it) }
                     else PinyinEditBuffer.normalized(replacement, PinyinEditBuffer.keepsCase(session.schemaId))
                 keys = keys?.let { text }
                 caret = text.length
@@ -172,7 +206,10 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                     else -> if (movement.startsWith("letters:")) {
                         val code = service.candidateState.value.shownPreedit(service.uiState.value.inputProfile)
                         movement.removePrefix("letters:").toIntOrNull()
-                            ?.let { session.editOffset(code, com.kingzcheung.xime.rime.offsetAfterPreeditLetters(code, it)) }
+                            ?.let { letters ->
+                                session.editOffset(code, com.kingzcheung.xime.rime.offsetAfterPreeditLetters(code, letters))
+                                    ?: if (isExternalSchema(session.schemaId)) session.approximateExternalEditOffset(code, letters) else null
+                            }
                             ?.let { snapDoublePinyin(session, it.coerceIn(0, text.length), 0) } ?: caret
                     } else if (movement.startsWith("inline:")) {
                         val code = service.inlinePinyinText()
@@ -205,10 +242,10 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                     return@enqueue
                 }
             } else if (key != null) {
-                // 英文单词方案的编码分大小写：Shift 打的大写字母原样插进去。
+                // 英文单词及带大写辅助码的外部方案（如万象 Pro）保留 Shift 打出的大写字母。
                 val insertion = if (session.isT9 && key == "1") "'"
                     else if (mergedTap) com.kingzcheung.xime.rime.merged14TapDisplay(key)
-                    else if (PinyinEditBuffer.keepsCase(session.schemaId)) key else key.lowercase()
+                    else if (preservesCase(session.schemaId)) key else key.lowercase()
                 val pressed = if (mergedTap) com.kingzcheung.xime.rime.merged14TapKey(key) else insertion
                 keys = keys?.let { it.take(caret) + pressed + it.drop(caret) }
                 text = text.take(caret) + insertion + text.drop(caret)

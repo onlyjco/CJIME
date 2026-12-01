@@ -19,7 +19,7 @@ class NineKeyFuzzySettingsTest {
             SpellingPatches.Fuzzy.FH to ("fu" to "hu"), SpellingPatches.Fuzzy.RL to ("ruo" to "luo"),
             SpellingPatches.Fuzzy.AN to ("fan" to "fang"), SpellingPatches.Fuzzy.EN to ("chen" to "cheng"),
             SpellingPatches.Fuzzy.IN to ("xin" to "xing"), SpellingPatches.Fuzzy.IAN to ("xian" to "xiang"),
-            SpellingPatches.Fuzzy.UAN to ("zhuan" to "zhuang"))
+            SpellingPatches.Fuzzy.UAN to ("zhuan" to "zhuang"), SpellingPatches.Fuzzy.UV to ("lu" to "lv"))
         val natural = DoublePinyinScheme.BUILTINS.single { it.id == DoublePinyinScheme.ZIRANMA_ID }
         for (scheme in listOf(null, DoublePinyinScheme.FLYPY, natural)) {
             for ((group, pair) in examples) {

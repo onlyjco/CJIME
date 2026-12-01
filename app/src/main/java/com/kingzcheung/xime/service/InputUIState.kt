@@ -11,6 +11,7 @@ import com.kingzcheung.xime.viewmodel.SchemaSwitchUiState
 data class InputUIState(
     val rejectedCommitText: String? = null,
     val isAsciiMode: Boolean = false,
+    val isRadicalLookupMode: Boolean = false,
     val schemaName: String = "",
     val currentSchemaId: String = "",
     val schemas: List<SchemaInfo> = emptyList(),
@@ -87,6 +88,8 @@ data class InputUIState(
     val quickSendEditingItemId: Long? = null,
     val quickSendEditingItemText: String = "",
     val quickSendEditingItemCode: String = "",
+    /** 非空表示快捷编辑弹窗正在编辑个人记忆英文词（原词文本），保存时改写 EnglishWordMemory。 */
+    val quickSendEditingEnglishWord: String? = null,
     /** 通用工具面板是否显示（候选栏上方，与快捷发送同位置）。 */
     val toolPanelVisible: Boolean = false,
     /** 面板输入框是否聚焦（聚焦时按键路由注入面板 EditText）。 */

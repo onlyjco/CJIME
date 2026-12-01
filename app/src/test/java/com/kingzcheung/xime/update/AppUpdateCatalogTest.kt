@@ -104,4 +104,44 @@ class AppUpdateCatalogTest {
         assertFalse(AppUpdateCatalog.isStoreInstaller("com.google.android.packageinstaller"))
         assertFalse(AppUpdateCatalog.isStoreInstaller("com.android.shell"))
     }
+
+    @Test
+    fun parsesWebFallbackRedirectAndExpandedAssets() {
+        assertEquals("V1.4", AppUpdateCatalog.tagFromReleaseUrl("https://github.com/onlyjco/CJIME/releases/tag/V1.4"))
+        assertNull(AppUpdateCatalog.tagFromReleaseUrl("https://github.com/onlyjco/CJIME/releases"))
+        val releasesHtml = """
+            <a href="/onlyjco/CJIME/releases/tag/windows-2026.11.28">win</a>
+            <a href="/onlyjco/CJIME/releases/tag/V1.3">V1.3</a>
+            <a href="/onlyjco/CJIME/releases/tag/V1.4">V1.4</a>
+            <a href="/onlyjco/CJIME/releases/tag/models">models</a>
+        """.trimIndent()
+        assertEquals("V1.4", AppUpdateCatalog.latestAndroidTagFromReleasesHtml(releasesHtml))
+
+        val sha = "ff69a97600e6cdb4c7faaa12edc65d751c127c35b398df32080c8e0d0cb98359"
+        val expandedHtml = """
+            <ul>
+              <li class="Box-row">
+                <a href="/onlyjco/CJIME/releases/download/V1.4/ai-reply-0.9.0.xipk">ai-reply</a>
+              </li>
+              <li class="Box-row">
+                <a href="/onlyjco/CJIME/releases/download/V1.4/CJIME-V1.4-arm64-v8a.apk">CJIME-V1.4-arm64-v8a.apk</a>
+                <span>sha256:$sha</span>
+              </li>
+              <li class="Box-row">
+                <a href="/onlyjco/CJIME/releases/download/V1.4/CJIME-V1.4-full-arm64-v8a.apk">CJIME-V1.4-full-arm64-v8a.apk</a>
+              </li>
+            </ul>
+        """.trimIndent()
+        val lite = AppUpdateCatalog.parseExpandedAssets("V1.4", expandedHtml, full = false, abis = listOf("arm64-v8a"))!!
+        assertEquals("1.4", lite.version)
+        assertEquals("V1.4", lite.tag)
+        assertEquals("https://github.com/onlyjco/CJIME/releases/tag/V1.4", lite.pageUrl)
+        assertEquals("CJIME-V1.4-arm64-v8a.apk", lite.asset!!.name)
+        assertEquals("https://github.com/onlyjco/CJIME/releases/download/V1.4/CJIME-V1.4-arm64-v8a.apk", lite.asset!!.url)
+        assertEquals(sha, lite.asset!!.sha256)
+
+        val full = AppUpdateCatalog.parseExpandedAssets("V1.4", expandedHtml, full = true, abis = listOf("arm64-v8a"))!!
+        assertEquals("CJIME-V1.4-full-arm64-v8a.apk", full.asset!!.name)
+        assertNull(full.asset!!.sha256)
+    }
 }

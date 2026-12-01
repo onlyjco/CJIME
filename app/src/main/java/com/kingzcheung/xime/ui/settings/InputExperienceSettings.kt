@@ -374,6 +374,28 @@ internal fun InputExperienceSettings(
                 Switch(checked = settings.bottomLiftCursor, modifier = Modifier.testTag("bottom-lift-cursor-switch"),
                     onCheckedChange = { settings = settings.copy(bottomLiftCursor = it); settings.save(context) })
             }
+            if (settings.bottomLiftCursor) {
+                Row(
+                    Modifier.settingsSearchAnchor("底部留白长按拖选", bleed = 16.dp, bleedVertical = 6.dp)
+                        .fillMaxWidth()
+                        .padding(start = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("长按 1 秒进入拖选", style = MaterialTheme.typography.titleSmall)
+                        Text("在留白空白区按住 1 秒以上，震动提示后左右滑动即可拖选文字（遵循键盘振动与光标反馈开关）",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(
+                        checked = settings.bottomLiftCursorLongPressSelect,
+                        modifier = Modifier.testTag("bottom-lift-cursor-long-press-select-switch"),
+                        onCheckedChange = {
+                            settings = settings.copy(bottomLiftCursorLongPressSelect = it)
+                            settings.save(context)
+                        },
+                    )
+                }
+            }
             if (settings.cursorGesture != CursorGestureMode.NONE || settings.bottomLiftCursor) {
                 // 只在总开关打开时显示：「按键效果」里关了振动或按键音，这里的开关不起作用。
                 @Composable fun cursorStepSwitch(title: String, description: String, checked: Boolean, tag: String,
@@ -427,12 +449,25 @@ internal fun InputExperienceSettings(
             Row(Modifier.settingsSearchAnchor("长按语言键切换输入法", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("长按语言键切换输入法", style = MaterialTheme.typography.titleSmall)
-                    Text("长按键盘语言键或底部留白语言键时，打开系统的输入法选择框", style = MaterialTheme.typography.bodySmall)
+                    Text("长按键盘语言键或底部留白语言键时，在按钮旁弹出系统输入法切换菜单（支持直达系统输入法设置）", style = MaterialTheme.typography.bodySmall)
                     PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.LANGUAGE_KEY_IME_PICKER)
                 }
                 Switch(checked = settings.languageKeyImePicker, colors = settingsSwitchColors(),
                     modifier = Modifier.testTag("language-key-ime-picker"), onCheckedChange = {
                         settings = settings.copy(languageKeyImePicker = it); settings.save(context)
+                        if (it) {
+                            val prefs = SettingsPreferences.getPrefsPublic(context)
+                            val editor = prefs.edit()
+                            if (settings.bottomLiftLeftAction == com.kingzcheung.xime.ui.keyboard.BottomLiftAction.LANGUAGE) {
+                                editor.putInt(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY,
+                                    prefs.getInt(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY, 0) + 1)
+                            }
+                            if (settings.bottomLiftRightAction == com.kingzcheung.xime.ui.keyboard.BottomLiftAction.LANGUAGE) {
+                                editor.putInt(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY,
+                                    prefs.getInt(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY, 0) + 1)
+                            }
+                            editor.apply()
+                        }
                     })
             }
             }

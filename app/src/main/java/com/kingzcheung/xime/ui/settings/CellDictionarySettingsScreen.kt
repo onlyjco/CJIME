@@ -146,22 +146,24 @@ fun CellDictionarySettingsPanel(
         }
     }) { padding ->
         val listState = rememberLazyListState()
-        LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-            // 顶上只留搜索和导入一行，词库列表紧跟着；开关和说明放到列表下面（11-03「占了半个屏幕」）。
-            item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    DictionarySearchField(query, { query = it }, "搜索词库", Modifier.weight(1f))
-                    TextButton(onClick = onImport, enabled = !state.busy, modifier = Modifier.padding(start = 8.dp)) {
-                        Text("导入文件")
-                    }
-                    TextButton(onClick = { showExport = true }, enabled = !state.busy,
-                        modifier = Modifier.testTag("cell-dictionary-export")) {
-                        Text("导出")
-                    }
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            // 顶上固定搜索和导入/导出一行，翻到下面也能随时二次搜索（词库列表紧跟着，开关和说明仍在列表下面）。
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DictionarySearchField(query, { query = it }, "搜索词库", Modifier.weight(1f))
+                TextButton(onClick = onImport, enabled = !state.busy, modifier = Modifier.padding(start = 8.dp)) {
+                    Text("导入文件")
+                }
+                TextButton(onClick = { showExport = true }, enabled = !state.busy,
+                    modifier = Modifier.testTag("cell-dictionary-export")) {
+                    Text("导出")
                 }
             }
-            state.message?.let { message -> item(key = "message") {
+            LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
+                state.message?.let { message -> item(key = "message") {
                 Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
                     if (state.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text(message, style = MaterialTheme.typography.bodySmall,
@@ -214,6 +216,7 @@ fun CellDictionarySettingsPanel(
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                     TextButton(onClick = { showGuide = true }) { Text("格式与示例") }
                 }
+            }
             }
         }
     }

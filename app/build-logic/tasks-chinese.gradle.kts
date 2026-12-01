@@ -709,10 +709,8 @@ val prepareChineseDictionaries by tasks.registering {
                     "    - lua_translator@*cyime_rare_chars") else sequenceOf(it) }
             .joinToString("\n")
             .replace("  filters:\n", "  filters:\n    - cyime_candidate_policy\n")
-            // ü typed as u (nusheng 女生, luxing 旅行, meinu 美女): nü and lü also read nu and lu as a fuzzy spelling
-            // at half weight, so 路 努 keep lu and nu where they make the word (lushang 路上, nuli 努力). nu alone now
-            // shows 女 first (was 怒). 2026-11-01 host bench: ü-as-u 1/12 -> 11/12, nothing else changed.
-            .replace(vuRule, vuRule + "    - fuzz/^([nl])v\$/\$1u/\n" +
+            // ü/u 模糊（lu/lv、nu/nv）已移到设置页「模糊音 -> u 和 ü」开关（默认关闭），避免默认打 lu 时混入大量 lv 候选字。
+            .replace(vuRule, vuRule +
                 // A mixed word's syllable (B站 = Bzhan, cyime_mixed above) is typed in lowercase.
                 "    - abbrev/^(.*[A-Z].*)\$/\\L\$1/\n")
             .also { check(it.split(vuRule).size == 2) { "Upstream v/u spelling rules changed" } }
@@ -935,8 +933,8 @@ val prepareChineseDictionaries by tasks.registering {
             "  sentence_char_homophones: 4\n  sentence_position_penalty: -2.0\n" +
             "  sentence_position_final_only: [${particles.joinToString(", ")}]\n" +
             "  sentence_position_initial_only: [把, 被]\n" +
-            "  max_sentences: 16\n  sentence_cutoff_threshold: 100\n" +
-            "  sentence_word_homophones: 2\n  sentence_word_max_syllables: 4\n  sentence_other_prefixes: 4\n" +
+            "  max_sentences: 24\n  sentence_cutoff_threshold: 100\n" +
+            "  sentence_word_homophones: 2\n  sentence_word_max_syllables: 5\n  sentence_other_prefixes: 4\n" +
             "  sentence_near_homophone_margin: 3.5\n  sentence_short_max_sentences: 32\n")
             .replace("  filters:\n", "  filters:\n    - cyime_candidate_policy\n")
             // No force_gc translator, as in full pinyin above.
@@ -951,11 +949,17 @@ val prepareChineseDictionaries by tasks.registering {
             // through this scheme's preedit_format; DoublePinyinScheme copies both lines into every generated scheme.
             .let { schema ->
                 check(schema.split("    - script_translator\n").size == 2) { "Upstream double_pinyin_flypy translator list changed" }
-                schema.replace("    - script_translator\n", "    - script_translator\n    - lua_translator@*cyime_rare_chars\n") +
-                    "\ncyime_rare_double_pinyin: true\n" +
+                schema.replace("    - script_translator\n", "    - script_translator\n    - lua_translator@*cyime_mixed_input\n    - lua_translator@*cyime_rare_chars\n") +
+                    "\ncyime_rare_double_pinyin: true\ncyime_mixed_double_pinyin: true\n" +
                     "\nt9:\n  sentence_rescore: true\n  rescore_keys_per_syllable: 2\n  ngram_model: t9_ngram\n" +
                     "  ngram_sentence_start: false\n  rescore_rime_weight: 0.15\n  near_homophone_penalty: 3.0\n" +
-                    "  menu_sentences: 2\n  menu_sentence_margin: 1.8\n  menu_prefixes: 3\n"
+                    "  menu_sentences: 2\n  menu_sentence_margin: 1.8\n  menu_prefixes: 3\n" +
+                    "  model_sentences: 4\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.0\n" +
+                    "  joint_requires_ngram: true\n  source_budget: 16\n  pool_budget: 16\n" +
+                    "  dictionary_beam: 64\n  sentence_beam: 8\n  result_budget: 12\n" +
+                    "  spelling_penalty: 0\n  word_penalty: 8.0\n  whole_input_phrases: 16\n" +
+                    "  prefer_user_entries: true\n  ngram_user_weight: 0.3\n  ngram_dictionary_prior: 0.02\n" +
+                    "  reading_table: cyime_readings\n"
             })
         // Double pinyin after a pause (2026-11-16): one key left out, a key pressed twice, two keys swapped. A helper
         // prism spells every two-key code those ways as well; it is read only after a pause, and candidate_policy.cc
@@ -1028,10 +1032,41 @@ val prepareChineseDictionaries by tasks.registering {
                 "拼音键\tpin yin jian\t5000", "手写键\tshou xie jian\t5000", "地球键\tdi qiu jian\t5000",
                 "搜索键\tsou suo jian\t5000", "十四键\tshi si jian\t5000", "悬浮键盘\txuan fu jian pan\t5000",
                 "单手键盘\tdan shou jian pan\t5000", "键盘高度\tjian pan gao du\t5000",
+                // 「券」口语常误读为 juan（8105 只有 quan/xuan，others.dict 里只有无权重的 优惠券 you hui juan）：
+                // 补常见券类词的 juan 纠错读音、缺失的日常券类词（quan/juan 成对）以及单字低权兜底，不抢 卷/发卷/评卷 等常用词。
+                "代金券\tdai jin juan\t2000", "消费券\txiao fei juan\t2000", "入场券\tru chang juan\t2000",
+                "电影券\tdian ying juan\t1000", "礼品券\tli pin juan\t1000", "体验券\tti yan juan\t1000",
+                "满减券\tman jian juan\t2000", "抵扣券\tdi kou juan\t2000", "抵用券\tdi yong juan\t2000",
+                "购物券\tgou wu juan\t2000", "兑换券\tdui huan juan\t2000", "折扣券\tzhe kou juan\t1500",
+                "打折券\tda zhe juan\t1500", "现金券\txian jin juan\t1500", "运费券\tyun fei juan\t1500",
+                "团购券\ttuan gou juan\t1500", "会员券\thui yuan juan\t1500", "无门槛券\twu men kan juan\t1500",
+                "大额券\tda e juan\t1500", "点券\tdian juan\t2000", "奖券\tjiang juan\t1500",
+                "卡券\tka juan\t1500", "礼券\tli juan\t1500", "赠券\tzeng juan\t1000",
+                "票券\tpiao juan\t1000", "餐券\tcan juan\t2000", "领券\tling juan\t2000",
+                "发券\tfa juan\t500",
+                "立减券\tli jian quan\t1500", "立减券\tli jian juan\t1500",
+                "房券\tfang quan\t1000", "房券\tfang juan\t1000",
+                "神券\tshen quan\t1500", "神券\tshen juan\t1500",
+                "用券\tyong quan\t1500", "用券\tyong juan\t1500",
+                "抢券\tqiang quan\t1500", "抢券\tqiang juan\t1500",
+                "退券\ttui quan\t1000", "退券\ttui juan\t1000",
+                "券\tjuan\t1",
                 "雫\tna\t1", "吔屎\tye shi\t10", "蚵仔煎\tke zai jian\t50").joinToString("\n", postfix = "\n") +
             directRareChars.joinToString("\n", postfix = "\n") { "$it\t1" } +
             // Only words rime-ice lacks: a second copy of an existing entry is just more to look up.
             (domainFloors.keys - domainPresent).joinToString("\n", postfix = "\n") { it + "\t" + domainFloors.getValue(it) })
+        // others.dict.yaml 在 rime_ice.dict.yaml 中排在 cyime_terms 之上，重复词条以上方权重为准；
+        // 上游的「优惠券\tyou hui juan」未带权重（默认极低，整句里会被压掉），这里抬高到与 base 的 you hui quan 同级。
+        val othersDict = File(root, "cn_dicts/others.dict.yaml")
+        var boostedYouHuiJuan = 0
+        val patchedOthers = othersDict.readLines().map { line ->
+            if (line == "优惠券\tyou hui juan") {
+                boostedYouHuiJuan++
+                "优惠券\tyou hui juan\t2685"
+            } else line
+        }
+        check(boostedYouHuiJuan == 1) { "Upstream others.dict.yaml changed (优惠券 you hui juan: $boostedYouHuiJuan)" }
+        othersDict.writeText(patchedOthers.joinToString("\n", postfix = "\n"))
         // rime-ice reads the adverbial 地 in 慢慢地/默默地 only as de; many people type it as di (manmandi), which
         // matched nothing and gave 慢慢滴. Offer every such entry under di too, at the same weight: a larger
         // (whole 的/地/得 family) weight was tried and pushed 有效地 over 有效的 for the initials yxd.

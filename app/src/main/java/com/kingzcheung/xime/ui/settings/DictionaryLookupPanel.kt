@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,6 +11,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import com.kingzcheung.xime.ui.i18n.Text
@@ -51,22 +56,38 @@ internal fun DictionaryLookupPanel() {
         }
     }
     val listState = rememberLazyListState()
-    LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = word, onValueChange = { word = it }, placeholder = { Text("输入要查的词") },
-                    singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { search() }), modifier = Modifier.weight(1f))
-                TextButton(onClick = ::search, enabled = word.isNotBlank() && !searching,
-                    modifier = Modifier.padding(start = 8.dp)) { Text("查") }
-            }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = word,
+                onValueChange = { word = it },
+                placeholder = { Text("输入要查的词") },
+                singleLine = true,
+                trailingIcon = if (word.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { word = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "清除搜索")
+                        }
+                    }
+                } else null,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { search() }),
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = ::search, enabled = word.isNotBlank() && !searching,
+                modifier = Modifier.padding(start = 8.dp)) { Text("查") }
         }
-        if (searching) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 16.dp)) }
-        result?.let { (target, hits) ->
-            if (hits.isEmpty()) item { DictionaryEmptyLine("词库里没有“$target”") }
-            itemsIndexed(hits) { row, hit ->
-                SettingsGroupRow(row, hits.size) { SettingsListRow(hit.source, hit.codes.joinToString("；")) }
+        LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
+            if (searching) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 16.dp)) }
+            result?.let { (target, hits) ->
+                if (hits.isEmpty()) item { DictionaryEmptyLine("词库里没有“$target”") }
+                itemsIndexed(hits) { row, hit ->
+                    SettingsGroupRow(row, hits.size) { SettingsListRow(hit.source, hit.codes.joinToString("；")) }
+                }
             }
         }
     }

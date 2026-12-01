@@ -178,6 +178,8 @@ import com.kingzcheung.xime.platform.AndroidPlatform
 
 object QuickSendFormEditTextHolder {
     var editText: android.widget.EditText? = null
+    /** 单行英文记忆编辑弹窗注册的保存动作，供右下角「完成」键触发。 */
+    var onSubmit: (() -> Unit)? = null
 }
 
 /** 快捷发送表单的触发编码输入框 holder（与内容输入框独立）。 */
@@ -847,6 +849,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     /** Expanded candidates belong to an engine revision and editor session, never display text. */
     internal fun refreshExpandedCandidates() {
+        if (uiState.value.isRadicalLookupMode) return
         expandedCandidateLoader.cancel()
         rawExpandedCandidates = emptyList()
         keyboardViewModel.setCandidateStripExtended(false)
@@ -910,6 +913,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     private fun loadExpandedCandidates(initial: List<com.kingzcheung.xime.rime.RimeCandidate> = emptyList()) {
+        if (uiState.value.isRadicalLookupMode) return
         val snapshot = candidateState.value
         val session = uiState.value.inputSessionId
         val admission = inputReadiness.ticket() ?: return
@@ -2510,6 +2514,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val defaultBottomPadding = if (!editingFixedBottom) 0 else minimumBottomDp
                 val geometryBottomSpace = if (state.isFloatingMode) floatingMinY else
                     state.keyboardBottomPaddingDp + activeBottomDp
+                // 显式读取数字行开关，确保切换数字行或全高数字行时立刻触发重组并重算键盘高度。
+                @Suppress("UNUSED_VARIABLE")
+                val numberRowHeightTrigger = keyboardPrefs.numberRow to keyboardPrefs.numberRowFullHeight
                 val protectedSize = resolveKeyboardSize(screenWidthDp, effectiveScreenH, geometryBottomSpace, state)
                 val resetSize = resolveKeyboardSize(screenWidthDp, effectiveScreenH,
                     if (state.isFloatingMode) floatingMinY else previewInsetDp + defaultBottomPadding,
@@ -2976,6 +2983,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     isAddressField = state.isAddressField,
                                     isFloatingMode = state.isFloatingMode && !handwritingExpanded,
                                     isHandwritingMode = isHandwritingMode,
+                                    isRadicalLookupMode = state.isRadicalLookupMode,
                                     // Floating cards remain draggable even when an old size is being protected.
                                     floatingOffsetX = state.floatingOffsetX,
                                     floatingOffsetY = state.floatingOffsetY,
@@ -2996,6 +3004,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     quickSendEditingItemId = state.quickSendEditingItemId,
                                     quickSendEditingItemText = state.quickSendEditingItemText,
                                     quickSendEditingItemCode = state.quickSendEditingItemCode,
+                                    quickSendEditingEnglishWord = state.quickSendEditingEnglishWord,
                                     toolPanelVisible = state.toolPanelVisible,
                                     toolPanelInputFocused = state.toolPanelInputFocused,
                                     clipboardSearchVisible = state.clipboardSearchVisible,
@@ -3099,9 +3108,20 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                   onConfirm = { newHeight, newPadding, floatingMode, opacity ->
                                        // 先快照：写偏好会触发监听器，不能再读被监听器重载过的预览偏移。
                                        val preview = uiState.value
+                                       val numberRowActive = preview.inputProfile.layout.kind in setOf(
+                                           com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC,
+                                           com.kingzcheung.xime.settings.LayoutKind.MERGED,
+                                       ) && SettingsPreferences.isNumberRowEnabled(this@XimeInputMethodService)
+                                       val baseHeightToSave = if (numberRowActive) {
+                                           com.kingzcheung.xime.ui.keyboard.stripNumberRowExtraHeightDp(
+                                               newHeight, true,
+                                               SettingsPreferences.isNumberRowFullHeight(this@XimeInputMethodService),
+                                               zhuyin = false,
+                                           )
+                                       } else newHeight
                                        val savedHeight = KeyboardHeightProfiles.save(
                                            this@XimeInputMethodService, floatingMode, screenIsLandscape,
-                                           newHeight, effectiveScreenH,
+                                           baseHeightToSave, effectiveScreenH,
                                        )
                                        val savedWidth = preview.resizePreviewWidthDp
                                            .takeIf { floatingMode && it > 0 } ?: preview.floatingWidthDp
@@ -3426,8 +3446,19 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         // Resize overlays use a taller host, but must not change the default budget.
         val availableHeight = (if (floating) hostHeightDp - bottomSpaceDp - resources.configuration.floatingFooterHeightDp
             else config.screenHeightDp - (if (reset) 0 else state.keyboardBottomPaddingDp)).coerceAtLeast(1)
-        val maximumHeight = heightBounds.last.coerceAtMost(availableHeight)
-        val requestedHeight = height.coerceIn(heightBounds.first.coerceAtMost(maximumHeight)..maximumHeight)
+        val numberRowActive = state.inputProfile.layout.kind in setOf(
+            com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC,
+            com.kingzcheung.xime.settings.LayoutKind.MERGED,
+        ) && SettingsPreferences.isNumberRowEnabled(this)
+        val numberRowFull = if (numberRowActive) SettingsPreferences.isNumberRowFullHeight(this) else false
+        val numberRowExtra = if (numberRowActive && !preview) {
+            com.kingzcheung.xime.ui.keyboard.numberRowExtraHeightDp(height, true, numberRowFull, zhuyin = false)
+        } else 0
+        val numberRowMaxExtra = if (numberRowActive) {
+            com.kingzcheung.xime.ui.keyboard.numberRowExtraHeightDp(heightBounds.last, true, numberRowFull, zhuyin = false)
+        } else 0
+        val maximumHeight = (heightBounds.last + numberRowMaxExtra).coerceAtMost(availableHeight)
+        val requestedHeight = (height + numberRowExtra).coerceIn(heightBounds.first.coerceAtMost(maximumHeight)..maximumHeight)
         val split = splitKeyboardActive(state)
         val physicalMetrics = keyboardPhysicalMetrics(this, window.window?.decorView?.display)
         val splitGap = if (split) com.kingzcheung.xime.ui.keyboard.SplitKeyboardGeometry.resolvedGap(
@@ -4130,6 +4161,34 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         keyRouter.handleKeyPress(key, false)
     }
 
+    internal fun switchToSystemInputMethod(imeId: String) {
+        if (imeId.isBlank()) return
+        val switched = runCatching {
+            @Suppress("DEPRECATION")
+            switchInputMethod(imeId)
+            true
+        }.getOrDefault(false)
+        if (!switched) {
+            val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                as? android.view.inputmethod.InputMethodManager
+            @Suppress("DEPRECATION")
+            imm?.showInputMethodPicker()
+        }
+    }
+
+    internal fun openSystemInputMethodSettings() {
+        val launched = runCatching {
+            val intent = android.content.Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            android.widget.Toast.makeText(this, "无法打开系统输入法设置", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     // ── 原有方法 ──
 
     
@@ -4137,6 +4196,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private var lastStartWantedNumberPanel: Boolean? = null
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        pendingSmartPunctuation = null
         endGlidePreview()
         super.onStartInput(attribute, restarting)
         editorStartedAt = android.os.SystemClock.uptimeMillis()
@@ -4222,10 +4282,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             enabled = !editorSecret && !TerminalEditor.active)
         voicePillResumePending = voicePillResumeEnabled() && voicePillResume.appliesTo(attribute?.packageName) &&
             voicePillResumeFieldAllowed()
-        lastClearedText = ""
-        if (lastClearedComposition != null) inputCommands.submit { rimeEngine.discardClearUndo() }
-        lastClearedComposition = null
-        lastClearedDocument = null
+        if (!sameField) {
+            lastClearedText = ""
+            if (lastClearedComposition != null) inputCommands.submit { rimeEngine.discardClearUndo() }
+            lastClearedComposition = null
+            lastClearedDocument = null
+        }
         lastSwipeDelete = null
 
         // 旧组合区已在 onStartInput 开头脱离（重启输入时框架也会定格它），此处不再保留标记，
@@ -4248,8 +4310,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         
         // 从地址栏这类单独记语言的框出来，方案回到进框前的，名字要等准备时重读（#353：空格显示意大利语，打的是中文）。
         if (editorPresentation.currentSchemaId != uiState.value.currentSchemaId) schemaNameStale = true
+        val nextSessionId = System.nanoTime()
         uiState.value = uiState.value.copy(
-            inputSessionId = System.nanoTime(),
+            inputSessionId = nextSessionId,
             // 语言键菜单里中文指向进框前的方案：网址、邮箱框和可见密码框（代码编辑器）都先给英文、能切回中文。
             isAddressField = editorInputPolicy.field.allowsNativeInput,
             isAsciiMode = editorPresentation.isAsciiMode,
@@ -4257,6 +4320,20 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             clipboardImagesExpanded = false,
             isSttEnabled = SettingsPreferences.isSttEnabled(this@XimeInputMethodService),
         )
+        // 同一输入框被宿主 restartInput（如清空后 Compose TextField/聊天框重连）：
+        // 刷新撤回编码绑定的会话与连接，仍由 undo_clear 的光标前后文本与 revision 校验兜底安全。
+        if (sameField) {
+            val savedComp = lastClearedComposition
+            if (savedComp != null) {
+                val liveIc = editorConnection()
+                if (liveIc != null && !editorSecret) {
+                    lastClearedComposition = savedComp.copy(session = nextSessionId, connection = liveIc)
+                } else {
+                    inputCommands.submit { rimeEngine.discardClearUndo() }
+                    lastClearedComposition = null
+                }
+            }
+        }
         // 听写接上新的输入会话；文字或光标对不上时照旧结束听写。说进翻译栏这类键盘自己的框时，宿主重启后结束听写，
         // 不拿宿主的光标去对键盘里的框。
         if (voiceThroughRestart && (voiceTarget.internal || !voiceRecognitionHandler.continueAfterHostRestart(hostCaretsBeforeRestart))) {
@@ -4281,6 +4358,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         synchronizeKeyboardInputSession()
 
         // 先重置候选状态到初始值，避免前一 session 的残留状态影响新输入
+        sessionController.resetGlideTracking()
         candidateState.value = CandidateState()
 
         // 获取最近30秒的剪切板内容
@@ -4878,6 +4956,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         EnterKeyAction.label(editorInfo.imeOptions, appSend = SettingsPreferences.isEnterSendsEnabled(this))
 
     override fun onFinishInput() {
+        pendingSmartPunctuation = null
         keyRouter.discardPreviousAssociations()
         gameShowExplicit = false
         suspendCompositionForScreenOff()
@@ -4931,6 +5010,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         // 内存回收会让词库与语法文件的缓存页失效，之后的按键变慢；记下级别供对照。
         FileLogger.w("InputMemory", "trim level=$level")
         DictionaryPrefetch.onTrimMemory(level)
+        com.kingzcheung.xime.glide.GlideLexicon.onTrimMemory(level)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -4943,6 +5023,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (!lockCompositionSuspended) discardInlinePinyinBeforeFrameworkFinish()
         // The search bar belongs to this keyboard session; leaving restores learning.
         closeClipboardSearch(openBoard = false)
+        if (uiState.value.isRadicalLookupMode) schemaController.exitRadicalLookup()
         super.onFinishInputView(finishingInput)
         softEditorBoundsOnScreen = null
         runtimeObserver?.stop()
@@ -5224,6 +5305,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         )
         synchronizeKeyboardInputSession()
         if (!lockCompositionSuspended) {
+            sessionController.resetGlideTracking()
             val keepClipboard = preserveRecentClipboard && candidateState.value.isShowingRecentClipboard
             candidateState.value = candidateState.value.copy(
                 candidates = if (keepClipboard) candidateState.value.candidates else emptyList(),
@@ -5232,6 +5314,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 编码也清掉：留着的话九键下一串借它当编码显示（11-10 录屏：英文 stamping 挂在九键气泡上不走）。
                 preeditText = "",
                 isComposing = false,
+                glideUnderlineRanges = emptyList(),
                 isShowingRecentClipboard = keepClipboard,
                 associationCandidates = emptyList(),
                 pendingEnglishText = "",
@@ -5291,6 +5374,18 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         val revision = glidePreviewRevision
         val seq = ++glidePreviewSequence
         if (code.isEmpty()) return
+        if (uiState.value.isRadicalLookupMode) {
+            schemaController.previewRadicalGlideCode(
+                code = code,
+                isCurrent = { seq == glidePreviewSequence && session == uiState.value.inputSessionId && uiState.value.isRadicalLookupMode },
+            ) { shown ->
+                glideRimePreview.value = shown
+                if (TerminalEditor.inputTextLocation(this@XimeInputMethodService) == SettingsPreferences.INPUT_TEXT_INPUT_BOX)
+                    glideInputPreview.showComplete(shown.preeditText, session)
+                else glideInputPreview.end()
+            }
+            return
+        }
         keyRouter.postRimeJob("glide_preview") {
             if (seq != glidePreviewSequence) return@postRimeJob
             val result = rimeEngine.glidePreview(code, revision)
@@ -6372,6 +6467,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      * [isPaste] 标记粘贴性质上屏，透传到 text_committed payload（见 commitPastedText）。
      * 需在主线程调用。
      */
+    /** 刚经智能标点转为半角的单个符号；下一次上屏若以汉字开头，则自动回改为全角。 */
+    @Volatile
+    internal var pendingSmartPunctuation: SmartPunctuation.PendingRevert? = null
+
     internal fun commitTextSilently(text: String, isPaste: Boolean = false, isSensitive: Boolean = false,
         caret: CommitCaret = CommitCaret.NONE): TextCommitResult {
         check(Looper.myLooper() == Looper.getMainLooper()) { "Editor commits belong to Main" }
@@ -6405,6 +6504,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             return TextCommitResult.ACCEPTED_INTERNAL
         }
         val connection = currentInputConnection ?: return TextCommitResult.NO_CONNECTION
+        val revertPunct = pendingSmartPunctuation.also { pendingSmartPunctuation = null }
         val voiceTypingCommit = uiState.value.isVoiceMode && !isTerminalEditor()
         val committed = if (voiceTypingCommit) {
             // 方案 A：语音开启时键盘确认候选不记忆旧光标，直接插到输入框末尾并通知语音冻结当前前缀。
@@ -6426,6 +6526,25 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     // 多行短语一行一行上屏（见 commitPhraseLines）。
                     com.kingzcheung.xime.settings.PhraseLineBreaks.STORED in text && !isPaste -> connection.commitPhraseLines(delivered)
                     else -> connection.commitText(if (isPaste) delivered else withTextLocale(delivered), 1)
+                }
+            } finally {
+                connection.endBatchEdit()
+            }
+        } else if (revertPunct != null && !isPaste && caret == CommitCaret.NONE &&
+            com.kingzcheung.xime.settings.PhraseLineBreaks.STORED !in text &&
+            SmartPunctuation.startsWithHan(delivered)) {
+            // 智能标点后悔回改：英文/数字后的半角标点若紧接着上屏汉字，则原地回改为全角。
+            connection.beginBatchEdit()
+            try {
+                if (inlineComposition.active) {
+                    connection.setComposingText("", 1)
+                    connection.finishComposingText()
+                }
+                val before = runCatching { connection.getTextBeforeCursor(revertPunct.half.length, 0)?.toString() }.getOrNull()
+                if (before == revertPunct.half && connection.deleteSurroundingText(revertPunct.half.length, 0)) {
+                    connection.commitText(withTextLocale(revertPunct.full + delivered), 1)
+                } else {
+                    connection.commitText(withTextLocale(delivered), 1)
                 }
             } finally {
                 connection.endBatchEdit()

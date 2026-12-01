@@ -167,7 +167,7 @@ fun BackupSettingsContent(onBack: () -> Unit) {
                         onCheckedChange = { includeClipboardHistory = it; BackupChoices.setIncludeClipboardHistory(context, it) }
                     )
                     Text(
-                        text = "总会备份设置、主题、布局、收藏夹、打字统计和固定的剪贴板记录；不含插件、离线模型、最近剪贴板图片与剪贴板密码。仅在勾选上方隐私数据时才带出在线语音密钥。",
+                        text = "总会备份设置、主题、布局、常用语、打字统计和固定的剪贴板记录；不含插件、离线模型、最近剪贴板图片与剪贴板密码。仅在勾选上方隐私数据时才带出在线语音密钥。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)

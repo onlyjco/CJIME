@@ -38,6 +38,26 @@ internal fun isSentencePunctuation(text: String): Boolean =
     text.isNotEmpty() && text.all { it in ",.?!;:，。？！、；：…" }
 
 /**
+ * 屏幕键盘输入数字或符号时，是否先上屏高亮/第一候选再接字面内容（而非把拼音编码原样上屏）。
+ * 开启「键盘笔画筛选」或已处于笔画筛选态时，输入任意符号均先上屏首选候选。
+ */
+internal fun shouldCommitCandidateBeforeLiteral(
+    hardware: Boolean,
+    strokeKeyboard: Boolean,
+    keyboardStrokeFilterOn: Boolean,
+    strokeFiltered: Boolean = false,
+    isDigit: Boolean,
+    isSentencePunctuation: Boolean,
+    punctuationCommitsCandidate: Boolean,
+): Boolean = !hardware && (
+    strokeKeyboard ||
+        keyboardStrokeFilterOn ||
+        strokeFiltered ||
+        isDigit ||
+        (isSentencePunctuation && punctuationCommitsCandidate)
+    )
+
+/**
  * 注音键盘的注音键：轻声 ˙（U+02D9）在 Unicode 里是修饰符号，会被 [isLiteralPunctuation] 当成标点，
  * 把打着的 ㄉㄜ 原样连 ˙ 一起上屏（用户 11-18：轻声键是摆设，打不出「的」）。ˊˇˋ 是修饰字母，本来就不受影响。
  * 注音方案、非西文时这些键交给按键队列，由 ImeKeyRouter.routeZhuyinKey 换成大千键码送进 Rime。

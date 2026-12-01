@@ -61,8 +61,11 @@ data class KeyboardCallbacks(
     /** Installed by the visible editor; the IME service consumes Back before hiding. */
     var onDismissPreeditEditor: (() -> Unit)? = null,
     var onPreeditKeyInput: ((String) -> Boolean)? = null,
+    val isExternalPreeditKey: ((String) -> Boolean)? = null,
     var onSentenceGlideCode: ((String) -> Boolean)? = null,
     var onSentenceHorizontalDelete: (() -> Unit)? = null,
+    /** 笔画筛选激活时，输入符号前先把笔画筛选后的第一候选入队上屏并清掉笔画码；返回 true 表示已入队选词。 */
+    var onCommitFirstStrokeCandidateForSymbol: (() -> Boolean)? = null,
     /** Touch cursor gestures can enter preedit editing; physical arrows never call this. */
     var onPreeditCursorMove: ((String) -> Boolean)? = null,
     val onLivePreeditEdit: ((com.kingzcheung.xime.rime.PinyinEditSession, String?, Int?, String?, (com.kingzcheung.xime.rime.PinyinEditSession?) -> Unit) -> Unit)? = null,
@@ -124,9 +127,13 @@ data class KeyboardCallbacks(
     val onSwitchSchemaForLayout: ((String) -> Unit)? = null,
     val onHandwritingExpand: ((Boolean) -> Unit)? = null,
     val onHandwritingToggle: (() -> Unit)? = null,
+    val onRadicalLookupToggle: (() -> Unit)? = null,
     val onToggleSchemaSwitch: ((SchemaSwitchUiState) -> Unit)? = null,
     val onHideKeyboard: (() -> Unit)? = null,
     val onSwitchKeyboard: (() -> Unit)? = null,
+    val onSwitchSystemIme: ((String) -> Unit)? = null,
+    val onOpenSystemImeSettings: (() -> Unit)? = null,
+    val onBottomLiftDragSelectHaptic: (() -> Unit)? = null,
     val onToolbarEditingAction: ((String) -> Unit)? = null,
     val onCommitImage: ((String) -> Unit)? = null,
     val onVoiceModeChange: ((Boolean) -> Unit)? = null,
@@ -242,6 +249,9 @@ data class KeyboardCallbacks(
     val onClipboardPullRemote: (() -> Unit)? = null,
     val onHideQuickSendForm: (() -> Unit)? = null,
     val onQuickSendEditItem: ((Long, String, String) -> Unit)? = null,
+    val canEditEnglishWord: ((String) -> Boolean)? = null,
+    val onEditEnglishMemoryWord: ((String) -> Unit)? = null,
+    val onSaveEnglishMemoryWord: ((String, String) -> com.kingzcheung.xime.settings.EnglishWordMemory.RenameResult)? = null,
     val onQuickSendFormFocusChange: ((Boolean) -> Unit)? = null,
     /** 快捷发送表单"触发编码"输入框焦点变化（决定按键输入路由到编码框）。 */
     val onQuickSendCodeFocusChange: ((Boolean) -> Unit)? = null,

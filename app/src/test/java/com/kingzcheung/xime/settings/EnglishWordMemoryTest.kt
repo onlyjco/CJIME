@@ -122,6 +122,114 @@ class EnglishWordMemoryTest {
     @Test
     fun backupIncludesTheWordFile() {
         assertTrue(BackupManager.isRimePersonalFile(EnglishWordMemory.FILE_NAME))
+        assertTrue(BackupManager.isRimePersonalFile(EnglishWordMemory.FREQ_FILE_NAME))
         assertTrue(BackupManager.isRimePersonalFile(EnglishWordMemory.DEMOTED_FILE_NAME))
+        assertTrue(BackupManager.isRimePersonalFile("cyime_zh_word_freq.txt"))
+    }
+
+    @Test
+    fun frequencyCountsSelectionsAndResetsOnForgetOrDemote() {
+        val dir = tempDir.root
+        EnglishWordMemory.remember(dir, "Astra")
+        EnglishWordMemory.remember(dir, "Astra")
+        EnglishWordMemory.recordPickedWord(dir, "Astra")
+        assertEquals(3, EnglishWordMemory.frequencyOf(dir, "astra"))
+        assertTrue(EnglishWordMemory.forget(dir, "Astra"))
+        assertEquals(0, EnglishWordMemory.frequencyOf(dir, "Astra"))
+
+        EnglishWordMemory.remember(dir, "Docker")
+        EnglishWordMemory.remember(dir, "Docker")
+        assertEquals(2, EnglishWordMemory.frequencyOf(dir, "docker"))
+        assertTrue(EnglishWordMemory.demote(dir, "Docker"))
+        assertEquals(0, EnglishWordMemory.frequencyOf(dir, "docker"))
+    }
+
+    @Test
+    fun renameUpdatesSpellingPreservesFrequencyAndValidates() {
+        val dir = tempDir.root
+        EnglishWordMemory.remember(dir, "astra")
+        EnglishWordMemory.remember(dir, "astra")
+        EnglishWordMemory.remember(dir, "astra")
+        assertEquals(3, EnglishWordMemory.frequencyOf(dir, "astra"))
+
+        // Case-only edit keeps position and frequency.
+        assertEquals(EnglishWordMemory.RenameResult.SAVED, EnglishWordMemory.rename(dir, "astra", "Astra"))
+        assertEquals(listOf("Astra"), words(dir))
+        assertEquals(3, EnglishWordMemory.frequencyOf(dir, "Astra"))
+
+        // Spelling edit transfers frequency to the new key and removes the old key.
+        assertEquals(EnglishWordMemory.RenameResult.SAVED, EnglishWordMemory.rename(dir, "Astra", "Astra2"))
+        assertEquals(listOf("Astra2"), words(dir))
+        assertEquals(0, EnglishWordMemory.frequencyOf(dir, "astra"))
+        assertEquals(3, EnglishWordMemory.frequencyOf(dir, "astra2"))
+
+        // Unchanged & invalid inputs are rejected cleanly.
+        assertEquals(EnglishWordMemory.RenameResult.UNCHANGED, EnglishWordMemory.rename(dir, "Astra2", "Astra2"))
+        assertEquals(EnglishWordMemory.RenameResult.INVALID, EnglishWordMemory.rename(dir, "Astra2", "bad word"))
+        assertEquals(EnglishWordMemory.RenameResult.INVALID, EnglishWordMemory.rename(dir, "Astra2", "ab"))
+        assertEquals(EnglishWordMemory.RenameResult.NOT_FOUND, EnglishWordMemory.rename(dir, "NonExistent", "ValidWord"))
+    }
+
+    @Test
+    fun exactCaseForgetPreservesPersonalCapitalizedWordAndFrequency() {
+        val dir = tempDir.root
+        EnglishWordMemory.remember(dir, "Gemini")
+        EnglishWordMemory.remember(dir, "Gemini")
+        assertEquals(2, EnglishWordMemory.frequencyOf(dir, "Gemini"))
+
+        // Forgetting built-in lowercase `gemini` must NOT delete personal capitalized `Gemini` or its frequency.
+        assertFalse(EnglishWordMemory.forget(dir, "gemini", exactCase = true))
+        assertEquals(listOf("Gemini"), words(dir))
+        assertEquals(2, EnglishWordMemory.frequencyOf(dir, "Gemini"))
+
+        // Demoting built-in lowercase `gemini` also keeps personal `Gemini`'s frequency intact.
+        assertTrue(EnglishWordMemory.demote(dir, "gemini"))
+        assertEquals(listOf("Gemini"), words(dir))
+        assertEquals(2, EnglishWordMemory.frequencyOf(dir, "Gemini"))
+
+        // Exact-case forget of `Gemini` removes it and clears frequency.
+        assertTrue(EnglishWordMemory.forget(dir, "Gemini", exactCase = true))
+        assertEquals(emptyList<String>(), words(dir))
+        assertEquals(0, EnglishWordMemory.frequencyOf(dir, "Gemini"))
+    }
+
+    @Test
+    fun renameWithAllowCreateSavesBuiltinWordAndAutoDemotesLowercase() {
+        val dir = tempDir.root
+        val demotedFile = File(dir, EnglishWordMemory.DEMOTED_FILE_NAME)
+        assertTrue(EnglishWordMemory.isEditableCandidate("api"))
+        assertTrue(EnglishWordMemory.isEditableCandidate("gemini"))
+
+        // Editing built-in lowercase `gemini` -> `Gemini` creates memory entry and auto-demotes lowercase `gemini`.
+        assertEquals(EnglishWordMemory.RenameResult.SAVED, EnglishWordMemory.rename(dir, "gemini", "Gemini", allowCreate = true))
+        assertEquals(listOf("Gemini"), words(dir))
+        assertEquals(listOf("gemini"), demotedFile.readLines())
+
+        // Editing built-in short lowercase `api` -> `API` succeeds and auto-demotes `api`, while unchanged returns UNCHANGED.
+        assertEquals(EnglishWordMemory.RenameResult.SAVED, EnglishWordMemory.rename(dir, "api", "API", allowCreate = true))
+        assertEquals(listOf("Gemini", "API"), words(dir))
+        assertEquals(listOf("gemini", "api"), demotedFile.readLines())
+        assertEquals(EnglishWordMemory.RenameResult.UNCHANGED, EnglishWordMemory.rename(dir, "sdk", "sdk", allowCreate = true))
+
+        // Editing a remembered lowercase word to capitalized also auto-demotes its lowercase form while keeping frequency.
+        EnglishWordMemory.remember(dir, "astra")
+        EnglishWordMemory.remember(dir, "astra")
+        assertEquals(2, EnglishWordMemory.frequencyOf(dir, "astra"))
+        assertEquals(EnglishWordMemory.RenameResult.SAVED, EnglishWordMemory.rename(dir, "astra", "Astra", allowCreate = true))
+        assertEquals(listOf("Gemini", "API", "Astra"), words(dir))
+        assertEquals(2, EnglishWordMemory.frequencyOf(dir, "Astra"))
+        assertEquals(listOf("gemini", "api", "astra"), demotedFile.readLines())
+    }
+
+    @Test
+    fun doublePinyin26SchemasSupportEnglishMemoryWhileT9AndMergedDoNot() {
+        assertTrue(com.kingzcheung.xime.service.supportsEnglishMemorySchema("rime_ice"))
+        assertTrue(com.kingzcheung.xime.service.supportsEnglishMemorySchema("double_pinyin_shoudao"))
+        assertTrue(com.kingzcheung.xime.service.supportsEnglishMemorySchema("double_pinyin_flypy"))
+        assertTrue(com.kingzcheung.xime.service.supportsEnglishMemorySchema("double_pinyin_ziranma"))
+        assertFalse(com.kingzcheung.xime.service.supportsEnglishMemorySchema("double_pinyin_shoudao_t9"))
+        assertFalse(com.kingzcheung.xime.service.supportsEnglishMemorySchema("double_pinyin_flypy_14jian"))
+        assertFalse(com.kingzcheung.xime.service.supportsEnglishMemorySchema("t9_pinyin"))
+        assertFalse(com.kingzcheung.xime.service.supportsEnglishMemorySchema("pinyin_14jian"))
     }
 }

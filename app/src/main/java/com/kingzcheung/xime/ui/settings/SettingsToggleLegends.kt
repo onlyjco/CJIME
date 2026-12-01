@@ -166,15 +166,6 @@ internal fun CandidateExtraLegend(tag: String, code: String, words: List<String>
     ToggleRowLegend(tag) { CandidateLine(code, words, extra.takeIf { on }, skipped) }
 }
 
-/** 「双拼简拼」：只打声母 wxzf，开着时出「微信支付」。 */
-@Composable
-internal fun DoublePinyinAbbreviationLegend(on: Boolean) {
-    ToggleRowLegend("double-pinyin-abbreviation-legend") {
-        CandidateLine("wxzf", emptyList(), "微信支付".takeIf { on })
-        if (!on) LegendCaption("只打声母不出词", active = false)
-    }
-}
-
 /** 「合并键均匀排布」：内置 14 键的缩略键盘（同布局栏的 [MiniatureKeyboard]），合并键宽度随开关变。 */
 @Composable
 internal fun EvenMergedKeysLegend(even: Boolean) {

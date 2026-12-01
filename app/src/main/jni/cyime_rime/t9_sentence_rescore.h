@@ -69,6 +69,13 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
 void T9PreferMergedTailWord(const T9ScriptQuery& q, const T9NgramModel* ngram, double margin,
                             const an<DictEntry>& word, deque<an<Sentence>>* sentences);
 
+// Personal Chinese sub-word frequency persisted in `<user_data_dir>/cyime_zh_word_freq.txt`:
+// learns 2..4-character words from committed sentences so personal vocabulary (e.g. 额度 over 恶毒)
+// carries across new sentence contexts during T9RescoreSentences.
+void T9SetPersonalWordFreqDir(const string& dir);
+void T9NoteCommittedText(const string& text);
+bool T9ForgetPersonalWord(const string& text);
+
 }  // namespace rime
 
 #endif  // CYIME_T9_SENTENCE_RESCORE_H_

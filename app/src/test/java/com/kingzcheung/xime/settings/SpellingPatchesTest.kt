@@ -158,55 +158,16 @@ class SpellingPatchesTest {
     }
 
     /**
-     * 双拼简拼（11-02）：按拼音首字母打（zh 也能打 z），也能打本方案 zh 所在的键；a、o、e 开头的字的简拼不被零声母规则改成 aa、oo、ee；
-     * 完整双拼编码和原来的 ' 分词拼写都还在，不留 # 记号。
+     * 14 键双拼（11-15）：模糊音和 26 键双拼一样写在最前，派生出的近音拼音再换成合并键，
+     * 所以 zi 也能打出 zhi 的 14 键编码。
      */
-    @Test fun doublePinyinAbbreviationAddsInitialsAroundTheSchemeRules() {
-        val scheme = DoublePinyinScheme.FLYPY
-        val original = scheme.algebra() + scheme.separatorRules()
-        val (before, after) = SpellingPatches.abbreviationRules(scheme)
-        val rules = before + original + after
-        for (syllable in listOf("zhong", "guo", "ai", "an", "e", "er", "shi", "chi", "a")) {
-            val old = spellingsOf(original, syllable)
-            val new = spellingsOf(rules, syllable)
-            assertTrue(syllable, new.containsAll(old))
-            assertTrue(syllable, new.none { '#' in it })
-        }
-        assertTrue(spellingsOf(rules, "zhong").containsAll(listOf("vs", "z", "v")))
-        assertTrue(spellingsOf(rules, "shi").containsAll(listOf("ui", "s", "u")))
-        assertTrue(spellingsOf(rules, "guo").containsAll(listOf("go", "g")))
-        assertEquals(spellingsOf(original, "ai") + "a", spellingsOf(rules, "ai"))
-        // 单字母的音节也有简拼（用户 11-19：开着简拼打 a 出不来啊）：e 是 ee，也是 e；a、o 一样。
-        assertEquals(spellingsOf(original, "e") + "e", spellingsOf(rules, "e"))
-        assertEquals(spellingsOf(original, "a") + "a", spellingsOf(rules, "a"))
-        assertEquals(spellingsOf(original, "o") + "o", spellingsOf(rules, "o"))
-        // 方案不明时只按拼音首字母。
-        assertEquals(listOf("abbrev/^([a-z]).*$/\$1#/"), SpellingPatches.abbreviationRules(null).first)
-    }
-
-    @Test fun doublePinyinAbbreviationSitsBetweenFuzzyRulesAndTheSchemeRules() {
-        val algebra = listOf("erase/^xx$/", "xform/^zh/V/")
-        val abbreviation = SpellingPatches.abbreviationRules(DoublePinyinScheme.FLYPY)
-        val lines = SpellingPatches.doublePinyinLines(algebra, linkedSetOf(SpellingPatches.Fuzzy.IN), abbreviation)
-        assertEquals("\"speller/algebra\":", lines.first())
-        val expected = SpellingPatches.Fuzzy.IN.penalized + abbreviation.first + algebra + abbreviation.second
-        assertEquals(expected.map { "  - \"" + it.replace("\\", "\\\\") + "\"" }, lines.drop(1))
-    }
-
-    /**
-     * 14 键双拼（11-15）：模糊音、简拼和 26 键双拼一样写在最前，派生出的近音拼音、简拼都再换成合并键，
-     * 所以 zi 也能打出 zhi 的 14 键编码，zhong 能打 Z。
-     */
-    @Test fun fourteenKeyDoublePinyinGetsFuzzyAndAbbreviationBeforeItsMergedKeys() {
+    @Test fun fourteenKeyDoublePinyinGetsFuzzyBeforeItsMergedKeys() {
         val base = java.io.File("src/main/assets/rime_chinese/double_pinyin_flypy_14jian.schema.yaml").readText()
         for (scheme in listOf(DoublePinyinScheme.FLYPY, DoublePinyinScheme.BUILTINS.first { it.id == DoublePinyinScheme.ZIRANMA_ID })) {
             val algebra = if (scheme == DoublePinyinScheme.FLYPY) SpellingPatches.algebraOf(base)!!
                 else SpellingPatches.algebraOf(scheme.k14Schema(base).lineSequence().drop(1).joinToString("\n"))!!
-            val abbreviation = SpellingPatches.abbreviationRules(scheme)
-            val rules = SpellingPatches.Fuzzy.Z.penalized + abbreviation.first + algebra + abbreviation.second
+            val rules = SpellingPatches.Fuzzy.Z.penalized + algebra
             assertTrue(scheme.id, spellingsOf(rules, "zi").containsAll(spellingsOf(algebra, "zhi")))
-            assertTrue(scheme.id, "Z" in spellingsOf(rules, "zhong"))
-            assertTrue(scheme.id, spellingsOf(rules, "zhong").none { '#' in it })
         }
     }
 

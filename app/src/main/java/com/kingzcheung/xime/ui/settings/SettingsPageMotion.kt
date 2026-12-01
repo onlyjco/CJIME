@@ -2,7 +2,6 @@ package com.kingzcheung.xime.ui.settings
 
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -18,10 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 /**
  * 所有设置页共用的层级切换：进入下一级时新页从右推入、上一级往左让开；
@@ -66,25 +62,11 @@ internal fun <T> SettingsSubPages(
 ) {
     val motion = rememberSettingsMotionEnabled()
     val state = remember { SeekableTransitionState(page) }
-    val scope = rememberCoroutineScope()
     LaunchedEffect(page, motion) {
         if (state.currentState == page && state.targetState == page) return@LaunchedEffect
         if (motion) state.animateTo(page) else state.snapTo(page)
     }
-    if (motion) {
-        PredictiveBackHandler(enabled = handleBack && page != null) { events ->
-            val current = page
-            try {
-                events.collect { state.seekTo(it.progress, targetState = null) }
-                onBack()
-            } catch (e: CancellationException) {
-                scope.launch { state.animateTo(current) }
-                throw e
-            }
-        }
-    } else {
-        BackHandler(enabled = handleBack && page != null, onBack = onBack)
-    }
+    BackHandler(enabled = handleBack && page != null, onBack = onBack)
     rememberTransition(state).AnimatedContent(
         transitionSpec = { subPageTransform(motion) },
         contentKey = { it },

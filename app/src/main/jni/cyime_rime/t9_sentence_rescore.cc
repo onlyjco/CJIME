@@ -1,9 +1,14 @@
 #include "t9_sentence_rescore.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <limits>
+#include <mutex>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -16,6 +21,263 @@
 namespace rime {
 
 namespace {
+constexpr size_t kMaxPersonalZhWords = 4000;
+constexpr uint32_t kMaxPersonalZhCount = 100;
+constexpr double kPersonalZhBonusScale = 0.65;
+constexpr double kPersonalZhBonusCap = 2.0;
+
+inline bool IsHanCodepoint(uint32_t cp) {
+  return (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF);
+}
+
+uint32_t DecodeUtf8Codepoint(const string& s, size_t& i) {
+  const unsigned char c0 = static_cast<unsigned char>(s[i]);
+  if (c0 < 0x80) {
+    ++i;
+    return c0;
+  }
+  if ((c0 & 0xE0) == 0xC0 && i + 1 < s.size()) {
+    const uint32_t cp = ((c0 & 0x1F) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3F);
+    i += 2;
+    return cp;
+  }
+  if ((c0 & 0xF0) == 0xE0 && i + 2 < s.size()) {
+    const uint32_t cp = ((c0 & 0x0F) << 12) |
+                        ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 6) |
+                        (static_cast<unsigned char>(s[i + 2]) & 0x3F);
+    i += 3;
+    return cp;
+  }
+  if ((c0 & 0xF8) == 0xF0 && i + 3 < s.size()) {
+    const uint32_t cp = ((c0 & 0x07) << 18) |
+                        ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 12) |
+                        ((static_cast<unsigned char>(s[i + 2]) & 0x3F) << 6) |
+                        (static_cast<unsigned char>(s[i + 3]) & 0x3F);
+    i += 4;
+    return cp;
+  }
+  ++i;
+  return 0;
+}
+
+size_t CountHanCharsIfPureHan(const string& text) {
+  if (text.empty()) return 0;
+  size_t count = 0;
+  for (size_t i = 0; i < text.size();) {
+    if (!IsHanCodepoint(DecodeUtf8Codepoint(text, i))) return 0;
+    ++count;
+  }
+  return count;
+}
+
+inline double PersonalWordBonus(uint32_t commits) {
+  if (commits == 0) return 0.0;
+  return std::min(kPersonalZhBonusCap, kPersonalZhBonusScale * std::log1p(static_cast<double>(commits)));
+}
+
+class PersonalZhWordFreq {
+ public:
+  static PersonalZhWordFreq& Instance() {
+    static PersonalZhWordFreq instance;
+    return instance;
+  }
+
+  void SetDir(const string& dir) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (dir_ == dir) return;
+    dir_ = dir;
+    loaded_ = false;
+    counts_.clear();
+    generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  void NoteCommitted(const string& text) {
+    if (text.size() < 6) return;  // At least two 3-byte UTF-8 Han characters.
+    std::lock_guard<std::mutex> lock(mu_);
+    if (pending_.size() >= 64) pending_.erase(pending_.begin());
+    pending_.push_back(text);
+    has_pending_.store(true, std::memory_order_release);
+  }
+
+  bool Forget(const string& text) {
+    if (text.empty()) return false;
+    std::lock_guard<std::mutex> lock(mu_);
+    EnsureLoadedLocked();
+    bool erased = counts_.erase(text) > 0;
+    if (!erased) {
+      // If forgetting a whole sentence, clear any matching 2..4 char standalone key if present.
+      const size_t han = CountHanCharsIfPureHan(text);
+      if (han >= 2 && han <= 4) erased = counts_.erase(text) > 0;
+    }
+    if (erased) {
+      generation_.fetch_add(1, std::memory_order_release);
+      SaveLocked();
+    }
+    return erased;
+  }
+
+  void SyncSnapshot(const T9NgramModel* ngram, uint64_t& local_gen,
+                    std::unordered_map<string, uint32_t>& local_counts) {
+    if (has_pending_.load(std::memory_order_acquire) && ngram) {
+      DrainPending(ngram);
+    }
+    const uint64_t cur = generation_.load(std::memory_order_acquire);
+    if (local_gen == cur && loaded_.load(std::memory_order_acquire)) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    EnsureLoadedLocked();
+    local_counts = counts_;
+    local_gen = generation_.load(std::memory_order_acquire);
+  }
+
+ private:
+  void EnsureLoadedLocked() {
+    if (loaded_.load(std::memory_order_relaxed)) return;
+    loaded_.store(true, std::memory_order_release);
+    if (dir_.empty()) return;
+    std::ifstream in(dir_ + "/cyime_zh_word_freq.txt");
+    if (!in.is_open()) return;
+    string line;
+    while (std::getline(in, line)) {
+      while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+      const size_t tab = line.find('\t');
+      if (tab == string::npos || tab == 0) continue;
+      const string word = line.substr(0, tab);
+      const unsigned long c = std::strtoul(line.c_str() + tab + 1, nullptr, 10);
+      if (c == 0) continue;
+      const size_t han = CountHanCharsIfPureHan(word);
+      if (han < 2 || han > 4) continue;
+      counts_[word] = static_cast<uint32_t>(std::min<unsigned long>(kMaxPersonalZhCount, c));
+    }
+    if (!counts_.empty()) generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  void SaveLocked() {
+    if (dir_.empty()) return;
+    if (counts_.size() > kMaxPersonalZhWords) {
+      vector<std::pair<uint32_t, string>> items;
+      items.reserve(counts_.size());
+      for (const auto& kv : counts_) items.emplace_back(kv.second, kv.first);
+      std::nth_element(items.begin(), items.begin() + (items.size() - kMaxPersonalZhWords), items.end());
+      const size_t drop = items.size() - kMaxPersonalZhWords;
+      for (size_t i = 0; i < drop; ++i) counts_.erase(items[i].second);
+    }
+    const string path = dir_ + "/cyime_zh_word_freq.txt";
+    const string tmp = path + ".tmp";
+    std::ofstream out(tmp, std::ios::trunc);
+    if (!out.is_open()) return;
+    for (const auto& kv : counts_) {
+      if (kv.second > 0) out << kv.first << '\t' << kv.second << '\n';
+    }
+    out.close();
+    if (!out) return;
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+      std::remove(path.c_str());
+      std::rename(tmp.c_str(), path.c_str());
+    }
+  }
+
+  void RecordHanRunLocked(const string& run, bool standalone_commit, const T9NgramModel* ngram) {
+    vector<size_t> at{0};
+    for (size_t i = 0; i < run.size();) {
+      DecodeUtf8Codepoint(run, i);
+      at.push_back(i);
+    }
+    const size_t n = at.size() - 1;
+    if (n < 2) return;
+    if (n <= 4 && (standalone_commit || ngram->Id(run) != ::T9NgramModel::kUnseen)) {
+      uint32_t& c = counts_[run];
+      if (c < kMaxPersonalZhCount) ++c;
+      return;
+    }
+    // Segment sentence run into best 1..4 Han-char model words via bigram DP and count 2..4 char words.
+    vector<double> dp(n + 1, -std::numeric_limits<double>::infinity());
+    vector<size_t> back(n + 1, 0);
+    vector<int32_t> prev_id(n + 1, ::T9NgramModel::kUnseen);
+    dp[0] = 0.0;
+    for (size_t end = 1; end <= n; ++end) {
+      const size_t min_start = end > 4 ? end - 4 : 0;
+      for (size_t start = min_start; start < end; ++start) {
+        if (!std::isfinite(dp[start])) continue;
+        const size_t len = end - start;
+        const string sub = run.substr(at[start], at[end] - at[start]);
+        const int32_t id = ngram->Id(sub);
+        if (len > 1 && id == ::T9NgramModel::kUnseen) continue;
+        const double step = start == 0 ? ngram->Start(id, false) : ngram->LogProb(prev_id[start], id);
+        const double cand = dp[start] + step;
+        if (cand > dp[end]) {
+          dp[end] = cand;
+          back[end] = start;
+          prev_id[end] = id;
+        }
+      }
+    }
+    if (!std::isfinite(dp[n])) return;
+    for (size_t end = n; end > 0;) {
+      const size_t start = back[end];
+      const size_t len = end - start;
+      if (len >= 2 && len <= 4) {
+        const string word = run.substr(at[start], at[end] - at[start]);
+        uint32_t& c = counts_[word];
+        if (c < kMaxPersonalZhCount) ++c;
+      }
+      end = start;
+    }
+  }
+
+  void DrainPending(const T9NgramModel* ngram) {
+    std::lock_guard<std::mutex> lock(mu_);
+    EnsureLoadedLocked();
+    if (pending_.empty()) {
+      has_pending_.store(false, std::memory_order_release);
+      return;
+    }
+    vector<string> batch;
+    batch.swap(pending_);
+    has_pending_.store(false, std::memory_order_release);
+    bool changed = false;
+    for (const string& text : batch) {
+      size_t run_start = string::npos;
+      size_t run_han = 0;
+      const size_t total_pure_han = CountHanCharsIfPureHan(text);
+      if (total_pure_han >= 2 && total_pure_han <= 4) {
+        RecordHanRunLocked(text, true, ngram);
+        changed = true;
+        continue;
+      }
+      for (size_t i = 0; i < text.size();) {
+        const size_t pos = i;
+        const uint32_t cp = DecodeUtf8Codepoint(text, i);
+        if (IsHanCodepoint(cp)) {
+          if (run_start == string::npos) run_start = pos;
+          ++run_han;
+        } else {
+          if (run_start != string::npos && run_han >= 2) {
+            RecordHanRunLocked(text.substr(run_start, pos - run_start), false, ngram);
+            changed = true;
+          }
+          run_start = string::npos;
+          run_han = 0;
+        }
+      }
+      if (run_start != string::npos && run_han >= 2) {
+        RecordHanRunLocked(text.substr(run_start), false, ngram);
+        changed = true;
+      }
+    }
+    if (changed) {
+      generation_.fetch_add(1, std::memory_order_release);
+      SaveLocked();
+    }
+  }
+
+  std::mutex mu_;
+  string dir_;
+  std::atomic<bool> loaded_{false};
+  std::atomic<bool> has_pending_{false};
+  std::atomic<uint64_t> generation_{1};
+  vector<string> pending_;
+  std::unordered_map<string, uint32_t> counts_;
+};
 // Whether the typed letters read in full syllables without any correction, the last syllable included
 // (aniu reads a'niu, so the corrected 按钮 never leads 阿牛). Abbreviated or unreadable letters do not count,
 // except a mixed word's syllable typed whole (bzhan for B站), which is spelled as an abbreviation.
@@ -112,6 +374,9 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     thread_local std::unordered_map<string, int32_t> ids;
     thread_local const T9NgramModel* ids_model = nullptr;
     if (ids_model != ngram || ids.size() > 65536) { ids.clear(); ids_model = ngram; }
+    thread_local uint64_t personal_gen = 0;
+    thread_local std::unordered_map<string, uint32_t> personal_counts;
+    PersonalZhWordFreq::Instance().SyncSnapshot(ngram, personal_gen, personal_counts);
     auto word_id = [&](const string& word) {
       auto found = ids.find(word);
       if (found != ids.end()) return found->second;
@@ -177,10 +442,13 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       thread_local std::unordered_map<string, vector<State>> kept;
       thread_local const T9NgramModel* kept_model = nullptr;
       thread_local bool kept_start = false;
-      if (kept_model != ngram || kept_start != ngram_sentence_start || kept.size() > 2048) {
+      thread_local uint64_t kept_personal_gen = 0;
+      if (kept_model != ngram || kept_start != ngram_sentence_start ||
+          kept_personal_gen != personal_gen || kept.size() > 2048) {
         kept.clear();
         kept_model = ngram;
         kept_start = ngram_sentence_start;
+        kept_personal_gen = personal_gen;
       }
       const bool keep = wholes.empty();
       vector<vector<State>> states(n + 1);
@@ -197,13 +465,19 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         auto& here = states[end];
         for (size_t start = end > 8 ? end - 8 : 0; start < end; ++start) {
           if (states[start].empty()) continue;
-          const int32_t id = word_id(text.substr(at[start], at[end] - at[start]));
+          const string sub = text.substr(at[start], at[end] - at[start]);
+          const int32_t id = word_id(sub);
           const auto whole = id == ::T9NgramModel::kUnseen
               ? std::find_if(wholes.begin(), wholes.end(), [&](const Whole& w) { return w.start == start && w.end == end; })
               : wholes.end();
           if (id == ::T9NgramModel::kUnseen && end - start > 1 && whole == wholes.end()) continue;
+          double personal_word_boost = 0.0;
+          if (!personal_counts.empty() && end - start >= 2 && end - start <= 4) {
+            const auto found = personal_counts.find(sub);
+            if (found != personal_counts.end()) personal_word_boost = PersonalWordBonus(found->second);
+          }
           for (const State& from : states[start]) {
-            const double value = from.value + (whole != wholes.end() ? whole->weight : from.started
+            const double value = from.value + personal_word_boost + (whole != wholes.end() ? whole->weight : from.started
                 ? ngram->LogProb3(from.prev2, from.prev1, id) : ngram->Start(id, ngram_sentence_start));
             const State next{value, from.started ? from.prev1 : root, id, true};
             // One state per last word (it decides the next transition), the best kStates kept.
@@ -278,8 +552,39 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       const auto& words = sentence.components();
       return std::count_if(words.begin(), words.end(), [](const DictEntry& word) { return word.near_homophone; });
     };
+    // Also honor existing Rime user_dict commit_count for 2..4 Han-char words immediately (even before
+    // cyime_zh_word_freq.txt sees new commits), and discount near_homophone penalty for user-learned words.
+    auto user_word_extra = [&](const Sentence& sentence) -> double {
+      double extra = 0.0;
+      for (const DictEntry& word : sentence.components()) {
+        if (word.commit_count <= 0) continue;
+        const size_t han = CountHanCharsIfPureHan(word.text);
+        if (han < 2 || han > 4) continue;
+        const auto found = personal_counts.find(word.text);
+        const uint32_t pc = found != personal_counts.end() ? found->second : 0;
+        const uint32_t uc = static_cast<uint32_t>(word.commit_count);
+        if (uc > pc) extra += PersonalWordBonus(uc) - PersonalWordBonus(pc);
+      }
+      return extra;
+    };
+    auto effective_near_penalty = [&](const Sentence& sentence) -> double {
+      double penalty = 0.0;
+      for (const DictEntry& word : sentence.components()) {
+        if (!word.near_homophone) continue;
+        uint32_t eff = word.commit_count > 0 ? static_cast<uint32_t>(word.commit_count) : 0;
+        const auto found = personal_counts.find(word.text);
+        if (found != personal_counts.end() && found->second > eff) eff = found->second;
+        if (eff == 0) {
+          penalty += near_penalty;
+        } else {
+          penalty += std::max(0.0, near_penalty - 1.5 * std::log1p(static_cast<double>(eff)));
+        }
+      }
+      return penalty;
+    };
     auto total = [&](const Sentence& sentence) {
-      return score(sentence) + rime_weight * sentence.weight() - near_penalty * near_words(sentence);
+      return score(sentence) + user_word_extra(sentence) + rime_weight * sentence.weight() -
+             effective_near_penalty(sentence);
     };
     deque<an<Sentence>> pool;
     for (const auto& sentence : *sentences)
@@ -320,6 +625,28 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     an<Sentence> near_choice;
     double near_score = -std::numeric_limits<double>::infinity();
     vector<std::pair<double, an<Sentence>>> ranked;
+    if (pool.empty() && q.enable_correction && !sentences->empty()) {
+      // Every sentence needed at least one correction (e.g., an unreadable double-pinyin slip like `gp` for `go`).
+      // Without this fallback, T9RescoreSentences skipped scoring altogether and kept Rime Poet's raw #1, where a
+      // shorter word count (kPenalty -13.82) could let a multi-correction dictionary word (`中国红色`, 3 slips)
+      // beat a 1-slip natural sentence (`中国` + `用的` + `人不多`). Rescore all sentences with the word model and
+      // charge every correction beyond the minimum slip count.
+      auto slip_count = [](Sentence& s) -> int {
+        const string marks = s.correction_marks();
+        return static_cast<int>(std::count(marks.begin(), marks.end(), '='));
+      };
+      int min_slips = std::numeric_limits<int>::max();
+      for (const auto& sentence : *sentences) {
+        min_slips = std::min(min_slips, slip_count(*sentence));
+      }
+      const double extra_slip_penalty = slip_margin > 0 ? slip_margin : 6.0;
+      for (const auto& sentence : *sentences) {
+        const int extra = std::max(0, slip_count(*sentence) - min_slips);
+        const double value = total(*sentence) - extra_slip_penalty * extra;
+        if (runners_up) ranked.emplace_back(value, sentence);
+        if (value > chosen_score) { chosen_score = value; chosen = sentence; }
+      }
+    }
     for (const auto& sentence : pool) {
       const double value = total(*sentence);
       if (runners_up) ranked.emplace_back(value, sentence);
@@ -370,7 +697,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     }
     // With stray initials (Syllabifier::MarkStrayInitials) the typed reading stands only through initials weighed as
     // slips, so the corrected n-best is chosen by the word model too and leads (清晨 over 清真 in 是清晨的一杯).
-    if (q.syllables.cyime_stray_initials && q.enable_correction && !slip_only) {
+    if (!pool.empty() && q.syllables.cyime_stray_initials && q.enable_correction && !slip_only) {
       // t9/extra_corrections_pay_margin: every correction after a sentence's first costs `slip_margin` here too.
       // Without it a sentence that also left out a letter pressed twice led for being a word shorter
       // (nizhdjia...butinghuaa: 不听话 over 不听话啊; burannixanle: 不然闲了 over 不然你惨了).
@@ -511,6 +838,18 @@ void T9PreferMergedTailWord(const T9ScriptQuery& q, const T9NgramModel* ngram, d
   first->set_weight(sentence->weight());
   first->set_quality(sentence->quality());
   sentences->push_front(first);
+}
+
+void T9SetPersonalWordFreqDir(const string& dir) {
+  PersonalZhWordFreq::Instance().SetDir(dir);
+}
+
+void T9NoteCommittedText(const string& text) {
+  PersonalZhWordFreq::Instance().NoteCommitted(text);
+}
+
+bool T9ForgetPersonalWord(const string& text) {
+  return PersonalZhWordFreq::Instance().Forget(text);
 }
 
 }  // namespace rime

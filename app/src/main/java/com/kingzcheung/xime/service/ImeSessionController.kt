@@ -35,11 +35,14 @@ internal fun pauseLookupWanted(
 }
 
 /**
- * 停顿纠错查的输入：26 键只有小写字母；14 键只有合并键的大写代表字母（QETUOADGJZCB）和 l、m。
+ * 停顿纠错/整句补算查的输入：26 键为小写字母（双拼滑行含音节分隔符 ' 也允许进入语言模型整句补算）；
+ * 14 键只有合并键的大写代表字母（QETUOADGJZCB）和 l、m。
  * 14 键里选过拼音后出现的单个精确字母（小写 a、s 等）纠错索引不认，这时不查。
  */
-internal fun pauseInputLetters(input: String, merged14: Boolean): Boolean =
-    if (merged14) input.all { it in "QETUOADGJZCBlm" } else input.all { it in 'a'..'z' }
+internal fun pauseInputLetters(input: String, merged14: Boolean, allowSeparator: Boolean = false): Boolean =
+    if (merged14) input.all { it in "QETUOADGJZCBlm" }
+    else if (allowSeparator) input.all { it in 'a'..'z' || it == '\'' } && input.count { it in 'a'..'z' } >= 4
+    else input.all { it in 'a'..'z' }
 
 /** 方案里也有、但由设置页开关决定的 Rime 开关：不从 user.yaml 恢复，见 [ImeSessionController.applyCandidateOptions]。 */
 private val SETTING_SWITCHES = setOf("traditionalization", "emoji")
@@ -50,6 +53,125 @@ private val SETTING_SWITCHES = setOf("traditionalization", "emoji")
  * 承载 Rime composition 到候选栏状态的映射（applyComposition/updateUIWithResult）、
  * 方案名称/开关刷新与切换、T9 切离提交等逻辑。共享状态通过 service 引用访问。
  */
+internal class GlideUnderlineTracker {
+    private val lock = Any()
+    private val pendingGlideFlags = ArrayDeque<Boolean>()
+    private var trackedRawInput: String = ""
+    private val trackedRawFlags = ArrayList<Boolean>()
+    @Volatile private var currentGlideRanges: List<IntRange> = emptyList()
+
+    fun currentRanges(): List<IntRange> = currentGlideRanges
+
+    fun recordTypedLetters(count: Int, fromGlide: Boolean) = synchronized(lock) {
+        repeat(count.coerceAtLeast(0)) { pendingGlideFlags.addLast(fromGlide) }
+    }
+
+    fun reset() = synchronized(lock) {
+        pendingGlideFlags.clear()
+        trackedRawInput = ""
+        trackedRawFlags.clear()
+        currentGlideRanges = emptyList()
+    }
+
+    fun applyRawGlideEdit(
+        oldRaw: String,
+        editStart: Int,
+        editEnd: Int,
+        replacement: String,
+        replacementFlags: List<Boolean>?,
+    ) = synchronized(lock) {
+        if (trackedRawInput != oldRaw || editStart !in 0..editEnd || editEnd > oldRaw.length) return
+        val nextFlags = ArrayList<Boolean>(oldRaw.length - (editEnd - editStart) + replacement.length)
+        for (i in 0 until editStart) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
+        for (i in replacement.indices) {
+            val ch = replacement[i]
+            val flag = if (ch.isLetterOrDigit()) replacementFlags?.getOrElse(i) { false } ?: false else false
+            nextFlags.add(flag)
+        }
+        for (i in editEnd until oldRaw.length) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
+        trackedRawFlags.clear()
+        trackedRawFlags.addAll(nextFlags)
+        trackedRawInput = oldRaw.substring(0, editStart) + replacement + oldRaw.substring(editEnd)
+        pendingGlideFlags.clear()
+    }
+
+    fun sync(rawInput: String, displayText: String, isComposing: Boolean): List<IntRange> = synchronized(lock) {
+        if (!isComposing || rawInput.isEmpty() || displayText.isEmpty()) {
+            reset()
+            return emptyList()
+        }
+        val minLen = minOf(trackedRawInput.length, rawInput.length)
+        var prefix = 0
+        while (prefix < minLen && trackedRawInput[prefix] == rawInput[prefix]) prefix++
+        var suffix = 0
+        val maxSuffix = minLen - prefix
+        while (suffix < maxSuffix &&
+            trackedRawInput[trackedRawInput.length - 1 - suffix] == rawInput[rawInput.length - 1 - suffix]
+        ) suffix++
+        if (prefix + suffix < trackedRawInput.length || prefix + suffix < rawInput.length) {
+            val oldTailStart = trackedRawInput.length - suffix
+            val newMidEnd = rawInput.length - suffix
+            val nextFlags = ArrayList<Boolean>(rawInput.length)
+            for (i in 0 until prefix) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
+            for (i in prefix until newMidEnd) {
+                val ch = rawInput[i]
+                val flag = if (ch.isLetterOrDigit()) pendingGlideFlags.removeFirstOrNull() ?: false else false
+                nextFlags.add(flag)
+            }
+            for (i in oldTailStart until trackedRawInput.length) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
+            trackedRawFlags.clear()
+            trackedRawFlags.addAll(nextFlags)
+            trackedRawInput = rawInput
+        }
+
+        val alphaFlags = ArrayList<Boolean>(trackedRawFlags.size)
+        for (i in rawInput.indices) {
+            if (rawInput[i].isLetterOrDigit() && i < trackedRawFlags.size) alphaFlags.add(trackedRawFlags[i])
+        }
+        if (alphaFlags.isEmpty() || alphaFlags.none { it }) {
+            currentGlideRanges = emptyList()
+            return emptyList()
+        }
+        if (alphaFlags.all { it }) {
+            val all = listOf(0 until displayText.length)
+            currentGlideRanges = all
+            return all
+        }
+        val displayAlphaIndices = ArrayList<Int>(displayText.length)
+        for (i in displayText.indices) {
+            if (displayText[i].isLetterOrDigit()) displayAlphaIndices.add(i)
+        }
+        if (displayAlphaIndices.isEmpty()) {
+            currentGlideRanges = emptyList()
+            return emptyList()
+        }
+        val charUnderlined = BooleanArray(displayText.length)
+        val totalDisplay = displayAlphaIndices.size
+        val totalRaw = alphaFlags.size
+        for (k in 0 until totalDisplay) {
+            val rawIdx = if (totalDisplay == totalRaw) k else (k * totalRaw / totalDisplay).coerceIn(0, totalRaw - 1)
+            charUnderlined[displayAlphaIndices[k]] = alphaFlags[rawIdx]
+        }
+        for (i in 1 until displayText.length - 1) {
+            if (!displayText[i].isLetterOrDigit() && charUnderlined[i - 1] && charUnderlined[i + 1]) {
+                charUnderlined[i] = true
+            }
+        }
+        val ranges = ArrayList<IntRange>()
+        var start = -1
+        for (i in charUnderlined.indices) {
+            if (charUnderlined[i] && start < 0) start = i
+            else if (!charUnderlined[i] && start >= 0) {
+                ranges.add(start until i)
+                start = -1
+            }
+        }
+        if (start >= 0) ranges.add(start until charUnderlined.size)
+        currentGlideRanges = ranges
+        return ranges
+    }
+}
+
 internal class ImeSessionController(private val service: XimeInputMethodService) {
     private var omissionJob: kotlinx.coroutines.Job? = null
     private var omissionRevision = 0L
@@ -88,10 +210,10 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             (profile.layout.kind != com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC && !merged14 &&
                 !(doublePinyin && singleLetterKeys(profile.layout))) ||
             profile.mode != com.kingzcheung.xime.settings.InputMode.KEYBOARD ||
-            state.inputText.length !in 4..80 || !pauseInputLetters(state.inputText, merged14)) return
+            state.inputText.length !in 4..80 || !pauseInputLetters(state.inputText, merged14, allowSeparator = doublePinyin)) return
         // 停顿后只补漏键和打反两种读法（双拼、14 键还有多键）：都关了就不再算一遍（引擎也不查，这里省掉这次调用）。
-        // 14 键全拼停一下后引擎还要拿词组模型拼的整句和首选比一次（方案里的 t9/model_sentences_on_pause），纠错都关了也要算。
-        if (!merged14 && !pauseLookupWanted(doublePinyin || merged14, SettingsPreferences.getPrefsPublic(service).getBoolean("neighbor_correction", true)) {
+        // 14 键全拼和 26 键双拼停一下后引擎还要拿词组模型拼的整句和首选比一次（方案里的 t9/model_sentences_on_pause），纠错都关了也要算。
+        if (!merged14 && !doublePinyin && !pauseLookupWanted(doublePinyin || merged14, SettingsPreferences.getPrefsPublic(service).getBoolean("neighbor_correction", true)) {
                 com.kingzcheung.xime.settings.SpellingPatches.typo(service, it)
             }) return
         val length = state.inputText.length
@@ -301,21 +423,11 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     }
 
     /** 按字母记录输入来源（true = 滑行，false = 点按），用于给混合输入里的滑行片段精准加下划线。 */
-    private val pendingGlideFlags = java.util.concurrent.ConcurrentLinkedQueue<Boolean>()
-    private var trackedRawInput: String = ""
-    private val trackedRawFlags = ArrayList<Boolean>()
-    private var currentGlideRanges: List<IntRange> = emptyList()
+    private val glideTracker = GlideUnderlineTracker()
 
-    internal fun recordTypedLetters(count: Int, fromGlide: Boolean) {
-        repeat(count.coerceAtLeast(0)) { pendingGlideFlags.offer(fromGlide) }
-    }
+    internal fun recordTypedLetters(count: Int, fromGlide: Boolean) = glideTracker.recordTypedLetters(count, fromGlide)
 
-    internal fun resetGlideTracking() {
-        pendingGlideFlags.clear()
-        trackedRawInput = ""
-        trackedRawFlags.clear()
-        currentGlideRanges = emptyList()
-    }
+    internal fun resetGlideTracking() = glideTracker.reset()
 
     /**
      * 局部修改或滑行异码替换落地前，直接按 [editStart, editEnd) 拼接更新 [trackedRawInput] 与
@@ -327,104 +439,14 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         editEnd: Int,
         replacement: String,
         replacementFlags: List<Boolean>?,
-    ) {
-        if (trackedRawInput != oldRaw || editStart !in 0..editEnd || editEnd > oldRaw.length) return
-        val nextFlags = ArrayList<Boolean>(oldRaw.length - (editEnd - editStart) + replacement.length)
-        for (i in 0 until editStart) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
-        for (i in replacement.indices) {
-            val ch = replacement[i]
-            val flag = if (ch.isLetterOrDigit()) replacementFlags?.getOrElse(i) { false } ?: false else false
-            nextFlags.add(flag)
-        }
-        for (i in editEnd until oldRaw.length) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
-        trackedRawFlags.clear()
-        trackedRawFlags.addAll(nextFlags)
-        trackedRawInput = oldRaw.substring(0, editStart) + replacement + oldRaw.substring(editEnd)
-        pendingGlideFlags.clear()
-    }
+    ) = glideTracker.applyRawGlideEdit(oldRaw, editStart, editEnd, replacement, replacementFlags)
 
-    private fun syncGlideUnderlineRanges(rawInput: String, displayText: String, isComposing: Boolean): List<IntRange> {
-        if (!isComposing || rawInput.isEmpty() || displayText.isEmpty()) {
-            resetGlideTracking()
-            return emptyList()
-        }
-        // 同时匹配公共前缀与公共后缀，确保局部修改或光标居中插删后，修改点之后的滑行下划线不被误清空。
-        val minLen = minOf(trackedRawInput.length, rawInput.length)
-        var prefix = 0
-        while (prefix < minLen && trackedRawInput[prefix] == rawInput[prefix]) prefix++
-        var suffix = 0
-        val maxSuffix = minLen - prefix
-        while (suffix < maxSuffix &&
-            trackedRawInput[trackedRawInput.length - 1 - suffix] == rawInput[rawInput.length - 1 - suffix]
-        ) suffix++
-        if (prefix + suffix < trackedRawInput.length || prefix + suffix < rawInput.length) {
-            val oldTailStart = trackedRawInput.length - suffix
-            val newMidEnd = rawInput.length - suffix
-            val nextFlags = ArrayList<Boolean>(rawInput.length)
-            for (i in 0 until prefix) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
-            for (i in prefix until newMidEnd) {
-                val ch = rawInput[i]
-                val flag = if (ch.isLetterOrDigit()) pendingGlideFlags.poll() ?: false else false
-                nextFlags.add(flag)
-            }
-            for (i in oldTailStart until trackedRawInput.length) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
-            trackedRawFlags.clear()
-            trackedRawFlags.addAll(nextFlags)
-            trackedRawInput = rawInput
-        }
-
-        val alphaFlags = ArrayList<Boolean>(trackedRawFlags.size)
-        for (i in rawInput.indices) {
-            if (rawInput[i].isLetterOrDigit() && i < trackedRawFlags.size) alphaFlags.add(trackedRawFlags[i])
-        }
-        if (alphaFlags.isEmpty() || alphaFlags.none { it }) {
-            currentGlideRanges = emptyList()
-            return emptyList()
-        }
-        if (alphaFlags.all { it }) {
-            val all = listOf(0 until displayText.length)
-            currentGlideRanges = all
-            return all
-        }
-        // 将编码字母的滑行标记映射到展示文本（支持全拼分隔符、九键数字→字母、双拼展开）。
-        val displayAlphaIndices = ArrayList<Int>(displayText.length)
-        for (i in displayText.indices) {
-            if (displayText[i].isLetterOrDigit()) displayAlphaIndices.add(i)
-        }
-        if (displayAlphaIndices.isEmpty()) {
-            currentGlideRanges = emptyList()
-            return emptyList()
-        }
-        val charUnderlined = BooleanArray(displayText.length)
-        val totalDisplay = displayAlphaIndices.size
-        val totalRaw = alphaFlags.size
-        for (k in 0 until totalDisplay) {
-            val rawIdx = if (totalDisplay == totalRaw) k else (k * totalRaw / totalDisplay).coerceIn(0, totalRaw - 1)
-            charUnderlined[displayAlphaIndices[k]] = alphaFlags[rawIdx]
-        }
-        // 位于两个滑行字母之间的隔音符或空格并入同一段下划线，避免单个词内断线。
-        for (i in 1 until displayText.length - 1) {
-            if (!displayText[i].isLetterOrDigit() && charUnderlined[i - 1] && charUnderlined[i + 1]) {
-                charUnderlined[i] = true
-            }
-        }
-        val ranges = ArrayList<IntRange>()
-        var start = -1
-        for (i in charUnderlined.indices) {
-            if (charUnderlined[i] && start < 0) start = i
-            else if (!charUnderlined[i] && start >= 0) {
-                ranges.add(start until i)
-                start = -1
-            }
-        }
-        if (start >= 0) ranges.add(start until charUnderlined.size)
-        currentGlideRanges = ranges
-        return ranges
-    }
+    internal fun syncGlideUnderlineRanges(rawInput: String, displayText: String, isComposing: Boolean): List<IntRange> =
+        glideTracker.sync(rawInput, displayText, isComposing)
 
     /** 仅滑行片段在输入框组合编码下显示横线；并复用与局部修改一致的逐字底色边界，避免开始/拖动局部修改时字距跳动。 */
     internal fun styledInputBoxComposing(text: String): CharSequence =
-        styledInputBoxComposing(text, currentGlideRanges)
+        styledInputBoxComposing(text, glideTracker.currentRanges())
 
     private fun styledInputBoxComposing(text: String, ranges: List<IntRange>): CharSequence {
         if (text.isEmpty()) return text
@@ -444,18 +466,13 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         // 避免传 displayText.length 时被 AOSP 钳制到整段文本末尾（光标跑到最右边）。
         // 标记输入框存在 composing 区域：endComposingInputBox 仅在此标记下执行 setComposingText("") 清空，
         // 否则该调用会在光标处插入空串，光标处有选中文字时等于删除选区。
-        val styled = styledInputBoxComposing(displayText, currentGlideRanges)
-        ic.beginBatchEdit()
-        try {
-            if (ic.setComposingText(styled, 1)) service.markInputBoxComposing(displayText)
-        } finally {
-            ic.endBatchEdit()
-        }
+        val styled = styledInputBoxComposing(displayText, glideTracker.currentRanges())
+        if (ic.setComposingText(styled, 1)) service.markInputBoxComposing(displayText)
     }
 
     /** 写读音后把输入框光标挪到读音里第 [caret] 个字后面（setComposingText 只能把光标放在两头）；放进同一批编辑避免光标在末尾闪一下。 */
     private fun showInputBoxCompositionWithCaret(ic: android.view.inputmethod.InputConnection, text: String, caret: Int) {
-        val styled = styledInputBoxComposing(text, currentGlideRanges)
+        val styled = styledInputBoxComposing(text, glideTracker.currentRanges())
         ic.beginBatchEdit()
         try {
             if (!ic.setComposingText(styled, 1)) return
@@ -612,6 +629,13 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
 
             withContext(Dispatchers.Main) {
                 if (revision != schemaRefreshRevision.get()) return@withContext
+                if (service.uiState.value.isRadicalLookupMode) {
+                    service.uiState.value = service.uiState.value.copy(
+                        schemaName = ImeSchemaController.RADICAL_LOOKUP_LABEL,
+                        schemas = schemas,
+                    )
+                    return@withContext
+                }
                 service.uiState.value = service.uiState.value.copy(
                     schemaName = name ?: currentSchemaId,
                     currentSchemaId = currentSchemaId,

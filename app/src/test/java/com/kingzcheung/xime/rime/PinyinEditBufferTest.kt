@@ -139,4 +139,20 @@ class PinyinEditBufferTest {
             restorePreeditTailSeparators("shuangpbvi", "ulpbvi", 2, 0, "ul'pb'vi"))
         assertEquals("wo'men|'dou'shi", pinyinPreviewText("wo men| dou'shi"))
     }
+
+    @Test fun externalSchemaKeepsAlphabetCharsAndMapsShownSyllablesToRawKeys() {
+        val allowed = { c: Char -> c in '0'..'9' || c in setOf('/', ';', '`', '\\') }
+        assertEquals("niRE7/a", PinyinEditBuffer.normalizedExternal("niRE7/a", keepCase = true, isAllowed = allowed))
+        assertEquals("nire7/a", PinyinEditBuffer.normalizedExternal("niRE7/a", keepCase = false, isAllowed = allowed))
+        assertEquals("ni'hd", PinyinEditBuffer.normalizedExternal("ni hd", keepCase = true, isAllowed = allowed))
+
+        val shoudao = PinyinEditSession(1, "wanxiang_pro", "nihd", "", "", "nihd", 4, false)
+        assertEquals(0, shoudao.approximateExternalEditOffset("nǐ'hǎo", 0))
+        assertEquals(2, shoudao.approximateExternalEditOffset("nǐ'hǎo", 2))
+        assertEquals(4, shoudao.approximateExternalEditOffset("nǐ'hǎo", 5))
+
+        val segmented = PinyinEditSession(1, "wanxiang_pro", "nihd", "", "", "ni'hd", 5, false)
+        assertEquals(2, segmented.approximateExternalEditOffset("nǐ'hǎo", 2))
+        assertEquals(5, segmented.approximateExternalEditOffset("nǐ'hǎo", 5))
+    }
 }

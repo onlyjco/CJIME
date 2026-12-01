@@ -8,15 +8,42 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
+import kotlin.math.roundToInt
 
 /**
  * 「数字行」（设置 → 键盘布局 → 数字键盘，默认关）：26 键、14 键字母上方加一排，键和顺序在「按键符号 → 数字行」里改。
- * 键盘总高度不变，数字行比字母行矮一点（字母行的 [NUMBER_ROW_HEIGHT_WEIGHT]），字母键少缩一些。
+ * 开启后在原 4 排键盘高度基础上自动叠加数字行高度（[numberRowExtraHeightDp]），保持字母键原有高度不被压矮。
  */
 internal const val NUMBER_ROW_HEIGHT_WEIGHT = 0.8f
 
 /** 数字行占几排高：默认矮一点；开了「数字行和字母一样高」（#444，默认关）就是整排。 */
 internal fun numberRowHeightWeight(fullHeight: Boolean): Float = if (fullHeight) 1f else NUMBER_ROW_HEIGHT_WEIGHT
+
+/** 开启数字行时自动增加的键盘高度（dp）：按字母区 4 排比例叠加，未开数字行或注音布局返回 0。 */
+internal fun numberRowExtraHeightDp(
+    baseKeyboardHeightDp: Int,
+    numberRow: Boolean,
+    fullHeight: Boolean,
+    zhuyin: Boolean,
+): Int {
+    if (!numberRowShown(numberRow, zhuyin) || baseKeyboardHeightDp <= 0) return 0
+    val bodyHeight = (baseKeyboardHeightDp - CANDIDATE_BAR_BASE_HEIGHT_DP).coerceAtLeast(0f)
+    return (bodyHeight * (numberRowHeightWeight(fullHeight) / 4f)).roundToInt()
+}
+
+/** 从含数字行的总高度还原 4 排基础高度（调节尺寸确认保存时使用，避免重复叠加）。 */
+internal fun stripNumberRowExtraHeightDp(
+    totalKeyboardHeightDp: Int,
+    numberRow: Boolean,
+    fullHeight: Boolean,
+    zhuyin: Boolean,
+): Int {
+    if (!numberRowShown(numberRow, zhuyin) || totalKeyboardHeightDp <= 0) return totalKeyboardHeightDp
+    val bar = CANDIDATE_BAR_BASE_HEIGHT_DP
+    val body = (totalKeyboardHeightDp - bar).coerceAtLeast(0f)
+    val factor = 1f + numberRowHeightWeight(fullHeight) / 4f
+    return (bar + body / factor).roundToInt()
+}
 
 /** 分体中缝按行登记位置（[SplitGapSpacer]）；字母行用 0-3，数字行用一个不会撞上的行号。 */
 internal const val NUMBER_ROW_SPLIT_ROW = 9

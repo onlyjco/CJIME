@@ -114,7 +114,7 @@ object InputProfiles {
      * 方案文件里也没写 input_scheme，CyIME 看不出当前是哪种，所以仍算「自定义编码」，纠错、模糊音、滑行这些都不碰它；
      * 只是组字区的编码可以点开改（#565）：改的是方案收到的字母本身，不按全拼或双拼重排。
      */
-    private val editableExternalIds = setOf("wanxiang", "wanxiang_pro", "wanxiang_lite", "wanxiang_pure")
+    private val editableExternalIds = setOf("wanxiang", "wanxiang_pro", "wanxiang_lite", "wanxiang_pure", "wanxiang_english")
     @Volatile private var glideConfiguredExternalIds: Set<String> = emptySet()
 
     /** 用户在「滑行输入」里为自定义方案指定了全拼/双拼编码时，同样开放编码编辑和音节条能力。 */

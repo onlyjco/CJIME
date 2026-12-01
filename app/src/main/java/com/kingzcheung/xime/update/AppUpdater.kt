@@ -42,7 +42,7 @@ sealed interface AppUpdateState {
 }
 
 /**
- * 应用内检查更新：查 GitHub Releases（国内先查魔搭上的副本，失败再换另一边），下载同版本类型（轻量版 / 完整版）的安装包，核对哈希和签名后交给系统安装程序。
+ * 应用内检查更新：查 GitHub Releases（优先 REST API，遇限流或接口异常自动降级到 GitHub 网页版发布页），下载同版本类型（轻量版 / 完整版）的安装包，核对哈希和签名后交给系统安装程序。
  * Android 不允许普通应用静默安装，每次都由用户在系统界面里点「安装」。自动检查默认打开（只查不下载），手动关过的保持关。
  */
 object AppUpdater {
@@ -135,13 +135,25 @@ object AppUpdater {
         }
     }
 
-    /** 检查 onlyjco/CJIME GitHub Releases 最新正式版。 */
+    /** 检查 onlyjco/CJIME GitHub Releases 最新正式版：优先 REST API，遇限流或失败时自动降级到网页版发布页。 */
     private fun fetchLatest(): AppRelease? {
-        val latest = fetchFromGitHub() ?: return null
+        val latest = try {
+            fetchFromGitHubApi()
+        } catch (apiError: Exception) {
+            if (apiError is CancellationException) throw apiError
+            FileLogger.w(TAG, "GitHub API 查询失败（${apiError.message}），尝试网页版兜底")
+            try {
+                fetchFromGitHubWeb()
+            } catch (webError: Exception) {
+                if (webError is CancellationException) throw webError
+                FileLogger.w(TAG, "GitHub 网页版兜底查询也失败：${webError.message}")
+                throw webError
+            }
+        } ?: return null
         return if (privateBuild) latest.copy(asset = null) else latest
     }
 
-    private fun fetchFromGitHub(): AppRelease? {
+    private fun fetchFromGitHubApi(): AppRelease? {
         val builder = Request.Builder()
             .url(AppUpdateCatalog.RELEASES_API)
             .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
@@ -153,6 +165,66 @@ object AppUpdater {
             return AppUpdateCatalog.latest(response.body.string(), BuildConfig.BUNDLED_MODELS, Build.SUPPORTED_ABIS.toList())
         }
     }
+
+    /** 不占 60 次/小时 REST API 配额的网页版兜底：先跟 `/releases/latest` 重定向拿 tag，再读 `expanded_assets`。 */
+    private fun fetchFromGitHubWeb(): AppRelease? {
+        val latestTag = fetchLatestAndroidTagFromWeb() ?: return null
+        val assetsReq = Request.Builder()
+            .url(AppUpdateCatalog.expandedAssetsUrl(latestTag))
+            .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
+            .header("Accept", "text/html")
+            .build()
+        val html = client.newCall(assetsReq).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            response.body.string()
+        }
+        val release = AppUpdateCatalog.parseExpandedAssets(
+            latestTag,
+            html,
+            BuildConfig.BUNDLED_MODELS,
+            Build.SUPPORTED_ABIS.toList(),
+        ) ?: return null
+        val asset = release.asset ?: return release
+        val exactSize = fetchAssetContentLength(asset.url)
+        return if (exactSize > 0L) release.copy(asset = asset.copy(sizeBytes = exactSize)) else release
+    }
+
+    private fun fetchLatestAndroidTagFromWeb(): String? {
+        val latestReq = Request.Builder()
+            .url(AppUpdateCatalog.RELEASES_LATEST_PAGE)
+            .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
+            .header("Accept", "text/html")
+            .build()
+        val redirectedTag = client.newCall(latestReq).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            val finalUrl = response.request.url.toString()
+            AppUpdateCatalog.tagFromReleaseUrl(finalUrl)?.takeIf { AppUpdateCatalog.versionOfTag(it) != null }
+        }
+        if (redirectedTag != null) return redirectedTag
+        // 最新 Release 不是 Android 版本（例如刚发了 Windows 或模型）时，退回列表页找最新的 Android tag。
+        val listReq = Request.Builder()
+            .url(AppUpdateCatalog.RELEASES_PAGE)
+            .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
+            .header("Accept", "text/html")
+            .build()
+        val listHtml = client.newCall(listReq).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            response.body.string()
+        }
+        return AppUpdateCatalog.latestAndroidTagFromReleasesHtml(listHtml)
+    }
+
+    private fun fetchAssetContentLength(url: String): Long = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .head()
+            .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
+            .build()
+        client.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) 0L
+            else response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L } ?: 0L
+        }
+    }.getOrDefault(0L)
 
     fun isMeteredNetwork(context: Context): Boolean = try {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
@@ -334,7 +406,7 @@ object AppUpdater {
         return when {
             chain.any { it is java.net.UnknownHostException || it is java.net.ConnectException ||
                 it is java.net.SocketTimeoutException || it is javax.net.ssl.SSLException } ->
-                "连不上 GitHub 和魔搭，请检查网络后重试，或点上面的「查看最新版本」在浏览器里下载"
+                "连不上 GitHub，请检查网络后重试，或点上面的「查看最新版本」在浏览器里下载"
             "rate-limited" in text -> "GitHub 暂时限制了查询次数，过一会儿再试"
             "ENOSPC" in text || "No space left" in text -> "存储空间不够，清理一些空间后重试"
             "校验失败" in text || "不完整" in text -> "下载的安装包不完整，请重试"

@@ -96,6 +96,7 @@ data class KeyboardUiState(
     val isAddressField: Boolean = false,
     val isFloatingMode: Boolean = false,
     val isHandwritingMode: Boolean = false,
+    val isRadicalLookupMode: Boolean = false,
     val floatingOffsetX: Int = 0,
     val floatingOffsetY: Int = 0,
     /** 悬浮卡片绕中心的旋转角（度，顺时针为正）。 */
@@ -120,6 +121,7 @@ data class KeyboardUiState(
     val quickSendEditingItemId: Long? = null,
     val quickSendEditingItemText: String = "",
     val quickSendEditingItemCode: String = "",
+    val quickSendEditingEnglishWord: String? = null,
     val toolPanelVisible: Boolean = false,
     val toolPanelInputFocused: Boolean = false,
     val clipboardSearchVisible: Boolean = false,

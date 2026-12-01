@@ -77,7 +77,8 @@ internal fun classifyCandidateStroke(points: List<Offset>, density: Float = 1f):
     if (path <= 64f * density && dy > 0f && abs(dy) >= abs(dx) * 0.4f && abs(dx) >= abs(dy) * minimumDotLean)
         return if (dx < 0f) 'N' else 'n'
     if (abs(dx) > abs(dy) * 1.6f) return 'h'
-    if (abs(dy) > abs(dx) * 2.2f) return 's'
+    if (abs(dy) > abs(dx) * 2.2f) return if (dy > 0f) 's' else null
+    if (dy < 0f && abs(dy) > abs(dx) * 1.2f) return null
     return if (dx < 0f) 'p' else 'n'
 }
 
@@ -123,20 +124,70 @@ internal fun candidateStrokeLabel(code: String): String = code.map {
     when (it) { 'h' -> '一'; 's' -> '丨'; 'p' -> '丿'; 'n', 'N' -> '丶'; else -> '乛' }
 }.joinToString("")
 
+internal enum class KeyboardAreaStrokeDecision {
+    WAIT,
+    YIELD_TO_KEY,
+    ACTIVATE,
+}
+
+/**
+ * 判定按键区拖动是否应激活笔画筛选，或让位给单键上下滑符号：
+ * - 向上滑（含拇指自然斜上滑）不是汉字五笔画，越过起滑距离后立刻让位给单键上滑符号/数字/快捷动作；
+ * - 开启按键滑动符号时（无论是否已划出笔画），垂直及微斜向下滑先保留给单键下滑符号，
+ *   只有拖出更长的跨行竖线（[downwardActivationPx] / [downwardMinActivationMs]）才激活为「丨」；
+ * - 横、撇、捺、折维持原灵敏阈值。
+ */
+internal fun evaluateKeyboardAreaStrokeActivation(
+    dx: Float,
+    dy: Float,
+    elapsedMs: Long,
+    touchSlopPx: Float,
+    activationPx: Float,
+    minActivationMs: Long,
+    deferDownwardSwipe: Boolean,
+    downwardActivationPx: Float,
+    downwardMinActivationMs: Long = 140L,
+): KeyboardAreaStrokeDecision {
+    val absDx = abs(dx)
+    val absDy = abs(dy)
+    if (dy < 0f && absDy >= touchSlopPx * 1.25f && absDy > absDx * 0.7f) {
+        return KeyboardAreaStrokeDecision.YIELD_TO_KEY
+    }
+    val distance = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+    val isDownwardSwipeZone = dy > 0f && absDy > absDx * 1.05f
+    if (deferDownwardSwipe && isDownwardSwipeZone) {
+        return if (elapsedMs >= downwardMinActivationMs && distance >= downwardActivationPx) {
+            KeyboardAreaStrokeDecision.ACTIVATE
+        } else {
+            KeyboardAreaStrokeDecision.WAIT
+        }
+    }
+    return if (elapsedMs >= minActivationMs && distance >= activationPx) {
+        KeyboardAreaStrokeDecision.ACTIVATE
+    } else {
+        KeyboardAreaStrokeDecision.WAIT
+    }
+}
+
 /**
  * 有候选时直接在按键区画笔画筛选候选：在 [PointerEventPass.Initial] 监听拖动，
- * 短点击不消费事件以保证正常打字；起笔避开底排（空格/回车/切换）、退格键、Shift 键与九键左侧标点栏，
+ * 短点击不消费事件以保证正常打字；纯上滑立刻让位给单键上滑符号；开启符号滑动且未进入连续笔画筛选时，
+ * 短距离垂直下滑留给下滑符号，长距离跨行竖划才激活为「丨」；起笔避开底排、退格键、Shift 键与九键左侧标点栏，
  * 多指快速连打时立即放弃以免打断输入。
  */
 internal fun Modifier.keyboardAreaStrokeGesture(
     enabled: Boolean,
     isT9: Boolean,
     canTrigger: () -> Boolean,
+    deferDownwardSwipe: () -> Boolean = { false },
+    downwardActivationDp: Float = 68f,
     onStroke: (Char) -> Unit,
     onDrawing: (Boolean) -> Unit = {},
     onInk: (Offset?) -> Unit = {},
 ): Modifier = if (!enabled) this else composed {
     val currentCanTrigger by rememberUpdatedState(canTrigger)
+    val currentDeferDownward by rememberUpdatedState(deferDownwardSwipe)
+    val currentDownwardActivationDp by rememberUpdatedState(downwardActivationDp)
     val currentOnStroke by rememberUpdatedState(onStroke)
     val currentOnDrawing by rememberUpdatedState(onDrawing)
     val currentOnInk by rememberUpdatedState(onInk)
@@ -177,16 +228,30 @@ internal fun Modifier.keyboardAreaStrokeGesture(
                         if (!change.pressed) break
                         if (change.isConsumed || !currentCanTrigger()) break
                         val elapsedMs = change.uptimeMillis - down.uptimeMillis
-                        val distance = (change.position - down.position).getDistance()
-                        // 快速打字时的短暂指腹滑动（< 75ms 或 < 34dp）不抢占键位输入。
-                        if (elapsedMs >= minActivationMs && distance >= activationPx) {
-                            drawing = true
-                            currentOnDrawing(true)
-                            currentOnInk(null)
-                            append(down.position)
-                            change.historical.forEach { append(it.position) }
-                            append(change.position)
-                            event.changes.forEach { it.consume() }
+                        val dx = change.position.x - down.position.x
+                        val dy = change.position.y - down.position.y
+                        val downActivationPx = maxOf(activationPx, currentDownwardActivationDp.dp.toPx())
+                        when (evaluateKeyboardAreaStrokeActivation(
+                            dx = dx,
+                            dy = dy,
+                            elapsedMs = elapsedMs,
+                            touchSlopPx = viewConfiguration.touchSlop,
+                            activationPx = activationPx,
+                            minActivationMs = minActivationMs,
+                            deferDownwardSwipe = currentDeferDownward(),
+                            downwardActivationPx = downActivationPx,
+                        )) {
+                            KeyboardAreaStrokeDecision.YIELD_TO_KEY -> break
+                            KeyboardAreaStrokeDecision.WAIT -> Unit
+                            KeyboardAreaStrokeDecision.ACTIVATE -> {
+                                drawing = true
+                                currentOnDrawing(true)
+                                currentOnInk(null)
+                                append(down.position)
+                                change.historical.forEach { append(it.position) }
+                                append(change.position)
+                                event.changes.forEach { it.consume() }
+                            }
                         }
                     } else {
                         change.historical.forEach { append(it.position) }

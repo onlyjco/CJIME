@@ -53,7 +53,8 @@ private fun updateSubtitle(state: AppUpdateState): String {
             else -> "已是最新：现在是 $current，最新正式版是 ${state.latest}"
         }
         is AppUpdateState.Available -> state.release.asset?.let { asset ->
-            "${state.release.version} $editionName ${formatModelMegabytes(asset.sizeBytes)}，点一下下载"
+            val sizePart = if (asset.sizeBytes > 0L) " ${formatModelMegabytes(asset.sizeBytes)}" else ""
+            "${state.release.version} $editionName$sizePart，点一下下载"
         } ?: if (AppUpdater.privateBuild) "${state.release.version} 已发布，点一下打开发布页"
         else "${state.release.version} 没有适合这台设备的安装包，点一下打开发布页"
         is AppUpdateState.Downloading -> {
@@ -150,7 +151,11 @@ internal fun AppUpdateSection() {
         AlertDialog(
             onDismissRequest = { meteredConfirm = null },
             title = { Text("用移动数据下载？") },
-            text = { Text("现在用的是移动数据，${release.version} $editionName 安装包约 ${formatModelMegabytes(release.asset?.sizeBytes ?: 0L)}。") },
+            text = {
+                val sizeBytes = release.asset?.sizeBytes ?: 0L
+                val sizeDesc = if (sizeBytes > 0L) "约 ${formatModelMegabytes(sizeBytes)}" else "体积较大"
+                Text("现在用的是移动数据，${release.version} $editionName 安装包$sizeDesc。")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     meteredConfirm = null

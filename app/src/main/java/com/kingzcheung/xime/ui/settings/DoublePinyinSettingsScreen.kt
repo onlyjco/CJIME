@@ -8,7 +8,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.twotone.ContentCut
 import androidx.compose.material.icons.twotone.Keyboard
 import androidx.compose.material3.*
 import com.kingzcheung.xime.ui.i18n.Text
@@ -138,20 +137,8 @@ fun DoublePinyinSettingsContent(onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 // 双拼键位提示 11-01 搬到「主题与外观 › 角标与气泡」，和上下角标放一起；这里只指路。
                 SettingsNote("键盘上的双拼键位提示在「主题与外观 › 角标与气泡」", jumps = listOf("主题与外观 › 角标与气泡"))
-                // 双拼简拼（别人提的需求，用户 11-02 转述）：默认关，所有双拼 26 键方案共用；改完在后台写拼写补丁再重新部署。
-                var abbreviation by remember { mutableStateOf(SpellingPatches.doublePinyinAbbreviation(context)) }
-                Column(Modifier.settingsSearchAnchor("双拼简拼")) {
-                    SettingsSection(title = "通用") {
-                        SettingsToggleItem(Icons.TwoTone.ContentCut, "双拼简拼",
-                            "只打声母也出词，如 wxzf 出“微信支付”",
-                            checked = abbreviation, onCheckedChange = { on ->
-                                SpellingPatches.setDoublePinyinAbbreviation(context, on)
-                                abbreviation = on
-                                scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
-                            }, costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.DOUBLE_PINYIN_ABBREVIATION)
-                        DoublePinyinAbbreviationLegend(abbreviation)
-                        DoublePinyinRawPreeditToggle()
-                    }
+                SettingsSection(title = "通用") {
+                    DoublePinyinRawPreeditToggle()
                 }
                 // 辅助码（用户 11-15）：所有双拼 26 键方案共用，默认关。
                 Column(Modifier.settingsSearchAnchor("辅助码")) {

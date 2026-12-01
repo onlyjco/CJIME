@@ -9,7 +9,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
-/** 一个已公开的 Android 正式版（来自 GitHub 或魔搭上的同一份副本）。 */
+/** 一个已公开的 Android 正式版（来自 GitHub Releases）。 */
 data class AppRelease(
     val version: String,
     val tag: String,
@@ -29,16 +29,19 @@ data class AppReleaseAsset(
 
 /**
  * 不需要自己的服务器：版本信息直接取 GitHub Releases。
- * 同一个仓库里还有 Windows 版（windows-日期）和模型（models）的发布，只认 x.y.z 标签；草稿和预发布不算。
- *
- * 国内常连不上 GitHub：发布时 scripts/store/sync_modelscope.py app 把同一版安装包传到魔搭 app/<版本>/，
- * 再写 app/releases.json（格式和 GitHub 发布列表相同，只有最新一版）。两边的安装包逐字节相同。
+ * 同一个仓库里还有 Windows 版（windows-日期）和模型（models）的发布，只认 x.y / x.y.z 标签；草稿和预发布不算。
+ * 优先走 GitHub REST API；遇到未认证限流（403/429）或接口异常时，自动降级解析 GitHub 网页版发布页与资产列表。
  */
 object AppUpdateCatalog {
     const val RELEASES_API = "https://api.github.com/repos/onlyjco/CJIME/releases?per_page=30"
     const val RELEASES_PAGE = "https://github.com/onlyjco/CJIME/releases"
+    const val RELEASES_LATEST_PAGE = "$RELEASES_PAGE/latest"
 
     fun releasesPage(@Suppress("UNUSED_PARAMETER") domestic: Boolean = false): String = RELEASES_PAGE
+
+    fun releaseTagPage(tag: String): String = "$RELEASES_PAGE/tag/$tag"
+
+    fun expandedAssetsUrl(tag: String): String = "$RELEASES_PAGE/expanded_assets/$tag"
 
     fun githubAssetUrl(tag: String, name: String) = "https://github.com/onlyjco/CJIME/releases/download/$tag/$name"
 
@@ -58,7 +61,42 @@ object AppUpdateCatalog {
 
     private val androidTag = Regex("""^[Vv]?(\d+\.\d+(?:\.\d+)?)$""")
     private val apkName = Regex("""^CJIME-[Vv]?\d+(?:\.\d+)*(-full)?-(.+)\.apk$""")
+    private val releaseTagInPath = Regex("""/releases/tag/([^/?#"'<>]+)""")
+    private val assetHrefPattern = Regex("""href=["'](/onlyjco/CJIME/releases/download/[^"']+/([^/"']+))["']""")
+    private val sha256Pattern = Regex("""sha256:([0-9a-fA-F]{64})""")
     private val json = Json { ignoreUnknownKeys = true }
+
+    fun versionOfTag(tag: String): String? = androidTag.find(tag.trim())?.groupValues?.get(1)
+
+    /** 从 `/releases/latest` 重定向后的最终地址里提取 tag（如 `.../releases/tag/V1.4` → `V1.4`）。 */
+    fun tagFromReleaseUrl(url: String): String? = releaseTagInPath.find(url)?.groupValues?.get(1)
+
+    /** 从 GitHub Releases 列表页 HTML 里找出版本号最大的 Android 正式版 tag。 */
+    fun latestAndroidTagFromReleasesHtml(html: String): String? =
+        releaseTagInPath.findAll(html)
+            .map { it.groupValues[1] }
+            .distinct()
+            .mapNotNull { tag -> versionOfTag(tag)?.let { version -> tag to version } }
+            .maxWithOrNull { a, b -> compareVersions(a.second, b.second) }
+            ?.first
+
+    /** 解析 GitHub 网页版 `/releases/expanded_assets/<tag>` 返回的资产片段，不消耗 REST API 配额。 */
+    fun parseExpandedAssets(tag: String, html: String, full: Boolean, abis: List<String>): AppRelease? {
+        val version = versionOfTag(tag) ?: return null
+        val assets = html.split(Regex("""<li\b"""))
+            .drop(1)
+            .mapNotNull { chunk ->
+                val hrefMatch = assetHrefPattern.find(chunk) ?: return@mapNotNull null
+                val name = hrefMatch.groupValues[2]
+                val match = apkName.find(name) ?: return@mapNotNull null
+                if ((match.groupValues[1] == "-full") != full) return@mapNotNull null
+                val url = "https://github.com${hrefMatch.groupValues[1]}"
+                val sha = sha256Pattern.find(chunk)?.groupValues?.get(1)?.lowercase()
+                match.groupValues[2] to AppReleaseAsset(name, url, 0L, sha)
+            }
+        val chosen = (abis + "universal").firstNotNullOfOrNull { abi -> assets.firstOrNull { it.first == abi }?.second }
+        return AppRelease(version, tag, releaseTagPage(tag), chosen)
+    }
 
     fun parseVersion(text: String): List<Int> =
         Regex("""^[Vv]?(\d+(?:\.\d+)*)""").find(text.trim())?.groupValues?.get(1)

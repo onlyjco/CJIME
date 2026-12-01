@@ -64,8 +64,16 @@ internal class EditorInputPreparation(private val service: XimeInputMethodServic
                 service.sessionController.persistSchemaOption("ascii_mode", false)
             }
             val ascii = engine.isAsciiMode()
+            val refreshedRevision = if (restarting && current == nativeTarget && !ascii) engine.currentCandidateRevision() else 0L
             withContext(Dispatchers.Main) {
                 owner.requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
+                if (refreshedRevision != 0L) {
+                    service.lastClearedComposition?.let { saved ->
+                        if (saved.session == service.uiState.value.inputSessionId) {
+                            service.lastClearedComposition = saved.copy(revision = refreshedRevision)
+                        }
+                    }
+                }
                 if (target != saved && !policy.scoped) SettingsPreferences.setCurrentSchema(service, target)
                 // 换了方向的条目时，该语言的选中条目也跟着换，语言键切回来、菜单里打勾的都是它。
                 if (stored != saved && target == stored && !policy.scoped) InputModes.selectProfile(service, target,

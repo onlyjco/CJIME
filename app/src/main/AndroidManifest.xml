@@ -24,6 +24,9 @@
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="image/*" />
         </intent>
+        <intent>
+            <action android:name="android.view.InputMethod" />
+        </intent>
     </queries>
     <!-- 本应用组件统一使用全限定类名：applicationId（com.onlyjco.cjime）与 namespace
          （com.kingzcheung.xime）不同，相对类名的解析结果取决于 AGP 版本，
@@ -74,7 +77,7 @@
         <!-- 主Activity -->
         <activity
             android:name="com.kingzcheung.xime.MainActivity"
-            android:enableOnBackInvokedCallback="true"
+            android:enableOnBackInvokedCallback="false"
             android:windowSoftInputMode="adjustResize"
             android:exported="true"
             android:icon="@mipmap/cyime_launcher_facet"

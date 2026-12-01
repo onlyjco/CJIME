@@ -3,6 +3,7 @@ package com.kingzcheung.xime.ui.keyboard
 import com.kingzcheung.xime.service.originalRemainingStart
 import com.kingzcheung.xime.service.isSingleCharacter
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.geometry.Rect
 
 import androidx.compose.ui.draw.drawWithContent
 import com.kingzcheung.xime.util.InputLatencyTrace
@@ -83,6 +84,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -145,7 +148,8 @@ internal const val DEPLOY_NOTICE_DELAY_MS = 600L
  */
 internal fun usesSentenceDragEdit(profile: com.kingzcheung.xime.settings.InputProfile): Boolean =
     (profile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN ||
-        profile.scheme == com.kingzcheung.xime.settings.InputScheme.PINYIN) &&
+        profile.scheme == com.kingzcheung.xime.settings.InputScheme.PINYIN ||
+        profile.capabilities.editablePinyin) &&
         (profile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC ||
             profile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14 ||
             (profile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.MERGED &&
@@ -464,7 +468,16 @@ fun KeyboardView(
             showInlineEditHint = false
         }
     }
+    var systemImePickerAnchor by remember(state.inputSessionId) { mutableStateOf<Rect?>(null) }
+    var toolbarClipboardAnchor by remember { mutableStateOf(Rect.Zero) }
+    var bottomLiftLeftBounds by remember { mutableStateOf(Rect.Zero) }
+    var bottomLiftRightBounds by remember { mutableStateOf(Rect.Zero) }
+    var overlayRootCoordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var showToolbarClipboardHint by remember { mutableStateOf(false) }
+    var bottomLiftLeftHint by remember { mutableStateOf<String?>(null) }
+    var bottomLiftRightHint by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(page) {
+        systemImePickerAnchor = null
         if ((page as? KeyboardPage.Overlay)?.route != OverlayRoute.Menu && inlineEditor.active) inlineEditor.cancel()
     }
     val rememberedMainAscii by viewModel.asciiStateMachine.mainAsciiModeFlow.collectAsStateWithLifecycle()
@@ -478,6 +491,10 @@ fun KeyboardView(
         androidx.compose.foundation.LocalIndication provides NoKeyboardIndication,
         LocalVoiceContinuous provides (state.spaceVoiceContinuousOverride ?: voiceContinuous),
         LocalInlineQuickActionEditor provides inlineEditor,
+        LocalSystemImePickerOpener provides { anchor -> systemImePickerAnchor = anchor },
+        LocalToolbarClipboardLongPressAnchor provides { anchor ->
+            if (toolbarClipboardAnchor != anchor) toolbarClipboardAnchor = anchor
+        },
         LocalSpaceVoiceLock provides spaceVoiceLock,
         LocalKeyGapLightVoice provides gapLightVoice,
         LocalKeyboardUndockFollow provides undockFollow,
@@ -691,22 +708,130 @@ fun KeyboardView(
                 else viewModel.showOverlay(OverlayRoute.Clipboard(tab = 0, favorites = true))
             }
         }
-        val bottomLiftOpenSchemaList: () -> Unit = {
+        // 工具栏剪贴板图标可长按进入常用语时，全局仅提醒一次，显示 3 秒。
+        LaunchedEffect(page is KeyboardPage.Main, toolbarClipboardAnchor != Rect.Zero, inlineEditor.active, resizeActive) {
+            val eligible = page is KeyboardPage.Main && !inlineEditor.active && !resizeActive &&
+                toolbarClipboardAnchor != Rect.Zero
+            if (!eligible) {
+                showToolbarClipboardHint = false
+                return@LaunchedEffect
+            }
+            if (hintPrefs.getBoolean("hint_toolbar_clipboard_long_press_shown", false)) return@LaunchedEffect
+            hintPrefs.edit().putBoolean("hint_toolbar_clipboard_long_press_shown", true).apply()
+            showToolbarClipboardHint = true
+            try {
+                kotlinx.coroutines.delay(3000L)
+            } finally {
+                showToolbarClipboardHint = false
+            }
+        }
+        // 留白快捷按钮每次打开或切换新功能后，首次进入主键盘且留白按钮可见时，对具备长按功能的按钮弹出 3 秒提醒。
+        LaunchedEffect(
+            page is KeyboardPage.Main,
+            inputPreferences.bottomLiftActions,
+            inputPreferences.bottomLiftLeftAction,
+            inputPreferences.bottomLiftRightAction,
+            inputPreferences.languageKeyImePicker,
+            renderedBottomPaddingDp >= BOTTOM_LIFT_ACTION_BUTTON_MIN_HEIGHT_DP,
+            bottomLiftLeftBounds != Rect.Zero,
+            bottomLiftRightBounds != Rect.Zero,
+            resizeActive,
+            state.isFloatingMode,
+            state.inputSessionId,
+        ) {
+            val onMainKeyboard = page is KeyboardPage.Main && !resizeActive && !state.isFloatingMode
+            val buttonsVisible = inputPreferences.bottomLiftActions &&
+                renderedBottomPaddingDp >= BOTTOM_LIFT_ACTION_BUTTON_MIN_HEIGHT_DP &&
+                bottomLiftLeftBounds != Rect.Zero && bottomLiftRightBounds != Rect.Zero
+            if (!onMainKeyboard || !buttonsVisible) {
+                bottomLiftLeftHint = null
+                bottomLiftRightHint = null
+                return@LaunchedEffect
+            }
+            val enableGen = hintPrefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_ENABLE_GEN_KEY, 1)
+            val seenEnableGen = hintPrefs.getInt("bottom_lift_actions_hint_seen_gen", 0)
+            val leftGen = hintPrefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY, 0)
+            val seenLeftGen = hintPrefs.getInt("bottom_lift_left_hint_seen_gen", 0)
+            val rightGen = hintPrefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY, 0)
+            val seenRightGen = hintPrefs.getInt("bottom_lift_right_hint_seen_gen", 0)
+            val triggerBoth = enableGen > seenEnableGen
+            val triggerLeft = triggerBoth || leftGen > seenLeftGen
+            val triggerRight = triggerBoth || rightGen > seenRightGen
+            if (!triggerLeft && !triggerRight) return@LaunchedEffect
+            val leftText = if (triggerLeft) {
+                inputPreferences.bottomLiftLeftAction.longPressHint(inputPreferences.languageKeyImePicker)
+            } else null
+            val rightText = if (triggerRight) {
+                inputPreferences.bottomLiftRightAction.longPressHint(inputPreferences.languageKeyImePicker)
+            } else null
+            hintPrefs.edit()
+                .putInt("bottom_lift_actions_hint_seen_gen", enableGen)
+                .putInt("bottom_lift_left_hint_seen_gen", leftGen)
+                .putInt("bottom_lift_right_hint_seen_gen", rightGen)
+                .apply()
+            if (leftText != null || rightText != null) {
+                bottomLiftLeftHint = leftText
+                bottomLiftRightHint = rightText
+                try {
+                    kotlinx.coroutines.delay(3000L)
+                } finally {
+                    bottomLiftLeftHint = null
+                    bottomLiftRightHint = null
+                }
+            }
+        }
+        val bottomLiftOpenSchemaList: (Rect) -> Unit = { anchorBounds ->
+            onHapticFeedback?.invoke()
             if (inputPreferences.languageKeyImePicker) {
-                onHapticFeedback?.invoke()
-                val switched = callbacks.onSwitchKeyboard
-                if (switched != null) {
-                    switched.invoke()
+                if (anchorBounds != Rect.Zero) {
+                    systemImePickerAnchor = anchorBounds
                 } else {
-                    val imm = keyboardContext.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
-                        as? android.view.inputmethod.InputMethodManager
-                    @Suppress("DEPRECATION")
-                    imm?.showInputMethodPicker()
+                    val switched = callbacks.onSwitchKeyboard
+                    if (switched != null) {
+                        switched.invoke()
+                    } else {
+                        val imm = keyboardContext.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                            as? android.view.inputmethod.InputMethodManager
+                        @Suppress("DEPRECATION")
+                        imm?.showInputMethodPicker()
+                    }
                 }
             } else {
-                onHapticFeedback?.invoke()
                 viewModel.toggleOverlay(OverlayRoute.SchemaList)
             }
+        }
+        val bottomLiftToggleVoice: () -> Unit = {
+            onHapticFeedback?.invoke()
+            if (PermissionHelper.hasRecordAudioPermission(keyboardContext)) {
+                if (!state.isVoiceMode) {
+                    if (viewModel.keyboardState.value is KeyboardLayoutState.T9Pinyin) callbacks.onT9SwitchAway?.invoke()
+                    else callbacks.onCommitCandidateBeforeModeChange?.invoke()
+                }
+                callbacks.onVoiceStickyToggle?.invoke()
+            } else {
+                android.widget.Toast.makeText(keyboardContext, "需要麦克风权限才能使用语音输入", android.widget.Toast.LENGTH_SHORT).show()
+                PermissionHelper.requestRecordAudioPermission(keyboardContext)
+            }
+        }
+        val bottomLiftToggleContinuousVoice: () -> Unit = {
+            onHapticFeedback?.invoke()
+            val next = !voiceContinuous
+            SettingsPreferences.setSttPillResume(keyboardContext, next)
+            voiceContinuous = next
+            if (!state.isVoiceMode) {
+                if (PermissionHelper.hasRecordAudioPermission(keyboardContext)) {
+                    if (viewModel.keyboardState.value is KeyboardLayoutState.T9Pinyin) callbacks.onT9SwitchAway?.invoke()
+                    else callbacks.onCommitCandidateBeforeModeChange?.invoke()
+                    callbacks.onVoiceStickyToggle?.invoke()
+                } else {
+                    android.widget.Toast.makeText(keyboardContext, "需要麦克风权限才能使用语音输入", android.widget.Toast.LENGTH_SHORT).show()
+                    PermissionHelper.requestRecordAudioPermission(keyboardContext)
+                }
+            }
+        }
+        val bottomLiftHideKeyboard: () -> Unit = {
+            onHapticFeedback?.invoke()
+            callbacks.onHideKeyboard?.invoke()
         }
 
     FloatingKeyboardContainer(
@@ -788,7 +913,10 @@ fun KeyboardView(
         Box(modifier = Modifier.fillMaxSize().then(contentModifier)
             .then(if (contentPaint == null) Modifier else Modifier.bleedBottomOut(bleedPx).then(contentPaint).bleedBottomIn(bleedPx))
             .inlineQuickActionGestures(inlineEditor)
-            .onGloballyPositioned { candidateStrokeRoot = it.localToRoot(androidx.compose.ui.geometry.Offset.Zero) }
+            .onGloballyPositioned {
+                overlayRootCoordinates = it
+                candidateStrokeRoot = it.localToRoot(androidx.compose.ui.geometry.Offset.Zero)
+            }
             .drawWithContent {
                 drawContent()
                 renderStrokes(emptyList(), candidateStrokeInk, candidateStrokeInkColor, transparentPaper = true)
@@ -1127,7 +1255,7 @@ fun KeyboardView(
                 }
             }
         }
-        fun commitFirstStrokeCandidate(): Boolean {
+        fun commitFirstStrokeCandidate(clearOnNoMatch: Boolean = false): Boolean {
             val table = strokeTable ?: return false
             if (strokeCode.isEmpty()) return false
             val cs = candidateState.value
@@ -1175,6 +1303,10 @@ fun KeyboardView(
                     return true
                 }
             }
+            if (clearOnNoMatch) {
+                clearCandidateStroke()
+                return false
+            }
             // 笔画筛选激活但当前无候选匹配：吞掉空格，防止意外上屏筛选前的默认第 0 候选
             return true
         }
@@ -1182,6 +1314,10 @@ fun KeyboardView(
             callbacks.onSentenceHorizontalDelete = if (sentenceEdit != null) ({
                 if (sentenceEdit != null) callbacks.onPreeditKeyInput?.invoke("clear_composition")
             }) else null
+            callbacks.onCommitFirstStrokeCandidateForSymbol =
+                if (strokeCode.isNotEmpty() && strokeTable != null && !state.isAsciiMode && sentenceEdit == null) {
+                    { commitFirstStrokeCandidate(clearOnNoMatch = true) }
+                } else null
             callbacks.onPreeditCursorMove = { key ->
                 when {
                     state.quickSendFormFocused || state.toolPanelInputFocused -> false
@@ -1364,6 +1500,7 @@ fun KeyboardView(
                     editPreedit(key = key); true
                 } else if (key == "delete" || key == "'" || key.length == 1 &&
                     (key[0].lowercaseChar() in 'a'..'z' || t9 && key[0] in '1'..'9') ||
+                    callbacks.isExternalPreeditKey?.invoke(key) == true ||
                     // 14 键的合并键（qw）：挪过光标后接着点，插在光标处（11-13：原来关掉编辑，插到哪、显示什么都乱）。
                     com.kingzcheung.xime.rime.MergedLetterInput.isGroup(key,
                         state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14 && !state.isAsciiMode)) {
@@ -1448,6 +1585,15 @@ fun KeyboardView(
                             }
                         }
                         callbacks.onHandwritingToggle?.invoke()
+                    })
+                    ToolbarButton.RADICAL_LOOKUP -> ({
+                        if (!state.isRadicalLookupMode) {
+                            if (keyboardState is KeyboardLayoutState.T9Pinyin) callbacks.onT9SwitchAway?.invoke()
+                            else if (candidateState.value.let { it.isComposing || it.candidates.isNotEmpty() || it.pendingEnglishText.isNotEmpty() }) {
+                                callbacks.onCommitCandidateBeforeModeChange?.invoke()
+                            }
+                        }
+                        callbacks.onRadicalLookupToggle?.invoke()
                     })
                     ToolbarButton.EDIT -> ({ viewModel.toggleOverlay(OverlayRoute.Edit) })
                     ToolbarButton.SETTINGS -> ({ callbacks.onSettings?.invoke() })
@@ -1554,6 +1700,7 @@ fun KeyboardView(
                 // 表情、剪贴板等面板盖住手写板时只亮面板那个按钮（#185）
                 ToolbarButton.HANDWRITING_LOOKUP -> handwritingToolbarActive(page,
                     state.isHandwritingMode || viewModel.hasTemporaryHandwriting)
+                ToolbarButton.RADICAL_LOOKUP -> state.isRadicalLookupMode
                 ToolbarButton.VOICE -> state.voiceSticky
                 ToolbarButton.SOUND -> quickToggles.sound || quickToggles.vibration
                 ToolbarButton.FLOATING -> state.isFloatingMode
@@ -1658,17 +1805,18 @@ fun KeyboardView(
                 if (handwritingChinese) com.kingzcheung.xime.handwriting.HanziPinyin.comments(handwritingCandidates) else emptyList()
             }
 
-            if (state.showQuickSendForm) {
+            if (state.showQuickSendForm && state.quickSendEditingEnglishWord == null) {
                 val formContext = LocalContext.current
                 val favoriteStore = remember(formContext) { com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.getInstance(formContext) }
                 val pendingFavorite = remember(state.quickSendEditingItemId, state.quickSendEditingItemText, state.quickSendEditingItemCode) {
                     favoriteStore.peekPendingForm()
                 }
                 val formTitle = remember(state.quickSendEditingItemId, pendingFavorite) {
-                    when (pendingFavorite) {
-                        is com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.PendingForm.Add -> "新增收藏内容"
-                        is com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.PendingForm.EditText -> "编辑收藏内容"
-                        null -> if (state.quickSendEditingItemId != null) "编辑剪贴板" else "新增固定"
+                    when {
+                        pendingFavorite is com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.PendingForm.Add -> "新增常用语"
+                        pendingFavorite is com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.PendingForm.EditText -> "编辑常用语"
+                        state.quickSendEditingItemId != null -> "编辑剪贴板"
+                        else -> "新增固定"
                     }
                 }
                 QuickSendFormArea(
@@ -1703,7 +1851,7 @@ fun KeyboardView(
                         }
                         if (result == ClipboardDraftSaveResult.ACCEPTED) {
                             if (favForm is com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.PendingForm.Add && !favForm.returnToFavorites) {
-                                android.widget.Toast.makeText(formContext, "已添加到收藏夹", android.widget.Toast.LENGTH_SHORT).show()
+                                android.widget.Toast.makeText(formContext, "已添加到常用语", android.widget.Toast.LENGTH_SHORT).show()
                             }
                             callbacks.onHideQuickSendForm?.invoke()
                         } else {
@@ -1788,12 +1936,13 @@ fun KeyboardView(
                 ClipboardSearchResults(clipboard, candidateState, isT9Schema(state.currentSchemaId), state.inputProfile,
                     state.clipboardItems, callbacks, viewModel::removeClipboardItems,
                     Modifier.fillMaxWidth().height(state.clipboardSearchResultsHeight.dp),
-                    showControls = !state.clipboardSearchInline)
+                    showControls = !state.clipboardSearchInline,
+                    onHapticFeedback = onHapticFeedback)
                 val isFavoriteSearch = remember(clipboardContext, state.clipboardSearchVisible) {
                     com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.getInstance(clipboardContext).isSearchInFavorites()
                 }
                 ToolPanel(
-                    title = if (isFavoriteSearch) "搜索收藏夹" else "搜索剪贴板",
+                    title = if (isFavoriteSearch) "搜索常用语" else "搜索剪贴板",
                     isFocused = true,
                     backgroundColor = Color.Transparent,
                     textColor = neutralInputTextColor,
@@ -1883,7 +2032,7 @@ fun KeyboardView(
             } else emptyList()
             // 释义模式只换显示用注释；点选仍按索引回到原候选数据（九键靠其中的拼音定位）。
             val glossRevision = CandidateGlossary.revision
-            val glossChinese = !state.isAsciiMode && state.inputProfile.language == InputLanguage.CHINESE
+            val glossChinese = !state.isAsciiMode && !state.isRadicalLookupMode && state.inputProfile.language == InputLanguage.CHINESE
             // 按住 Shift（屏幕键、物理键或九键长按“下一项”）时有英文的候选中英对调，此时点选上屏英文。
             val shiftModeNow by viewModel.shiftMode.collectAsStateWithLifecycle()
             val glossSwap = glossChinese &&
@@ -2024,6 +2173,38 @@ fun KeyboardView(
                 }),
                 LocalCorrectionFullScheme provides correctionScheme.takeIf { !doublePinyinKeysShown }) {
             ScaledCandidateBar(candidateBarScaleState.floatValue) {
+            val editingEnglish = state.quickSendEditingEnglishWord?.takeIf { state.showQuickSendForm }
+            if (editingEnglish != null) {
+                val editContext = LocalContext.current
+                EnglishMemoryInlineEditBar(
+                    originalWord = editingEnglish,
+                    initialText = state.quickSendEditingItemText,
+                    textColor = candidateTextColor,
+                    accentColor = candidateAccentColor,
+                    inputBgColor = neutralInputBgColor,
+                    onSave = { newText ->
+                        when (callbacks.onSaveEnglishMemoryWord?.invoke(editingEnglish, newText)) {
+                            com.kingzcheung.xime.settings.EnglishWordMemory.RenameResult.SAVED -> {
+                                android.widget.Toast.makeText(editContext, "已更新「${newText.trim()}」", android.widget.Toast.LENGTH_SHORT).show()
+                                callbacks.onHideQuickSendForm?.invoke()
+                            }
+                            com.kingzcheung.xime.settings.EnglishWordMemory.RenameResult.UNCHANGED -> {
+                                callbacks.onHideQuickSendForm?.invoke()
+                            }
+                            com.kingzcheung.xime.settings.EnglishWordMemory.RenameResult.INVALID -> {
+                                android.widget.Toast.makeText(editContext, "请输入 2~40 位英文字母（4位以下需含大写，可附带数字）", android.widget.Toast.LENGTH_SHORT).show()
+                                QuickSendFormEditTextHolder.editText?.requestFocus()
+                            }
+                            else -> {
+                                android.widget.Toast.makeText(editContext, "未找到该记忆词", android.widget.Toast.LENGTH_SHORT).show()
+                                callbacks.onHideQuickSendForm?.invoke()
+                            }
+                        }
+                    },
+                    onCancel = { callbacks.onHideQuickSendForm?.invoke() },
+                    onFocusChange = { focused -> callbacks.onQuickSendFormFocusChange?.invoke(focused) },
+                )
+            } else {
             CandidateBar(
                 modifier = Modifier.candidateStrokeGesture(candidatePageExpanded && !state.isAsciiMode &&
                     !showHandwritingCandidates && strokeTable != null, ::addCandidateStroke,
@@ -2055,6 +2236,7 @@ fun KeyboardView(
                 showNumberLabels = hardwareKeyboardConnected && !state.isAsciiMode && cs.pendingEnglishText.isEmpty() &&
                     !showHandwritingCandidates && !expandedDataMode,
                 isFloatingMode = state.isFloatingMode,
+                isRadicalLookupMode = state.isRadicalLookupMode,
                 isVoiceSticky = state.voiceSticky,
                 voiceAmplitude = voiceAmplitudeState.value,
                 voiceSpectrum = voiceSpectrumState.value,
@@ -2169,7 +2351,13 @@ fun KeyboardView(
                                 com.kingzcheung.xime.handwriting.HandwritingTemplates.forget(handwritingContext, handwritingWord)
                             }
                         } else if (!word.isNullOrEmpty()) {
-                            deletePending = DeletePendingWord(word, pin = pinChoice(callbacks, cs, word)) {
+                            val editWord = callbacks.onEditEnglishMemoryWord
+                                ?.takeIf { callbacks.canEditEnglishWord?.invoke(word) == true }
+                            deletePending = DeletePendingWord(
+                                word,
+                                pin = pinChoice(callbacks, cs, word),
+                                onEdit = editWord?.let { edit -> { edit(word) } },
+                            ) {
                                 if (!callbacks.isCandidateSnapshotCurrent(cs)) return@DeletePendingWord
                                 if (railEntry != null) {
                                     callbacks.onGlobalCandidateDelete?.invoke(railEntry.first)
@@ -2180,7 +2368,8 @@ fun KeyboardView(
                         } else if (!assocWord.isNullOrEmpty() && callbacks.canForgetAssociation?.invoke(assocWord) == true) {
                             deletePending = DeletePendingWord(
                                 assocWord,
-                                "忘掉「$assocWord」的个人英文记忆？内置词库和细胞词库的词照常保留。"
+                                "忘掉「$assocWord」的个人英文记忆？内置词库和细胞词库的词照常保留。",
+                                onEdit = callbacks.onEditEnglishMemoryWord?.let { edit -> { edit(assocWord) } },
                             ) {
                                 if (!callbacks.isCandidateSnapshotCurrent(cs)) return@DeletePendingWord
                                 callbacks.onAssociationDelete?.invoke(assocWord)
@@ -2313,12 +2502,14 @@ fun KeyboardView(
                 inlinePreeditEditor = drawPreeditEditor,
                 floatingPreeditEditor = drawFloatingPreeditEditor,
                 onEditPreedit = if (liveGlide == null && englishGlide == null && glideCandidatePreview.value.isEmpty() && !state.isAsciiMode && !isHandwritingPage &&
+                    !state.isRadicalLookupMode &&
                     com.kingzcheung.xime.rime.PinyinEditBuffer.supports(state.currentSchemaId) &&
                     callbacks.onOpenPreeditEditor != null) ({ letters: Int? ->
                     // 点在拼音哪里，打开会话时就在同一条队列任务里直接定位到该光标，不先画旧光标。
                     openPreeditEditor(letters)
                 }) else null,
             )
+            }
             }
             }
             }
@@ -2453,6 +2644,7 @@ fun KeyboardView(
                         matchT9Geometry = isT9Layout,
                         qwertyGeometry = candidateQwerty,
                         floating = state.isFloatingMode,
+                        forceShowComments = state.isRadicalLookupMode,
                     ),
                     callbacks = CandidatePageCallbacks(
                         onCandidateSelect = { entry ->
@@ -2475,7 +2667,13 @@ fun KeyboardView(
                                 .getOrNull(entry.globalIndex)?.text
                             if (!word.isNullOrEmpty()) {
                                 onHapticFeedback?.invoke()
-                                deletePending = DeletePendingWord(word, pin = pinChoice(callbacks, cs, word)) {
+                                val editWord = callbacks.onEditEnglishMemoryWord
+                                    ?.takeIf { callbacks.canEditEnglishWord?.invoke(word) == true }
+                                deletePending = DeletePendingWord(
+                                    word,
+                                    pin = pinChoice(callbacks, cs, word),
+                                    onEdit = editWord?.let { edit -> { edit(word) } },
+                                ) {
                                     if (!callbacks.isCandidateSnapshotCurrent(cs)) return@DeletePendingWord
                                     callbacks.onGlobalCandidateDelete?.invoke(entry.globalIndex)
                                 }
@@ -2674,10 +2872,15 @@ fun KeyboardView(
                             canTrigger = {
                                 !candidatePageExpanded && !state.isAsciiMode && !showHandwritingCandidates &&
                                     strokeTable != null && sentenceEdit == null &&
-                                    candidateState.value.let { cs ->
-                                        cs.isComposing || cs.candidates.isNotEmpty() || cs.associationCandidates.isNotEmpty()
-                                    }
+                                    (strokeCode.isNotEmpty() || candidateState.value.let { cs ->
+                                        cs.isComposing || cs.candidates.isNotEmpty()
+                                    })
                             },
+                            deferDownwardSwipe = {
+                                (inputPreferences.cornerSymbolInput && inputPreferences.symbolInputMode == SymbolInputMode.SWIPE_UP) ||
+                                    inputPreferences.chineseLetterSwipes.isNotEmpty()
+                            },
+                            downwardActivationDp = maxOf(inputPreferences.symbolSwipeDp * 1.55f, 80f),
                             onStroke = { ch ->
                                 addCandidateStroke(ch)
                                 if (!candidatePageExpanded && sentenceEdit == null && candidateState.value.candidates.isNotEmpty()) {
@@ -3167,7 +3370,8 @@ fun KeyboardView(
                 onPin = { onHapticFeedback?.invoke(); deletePending = null; pending.pin?.apply?.invoke() },
                 pinnedPlace = pending.pin?.pinnedPlace ?: 0,
                 placeHere = pending.pin?.placeHere ?: 0,
-                onPinHere = { onHapticFeedback?.invoke(); deletePending = null; pending.pin?.applyHere?.invoke() })
+                onPinHere = { onHapticFeedback?.invoke(); deletePending = null; pending.pin?.applyHere?.invoke() },
+                onEdit = pending.onEdit?.let { edit -> { onHapticFeedback?.invoke(); deletePending = null; edit() } })
         }
 
         // A route change replaces only the panel content, never restarts the reveal host.
@@ -3263,6 +3467,7 @@ fun KeyboardView(
                         onOpenSearch = callbacks.onClipboardSearchOpen,
                         onTranslateText = callbacks.onClipboardTranslate?.takeIf { callbacks.clipboardTranslateAvailable() },
                         initialFavorites = p.route.favorites,
+                        onHapticFeedback = onHapticFeedback,
                     )
                     is OverlayRoute.Edit -> {
                         val editAction: (String) -> Unit = { action ->
@@ -3397,22 +3602,73 @@ fun KeyboardView(
         }
         }
         }
+        fun isBottomLiftActionActive(action: BottomLiftAction): Boolean = when (action) {
+            BottomLiftAction.CLIPBOARD -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
+            BottomLiftAction.VOICE -> state.isVoiceMode || state.voiceSticky
+            BottomLiftAction.LANGUAGE -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.SchemaList ||
+                systemImePickerAnchor != null
+            BottomLiftAction.HIDE_KEYBOARD -> false
+        }
         BottomLiftSpacer(
             heightDp = renderedBottomPaddingDp,
             cursorEnabled = bottomLiftCursorOn,
+            cursorLongPressSelectEnabled = inputPreferences.bottomLiftCursorLongPressSelect,
             onCursorMove = callbacks.onCursorMove,
+            onLongPressSelectTriggered = callbacks.onBottomLiftDragSelectHaptic,
             isAsciiMode = state.isAsciiMode,
             iconColor = bottomLiftIconColor,
+            accentColor = accentColor,
             showActionButtons = inputPreferences.bottomLiftActions,
             actionsEnabled = bottomLiftActionsEnabled,
+            leftAction = inputPreferences.bottomLiftLeftAction,
+            rightAction = inputPreferences.bottomLiftRightAction,
+            leftActive = isBottomLiftActionActive(inputPreferences.bottomLiftLeftAction),
+            rightActive = isBottomLiftActionActive(inputPreferences.bottomLiftRightAction),
             onSwitchLanguage = bottomLiftSwitchLanguage,
             onOpenSchemaList = bottomLiftOpenSchemaList,
             onOpenClipboard = bottomLiftOpenClipboard,
             onOpenFavorites = bottomLiftOpenFavorites,
+            onToggleVoice = bottomLiftToggleVoice,
+            onToggleContinuousVoice = bottomLiftToggleContinuousVoice,
+            onHideKeyboard = bottomLiftHideKeyboard,
+            onLeftButtonBounds = { bounds -> if (bottomLiftLeftBounds != bounds) bottomLiftLeftBounds = bounds },
+            onRightButtonBounds = { bounds -> if (bottomLiftRightBounds != bounds) bottomLiftRightBounds = bounds },
         )
         }
         InlineQuickActionOverlay(inlineEditor, toolbarQuickActions + menuQuickActions, showInlineSaveHint,
             keyBgColor, keyTextColor, accentColor, showEditHint = showInlineEditHint)
+        val activeHintPills = buildList {
+            if (showToolbarClipboardHint && toolbarClipboardAnchor != Rect.Zero) {
+                add(AnchoredHintBubble("长按进入常用语", toolbarClipboardAnchor, above = false, tag = "hint-toolbar-clipboard-long-press"))
+            }
+            bottomLiftLeftHint?.let { text ->
+                if (bottomLiftLeftBounds != Rect.Zero) {
+                    add(AnchoredHintBubble(text, bottomLiftLeftBounds, above = true, tag = "hint-bottom-lift-left-long-press"))
+                }
+            }
+            bottomLiftRightHint?.let { text ->
+                if (bottomLiftRightBounds != Rect.Zero) {
+                    add(AnchoredHintBubble(text, bottomLiftRightBounds, above = true, tag = "hint-bottom-lift-right-long-press"))
+                }
+            }
+        }
+        if (activeHintPills.isNotEmpty()) {
+            AnchoredHintPillsOverlay(activeHintPills, overlayRootCoordinates, keyTextColor)
+        }
+        SystemImePickerOverlay(
+            anchorInRoot = systemImePickerAnchor,
+            rootCoordinates = overlayRootCoordinates,
+            accentColor = accentColor,
+            onDismiss = { systemImePickerAnchor = null },
+            onSelectIme = { imeId ->
+                systemImePickerAnchor = null
+                callbacks.onSwitchSystemIme?.invoke(imeId)
+            },
+            onOpenSystemSettings = {
+                systemImePickerAnchor = null
+                callbacks.onOpenSystemImeSettings?.invoke()
+            },
+        )
         // 画在面板之后：从菜单或打开着的面板上点「无痕」时，确认卡也在最上面。
         if (incognitoConfirm) {
             var incognitoDontAskAgain by remember { mutableStateOf(false) }
@@ -3573,15 +3829,18 @@ private fun KeyboardResizeControlsHost(
 @Composable
 internal fun ForgetLearningConfirm(word: String, message: String?, modifier: Modifier,
     onCancel: () -> Unit, onConfirm: () -> Unit, pinned: Boolean? = null, onPin: () -> Unit = {},
-    pinnedPlace: Int = 0, placeHere: Int = 0, onPinHere: () -> Unit = {}) {
+    pinnedPlace: Int = 0, placeHere: Int = 0, onPinHere: () -> Unit = {},
+    onEdit: (() -> Unit)? = null) {
     if (pinned == null) {
         KeyboardConfirmCard(
-            title = "忘掉学习",
+            title = if (onEdit != null) "「$word」" else "忘掉学习",
             message = message ?: "忘掉「$word」的学习记录？词库里本来有的词会回到原来的位置，自己打出来的新词会消失。",
             confirmLabel = "忘掉",
             destructive = true,
             tag = "forget-learning-confirm",
-            modifier = modifier, onCancel = onCancel, onConfirm = onConfirm)
+            modifier = modifier, onCancel = onCancel, onConfirm = onConfirm,
+            headerActionLabel = if (onEdit != null) "点击修改" else null,
+            onHeaderAction = onEdit)
         return
     }
     // 用户 11-16：说明太长、按钮名不合适。改成图标加短名「固定首位」「固定当前位置(N)」「取消固定」「忘记」，
@@ -3597,7 +3856,7 @@ internal fun ForgetLearningConfirm(word: String, message: String?, modifier: Mod
         add(PinCardAction("忘记", "forget-learning-confirm-forget", PinCardIcon.Forget, destructive = true, onClick = onConfirm))
     }
     CandidatePinCard(word, message ?: if (pinned && pinnedPlace >= 1) "已固定在第 $pinnedPlace 位" else null,
-        actions, modifier, onCancel)
+        actions, modifier, onCancel, onEdit = onEdit)
 }
 
 private sealed interface PinCardIcon {
@@ -3610,10 +3869,131 @@ private sealed interface PinCardIcon {
 private class PinCardAction(val label: String, val tag: String, val icon: PinCardIcon,
     val destructive: Boolean = false, val onClick: () -> Unit)
 
+/** 候选栏原地单行编辑英文记忆词：不另弹悬浮窗，直接占候选栏位置，下方按键保持完整可用。 */
+@Composable
+private fun EnglishMemoryInlineEditBar(
+    originalWord: String,
+    initialText: String,
+    textColor: Color,
+    accentColor: Color,
+    inputBgColor: Color,
+    onSave: (String) -> Unit,
+    onCancel: () -> Unit,
+    onFocusChange: (Boolean) -> Unit,
+) {
+    val currentOnSave by rememberUpdatedState(onSave)
+    val currentOnFocusChange by rememberUpdatedState(onFocusChange)
+    val save: () -> Unit = {
+        val text = QuickSendFormEditTextHolder.editText?.text?.toString().orEmpty()
+        currentOnSave(text)
+    }
+    val currentSave by rememberUpdatedState(save)
+    DisposableEffect(originalWord) {
+        val submit: () -> Unit = { currentSave() }
+        QuickSendFormEditTextHolder.onSubmit = submit
+        onDispose {
+            if (QuickSendFormEditTextHolder.onSubmit === submit) {
+                QuickSendFormEditTextHolder.onSubmit = null
+            }
+        }
+    }
+    val pillBg = if (inputBgColor == Color.Unspecified || inputBgColor.alpha == 0f) {
+        textColor.copy(alpha = 0.08f)
+    } else {
+        inputBgColor.copy(alpha = 0.78f)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(CANDIDATE_BAR_BASE_HEIGHT_DP.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag("english-memory-inline-editor"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(10.dp))
+                .background(pillBg)
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            key(originalWord) {
+                AndroidView(
+                    factory = { context ->
+                        PopupSelectableEditText(context).apply {
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            showSoftInputOnFocus = false
+                            isSingleLine = true
+                            maxLines = 1
+                            textSize = 15f
+                            hint = "修改英文词"
+                            gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
+                            setPadding(0, 0, 0, 0)
+                            setText(initialText)
+                            setSelection(initialText.length)
+                            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION or
+                                android.view.inputmethod.EditorInfo.IME_ACTION_NONE
+                            onFocusChangeListener = android.view.View.OnFocusChangeListener { _, hasFocus ->
+                                currentOnFocusChange(hasFocus)
+                            }
+                            setOnClickListener { currentOnFocusChange(true) }
+                            QuickSendFormEditTextHolder.editText = this
+                            post { requestFocus() }
+                        }
+                    },
+                    update = { editText ->
+                        editText.setTextColor(textColor.toArgb())
+                        editText.setHintTextColor(textColor.copy(alpha = 0.45f).toArgb())
+                        editText.handleColor = accentColor.toArgb()
+                        editText.highlightColor = accentColor.copy(alpha = 0.28f).toArgb()
+                    },
+                    onReset = null,
+                    onRelease = { editText ->
+                        if (QuickSendFormEditTextHolder.editText === editText) {
+                            QuickSendFormEditTextHolder.editText = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(accentColor.copy(alpha = 0.16f))
+                .clickable(onClick = save)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .testTag("english-memory-inline-save"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "保存",
+                color = accentColor,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+            )
+        }
+        androidx.compose.material3.IconButton(
+            onClick = onCancel,
+            modifier = Modifier.size(32.dp).testTag("english-memory-inline-cancel"),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "取消",
+                tint = textColor.copy(alpha = 0.75f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
 /** 长按引擎候选的卡片：标题、最多一行说明、一行等宽的图标按钮；右上角 × 和点卡片外面都是取消。 */
 @Composable
 private fun CandidatePinCard(word: String, note: String?, actions: List<PinCardAction>, modifier: Modifier,
-    onCancel: () -> Unit) {
+    onCancel: () -> Unit, onEdit: (() -> Unit)? = null) {
     val cardColors = keyboardCardColors()
     val tag = "forget-learning-confirm"
     Box(
@@ -3630,9 +4010,38 @@ private fun CandidatePinCard(word: String, note: String?, actions: List<PinCardA
         ) {
             Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("「$word」", style = MaterialTheme.typography.titleMedium, color = cardColors.text,
-                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f))
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(
+                                if (onEdit != null) Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onEdit)
+                                    .padding(vertical = 4.dp)
+                                    .testTag("forget-learning-confirm-edit")
+                                else Modifier
+                            ),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Text(
+                            "「$word」",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cardColors.text,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
+                        )
+                        if (onEdit != null) {
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "点击修改",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cardColors.text.copy(alpha = 0.5f),
+                                maxLines = 1,
+                                modifier = Modifier.alignByBaseline(),
+                            )
+                        }
+                    }
                     androidx.compose.material3.IconButton(onClick = onCancel) {
                         Icon(Icons.Default.Close, contentDescription = "取消", tint = cardColors.text.copy(alpha = .7f))
                     }
@@ -3700,7 +4109,8 @@ internal fun KeyboardConfirmCard(title: String, message: String, confirmLabel: S
     extraLabel: String? = null, onExtra: () -> Unit = {},
     /** 第二个附加按钮（长按候选的「固定在第 N 位」）；按钮多了一行放不下就换行。 */
     extra2Label: String? = null, onExtra2: () -> Unit = {},
-    checkboxLabel: String? = null, checked: Boolean = false, onCheckedChange: ((Boolean) -> Unit)? = null) {
+    checkboxLabel: String? = null, checked: Boolean = false, onCheckedChange: ((Boolean) -> Unit)? = null,
+    headerActionLabel: String? = null, onHeaderAction: (() -> Unit)? = null) {
     val cardColors = keyboardCardColors()
     Box(
         modifier = modifier
@@ -3719,11 +4129,38 @@ internal fun KeyboardConfirmCard(title: String, message: String, confirmLabel: S
             colors = CardDefaults.cardColors(containerColor = cardColors.card)
         ) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = cardColors.text
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (headerActionLabel != null && onHeaderAction != null) Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onHeaderAction)
+                                .padding(vertical = 2.dp)
+                                .testTag("forget-learning-confirm-edit")
+                            else Modifier
+                        ),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cardColors.text,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
+                    )
+                    if (headerActionLabel != null && onHeaderAction != null) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = headerActionLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cardColors.text.copy(alpha = 0.5f),
+                            maxLines = 1,
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                    }
+                }
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -3809,6 +4246,8 @@ private data class DeletePendingWord(
     val message: String? = null,
     /** 引擎候选的固定按钮；null＝不显示（手写候选、没在组词）。 */
     val pin: PinChoice? = null,
+    /** 个人记忆英文词的编辑入口；null＝不可编辑。 */
+    val onEdit: (() -> Unit)? = null,
     val onConfirm: () -> Unit,
 )
 
@@ -3864,6 +4303,7 @@ private fun ClipboardSearchResults(
     onRemoveText: (List<Long>) -> Unit,
     modifier: Modifier,
     showControls: Boolean = true,
+    onHapticFeedback: (() -> Unit)? = null,
 ) {
     val field by clipboard.boardQuery.collectAsStateWithLifecycle()
     val composing = candidateState.value.let { if (it.isComposing) it.shownPreedit(profile) else "" }
@@ -3877,6 +4317,7 @@ private fun ClipboardSearchResults(
         onImageSelect = { image -> callbacks.onClipboardSearchImageSelect?.invoke(image) },
         onImageShare = { _, _ -> }, onSystemPaste = {}, onPullRemote = null,
         keepQueryOnDispose = true, liveQuery = query, showControls = showControls,
+        onHapticFeedback = onHapticFeedback,
         modifier = Modifier.fillMaxSize(),
     )
     }

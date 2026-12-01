@@ -117,7 +117,10 @@ internal const val CORNER_SIDE_PADDING_DP = 3f
 private const val CORNER_GAP_DP = 3f
 /** 三层估宽用的字宽：拉丁字母按 0.62em（比韵母单独排时更保守），数字 0.6em，汉字和全角符号 1em。 */
 private const val CORNER_LATIN_EM = 0.62f
-internal const val MIN_LETTER_SP = 10f
+internal const val MIN_LETTER_SP = 9f
+/** 退回纯双拼注音（不画角标）时所有字母键共用的垂直偏移：按单行韵母高度上移，保证有无韵母、单双行韵母的字母齐平。 */
+internal fun doublePinyinUniformLetterOffsetDp(hintSp: Float, fontScale: Float): Float =
+    -((hintSp * LINE_HEIGHT_EM * fontScale.coerceAtLeast(0.1f)) + BOTTOM_PADDING_DP) / 2f
 /** 字母上下各和上层、下层空开的距离：三层正好排满时，按像素取整会让字母框和角标框叠 1px（10-31 出图测试）。 */
 internal const val LETTER_CLEARANCE_DP = 1f
 private const val TOP_PADDING_DP = 2f

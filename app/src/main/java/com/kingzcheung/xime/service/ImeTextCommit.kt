@@ -198,7 +198,9 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
     }
 
     internal fun commitLiteralText(text: String, preserveWidth: Boolean = false, hardware: Boolean = false) {
-        val submit = literalSubmission(text, preserveWidth, hardware) ?: return
+        val strokeFiltered = !hardware &&
+            (service.keyboardCallbacks?.onCommitFirstStrokeCandidateForSymbol?.invoke() == true)
+        val submit = literalSubmission(text, preserveWidth, hardware, strokeFiltered = strokeFiltered) ?: return
         val t9Queue = if (isT9Schema(service.uiState.value.currentSchemaId) && !service.uiState.value.isAsciiMode) {
             service.keyboardCallbacks?.onT9RunLiteralInput
         } else null
@@ -209,7 +211,12 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
      * 上屏一个标点的那一步（含成对符号、英文自动空格、先把打着的字母原样上屏）；[commitLiteralText] 把它排进按键队列。
      * 已经在按键队列里的命令直接调用它，保持和后面按键的先后（微软双拼没在打字时点的分号键）。
      */
-    internal fun literalSubmission(text: String, preserveWidth: Boolean = false, hardware: Boolean = false): (suspend () -> Unit)? {
+    internal fun literalSubmission(
+        text: String,
+        preserveWidth: Boolean = false,
+        hardware: Boolean = false,
+        strokeFiltered: Boolean = false,
+    ): (suspend () -> Unit)? {
         if (text.isEmpty()) return null
         val literal = keyboardLiteral(text, preserveWidth = preserveWidth, hardware = hardware)
         // 成对符号只管屏幕键盘；实体键盘的符号多数由引擎处理，只配一部分反而不一致。
@@ -225,10 +232,23 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         // 编码是 h s p n z，原样上屏没有用（11-18 贡献者）。
         val strokeKeyboard = !hardware && service.uiState.value.let {
             !it.isAsciiMode && it.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.STROKE }
+        // 开启「键盘笔画筛选」时，在中文键盘下输入符号同样优先上屏第一候选而不是原始编码。
+        val keyboardStrokeFilterOn = !hardware && service.uiState.value.let {
+            !it.isAsciiMode && it.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+                com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(service)
+                    .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.KEYBOARD_STROKE_FILTER_KEY, false)
+        }
         // 数字行、角标、长按打的数字（11-21 他报：想点候选误触了数字行，上屏成了 pinyinzimu1）：打着中文时先上屏高亮的候选再接数字
         // （拼音字母 + 1），不再把字母原样上屏；打「di2」得到「第2」。实体键盘的数字照旧按序号选词，标点照旧先上屏字母。
-        val candidateFirst = !hardware && (strokeKeyboard || isComposingDigit(literal) || isSentencePunctuation(literal) &&
-            com.kingzcheung.xime.settings.SettingsPreferences.isPunctuationCommitsCandidateEnabled(service))
+        val candidateFirst = shouldCommitCandidateBeforeLiteral(
+            hardware = hardware,
+            strokeKeyboard = strokeKeyboard,
+            keyboardStrokeFilterOn = keyboardStrokeFilterOn,
+            strokeFiltered = strokeFiltered,
+            isDigit = isComposingDigit(literal),
+            isSentencePunctuation = isSentencePunctuation(literal),
+            punctuationCommitsCandidate = com.kingzcheung.xime.settings.SettingsPreferences.isPunctuationCommitsCandidateEnabled(service),
+        )
         val submit: suspend () -> Unit = literal@ {
             if (owner != service.uiState.value.inputSessionId) return@literal
             if (service.keyRouter.usesDirectFieldInput) {
@@ -265,9 +285,11 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                 return@literal
             }
             if (owner != service.uiState.value.inputSessionId) return@literal
-            // 智能标点开关：数字或英文字母后输入中文/全角标点符号时，自动全部转为半角（并按半角重新配对成对符号）。
+            // 智能标点开关：数字或英文字母后输入中文/全角标点符号时，自动全部转为半角（并按半角重新配对成对符号）；
+            // 非成对标点记下待回改项，若紧接着上屏汉字则自动回改为全角（如 OK. -> OK。今天，20, -> 20，今天）。
             var effectiveOutput = output
             var effectiveCaret = caret
+            var armedRevert: SmartPunctuation.PendingRevert? = null
             if (!hardware && !emailDomain && SmartPunctuation.isEnabled(service) && digitSeparatorAllowed()) {
                 val halfLiteral = SmartPunctuation.toHalfWidth(literal)
                 if (halfLiteral != literal) {
@@ -286,10 +308,16 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                             PairedSymbols.commitFor(halfLiteral) else halfLiteral to CommitCaret.NONE
                         effectiveOutput = halfPaired
                         effectiveCaret = halfCaret
+                        if (halfPaired == halfLiteral && halfCaret == CommitCaret.NONE) {
+                            armedRevert = SmartPunctuation.PendingRevert(halfLiteral, literal)
+                        }
                     }
                 }
             }
             val committed = commitCompositionAndLiteral(effectiveOutput, asTyped = true, caret = effectiveCaret)
+            if (committed && armedRevert != null) {
+                service.pendingSmartPunctuation = armedRevert
+            }
             // 打 @（中文符号面板是全角 ＠）时给邮箱后缀（默认开），给着后缀时接着打的点、数字重新筛；
             // 邮箱框走上面的直接上屏，在那里给。
             if (committed && (literal == "@" || literal == "＠" ||

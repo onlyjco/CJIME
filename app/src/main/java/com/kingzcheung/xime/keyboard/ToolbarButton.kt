@@ -32,6 +32,7 @@ enum class ToolbarButton(
     // 保留已保存的旧 ID，悬浮模式统一在键盘调节中设置。
     FLOAT("float", "键盘调节", Icons.Outlined.Tune),
     HANDWRITING_LOOKUP("handwriting_lookup", "手写", Icons.Outlined.Draw),
+    RADICAL_LOOKUP("radical_lookup", "拼字输入", RadicalLookupIcon),
     EDIT("edit", "编辑", Icons.Outlined.OpenWith),
     VOICE("voice", "语音", Icons.Outlined.Mic),
     // 以下原为菜单专属；工具栏与菜单共用一组入口，可放在任一处或不使用。
@@ -56,7 +57,7 @@ enum class ToolbarButton(
 
     companion object {
         // 仅在用户还没有保存工具栏偏好时使用，保留已有选择及顺序。
-        val DEFAULT_VISIBLE = linkedSetOf(SCHEMA, EMOJI, EDIT, CLIPBOARD, HANDWRITING_LOOKUP, VOICE)
+        val DEFAULT_VISIBLE = linkedSetOf(SCHEMA, EMOJI, EDIT, CLIPBOARD, HANDWRITING_LOOKUP, RADICAL_LOOKUP, VOICE)
 
         /** 菜单默认入口：只放打字时会临时调整的入口，其余可在菜单内拖拽加入。 */
         // 字幕不在这份清单里：它是「字幕」插件的按钮，插件装上并启用时才放进菜单（CaptionPlugin）。

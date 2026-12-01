@@ -141,4 +141,30 @@ class BottomLiftButtonsTest {
         rule.onNodeWithTag("bottom-lift-language-switch").assertDoesNotExist()
         rule.onNodeWithTag("bottom-lift-clipboard").assertDoesNotExist()
     }
+
+    @Test
+    fun supportsCustomVoiceAndHideActions() {
+        var voiceToggles = 0
+        var hides = 0
+        rule.setContent {
+            MaterialTheme {
+                Box(Modifier.requiredSize(360.dp, 80.dp)) {
+                    BottomLiftSpacer(
+                        heightDp = 40,
+                        cursorEnabled = false,
+                        onCursorMove = null,
+                        leftAction = BottomLiftAction.VOICE,
+                        rightAction = BottomLiftAction.HIDE_KEYBOARD,
+                        onToggleVoice = { voiceToggles++ },
+                        onHideKeyboard = { hides++ },
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("bottom-lift-left-voice").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("bottom-lift-right-hide").assertIsDisplayed().performClick()
+        assertEquals(1, voiceToggles)
+        assertEquals(1, hides)
+    }
 }

@@ -14,6 +14,7 @@
   只打小写时排到前四个候选之后；打了大写照常。再选它上屏就从文件里去掉，回到原位。
 --]]
 local FILE = "/cyime_en_memory.txt"
+local FREQ_FILE = "/cyime_en_memory_freq.txt"
 local DEMOTED_FILE = "/cyime_en_demoted.txt"
 local MAX_PREFIX = 2
 -- Same limit and compaction as EnglishWordMemory.kt: past twice the limit the file is rewritten with the
@@ -21,56 +22,55 @@ local MAX_PREFIX = 2
 local MAX_WORDS = 2000
 
 local cache = { key = nil, words = {} }
+local freq_cache = { key = nil, counts = {}, order = {} }
+
+local function read_all(path)
+    local f = io.open(path, "r")
+    if not f then return nil end
+    local raw = f:read("*a") or ""
+    f:close()
+    return raw
+end
 
 local function load_words()
     local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
     if not dir then return {} end
-    local f = io.open(dir .. FILE, "r")
-    if not f then
+    -- 全量内容对比缓存：文件上限 2000 词（~16KB），原地改大小写（如 gemini -> Gemini）字节数和末尾不变时也能可靠重载。
+    local raw = read_all(dir .. FILE)
+    if not raw then
         cache.key, cache.words = nil, {}
         return cache.words
     end
-    -- Size plus the last bytes notice an append, a compaction and a forgotten word alike.
-    local size = f:seek("end") or 0
-    f:seek("set", math.max(0, size - 64))
-    local key = size .. ":" .. (f:read("*a") or "")
-    if key ~= cache.key then
-        f:seek("set", 0)
+    if raw ~= cache.key then
         local words = {}
-        for line in f:lines() do
+        for line in raw:gmatch("[^\r\n]+") do
             local w = line:match("^%s*(%a+%d*)%s*$")
             if w then words[#words + 1] = w end
         end
-        cache.key, cache.words = key, words
+        cache.key, cache.words = raw, words
     end
-    f:close()
     return cache.words
 end
 
 local demoted_cache = { key = nil, words = {} }
 
--- Lowercase words the user pushed back; re-read when the file changes (size plus its last bytes).
+-- Lowercase words the user pushed back; re-read whenever the file content changes.
 local function load_demoted()
     local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
     if not dir then return {} end
-    local f = io.open(dir .. DEMOTED_FILE, "r")
-    if not f then
+    local raw = read_all(dir .. DEMOTED_FILE)
+    if not raw then
         demoted_cache.key, demoted_cache.words = nil, {}
         return demoted_cache.words
     end
-    local size = f:seek("end") or 0
-    f:seek("set", math.max(0, size - 64))
-    local key = size .. ":" .. (f:read("*a") or "")
-    if key ~= demoted_cache.key then
-        f:seek("set", 0)
+    if raw ~= demoted_cache.key then
         local words = {}
-        for line in f:lines() do
+        for line in raw:gmatch("[^\r\n]+") do
             local w = line:match("^%s*(%a+)%s*$")
             if w then words[w:lower()] = true end
         end
-        demoted_cache.key, demoted_cache.words = key, words
+        demoted_cache.key, demoted_cache.words = raw, words
     end
-    f:close()
     return demoted_cache.words
 end
 
@@ -137,18 +137,89 @@ local function remember(word)
     end
 end
 
+local function load_freq()
+    local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
+    if not dir then return freq_cache.counts end
+    local raw = read_all(dir .. FREQ_FILE)
+    if not raw then
+        freq_cache.key, freq_cache.counts, freq_cache.order = nil, {}, {}
+        return freq_cache.counts
+    end
+    if raw ~= freq_cache.key then
+        local counts, order = {}, {}
+        for line in raw:gmatch("[^\r\n]+") do
+            local w, c = line:match("^%s*(%a+%d*)%s+(%d+)%s*$")
+            if w and c then
+                local lw = w:lower()
+                if not counts[lw] then order[#order + 1] = lw end
+                counts[lw] = math.min(999, tonumber(c) or 0)
+            end
+        end
+        freq_cache.key, freq_cache.counts, freq_cache.order = raw, counts, order
+    end
+    return freq_cache.counts
+end
+
+local function bump_freq(word)
+    local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
+    if not dir then return end
+    local lw = word:lower()
+    if not lw:match("^%a+%d*$") then return end
+    local counts = load_freq()
+    local next_count = math.min(999, (counts[lw] or 0) + 1)
+    counts[lw] = next_count
+    local order = {}
+    for _, k in ipairs(freq_cache.order) do
+        if k ~= lw and counts[k] and counts[k] > 0 then order[#order + 1] = k end
+    end
+    order[#order + 1] = lw
+    if #order > MAX_WORDS then
+        local trimmed = {}
+        for i = #order - MAX_WORDS + 1, #order do trimmed[#trimmed + 1] = order[i] end
+        order = trimmed
+    end
+    freq_cache.order = order
+    local tmp = dir .. FREQ_FILE .. ".tmp"
+    local f = io.open(tmp, "w")
+    if not f then return end
+    for _, k in ipairs(order) do
+        local c = counts[k]
+        if c and c > 0 then f:write(k, "\t", c, "\n") end
+    end
+    f:close()
+    if not os.rename(tmp, dir .. FREQ_FILE) then
+        os.remove(dir .. FREQ_FILE)
+        os.rename(tmp, dir .. FREQ_FILE)
+    end
+    freq_cache.key = nil
+end
+
+local function has_exact_word(word)
+    for _, w in ipairs(load_words()) do
+        if w == word then return true end
+    end
+    return false
+end
+
 local function init(env)
     env.commit_connection = env.engine.context.commit_notifier:connect(function(ctx)
         local text, input = ctx:get_commit_text(), ctx.input
-        -- 删过的词再选它就回到原位，无痕时也一样：只是从文件里拿掉，不记下打了什么。
-        if text:match("^%a+$") then undemote(text) end
+        -- 删过的内置小写词再选它就回到原位（无痕时也一样）；但选个人记忆里带大写的变体（如 Gemini）
+        -- 不顺带撤销内置小写词（如 gemini）的降权。
+        if text:match("^%a+$") and not (text:find("%u") and has_exact_word(text)) then
+            undemote(text)
+        end
         if ctx:get_option("_cyime_incognito") then return end
         if #text >= 2 and #text <= 40 and text:match("^%a+$") and text:find("%u") and text:lower() == input:lower() then
             remember(text)
-        elseif #text <= 52 and text:match("^%a+%d+$") and text:lower():sub(1, #input) == input:lower() then
-            -- A remembered word with digits (Abc123) picked again moves to the newest.
-            for _, w in ipairs(load_words()) do
-                if w == text then remember(text) break end
+            bump_freq(text)
+        elseif #text >= 2 and #text <= 52 and text:match("^%a+%d*$") then
+            local tl = text:lower()
+            local il = input:lower()
+            -- 仅精确拼写命中个人记忆时刷新顺位与频次，避免误选内置小写 gemini 覆写个人大写 Gemini。
+            if #il >= 2 and tl:sub(1, #il) == il and has_exact_word(text) then
+                remember(text)
+                bump_freq(text)
             end
         end
     end)
@@ -165,6 +236,7 @@ local function remembered_order(input, env, yield)
         return
     end
     local words = load_words()
+    local freq = load_freq()
     local lower = code:lower()
     -- Typed capitals spell the word: KFC does not bring back a remembered lowercase kfc.
     local upper = code:find("%u") ~= nil
@@ -192,7 +264,10 @@ local function remembered_order(input, env, yield)
 
     local head, rest_started = {}, false
     local function emit_head()
-        local offset = english_first(head[1], upper) and 0 or 4
+        local en_first = english_first(head[1], upper)
+        -- 中文首候选没能覆盖全部字母（例如双拼输入 astra 时首候选只匹配了前 1~2 个字母）：
+        -- 说明这不是有效中文整词，命中已记忆的英文词可直接提前。
+        local chinese_partial = (head[1] == nil) or ((head[1]._end or #code) < #code)
         -- Abc typed, the dictionary has ABC before Abc: the one spelled as typed goes first, first time too.
         local own
         if not exact and upper and #code >= 2 then
@@ -207,8 +282,43 @@ local function remembered_order(input, env, yield)
             out[#out + 1] = (own and own.text == text) and own or Candidate("cyime_en", 0, #code, text, "")
         end
         local slots = {}
-        if exact then slots[1 + offset] = { exact } end
-        if #prefixes > 0 then slots[3 + offset] = prefixes end
+        local exact_slot = nil
+        if exact then
+            local exact_count = freq[exact:lower()] or 0
+            if en_first then
+                exact_slot = 1
+            elseif #code >= 4 then
+                local chinese_sentence = head[1] ~= nil and head[1].type == "sentence"
+                if exact_count >= 2 or chinese_partial or (exact_count >= 1 and chinese_sentence) then
+                    exact_slot = 1
+                elseif exact_count >= 1 then
+                    exact_slot = 2
+                else
+                    exact_slot = 5
+                end
+            else
+                -- 2~3 字母短串极易撞中文常用编码：高频或中文不完整匹配时放第 2 位，不抢空格首位。
+                if exact_count >= 5 or chinese_partial then
+                    exact_slot = 2
+                else
+                    exact_slot = 5
+                end
+            end
+            slots[exact_slot] = { exact }
+        end
+        if #prefixes > 0 then
+            local top_prefix_count = freq[prefixes[1]:lower()] or 0
+            local prefix_slot
+            if en_first then
+                prefix_slot = 3
+            elseif #lower >= 3 and top_prefix_count >= 3 then
+                prefix_slot = 3
+            else
+                prefix_slot = 7
+            end
+            if slots[prefix_slot] then prefix_slot = prefix_slot + 1 end
+            slots[prefix_slot] = prefixes
+        end
         local pos, i = 1, 1
         while i <= #head or next(slots) do
             if slots[pos] then
@@ -219,8 +329,11 @@ local function remembered_order(input, env, yield)
                 i = i + 1
             else
                 -- Fewer candidates than the slot: the remaining words follow.
-                for k, list in pairs(slots) do
-                    for _, text in ipairs(list) do add(text) end
+                local keys = {}
+                for k in pairs(slots) do keys[#keys + 1] = k end
+                table.sort(keys)
+                for _, k in ipairs(keys) do
+                    for _, text in ipairs(slots[k]) do add(text) end
                     slots[k] = nil
                 end
             end
@@ -257,7 +370,8 @@ local function cyime_en_memory(input, env)
     local held, emitted = {}, 0
     local typed_demoted = demoted[code] == true
     local function emit(cand)
-        local lower = cand.text:match("^%a+$") and cand.text:lower()
+        -- 个人记忆注入的候选（type == "cyime_en"，例如个人大写 Gemini）不受内置词降权列表压制。
+        local lower = cand.type ~= "cyime_en" and cand.text:match("^%a+$") and cand.text:lower()
         if emitted < 4 and lower and (demoted[lower] or (typed_demoted and lower:sub(1, #code) == code)) then
             held[#held + 1] = cand
             return

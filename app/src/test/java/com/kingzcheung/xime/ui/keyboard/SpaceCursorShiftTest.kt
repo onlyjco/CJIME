@@ -38,4 +38,13 @@ class SpaceCursorShiftTest {
         SpaceCursorShift.end()
         assertFalse(SpaceCursorShift.selecting(ShiftMode.HELD))
     }
+
+    @Test fun `hold select from bottom lift selects regardless of shift and resets on end`() {
+        SpaceCursorShift.begin(holdSelect = true)
+        assertTrue(SpaceCursorShift.isHoldSelecting)
+        assertTrue(SpaceCursorShift.selecting(ShiftMode.OFF))
+        SpaceCursorShift.end()
+        assertFalse(SpaceCursorShift.isHoldSelecting)
+        assertFalse(SpaceCursorShift.selecting(ShiftMode.OFF))
+    }
 }

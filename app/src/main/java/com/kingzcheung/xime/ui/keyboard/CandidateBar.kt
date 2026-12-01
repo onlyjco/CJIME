@@ -273,6 +273,7 @@ fun CandidateBar(
     inlineSuggestions: List<*> = listOf<Any>(),
     @SuppressLint("ModifierParameter") modifier: Modifier = Modifier,
     isFloatingMode: Boolean = false,
+    isRadicalLookupMode: Boolean = false,
     isVoiceSticky: Boolean = false,
     voiceAmplitude: Float = 0f,
     voiceSpectrum: FloatArray = FloatArray(16),
@@ -369,8 +370,13 @@ fun CandidateBar(
         !(page is KeyboardPage.Main && page.type == MainType.HANDWRITING)
     // 手写候选的注释是读音，单字也放得下：「自动」在手写里照样显示，只有「隐藏」才不显示
     // （用户 10-31：手机竖屏「自动」把手写读音藏掉了，忘了读音的字正要靠它）。
+    // 拼字输入模式始终显示带声调读音注释。
     val commentsAllowed = rememberCandidateCommentsAllowed().let {
-        if (it == CandidateCommentMode.AUTO && page is KeyboardPage.Main && page.type == MainType.HANDWRITING) CandidateCommentMode.SHOW else it
+        when {
+            isRadicalLookupMode -> CandidateCommentMode.SHOW
+            it == CandidateCommentMode.AUTO && page is KeyboardPage.Main && page.type == MainType.HANDWRITING -> CandidateCommentMode.SHOW
+            else -> it
+        }
     }
     // 终端里编码一律显示在候选栏（见 TerminalEditor）。
     val candidateTextSize = rememberCandidateTextSize()
@@ -1043,6 +1049,9 @@ internal fun toolbarPillSize(slot: androidx.compose.ui.unit.Dp): androidx.compos
         else androidx.compose.ui.unit.DpSize(minOf(width, 32.dp), minOf(width, 32.dp))
 }
 
+/** 通知根层键盘：工具栏剪贴板图标当前具备长按直达常用语能力时的坐标（用于首次 3 秒提醒气泡）。 */
+internal val LocalToolbarClipboardLongPressAnchor = androidx.compose.runtime.staticCompositionLocalOf<((androidx.compose.ui.geometry.Rect) -> Unit)?> { null }
+
 @Composable
 internal fun ToolbarActionButton(
     action: ToolbarAction, visuals: CandidateBarVisuals, tint: Color,
@@ -1084,8 +1093,20 @@ internal fun ToolbarActionButton(
     val toolbarLongClick = action.onToolbarLongClick?.takeIf { allowLongClick }
     val currentToolbarLongClick by rememberUpdatedState(toolbarLongClick)
     val isDraggingSelf = inlineEditor?.dragging == action.item.id
+    val isClipboardLongPressable = (action.item as? com.kingzcheung.xime.keyboard.ToolbarButtonItem.Builtin)?.button == com.kingzcheung.xime.keyboard.ToolbarButton.CLIPBOARD &&
+        toolbarLongClick != null
+    val reportClipboardAnchor = LocalToolbarClipboardLongPressAnchor.current
+    if (reportClipboardAnchor != null && (action.item as? com.kingzcheung.xime.keyboard.ToolbarButtonItem.Builtin)?.button == com.kingzcheung.xime.keyboard.ToolbarButton.CLIPBOARD) {
+        DisposableEffect(isClipboardLongPressable) {
+            if (!isClipboardLongPressable) reportClipboardAnchor(androidx.compose.ui.geometry.Rect.Zero)
+            onDispose { reportClipboardAnchor(androidx.compose.ui.geometry.Rect.Zero) }
+        }
+    }
     BoxWithConstraints(
         modifier.widthIn(min = 36.dp).height(40.dp).inlineQuickActionTarget(action.item.id)
+            .then(if (reportClipboardAnchor != null && isClipboardLongPressable) {
+                Modifier.onGloballyPositioned { reportClipboardAnchor(it.boundsInRoot()) }
+            } else Modifier)
             .then(if (isDraggingSelf) Modifier.graphicsLayer { alpha = 0f } else Modifier)
             // 语音激活全程统一画音量光圈（未进入 LISTENING 时 voiceLevel=0，避免先画 32dp 胶囊底再缩回 28dp 光圈造成瞬间放大缩小）。
             .then(if (voiceActive) Modifier.microphoneLevelHalo({ voiceLevel }, visuals.accentColor) else Modifier)
@@ -1922,17 +1943,17 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
     }
     val background = if (visuals.preeditBackgroundColor != Color.Unspecified) visuals.preeditBackgroundColor
         else if (visuals.textColor.luminance() > 0.5f) Color(0xFF2D2F31) else Color(0xFFFAFAFA)
-    val surface = solidBackground?.let {
+    val surfaceBg = solidBackground?.let {
         Modifier.heightIn(min = PreeditStyle.SurfaceHeight).clip(RoundedCornerShape(4.dp)).background(it)
-            .padding(horizontal = 8.dp)
     } ?: Modifier.preeditSurface(background)
+    val innerHorizontalPadding = if (solidBackground != null) Modifier.padding(horizontal = 8.dp) else Modifier
     val textColor = solidBackground?.let { readableThemeText(visuals.textColor, it.copy(alpha = 1f)) }
         ?: visuals.textColor.copy(alpha = if (visuals.opaqueComments) 1f else 0.9f)
     // 独立编码栏（气泡/编辑条）文字保持锐利清晰，不加暗色托底光晕或文字阴影。
     val tap = remember { PreeditTapPoint() }
     val slop = with(LocalDensity.current) { PreeditTapSlop.toPx() }
     val textMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
-    BoxWithConstraints(modifier.then(surface)
+    BoxWithConstraints(modifier.then(surfaceBg)
         .testTag("candidate-preedit")
         .then(if (onEdit != null) tap.record().clickable(
             interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
@@ -1940,7 +1961,8 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
             role = Role.Button,
             onClickLabel = "编辑拼音",
             onClick = { onEdit(tap.lettersBefore(slop)) },
-        ) else Modifier),
+        ) else Modifier)
+        .then(innerHorizontalPadding),
         contentAlignment = Alignment.CenterStart) {
         val shownText = if (onEdit != null) com.kingzcheung.xime.rime.pinyinPreviewText(text) else text
         // 光标像系统文字光标一样闪（530ms 一亮一灭，用户 10-21 同意）。节拍挂在拼音条上而不是光标位置上：
@@ -2016,7 +2038,7 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
                 softWrap = true, style = textStyle, onTextLayout = { layout = it; tap.layout(it) },
                 modifier = Modifier.padding(vertical = 4.dp)
                     .heightIn(max = with(density) { viewportPx.toDp() })
-                    .verticalScroll(lines).then(drawSelectionAndCaret).then(tap.textModifier()).testTag("candidate-preedit-text"))
+                    .verticalScroll(lines, enabled = lines.maxValue > 0).then(drawSelectionAndCaret).then(tap.textModifier()).testTag("candidate-preedit-text"))
         }
     }
 }

@@ -5,7 +5,9 @@
 #include <rime/setup.h>
 #include <rime/dict/reverse_lookup_dictionary.h>
 #include <rime/dict/dictionary.h>
+#include <rime/dict/table.h>
 #include <rime/dict/user_dictionary.h>
+#include <rime/language.h>
 #include <rime/ticket.h>
 #include <rime/service.h>
 #include <rime/schema.h>
@@ -32,6 +34,10 @@ namespace rime {
 int T9CylmForget(const std::string& text, int wait_ms);
 // cyime_rime/t9_script_options.cc: clears T9ResolveOnce path cache when a model is installed/removed at runtime.
 void T9ClearResolvedCache();
+// cyime_rime/t9_sentence_rescore.cc: personal Chinese sub-word frequency for 26-key sentence rescoring.
+void T9SetPersonalWordFreqDir(const std::string& dir);
+void T9NoteCommittedText(const std::string& text);
+bool T9ForgetPersonalWord(const std::string& text);
 }
 #include <android/log.h>
 #include <algorithm>
@@ -153,6 +159,7 @@ public:
 
         user_data_dir_ = user_data_dir;
         shared_data_dir_ = shared_data_dir;
+        rime::T9SetPersonalWordFreqDir(user_data_dir_);
 
         std::string log_dir = std::string(user_data_dir) + "/logs";
         
@@ -302,6 +309,9 @@ public:
         if (rime->get_commit(session_id_, &commit)) {
             result.committedText = commit.text ? commit.text : "";
             rime->free_commit(&commit);
+            if (!incognito_ && !result.committedText.empty()) {
+                rime::T9NoteCommittedText(result.committedText);
+            }
         }
 
     RIME_STRUCT(RimeContext, context);
@@ -812,6 +822,17 @@ public:
         return rime->set_input(session_id_, input);
     }
 
+    // 强制重算当前未确认合成（用于英文记忆/降权文件变更后立即刷新候选栏，避免 set_input 同串复用旧段缓存）
+    bool refreshComposition() {
+        if (!rime || !session_id_) return false;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        auto* context = session ? session->context() : nullptr;
+        if (!context || context->input().empty()) return false;
+        ensureCandidateComments();
+        context->RefreshNonConfirmedComposition();
+        return true;
+    }
+
     // A transient session keeps preview edits and candidate generation out of the live session.
     // T9 uses a process-global active processor; do not create another session while it is active.
     std::vector<std::string> glidePreview(const std::string& code) {
@@ -957,43 +978,88 @@ public:
         auto menu = session->context()->composition().back().menu;
         if (!menu) return marks;
         for (size_t i = 0; i < count && offset + i < menu->candidate_count(); ++i) {
-            auto genuine = rime::Candidate::GetGenuineCandidate(menu->GetCandidateAt(offset + i));
-            const rime::DictEntry* entry = nullptr;
-            if (auto sentence = rime::As<rime::Sentence>(genuine)) {
-                if (sentence->components().size() == 1) entry = &sentence->components().front();
-            } else if (auto phrase = rime::As<rime::Phrase>(genuine)) {
-                entry = &phrase->entry();
+            // Uniquifier may fold a learned user_phrase behind a multi-component Sentence or
+            // CylmSentence with the same text; unwrap outer shadows and inspect all genuine items.
+            auto base = menu->GetCandidateAt(offset + i);
+            while (auto shadow = rime::As<rime::ShadowCandidate>(base)) {
+                base = shadow->item();
             }
-            size_t chars = 0;
-            if (entry) for (unsigned char c : entry->text) chars += (c & 0xC0) != 0x80;
-            // Only the user's own words: a learned word the schema's dictionary already has is an
-            // ordinary word with a usage count, and marking those covered most common words (2026-10-30).
-            marks[i] = entry && entry->commit_count > 0 && chars >= 2 && !inSystemDictionary(entry->text);
+            const auto genuines = rime::Candidate::GetGenuineCandidates(base);
+            for (const auto& genuine : genuines) {
+                const rime::DictEntry* entry = nullptr;
+                const rime::Language* language = nullptr;
+                if (auto sentence = rime::As<rime::Sentence>(genuine)) {
+                    if (sentence->components().size() == 1) {
+                        entry = &sentence->components().front();
+                        language = sentence->language();
+                    }
+                } else if (auto phrase = rime::As<rime::Phrase>(genuine)) {
+                    entry = &phrase->entry();
+                    language = phrase->language();
+                }
+                if (!entry || entry->commit_count <= 0) continue;
+                size_t chars = 0;
+                for (unsigned char c : entry->text) chars += (c & 0xC0) != 0x80;
+                // Only the user's own words: a learned word the schema's dictionary already has is an
+                // ordinary word with a usage count, and marking those covered most common words (2026-10-30).
+                if (chars >= 2 && !inSystemDictionary(session.get(), *entry, language)) {
+                    marks[i] = true;
+                    break;
+                }
+            }
         }
         return marks;
     }
 
-    // Whether the current schema's translator dictionary has this text (its reverse lookup table).
-    bool inSystemDictionary(const std::string& text) {
-        char schema_id[256] = {0};
-        if (!rime || !session_id_ || !rime->get_current_schema(session_id_, schema_id, sizeof(schema_id))) return false;
+    // Whether the current schema's system dictionary table already contains this entry.
+    // Note: librime's .reverse.bin only indexes 1-syllable entries (ReverseDb::Build), so checking
+    // ReverseLookupDictionary always returned false for 2+ char phrases. Query Table::QueryPhrases
+    // on the compiled system tables directly instead.
+    bool inSystemDictionary(rime::Session* session,
+                            const rime::DictEntry& entry,
+                            const rime::Language* language) {
+        if (!session || !session->schema() || entry.code.empty()) return false;
+        const std::string& schema_id = session->schema()->schema_id();
         if (system_dict_schema_ != schema_id) {
             system_dict_schema_ = schema_id;
             system_dict_.reset();
-            RimeConfig config = {0};
-            if (rime->schema_open(schema_id, &config)) {
-                const char* dict = rime->config_get_cstring(&config, "translator/dictionary");
-                auto* rldc = dynamic_cast<rime::ReverseLookupDictionaryComponent*>(
-                    rime::ReverseLookupDictionary::Require("reverse_lookup_dictionary"));
-                if (dict && rldc) {
-                    system_dict_.reset(rldc->Create(dict));
-                    if (system_dict_ && !system_dict_->Load()) system_dict_.reset();
+            cn_en_dict_.reset();
+            if (auto* dictionaries = rime::Dictionary::Require("dictionary")) {
+                const rime::Ticket ticket(session->schema(), "translator");
+                system_dict_.reset(dictionaries->Create(ticket));
+                if (system_dict_ && !system_dict_->Load()) system_dict_.reset();
+                std::string cn_en_name;
+                if (session->schema()->config() &&
+                    session->schema()->config()->GetString("cn_en/dictionary", &cn_en_name) &&
+                    !cn_en_name.empty()) {
+                    const rime::Ticket cn_en_ticket(session->schema(), "cn_en");
+                    cn_en_dict_.reset(dictionaries->Create(cn_en_ticket));
+                    if (cn_en_dict_ && !cn_en_dict_->Load()) cn_en_dict_.reset();
                 }
-                rime->config_close(&config);
             }
         }
-        std::string code;
-        return system_dict_ && system_dict_->ReverseLookup(text, &code);
+        rime::Dictionary* dict = nullptr;
+        if (language && cn_en_dict_ && language->name() == cn_en_dict_->name()) {
+            dict = cn_en_dict_.get();
+        } else if (system_dict_ && (!language || language->name() == system_dict_->name())) {
+            dict = system_dict_.get();
+        }
+        if (!dict || !dict->loaded()) return false;
+        const auto& tables = dict->tables();
+        const auto& packs = dict->packs();
+        for (size_t ti = 0; ti < tables.size(); ++ti) {
+            // tables[0] is the primary system table; tables[1..] match packs[0..].
+            // Exclude user personal dictionaries (user_*) so user-added phrases still get the badge.
+            if (ti > 0 && ti - 1 < packs.size() && packs[ti - 1].rfind("user_", 0) == 0) continue;
+            const auto& table = tables[ti];
+            if (!table || !table->IsOpen()) continue;
+            auto accessor = table->QueryPhrases(entry.code);
+            for (; !accessor.exhausted(); accessor.Next()) {
+                const auto* te = accessor.entry();
+                if (te && table->GetEntryText(*te) == entry.text) return true;
+            }
+        }
+        return false;
     }
     std::string system_dict_schema_;
     rime::connection commit_observer_conn_;
@@ -1042,7 +1108,8 @@ public:
             }
         });
     }
-    std::unique_ptr<rime::ReverseLookupDictionary> system_dict_;
+    std::unique_ptr<rime::Dictionary> system_dict_;
+    std::unique_ptr<rime::Dictionary> cn_en_dict_;
 
     // A candidate reached through spelling correction: its syllables as "typed=correct" for the
     // corrected ones and "typed" for the rest, so the candidate bar can show how it was fixed.
@@ -1226,6 +1293,9 @@ public:
             if (n > 0 && rime::T9CylmForget(word, 300) > 0 && got == 0) {
                 got = 1;
             }
+            if (n > 0 && rime::T9ForgetPersonalWord(word) && got == 0) {
+                got = 1;
+            }
             LOGE("unlearn %s: %d of %d", word.c_str(), got, n);
             taken += got;
         }
@@ -1309,6 +1379,11 @@ public:
         const std::string code = cyime::pins::ActiveCode(context);
         const bool pinned = !code.empty() && cyime::pins::IsPinned(code, text);
         const int result = forgetLearning(index, global);
+        const bool forgotPersonal = rime::T9ForgetPersonalWord(text);
+        if (forgotPersonal && result == 2) {
+            context->RefreshNonConfirmedComposition();
+            return stillOffered(context, text) ? 1 : 3;
+        }
         if (!pinned || !cyime::pins::UnpinCode(code, text)) return result;
         context->RefreshNonConfirmedComposition();
         return stillOffered(context, text) ? 1 : 3;
@@ -1542,6 +1617,9 @@ public:
             result = commit.text ? commit.text : "";
             LOGD("commit: '%s'", result.c_str());
             rime->free_commit(&commit);
+            if (!incognito_ && !result.empty()) {
+                rime::T9NoteCommittedText(result);
+            }
         }
         return result;
     }
@@ -1718,6 +1796,9 @@ public:
         LOGI("Starting deployment...");
         
         // 先销毁旧session
+        system_dict_.reset();
+        cn_en_dict_.reset();
+        system_dict_schema_.clear();
         if (session_id_) {
             LOGI("Destroying old session before deployment");
             rime->destroy_session(session_id_);
@@ -1830,6 +1911,9 @@ public:
         LOGI("Deploying single schema: %s", schemaPath.c_str());
         
         // 先销毁旧session
+        system_dict_.reset();
+        cn_en_dict_.reset();
+        system_dict_schema_.clear();
         if (session_id_) {
             rime->destroy_session(session_id_);
             session_id_ = 0;
@@ -2644,6 +2728,15 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetInput(
     bool result = Rime::Instance().setInput(input_str);
     env->ReleaseStringUTFChars(input, input_str);
     return result ? JNI_TRUE : JNI_FALSE;
+}
+
+// 强制重算当前未确认合成（不改输入串，刷新 translator/filter 候选）
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeRefreshComposition(
+    JNIEnv* env,
+    jobject thiz
+) {
+    return Rime::Instance().refreshComposition() ? JNI_TRUE : JNI_FALSE;
 }
 
 // 一次性获取当前 composition 全部信息：input/preedit/commit/candidates/paging/ascii_mode
