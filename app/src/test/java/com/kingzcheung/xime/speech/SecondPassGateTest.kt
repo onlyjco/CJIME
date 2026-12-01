@@ -64,4 +64,30 @@ class SecondPassGateTest {
         assertEquals(emptyList<Region>(), diffRegions(listOf("a"), listOf("a")))
         assertEquals(listOf(Region(0, 0, 0, 1)), diffRegions(emptyList(), listOf("a")))
     }
+
+    @Test fun `dropped negation in second pass is protected while punctuation stays`() {
+        val negModel = FakeModel(
+            mapOf("不" to -6.0, "要" to -6.0, "不要" to -6.0, "删" to -8.0, "没" to -6.0, "有" to -6.0, "没有" to -6.0, "收到" to -7.0),
+            mapOf(("不要" to "删") to -2.0, ("要" to "删") to -2.5, ("没有" to "收到") to -2.0, ("有" to "收到") to -2.5),
+        )
+        val negGate = SecondPassGate(negModel)
+        assertEquals("不要删。", negGate.merge("不要删", "要删。"))
+        assertEquals("没有收到。", negGate.merge("没有收到", "有收到。"))
+    }
+
+    @Test fun `digit truncation is protected while equivalent Chinese-to-Arabic ITN is accepted`() {
+        assertEquals("15点开会。", gate.merge("十五点开会", "15点开会。"))
+        assertEquals("版本1.16。", gate.merge("版本1.16", "版本1.6。"))
+        assertEquals("2026年。", gate.merge("2026年", "206年。"))
+    }
+
+    @Test fun `known personal terms in first pass are protected against second-pass truncation or homophone drift`() {
+        val termModel = FakeModel(
+            mapOf("切" to -7.0, "到" to -6.0, "首" to -8.0, "道" to -8.0, "手" to -7.0, "双拼" to -9.0, "这" to -6.0, "是" to -5.0),
+            emptyMap(),
+        )
+        val termGate = SecondPassGate(termModel, knownTerms = setOf("cjime", "首道双拼"))
+        assertEquals("这是CJIME。", termGate.merge("这是CJIME", "这是CJIM。"))
+        assertEquals("切到首道双拼。", termGate.merge("切到首道双拼", "切到手到双拼。"))
+    }
 }

@@ -174,6 +174,13 @@ class VoiceRecognitionHandler(
 
         smoothedAmplitude = 0f
         recognitionStartedAt = System.currentTimeMillis()
+        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active ||
+            com.kingzcheung.xime.settings.IncognitoState.passwordField ||
+            com.kingzcheung.xime.settings.IncognitoState.sensitiveEditor
+        speechRecognitionManager.onlineSpeechInputContext = com.kingzcheung.xime.speech.OnlineSpeechApi.SpeechInputContext(
+            textBeforeCursor = if (privateSession) "" else textBeforeVoiceInput,
+            privateSession = privateSession,
+        )
         speechRecognitionManager.startRecognition(language)
     }
 

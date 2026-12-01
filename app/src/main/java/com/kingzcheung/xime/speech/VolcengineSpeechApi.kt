@@ -66,6 +66,19 @@ internal object VolcengineSpeechApi {
 
     fun isFlash(url: String): Boolean = "/recognize/flash" in url.lowercase()
 
+    /** 优化版双向流式端点 `/sauc/bigmodel_async`：支持二遍非流式重识别（enable_nonstream）与分句窗口。 */
+    fun isAsyncStream(url: String): Boolean {
+        if (!isVolcengine(url) || isFlash(url)) return false
+        val path = endpoint(url).substringAfter("://").substringAfter('/', "").substringBefore('?').trimEnd('/').lowercase()
+        return path.endsWith("sauc/bigmodel_async")
+    }
+
+    /** 仅向火山官方域名发送个人热词与输入框前文，避免自定义 WebSocket 代理地址意外收到个人上下文。 */
+    fun isOfficialHost(url: String): Boolean {
+        val host = endpoint(url).substringAfter("://", url).substringBefore('/').substringBefore(':').lowercase()
+        return host == HOST
+    }
+
     /**
      * 双向流式 `/sauc/bigmodel`、`/sauc/bigmodel_async`：说话时就发音频，服务器边认边回字。
      * 只填域名(补成流式输入 nostream)、流式输入、极速版和其他 ws 地址还是录完整段再发。
@@ -104,13 +117,78 @@ internal object VolcengineSpeechApi {
             put("X-Api-Connect-Id", requestId)
         }
 
+    const val DEFAULT_END_WINDOW_SIZE_MS = 800
+
+    /**
+     * 首帧可选增强参数：按端点和隐私许可组装，避免把仅 `bigmodel_async` 支持的字段误发给 `flash` 或旧端点。
+     * `hotwords` 与 `dialogContext` 按火山 V3 规范二次序列化为 `request.corpus.context` 字符串。
+     */
+    data class RequestOptions(
+        val enableNonstream: Boolean = false,
+        val enableDdc: Boolean = false,
+        val showUtterances: Boolean = false,
+        val endWindowSizeMs: Int? = null,
+        val hotwords: List<String> = emptyList(),
+        val dialogContext: String = "",
+    )
+
+    fun optionsForEndpoint(
+        url: String,
+        enableDdc: Boolean = false,
+        hotwords: List<String> = emptyList(),
+        dialogContext: String = "",
+    ): RequestOptions {
+        val flash = isFlash(url)
+        val asyncStream = isAsyncStream(url)
+        val trustedHost = isOfficialHost(url)
+        return RequestOptions(
+            enableNonstream = asyncStream,
+            enableDdc = !flash && enableDdc,
+            showUtterances = asyncStream,
+            endWindowSizeMs = if (asyncStream) DEFAULT_END_WINDOW_SIZE_MS else null,
+            hotwords = if (!flash && trustedHost) hotwords else emptyList(),
+            dialogContext = if (!flash && trustedHost) dialogContext else "",
+        )
+    }
+
     /** 第一帧的请求参数：16 kHz 单声道 16 位 PCM；加标点、数字转阿拉伯数字。不传语种，中英混说交给接口自己认。 */
-    fun requestJson(): JSONObject = JSONObject()
-        .put("user", JSONObject().put("uid", "cyime"))
-        .put("audio", JSONObject().put("format", "pcm").put("codec", "raw").put("rate", SAMPLE_RATE)
-            .put("bits", 16).put("channel", 1))
-        .put("request", JSONObject().put("model_name", "bigmodel").put("enable_itn", true)
-            .put("enable_punc", true).put("result_type", "full"))
+    fun requestJson(options: RequestOptions = RequestOptions()): JSONObject {
+        val req = JSONObject()
+            .put("model_name", "bigmodel")
+            .put("enable_itn", true)
+            .put("enable_punc", true)
+            .put("result_type", "full")
+        if (options.enableNonstream) req.put("enable_nonstream", true)
+        if (options.enableDdc) req.put("enable_ddc", true)
+        if (options.showUtterances) req.put("show_utterances", true)
+        options.endWindowSizeMs?.let { req.put("end_window_size", it.coerceIn(300, 5000)) }
+
+        if (options.hotwords.isNotEmpty() || options.dialogContext.isNotBlank()) {
+            val inner = JSONObject()
+            if (options.hotwords.isNotEmpty()) {
+                val arr = JSONArray()
+                for (w in options.hotwords) {
+                    val trimmed = w.trim()
+                    if (trimmed.isNotEmpty()) arr.put(JSONObject().put("word", trimmed))
+                }
+                if (arr.length() > 0) inner.put("hotwords", arr)
+            }
+            val ctxText = options.dialogContext.trim()
+            if (ctxText.isNotEmpty()) {
+                inner.put("context_type", "dialog_ctx")
+                inner.put("context_data", JSONArray().put(JSONObject().put("text", ctxText)))
+            }
+            if (inner.length() > 0) {
+                req.put("corpus", JSONObject().put("context", inner.toString()))
+            }
+        }
+
+        return JSONObject()
+            .put("user", JSONObject().put("uid", "cyime"))
+            .put("audio", JSONObject().put("format", "pcm").put("codec", "raw").put("rate", SAMPLE_RATE)
+                .put("bits", 16).put("channel", 1))
+            .put("request", req)
+    }
 
     private fun header(type: Int, flags: Int, serialization: Int, compression: Int) = byteArrayOf(
         ((PROTOCOL_VERSION shl 4) or HEADER_SIZE).toByte(),
@@ -215,15 +293,17 @@ internal object VolcengineSpeechApi {
         pcm: ByteArray,
         httpError: (Int, String?) -> String,
         timeoutMs: Long = 25_000L,
+        options: RequestOptions = optionsForEndpoint(baseUrl),
     ): String {
         val url = endpoint(baseUrl)
         val headers = headers(appId, apiKey, resourceId(model, url), UUID.randomUUID().toString())
-        return if (isFlash(url)) flash(client, url, headers, pcm, httpError) else stream(client, url, headers, pcm, httpError, timeoutMs)
+        return if (isFlash(url)) flash(client, url, headers, pcm, httpError, options)
+        else stream(client, url, headers, pcm, httpError, timeoutMs, options)
     }
 
     private fun flash(client: OkHttpClient, url: String, headers: Map<String, String>, pcm: ByteArray,
-                      httpError: (Int, String?) -> String): String {
-        val body = requestJson().apply {
+                      httpError: (Int, String?) -> String, options: RequestOptions): String {
+        val body = requestJson(options).apply {
             getJSONObject("audio").put("data", Base64.getEncoder().encodeToString(OnlineSpeechApi.wav(pcm)))
                 .put("format", "wav").remove("codec")
         }.toString().toRequestBody("application/json".toMediaType())
@@ -242,7 +322,7 @@ internal object VolcengineSpeechApi {
     }
 
     private fun stream(client: OkHttpClient, url: String, headers: Map<String, String>, pcm: ByteArray,
-                       httpError: (Int, String?) -> String, timeoutMs: Long): String {
+                       httpError: (Int, String?) -> String, timeoutMs: Long, options: RequestOptions): String {
         val done = CountDownLatch(1)
         var text: String? = null
         var failure: String? = null
@@ -254,7 +334,7 @@ internal object VolcengineSpeechApi {
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 // 请求参数和整段录音一次排进发送队列；服务器按顺序读，参数不对时回错误帧。
-                webSocket.send(encodeFullClientRequest(requestJson()).toByteString())
+                webSocket.send(encodeFullClientRequest(requestJson(options)).toByteString())
                 for (packet in encodeAudioPackets(pcm)) {
                     if (!webSocket.send(packet.toByteString())) { finish(null, "录音太长，发不出去"); webSocket.cancel(); return }
                 }
@@ -318,6 +398,7 @@ internal object VolcengineSpeechApi {
         apiKey: String,
         model: String,
         private val httpError: (Int, String?) -> String,
+        private val options: RequestOptions = optionsForEndpoint(baseUrl),
         private val onPartial: (String) -> Unit,
     ) {
         private val url = endpoint(baseUrl)
@@ -399,7 +480,7 @@ internal object VolcengineSpeechApi {
         private val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 synchronized(lock) {
-                    if (!webSocket.send(encodeFullClientRequest(requestJson()).toByteString())) return
+                    if (!webSocket.send(encodeFullClientRequest(requestJson(options)).toByteString())) return
                     opened = true
                     queued.forEach(::send)
                     queued.clear()

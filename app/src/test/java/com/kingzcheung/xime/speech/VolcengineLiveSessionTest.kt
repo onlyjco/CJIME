@@ -110,6 +110,40 @@ class VolcengineLiveSessionTest {
         assertFalse(server.connected.await(300, TimeUnit.MILLISECONDS))
     }
 
+    @Test fun `二遍定稿支持中途改字和顺滑缩短，首帧携带二遍与顺滑开关`() {
+        val partials = CopyOnWriteArrayList<String>()
+        server.replies = { index, last ->
+            when {
+                // 二遍定稿把「嗯，我周三出发」顺滑并修订成「我周四出发。」
+                last -> serverFrame("我周四出发。", sequence = -(index + 1), last = true)
+                index == 0 -> serverFrame("嗯，我周三出发", sequence = index + 1)
+                else -> serverFrame("我周四出发", sequence = index + 1)
+            }
+        }
+        val opts = VolcengineSpeechApi.RequestOptions(
+            enableNonstream = true,
+            enableDdc = true,
+            showUtterances = true,
+            endWindowSizeMs = 800,
+            hotwords = listOf("CJIME"),
+            dialogContext = "下周行程安排",
+        )
+        val session = VolcengineSpeechApi.LiveSession(
+            client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel_async", "", "key",
+            "volc.seedasr.sauc.duration", { code, detail -> "HTTP $code $detail" }, opts,
+        ) { partials += it }
+
+        repeat(5) { session.feed(ByteArray(3200)) }
+        assertEquals("我周四出发。", session.finish(5_000))
+        val req = server.requestJson!!.getJSONObject("request")
+        assertTrue(req.getBoolean("enable_nonstream"))
+        assertTrue(req.getBoolean("enable_ddc"))
+        assertTrue(req.getBoolean("show_utterances"))
+        assertEquals(800, req.getInt("end_window_size"))
+        assertTrue(req.getJSONObject("corpus").getString("context").contains("CJIME"))
+        assertEquals(listOf("嗯，我周三出发", "我周四出发"), partials.toList())
+    }
+
     private fun serverFrame(text: String, sequence: Int, last: Boolean = false): ByteArray {
         val payload = api.gzip(JSONObject().put("result", JSONObject().put("text", text)).toString().toByteArray())
         val flags = api.FLAG_SEQUENCE or (if (last) api.FLAG_LAST else 0)
@@ -132,6 +166,7 @@ class VolcengineLiveSessionTest {
         @Volatile var replies: (Int, Boolean) -> ByteArray? = { _, _ -> null }
         val headers: MutableMap<String, String> = Collections.synchronizedMap(HashMap())
         @Volatile var requestType = -1
+        @Volatile var requestJson: JSONObject? = null
         val audio = CopyOnWriteArrayList<ByteArray>()
         val lastFlags = CopyOnWriteArrayList<Boolean>()
         @Volatile var lastReceived = false
@@ -149,7 +184,12 @@ class VolcengineLiveSessionTest {
             while (true) {
                 val data = readFrame(input) ?: return
                 val type = (data[1].toInt() shr 4) and 0x0F
-                if (type == api.FULL_CLIENT_REQUEST) { requestType = type; continue }
+                if (type == api.FULL_CLIENT_REQUEST) {
+                    requestType = type
+                    val reqSize = ByteBuffer.wrap(data, 4, 4).int
+                    requestJson = JSONObject(String(api.gunzip(data.copyOfRange(8, 8 + reqSize)), Charsets.UTF_8))
+                    continue
+                }
                 val last = data[1].toInt() and api.FLAG_LAST != 0
                 val size = ByteBuffer.wrap(data, 4, 4).int
                 audio += api.gunzip(data.copyOfRange(8, 8 + size))

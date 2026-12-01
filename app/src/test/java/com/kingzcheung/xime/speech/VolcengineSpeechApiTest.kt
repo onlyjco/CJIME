@@ -111,4 +111,97 @@ class VolcengineSpeechApiTest {
         assertEquals("请求参数不对(45000001)：invalid resource id", api.errorText(frame.code, "invalid resource id"))
         assertEquals("服务器出错(55000000)", api.errorText(55000000L, null))
     }
+
+    @Test fun `二遍定稿和分句窗口只对 bigmodel_async 生效，flash 和非官方地址绝不附带个人上下文`() {
+        val asyncUrl = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async"
+        val asyncOpts = api.optionsForEndpoint(
+            url = asyncUrl,
+            enableDdc = true,
+            hotwords = listOf("CJIME", "首道双拼"),
+            dialogContext = "正在讨论首道双拼的语音体验",
+        )
+        val asyncReq = api.requestJson(asyncOpts).getJSONObject("request")
+        assertTrue(asyncReq.getBoolean("enable_nonstream"))
+        assertTrue(asyncReq.getBoolean("enable_ddc"))
+        assertTrue(asyncReq.getBoolean("show_utterances"))
+        assertEquals(800, asyncReq.getInt("end_window_size"))
+        // corpus.context 必须是二次序列化后的 JSON 字符串，内层 hotwords + dialog_ctx。
+        val ctxStr = asyncReq.getJSONObject("corpus").getString("context")
+        val ctxJson = JSONObject(ctxStr)
+        assertEquals("CJIME", ctxJson.getJSONArray("hotwords").getJSONObject(0).getString("word"))
+        assertEquals("首道双拼", ctxJson.getJSONArray("hotwords").getJSONObject(1).getString("word"))
+        assertEquals("dialog_ctx", ctxJson.getString("context_type"))
+        assertEquals("正在讨论首道双拼的语音体验", ctxJson.getJSONArray("context_data").getJSONObject(0).getString("text"))
+
+        // 旧端点 /bigmodel 与 nostream 不传 enable_nonstream 与 end_window_size。
+        val legacyReq = api.requestJson(
+            api.optionsForEndpoint("wss://openspeech.bytedance.com/api/v3/sauc/bigmodel", enableDdc = true)
+        ).getJSONObject("request")
+        assertFalse(legacyReq.has("enable_nonstream"))
+        assertFalse(legacyReq.has("end_window_size"))
+        assertTrue(legacyReq.getBoolean("enable_ddc"))
+
+        // 极速版 flash 不传 enable_nonstream / enable_ddc / corpus。
+        val flashReq = api.requestJson(
+            api.optionsForEndpoint(
+                "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash",
+                enableDdc = true,
+                hotwords = listOf("CJIME"),
+                dialogContext = "测试",
+            )
+        ).getJSONObject("request")
+        assertFalse(flashReq.has("enable_nonstream"))
+        assertFalse(flashReq.has("enable_ddc"))
+        assertFalse(flashReq.has("corpus"))
+
+        // 非官方自定义 WebSocket 地址绝不附带个人热词与前文。
+        val customReq = api.requestJson(
+            api.optionsForEndpoint(
+                "ws://192.168.1.9:8080/api/v3/sauc/bigmodel_async",
+                enableDdc = true,
+                hotwords = listOf("CJIME"),
+                dialogContext = "私密前文",
+            )
+        ).getJSONObject("request")
+        assertTrue(customReq.getBoolean("enable_nonstream"))
+        assertFalse(customReq.has("corpus"))
+    }
+
+    @Test fun `个人热词按优先级去重限流，无痕或敏感会话返回空`() {
+        val tmpDir = java.nio.file.Files.createTempDirectory("volc_ctx_test").toFile()
+        try {
+            java.io.File(tmpDir, "cyime_en_memory.txt").writeText("Rime\nCJIME\nGemini\n", Charsets.UTF_8)
+            java.io.File(tmpDir, "cyime_zh_word_freq.txt").writeText("我们\t99\n首道双拼\t15\n额度\t8\n小众词\t1\n", Charsets.UTF_8)
+
+            // 无痕或敏感会话强制清空。
+            val priv = OnlineSpeechApi.buildVolcengineContext(
+                rimeUserDir = tmpDir,
+                voiceCorrectionRules = "手到双拼 -> 首道双拼",
+                textBeforeCursor = "这是一段敏感前文",
+                useHotwords = true,
+                useDialogContext = true,
+                privateSession = true,
+            )
+            assertTrue(priv.first.isEmpty())
+            assertEquals("", priv.second)
+
+            // 正常会话：纠错词正确侧优先，其次最新英文记忆，其次高词频中文词（过滤停用词「我们」和频次 < 2 的词）。
+            val (words, dialog) = OnlineSpeechApi.buildVolcengineContext(
+                rimeUserDir = tmpDir,
+                voiceCorrectionRules = "手到双拼 -> 首道双拼\ncjim = CJIME",
+                textBeforeCursor = "上一行旧内容\n正在测试首道双拼的语音输入效果",
+                useHotwords = true,
+                useDialogContext = true,
+                privateSession = false,
+            )
+            assertEquals(listOf("首道双拼", "CJIME", "Gemini", "Rime", "额度"), words)
+            assertEquals("正在测试首道双拼的语音输入效果", dialog)
+
+            // 光标前文按 64 码点截断尾部，只取最后一行。
+            val longLine = "甲".repeat(80)
+            assertEquals(64, OnlineSpeechApi.extractDialogContext(longLine).codePointCount(0, 64))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }
