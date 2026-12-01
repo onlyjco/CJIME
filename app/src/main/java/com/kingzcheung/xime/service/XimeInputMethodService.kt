@@ -4125,10 +4125,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             enabled = !editorSecret && !TerminalEditor.active)
         voicePillResumePending = pillResumeOnStart && voicePillResumeEnabled() &&
             voicePillResume.appliesTo(attribute?.packageName) && voicePillResumeFieldAllowed()
-        lastClearedText = ""
-        if (lastClearedComposition != null) inputCommands.submit { rimeEngine.discardClearUndo() }
-        lastClearedComposition = null
-        lastClearedDocument = null
+        if (!sameField) {
+            lastClearedText = ""
+            if (lastClearedComposition != null) inputCommands.submit { rimeEngine.discardClearUndo() }
+            lastClearedComposition = null
+            lastClearedDocument = null
+        }
         lastSwipeDelete = null
 
         // 旧组合区已在 onStartInput 开头脱离（重启输入时框架也会定格它），此处不再保留标记，
@@ -4151,8 +4153,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         
         // 从地址栏这类单独记语言的框出来，方案回到进框前的，名字要等准备时重读（#353：空格显示意大利语，打的是中文）。
         if (editorPresentation.currentSchemaId != uiState.value.currentSchemaId) schemaNameStale = true
+        val nextSessionId = System.nanoTime()
         uiState.value = uiState.value.copy(
-            inputSessionId = System.nanoTime(),
+            inputSessionId = nextSessionId,
             // 语言键菜单里中文指向进框前的方案：网址、邮箱框和可见密码框（代码编辑器）都先给英文、能切回中文。
             isAddressField = editorInputPolicy.field.allowsNativeInput,
             isAsciiMode = editorPresentation.isAsciiMode,
@@ -4160,6 +4163,20 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             clipboardImagesExpanded = false,
             isSttEnabled = SettingsPreferences.isSttEnabled(this@XimeInputMethodService),
         )
+        // 同一输入框被宿主 restartInput（如清空后 Compose TextField/聊天框重连）：
+        // 刷新撤回编码绑定的会话与连接，仍由 undo_clear 的光标前后文本与 revision 校验兜底安全。
+        if (sameField) {
+            val savedComp = lastClearedComposition
+            if (savedComp != null) {
+                val liveIc = editorConnection()
+                if (liveIc != null && !editorSecret) {
+                    lastClearedComposition = savedComp.copy(session = nextSessionId, connection = liveIc)
+                } else {
+                    inputCommands.submit { rimeEngine.discardClearUndo() }
+                    lastClearedComposition = null
+                }
+            }
+        }
         // 听写接上新的输入会话；文字或光标对不上时照旧结束听写。说进翻译栏这类键盘自己的框时，宿主重启后结束听写，
         // 不拿宿主的光标去对键盘里的框。
         if (voiceThroughRestart && (voiceTarget.internal || !voiceRecognitionHandler.continueAfterHostRestart(hostCaretsBeforeRestart))) {

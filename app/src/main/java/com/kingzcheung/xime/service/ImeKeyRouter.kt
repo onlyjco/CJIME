@@ -3108,6 +3108,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             }
             service.rimeEngine.selectCandidateAtRevision(rimeIndex, snapshot.engineRevision) ?: return
         }
+        service.candidateTransform.glideAlternatives.clear()
         com.kingzcheung.xime.stats.TypingStats.onCandidatePicked(index,
             selectedCandidate?.let { snapshot.correctedCandidates[it] }.orEmpty())
 
@@ -3583,6 +3584,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 return
             }
             val selection = service.rimeEngine.selectCandidateAtRevision(globalIndex, snapshot.engineRevision, global = true) ?: return
+            service.candidateTransform.glideAlternatives.clear()
             com.kingzcheung.xime.stats.TypingStats.onCandidatePicked(globalIndex,
                 snapshot.correctedCandidates[expandedCandidate.text].orEmpty())
             val committedText = selection.committedText

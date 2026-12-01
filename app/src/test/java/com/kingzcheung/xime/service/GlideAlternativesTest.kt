@@ -57,4 +57,11 @@ class GlideAlternativesTest {
         assertEquals("nihc'dh" to 7, GlideAlternatives.inserted("nihc", 4, "dh"))
         assertEquals("ni'dh" to 5, GlideAlternatives.inserted("ni'", 3, "dh"))
     }
+
+    @Test fun partiallyCommittedPreeditClearsAlternatives() {
+        val holder = holder()
+        val base = CandidateTransformResult(engine, engine.indices.map(CandidateAction::engine))
+        assertSame(base, holder.inject(base, "dh", engine, true, "double_pinyin_flypy", 7L, preedit = "我dh"))
+        assertNull(holder.entry)
+    }
 }

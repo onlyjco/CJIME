@@ -30,7 +30,7 @@ internal class GlideAlternatives {
 
     fun clear() { entry = null }
 
-    /** 首选之后插进备选；不是这一笔的输入、不是第一页、方案或输入框换了时原样返回。 */
+    /** 首选之后插进备选；不是这一笔的输入、已有部分选定汉字、不是第一页、方案或输入框换了时原样返回。 */
     fun inject(
         base: CandidateTransformResult?,
         inputText: String,
@@ -38,9 +38,12 @@ internal class GlideAlternatives {
         firstPage: Boolean,
         schema: String,
         session: Long,
+        preedit: String = "",
     ): CandidateTransformResult? {
         val current = entry ?: return base
         if (current.schema != schema || current.session != session) { entry = null; return base }
+        // 组合中已部分选定汉字（例如 "我ey'sv..."）时，引擎候选只针对未选定后缀，整句滑行备选必须立刻作废。
+        if (preedit.any { it.code >= 0x2E80 }) { entry = null; return base }
         if (current.input != inputText) {
             if (current.seen) entry = null
             return base
