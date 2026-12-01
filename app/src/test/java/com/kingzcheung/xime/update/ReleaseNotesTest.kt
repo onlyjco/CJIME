@@ -14,35 +14,37 @@ import org.junit.Test
 class ReleaseNotesTest {
 
     @Test fun onlyPlainVersionFilesAreNotes() {
-        assertEquals("1.15.68", ReleaseNotes.versionOf("1.15.68.md"))
+        assertEquals("V1.6", ReleaseNotes.versionOf("V1.6.md"))
+        assertEquals("V1.6.1", ReleaseNotes.versionOf("V1.6.1.md"))
+        assertNull(ReleaseNotes.versionOf("1.15.68.md"))
         assertNull(ReleaseNotes.versionOf("1.2.10-enter-editor-pad.md"))
         assertNull(ReleaseNotes.versionOf("cyime-0.1.0.md"))
         assertNull(ReleaseNotes.versionOf("packaging.md"))
     }
 
     @Test fun newestFirstComparesNumbersNotText() {
-        val sorted = ReleaseNotes.sortNewestFirst(listOf("1.15.6", "1.15.68", "1.14.156", "1.15.17").map { ReleaseNote(it, "x") })
-        assertEquals(listOf("1.15.68", "1.15.17", "1.15.6", "1.14.156"), sorted.map { it.version })
+        val sorted = ReleaseNotes.sortNewestFirst(listOf("V1.2", "V1.10", "V1.6", "V1.4").map { ReleaseNote(it, "x") })
+        assertEquals(listOf("V1.10", "V1.6", "V1.4", "V1.2"), sorted.map { it.version })
     }
 
     @Test fun pageExpandsEverythingSinceTheLastSeenVersion() {
-        val versions = listOf("1.15.68", "1.15.66", "1.15.65", "1.15.63")
-        assertEquals(setOf("1.15.68", "1.15.66"), ReleaseNotes.expandedVersions(versions, "1.15.68", "1.15.65"))
+        val versions = listOf("V1.6", "V1.5", "V1.4", "V1.2")
+        assertEquals(setOf("V1.6", "V1.5"), ReleaseNotes.expandedVersions(versions, "V1.6", "V1.4"))
         // 没有记录（刚装这个功能的老用户）或已看过：只展开现在这一版。
-        assertEquals(setOf("1.15.68"), ReleaseNotes.expandedVersions(versions, "1.15.68", null))
-        assertEquals(setOf("1.15.68"), ReleaseNotes.expandedVersions(versions, "1.15.68", "1.15.68"))
+        assertEquals(setOf("V1.6"), ReleaseNotes.expandedVersions(versions, "V1.6", null))
+        assertEquals(setOf("V1.6"), ReleaseNotes.expandedVersions(versions, "V1.6", "V1.6"))
         // 包里带了比自己新的说明（不会发生，但不展开）。
-        assertEquals(setOf("1.15.66"), ReleaseNotes.expandedVersions(versions, "1.15.66", "1.15.66"))
+        assertEquals(setOf("V1.5"), ReleaseNotes.expandedVersions(versions, "V1.5", "V1.5"))
     }
 
     @Test fun promptOnlyOncePerUpdateAndNeverOnFreshInstall() {
-        assertTrue(ReleaseNotes.shouldPrompt("1.15.66", "1.15.68", hasCurrentNote = true, enabled = true, freshInstall = false))
+        assertTrue(ReleaseNotes.shouldPrompt("V1.5", "V1.6", hasCurrentNote = true, enabled = true, freshInstall = false))
         // 从没有这个功能的旧版升上来：也提示。
-        assertTrue(ReleaseNotes.shouldPrompt(null, "1.15.68", hasCurrentNote = true, enabled = true, freshInstall = false))
-        assertFalse(ReleaseNotes.shouldPrompt("1.15.68", "1.15.68", hasCurrentNote = true, enabled = true, freshInstall = false))
-        assertFalse(ReleaseNotes.shouldPrompt(null, "1.15.68", hasCurrentNote = true, enabled = true, freshInstall = true))
-        assertFalse(ReleaseNotes.shouldPrompt("1.15.66", "1.15.68", hasCurrentNote = false, enabled = true, freshInstall = false))
-        assertFalse(ReleaseNotes.shouldPrompt("1.15.66", "1.15.68", hasCurrentNote = true, enabled = false, freshInstall = false))
+        assertTrue(ReleaseNotes.shouldPrompt(null, "V1.6", hasCurrentNote = true, enabled = true, freshInstall = false))
+        assertFalse(ReleaseNotes.shouldPrompt("V1.6", "V1.6", hasCurrentNote = true, enabled = true, freshInstall = false))
+        assertFalse(ReleaseNotes.shouldPrompt(null, "V1.6", hasCurrentNote = true, enabled = true, freshInstall = true))
+        assertFalse(ReleaseNotes.shouldPrompt("V1.5", "V1.6", hasCurrentNote = false, enabled = true, freshInstall = false))
+        assertFalse(ReleaseNotes.shouldPrompt("V1.5", "V1.6", hasCurrentNote = true, enabled = false, freshInstall = false))
     }
 
     @Test fun parsesTheFewMarkdownFormsTheNotesUse() {
@@ -96,11 +98,11 @@ class ReleaseNotesTest {
         assertEquals("一二三…", ReleaseNoteMarkdown.summary("一二三四五", maxChars = 3))
     }
 
-    /** 打包时带进去的就是 docs/<x.y.z>.md：每一份都要解析出正文，不能只剩标题。 */
+    /** 打包时带进去的就是 docs/releases/V*.md：每一份都要解析出正文，不能只剩标题。 */
     @Test fun everyBundledNoteHasBody() {
-        val docs = java.io.File("../docs")
+        val docs = java.io.File("../docs/releases")
         val files = docs.listFiles { f -> ReleaseNotes.versionOf(f.name) != null }.orEmpty()
-        assertTrue("docs 里没有 x.y.z.md", files.isNotEmpty())
+        assertTrue("docs/releases 里没有 V*.md", files.isNotEmpty())
         for (f in files) {
             val body = ReleaseNoteMarkdown.withoutTitle(ReleaseNoteMarkdown.blocks(f.readText()))
             assertTrue("${f.name} 没有正文", body.any { it !is Heading })

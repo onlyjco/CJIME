@@ -30,11 +30,11 @@ val preparePluginMarket by tasks.registering(Sync::class) {
 }
 tasks.named("preBuild").configure { dependsOn(preparePluginMarket) }
 
-// 关于 › 更新内容：发 Release 用的 docs/<x.y.z>.md 一起打进安装包，看说明不联网。
+// 关于 › 更新内容：发 Release 用的 docs/releases/V<x.y[.z]>.md 一起打进安装包，看说明不联网。
 val prepareReleaseNotes by tasks.registering(Sync::class) {
-    from(rootProject.file("docs")) {
+    from(rootProject.file("docs/releases")) {
         include("*.md")
-        eachFile { if (!name.matches(Regex("""\d+\.\d+\.\d+\.md"""))) exclude() }
+        eachFile { if (!name.matches(Regex("""V\d+\.\d+(?:\.\d+)?\.md"""))) exclude() }
         into("release-notes")
     }
     includeEmptyDirs = false
@@ -109,10 +109,8 @@ android {
         testInstrumentationRunner = if (providers.gradleProperty("uiRenderingOnly").orNull == "true")
             "com.kingzcheung.xime.ui.UiRenderingTestRunner" else "androidx.test.runner.AndroidJUnitRunner"
 
-        // NDK 配置（仅保留主流 arm64-v8a，避免 CI 与本地重复编译 4 套原生库）
-        ndk {
-            abiFilters += listOf("arm64-v8a")
-        }
+        // NDK 架构由下方 splits.abi 统一限制为 arm64-v8a；
+        // 关闭 universalApk 时不能同时声明 defaultConfig.ndk.abiFilters，否则 AGP 会直接报冲突错误。
 
         // 构建信息
         buildConfigField("String", "GIT_HASH", "\"${getGitHash()}\"")

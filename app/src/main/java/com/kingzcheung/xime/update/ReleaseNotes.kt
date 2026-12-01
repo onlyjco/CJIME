@@ -8,7 +8,7 @@ data class ReleaseNote(val version: String, val markdown: String)
 /**
  * 关于 › 更新内容，和更新后设置首页的一次性提示。
  *
- * 说明就是发 Release 用的 docs/<x.y.z>.md，打包时由 prepareReleaseNotes 复制进 assets/release-notes/，
+ * 说明就是发 Release 用的 docs/releases/V<x.y[.z]>.md，打包时由 prepareReleaseNotes 复制进 assets/release-notes/，
  * 看说明不联网。发布后才改的说明不会进已经打好的安装包。
  */
 object ReleaseNotes {
@@ -18,7 +18,7 @@ object ReleaseNotes {
     private const val KEY_SEEN = "seen_version"
     private const val KEY_PROMPT = "prompt_after_update"
 
-    private val fileName = Regex("""^(\d+\.\d+\.\d+)\.md$""")
+    private val fileName = Regex("""^(V\d+\.\d+(?:\.\d+)?)\.md$""")
 
     fun versionOf(name: String): String? = fileName.matchEntire(name)?.groupValues?.get(1)
 
