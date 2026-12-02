@@ -612,6 +612,7 @@ fun KeyboardLayout(
                     leftContext = left,
                     previewToken = heldPreview,
                     personalLearning = personalLearning,
+                    fixedTwoKey = doublePinyin != null,
                 )
                 kotlinx.coroutines.withContext(inputContext) {
                     callbacks.onGlideCandidates?.invoke(dispatch)

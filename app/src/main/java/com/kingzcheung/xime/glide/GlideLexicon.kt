@@ -680,9 +680,25 @@ object GlideLexicon {
                     for (c in best) merged[c.word] = c
                     for (c in penalized) {
                         val old = merged[c.word]
-                        if (old == null || c.cost < old.cost) merged[c.word] = c
+                        if (old == null || c.cost < old.cost) {
+                            merged[c.word] = if (old?.longReserved == true && !c.longReserved) c.copy(longReserved = true) else c
+                        } else if (c.longReserved && !old.longReserved) {
+                            merged[c.word] = old.copy(longReserved = true)
+                        }
                     }
-                    best = merged.values.sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word }).take(10)
+                    val sortedMerged = merged.values.sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word })
+                    val topMerged = sortedMerged.take(10).toMutableList()
+                    val droppedReserved = sortedMerged.drop(10).filter { it.longReserved }.take(2)
+                    if (droppedReserved.isNotEmpty() && topMerged.size >= 6) {
+                        var replaceAt = topMerged.lastIndex
+                        for (resCand in droppedReserved) {
+                            while (replaceAt >= 3 && topMerged[replaceAt].longReserved) replaceAt--
+                            if (replaceAt < 3) break
+                            topMerged[replaceAt] = resCand
+                            replaceAt--
+                        }
+                    }
+                    best = topMerged
                     bestScore = best.first().cost
                 }
             } else if (best.isEmpty() || trimmed.first().cost < bestScore) {

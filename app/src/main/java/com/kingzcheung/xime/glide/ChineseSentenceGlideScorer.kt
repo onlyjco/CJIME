@@ -15,6 +15,7 @@ data class ChineseGlideDispatch(
     val leftContext: String?,
     val previewToken: Long?,
     val personalLearning: Boolean = true,
+    val fixedTwoKey: Boolean = false,
 )
 
 /**
@@ -25,8 +26,10 @@ data class ChineseGlideDispatch(
 internal object ChineseSentenceGlideScorer {
     const val MAX_PREVIEW_CANDIDATES = 8
     const val MIN_PREVIEW_CANDIDATES = 3
+    const val MAX_LONG_RESERVED_IN_POOL = 2
     const val MAX_RIME_CANDIDATES_PER_CODE = 3
     const val MAX_GEOMETRY_SPREAD = 2.8f
+    const val MAX_LONG_RESERVED_SPREAD = 3.6f
     const val LM_WEIGHT = 0.045f
     const val COHESION_BONUS = 0.42f
     const val INCOMPLETE_PENALTY = 3.0f
@@ -48,11 +51,49 @@ internal object ChineseSentenceGlideScorer {
         val alternativePreviews: Map<String, SentencePreview> = emptyMap(),
     )
 
+    internal fun buildPreviewPool(candidates: List<GlideCandidate>): List<GlideCandidate> {
+        if (candidates.size <= 1) return candidates
+        val bestRawCost = candidates.minOf { it.cost }
+        val withinSpread = candidates.filter { it.cost <= bestRawCost + MAX_GEOMETRY_SPREAD }
+            .ifEmpty { candidates.take(1) }
+        val reserved = candidates
+            .filter { it.longReserved && it.cost <= bestRawCost + MAX_LONG_RESERVED_SPREAD }
+            .sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word })
+            .distinctBy { it.word }
+            .take(MAX_LONG_RESERVED_IN_POOL)
+        if (reserved.isEmpty()) return withinSpread.take(MAX_PREVIEW_CANDIDATES)
+
+        val reservedWords = reserved.mapTo(HashSet(reserved.size * 2)) { it.word }
+        val normals = withinSpread.filter { it.word !in reservedWords }
+        val normalCap = (MAX_PREVIEW_CANDIDATES - reserved.size).coerceAtLeast(1)
+        val selectedNormals = normals.take(normalCap)
+
+        // 保持总预演上限仍为 8（不增加 JNI 最大调用次数）：普通前 2 项先行，再把最优长句保留项排在第 3 位
+        // （严格位于 idx >= MIN_PREVIEW_CANDIDATES 的首次提前退出检查之前），随后依次补齐普通项与第二保留项。
+        val pool = ArrayList<GlideCandidate>(MAX_PREVIEW_CANDIDATES)
+        val seen = HashSet<String>(MAX_PREVIEW_CANDIDATES * 2)
+        fun addUnique(c: GlideCandidate) {
+            if (pool.size < MAX_PREVIEW_CANDIDATES && seen.add(c.word)) pool += c
+        }
+        selectedNormals.take(2).forEach(::addUnique)
+        addUnique(reserved.first())
+        selectedNormals.drop(2).forEach(::addUnique)
+        reserved.drop(1).forEach(::addUnique)
+        if (pool.size < MAX_PREVIEW_CANDIDATES) {
+            for (c in withinSpread) {
+                if (pool.size >= MAX_PREVIEW_CANDIDATES) break
+                addUnique(c)
+            }
+        }
+        return pool
+    }
+
     fun rerank(
         candidates: List<GlideCandidate>,
         leftContext: String?,
         lm: WordLanguageModel?,
         personalDelta: (String, Collection<String>) -> Float = { _, _ -> 0f },
+        fixedTwoKey: Boolean = false,
         preview: (String) -> SentencePreview?,
     ): RerankedResult {
         if (candidates.isEmpty()) return RerankedResult("", emptyList(), null)
@@ -63,10 +104,7 @@ internal object ChineseSentenceGlideScorer {
         }
 
         val allCodes = candidates.map { it.word }
-        val bestRawCost = candidates.minOf { it.cost }
-        val pool = candidates.filter { it.cost <= bestRawCost + MAX_GEOMETRY_SPREAD }
-            .ifEmpty { candidates.take(1) }
-            .take(MAX_PREVIEW_CANDIDATES)
+        val pool = buildPreviewPool(candidates)
 
         val leftWords = if (lm != null && !leftContext.isNullOrEmpty()) segmentWords(leftContext.trimEnd(), lm).takeLast(2) else emptyList()
         val h2Init = leftWords.getOrNull(leftWords.size - 2)?.let(lm!!::id) ?: -1
@@ -114,7 +152,17 @@ internal object ChineseSentenceGlideScorer {
                 if (hasUnresolvedAscii) score += INCOMPLETE_PENALTY * 0.7f
 
                 val effectiveUnits = countEffectiveTextUnits(topText)
+                val inputMatchesCode = prev?.inputText.isNullOrEmpty() || prev?.inputText.equals(cand.word, ignoreCase = true)
+                val expectedFixedTwoKeySyllables = if (fixedTwoKey && pureAsciiCode && inputMatchesCode &&
+                    cand.word.length >= 4 && cand.word.length % 2 == 0 && isPureCjkText(topText)
+                ) {
+                    cand.word.length / 2
+                } else 0
                 val incompleteRatio = when {
+                    expectedFixedTwoKeySyllables > 0 -> {
+                        val expected = maxOf(pendingTokens, expectedFixedTwoKeySyllables)
+                        if (effectiveUnits < expected) (expected - effectiveUnits).toFloat() / expected else 0f
+                    }
                     pendingTokens >= 2 && effectiveUnits < pendingTokens ->
                         (pendingTokens - effectiveUnits).toFloat() / pendingTokens
                     // 连续未分隔长拼音（pendingTokens == 0 或 1，如 "jintianwanshang"）同样校验最小字数下界。
@@ -187,6 +235,15 @@ internal object ChineseSentenceGlideScorer {
             }
         }
         return tokens
+    }
+
+    private fun isPureCjkText(text: String): Boolean {
+        if (text.isEmpty()) return false
+        for (ch in text) {
+            val isCjk = ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF'
+            if (!isCjk) return false
+        }
+        return true
     }
 
     private fun countEffectiveTextUnits(text: String): Int {
