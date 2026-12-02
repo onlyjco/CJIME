@@ -1072,6 +1072,19 @@ public:
             session->context(), session->schema())) : 0;
     }
 
+    std::string lastChosenPinyinSyllable() {
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context() || !session->schema()) return {};
+        auto dictionary = cyime::pinyin_selection::OpenDictionary(session->schema());
+        if (!dictionary || !dictionary->prism() || !dictionary->primary_table()) return {};
+        cyime::pinyin_selection::Lock lock;
+        if (!cyime::pinyin_selection::ReadLock(session->context(), session->schema(),
+                                               *dictionary->prism(), &lock)) return {};
+        const size_t active = cyime::pinyin_selection::ActiveSpans(lock, session->context()->caret_pos());
+        if (active == 0) return {};
+        return dictionary->primary_table()->GetSyllableById(lock.spans[active - 1].syllable);
+    }
+
     bool undoPinyinSyllable(const std::string& expectedInput, const std::string& expectedSchema) {
         auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
         return session && cyime::pinyin_selection::Undo(session->context(), session->schema(),
@@ -1089,6 +1102,11 @@ public:
             return true;
         }
         LOGD("setInput: '%s'", input);
+        // 整串覆盖编码（滑行/恢复清空/编码编辑）时清除旧音节锁，避免碰巧前缀相同时把旧锁继承到新串。
+        if (auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+            session && session->context() && session->context()->input() != input) {
+            cyime::pinyin_selection::ClearLock(session->context());
+        }
         ensureCandidateComments();
         return rime->set_input(session_id_, input);
     }
@@ -2962,6 +2980,12 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSelectPinyinSyllable(
 JNIEXPORT jint JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativePinyinSyllablesChosen(JNIEnv*, jobject) {
     return Rime::Instance().pinyinSyllablesChosen();
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeLastChosenPinyinSyllable(JNIEnv* env, jobject) {
+    const auto pinyin = Rime::Instance().lastChosenPinyinSyllable();
+    return pinyin.empty() ? nullptr : env->NewStringUTF(pinyin.c_str());
 }
 
 JNIEXPORT jboolean JNICALL

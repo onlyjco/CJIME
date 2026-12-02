@@ -190,11 +190,20 @@ local function bump_freq(word)
         os.remove(tmp)
     end
     freq_cache.key = nil
+    return next_count
 end
 
 local function has_exact_word(word)
     for _, w in ipairs(load_words()) do
         if w == word then return true end
+    end
+    return false
+end
+
+local function has_word_ignore_case(word)
+    local lw = word:lower()
+    for _, w in ipairs(load_words()) do
+        if w:lower() == lw then return true end
     end
     return false
 end
@@ -219,6 +228,12 @@ local function init(env)
             if #il >= 2 and tl:sub(1, #il) == il and has_exact_word(text) then
                 remember(text)
                 bump_freq(text)
+            elseif #text >= 4 and #text <= 40 and text:match("^%l+$") and text == input and not has_word_ignore_case(text) then
+                -- 高频点选的内置小写英文词（如 neon）：累计精确点选 2 次后转正进入个人记忆，便于整句混输优先识别。
+                local count = bump_freq(text)
+                if count and count >= 2 then
+                    remember(text)
+                end
             end
         end
     end)

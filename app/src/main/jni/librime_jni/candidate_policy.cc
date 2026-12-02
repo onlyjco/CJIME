@@ -434,10 +434,14 @@ class PolicyTranslation : public Translation {
           auto previous = insertion - 1;
           const auto phrase = As<Phrase>(Candidate::GetGenuineCandidate(*previous));
           if (SameWordOtherCase(*previous, input, end_)) { insertion = previous; continue; }
+          // Untyped prefix completions (e.g. "Pro 版" / "Pro 版本" on 3-letter "pro") must not
+          // outrank an exact full-input English word.
+          if (phrase && phrase->type() == "completion") { insertion = previous; continue; }
           // Explicit user Shift capitalization (e.g. AI, UI, Code, Gemini) outranks Chinese words;
           // lowercase short words (ai -> 爱) continue to yield to full-coverage Chinese.
           if (!phrase || HanCharacters(phrase->text()).empty() ||
-              (!has_upper && SpellingCoverage(phrase) >= 1.0 && !Corrected(phrase) && !fragmented_sentence(phrase)))
+              (!has_upper && (SpellingCoverage(phrase) >= 1.0 || phrase->spelt_in_full()) &&
+               !Corrected(phrase) && !fragmented_sentence(phrase)))
             break;
           insertion = previous;
         }
@@ -454,15 +458,25 @@ class PolicyTranslation : public Translation {
       });
       if (has_mixed) {
         an<Phrase> best_cn;
+        bool has_exact_en = false;
         for (const auto& c : head_) {
           if (c->type() == "mixed") continue;
-          const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
-          if (p && p->end() == end_ && !HanCharacters(p->text()).empty()) {
-            best_cn = p;
-            break;
+          if (!has_exact_en && c->start() == 0 && c->end() == end_ && c->type() == "table" &&
+              (c->text() == input || SameWordOtherCase(c, input, end_))) {
+            has_exact_en = true;
+          }
+          if (!best_cn) {
+            const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
+            if (p && p->end() == end_ && !HanCharacters(p->text()).empty()) {
+              best_cn = p;
+            }
           }
         }
-        const bool has_full_cn = best_cn != nullptr && SpellingCoverage(best_cn) >= 1.0 && !Corrected(best_cn);
+        // Rime's lv4 index caps quality_len at 3 syllables, so 4+ syllable words inside a full-spelled
+        // sentence (e.g. 编辑界面弄好了之后吧) need spelt_in_full() in addition to SpellingCoverage >= 1.0.
+        const bool has_full_cn = best_cn != nullptr &&
+            (SpellingCoverage(best_cn) >= 1.0 || best_cn->spelt_in_full()) &&
+            !Corrected(best_cn);
         const bool has_strong_cn_phrase = has_full_cn && !As<Sentence>(best_cn);
 
         CandidateList lead_mixed, second_mixed, others;
@@ -475,17 +489,17 @@ class PolicyTranslation : public Translation {
               can_lead = true;
             } else if (q >= 1002.5) {
               // Q_EXACT_NON_CN (and de-prefix split alt): complete English word, not valid Chinese.
-              can_lead = true;
+              can_lead = !has_exact_en;
             } else if (q >= 1001.5) {
               // Q_EXACT_AMBIG_STRONG (>=6-letter or personal memory): lead only over stitched sentences,
               // yield #1 to whole-input Chinese dictionary/user phrases.
-              can_lead = !has_strong_cn_phrase;
+              can_lead = !has_strong_cn_phrase && !has_exact_en;
             } else if (q >= 1000.75) {
               // Q_EXACT_AMBIG_WEAK (2..5-letter non-memory dict word or Lua-demoted): cap at #2 when Chinese reads full input.
-              can_lead = !has_full_cn;
+              can_lead = !has_full_cn && !has_exact_en;
             } else if (q >= 1000.25) {
-              // Q_COMPLETION_CLEAR: trailing English completion may lead only when Chinese cannot read full input.
-              can_lead = !has_full_cn;
+              // Q_COMPLETION_CLEAR: trailing English completion may lead only when neither Chinese nor exact English reads full input.
+              can_lead = !has_full_cn && !has_exact_en;
             } else {
               // Q_COMPLETION_AMBIG: strictly capped at #2 behind Chinese #1.
               can_lead = false;
@@ -627,14 +641,16 @@ class PolicyTranslation : public Translation {
         const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
         if (!p || p->type() != "completion" || !p->language() || p->entry().commit_count > 0) return nullptr;
         const auto& name = p->language()->name();
-        return name == "cyime_cn_en" || name == "en_dicts/cn_en" ? p : nullptr;
+        return name == "cyime_cn_en" || name == "en_dicts/cn_en" || name.rfind("en_dicts/cn_en_", 0) == 0 ? p : nullptr;
       };
       static const double kPartlyTyped = std::log(0.5);
       auto heavier_chinese = [&](const an<Candidate>& c, double weight) {
         if (c->start() != 0 || c->end() != end_ || mixed_completion(c)) return false;
         const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
         return p && p->language() && p->language()->name() != "cyime_cn_en" &&
-               p->language()->name() != "en_dicts/cn_en" && !HanCharacters(p->text()).empty() && p->weight() > weight;
+               p->language()->name() != "en_dicts/cn_en" &&
+               p->language()->name().rfind("en_dicts/cn_en_", 0) != 0 &&
+               !HanCharacters(p->text()).empty() && p->weight() > weight;
       };
       for (size_t i = 0; i < head_.size();) {
         size_t last = i;

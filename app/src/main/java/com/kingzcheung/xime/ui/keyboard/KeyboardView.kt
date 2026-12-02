@@ -2639,6 +2639,8 @@ fun KeyboardView(
                         railPinyinNear = railPinyinNear,
                         choosingMergedLetter = syllableChoices?.letterGroup != null,
                         railSelectedPinyinIndex = if (sentenceEdit != null) sentenceOptions.indexOfFirst { it.selected } else railSelectedPinyinIndex,
+                        railLockedPinyin = if (sentenceEdit != null) sentenceSelected.lastOrNull()?.pinyin
+                            else if (!isT9Layout) syllableChoices?.lastChosenPinyin else null,
                         railAccentColor = candidateAccentColor,
                         enterKeyText = "回车",
                         matchT9Geometry = isT9Layout,
@@ -2713,7 +2715,35 @@ fun KeyboardView(
                                 val snapshot = syllableChoices
                                 if (snapshot != null && snapshot.engineRevision == candidateState.value.engineRevision) {
                                     val request = syllableRequest
-                                    callbacks.onSelectPinyinSyllable?.invoke(snapshot, index) { updated ->
+                                    val undo = callbacks.onUndoPinyinSyllable
+                                    if (index == snapshot.selectedIndex && snapshot.chosen > 0 && undo != null) {
+                                        undo(snapshot, {}) { updated ->
+                                            if (request == syllableRequest) syllableChoices = updated
+                                        }
+                                    } else {
+                                        callbacks.onSelectPinyinSyllable?.invoke(snapshot, index) { updated ->
+                                            if (request == syllableRequest) syllableChoices = updated
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        onRailPinyinUndo = {
+                            onHapticFeedback?.invoke()
+                            if (sentenceEdit != null) {
+                                val owner = sentenceEdit
+                                if (owner != null && sentenceSelected.isNotEmpty()) {
+                                    clearCandidateStroke()
+                                    sentenceSelected = sentenceSelected.dropLast(1)
+                                    refreshSentenceWords(owner)
+                                }
+                            } else if (!isT9Layout) {
+                                val snapshot = syllableChoices
+                                val undo = callbacks.onUndoPinyinSyllable
+                                if (snapshot != null && snapshot.chosen > 0 && undo != null &&
+                                    snapshot.engineRevision == candidateState.value.engineRevision) {
+                                    val request = syllableRequest
+                                    undo(snapshot, {}) { updated ->
                                         if (request == syllableRequest) syllableChoices = updated
                                     }
                                 }

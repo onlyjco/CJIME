@@ -117,6 +117,8 @@ data class CandidatePageState(
     val choosingMergedLetter: Boolean = false,
     /** 拼音候选项选中索引（九键 SELECTION 态），-1 无选中 */
     val railSelectedPinyinIndex: Int = -1,
+    /** 已锁定的上一音节（如 "bi"）；当左栏已推进到下一音节时在顶部显式展示，点击可直接退回。 */
+    val railLockedPinyin: String? = null,
     /** 拼音选中胶囊强调色（对齐九键 CandidateItem）；Unspecified 时用 textColor 兜底 */
     val railAccentColor: Color = Color.Unspecified,
     val enterKeyText: String = "回车",
@@ -144,6 +146,8 @@ data class CandidatePageCallbacks(
     val onCandidateLongPress: ((CandidateEntry) -> Unit)? = null,
     /** 左栏拼音候选点选（九键音节切换，index 对应 railPinyinOptions） */
     val onRailPinyinSelect: ((Int) -> Unit)? = null,
+    /** 点击左栏顶部的已锁音节标签，撤回上一音节锁定。 */
+    val onRailPinyinUndo: (() -> Unit)? = null,
     val onCommitText: ((String) -> Unit)? = null,
     val onDelete: (() -> Unit)? = null,
     val onClearStrokeFilter: (() -> Unit)? = null,
@@ -302,9 +306,13 @@ private fun CandidatePageContent(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     var railListHeightPx by remember { mutableIntStateOf(0) }
+                    val lockedChip = if (isPinyinRail && !state.choosingMergedLetter &&
+                        !state.railLockedPinyin.isNullOrEmpty() && state.railSelectedPinyinIndex < 0 &&
+                        callbacks.onRailPinyinUndo != null) "‹ ${state.railLockedPinyin}" else null
                     val uniformPinyinSize = if (isPinyinRail) rememberUniformRailFontSize(
-                        railItems, 13.sp, leftRailWidth - 6.dp
+                        if (lockedChip != null) listOf(lockedChip) + railItems else railItems, 13.sp, leftRailWidth - 6.dp
                     ) else null
+                    val totalRailItems = railItems.size + if (lockedChip != null) 1 else 0
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -312,7 +320,22 @@ private fun CandidatePageContent(
                             .testTag("expanded-pinyin-options")
                             .onSizeChanged { railListHeightPx = it.height }
                     ) {
-                        if (railItems.size <= 4) {
+                        if (totalRailItems <= 4) {
+                            if (lockedChip != null) {
+                                CandidateRailSymbolKey(
+                                    text = lockedChip,
+                                    onClick = { callbacks.onRailPinyinUndo?.invoke() },
+                                    keyBg = keyBg,
+                                    textColor = state.textColor,
+                                    modifier = Modifier.weight(1f),
+                                    isFirst = true,
+                                    isLast = railItems.isEmpty(),
+                                    isSelected = true,
+                                    accentColor = state.railAccentColor,
+                                    isPinyin = true,
+                                    uniformFontSize = uniformPinyinSize,
+                                )
+                            }
                             railItems.forEachIndexed { index, item ->
                                 CandidateRailSymbolKey(
                                     text = item,
@@ -323,7 +346,7 @@ private fun CandidatePageContent(
                                     keyBg = keyBg,
                                     textColor = state.textColor,
                                     modifier = Modifier.weight(1f),
-                                    isFirst = index == 0,
+                                    isFirst = lockedChip == null && index == 0,
                                     isLast = index == railItems.lastIndex,
                                     isSelected = isPinyinRail && index == state.railSelectedPinyinIndex,
                                     accentColor = state.railAccentColor,
@@ -338,6 +361,23 @@ private fun CandidatePageContent(
                                 (railListHeightPx / 4).coerceAtLeast(1).toDp()
                             }
                             LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                if (lockedChip != null) {
+                                    item(key = "locked-pinyin-back") {
+                                        CandidateRailSymbolKey(
+                                            text = lockedChip,
+                                            onClick = { callbacks.onRailPinyinUndo?.invoke() },
+                                            keyBg = keyBg,
+                                            textColor = state.textColor,
+                                            modifier = Modifier.height(itemHeightDp),
+                                            isFirst = true,
+                                            isLast = railItems.isEmpty(),
+                                            isSelected = true,
+                                            accentColor = state.railAccentColor,
+                                            isPinyin = true,
+                                            uniformFontSize = uniformPinyinSize,
+                                        )
+                                    }
+                                }
                                 itemsIndexed(railItems) { index, item ->
                                     CandidateRailSymbolKey(
                                         text = item,
@@ -348,7 +388,7 @@ private fun CandidatePageContent(
                                         keyBg = keyBg,
                                         textColor = state.textColor,
                                         modifier = Modifier.height(itemHeightDp),
-                                        isFirst = index == 0,
+                                        isFirst = lockedChip == null && index == 0,
                                         isLast = index == railItems.lastIndex,
                                         isSelected = isPinyinRail && index == state.railSelectedPinyinIndex,
                                         accentColor = state.railAccentColor,
@@ -967,10 +1007,22 @@ private fun SizedExpandedLeftRail(state: CandidatePageState, callbacks: Candidat
             val rowHeight = if (state.choosingMergedLetter && items.isNotEmpty()) maxHeight / items.size else metrics.rowHeightDp.dp
             // 读音整列共用统一字号（按常见 4 字母音节封顶，不因个别 6 字母音节拖小整列）。
             val pinyin = state.railPinyinOptions.isNotEmpty() && !state.choosingMergedLetter
+            val lockedChip = if (pinyin && !state.railLockedPinyin.isNullOrEmpty() &&
+                state.railSelectedPinyinIndex < 0 && callbacks.onRailPinyinUndo != null) "‹ ${state.railLockedPinyin}" else null
             val pinyinFont = if (pinyin) rememberUniformRailFontSize(
-                items, metrics.pinyinFontSizeSp.sp, maxWidth - 6.dp
+                if (lockedChip != null) listOf(lockedChip) + items else items, metrics.pinyinFontSizeSp.sp, maxWidth - 6.dp
             ) else font
             LazyColumn(Modifier.fillMaxSize().testTag("expanded-pinyin-options")) {
+                if (lockedChip != null) {
+                    item(key = "locked-pinyin-back") {
+                        T9CandidateItem(text = lockedChip, onClick = {
+                            callbacks.onRailPinyinUndo?.invoke()
+                        }, onPress = { callbacks.onKeyPressDown?.invoke(lockedChip) }, textColor = state.textColor,
+                            backgroundColor = keyBg, accentColor = state.railAccentColor,
+                            fontSize = pinyinFont, isSelected = true, preserveWidth = true, fitWidth = true,
+                            modifier = Modifier.fillMaxWidth().height(rowHeight))
+                    }
+                }
                 itemsIndexed(items) { index, item ->
                     T9CandidateItem(text = item, onClick = {
                         if (state.railPinyinOptions.isNotEmpty()) callbacks.onRailPinyinSelect?.invoke(index)

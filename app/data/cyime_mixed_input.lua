@@ -207,18 +207,17 @@ local function get_dp_table(schema)
   return dp
 end
 
--- User English memory (cyime_en_memory.txt): reloaded when file content changes.
-local mem_cache = { raw = nil, map = {}, list = {} }
+-- User English memory (cyime_en_memory.txt + fallback cyime_en_observed.txt): reloaded when file content changes.
+local mem_cache = { raw = nil, obs_raw = nil, map = {}, list = {}, obs = {} }
 local function load_memory()
   local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
   if not dir then return mem_cache end
   local f = io.open(dir .. "/cyime_en_memory.txt", "r")
-  if not f then
-    mem_cache.raw, mem_cache.map, mem_cache.list = nil, {}, {}
-    return mem_cache
+  local raw = ""
+  if f then
+    raw = f:read("*a") or ""
+    f:close()
   end
-  local raw = f:read("*a") or ""
-  f:close()
   if raw ~= mem_cache.raw then
     local map, ordered, seen = {}, {}, {}
     for line in raw:gmatch("[^\r\n]+") do
@@ -238,6 +237,22 @@ local function load_memory()
       end
     end
     mem_cache.raw, mem_cache.map, mem_cache.list = raw, map, list
+  end
+  local of = io.open(dir .. "/cyime_en_observed.txt", "r")
+  local oraw = ""
+  if of then
+    oraw = of:read("*a") or ""
+    of:close()
+  end
+  if oraw ~= mem_cache.obs_raw then
+    local obs = {}
+    for line in oraw:gmatch("[^\r\n]+") do
+      local w = line:match("^%s*(%a+)%s*$")
+      if w and #w >= 3 and #w <= MAX_WORD then
+        obs[w:lower()] = w
+      end
+    end
+    mem_cache.obs_raw, mem_cache.obs = oraw, obs
   end
   return mem_cache
 end
@@ -307,6 +322,8 @@ local function lookup_word(key, mem)
   if mw then return mw, false, true end
   local dw = load_words()[key]
   if dw then return dw, mixed_words[key] == true, false end
+  local ow = mem.obs and mem.obs[key]
+  if ow then return ow, false, false end
   return nil, false, false
 end
 
@@ -507,7 +524,7 @@ end
 -- Words that are themselves valid full Chinese codes in the active scheme are left to pinyin_word / dp_pinyin_word.
 local function english(s, lower, i, j, n, full_from, dp, mem)
   local span = s:sub(i, j)
-  if span:find(";", 1, true) then return nil end
+  if span:find("[;']", 1) then return nil end
   if span:match("^%u%u+$") then return span, false end
   local key = lower:sub(i, j)
   local text, is_mixed, from_mem
@@ -548,15 +565,44 @@ local function better(x, y)
   return false
 end
 
+-- Check whether a lowercase input (possibly containing explicit `'` separators from tap+glide) is all valid Chinese.
+local function whole_cn_with_seps(lower, dp)
+  if not lower:find("'", 1, true) then
+    if dp then
+      local n = #lower
+      return full_dp(lower, dp)[1]
+          or (n >= 3 and n % 2 == 1 and full_dp(lower:sub(1, n - 1), dp)[1] and dp.firsts[lower:sub(n, n)])
+    end
+    return full_pinyin_prefix(lower)
+  end
+  local start = 1
+  local n = #lower
+  while start <= n do
+    local sep = lower:find("'", start, true)
+    local chunk = sep and lower:sub(start, sep - 1) or lower:sub(start)
+    if #chunk > 0 then
+      local ok
+      if dp then
+        local cn = #chunk
+        ok = full_dp(chunk, dp)[1]
+            or (not sep and cn >= 3 and cn % 2 == 1 and full_dp(chunk:sub(1, cn - 1), dp)[1] and dp.firsts[chunk:sub(cn, cn)])
+      else
+        ok = sep and full_pinyin(chunk)[1] or full_pinyin_prefix(chunk)
+      end
+      if not ok then return false end
+    end
+    if not sep then break end
+    start = sep + 1
+  end
+  return true
+end
+
 -- Best split of the input into Chinese (full pinyin or double pinyin) and English words.
 local function split(s, dp, mem)
   local n, lower = #s, s:lower()
-  local pat = (dp and dp.uses_semicolon) and "^[%a;]+$" or "^%a+$"
+  local pat = (dp and dp.uses_semicolon) and "^[%a';]+$" or "^[%a']+$"
   if n < 3 or n > MAX_INPUT or not s:match(pat) then return nil end
-  local whole_cn = dp
-      and (full_dp(lower, dp)[1]
-           or (n >= 3 and n % 2 == 1 and full_dp(lower:sub(1, n - 1), dp)[1] and dp.firsts[lower:sub(n, n)]))
-      or (not dp and full_pinyin_prefix(lower))
+  local whole_cn = whole_cn_with_seps(lower, dp)
   if whole_cn and not s:find("%u") then return nil end
   local cache = {}
   local function full_from(key)
@@ -573,18 +619,26 @@ local function split(s, dp, mem)
     local function try(cost, step, tail)
       if not b or better(cost, b.cost) then b = { cost = cost, step = step, tail = tail } end
     end
+    if lower:sub(i, i) == "'" then
+      local nxt = best[i + 1]
+      if nxt then
+        local c = nxt.cost
+        try({ c[1], c[2], c[3] }, { kind = "sep", text = "'", raw = "'", whole = false }, i + 1)
+      end
+      best[i] = b
+    else
     if dp then
       -- Double pinyin: 2 keys per syllable, optional 1-key unfinished initial at end.
       if i + 1 <= n then
         local pair, nxt = lower:sub(i, i + 1), best[i + 2]
-        if nxt and not s:sub(i, i + 1):find("%u") and dp.codes[pair] then
+        if nxt and not s:sub(i, i + 1):find("[%u']") and dp.codes[pair] then
           local c = nxt.cost
           try({ c[1], c[2], c[3] }, { kind = "py", text = pair, raw = s:sub(i, i + 1), whole = true }, i + 2)
         end
       end
       if i == n then
         local ch = lower:sub(i, i)
-        if not s:sub(i, i):find("%u") and dp.firsts[ch] then
+        if not s:sub(i, i):find("[%u']") and dp.firsts[ch] then
           try({ 1, 0, 0 }, { kind = "py", text = ch, raw = s:sub(i, i), whole = false }, n + 1)
         end
       end
@@ -593,6 +647,7 @@ local function split(s, dp, mem)
         local j = i + len - 1
         if j > n then break end
         local syl, nxt = lower:sub(i, j), best[j + 1]
+        if syl:find("'", 1, true) then break end
         if nxt and not s:sub(i, j):find("%u") and (SYLLABLES[syl] or (j == n and PREFIXES[syl])) then
           local c = nxt.cost
           local zero = SYLLABLES[syl] and syl:match("^[aoe]") and nxt.step and nxt.step.kind == "en"
@@ -602,6 +657,7 @@ local function split(s, dp, mem)
       end
     end
     for j = i + 1, math.min(n, i + MAX_WORD - 1) do
+      if lower:sub(j, j) == "'" then break end
       local nxt = best[j + 1]
       if nxt then
         local text = english(s, lower, i, j, n, full_from, dp, mem)
@@ -614,19 +670,42 @@ local function split(s, dp, mem)
       end
     end
     best[i] = b
+    end
   end
   if not best[1] or best[1].cost[2] == 0 then return nil end
   local parts, i, whole = {}, 1, 0
+  local pending_sep_raw = ""
   while i <= n do
     local step = best[i].step
-    if step.kind == "py" and step.whole and (dp or not step.text:match("^[aoe]")) then whole = whole + 1 end
-    if step.kind == "py" and #parts > 0 and parts[#parts].kind == "py" then
-      parts[#parts].text = parts[#parts].text .. step.text
-      parts[#parts].raw = parts[#parts].raw .. step.raw
+    if step.kind == "sep" then
+      -- Absorb separator `'` into adjacent Chinese piece so raw byte spans stay 1:1 with `input`
+      -- without polluting English words or leaving dangling `'`.
+      if #parts > 0 and parts[#parts].kind == "py" then
+        parts[#parts].text = parts[#parts].text .. "'"
+        parts[#parts].raw = parts[#parts].raw .. "'"
+      else
+        pending_sep_raw = pending_sep_raw .. "'"
+      end
     else
-      parts[#parts + 1] = { kind = step.kind, text = step.text, raw = step.raw, key = step.key }
+      if step.kind == "py" and step.whole and (dp or not step.text:match("^[aoe]")) then whole = whole + 1 end
+      if step.kind == "py" and #parts > 0 and parts[#parts].kind == "py" then
+        parts[#parts].text = parts[#parts].text .. step.text
+        parts[#parts].raw = parts[#parts].raw .. pending_sep_raw .. step.raw
+        pending_sep_raw = ""
+      else
+        parts[#parts + 1] = {
+          kind = step.kind,
+          text = step.text,
+          raw = pending_sep_raw .. step.raw,
+          key = step.key,
+        }
+        pending_sep_raw = ""
+      end
     end
     i = best[i].tail
+  end
+  if pending_sep_raw ~= "" and #parts > 0 then
+    parts[#parts].raw = parts[#parts].raw .. pending_sep_raw
   end
   if whole == 0 then return nil end
   return parts
@@ -635,59 +714,90 @@ end
 -- Full-pinyin sentence that happens to contain an English word that is also valid full pinyin (meeting = me'e'ting).
 local function pinyin_word(s, mem)
   local n, lower = #s, s:lower()
-  if n < 6 or n > MAX_INPUT or not s:match("^%l+$") then return nil end
+  if n < 6 or n > MAX_INPUT or not s:match("^[%l']+$") then return nil end
   local head = { [1] = true }
   for i = 2, n + 1 do
-    for len = 1, math.min(6, i - 1) do
-      if head[i - len] and SYLLABLES[lower:sub(i - len, i - 1)] then head[i] = true; break end
+    if lower:sub(i - 1, i - 1) == "'" then
+      if head[i - 1] then head[i] = true end
+    else
+      for len = 1, math.min(6, i - 1) do
+        local piece = lower:sub(i - len, i - 1)
+        if piece:find("'", 1, true) then break end
+        if head[i - len] and SYLLABLES[piece] then head[i] = true; break end
+      end
     end
   end
   local tail = { [n + 1] = true }
   for i = n, 1, -1 do
-    for len = 1, 6 do
-      local j = i + len - 1
-      if j > n then break end
-      local syl = lower:sub(i, j)
-      if (SYLLABLES[syl] and tail[j + 1]) or (j == n and PREFIXES[syl]) then tail[i] = true; break end
+    if lower:sub(i, i) == "'" then
+      tail[i] = tail[i + 1]
+    else
+      for len = 1, 6 do
+        local j = i + len - 1
+        if j > n then break end
+        local syl = lower:sub(i, j)
+        if syl:find("'", 1, true) then break end
+        if (SYLLABLES[syl] and tail[j + 1]) or (j == n and PREFIXES[syl]) then tail[i] = true; break end
+      end
     end
   end
   local function cuts(i, j, key)
-    if i > 1 then
-      for _, syl in ipairs(last_syllables(lower, i - 1)) do
-        if absorbs(syl, key) then return true end
+    if i > 1 and lower:sub(i - 1, i - 1) ~= "'" then
+      local left = lower:sub(1, i - 1):match("[^']+$") or ""
+      if #left > 0 then
+        for _, syl in ipairs(last_syllables(left)) do
+          if absorbs(syl, key) then return true end
+        end
       end
     end
-    if j < n then
-      for _, syl in ipairs(last_syllables(key)) do
-        if absorbs(syl, lower:sub(j + 1)) then return true end
+    if j < n and lower:sub(j + 1, j + 1) ~= "'" then
+      local right = lower:sub(j + 1):match("^[^']+") or ""
+      if #right > 0 then
+        for _, syl in ipairs(last_syllables(key)) do
+          if absorbs(syl, right) then return true end
+        end
       end
     end
     return false
   end
   local best = nil
   for i = 1, n do
-    if head[i] then
-      for j = n, i + 3, -1 do
+    if head[i] and lower:sub(i, i) ~= "'" then
+      for j = math.min(n, i + MAX_WORD - 1), i + 3, -1 do
         local key = lower:sub(i, j)
-        local text, is_mixed, from_mem = lookup_word(key, mem)
-        if j - i + 1 <= MAX_WORD and tail[j + 1] and (i > 1 or j < n) and text and not is_mixed
-            and SYLLABLES[key] == nil and (not best or #key > #best.key)
-            and not cuts(i, j, key) then
-          best = { i = i, j = j, key = key, text = text, from_mem = from_mem }
-          break
+        if not key:find("'", 1, true) and tail[j + 1] then
+          local has_other = (i > 1 and lower:sub(1, i - 1):find("[^']") ~= nil)
+              or (j < n and lower:sub(j + 1):find("[^']") ~= nil)
+          if has_other then
+            local text, is_mixed, from_mem = lookup_word(key, mem)
+            if text and not is_mixed and SYLLABLES[key] == nil
+                and (not best or #key > #best.key) and not cuts(i, j, key) then
+              best = { i = i, j = j, key = key, text = text, from_mem = from_mem }
+              break
+            end
+          end
         end
       end
     end
   end
   if not best then return nil end
   local parts = {}
-  if best.i > 1 then
+  local lead_sep = (best.i > 1 and not lower:sub(1, best.i - 1):find("[^']")) and s:sub(1, best.i - 1) or ""
+  local trail_sep = (best.j < n and not lower:sub(best.j + 1):find("[^']")) and s:sub(best.j + 1) or ""
+  if best.i > 1 and lead_sep == "" then
     local p = lower:sub(1, best.i - 1)
     parts[#parts + 1] = { kind = "py", text = p, raw = s:sub(1, best.i - 1) }
   end
   local check_key = full_pinyin(best.key)[1] and best.key or nil
-  parts[#parts + 1] = { kind = "en", text = best.text, raw = s:sub(best.i, best.j), check = check_key, from_mem = best.from_mem }
-  if best.j < n then
+  parts[#parts + 1] = {
+    kind = "en",
+    text = best.text,
+    raw = lead_sep .. s:sub(best.i, best.j) .. trail_sep,
+    preedit = s:sub(best.i, best.j),
+    check = check_key,
+    from_mem = best.from_mem,
+  }
+  if best.j < n and trail_sep == "" then
     local q = lower:sub(best.j + 1)
     parts[#parts + 1] = { kind = "py", text = q, raw = s:sub(best.j + 1) }
   end
@@ -695,38 +805,64 @@ local function pinyin_word(s, mem)
   return parts, (high and Q_EXACT_AMBIG_STRONG or Q_EXACT_AMBIG_WEAK)
 end
 
--- Double-pinyin sentence that happens to parse as valid 2-key DP pairs (optionally plus 1 trailing initial),
--- yet contains a real English word (even-length like wodegemini/woxxydvegedemo, or odd-length like woenglishhlxg).
+-- Double-pinyin sentence that happens to parse as valid 2-key DP pairs (optionally plus 1 trailing initial,
+-- or explicit `'` separators inserted by tap+glide), yet contains a real English word
+-- (even-length like wodegemini/woxxydvegedemo/neon'yhdehkeufu, or odd-length like woenglishhlxg).
 local function dp_pinyin_word(s, dp, mem)
   local n, lower = #s, s:lower()
-  local pat = dp.uses_semicolon and "^[%l;]+$" or "^%l+$"
+  local pat = dp.uses_semicolon and "^[%l';]+$" or "^[%l']+$"
   if n < 6 or n > MAX_INPUT or not s:match(pat) then return nil end
   local head = { [1] = true }
-  for i = 3, n + 1, 2 do
-    if head[i - 2] and dp.codes[lower:sub(i - 2, i - 1)] then head[i] = true end
+  for i = 1, n do
+    if head[i] then
+      if lower:sub(i, i) == "'" then
+        head[i + 1] = true
+      elseif i + 1 <= n and lower:sub(i + 1, i + 1) ~= "'" and dp.codes[lower:sub(i, i + 1)] then
+        head[i + 2] = true
+      end
+    end
   end
-  local tail_exact = full_dp(lower, dp)
+  local tail_exact = { [n + 1] = true }
+  for i = n, 1, -1 do
+    if lower:sub(i, i) == "'" then
+      tail_exact[i] = tail_exact[i + 1]
+    elseif i + 1 <= n and lower:sub(i + 1, i + 1) ~= "'" and tail_exact[i + 2] and dp.codes[lower:sub(i, i + 1)] then
+      tail_exact[i] = true
+    end
+  end
   local tail = { [n + 1] = true }
-  if dp.firsts[lower:sub(n, n)] then tail[n] = true end
-  for i = n - 1, 1, -1 do
-    if tail[i + 2] and dp.codes[lower:sub(i, i + 1)] then tail[i] = true end
+  if lower:sub(n, n) ~= "'" and dp.firsts[lower:sub(n, n)] then tail[n] = true end
+  for i = n, 1, -1 do
+    if lower:sub(i, i) == "'" then
+      tail[i] = tail[i + 1]
+    elseif i + 1 <= n and lower:sub(i + 1, i + 1) ~= "'" and tail[i + 2] and dp.codes[lower:sub(i, i + 1)] then
+      tail[i] = true
+    end
   end
   local best_long, best_short = nil, nil
-  for i = 1, n - 3, 2 do
-    if head[i] then
+  for i = 1, n - 3 do
+    if head[i] and lower:sub(i, i) ~= "'" then
       for j = math.min(n, i + MAX_WORD - 1), i + 3, -1 do
         local key = lower:sub(i, j)
-        if not key:find(";", 1, true) and tail[j + 1] and (i > 1 or j < n) then
-          local text, is_mixed, from_mem = lookup_word(key, mem)
-          if text and not is_mixed then
-            if #key >= 6 then
-              if not best_long or #key > #best_long.key then
-                best_long = { i = i, j = j, key = key, text = text, from_mem = from_mem }
-              end
-              break
-            elseif #key >= 4 and (tail_exact[j + 1] or from_mem) then
-              if not best_short or #key > #best_short.key then
-                best_short = { i = i, j = j, key = key, text = text, from_mem = from_mem }
+        if not key:find("[;']") and tail[j + 1] then
+          local has_other = (i > 1 and lower:sub(1, i - 1):find("[^']") ~= nil)
+              or (j < n and lower:sub(j + 1):find("[^']") ~= nil)
+          if has_other then
+            local text, is_mixed, from_mem = lookup_word(key, mem)
+            if text and not is_mixed then
+              if #key >= 6 then
+                if not best_long or #key > #best_long.key then
+                  best_long = { i = i, j = j, key = key, text = text, from_mem = from_mem }
+                end
+                break
+              elseif #key >= 4 and (tail_exact[j + 1] or from_mem) then
+                -- In all-lowercase valid double-pinyin sentences, do not let 4..5-letter capitalized
+                -- dictionary proper nouns (e.g. "Levi" over le'vi = 了之) hijack Chinese unless memorized.
+                if from_mem or not text:find("%u") then
+                  if not best_short or #key > #best_short.key then
+                    best_short = { i = i, j = j, key = key, text = text, from_mem = from_mem }
+                  end
+                end
               end
             end
           end
@@ -737,13 +873,22 @@ local function dp_pinyin_word(s, dp, mem)
   local chosen = best_long or best_short
   if not chosen then return nil end
   local parts = {}
-  if chosen.i > 1 then
+  local lead_sep = (chosen.i > 1 and not lower:sub(1, chosen.i - 1):find("[^']")) and s:sub(1, chosen.i - 1) or ""
+  local trail_sep = (chosen.j < n and not lower:sub(chosen.j + 1):find("[^']")) and s:sub(chosen.j + 1) or ""
+  if chosen.i > 1 and lead_sep == "" then
     local p = lower:sub(1, chosen.i - 1)
     parts[#parts + 1] = { kind = "py", text = p, raw = s:sub(1, chosen.i - 1) }
   end
   local check_key = full_dp(chosen.key, dp)[1] and chosen.key or nil
-  parts[#parts + 1] = { kind = "en", text = chosen.text, raw = s:sub(chosen.i, chosen.j), check = check_key, from_mem = chosen.from_mem }
-  if chosen.j < n then
+  parts[#parts + 1] = {
+    kind = "en",
+    text = chosen.text,
+    raw = lead_sep .. s:sub(chosen.i, chosen.j) .. trail_sep,
+    preedit = s:sub(chosen.i, chosen.j),
+    check = check_key,
+    from_mem = chosen.from_mem,
+  }
+  if chosen.j < n and trail_sep == "" then
     local q = lower:sub(chosen.j + 1)
     parts[#parts + 1] = { kind = "py", text = q, raw = s:sub(chosen.j + 1) }
   end
@@ -755,51 +900,62 @@ end
 -- (e.g. woxxydvegefeat / woxxydvegefeatu -> 我想要这个feature).
 local function trailing_completions(s, dp, mem, exclude_word)
   local n, lower = #s, s:lower()
-  local pat = (dp and dp.uses_semicolon) and "^[%a;]+$" or "^%a+$"
+  local pat = (dp and dp.uses_semicolon) and "^[%a';]+$" or "^[%a']+$"
   if n < 5 or n > MAX_INPUT or not s:match(pat) then return nil end
+  -- If the entire input is already an exact English word (e.g. "medium"), never tear it into
+  -- a Chinese prefix + trailing English completion (e.g. me + dium -> 么Diumoo).
+  if not lower:find("'", 1, true) then
+    local whole_en, whole_mixed = lookup_word(lower, mem)
+    if whole_en and not whole_mixed then return nil end
+  end
   local head_ok
   if dp then
     head_ok = { [1] = true }
-    for i = 3, n + 1, 2 do
-      if head_ok[i - 2] and not s:sub(i - 2, i - 1):find("%u") and dp.codes[lower:sub(i - 2, i - 1)] then
-        head_ok[i] = true
+    for i = 1, n do
+      if head_ok[i] then
+        if lower:sub(i, i) == "'" then
+          head_ok[i + 1] = true
+        elseif i + 1 <= n and not s:sub(i, i + 1):find("[%u']") and dp.codes[lower:sub(i, i + 1)] then
+          head_ok[i + 2] = true
+        end
       end
     end
   else
     head_ok = { [1] = true }
     for i = 2, n + 1 do
-      for len = 1, math.min(6, i - 1) do
-        if head_ok[i - len] and not s:sub(i - len, i - 1):find("%u") and SYLLABLES[lower:sub(i - len, i - 1)] then
-          head_ok[i] = true
-          break
+      if lower:sub(i - 1, i - 1) == "'" then
+        if head_ok[i - 1] then head_ok[i] = true end
+      else
+        for len = 1, math.min(6, i - 1) do
+          local raw_piece = s:sub(i - len, i - 1)
+          if raw_piece:find("'", 1, true) then break end
+          if head_ok[i - len] and not raw_piece:find("%u") and SYLLABLES[lower:sub(i - len, i - 1)] then
+            head_ok[i] = true
+            break
+          end
         end
       end
     end
   end
   load_words()
-  local whole_is_chinese = false
-  if not s:find("%u") then
-    if dp then
-      whole_is_chinese = full_dp(lower, dp)[1]
-          or (n >= 3 and n % 2 == 1 and full_dp(lower:sub(1, n - 1), dp)[1] and dp.firsts[lower:sub(n, n)])
-    else
-      whole_is_chinese = full_pinyin_prefix(lower)
-    end
-  end
+  local whole_is_chinese = (not s:find("%u")) and whole_cn_with_seps(lower, dp) or false
   local max_plen = math.min(MAX_COMPLETION_PREFIX, n - 2)
   for plen = max_plen, MIN_COMPLETION_PREFIX, -1 do
     local cut = n - plen
-    if head_ok[cut + 1] then
+    if head_ok[cut + 1] and lower:sub(1, cut):find("[^']") ~= nil then
       local en_raw = s:sub(cut + 1)
       local en_lower = lower:sub(cut + 1)
       if en_raw:match("^%a+$") then
         local has_upper = en_raw:find("%u") ~= nil
         local cuts_syllable = false
-        if not dp and not has_upper then
-          for _, syl in ipairs(last_syllables(lower, cut)) do
-            if absorbs(syl, en_lower) then
-              cuts_syllable = true
-              break
+        if not dp and not has_upper and lower:sub(cut, cut) ~= "'" then
+          local left = lower:sub(1, cut):match("[^']+$") or ""
+          if #left > 0 then
+            for _, syl in ipairs(last_syllables(left)) do
+              if absorbs(syl, en_lower) then
+                cuts_syllable = true
+                break
+              end
             end
           end
         end
@@ -932,28 +1088,31 @@ local function render_parts(env, parts, seg)
   for _, part in ipairs(parts) do
     local raw = part.raw or part.text
     if part.check then
-      if not part.from_mem then
-        local _, kind = convert_cached(env, part.check, seg)
-        if kind ~= "sentence" and kind ~= "completion" and kind ~= false then
-          if env.double_pinyin or (#part.check >= 6 and kind == "user_phrase") then
-            demote = true
-          else
-            return nil
-          end
+      -- Even when memorized (`from_mem`), if an all-lowercase span inside a valid Chinese sentence
+      -- matches a real Chinese dictionary phrase (e.g. `name` -> 那么, `women` -> 我们, `like` -> 立刻),
+      -- cap the mixed candidate at #2 so it never hijacks the natural Chinese sentence (#1).
+      local _, kind = convert_cached(env, part.check, seg)
+      if kind ~= "sentence" and kind ~= "completion" and kind ~= false then
+        if part.from_mem or env.double_pinyin or (#part.check >= 6 and kind == "user_phrase") then
+          demote = true
+        else
+          return nil
         end
       end
       if raw:find("%u") then has_explicit_upper = true end
       out[#out + 1] = part.text
-      rendered_parts[#rendered_parts + 1] = { kind = "e", raw = raw, text = part.text, preedit = raw }
+      rendered_parts[#rendered_parts + 1] = { kind = "e", raw = raw, text = part.text, preedit = part.preedit or raw }
     elseif part.kind == "en" then
       if raw:find("%u") then has_explicit_upper = true end
       out[#out + 1] = part.text
-      rendered_parts[#rendered_parts + 1] = { kind = "e", raw = raw, text = part.text, preedit = raw }
+      rendered_parts[#rendered_parts + 1] = { kind = "e", raw = raw, text = part.text, preedit = part.preedit or raw }
     else
-      local text, _, cn_preedit = convert_cached(env, part.text, seg)
+      local query_piece = part.text:gsub("^'+", ""):gsub("'+$", "")
+      if query_piece == "" then return nil end
+      local text, _, cn_preedit = convert_cached(env, query_piece, seg)
       if not text then return nil end
       out[#out + 1] = text
-      rendered_parts[#rendered_parts + 1] = { kind = "p", raw = raw, text = text, preedit = cn_preedit or raw }
+      rendered_parts[#rendered_parts + 1] = { kind = "p", raw = raw, text = text, preedit = cn_preedit or query_piece }
     end
   end
   return table.concat(out), demote, rendered_parts, has_explicit_upper
@@ -1294,14 +1453,15 @@ local function translator(input, seg, env)
   -- Trailing English prefix completion (e.g. woxxydvegefeat -> 我想要这个feature; wodegemi -> 我的Gemini).
   local py_prefix, py_raw, en_raw, completions, ambiguous_cn = trailing_completions(input, dp, mem, matched_tail_word)
   if py_prefix and completions then
-    local cn, _, cn_preedit = convert_cached(env, py_prefix, seg)
+    local query_prefix = py_prefix:gsub("^'+", ""):gsub("'+$", "")
+    local cn, _, cn_preedit = query_prefix ~= "" and convert_cached(env, query_prefix, seg) or nil
     if cn then
       local limit = MAX_COMPLETIONS
       local q = ambiguous_cn and Q_COMPLETION_AMBIG or Q_COMPLETION_CLEAR
       for idx = 1, math.min(limit, #completions) do
         local w = completions[idx]
         emit(cn .. w, q - (idx - 1) * 0.1, {
-          { kind = "p", raw = py_raw, text = cn, preedit = cn_preedit or py_raw },
+          { kind = "p", raw = py_raw, text = cn, preedit = cn_preedit or query_prefix },
           { kind = "e", raw = en_raw, text = w, preedit = en_raw },
         })
       end

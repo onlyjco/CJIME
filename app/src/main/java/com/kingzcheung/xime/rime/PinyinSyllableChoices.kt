@@ -22,6 +22,8 @@ data class PinyinSyllableChoices(
     val letterGroup: String? = null,
     /** Syllables already chosen in a row; [options] then belong to the next syllable (or the last one). */
     val chosen: Int = 0,
+    /** Most recently locked syllable label (e.g. "bi"), shown on the left rail when [options] advanced to the next syllable. */
+    val lastChosenPinyin: String? = null,
 ) {
     val labels: List<String> get() = letterGroup?.map { it.toString() } ?: options.map { it.pinyin }
     val selectedIndex: Int get() = letterGroup?.indexOf(inputText) ?: options.indexOfFirst { it.selected }

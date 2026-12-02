@@ -897,9 +897,11 @@ class RimeEngine {
         val options = if (group == null) parsePinyinSyllableOptions(nativePinyinSyllableOptions(), input, confirmed)
             else emptyList()
         if (group == null && options.isEmpty()) return@locked null
+        val chosenCount = if (group == null) nativePinyinSyllablesChosen() else 0
         PinyinSyllableChoices(0L, nativeGetCurrentSchema().orEmpty(), expectedRevision, input,
             confirmed, snapshot.getOrNull(3).orEmpty(), options, group,
-            chosen = if (group == null) nativePinyinSyllablesChosen() else 0)
+            chosen = chosenCount,
+            lastChosenPinyin = if (chosenCount > 0) nativeLastChosenPinyinSyllable()?.takeIf { it.isNotEmpty() } else null)
     }
 
     /** Takes back the last chosen syllable; null when none is chosen or the choices are stale. */
@@ -1050,6 +1052,7 @@ class RimeEngine {
     private external fun nativeSelectPinyinSyllable(expectedInput: String, expectedSchema: String,
         start: Int, end: Int, syllableId: Int): Boolean
     private external fun nativePinyinSyllablesChosen(): Int
+    private external fun nativeLastChosenPinyinSyllable(): String?
     private external fun nativeUndoPinyinSyllable(expectedInput: String, expectedSchema: String): Boolean
     private external fun nativeSetCaret(caret: Int)
 
