@@ -278,4 +278,14 @@ class OnlineSpeechApiTest {
             assertTrue(server.paths.isEmpty())
         }
     }
+
+    @Test fun `在线前文自动剔除邮箱验证码和长号码但保留普通日期数字`() {
+        val stripped = OnlineSpeechApi.extractDialogContext(
+            "我的邮箱 test.user@example.com 验证码：482910 卡号 6222021234567890 明天3点发1.16版本"
+        )
+        assertFalse(stripped, stripped.contains("example.com"))
+        assertFalse(stripped, stripped.contains("482910"))
+        assertFalse(stripped, stripped.contains("622202"))
+        assertTrue(stripped, stripped.contains("明天3点发1.16版本"))
+    }
 }

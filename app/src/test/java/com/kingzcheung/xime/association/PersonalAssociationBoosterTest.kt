@@ -146,4 +146,18 @@ class PersonalAssociationBoosterTest {
             dir2.deleteRecursively()
         }
     }
+
+    @Test
+    fun forgetWordClearsBothBoostsAndPenalties() {
+        PersonalAssociationBooster.recordSelection(
+            tempDir, sessionId = 20L, contextText = "联系", pickedWord = "错名", shownWords = listOf("错名"),
+        )
+        PersonalAssociationBooster.noteAssociationUndone(tempDir, sessionId = 20L, deletedChar = "名")
+        assertTrue(PersonalAssociationBooster.stats(tempDir).boostCount >= 1)
+        assertTrue(PersonalAssociationBooster.stats(tempDir).penaltyCount >= 1)
+
+        assertEquals(true, PersonalAssociationBooster.forgetWord(tempDir, "错名"))
+        assertEquals(0, PersonalAssociationBooster.stats(tempDir).boostCount)
+        assertEquals(0, PersonalAssociationBooster.stats(tempDir).penaltyCount)
+    }
 }

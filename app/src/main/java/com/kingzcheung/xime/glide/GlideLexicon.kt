@@ -464,7 +464,7 @@ object GlideLexicon {
         } else {
             doublePinyin
         }
-        val params = if (personalCalibration) PersonalGlideCalibration.params(context.applicationContext.filesDir)
+        val params = if (personalCalibration) PersonalGlideCalibration.params(context.applicationContext.filesDir, schemaKey)
             else SyllableGlideParams()
         return cachedDecoder(
             cacheKind,

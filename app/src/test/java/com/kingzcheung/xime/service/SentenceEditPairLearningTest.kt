@@ -242,4 +242,27 @@ class SentenceEditPairLearningTest {
         assertEquals(0.5, decayed.chosenScore, 1e-3)
         assertEquals(ln(1.5), decayed.bias, 1e-3)
     }
+
+    @Test
+    fun forgetWordRemovesMatchingContextPairsFromDisk() {
+        val store = SentenceEditPairLearning.Store()
+        val rimeDir = tempFolder.newFolder("rime_forget")
+        store.onSentenceEditApplied(
+            sessionId = 601L,
+            schemaGroup = SentenceEditPairLearning.SCHEMA_DP,
+            leftCommittedCtx = "",
+            sentenceBefore = "我们要去张山家",
+            start = 4,
+            end = 6,
+            originalWord = "张山",
+            chosenWord = "张三",
+            sentenceAfter = "我们要去张三家",
+        )
+        assertEquals(1, store.onCommitted(rimeDir, 601L, "我们要去张三家", incognito = false))
+        assertEquals(1, store.loadRecords(rimeDir).size)
+
+        assertEquals(true, store.forgetWord(rimeDir, "张三"))
+        assertTrue(store.loadRecords(rimeDir).isEmpty())
+        assertFalse(store.forgetWord(rimeDir, "张三"))
+    }
 }

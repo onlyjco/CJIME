@@ -382,6 +382,26 @@ internal object SentenceEditPairLearning {
             }
         }
 
+        @Synchronized
+        fun forgetWord(rimeUserDir: File, word: String): Boolean {
+            val target = word.trim()
+            if (target.isEmpty()) return false
+            val file = File(rimeUserDir, FILE_NAME)
+            if (!file.isFile) return false
+            val records = loadRecordsLocked(file)
+            val before = records.size
+            val iter = records.entries.iterator()
+            while (iter.hasNext()) {
+                val rec = iter.next().value
+                if (rec.wordA == target || rec.wordB == target) {
+                    iter.remove()
+                }
+            }
+            if (records.size == before) return false
+            saveRecordsLocked(file, records)
+            return true
+        }
+
         private fun loadRecordsLocked(file: File): LinkedHashMap<PairKey, PairRecord> {
             val out = LinkedHashMap<PairKey, PairRecord>()
             if (!file.isFile) return out
@@ -500,6 +520,9 @@ internal object SentenceEditPairLearning {
     fun discardSession(sessionId: Long) = defaultStore.discardSession(sessionId)
 
     fun discardAll() = defaultStore.discardAll()
+
+    fun forgetWord(rimeUserDir: File, word: String): Boolean =
+        defaultStore.forgetWord(rimeUserDir, word)
 
     fun takeConfirmedEdits(
         sessionId: Long,

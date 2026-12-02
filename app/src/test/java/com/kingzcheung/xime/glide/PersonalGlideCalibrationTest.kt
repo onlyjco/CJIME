@@ -365,4 +365,25 @@ class PersonalGlideCalibrationTest {
         val deltaBad = PersonalGlideCalibration.candidateCostDelta(tempDir, flypy.id, badCode, listOf(badCode, goodCode))
         assertTrue("Expected badCode penalty > 0 after confirm-then-delete-retype, was $deltaBad", deltaBad > 0f)
     }
+
+    @Test
+    fun forgetWordClearsGlidePhrasesAndParamsIsolatePinyinFromDoublePinyin() {
+        val (xs, ys, ts) = trace("nhuj")
+        PersonalGlideCalibration.noteDispatched(601L, flypy.id, "p", keyboard, xs, ys, ts, "nhuj")
+        PersonalGlideCalibration.onCommitted(tempDir, 601L, flypy.id, "nhuj", "错词测试")
+        assertEquals("错词测试", PersonalGlideCalibration.phraseTextOf(tempDir, flypy.id, "nhuj"))
+        assertTrue(PersonalGlideCalibration.forgetWord(tempDir, "错词测试"))
+        assertEquals(null, PersonalGlideCalibration.phraseTextOf(tempDir, flypy.id, "nhuj"))
+
+        // 写入仅针对全拼的自定义参数，验证双拼侧参数不受影响。
+        val dir2 = Files.createTempDirectory("personal_glide_scoped_").toFile()
+        try {
+            File(dir2, "personal_glide_params_pinyin.properties").writeText("hitWeight=1.95\n", Charsets.UTF_8)
+            assertEquals(1.95f, PersonalGlideCalibration.params(dir2, "pinyin").hitWeight, 1e-4f)
+            assertEquals(SyllableGlide.HIT_WEIGHT, PersonalGlideCalibration.params(dir2, flypy.id).hitWeight, 1e-4f)
+        } finally {
+            PersonalGlideCalibration.clear(dir2)
+            dir2.deleteRecursively()
+        }
+    }
 }

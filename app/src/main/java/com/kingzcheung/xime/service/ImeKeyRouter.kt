@@ -3751,11 +3751,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 "ForgetCandidate: text='$text' display=$displayIndex engine=$engineIndex result=$result"
             )
             if (result == 2 && demoteEnglishWord(text)) return@postRimeJob
-            if (result != 0) {
+            val auxForgot = if (result != 0) forgetAuxiliaryLearning(text) else false
+            val effectiveResult = if (result == 2 && auxForgot) 1 else result
+            if (effectiveResult != 0) {
                 withEditor {
                     service.updateUI()
                 }
-                showForgetResult(text, result)
+                showForgetResult(text, effectiveResult)
             }
         }
     }
@@ -3890,11 +3892,24 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             )
             if (result == 2 && demoteEnglishWord(text)) return@postRimeJob
             if (result == 0) return@postRimeJob
+            val auxForgot = forgetAuxiliaryLearning(text)
+            val effectiveResult = if (result == 2 && auxForgot) 1 else result
             withEditor {
                 service.updateUI()
             }
-            showForgetResult(text, result)
+            showForgetResult(text, effectiveResult)
         }
+    }
+
+    /** 长按忘词同步清理句内上下文词对、个人联想正负表和滑行短语偏好，防止删后从辅助存储复活。 */
+    private fun forgetAuxiliaryLearning(text: String): Boolean {
+        if (text.isEmpty()) return false
+        val filesDir = service.filesDir
+        val rimeDir = java.io.File(filesDir, "rime")
+        val f1 = runCatching { SentenceEditPairLearning.forgetWord(rimeDir, text) }.getOrDefault(false)
+        val f2 = runCatching { com.kingzcheung.xime.association.PersonalAssociationBooster.forgetWord(filesDir, text) }.getOrDefault(false)
+        val f3 = runCatching { com.kingzcheung.xime.glide.PersonalGlideCalibration.forgetWord(filesDir, text) }.getOrDefault(false)
+        return f1 || f2 || f3
     }
 
     /**

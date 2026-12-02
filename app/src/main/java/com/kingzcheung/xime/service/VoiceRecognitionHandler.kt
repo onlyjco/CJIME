@@ -159,7 +159,11 @@ class VoiceRecognitionHandler(
         recentDictation = ""
         dictationCaret = null
 
-        textBeforeVoiceInput = getInputConnection()?.getTextBeforeCursor(1000, 0)?.toString() ?: ""
+        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active ||
+            com.kingzcheung.xime.settings.IncognitoState.passwordField ||
+            com.kingzcheung.xime.settings.IncognitoState.sensitiveEditor
+        // 私密/无痕字段在读取前即拦截，绝不拉取光标前 1,000 字符进本地缓存或在线上下文。
+        textBeforeVoiceInput = if (privateSession) "" else (getInputConnection()?.getTextBeforeCursor(1000, 0)?.toString() ?: "")
         textLengthBeforeVoiceInput = textBeforeVoiceInput.length
         voiceStartCursor = cursorOf(getInputConnection())
 
@@ -174,9 +178,6 @@ class VoiceRecognitionHandler(
 
         smoothedAmplitude = 0f
         recognitionStartedAt = System.currentTimeMillis()
-        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active ||
-            com.kingzcheung.xime.settings.IncognitoState.passwordField ||
-            com.kingzcheung.xime.settings.IncognitoState.sensitiveEditor
         speechRecognitionManager.onlineSpeechInputContext = com.kingzcheung.xime.speech.OnlineSpeechApi.SpeechInputContext(
             textBeforeCursor = if (privateSession) "" else textBeforeVoiceInput,
             privateSession = privateSession,

@@ -224,6 +224,37 @@ object PersonalAssociationBooster {
         if (penaltyChanged) saveEntries(File(dir, PENALTIES_FILE), penalties)
     }
 
+    /** 统一忘词入口：移除个人联想正负反馈中指向该词的条目，避免长按忘词后从联想复活。 */
+    @Synchronized
+    fun forgetWord(dir: File, word: String): Boolean {
+        val target = cleanChineseWord(word)
+        if (target.isEmpty()) return false
+        ensureLoaded(dir)
+        var boostRemoved = false
+        val bIter = boosts.entries.iterator()
+        while (bIter.hasNext()) {
+            val entry = bIter.next().value
+            if (entry.word == target) {
+                bIter.remove()
+                removeFromIndexLocked(boostsByCtx, entry)
+                boostRemoved = true
+            }
+        }
+        var penaltyRemoved = false
+        val pIter = penalties.entries.iterator()
+        while (pIter.hasNext()) {
+            val entry = pIter.next().value
+            if (entry.word == target) {
+                pIter.remove()
+                removeFromIndexLocked(penaltiesByCtx, entry)
+                penaltyRemoved = true
+            }
+        }
+        if (boostRemoved) saveEntries(File(dir, BOOSTS_FILE), boosts)
+        if (penaltyRemoved) saveEntries(File(dir, PENALTIES_FILE), penalties)
+        return boostRemoved || penaltyRemoved
+    }
+
     /**
      * 将本机个人联想权重叠加到 [NgramFusionEngine.fuseCandidates] 的概率分中。
      * - 改四层累加为「最长匹配主导 + 浅层微弱确认」并封顶，防止 1+2+3+4 字重复堆叠压死公共语料；

@@ -31,6 +31,8 @@ object PersonalGlideCalibration {
     private const val CONFUSIONS_FILE = "personal_glide_confusions.tsv"
     private const val SAMPLES_FILE = "personal_glide_samples.tsv"
     private const val PARAMS_FILE = "personal_glide_params.properties"
+    private const val PARAMS_DP_FILE = "personal_glide_params_dp.properties"
+    private const val PARAMS_PINYIN_FILE = "personal_glide_params_pinyin.properties"
 
     private const val MAX_PHRASES = 1500
     private const val MAX_CONFUSIONS = 400
@@ -114,6 +116,8 @@ object PersonalGlideCalibration {
     private val localConfusions = HashMap<String, Int>()
     private val samples = ArrayList<SampleEntry>()
     @Volatile private var currentParams: SyllableGlideParams = SyllableGlideParams()
+    @Volatile private var currentDpParams: SyllableGlideParams = SyllableGlideParams()
+    @Volatile private var currentPinyinParams: SyllableGlideParams = SyllableGlideParams()
     @Volatile private var pendingGlide: PendingGlide? = null
     @Volatile private var lastCommittedGlide: PendingGlide? = null
     private val recentPendingGlides = ArrayDeque<PendingGlide>(4)
@@ -145,16 +149,42 @@ object PersonalGlideCalibration {
         localConfusions.clear()
         samples.clear()
         currentParams = loadParams(File(dir, PARAMS_FILE))
+        currentDpParams = if (File(dir, PARAMS_DP_FILE).isFile) loadParams(File(dir, PARAMS_DP_FILE)) else currentParams
+        currentPinyinParams = if (File(dir, PARAMS_PINYIN_FILE).isFile) loadParams(File(dir, PARAMS_PINYIN_FILE)) else currentParams
         loadOffsets(File(dir, OFFSETS_FILE))
         loadPhrases(File(dir, PHRASES_FILE))
         loadConfusions(File(dir, CONFUSIONS_FILE))
         loadSamples(File(dir, SAMPLES_FILE))
     }
 
+    private fun isPinyinSchemaKey(schemaKey: String): Boolean =
+        schemaKey == "pinyin" || schemaKey.startsWith("pinyin_")
+
+    private fun paramsFileNameFor(schemaKey: String): String =
+        if (isPinyinSchemaKey(schemaKey)) PARAMS_PINYIN_FILE else PARAMS_DP_FILE
+
     @Synchronized
-    fun params(dir: File): SyllableGlideParams {
+    fun params(dir: File, schemaKey: String = ""): SyllableGlideParams {
         ensureLoaded(dir)
-        return currentParams
+        return when {
+            schemaKey.isEmpty() -> currentParams
+            isPinyinSchemaKey(schemaKey) -> currentPinyinParams
+            else -> currentDpParams
+        }
+    }
+
+    /** 统一忘词入口：按词面移除已学滑行短语偏好，避免长按忘词后从滑行短语中复活。 */
+    @Synchronized
+    fun forgetWord(dir: File, word: String): Boolean {
+        val target = word.trim()
+        if (target.isEmpty()) return false
+        ensureLoaded(dir)
+        val keysToRemove = phrases.entries.filter { it.value.text == target }.map { it.key }
+        if (keysToRemove.isEmpty()) return false
+        keysToRemove.forEach { phrases.remove(it) }
+        phraseRevisionCounter.incrementAndGet()
+        savePhrases(File(dir, PHRASES_FILE))
+        return true
     }
 
     @Synchronized
@@ -555,6 +585,8 @@ object PersonalGlideCalibration {
             localConfusions.clear()
             samples.clear()
             currentParams = SyllableGlideParams()
+            currentDpParams = SyllableGlideParams()
+            currentPinyinParams = SyllableGlideParams()
             pendingGlide = null
             lastCommittedGlide = null
             recentPendingGlides.clear()
@@ -565,7 +597,10 @@ object PersonalGlideCalibration {
             paramsRevisionCounter.incrementAndGet()
         }
         synchronized(sampleDiskLock) {
-            listOf(OFFSETS_FILE, PHRASES_FILE, CONFUSIONS_FILE, SAMPLES_FILE, PARAMS_FILE).forEach {
+            listOf(
+                OFFSETS_FILE, PHRASES_FILE, CONFUSIONS_FILE, SAMPLES_FILE,
+                PARAMS_FILE, PARAMS_DP_FILE, PARAMS_PINYIN_FILE,
+            ).forEach {
                 File(dir, it).delete()
             }
         }
@@ -601,10 +636,13 @@ object PersonalGlideCalibration {
     @Synchronized
     fun resetParams(dir: File): Boolean {
         ensureLoaded(dir)
-        val file = File(dir, PARAMS_FILE)
-        val hadCustom = file.isFile || currentParams != SyllableGlideParams()
-        currentParams = SyllableGlideParams()
-        file.delete()
+        val files = listOf(File(dir, PARAMS_FILE), File(dir, PARAMS_DP_FILE), File(dir, PARAMS_PINYIN_FILE))
+        val def = SyllableGlideParams()
+        val hadCustom = files.any { it.isFile } || currentParams != def || currentDpParams != def || currentPinyinParams != def
+        currentParams = def
+        currentDpParams = def
+        currentPinyinParams = def
+        files.forEach { it.delete() }
         paramsRevisionCounter.incrementAndGet()
         return hadCustom
     }
@@ -612,6 +650,7 @@ object PersonalGlideCalibration {
     /**
      * 使用本机累计确认/纠错的真实轨迹做离线坐标回放调参：
      * 采用 80/20 留出验证 + 局部坐标搜索，仅在验证集确实提升且总命中不退化时才写回参数，避免小样本过拟合。
+     * 参数按「全拼 / 固定双键」分文件保存，避免不同输入方案互相带偏。
      */
     @Synchronized
     fun tuneFromHistory(
@@ -621,9 +660,11 @@ object PersonalGlideCalibration {
         syllables: List<String>,
     ): TuneResult {
         ensureLoaded(dir)
+        val isPinyin = isPinyinSchemaKey(schemaKey)
+        val scopedBaseline = if (isPinyin) currentPinyinParams else currentDpParams
         val targetSamples = samples.filter { it.schema == schemaKey && it.code.length >= 4 }.takeLast(200)
         if (targetSamples.size < 12) {
-            val r = evaluateSamples(targetSamples, keyboard, syllables, currentParams)
+            val r = evaluateSamples(targetSamples, keyboard, syllables, scopedBaseline)
             return TuneResult(targetSamples.size, r.first, r.first, r.second, r.second, updated = false)
         }
         // 分层抽取 20% 留出验证集，兼顾早期与近期样本。
@@ -632,7 +673,7 @@ object PersonalGlideCalibration {
         targetSamples.forEachIndexed { idx, sample ->
             if (idx % 5 == 4) valSet.add(sample) else trainSet.add(sample)
         }
-        val baseline = currentParams
+        val baseline = scopedBaseline
         val baseTrain = evaluateSamples(trainSet, keyboard, syllables, baseline)
         val baseVal = evaluateSamples(valSet, keyboard, syllables, baseline)
         val baseTotalTop1 = baseTrain.first + baseVal.first
@@ -697,8 +738,9 @@ object PersonalGlideCalibration {
             (candTotalTop1 > baseTotalTop1 || (candTotalTop1 == baseTotalTop1 && candTotalTop3 > baseTotalTop3)) &&
             (candVal.first > baseVal.first || candVal.second > baseVal.second || bestTrainScore.first >= baseTrain.first + 2)
         if (improved) {
+            if (isPinyin) currentPinyinParams = bestTrainParams else currentDpParams = bestTrainParams
             currentParams = bestTrainParams
-            saveParams(File(dir, PARAMS_FILE), bestTrainParams)
+            saveParams(File(dir, paramsFileNameFor(schemaKey)), bestTrainParams)
             paramsRevisionCounter.incrementAndGet()
             return TuneResult(targetSamples.size, baseTotalTop1, candTotalTop1, baseTotalTop3, candTotalTop3, updated = true)
         }

@@ -89,7 +89,9 @@ object BackupManager {
             relative == "t9_glide_choices.txt" ||
             relative == "personal_glide_offsets.tsv" || relative == "personal_glide_phrases.tsv" ||
             relative == "personal_glide_confusions.tsv" || relative == "personal_glide_samples.tsv" ||
-            relative == "personal_glide_params.properties" -> personal
+            relative == "personal_glide_params.properties" ||
+            relative == "personal_glide_params_dp.properties" ||
+            relative == "personal_glide_params_pinyin.properties" -> personal
         // 手写：边写边学的模板和训练页录的样本
         relative in HANDWRITING_FILES -> personal
         else -> false

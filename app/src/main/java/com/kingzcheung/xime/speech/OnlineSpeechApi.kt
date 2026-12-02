@@ -433,12 +433,28 @@ object OnlineSpeechApi {
         return hotwords to dialogCtx
     }
 
+    private val SENSITIVE_EMAIL_REGEX = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+    private val SENSITIVE_LABELED_CODE_REGEX = Regex(
+        "(?i)(?:验证码|校验码|动态码|口令|密码|取件码|安全码|otp|pin|code|passcode)\\s*[:：是为]?\\s*[A-Za-z0-9]{4,8}"
+    )
+    private val SENSITIVE_LONG_NUMBER_REGEX = Regex("(?<!\\d)(?:\\d[ -]?){11,19}(?!\\d)")
+    private val SENSITIVE_STANDALONE_OTP_REGEX = Regex("(?<!\\d)\\d{6}(?!\\d)")
+
     internal fun extractDialogContext(textBeforeCursor: String, maxCodePoints: Int = MAX_DIALOG_CONTEXT_CODEPOINTS): String {
-        val cleaned = textBeforeCursor
+        val raw = textBeforeCursor
             .replace('\r', '\n')
             .trimEnd()
             .substringAfterLast('\n')
             .filterNot { it.isISOControl() }
+            .trim()
+        if (raw.isEmpty()) return ""
+        // 剔除邮箱、长串号码（卡号/手机号/证件号）及验证码片段，避免普通输入框中的敏感信息进入在线 dialog_ctx。
+        val cleaned = raw
+            .replace(SENSITIVE_EMAIL_REGEX, " ")
+            .replace(SENSITIVE_LABELED_CODE_REGEX, " ")
+            .replace(SENSITIVE_LONG_NUMBER_REGEX, " ")
+            .replace(SENSITIVE_STANDALONE_OTP_REGEX, " ")
+            .replace(Regex("\\s+"), " ")
             .trim()
         if (cleaned.isEmpty()) return ""
         val totalCp = cleaned.codePointCount(0, cleaned.length)
