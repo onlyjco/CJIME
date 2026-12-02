@@ -47,6 +47,34 @@ internal object KeyboardKeyMetrics {
         return kotlin.math.floor((x - cells.left) / cells.cellWidth).toInt().coerceIn(0, count - 1)
     }
 
+    /**
+     * 带默认项（如九键长按中间数字、26 键居中大写）的滑动选择映射：
+     * 手指停在按下点 [anchorX] 时仍选默认项；向左右滑动时，把手指到菜单边缘的剩余距离线性映射到
+     * 默认项中心到菜单边缘的距离，确保边缘键（如九键 3/6/9、4/7）在屏幕内就能顺滑够到最外侧符号；
+     * 居中键上两边距离相等，仍保持 1:1 格宽手感。
+     */
+    fun longPressAnchoredSelectionX(
+        fingerX: Float,
+        anchorX: Float,
+        cells: LongPressMenuCells,
+        defaultIndex: Int,
+    ): Float {
+        val defaultCenterX = cells.left + (defaultIndex + 0.5f) * cells.cellWidth
+        val dx = fingerX - anchorX
+        if (dx == 0f || cells.width <= 0f) return defaultCenterX
+        val menuLeft = cells.left
+        val menuRight = cells.left + cells.width
+        return if (dx > 0f) {
+            val menuSpan = (menuRight - defaultCenterX).coerceAtLeast(0f)
+            val fingerSpan = menuRight - anchorX
+            if (fingerSpan <= 0f) menuRight else defaultCenterX + dx * (menuSpan / fingerSpan)
+        } else {
+            val menuSpan = (defaultCenterX - menuLeft).coerceAtLeast(0f)
+            val fingerSpan = anchorX - menuLeft
+            if (fingerSpan <= 0f) menuLeft else defaultCenterX + dx * (menuSpan / fingerSpan)
+        }
+    }
+
     fun contentScale(widthDp: Float, heightDp: Float): Float {
         // Compose 按像素分配等权行列，兄弟键可能相差不足 1dp；字号不能跟着逐键抖动。
         val scale = adaptiveKeyContentScale(minOf(widthDp, heightDp))

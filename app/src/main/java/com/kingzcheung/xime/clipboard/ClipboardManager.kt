@@ -572,6 +572,17 @@ class ClipboardManager private constructor(private val context: Context) {
                     .onFailure { Log.e(TAG, "Could not remove duplicate clipboard records", it) }
             }
             deleteExpiredSensitive()
+            runCatching {
+                val empty = dao.observeAll().first().isEmpty()
+                val seedItems = ClipboardOnboardingDefaults.consumeClipboardSeed(context, empty)
+                if (seedItems.isNotEmpty()) {
+                    // 写入 1 分钟前的时间戳，避免触发「刚复制」候选栏弹窗，同时保持由上到下顺序与完整拼音检索键。
+                    val baseTime = System.currentTimeMillis() - 60_000L
+                    seedItems.forEachIndexed { index, text ->
+                        dao.upsert(text, baseTime - index * 1_000L, searchKey(text), sensitive = false)
+                    }
+                }
+            }.onFailure { Log.e(TAG, "Could not seed onboarding clipboard records", it) }
             trimHistoryNow()
             limitsReady.complete(Unit)
             scope.launch { dao.observeUnpinnedCount().collect { _unpinnedCount.value = it } }

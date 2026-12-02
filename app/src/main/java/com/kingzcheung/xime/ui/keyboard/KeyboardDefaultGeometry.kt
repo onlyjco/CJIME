@@ -15,6 +15,8 @@ internal data class LetterKeyboardDefaults(
     val floating: Boolean = false,
     val calibratedMaxCellWidthDp: Float? = null,
     val maximumHeightDp: Int? = null,
+    /** 竖屏手机默认高度（屏高 × 35%，含数字行增量）：用于让 26 键与九键默认高度对齐，宽屏/平板自动淡出不影响方键帽。 */
+    val preferredHeightDp: Int? = null,
 )
 
 /** Grouped and reordered alphabetic derivatives share the same default physical frame. */
@@ -23,6 +25,7 @@ internal fun letterKeyboardDefaults(
     split: Boolean = false,
     physicalMetrics: KeyboardPhysicalMetrics? = null,
     maximumHeightDp: Int? = null,
+    preferredHeightDp: Int? = null,
 ): LetterKeyboardDefaults? {
     if ((!isAsciiMode && profile.layout.kind !in setOf(LayoutKind.ALPHABETIC, LayoutKind.MERGED)) || split) return null
     val schemaId = (profile.engineProfile as? EngineProfile.Rime)?.schemaId.orEmpty()
@@ -31,7 +34,7 @@ internal fun letterKeyboardDefaults(
     if (standardLetterRowGeometry(rows, 1f, custom != null, false) == null && !tenColumnLetterRows(rows)) return null
     val (x, y) = KeysConfigHelper.getKeyboardKeyConfig().spacingFor("qwerty")
     val pitch = physicalMetrics?.dpFromMillimeters(CALIBRATED_QWERTY_PITCH_MM)
-    return LetterKeyboardDefaults(availableHeightDp, x, y, floating, pitch, maximumHeightDp)
+    return LetterKeyboardDefaults(availableHeightDp, x, y, floating, pitch, maximumHeightDp, preferredHeightDp)
 }
 
 /**
@@ -80,7 +83,15 @@ internal fun defaultLetterKeyboardSize(
     // No four-row geometry can fit below the toolbar plus four 1dp rows. Preserve
     // horizontal usability rather than collapsing to a 1dp strip in this degenerate case.
     if (heightBudget < 56f) return ProtectedKeyboardSize(preferred, heightBudget.toInt(), 0)
-    val minRow = ((heightBudget - 52f) / 4f).coerceIn(1f, 56f)
+    // 手机竖屏（宽 <= 480dp）下让 26 键默认行高与九键（屏高 × 35%）对齐，避免中英切换时键盘上下跳动；
+    // 宽度在 480..600dp 间平滑淡出至原 56dp 下限，平板/折叠屏展开与横屏保持原方键帽规则不变。
+    val phonePreferredRow = defaults.preferredHeightDp?.takeIf { it > 0 && !defaults.floating }?.let { target ->
+        val t = ((available - 480f) / 120f).coerceIn(0f, 1f)
+        val phoneWeight = 1f - t * t * (3f - 2f * t)
+        val targetRow = ((target.coerceAtMost(heightBudget.toInt()) - 52f) / 4f).coerceAtLeast(56f)
+        56f + (targetRow - 56f) * phoneWeight
+    } ?: 56f
+    val minRow = ((heightBudget - 52f) / 4f).coerceIn(1f, phonePreferredRow)
     val policy = KeyVisualPolicy.Qwerty.copy(maxKeyWidth = Float.MAX_VALUE)
     val capAspect = defaultLetterCapAspect(availableHeight)
 

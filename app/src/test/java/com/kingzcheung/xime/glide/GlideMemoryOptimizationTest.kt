@@ -317,4 +317,40 @@ class GlideMemoryOptimizationTest {
         tracker.recordTypedLetters(4, fromGlide = true)
         assertEquals(listOf(2 until 7), tracker.sync("v'vevh", "v've'vh", isComposing = true))
     }
+
+    @Test
+    fun glideUnderlineTrackerPreservesMiddleUnderlinesWhenPreeditEditInsertsApostrophes() {
+        val tracker = com.kingzcheung.xime.service.GlideUnderlineTracker()
+        // 1. Glide 4-syllable code without apostrophes in rawInput
+        tracker.recordTypedLetters(8, fromGlide = true)
+        assertEquals(listOf(0 until 11), tracker.sync("womkxyyq", "wo'mk'xy'yq", isComposing = true))
+
+        // 2. Delete middle letter via preedit editor, which writes back apostrophe separators
+        assertEquals(listOf(0 until 10), tracker.sync("wo'mk'x'yq", "wo'mk'x'yq", isComposing = true))
+
+        // 3. Type a manual letter 'a' in the middle -> only 'a' loses underline, surrounding glided syllables stay underlined
+        tracker.recordTypedLetters(1, fromGlide = false)
+        assertEquals(
+            listOf(0 until 7, 9 until 11),
+            tracker.sync("wo'mk'xa'yq", "wo'mk'xa'yq", isComposing = true),
+        )
+
+        // 4. Mixed tapped prefix + glided phrase -> deleting middle letter with apostrophes keeps tapped prefix un-underlined and glided part underlined
+        tracker.reset()
+        tracker.recordTypedLetters(2, fromGlide = false)
+        assertEquals(emptyList<IntRange>(), tracker.sync("ni", "ni", isComposing = true))
+        tracker.recordTypedLetters(8, fromGlide = true)
+        assertEquals(listOf(3 until 14), tracker.sync("ni'womkxyyq", "ni'wo'mk'xy'yq", isComposing = true))
+        assertEquals(listOf(3 until 13), tracker.sync("ni'wo'mk'x'yq", "ni'wo'mk'x'yq", isComposing = true))
+
+        // 5. applyRawGlideEdit still maps offsets accurately across apostrophe differences
+        tracker.applyRawGlideEdit(
+            oldRaw = "niwomkxyq",
+            editStart = 2,
+            editEnd = 6,
+            replacement = "ha'ma",
+            replacementFlags = listOf(true, true, false, true, true),
+        )
+        assertEquals(listOf(3 until 13), tracker.sync("ni'ha'ma'x'yq", "ni'ha'ma'x'yq", isComposing = true))
+    }
 }

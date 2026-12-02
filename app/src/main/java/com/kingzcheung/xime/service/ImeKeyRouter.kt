@@ -137,6 +137,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }.getOrNull()
     }
     @Volatile internal var letterNeighbors: Pair<String, String> = "" to ""
+    /** 仅在串行按键队列线程读写：与当前 Rime raw input 逐字节对齐的 26 键实时落点缓冲。 */
+    private val tapSpatialBuffer = com.kingzcheung.xime.keyboard.TapSpatialBuffer()
+    private fun clearTapSpatial() {
+        tapSpatialBuffer.clear()
+        service.rimeEngine.setTapSpatial("")
+    }
     private val hardwareNavigation = HardwareCandidateNavigation()
     private val hardwareSelectionRevision = androidx.compose.runtime.mutableIntStateOf(0)
     internal val usesDirectFieldInput: Boolean get() = service.editorInputPolicy.directInput &&
@@ -1173,12 +1179,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         service.keyboardCallbacks?.onDismissPreeditEditor?.invoke()
         val trackGlide = chineseGlideDeleteEnabled()
         var beforeGlide: ChineseGlideDeleteHistory.State? = null
-        var typedTail: ChineseGlideDeleteHistory.TypedTail? = null
-        var typedSyllables: List<String>? = null
         if (trackGlide) postRimeJob("glide_delete_start") {
             beforeGlide = chineseGlideState()
-            typedTail = beforeGlide?.let { chineseGlideDeletes.typedTail(it) }
-            typedSyllables = typedTail?.let { chineseCodeSyllables(it.code, service.rimeEngine.readQueuedResult(), allowIncomplete = true) }
         }
         val input = service.candidateState.value.inputText
         inGlideSubmission = true
@@ -1209,9 +1211,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val result = service.rimeEngine.readQueuedResult()
             val caretSnapshot = service.rimeEngine.readPinyinEditSnapshot()
             if (trackGlide) {
-                typedTail?.takeIf { typedSyllables != null }?.let {
-                    chineseGlideDeletes.record(it.before, beforeGlide, it.code, typedSyllables)
-                }
+                // 只记录本次真正滑行输入的音节；绝不把光标前面原本点按输入的内容转成按音节删除。
                 chineseGlideDeletes.record(beforeGlide, chineseGlideState(), code, chineseCodeSyllables(code, result))
             }
             if (previewToken == null) {
@@ -1468,6 +1468,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal fun handleKeyPress(key: String, isShifted: Boolean, hardwarePageDirection: Int = 0,
         languageSwitchMode: com.kingzcheung.xime.settings.LanguageSwitchMode? = null,
         hardwareEvent: KeyEvent? = null, mergedKey: Boolean = false) {
+        // 同步在主线程消费本次按下点样本（滑行/实体键绝不带入），不跨帧也不跨异步队列。
+        val tapSample = if (hardwareEvent == null && !inGlideSubmission) {
+            com.kingzcheung.xime.keyboard.TapSpatialBridge.consumePendingSample()
+        } else null
         if (hasPendingCandidateCommit) {
             service.noteInputDropped("key_pending_commit")
             return
@@ -1475,7 +1479,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val inherited = InputCommandOwner.current.get()
         if (inherited != null) {
             inherited.requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
-            routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey)
+            routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey, tapSample)
             return
         }
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
@@ -1484,11 +1488,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val admission = service.inputReadiness.ticket() ?: return service.noteInputDropped("key_not_ready")
         // 实体键盘 Tab：手写板上还没确认的字先排队上屏，再处理 Tab（否则 Tab 换了输入框，这些字就丢了）
         if (hardwareEvent?.keyCode == KeyEvent.KEYCODE_TAB) service.keyboardViewModel.confirmPendingHandwriting?.invoke()
-        commandOwner(admission).runInline { routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey) }
+        commandOwner(admission).runInline {
+            routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey, tapSample)
+        }
     }
 
     private fun routeKeyPress(key: String, isShifted: Boolean, hardwarePageDirection: Int,
-        languageSwitchMode: com.kingzcheung.xime.settings.LanguageSwitchMode?, hardwareEvent: KeyEvent?, mergedKey: Boolean) {
+        languageSwitchMode: com.kingzcheung.xime.settings.LanguageSwitchMode?, hardwareEvent: KeyEvent?, mergedKey: Boolean,
+        tapSample: com.kingzcheung.xime.keyboard.TapKeySample? = null) {
         // 空键无任何按键语义，且下游 Rime 路由按 key[0] 取码（key.lowercase()[0]），
         // 空串会越界崩溃（2026-09-14 真机实证：滑动手势 commit 值为空时触发）。
         if (key.isEmpty()) return
@@ -1865,8 +1872,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // Literal English input has no decoder work and must not wait for its lock.
             // 邻键纠错只对触屏有意义：物理键盘按键是精确的，不做邻键纠错。
             val geometry = letterNeighbors
-            service.rimeEngine.setNeighborMap(
-                if (hardwareEvent == null && geometry.first == service.uiState.value.currentSchemaId) geometry.second else "")
+            val activeNeighborMap = if (hardwareEvent == null && geometry.first == service.uiState.value.currentSchemaId) geometry.second else ""
+            service.rimeEngine.setNeighborMap(activeNeighborMap)
+            val tapSpatialEligible = activeNeighborMap.isNotEmpty() && hardwareEvent == null && !fromGlide && !mergedKey
+            if (!tapSpatialEligible) clearTapSpatial()
             // 设置页的候选开关（中英混输、繁体输出、时间日期、表情、符号名、希腊字母、生僻字）：设置一变已由
             // XimeInputMethodService 的设置监听立刻写进引擎；Rime 选项随会话重建而清零，按键前再补一次。
             // 只在变了时写，免得每键触发选项通知；九键数字键也走这里。
@@ -2470,8 +2479,28 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 wordsAutoCapped = wordsSentenceCap
                                 service.rimeEngine.setOption("_cyime_autocap", wordsSentenceCap)
                             }
+                            // 在 process_key 之前按当前引擎输入同步逐键落点证据，确保本次构造候选菜单立即可见。
+                            val spatialChar = char.singleOrNull()?.lowercaseChar()
+                            if (tapSpatialEligible && !state.isAsciiMode && !capitalsInRime && !wordsSentenceCap &&
+                                spatialChar != null && (spatialChar in 'a'..'z' || spatialChar == '\'')) {
+                                val preInput = service.rimeEngine.readQueuedComposition()?.input.orEmpty()
+                                val encodedSpatial = tapSpatialBuffer.prepareForAppend(
+                                    preInput,
+                                    spatialChar,
+                                    if (isShifted || spatialChar == '\'') null else tapSample,
+                                )
+                                service.rimeEngine.setTapSpatial(encodedSpatial)
+                            } else {
+                                clearTapSpatial()
+                            }
                             val result = if (capitalsInRime || wordsSentenceCap) service.rimeEngine.processQueuedKeyAndGetResult(char.uppercase()[0].code, 0)
                                 else service.rimeEngine.processQueuedKeyAndGetResult(keyCode, mask)
+                            // 按 Rime 返回的真实 raw input 对齐/裁剪缓冲，防止拒键、自动提交或串改写造成错位。
+                            if (tapSpatialEligible) {
+                                service.rimeEngine.setTapSpatial(tapSpatialBuffer.reconcile(result.inputText))
+                            } else {
+                                clearTapSpatial()
+                            }
                             if (result.processed) {
                                 if (isShiftedChinese && !capitalsInRime && result.committedText != char) {
                                     SentenceEditPairLearning.discardSession(state.inputSessionId)
@@ -3124,7 +3153,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
             // 2. Rime 编码中：让 Rime 处理退格，更新候选
             target == DeletionTarget.COMPOSITION -> {
+                val preDeleteInput = service.rimeEngine.readQueuedComposition()?.input.orEmpty()
+                service.rimeEngine.setTapSpatial(tapSpatialBuffer.prepareForBackspace(preDeleteInput))
                 val result = service.rimeEngine.deleteCompositionAndGetResult()
+                service.rimeEngine.setTapSpatial(tapSpatialBuffer.reconcile(result.inputText))
                 if (owner != service.uiState.value.inputSessionId) return
                 if (result.inputText.isEmpty()) {
                     // T9 部分提交：剩余编码删完后，已上屏/ composing 的部分候选词无法用
@@ -3364,6 +3396,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             committedText.isNotEmpty()
         }
         if (isFullCommit) {
+            clearTapSpatial()
+        } else if (!isT9) {
+            val remaining = service.rimeEngine.readQueuedComposition()?.input.orEmpty()
+            service.rimeEngine.setTapSpatial(tapSpatialBuffer.reconcile(remaining))
+        }
+        if (isFullCommit) {
             // T9 full commit：以用户点选的候选词文本为权威上屏文本；
             // 非 T9 仍用 RIME committedText（可能含简繁转换等处理）。
             val textToMerge = if (isT9 && selectedCandidate != null) {
@@ -3510,8 +3548,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             (includeAssociation && service.predictionManager.hasPendingPrediction)
 
     /** Ends the composition in the input FIFO, T9's own digit state included (see [com.kingzcheung.xime.rime.RimeEngine.endQueuedComposition]). */
-    internal fun endQueuedComposition() =
+    internal fun endQueuedComposition() {
+        clearTapSpatial()
         service.rimeEngine.endQueuedComposition(isT9Schema(service.uiState.value.currentSchemaId))
+    }
 
     /**
      * 翻译栏开着时输入从栏换到应用输入框、或反过来：没打完的拼音和联想收掉，
@@ -3891,12 +3931,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 snapshot.correctedCandidates[expandedCandidate.text].orEmpty())
             val committedText = selection.committedText
             if (committedText.isNotEmpty()) {
+                clearTapSpatial()
                 val autoSpace = wordsAutoSpaceAfter(committedText)
                 val delivered = deliverCandidateCommit(PendingCandidateCommit(
                     InputCommandOwner.requireOwner(), if (autoSpace) "$committedText " else committedText, false
                 ))
                 if (autoSpace && delivered.accepted) englishAutoSpace.arm(committedText)
             } else {
+                val remaining = service.rimeEngine.readQueuedComposition()?.input.orEmpty()
+                service.rimeEngine.setTapSpatial(tapSpatialBuffer.reconcile(remaining))
                 // 引擎未产生 commit（选中后继续组句的多段场景）：刷新组合态
                 withEditor {
                     service.updateUI()

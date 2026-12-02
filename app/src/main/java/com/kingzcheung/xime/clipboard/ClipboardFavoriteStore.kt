@@ -459,6 +459,23 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         pruneSearchKeyCache(parsed)
         val validKeys = parsed.mapTo(mutableSetOf()) { it.key }
         _pinnedKeys.value = prefs.getStringSet(KEY_PINNED, emptySet()).orEmpty().intersect(validKeys)
+        val seedItems = ClipboardOnboardingDefaults.consumeFavoritesSeed(context, parsed.isEmpty())
+        if (seedItems.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            val seeded = seedItems.mapIndexed { index, text ->
+                ClipboardCard.Text(
+                    ClipboardItem(
+                        id = allocateIdLocked(),
+                        text = text,
+                        code = "",
+                        isPinned = false,
+                        timestamp = now - index * 1_000L,
+                        sensitive = false,
+                    )
+                )
+            }
+            saveLocked(seeded)
+        }
     }
 
     private fun normalizeRestoredImageUri(rawUri: String): String {

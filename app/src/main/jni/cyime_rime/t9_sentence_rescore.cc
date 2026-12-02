@@ -17,14 +17,20 @@
 #include <unordered_set>
 #include <vector>
 
+#include <rime/dict/dictionary.h>
 #include <rime/gear/poet.h>
 #include <rime/gear/script_translator.h>
 #include <rime/gear/translator_commons.h>
 #include <t9_ngram_model.h>
+#include "tap_spatial.h"
 
 namespace rime {
 
 namespace {
+std::mutex g_tap_spatial_mutex;
+string g_tap_spatial_encoded;
+string g_tap_neighbor_encoded;
+
 constexpr size_t kMaxPersonalZhWords = 4000;
 constexpr uint32_t kMaxPersonalZhCount = 100;
 constexpr double kPersonalZhBonusScale = 0.65;
@@ -1005,6 +1011,37 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     thread_local uint64_t personal_gen = 0;
     thread_local std::unordered_map<string, uint32_t> personal_counts;
     PersonalZhWordFreq::Instance().SyncSnapshot(ngram, personal_gen, personal_counts);
+    // 26-key real-time tap spatial evidence (Phase 1, stateless): parsed once per query only when active.
+    tap_spatial::TapSpatialTable spatial_table;
+    tap_spatial::NeighborMap spatial_neighbors;
+    Prism* spatial_prism = nullptr;
+    string spatial_delimiters;
+    if (!initials && q.enable_correction && q.translator && q.translator->scheme_translator() &&
+        q.translator->dict() && q.translator->dict()->prism()) {
+      string raw_spatial, raw_neighbors;
+      {
+        std::lock_guard<std::mutex> lk(g_tap_spatial_mutex);
+        raw_spatial = g_tap_spatial_encoded;
+        raw_neighbors = g_tap_neighbor_encoded;
+      }
+      if (!raw_spatial.empty() && !raw_neighbors.empty()) {
+        auto parsed = tap_spatial::TapSpatialTable::Parse(raw_spatial);
+        if (parsed.MatchesSegment(q.start, q.input)) {
+          auto nb = tap_spatial::ParseNeighborMap(raw_neighbors);
+          if (!nb.empty()) {
+            spatial_table = std::move(parsed);
+            spatial_neighbors = std::move(nb);
+            spatial_prism = q.translator->dict()->prism().get();
+            spatial_delimiters = q.translator->delimiters();
+          }
+        }
+      }
+    }
+    auto spatial_cost = [&](Sentence& sentence) -> std::optional<double> {
+      if (!spatial_prism || spatial_table.empty()) return std::nullopt;
+      return tap_spatial::ResolveSpatialCost(
+          sentence, spatial_table, spatial_delimiters, spatial_prism, spatial_neighbors);
+    };
     auto word_id = [&](const string& word) {
       auto found = ids.find(word);
       if (found != ids.end()) return found->second;
@@ -1254,11 +1291,9 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     double near_score = -std::numeric_limits<double>::infinity();
     vector<std::pair<double, an<Sentence>>> ranked;
     if (pool.empty() && q.enable_correction && !sentences->empty()) {
-      // Every sentence needed at least one correction (e.g., an unreadable double-pinyin slip like `gp` for `go`).
-      // Without this fallback, T9RescoreSentences skipped scoring altogether and kept Rime Poet's raw #1, where a
-      // shorter word count (kPenalty -13.82) could let a multi-correction dictionary word (`中国红色`, 3 slips)
-      // beat a 1-slip natural sentence (`中国` + `用的` + `人不多`). Rescore all sentences with the word model and
-      // charge every correction beyond the minimum slip count.
+      // Every sentence needed at least one correction (e.g., an unreadable double-pinyin slip like `gp` for `go`
+      // or `ww'iu'll`). Rescore all sentences with the word model and charge every correction beyond the minimum
+      // slip count; within min_slips == 1, apply fair real-time tap spatial reranking when samples are available.
       auto slip_count = [](Sentence& s) -> int {
         const string marks = s.correction_marks();
         return static_cast<int>(std::count(marks.begin(), marks.end(), '='));
@@ -1268,12 +1303,57 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         min_slips = std::min(min_slips, slip_count(*sentence));
       }
       const double extra_slip_penalty = slip_margin > 0 ? slip_margin : 6.0;
+      struct ScoredCorr {
+        double base_score;
+        double final_score;
+        an<Sentence> sentence;
+      };
+      vector<ScoredCorr> min_items;
+      vector<ScoredCorr> extra_items;
       for (const auto& sentence : *sentences) {
-        const int extra = std::max(0, slip_count(*sentence) - min_slips);
+        const int sc = slip_count(*sentence);
+        const int extra = std::max(0, sc - min_slips);
         const double value = total(*sentence) - extra_slip_penalty * extra;
-        if (runners_up) ranked.emplace_back(value, sentence);
-        if (value > chosen_score) { chosen_score = value; chosen = sentence; }
+        if (sc == min_slips) min_items.push_back({value, value, sentence});
+        else extra_items.push_back({value, value, sentence});
       }
+      if (min_slips == 1 && spatial_prism && !spatial_table.empty() && min_items.size() >= 2) {
+        std::stable_sort(min_items.begin(), min_items.end(),
+                         [](const ScoredCorr& a, const ScoredCorr& b) { return a.base_score > b.base_score; });
+        vector<double> prefix_costs;
+        prefix_costs.reserve(min_items.size());
+        for (const auto& item : min_items) {
+          const auto c = spatial_cost(*item.sentence);
+          if (!c.has_value()) break;
+          prefix_costs.push_back(*c);
+        }
+        if (prefix_costs.size() >= 2) {
+          double min_c = prefix_costs[0], max_c = prefix_costs[0];
+          for (size_t i = 1; i < prefix_costs.size(); ++i) {
+            min_c = std::min(min_c, prefix_costs[i]);
+            max_c = std::max(max_c, prefix_costs[i]);
+          }
+          if (max_c - min_c >= 1e-6) {
+            double lowest_prefix = std::numeric_limits<double>::infinity();
+            for (size_t i = 0; i < prefix_costs.size(); ++i) {
+              min_items[i].final_score = min_items[i].base_score - prefix_costs[i];
+              lowest_prefix = std::min(lowest_prefix, min_items[i].final_score);
+            }
+            for (size_t i = prefix_costs.size(); i < min_items.size(); ++i) {
+              min_items[i].final_score = std::min(min_items[i].base_score, lowest_prefix - 1e-4);
+            }
+            std::stable_sort(min_items.begin(),
+                             min_items.begin() + static_cast<std::ptrdiff_t>(prefix_costs.size()),
+                             [](const ScoredCorr& a, const ScoredCorr& b) { return a.final_score > b.final_score; });
+          }
+        }
+      }
+      auto emit = [&](const ScoredCorr& item) {
+        if (runners_up) ranked.emplace_back(item.final_score, item.sentence);
+        if (item.final_score > chosen_score) { chosen_score = item.final_score; chosen = item.sentence; }
+      };
+      for (const auto& item : min_items) emit(item);
+      for (const auto& item : extra_items) emit(item);
     }
     const bool plain = std::any_of(pool.begin(), pool.end(), [](const auto& s) { return !s->fuzzy_spelling(); });
     for (const auto& sentence : pool) {
@@ -1685,26 +1765,38 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       // Without it a sentence that also left out a letter pressed twice led for being a word shorter
       // (nizhdjia...butinghuaa: 不听话 over 不听话啊; burannixanle: 不然闲了 over 不然你惨了).
       const bool pay = slip_margin > 0 && q.translator && q.translator->extra_corrections_pay_margin();
-      an<Sentence> fixed;
-      double fixed_score = -std::numeric_limits<double>::infinity();
-      for (const auto& sentence : *sentences) {
-        if (!corrected(sentence)) continue;
-        double value = total(*sentence);
-        if (pay) {
-          const string marks = sentence->correction_marks();
-          value -= slip_margin * (std::max<std::ptrdiff_t>(0, std::count(marks.begin(), marks.end(), '=') - 1) +
-                                  (needs_fuzzy(sentence) && !needs_fuzzy(chosen) ? 1 : 0));
-        }
-        if (value > fixed_score) { fixed_score = value; fixed = sentence; }
-      }
-      // t9/stray_correction_margin (ln units, on the scheme's own translator): the corrected sentence leads only when
-      // its score beats the typed choice's by this much. A word typed by its initials inside a sentence of full pinyin
-      // also leaves stray initials, and the corrected reading of them led it whatever the word model said. Unset: the
-      // corrected sentence always leads, as before.
       const double margin = q.translator ? q.translator->stray_correction_margin()
                                          : -std::numeric_limits<double>::infinity();
       if (stray_decided && std::isfinite(margin)) *stray_decided = true;
-      if (fixed && fixed_score > chosen_score + margin) {
+      struct Eligible { double value; int slips; an<Sentence> sentence; };
+      vector<Eligible> eligible;
+      for (const auto& sentence : *sentences) {
+        if (!corrected(sentence)) continue;
+        const string marks = sentence->correction_marks();
+        const int slips = static_cast<int>(std::count(marks.begin(), marks.end(), '='));
+        double value = total(*sentence);
+        if (pay) {
+          value -= slip_margin * (std::max<int>(0, slips - 1) +
+                                  (needs_fuzzy(sentence) && !needs_fuzzy(chosen) ? 1 : 0));
+        }
+        if (value > chosen_score + margin) eligible.push_back({value, slips, sentence});
+      }
+      if (!eligible.empty()) {
+        std::stable_sort(eligible.begin(), eligible.end(),
+                         [](const Eligible& a, const Eligible& b) { return a.value > b.value; });
+        an<Sentence> fixed = eligible.front().sentence;
+        if (eligible.front().slips == 1 && spatial_prism && !spatial_table.empty()) {
+          vector<Eligible> single_slip;
+          for (const auto& item : eligible) {
+            if (item.slips == 1) single_slip.push_back(item);
+          }
+          if (tap_spatial::ApplyFairSpatialRerank(
+                  single_slip,
+                  [](const Eligible& e) { return e.value; },
+                  [&](const Eligible& e) { return spatial_cost(*e.sentence); })) {
+            fixed = single_slip.front().sentence;
+          }
+        }
         sentences->clear();
         sentences->push_back(fixed);
         sentences->push_back(chosen);
@@ -1718,14 +1810,33 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     // (t9/tail_correction_margin, ln units; 0 keeps the typed reading first as before). The typed choice follows.
     if (tail_correction_margin > 0 && q.enable_correction && std::isfinite(chosen_score) && !corrected(chosen) &&
         !TypedReadsInFull(q.syllables)) {
-      an<Sentence> tail;
-      double tail_score = -std::numeric_limits<double>::infinity();
+      struct Eligible { double value; int slips; an<Sentence> sentence; };
+      vector<Eligible> eligible;
       for (const auto& sentence : *sentences) {
         if (!corrected(sentence) || !CorrectedOnlyAtTail(q, *sentence)) continue;
         const double value = total(*sentence);
-        if (value > tail_score) { tail_score = value; tail = sentence; }
+        if (value > chosen_score + tail_correction_margin) {
+          const string marks = sentence->correction_marks();
+          const int slips = static_cast<int>(std::count(marks.begin(), marks.end(), '='));
+          eligible.push_back({value, slips, sentence});
+        }
       }
-      if (tail && tail_score > chosen_score + tail_correction_margin) {
+      if (!eligible.empty()) {
+        std::stable_sort(eligible.begin(), eligible.end(),
+                         [](const Eligible& a, const Eligible& b) { return a.value > b.value; });
+        an<Sentence> tail = eligible.front().sentence;
+        if (eligible.front().slips == 1 && spatial_prism && !spatial_table.empty()) {
+          vector<Eligible> single_slip;
+          for (const auto& item : eligible) {
+            if (item.slips == 1) single_slip.push_back(item);
+          }
+          if (tap_spatial::ApplyFairSpatialRerank(
+                  single_slip,
+                  [](const Eligible& e) { return e.value; },
+                  [&](const Eligible& e) { return spatial_cost(*e.sentence); })) {
+            tail = single_slip.front().sentence;
+          }
+        }
         sentences->clear();
         sentences->push_back(tail);
         sentences->push_back(chosen);
@@ -1752,14 +1863,30 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
           if (value > chosen_score) { chosen_score = value; chosen = typed; }
         }
       }
-      an<Sentence> fixed;
-      double fixed_score = chosen_score;
+      struct Eligible { double value; std::ptrdiff_t slips; an<Sentence> sentence; };
+      vector<Eligible> eligible;
       for (const auto& sentence : *sentences) {
         if (!corrected(sentence)) continue;
-        const double value = total(*sentence) - slip_margin * slips_of(sentence);
-        if (value > fixed_score) { fixed_score = value; fixed = sentence; }
+        const std::ptrdiff_t sc = slips_of(sentence);
+        const double value = total(*sentence) - slip_margin * sc;
+        if (value > chosen_score) eligible.push_back({value, sc, sentence});
       }
-      if (fixed) {
+      if (!eligible.empty()) {
+        std::stable_sort(eligible.begin(), eligible.end(),
+                         [](const Eligible& a, const Eligible& b) { return a.value > b.value; });
+        an<Sentence> fixed = eligible.front().sentence;
+        if (eligible.front().slips == 1 && spatial_prism && !spatial_table.empty()) {
+          vector<Eligible> single_slip;
+          for (const auto& item : eligible) {
+            if (item.slips == 1) single_slip.push_back(item);
+          }
+          if (tap_spatial::ApplyFairSpatialRerank(
+                  single_slip,
+                  [](const Eligible& e) { return e.value; },
+                  [&](const Eligible& e) { return spatial_cost(*e.sentence); })) {
+            fixed = single_slip.front().sentence;
+          }
+        }
         double fixed_raw = total(*fixed);
         an<Sentence> fixed_alt = refine_single_char_homophones(fixed, fixed_raw, false);
         sentences->clear();
@@ -1860,6 +1987,21 @@ bool T9DecrementPersonalWord(const string& text) {
 
 bool T9ForgetPersonalWord(const string& text) {
   return PersonalZhWordFreq::Instance().Forget(text);
+}
+
+void T9SetTapSpatial(const string& encoded) {
+  std::lock_guard<std::mutex> lk(g_tap_spatial_mutex);
+  g_tap_spatial_encoded = encoded;
+}
+
+void T9SetNeighborMap(const string& encoded) {
+  std::lock_guard<std::mutex> lk(g_tap_spatial_mutex);
+  g_tap_neighbor_encoded = encoded;
+}
+
+string T9GetTapSpatial() {
+  std::lock_guard<std::mutex> lk(g_tap_spatial_mutex);
+  return g_tap_spatial_encoded;
 }
 
 }  // namespace rime

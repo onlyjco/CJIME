@@ -39,6 +39,9 @@ void T9SetPersonalWordFreqDir(const std::string& dir);
 void T9NoteCommittedText(const std::string& text);
 bool T9DecrementPersonalWord(const std::string& text);
 bool T9ForgetPersonalWord(const std::string& text);
+void T9SetTapSpatial(const std::string& encoded);
+void T9SetNeighborMap(const std::string& encoded);
+std::string T9GetTapSpatial();
 }
 #include <android/log.h>
 #include <algorithm>
@@ -703,6 +706,12 @@ public:
         ctx->set_property(cyime::pinyin_selection::kProperty, "");
         ctx->set_property(cyime::pinyin_selection::kAppliedProperty, "");
         ctx->set_property(cyime::pinyin_selection::kAllowAbbreviationProperty, "1");
+        ctx->set_property("_cyime_tap_spatial", "");
+        struct TapSpatialProbeGuard {
+            std::string saved;
+            TapSpatialProbeGuard() : saved(rime::T9GetTapSpatial()) { rime::T9SetTapSpatial(""); }
+            ~TapSpatialProbeGuard() { rime::T9SetTapSpatial(saved); }
+        } tap_spatial_probe_guard;
         ctx->set_input(code);
         for (size_t i = 0; i + 2 < selections.size(); i += 3) {
             if (!cyime::pinyin_selection::Select(ctx, isolated->schema(), isolated->engine(), code, schema,
@@ -1098,14 +1107,19 @@ public:
         }
         if (!input || strlen(input) == 0) {
             LOGD("setInput: empty input, clearing composition");
+            setTapSpatial("");
             rime->clear_composition(session_id_);
             return true;
         }
         LOGD("setInput: '%s'", input);
-        // 整串覆盖编码（滑行/恢复清空/编码编辑）时清除旧音节锁，避免碰巧前缀相同时把旧锁继承到新串。
+        // 整串覆盖编码（滑行/恢复清空/编码编辑）时清除旧音节锁与逐键落点，避免碰巧前缀相同时继承旧状态。
         if (auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
             session && session->context() && session->context()->input() != input) {
             cyime::pinyin_selection::ClearLock(session->context());
+            if (!session->context()->get_property("_cyime_tap_spatial").empty()) {
+                session->context()->set_property("_cyime_tap_spatial", "");
+            }
+            rime::T9SetTapSpatial("");
         }
         ensureCandidateComments();
         return rime->set_input(session_id_, input);
@@ -1924,6 +1938,7 @@ public:
     void clearComposition() {
         if (!rime || !session_id_) return;
         rime::T9CancelSentenceScores();
+        setTapSpatial("");
         rime->clear_composition(session_id_);
     }
 
@@ -2311,9 +2326,23 @@ public:
 
     void setNeighborMap(const char* value) {
         if (!rime || !session_id_) return;
+        rime::T9SetNeighborMap(value ? value : "");
         char existing[512] = {};
         rime->get_property(session_id_, "cyime_neighbors", existing, sizeof(existing));
         if (std::string(existing) != value) rime->set_property(session_id_, "cyime_neighbors", value);
+    }
+
+    // 26 键实时逐键落点空间证据（无状态内存属性，随组合清空/整串覆盖自动清除）。
+    void setTapSpatial(const char* value) {
+        if (!value) return;
+        rime::T9SetTapSpatial(value);
+        if (!rime || !session_id_) return;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context()) return;
+        auto* ctx = session->context();
+        if (ctx->get_property("_cyime_tap_spatial") != value) {
+            ctx->set_property("_cyime_tap_spatial", value);
+        }
     }
 
     // 组词前已上屏的文字（"\x1e" + 文字），九键词组模型用作第一个词的上文；空串表示未知。
@@ -3960,6 +3989,14 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetNeighborMap(JNIEnv* env, jobj
     const char* encoded = env->GetStringUTFChars(value, nullptr);
     if (!encoded) return;
     Rime::Instance().setNeighborMap(encoded);
+    env->ReleaseStringUTFChars(value, encoded);
+}
+
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetTapSpatial(JNIEnv* env, jobject, jstring value) {
+    const char* encoded = env->GetStringUTFChars(value, nullptr);
+    if (!encoded) return;
+    Rime::Instance().setTapSpatial(encoded);
     env->ReleaseStringUTFChars(value, encoded);
 }
 

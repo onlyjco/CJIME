@@ -131,4 +131,20 @@ class ChineseGlideDeleteHistoryTest {
         history.removed(restored)
         assertEquals("hv", history.last(restored)?.remainingInput)
     }
+
+    @Test fun middleGlideAfterTypedInputDoesNotConvertTypedPrefixToSyllableDelete() {
+        val history = ChineseGlideDeleteHistory()
+        // 先点按输入 nihaoma，再移动光标到中间（caret=5）滑行插入 wo：
+        // 仅记录本次滑行的 wo；删完 wo 后历史为空，此前点按的 nihao 保持逐字母删除。
+        val before = state("nihaoma", 1, caret = 5)
+        val after = state("nihao'woma", 2, caret = 8)
+        history.record(before, after, "wo", listOf("wo"))
+        val firstDelete = history.last(after)
+        assertNotNull(firstDelete)
+        assertEquals("nihaoma", firstDelete?.remainingInput)
+        assertEquals(5, firstDelete?.removeStart)
+        val restored = before.copy(revision = 3)
+        history.removed(restored)
+        assertNull(history.last(restored))
+    }
 }

@@ -56,9 +56,26 @@ private val SETTING_SWITCHES = setOf("traditionalization", "emoji")
 internal class GlideUnderlineTracker {
     private val lock = Any()
     private val pendingGlideFlags = ArrayDeque<Boolean>()
-    private var trackedRawInput: String = ""
-    private val trackedRawFlags = ArrayList<Boolean>()
+    private var trackedAlpha: String = ""
+    private val trackedAlphaFlags = ArrayList<Boolean>()
     @Volatile private var currentGlideRanges: List<IntRange> = emptyList()
+
+    private fun extractAlpha(text: String): String {
+        val sb = StringBuilder(text.length)
+        for (i in text.indices) {
+            val ch = text[i]
+            if (ch.isLetterOrDigit()) sb.append(ch)
+        }
+        return sb.toString()
+    }
+
+    private fun countAlpha(text: String, start: Int, end: Int): Int {
+        var count = 0
+        for (i in start until end) {
+            if (text[i].isLetterOrDigit()) count++
+        }
+        return count
+    }
 
     fun currentRanges(): List<IntRange> = currentGlideRanges
 
@@ -68,8 +85,8 @@ internal class GlideUnderlineTracker {
 
     fun reset() = synchronized(lock) {
         pendingGlideFlags.clear()
-        trackedRawInput = ""
-        trackedRawFlags.clear()
+        trackedAlpha = ""
+        trackedAlphaFlags.clear()
         currentGlideRanges = emptyList()
     }
 
@@ -80,18 +97,26 @@ internal class GlideUnderlineTracker {
         replacement: String,
         replacementFlags: List<Boolean>?,
     ) = synchronized(lock) {
-        if (trackedRawInput != oldRaw || editStart !in 0..editEnd || editEnd > oldRaw.length) return
-        val nextFlags = ArrayList<Boolean>(oldRaw.length - (editEnd - editStart) + replacement.length)
-        for (i in 0 until editStart) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
+        val oldAlpha = extractAlpha(oldRaw)
+        if (trackedAlpha != oldAlpha || editStart !in 0..editEnd || editEnd > oldRaw.length) return
+        val alphaStart = countAlpha(oldRaw, 0, editStart)
+        val alphaEnd = alphaStart + countAlpha(oldRaw, editStart, editEnd)
+        val repAlpha = StringBuilder(replacement.length)
+        val repAlphaFlags = ArrayList<Boolean>(replacement.length)
         for (i in replacement.indices) {
             val ch = replacement[i]
-            val flag = if (ch.isLetterOrDigit()) replacementFlags?.getOrElse(i) { false } ?: false else false
-            nextFlags.add(flag)
+            if (ch.isLetterOrDigit()) {
+                repAlpha.append(ch)
+                repAlphaFlags.add(replacementFlags?.getOrElse(i) { false } ?: false)
+            }
         }
-        for (i in editEnd until oldRaw.length) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
-        trackedRawFlags.clear()
-        trackedRawFlags.addAll(nextFlags)
-        trackedRawInput = oldRaw.substring(0, editStart) + replacement + oldRaw.substring(editEnd)
+        val nextFlags = ArrayList<Boolean>(trackedAlphaFlags.size - (alphaEnd - alphaStart) + repAlphaFlags.size)
+        for (i in 0 until alphaStart) nextFlags.add(trackedAlphaFlags.getOrElse(i) { false })
+        nextFlags.addAll(repAlphaFlags)
+        for (i in alphaEnd until trackedAlphaFlags.size) nextFlags.add(trackedAlphaFlags.getOrElse(i) { false })
+        trackedAlphaFlags.clear()
+        trackedAlphaFlags.addAll(nextFlags)
+        trackedAlpha = trackedAlpha.substring(0, alphaStart) + repAlpha.toString() + trackedAlpha.substring(alphaEnd)
         pendingGlideFlags.clear()
     }
 
@@ -100,34 +125,32 @@ internal class GlideUnderlineTracker {
             reset()
             return emptyList()
         }
-        val minLen = minOf(trackedRawInput.length, rawInput.length)
+        // 仅按有效编码字符（忽略 `'` 等分词符）做 diff，避免编辑中间编码写回分词符时
+        // 共同前缀/后缀停在首尾 `'` 处而误清中间全部滑行下划线。
+        val newAlpha = extractAlpha(rawInput)
+        val minLen = minOf(trackedAlpha.length, newAlpha.length)
         var prefix = 0
-        while (prefix < minLen && trackedRawInput[prefix] == rawInput[prefix]) prefix++
+        while (prefix < minLen && trackedAlpha[prefix] == newAlpha[prefix]) prefix++
         var suffix = 0
         val maxSuffix = minLen - prefix
         while (suffix < maxSuffix &&
-            trackedRawInput[trackedRawInput.length - 1 - suffix] == rawInput[rawInput.length - 1 - suffix]
+            trackedAlpha[trackedAlpha.length - 1 - suffix] == newAlpha[newAlpha.length - 1 - suffix]
         ) suffix++
-        if (prefix + suffix < trackedRawInput.length || prefix + suffix < rawInput.length) {
-            val oldTailStart = trackedRawInput.length - suffix
-            val newMidEnd = rawInput.length - suffix
-            val nextFlags = ArrayList<Boolean>(rawInput.length)
-            for (i in 0 until prefix) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
+        if (prefix + suffix < trackedAlpha.length || prefix + suffix < newAlpha.length) {
+            val oldTailStart = trackedAlpha.length - suffix
+            val newMidEnd = newAlpha.length - suffix
+            val nextFlags = ArrayList<Boolean>(newAlpha.length)
+            for (i in 0 until prefix) nextFlags.add(trackedAlphaFlags.getOrElse(i) { false })
             for (i in prefix until newMidEnd) {
-                val ch = rawInput[i]
-                val flag = if (ch.isLetterOrDigit()) pendingGlideFlags.removeFirstOrNull() ?: false else false
-                nextFlags.add(flag)
+                nextFlags.add(pendingGlideFlags.removeFirstOrNull() ?: false)
             }
-            for (i in oldTailStart until trackedRawInput.length) nextFlags.add(trackedRawFlags.getOrElse(i) { false })
-            trackedRawFlags.clear()
-            trackedRawFlags.addAll(nextFlags)
-            trackedRawInput = rawInput
+            for (i in oldTailStart until trackedAlpha.length) nextFlags.add(trackedAlphaFlags.getOrElse(i) { false })
+            trackedAlphaFlags.clear()
+            trackedAlphaFlags.addAll(nextFlags)
+            trackedAlpha = newAlpha
         }
 
-        val alphaFlags = ArrayList<Boolean>(trackedRawFlags.size)
-        for (i in rawInput.indices) {
-            if (rawInput[i].isLetterOrDigit() && i < trackedRawFlags.size) alphaFlags.add(trackedRawFlags[i])
-        }
+        val alphaFlags = trackedAlphaFlags
         if (alphaFlags.isEmpty() || alphaFlags.none { it }) {
             currentGlideRanges = emptyList()
             return emptyList()

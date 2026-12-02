@@ -31,6 +31,7 @@
 #include <t9_ngram_model.h>
 #include <t9_pinyin_map.h>
 #include <t9_sentence_scorer.h>
+#include "tap_spatial.h"
 
 namespace cyime {
 namespace {
@@ -104,10 +105,10 @@ bool OneKeySubstitution(const std::string& marks) {
   return corrected;
 }
 
-// A whole-input candidate that is the typed letters in other capitals (OK when ok was typed).
-bool SameWordOtherCase(const an<Candidate>& c, const std::string& input, size_t end) {
+// A segment-spanning candidate that is the typed letters in other capitals (OK when ok was typed).
+bool SameWordOtherCase(const an<Candidate>& c, const std::string& input, size_t start, size_t end) {
   const auto& text = c->text();
-  if (c->start() != 0 || c->end() != end || text.size() != input.size() || text == input) return false;
+  if (c->start() != start || c->end() != end || text.size() != input.size() || text == input) return false;
   for (size_t i = 0; i < text.size(); ++i)
     if (std::tolower(static_cast<unsigned char>(text[i])) != std::tolower(static_cast<unsigned char>(input[i])))
       return false;
@@ -270,7 +271,12 @@ class PolicyTranslation : public Translation {
                     Dictionary* pause_letters = nullptr, bool merged_corrections = false,
                     Dictionary* omission_dict = nullptr,
                     const std::function<bool(const an<Candidate>&, const an<Candidate>&)>& completion_leads = nullptr,
-                    bool deep_mixed = false)
+                    bool deep_mixed = false,
+                    const rime::tap_spatial::TapSpatialTable* spatial_table = nullptr,
+                    const rime::tap_spatial::NeighborMap* spatial_neighbors = nullptr,
+                    Prism* spatial_prism = nullptr,
+                    const std::string& spatial_delimiters = std::string(),
+                    size_t seg_start = 0)
       : source_(source), end_(input.size()), drop_corrections_(drop_corrections),
         merged_corrections_(merged_corrections) {
     // Bound the work independently of dictionary size. This is native candidate
@@ -409,19 +415,22 @@ class PolicyTranslation : public Translation {
     // code) does not stop it either: before, ok stopped right behind OK, which came after the guessed 偶看 欧卡
     // 藕块 欧坑, so ok was 6th with the switch off too (2026-11-11, tablet probe). The variant keeps its place
     // after the Chinese words.
-    if (!numeric && !input.empty() && input.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string::npos) {
-      const bool has_upper = std::any_of(input.begin(), input.end(), [](unsigned char ch) {
+    const size_t active_start = std::min(seg_start, end_);
+    const std::string seg_input = active_start < input.size() ? input.substr(active_start) : std::string();
+    if (!numeric && !seg_input.empty() &&
+        seg_input.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string::npos) {
+      const bool has_upper = std::any_of(seg_input.begin(), seg_input.end(), [](unsigned char ch) {
         return ch >= 'A' && ch <= 'Z';
       });
       const auto exact = std::find_if(head_.begin(), head_.end(), [&](const auto& c) {
-        return c->start() == 0 && c->end() == end_ && c->text() == input && c->type() == "table";
+        return c->start() == active_start && c->end() == end_ && c->text() == seg_input && c->type() == "table";
       });
       if (exact != head_.end()) {
         // 5+ letter exact English words (e.g. feature, future, nature, meeting) should beat a stitched
         // single-character Chinese Sentence (分+啊+图+热, 服+图+热, 么+额+听) while still yielding to
         // real multi-character dictionary words (e.g. women -> 我们, name -> 那么).
         auto fragmented_sentence = [&](const an<Phrase>& phrase) {
-          if (input.size() < 5) return false;
+          if (seg_input.size() < 5) return false;
           const auto sentence = As<Sentence>(phrase);
           if (!sentence || sentence->components().size() < 2) return false;
           for (const auto& part : sentence->components()) {
@@ -433,9 +442,9 @@ class PolicyTranslation : public Translation {
         while (insertion != head_.begin()) {
           auto previous = insertion - 1;
           const auto phrase = As<Phrase>(Candidate::GetGenuineCandidate(*previous));
-          if (SameWordOtherCase(*previous, input, end_)) { insertion = previous; continue; }
-          // Untyped prefix completions (e.g. "Pro 版" / "Pro 版本" on 3-letter "pro") must not
-          // outrank an exact full-input English word.
+          if (SameWordOtherCase(*previous, seg_input, active_start, end_)) { insertion = previous; continue; }
+          // Untyped prefix completions (e.g. "Pro 版" / "Pro 版本" on 3-letter "pro", including after a confirmed
+          // Chinese segment like "是正常的 pro") must not outrank an exact segment-spanning English word.
           if (phrase && phrase->type() == "completion") { insertion = previous; continue; }
           // Explicit user Shift capitalization (e.g. AI, UI, Code, Gemini) outranks Chinese words;
           // lowercase short words (ai -> 爱) continue to yield to full-coverage Chinese.
@@ -462,7 +471,7 @@ class PolicyTranslation : public Translation {
         for (const auto& c : head_) {
           if (c->type() == "mixed") continue;
           if (!has_exact_en && c->start() == 0 && c->end() == end_ && c->type() == "table" &&
-              (c->text() == input || SameWordOtherCase(c, input, end_))) {
+              (c->text() == input || SameWordOtherCase(c, input, 0, end_))) {
             has_exact_en = true;
           }
           if (!best_cn) {
@@ -637,7 +646,7 @@ class PolicyTranslation : public Translation {
     // keeps its place.
     if (!numeric) {
       auto mixed_completion = [&](const an<Candidate>& c) -> an<Phrase> {
-        if (c->start() != 0 || c->end() != end_) return nullptr;
+        if (c->start() != active_start || c->end() != end_) return nullptr;
         const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
         if (!p || p->type() != "completion" || !p->language() || p->entry().commit_count > 0) return nullptr;
         const auto& name = p->language()->name();
@@ -645,7 +654,7 @@ class PolicyTranslation : public Translation {
       };
       static const double kPartlyTyped = std::log(0.5);
       auto heavier_chinese = [&](const an<Candidate>& c, double weight) {
-        if (c->start() != 0 || c->end() != end_ || mixed_completion(c)) return false;
+        if (c->start() != active_start || c->end() != end_ || mixed_completion(c)) return false;
         const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
         return p && p->language() && p->language()->name() != "cyime_cn_en" &&
                p->language()->name() != "en_dicts/cn_en" &&
@@ -729,17 +738,54 @@ class PolicyTranslation : public Translation {
         static const double kPenalty = std::log(100.0);
         const double kMargin = std::log(2000.0) + correction_lead_bias;
         if (corrected != limit && corrections(top) == 0) {
-          const auto p = As<Phrase>(Candidate::GetGenuineCandidate(*corrected));
-          // Only the first corrected syllable's penalty is given back (2026-11-12): a word that needs two or three
-          // slips at once must be 100 times more common again for each further one. With every penalty given back,
-          // paofuchan (剖腹产 as commonly misread) gave 排土场 first once a dropped final g counted as a slip too:
-          // o for i, f for t and the g, three in one word. That entry has no count in the dictionary at all (the
-          // misreadings of others.dict), which reads as rarer than anything: a typed word counts as seen once at least
-          // (a dictionary weight is ln count - ln 1e8, Dictionary's kS).
           static const double kOnce = -std::log(1e8);
-          if (top->type() != "user_phrase" && p->type() != "user_phrase" && count > 0 &&
-              p->weight() + kPenalty >= std::max(top->weight(), kOnce) + kMargin)
-            std::rotate(head_.begin(), corrected, corrected + 1);
+          // Every contender must pass kMargin independently on its unadjusted dictionary weight.
+          // When >=2 single-edit corrected whole words both pass kMargin, let spatial evidence pick among them.
+          if (top->type() != "user_phrase") {
+            auto chosen_it = head_.end();
+            if (spatial_table && spatial_neighbors && spatial_prism && !spatial_table->empty()) {
+              struct MarginContender {
+                CandidateList::iterator it;
+                an<Phrase> phrase;
+                int corr_count;
+              };
+              std::vector<MarginContender> eligible;
+              for (auto it = head_.begin() + 1; it != limit; ++it) {
+                const auto p = As<Phrase>(Candidate::GetGenuineCandidate(*it));
+                if (!p || As<Sentence>(p) || p->end() != end_ || p->type() == "user_phrase" ||
+                    HanCharacters(p->text()).empty()) continue;
+                const int c = corrections(p);
+                if (c > 0 && p->weight() + kPenalty >= std::max(top->weight(), kOnce) + kMargin) {
+                  eligible.push_back({it, p, c});
+                }
+              }
+              if (eligible.size() >= 2 && eligible.front().corr_count == 1) {
+                std::vector<MarginContender> single;
+                for (const auto& item : eligible) {
+                  if (item.corr_count == 1) single.push_back(item);
+                }
+                if (rime::tap_spatial::ApplyFairSpatialRerank(
+                        single,
+                        [](const MarginContender& item) { return item.phrase->weight(); },
+                        [&](const MarginContender& item) {
+                          return rime::tap_spatial::ResolveSpatialCost(
+                              *item.phrase, *spatial_table, spatial_delimiters, spatial_prism, *spatial_neighbors);
+                        })) {
+                  chosen_it = single.front().it;
+                }
+              }
+            }
+            if (chosen_it == head_.end()) {
+              const auto p = As<Phrase>(Candidate::GetGenuineCandidate(*corrected));
+              if (p->type() != "user_phrase" && count > 0 &&
+                  p->weight() + kPenalty >= std::max(top->weight(), kOnce) + kMargin) {
+                chosen_it = corrected;
+              }
+            }
+            if (chosen_it != head_.end()) {
+              std::rotate(head_.begin(), chosen_it, chosen_it + 1);
+            }
+          }
         }
       }
     }
@@ -765,6 +811,44 @@ class PolicyTranslation : public Translation {
                  p->type() != "completion" && !Corrected(p) && !p->fuzzy_spelling();
         });
         if (exact != head_.end()) std::rotate(head_.begin(), exact, exact + 1);
+      }
+    }
+    // 26-key real-time tap spatial reranking (Phase 1): strictly within already-eligible non-Sentence
+    // single-edit corrected whole-word Phrases occupying their existing slots. Sentences were already scored
+    // in T9RescoreSentences (no double deduction), and exact typed words (corrections==0) keep their slots.
+    if (!numeric && head_.size() >= 2 && spatial_table && spatial_neighbors && spatial_prism &&
+        !spatial_table->empty()) {
+      auto corrections = [](const an<Phrase>& p) {
+        const auto marks = p->correction_marks();
+        return static_cast<int>(std::count(marks.begin(), marks.end(), '='));
+      };
+      struct SpatialPhraseItem {
+        an<Candidate> candidate;
+        an<Phrase> phrase;
+      };
+      std::vector<size_t> corr_slots;
+      std::vector<SpatialPhraseItem> corr_items;
+      for (size_t i = 0; i < head_.size(); ++i) {
+        const auto p = As<Phrase>(Candidate::GetGenuineCandidate(head_[i]));
+        if (!p || As<Sentence>(p) || head_[i]->start() != 0 || head_[i]->end() != end_ ||
+            p->type() == "user_phrase" || p->type() == "completion" ||
+            HanCharacters(p->text()).empty() || corrections(p) != 1) {
+          continue;
+        }
+        corr_slots.push_back(i);
+        corr_items.push_back({head_[i], p});
+      }
+      if (corr_items.size() >= 2 &&
+          rime::tap_spatial::ApplyFairSpatialRerank(
+              corr_items,
+              [](const SpatialPhraseItem& item) { return item.phrase->weight(); },
+              [&](const SpatialPhraseItem& item) {
+                return rime::tap_spatial::ResolveSpatialCost(
+                    *item.phrase, *spatial_table, spatial_delimiters, spatial_prism, *spatial_neighbors);
+              })) {
+        for (size_t i = 0; i < corr_slots.size(); ++i) {
+          head_[corr_slots[i]] = corr_items[i].candidate;
+        }
       }
     }
     // 2026-11-09「打完前面有 B站，顿一下被挤到后面」: the readings added after a pause (omission, swapped letters)
@@ -1230,14 +1314,53 @@ class CandidatePolicy : public Filter {
       completion_leads = [this](const an<Candidate>& word, const an<Candidate>& first) {
         return Likely(word->text(), first->text(), kCompletionMargin, pause_letters_ ? pause_sentence_start_ : false);
       };
+    rime::tap_spatial::TapSpatialTable spatial_table;
+    rime::tap_spatial::NeighborMap spatial_neighbors;
+    Prism* spatial_prism = nullptr;
+    if (!numeric && whole && engine_ && engine_->context()) {
+      const auto raw_spatial = engine_->context()->get_property("_cyime_tap_spatial");
+      const auto raw_neighbors = engine_->context()->get_property("cyime_neighbors");
+      if (!raw_spatial.empty() && !raw_neighbors.empty()) {
+        auto parsed = rime::tap_spatial::TapSpatialTable::Parse(raw_spatial);
+        if (parsed.MatchesFullInput(input)) {
+          auto nb = rime::tap_spatial::ParseNeighborMap(raw_neighbors);
+          if (!nb.empty()) {
+            spatial_prism = SpatialPrism();
+            if (spatial_prism) {
+              spatial_table = std::move(parsed);
+              spatial_neighbors = std::move(nb);
+            }
+          }
+        }
+      }
+    }
+    const size_t seg_start = (!comp.empty() && comp.back().end == input.size()) ? comp.back().start : 0;
     return New<PolicyTranslation>(source, input, numeric, omission,
                                   edits, idle && numeric ? pending_digit_edit : nullptr,
                                   whole || tail ? &particles_ : nullptr, tail ? comp.back().start : 0, short_letters,
                                   correction_lead_bias_, pause_kinds, pause_likely, letters ? letters->dict() : nullptr,
                                   merged_corrections_, omission_memory ? omission_memory->dict() : nullptr,
-                                  completion_leads, mixed_table_ && whole);
+                                  completion_leads, mixed_table_ && whole,
+                                  spatial_prism ? &spatial_table : nullptr,
+                                  spatial_prism ? &spatial_neighbors : nullptr,
+                                  spatial_prism, spatial_delimiters_, seg_start);
   }
  private:
+  Prism* SpatialPrism() {
+    if (!spatial_dict_tried_) {
+      spatial_dict_tried_ = true;
+      if (engine_ && engine_->schema() && engine_->schema()->config()) {
+        engine_->schema()->config()->GetString("speller/delimiter", &spatial_delimiters_);
+      }
+      if (spatial_delimiters_.empty()) spatial_delimiters_ = " '";
+      auto* component = Dictionary::Require("dictionary");
+      if (component && engine_) {
+        spatial_dict_.reset(component->Create(Ticket(engine_, "translator")));
+        if (spatial_dict_ && !spatial_dict_->loaded()) spatial_dict_->Load();
+      }
+    }
+    return spatial_dict_ && spatial_dict_->loaded() ? spatial_dict_->prism().get() : nullptr;
+  }
   Translator* Omission() {
     if (!omission_ && HasOmission()) {
       Schema schema(omission_id_);
@@ -1272,6 +1395,9 @@ class CandidatePolicy : public Filter {
   bool selected_tail_ = false;
   bool full_pinyin_ = false;
   bool mixed_table_ = false;
+  the<Dictionary> spatial_dict_;
+  bool spatial_dict_tried_ = false;
+  string spatial_delimiters_;
 };
 
 bool StoreHidden(const std::set<std::string>& next) {

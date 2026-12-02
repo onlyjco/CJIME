@@ -74,6 +74,9 @@ internal data class KeyGestureActions(
     val slideOver: ((Offset) -> Unit)? = null,
     val slideRelease: (() -> Unit)? = null,
     val slideCancel: () -> Unit = {},
+    /** 按下（down）瞬间对原始按下点取样，返回不可变空间样本；仅真实确认点按本键时经 [onTapWithSample] 交付一次。 */
+    val onDownSample: ((Offset) -> Any?)? = null,
+    val onTapWithSample: ((Any?) -> Unit)? = null,
 )
 
 internal fun KeyGestureActions.withLetterSwipes(
@@ -138,6 +141,7 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         val down = handover ?: awaitNewDown()
         handover = null
         val actions = currentActions()
+        val downSample = actions.onDownSample?.invoke(down.position)
         val swipeThreshold = actions.verticalThresholdDp.dp.toPx()
         val horizontalThreshold = actions.horizontalThresholdDp.dp.toPx()
         down.consume()
@@ -196,7 +200,7 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 else actions.freeDirection || abs(lastX - down.position.x) < horizontalCancelThreshold) {
                 settled = true
                 longPressJob?.cancel()
-                actions.onTap()
+                actions.onTapWithSample?.invoke(downSample) ?: actions.onTap()
                 actions.onPreview(SwipeState())
             }
         }
@@ -266,8 +270,9 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 if (longPressed && items.isNotEmpty()) {
                     selectedIndex = menuCells?.let { cells ->
                         val selectionX = if (defaultIdx != null) {
-                            val defaultCenterX = cells.left + (defaultIdx + 0.5f) * cells.cellWidth
-                            defaultCenterX + (change.position.x - longPressAnchorX)
+                            KeyboardKeyMetrics.longPressAnchoredSelectionX(
+                                change.position.x, longPressAnchorX, cells, defaultIdx,
+                            )
                         } else change.position.x
                         KeyboardKeyMetrics.longPressMenuIndex(selectionX, cells, items.size)
                     } ?: longPressIndexByKeyWidth(dx, actions.keyWidth, items.size)
@@ -315,8 +320,9 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                             actions.glideTopUp.invoke()
                         reserveDragForGlide && moved ->
                             if (glideDriftIsTap(down.position, change.position, size.width.toFloat(), size.height.toFloat(),
-                                    viewConfiguration.touchSlop, letterGlide)) actions.onTap()
-                        !crossedSwipeThreshold && (actions.freeDirection || abs(dx) < horizontalCancelThreshold) -> actions.onTap()
+                                    viewConfiguration.touchSlop, letterGlide)) actions.onTapWithSample?.invoke(downSample) ?: actions.onTap()
+                        !crossedSwipeThreshold && (actions.freeDirection || abs(dx) < horizontalCancelThreshold) ->
+                            actions.onTapWithSample?.invoke(downSample) ?: actions.onTap()
                     }
                     break
                 }

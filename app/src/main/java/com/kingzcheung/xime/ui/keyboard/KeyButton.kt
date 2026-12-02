@@ -369,6 +369,8 @@ fun SwipeableKeyButton(
 ) {
     val customLayout = LocalCustomLayout.current
     val letterGeometry = LocalLetterGeometry.current
+    val dragSpace = LocalKeyDragSpace.current
+    val outerCoordinates = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     val customAccent = LocalCustomAccent.current
     // 玻璃下键帽是按主题文字方向重新提亮/压暗的半透明材质，不是这里算出的底色；
     // 强调色文字要按玻璃键面（与普通文字同一方向的表面）取对比，否则会算成黑字压黑键。
@@ -558,7 +560,28 @@ fun SwipeableKeyButton(
     val effectiveActions = if (bindings.isEmpty() || letterSwipeLayout ||
         flick != null || letterGroup?.length != 1 || inputActions.onLetterSwipeAction == null) gestureActions
         else gestureActions.withLetterSwipes(letterGroup.lowercase(), bindings, inputActions.onLetterSwipeAction)
-    val currentActions by rememberUpdatedState(effectiveActions.let { actions ->
+    // 26 键单字母触屏点按：按下瞬间用与 pointerInput 同一外框节点把落点换算到键盘卡片坐标，
+    // 按 LetterGeometry 快照计算邻键空间代价（分体右侧镜像 G 已禁用 letterGeometry，自动跳过）。
+    val tapSpatialLetter = (letterGroup ?: text).singleOrNull()?.lowercaseChar()
+        ?.takeIf { it in 'a'..'z' && !pairedLetterKeys && flick == null && letterGeometry != null }
+    val spatialActions = if (tapSpatialLetter != null && letterGeometry != null) effectiveActions.copy(
+        onDownSample = { downPos ->
+            val outer = outerCoordinates[0]
+            val card = dragSpace.card
+            if (outer != null && outer.isAttached && (card == null || card.isAttached)) {
+                val pt = dragSpace.point(outer, downPos)
+                com.kingzcheung.xime.keyboard.TapSpatialModel.computeSample(
+                    tapSpatialLetter, pt.x, pt.y, letterGeometry.snapshot(),
+                )
+            } else null
+        },
+        onTapWithSample = { sample ->
+            com.kingzcheung.xime.keyboard.TapSpatialBridge.withPendingSample(
+                sample as? com.kingzcheung.xime.keyboard.TapKeySample,
+            ) { effectiveActions.onTap() }
+        },
+    ) else effectiveActions
+    val currentActions by rememberUpdatedState(spatialActions.let { actions ->
         // 没有任何方向手势的键：滑出去以后交给键盘找手指下的键，松手按那个键。
         if (!slideTaps || ctrlTargets == null || actions.onUp != null || actions.onDown != null || actions.onLeft != null ||
             actions.onRight != null || actions.freeDirection || actions.blockUpSwipe || actions.blockDownSwipe) actions
@@ -612,7 +635,6 @@ fun SwipeableKeyButton(
     val flickFade = rememberKeyFlickFade(flickPreview)
 
     val shiftTargets = LocalShiftSlideTargets.current
-    val dragSpace = LocalKeyDragSpace.current
     var dragBounds by remember { mutableStateOf(Rect.Zero) }
     val shiftToken = remember { Any() }
     val maxShiftLetters = if (pairedLetterKeys) 2 else 1
@@ -700,6 +722,7 @@ fun SwipeableKeyButton(
         modifier = modifier
             .fillMaxHeight()
             .fillMaxWidth()
+            .onGloballyPositioned { coordinates -> outerCoordinates[0] = coordinates }
             .then(if (shiftLetters?.length == 2) Modifier.pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)

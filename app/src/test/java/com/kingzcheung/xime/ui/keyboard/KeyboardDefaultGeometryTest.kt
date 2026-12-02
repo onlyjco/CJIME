@@ -279,4 +279,26 @@ class KeyboardDefaultGeometryTest {
         assertFalse(tenColumnLetterRows(listOf("1234567890".map(Char::toString), "asdfghjkl".map(Char::toString), "zxcvbnm".map(Char::toString))))
         assertFalse(tenColumnLetterRows(spanish.take(2)))
     }
+
+    @Test fun portraitPhoneDefaultMatchesT9HeightWhileTabletKeepsSquareCaps() {
+        // 手机竖屏（411 x 890dp）：九键默认高度 = 890 * 35% = 311dp，26 键英文必须与其完全一致不跳动。
+        val phonePreferred = 890 * 35 / 100
+        val phoneDefaults = LetterKeyboardDefaults(890, preferredHeightDp = phonePreferred)
+        val phoneSize = defaultLetterKeyboardSize(411, 411, phoneDefaults)
+        assertEquals(411, phoneSize.width)
+        assertEquals(phonePreferred, phoneSize.height)
+
+        // 竖屏平板（934 x 1493dp）：宽屏平滑淡出后不受 preferredHeightDp 影响，仍保持原有方键帽高度。
+        val tabletBase = defaultLetterKeyboardSize(934, 934, LetterKeyboardDefaults(1493))
+        val tabletWithPref = defaultLetterKeyboardSize(934, 934, LetterKeyboardDefaults(1493, preferredHeightDp = 522))
+        assertEquals(tabletBase, tabletWithPref)
+
+        // 480..600dp 过渡区连续变化，不出现台阶跳变。
+        var prev = defaultLetterKeyboardSize(480, 480, LetterKeyboardDefaults(890, preferredHeightDp = phonePreferred))
+        for (w in 481..600) {
+            val next = defaultLetterKeyboardSize(w, w, LetterKeyboardDefaults(890, preferredHeightDp = phonePreferred))
+            assertTrue("w=$w: $prev -> $next", kotlin.math.abs(next.height - prev.height) <= 2)
+            prev = next
+        }
+    }
 }

@@ -2796,7 +2796,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     frostedGlass = glass,
                                     inputText = if (hardwareEnglish) "" else cand.inputText,
                                     preeditText = if (hardwareEnglish) "" else cand.shownPreedit(state.inputProfile),
-                                    showPreedit = keyboardPrefs.showCodeInCandidateBar,
+                                    showPreedit = keyboardPrefs.showCodeInCandidateBar || state.inputTarget.isInternal,
                                     candidates = hardwareCandidates.windowWords(state.hardwareOptions.associationInWindow),
                                     hasNextPage = hardwareCandidates.hasNextPage,
                                     hasPrevPage = hardwareCandidates.hasPreviousPage,
@@ -3505,7 +3505,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             letterDefaults = letterKeyboardDefaults(state.inputProfile, availableHeight, state.isAsciiMode, floating,
                 split = split,
                 physicalMetrics = physicalMetrics,
-                maximumHeightDp = maximumHeight),
+                maximumHeightDp = maximumHeight,
+                preferredHeightDp = requestedHeight.takeIf { !floating && !landscape }),
         )
         // 分体两半贴住左右边：宽度占满、无水平偏移；保存的非分体宽度不受影响。
         return if (split) protected.copy(width = availableWidthDp, offsetX = 0) else protected

@@ -52,7 +52,10 @@ object DeviceDefaults {
             editor.putString(TIER, "PRESERVED")
         }
         check(editor.putInt(VERSION, 1).commit()) { "无法保存设备模型默认配置" }
-        if (fresh && com.kingzcheung.xime.BuildConfig.ELDER) applyElderDefaults(context)
+        if (fresh) {
+            com.kingzcheung.xime.clipboard.ClipboardOnboardingDefaults.markFreshInstall(context)
+            if (com.kingzcheung.xime.BuildConfig.ELDER) applyElderDefaults(context)
+        }
     }
 
     /**

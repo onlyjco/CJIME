@@ -77,6 +77,11 @@ void T9NoteCommittedText(const string& text);
 bool T9DecrementPersonalWord(const string& text);
 bool T9ForgetPersonalWord(const string& text);
 
+// 26-key real-time tap spatial state (in-memory only, updated on the serialized Rime thread).
+void T9SetTapSpatial(const string& encoded);
+void T9SetNeighborMap(const string& encoded);
+string T9GetTapSpatial();
+
 }  // namespace rime
 
 #endif  // CYIME_T9_SENTENCE_RESCORE_H_

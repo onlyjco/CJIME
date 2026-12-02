@@ -364,12 +364,18 @@ fun KeyboardView(
     // 屏幕太窄（手机竖屏）时分体自动用完整键盘：整个键盘（字母区、中缝、调节框）都按不分体排；
     // 转到够宽的方向再分开。存着的「分体键盘」不改。
     val splitFitsScreen = SplitKeyboardGeometry.fitsScreen(LocalConfiguration.current.screenWidthDp)
-    val inputPreferences = remember(storedInputPreferences, splitFitsScreen, state.isVoiceMode) {
+    val internalInputActive = state.showQuickSendForm || state.toolPanelInputFocused || state.clipboardSearchVisible
+    val inputPreferences = remember(storedInputPreferences, splitFitsScreen, state.isVoiceMode, internalInputActive) {
         var prefs = if (storedInputPreferences.splitKeyboardEnabled && !splitFitsScreen)
             storedInputPreferences.copy(splitKeyboardEnabled = false) else storedInputPreferences
-        // 语音听写期间复用原有键盘编码区（候选栏上方拼音行/气泡），不往宿主输入框写组合编码，避免与语音实时正文冲突。
-        if (state.isVoiceMode && prefs.inputTextLocation == SettingsPreferences.INPUT_TEXT_INPUT_BOX) {
+        // 语音听写或内部输入框（编辑剪贴板/常用语、剪贴板搜索、工具面板）期间不往宿主输入框写组合编码，
+        // 统一复用候选栏编码区显示拼音；内部表单紧贴候选栏上方时，若原样式为浮出气泡则降为候选上方小行防遮挡。
+        if ((state.isVoiceMode || internalInputActive) &&
+            prefs.inputTextLocation == SettingsPreferences.INPUT_TEXT_INPUT_BOX) {
             prefs = prefs.copy(inputTextLocation = SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR)
+        }
+        if (internalInputActive && prefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE) {
+            prefs = prefs.copy(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE)
         }
         prefs
     }
@@ -698,15 +704,9 @@ fun KeyboardView(
         }
         val bottomLiftOpenFavorites: () -> Unit = {
             onHapticFeedback?.invoke()
-            val hasFavorites = com.kingzcheung.xime.clipboard.ClipboardFavoriteStore
-                .getInstance(keyboardContext).items.value.isNotEmpty()
-            if (!hasFavorites) {
-                viewModel.toggleOverlay(OverlayRoute.Clipboard(0))
-            } else {
-                val current = (page as? KeyboardPage.Overlay)?.route
-                if (current is OverlayRoute.Clipboard && current.favorites) viewModel.leaveClipboard()
-                else viewModel.showOverlay(OverlayRoute.Clipboard(tab = 0, favorites = true))
-            }
+            val current = (page as? KeyboardPage.Overlay)?.route
+            if (current is OverlayRoute.Clipboard && current.favorites) viewModel.leaveClipboard()
+            else viewModel.showOverlay(OverlayRoute.Clipboard(tab = 0, favorites = true))
         }
         // 工具栏剪贴板图标可长按进入常用语时，全局仅提醒一次，显示 3 秒。
         LaunchedEffect(page is KeyboardPage.Main, toolbarClipboardAnchor != Rect.Zero, inlineEditor.active, resizeActive) {

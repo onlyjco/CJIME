@@ -90,4 +90,47 @@ class LongPressMenuCellsTest {
         assertEquals(300f, c.width, 0.01f)
         assertEquals(300f, c.left, 0.01f)
     }
+
+    @Test
+    fun t9EdgeKeysReachOutermostItemsWithinScreenBounds() {
+        // 九键右列 9 键（W X Y Z 9 w x y z，9 项，默认第 4 项 '9'）：
+        // 键盘宽 1000px，键在 x=620..820（宽 200px），手指按在键中点（key-local x=100，键盘 x=720）。
+        val keyLeft9 = 620f
+        val keyWidth9 = 200f
+        val raw9 = KeyboardKeyMetrics.longPressMenuCells(keyLeft9, keyWidth9, count = 9, iconMenu = false,
+            keyboardWidth = keyboard, margin = margin, defaultIndex = 4)
+        val local9 = raw9.copy(left = raw9.left - keyLeft9)
+        val anchor9 = 100f
+        // 未滑动时停在默认项 '9'（index 4）。
+        val atAnchor = KeyboardKeyMetrics.longPressAnchoredSelectionX(anchor9, anchor9, local9, 4)
+        assertEquals(4, KeyboardKeyMetrics.longPressMenuIndex(atAnchor, local9, 9))
+        // 滑到屏幕右侧内边距内（键盘 x=950，即 local x=330，离屏幕物理边缘还有 50px）已可选中末项 'z'（index 8）。
+        val nearRightEdge = KeyboardKeyMetrics.longPressAnchoredSelectionX(950f - keyLeft9, anchor9, local9, 4)
+        assertEquals(8, KeyboardKeyMetrics.longPressMenuIndex(nearRightEdge, local9, 9))
+        // 滑到最左端选中首项 'W'（index 0）。
+        val atLeftEdge = KeyboardKeyMetrics.longPressAnchoredSelectionX(margin - keyLeft9, anchor9, local9, 4)
+        assertEquals(0, KeyboardKeyMetrics.longPressMenuIndex(atLeftEdge, local9, 9))
+
+        // 九键左列 7 键（P Q R S 7 p q r s，9 项，键在 x=190..390，手指在 x=290）：
+        // 滑到屏幕左侧内（键盘 x=50，离左边缘还有 50px）已可选中首项 'P'（index 0）。
+        val keyLeft7 = 190f
+        val raw7 = KeyboardKeyMetrics.longPressMenuCells(keyLeft7, 200f, count = 9, iconMenu = false,
+            keyboardWidth = keyboard, margin = margin, defaultIndex = 4)
+        val local7 = raw7.copy(left = raw7.left - keyLeft7)
+        val anchor7 = 100f
+        val nearLeftEdge = KeyboardKeyMetrics.longPressAnchoredSelectionX(50f - keyLeft7, anchor7, local7, 4)
+        assertEquals(0, KeyboardKeyMetrics.longPressMenuIndex(nearLeftEdge, local7, 9))
+        val atRightEdge = KeyboardKeyMetrics.longPressAnchoredSelectionX(keyboard - margin - keyLeft7, anchor7, local7, 4)
+        assertEquals(8, KeyboardKeyMetrics.longPressMenuIndex(atRightEdge, local7, 9))
+
+        // 居中键 5（J K L 5 j k l，默认中心正好在手指正上方）保持 1:1 格宽映射。
+        val keyLeft5 = 400f
+        val raw5 = KeyboardKeyMetrics.longPressMenuCells(keyLeft5, 200f, count = 7, iconMenu = false,
+            keyboardWidth = keyboard, margin = margin, defaultIndex = 3)
+        val local5 = raw5.copy(left = raw5.left - keyLeft5)
+        val anchor5 = 100f
+        val oneCellRight = KeyboardKeyMetrics.longPressAnchoredSelectionX(anchor5 + local5.cellWidth, anchor5, local5, 3)
+        assertEquals(4, KeyboardKeyMetrics.longPressMenuIndex(oneCellRight, local5, 7))
+        assertEquals(local5.left + 4.5f * local5.cellWidth, oneCellRight, 0.01f)
+    }
 }
