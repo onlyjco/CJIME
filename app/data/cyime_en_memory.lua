@@ -201,13 +201,14 @@ end
 
 local function init(env)
     env.commit_connection = env.engine.context.commit_notifier:connect(function(ctx)
+        -- 全局无痕/私密会话不得改写任何永久偏好（包括撤销降权），必须在最前面拦截。
+        if ctx:get_option("_cyime_incognito") then return end
         local text, input = ctx:get_commit_text(), ctx.input
-        -- 删过的内置小写词再选它就回到原位（无痕时也一样）；但选个人记忆里带大写的变体（如 Gemini）
+        -- 删过的内置小写词再选它就回到原位；但选个人记忆里带大写的变体（如 Gemini）
         -- 不顺带撤销内置小写词（如 gemini）的降权。
         if text:match("^%a+$") and not (text:find("%u") and has_exact_word(text)) then
             undemote(text)
         end
-        if ctx:get_option("_cyime_incognito") then return end
         if #text >= 2 and #text <= 40 and text:match("^%a+$") and text:find("%u") and text:lower() == input:lower() then
             remember(text)
             bump_freq(text)

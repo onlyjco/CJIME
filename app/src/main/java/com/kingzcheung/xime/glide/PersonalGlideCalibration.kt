@@ -479,7 +479,9 @@ object PersonalGlideCalibration {
             if (!alreadyLearnedSameTail) {
                 recordPhraseLocked(dir, schemaKey, cleanCode, committedText)
             }
-            if (pending == null || pending.sessionId != sessionId || pending.schemaKey != schemaKey || pending.learnedConsumed) return
+            if (pending == null || pending.sessionId != sessionId || pending.schemaKey != schemaKey ||
+                (pending.learnedConsumed && pending.deletedAtMs <= 0L)
+            ) return
 
             val pendingClean = pending.code.replace("'", "").lowercase()
             if (pending.deletedAtMs > 0L) {
@@ -855,7 +857,17 @@ object PersonalGlideCalibration {
         }
         while (confusions.size > MAX_CONFUSIONS) {
             val first = confusions.keys.firstOrNull() ?: break
-            confusions.remove(first)
+            val evictedCount = confusions.remove(first) ?: 0
+            if (evictedCount > 0) {
+                val parts = first.split('\t')
+                if (parts.size == 3) {
+                    extractLocalConfusion(parts[0], parts[1], parts[2])?.let { (evBad, evGood) ->
+                        val lk = confusionKey(parts[0], evBad, evGood)
+                        val remain = (localConfusions[lk] ?: 0) - evictedCount
+                        if (remain > 0) localConfusions[lk] = remain else localConfusions.remove(lk)
+                    }
+                }
+            }
         }
         saveConfusions(File(dir, CONFUSIONS_FILE))
     }

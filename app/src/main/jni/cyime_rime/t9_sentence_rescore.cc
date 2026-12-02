@@ -103,21 +103,48 @@ class PersonalZhWordFreq {
     has_pending_.store(true, std::memory_order_release);
   }
 
+  bool Decrement(const string& text) {
+    if (text.empty()) return false;
+    std::lock_guard<std::mutex> lock(mu_);
+    // First cancel the most recent queued commit of the same text before it is drained.
+    for (auto it = pending_.rbegin(); it != pending_.rend(); ++it) {
+      if (*it == text) {
+        pending_.erase(std::next(it).base());
+        has_pending_.store(!pending_.empty(), std::memory_order_release);
+        return true;
+      }
+    }
+    EnsureLoadedLocked();
+    auto it = counts_.find(text);
+    if (it == counts_.end() || it->second == 0) return false;
+    if (it->second > 1) {
+      --it->second;
+    } else {
+      counts_.erase(it);
+    }
+    generation_.fetch_add(1, std::memory_order_release);
+    SaveLocked();
+    return true;
+  }
+
   bool Forget(const string& text) {
     if (text.empty()) return false;
     std::lock_guard<std::mutex> lock(mu_);
+    // Purge matching queued commits too so a forgotten word cannot resurrect on the next DrainPending().
+    bool removed_pending = false;
+    if (!pending_.empty()) {
+      const size_t before = pending_.size();
+      pending_.erase(std::remove(pending_.begin(), pending_.end(), text), pending_.end());
+      removed_pending = pending_.size() != before;
+      has_pending_.store(!pending_.empty(), std::memory_order_release);
+    }
     EnsureLoadedLocked();
     bool erased = counts_.erase(text) > 0;
-    if (!erased) {
-      // If forgetting a whole sentence, clear any matching 2..4 char standalone key if present.
-      const size_t han = CountHanCharsIfPureHan(text);
-      if (han >= 2 && han <= 4) erased = counts_.erase(text) > 0;
-    }
     if (erased) {
       generation_.fetch_add(1, std::memory_order_release);
       SaveLocked();
     }
-    return erased;
+    return erased || removed_pending;
   }
 
   void SyncSnapshot(const T9NgramModel* ngram, uint64_t& local_gen,
@@ -522,6 +549,8 @@ class PersonalContextPairStore {
     if (dir_ == dir) return;
     dir_ = dir;
     last_mtime_ = 0;
+    last_mtime_nsec_ = 0;
+    last_ino_ = 0;
     last_size_ = -1;
     last_stat_ms_.store(0, std::memory_order_release);
     records_.clear();
@@ -556,15 +585,27 @@ class PersonalContextPairStore {
       if (!records_.empty() || last_size_ != -1) {
         records_.clear();
         last_mtime_ = 0;
+        last_mtime_nsec_ = 0;
+        last_ino_ = 0;
         last_size_ = -1;
         generation_.fetch_add(1, std::memory_order_release);
       }
       return;
     }
     const int64_t mtime = static_cast<int64_t>(st.st_mtime);
+#if defined(__ANDROID__) || defined(__linux__)
+    const int64_t mtime_nsec = static_cast<int64_t>(st.st_mtim.tv_nsec);
+#elif defined(__APPLE__)
+    const int64_t mtime_nsec = static_cast<int64_t>(st.st_mtimespec.tv_nsec);
+#else
+    const int64_t mtime_nsec = 0;
+#endif
+    const uint64_t ino = static_cast<uint64_t>(st.st_ino);
     const int64_t size = static_cast<int64_t>(st.st_size);
-    if (mtime == last_mtime_ && size == last_size_) return;
+    if (mtime == last_mtime_ && mtime_nsec == last_mtime_nsec_ && ino == last_ino_ && size == last_size_) return;
     last_mtime_ = mtime;
+    last_mtime_nsec_ = mtime_nsec;
+    last_ino_ = ino;
     last_size_ = size;
     vector<ContextPairRecord> parsed;
     std::ifstream in(path);
@@ -608,6 +649,8 @@ class PersonalContextPairStore {
   std::mutex mu_;
   string dir_;
   int64_t last_mtime_ = 0;
+  int64_t last_mtime_nsec_ = 0;
+  uint64_t last_ino_ = 0;
   int64_t last_size_ = -1;
   std::atomic<int64_t> last_stat_ms_{0};
   std::atomic<uint64_t> generation_{1};
@@ -1809,6 +1852,10 @@ void T9SetPersonalWordFreqDir(const string& dir) {
 void T9NoteCommittedText(const string& text) {
   PersonalZhWordFreq::Instance().NoteCommitted(text);
   PersonalContextPairStore::Instance().MarkDirty();
+}
+
+bool T9DecrementPersonalWord(const string& text) {
+  return PersonalZhWordFreq::Instance().Decrement(text);
 }
 
 bool T9ForgetPersonalWord(const string& text) {

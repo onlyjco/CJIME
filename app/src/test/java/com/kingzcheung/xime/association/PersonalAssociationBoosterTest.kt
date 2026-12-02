@@ -94,4 +94,56 @@ class PersonalAssociationBoosterTest {
         )
         assertEquals(true, PersonalAssociationBooster.stats(tempDir).penaltyCount >= 1)
     }
+
+    @Test
+    fun undoWithUnrelatedDeletedCharDoesNotPenalizePickedAssociation() {
+        PersonalAssociationBooster.recordSelection(
+            tempDir,
+            sessionId = 11L,
+            contextText = "收到",
+            pickedWord = "回复",
+            shownWords = listOf("回复", "谢谢"),
+        )
+        // 用户移到别处删了一个“好”字（与刚点的“回复”末尾不符），不应误罚“回复”。
+        PersonalAssociationBooster.noteAssociationUndone(tempDir, sessionId = 11L, deletedChar = "好")
+        assertEquals(0, PersonalAssociationBooster.stats(tempDir).penaltyCount)
+
+        // 真正删除“复”字才触发撤销惩罚。
+        PersonalAssociationBooster.noteAssociationUndone(tempDir, sessionId = 11L, deletedChar = "复")
+        assertTrue(PersonalAssociationBooster.stats(tempDir).penaltyCount >= 1)
+    }
+
+    @Test
+    fun mixedChineseEnglishInputDoesNotCreatePseudoConcatenatedWord() {
+        PersonalAssociationBooster.onShownAndCommittedOther(
+            tempDir,
+            shownContext = "我想",
+            shownWords = listOf("去看", "吃饭"),
+            committedWord = "用AI写",
+        )
+        val candidates = mutableMapOf<String, Float>()
+        PersonalAssociationBooster.applyToCandidates(tempDir, "我想", candidates)
+        assertEquals("不应把“用AI写”拼成伪中文词“用写”", false, candidates.containsKey("用写"))
+    }
+
+    @Test
+    fun staleBoostDecaysBeforeAddingNewEvidence() {
+        // 写入一条 90 天前（2 个半衰期）积累的旧高分记录：score=20.0 -> 衰减后约 5.0
+        val ninetyDaysAgo = System.currentTimeMillis() - 90L * 86_400_000L
+        File(tempDir, "personal_assoc_boosts.tsv").writeText("测试\t旧词\t20.0\t10\t$ninetyDaysAgo\n", Charsets.UTF_8)
+        // 触发从磁盘重新加载（换目录再切回或直接用新临时目录）
+        val dir2 = Files.createTempDirectory("personal_assoc_decay_").toFile()
+        try {
+            File(dir2, "personal_assoc_boosts.tsv").writeText("测试\t旧词\t20.0\t10\t$ninetyDaysAgo\n", Charsets.UTF_8)
+            PersonalAssociationBooster.recordContinuation(dir2, "测试", "旧词", weight = 1.0f)
+            val lines = File(dir2, "personal_assoc_boosts.tsv").readLines(Charsets.UTF_8)
+            val updatedScore = lines.first { it.startsWith("测试\t旧词\t") }.split('\t')[2].toFloat()
+            // 旧实现直接 20.0 + 1.0 = 21.0；修复后应先 20.0 * 0.25 = 5.0 再 + 1.0 ≈ 6.0。
+            assertTrue("Expected decayed score < 8.0f, was $updatedScore", updatedScore < 8.0f)
+            assertTrue("Expected decayed score > 5.0f, was $updatedScore", updatedScore > 5.0f)
+        } finally {
+            PersonalAssociationBooster.clear(dir2)
+            dir2.deleteRecursively()
+        }
+    }
 }

@@ -451,9 +451,23 @@ internal object SentenceEditPairLearning {
                         )
                     }
                 }
-                if (!tmp.renameTo(file)) {
-                    file.delete()
-                    tmp.renameTo(file)
+                try {
+                    java.nio.file.Files.move(
+                        tmp.toPath(),
+                        file.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    )
+                } catch (_: Exception) {
+                    try {
+                        java.nio.file.Files.move(
+                            tmp.toPath(),
+                            file.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        )
+                    } catch (_: Exception) {
+                        tmp.delete()
+                    }
                 }
             }
         }

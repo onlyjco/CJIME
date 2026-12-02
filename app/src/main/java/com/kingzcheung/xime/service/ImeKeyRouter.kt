@@ -1088,6 +1088,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 lm = lm,
                 // GlideLexicon.decodeStroke 已在几何阶段叠加过一次 candidateCostDelta，这里不再重复计分。
                 personalDelta = { _, _ -> 0f },
+                fixedTwoKey = dispatch.fixedTwoKey,
             ) { code ->
                 runCatching {
                     service.rimeEngine.glidePreview(code, revision)?.let { res ->
@@ -1348,9 +1349,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             return
         }
         holder.clear()
-        commitPreparedText(text, t9 = true)
-        // 记住这条线点的是这个词，下次划同一条线先出它（#214）；无痕模式和密码框不记。
-        if (!com.kingzcheung.xime.settings.IncognitoState.active && !service.isSecretEditor())
+        val commitResult = commitPreparedText(text, t9 = true)
+        // 仅在宿主确认接收上屏后才记住这条轨迹选择（#214）；无痕模式和密码框不记。
+        if (commitResult.accepted && !com.kingzcheung.xime.settings.IncognitoState.active && !service.isSecretEditor())
             service.serviceScope.launch(Dispatchers.IO) {
                 runCatching { com.kingzcheung.xime.glide.GlideLexicon.rememberT9Choice(service, digits, text) }
             }
@@ -3168,7 +3169,6 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     service.recentClipboardItemsState.value.forEach { service.clipboardManager.markConsumed(it.text) }
                 }
                 com.kingzcheung.xime.glide.PersonalGlideCalibration.noteGlideDeleted(owner)
-                AssociationManager.noteAssociationDeleted(service, owner)
                 service.predictionManager.deleteLastChar()
 
                 var deletedBefore: Pair<String, String>? = null
@@ -3182,6 +3182,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     numberRun.reset()
                     service.sendDeleteKey()
                     word
+                }
+                if (deletedBefore != null) {
+                    AssociationManager.noteAssociationDeleted(service, owner, deletedBefore?.first)
                 }
                 rejected?.let(::unlearnRejectedCommit)
 
@@ -3360,12 +3363,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             } else {
                 textToMerge
             }
-            if (!isT9 && snapshot.inputText.isNotEmpty()) {
-                recordPersonalChineseGlideCommit(snapshot.inputText, fullCommitText)
-            }
-            deliverCandidateCommit(PendingCandidateCommit(
+            val commitResult = deliverCandidateCommit(PendingCandidateCommit(
                 InputCommandOwner.requireOwner(), fullCommitText, isT9
             ))
+            if (commitResult.accepted && !isT9 && snapshot.inputText.isNotEmpty()) {
+                recordPersonalChineseGlideCommit(snapshot.inputText, fullCommitText)
+            }
         } else {
             withEditor {
                 if (isT9) {

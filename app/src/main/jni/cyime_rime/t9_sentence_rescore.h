@@ -74,6 +74,7 @@ void T9PreferMergedTailWord(const T9ScriptQuery& q, const T9NgramModel* ngram, d
 // carries across new sentence contexts during T9RescoreSentences.
 void T9SetPersonalWordFreqDir(const string& dir);
 void T9NoteCommittedText(const string& text);
+bool T9DecrementPersonalWord(const string& text);
 bool T9ForgetPersonalWord(const string& text);
 
 }  // namespace rime

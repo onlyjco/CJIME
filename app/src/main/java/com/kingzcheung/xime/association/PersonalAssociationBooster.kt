@@ -163,13 +163,17 @@ object PersonalAssociationBooster {
     }
 
     @Synchronized
-    fun noteAssociationUndone(dir: File, sessionId: Long) {
+    fun noteAssociationUndone(dir: File, sessionId: Long, deletedChar: String? = null) {
         ensureLoaded(dir)
         val pick = recentPick ?: return
         if (pick.sessionId != sessionId) return
         val now = System.currentTimeMillis()
         if (now - pick.timestampMs > UNDO_WINDOW_MS) {
             recentPick = null
+            return
+        }
+        // 核对即将删除的字符确实属于刚点选的联想词末尾，避免用户移动光标删别处文字误罚上次联想。
+        if (!deletedChar.isNullOrEmpty() && !pick.word.endsWith(deletedChar)) {
             return
         }
         recentPick = null
@@ -333,7 +337,7 @@ object PersonalAssociationBooster {
     }
 
     private fun cleanChineseWord(text: String): String =
-        text.trim().filter(::isCjk).take(12)
+        text.trim().takeWhile(::isCjk).take(12)
 
     private fun isCjk(c: Char): Boolean = c in '\u4e00'..'\u9fff'
 
@@ -341,12 +345,20 @@ object PersonalAssociationBooster {
     internal fun allowsAssociationWord(ctxLen: Int, wordLen: Int): Boolean =
         ctxLen >= 2 || wordLen <= 4
 
+    /** 写入新证据前先按已过天数对旧分数做 45 天半衰期折减，避免久远高分因偶然一次点击全额回血。 */
+    private fun writeHalfLifeDecay(lastUsedMs: Long, nowMs: Long): Float {
+        if (lastUsedMs <= 0L || nowMs <= lastUsedMs) return 1f
+        val ageDays = (nowMs - lastUsedMs) / 86_400_000.0
+        return Math.pow(2.0, -ageDays / 45.0).toFloat().coerceIn(0.05f, 1f)
+    }
+
     private fun addBoostLocked(ctx: String, word: String, delta: Float, now: Long): Boolean {
         if (!allowsAssociationWord(ctx.length, word.length)) return false
         val k = "$ctx\t$word"
         val cur = boosts[k]
         if (cur != null) {
-            cur.score = min(40f, cur.score + delta)
+            val decayed = cur.score * writeHalfLifeDecay(cur.lastUsedMs, now)
+            cur.score = min(40f, decayed + delta)
             cur.count += 1
             cur.lastUsedMs = now
         } else {
@@ -362,7 +374,8 @@ object PersonalAssociationBooster {
         val k = "$ctx\t$word"
         val cur = penalties[k]
         if (cur != null) {
-            cur.score = min(30f, cur.score + delta)
+            val decayed = cur.score * writeHalfLifeDecay(cur.lastUsedMs, now)
+            cur.score = min(30f, decayed + delta)
             cur.count += 1
             cur.lastUsedMs = now
         } else {
@@ -451,7 +464,24 @@ object PersonalAssociationBooster {
             }
             val tmp = File(file.parentFile, "${file.name}.tmp")
             tmp.writeText(text, Charsets.UTF_8)
-            tmp.renameTo(file)
+            try {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Exception) {
+                try {
+                    java.nio.file.Files.move(
+                        tmp.toPath(),
+                        file.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } catch (_: Exception) {
+                    tmp.delete()
+                }
+            }
         }
     }
 }

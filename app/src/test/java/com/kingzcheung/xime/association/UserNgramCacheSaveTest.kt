@@ -59,6 +59,19 @@ class UserNgramCacheSaveTest {
             .bigrams.single { it.tokens == listOf("世", "界") }.count)
     }
 
+    @Test fun recordBoundaryDoesNotDoubleCountInnerWordBigrams() {
+        val cache = UserNgramCache(app)
+        runBlocking { cache.initialize() }
+        cache.saveDelayMs = 60_000L
+        cache.recordInput("好")
+        cache.recordInput("天气")
+        cache.recordBoundary("好", "天气")
+        val snap = cache.snapshot()
+        assertEquals(1, snap.bigrams.single { it.tokens == listOf("天", "气") }.count)
+        assertEquals(1, snap.bigrams.single { it.tokens == listOf("好", "天") }.count)
+        assertEquals(1, snap.trigrams.single { it.tokens == listOf("好", "天", "气") }.count)
+    }
+
     @Test fun nothingLearnedMeansNothingWrittenOnHide() {
         val cache = UserNgramCache(app)
         runBlocking { cache.initialize() }

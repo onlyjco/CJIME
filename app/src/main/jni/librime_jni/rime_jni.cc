@@ -37,6 +37,7 @@ void T9ClearResolvedCache();
 // cyime_rime/t9_sentence_rescore.cc: personal Chinese sub-word frequency for 26-key sentence rescoring.
 void T9SetPersonalWordFreqDir(const std::string& dir);
 void T9NoteCommittedText(const std::string& text);
+bool T9DecrementPersonalWord(const std::string& text);
 bool T9ForgetPersonalWord(const std::string& text);
 }
 #include <android/log.h>
@@ -1563,10 +1564,15 @@ public:
             if (n > 0 && rime::T9CylmForget(word, 300) > 0 && got == 0) {
                 got = 1;
             }
-            if (n > 0 && rime::T9ForgetPersonalWord(word) && got == 0) {
-                got = 1;
+            if (n > 0) {
+                int dec = 0;
+                for (int k = 0; k < n; ++k) {
+                    if (!rime::T9DecrementPersonalWord(word)) break;
+                    ++dec;
+                }
+                if (dec > 0 && got == 0) got = dec;
             }
-            LOGE("unlearn %s: %d of %d", word.c_str(), got, n);
+            LOGI("unlearn len=%zu: %d of %d", word.size(), got, n);
             taken += got;
         }
         if (auto* context = session->context()) context->RefreshNonConfirmedComposition();
@@ -1650,13 +1656,14 @@ public:
         const bool pinned = !code.empty() && cyime::pins::IsPinned(code, text);
         const int result = forgetLearning(index, global);
         const bool forgotPersonal = rime::T9ForgetPersonalWord(text);
-        if (forgotPersonal && result == 2) {
+        const bool unpinned = pinned && cyime::pins::UnpinCode(code, text);
+        if (forgotPersonal || unpinned) {
             context->RefreshNonConfirmedComposition();
-            return stillOffered(context, text) ? 1 : 3;
+            if (result == 2 || unpinned) {
+                return stillOffered(context, text) ? 1 : 3;
+            }
         }
-        if (!pinned || !cyime::pins::UnpinCode(code, text)) return result;
-        context->RefreshNonConfirmedComposition();
-        return stillOffered(context, text) ? 1 : 3;
+        return result;
     }
 
     int forgetLearning(int index, bool global) {

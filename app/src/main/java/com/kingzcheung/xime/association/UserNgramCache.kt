@@ -22,6 +22,8 @@ class UserNgramCache(context: Context) {
     private var pendingSave: Job? = null
     /** Learned since the last save started; guarded by [stateLock]. */
     private var dirty = false
+    /** Monotonic counter bumped on every in-memory mutation; guards against stale snapshot overwrite in [save]. */
+    private var mutationGen = 0L
     internal var saveDelayMs = SAVE_DELAY_MS
     private var loaded = false
     private var storedProfileRows: List<PersonalContinuation>? = null
@@ -62,9 +64,29 @@ class UserNgramCache(context: Context) {
             if (recentInputs.size > 100) recentInputs.subList(0, recentInputs.size - 100).clear()
             tokens.windowed(2).forEach { bigramTrie.insert(it) }
             tokens.windowed(3).forEach { trigramTrie.insert(it) }
+            mutationGen++
             dirty = true
             // 每次保存都要把全部学习条目（上限 10 万＋10 万条）重新编码、整份写盘，原来每次上屏停顿 0.5 秒就写一次，
             // 打字时 CPU 和存储一直在忙。打字中最多每 [saveDelayMs] 写一次，键盘收起时 [flush] 立刻写。
+            if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
+        }
+    }
+
+    /** 仅记录前文与本次上屏之间的跨边界 2/3-gram，避免对本次词内部字对重复计数。 */
+    fun recordBoundary(prefix: String, committed: String) {
+        val left = tokenize(prefix).takeLast(2)
+        val right = tokenize(committed).take(2)
+        if (left.isEmpty() || right.isEmpty()) return
+        synchronized(stateLock) {
+            bigramTrie.insert(listOf(left.last(), right.first()))
+            if (left.size >= 2) {
+                trigramTrie.insert(listOf(left[left.size - 2], left.last(), right.first()))
+            }
+            if (right.size >= 2) {
+                trigramTrie.insert(listOf(left.last(), right[0], right[1]))
+            }
+            mutationGen++
+            dirty = true
             if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
         }
     }
@@ -168,11 +190,20 @@ class UserNgramCache(context: Context) {
         }
         withContext(Dispatchers.IO) { fileMutex.withLock {
             check(loaded) { "学习数据尚未成功读取，不能覆盖保存" }
-            val data = synchronized(stateLock) { dirty = false; snapshot() }
+            val (data, snapGen) = synchronized(stateLock) { dirty = false; snapshot() to mutationGen }
             try {
                 val bounded = data.boundedForStorage()
-                // 越过上限时内存里也换成裁剪后的数据，否则下次保存又要整份排序一次。
-                if (bounded !== data) replaceInMemory(bounded)
+                // 越过上限时仅在快照期间没有新写入到达才替换内存，防止旧快照覆盖并发到达的新输入。
+                if (bounded !== data) {
+                    synchronized(stateLock) {
+                        if (mutationGen == snapGen) {
+                            replaceInMemory(bounded)
+                        } else {
+                            dirty = true
+                            if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
+                        }
+                    }
+                }
                 write(bounded)
             } catch (error: Throwable) {
                 synchronized(stateLock) { dirty = true }
@@ -188,11 +219,15 @@ class UserNgramCache(context: Context) {
             File(cacheFile.parentFile, "user_learning_before_import.json").writeText(before.encode())
             val result = if (merge) before.mergedWith(data) else data
             write(result)
-            replaceInMemory(result)
+            synchronized(stateLock) {
+                replaceInMemory(result)
+                mutationGen++
+            }
         }
     }
     fun clear() = synchronized(stateLock) {
         replaceInMemory(PersonalLearningData())
+        mutationGen++
         pendingSave?.cancel()
         pendingSave = saveScope.launch { save() }
     }

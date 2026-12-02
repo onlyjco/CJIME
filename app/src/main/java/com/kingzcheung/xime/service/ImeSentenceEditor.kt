@@ -352,7 +352,8 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
     fun apply(owner: SentenceEditSession, segments: List<RimeEngine.SentenceEditCandidate>, commit: Boolean, reply: (Boolean) -> Unit) {
         val leftCtx = service.predictionManager.lastCommittedText
         val schemaKey = service.keyRouter.currentGlideLearningKey()
-        val learnGlide = service.keyRouter.personalChineseGlideLearningActive()
+        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active || service.isSecretEditor()
+        val learnGlide = !privateSession && service.keyRouter.personalChineseGlideLearningActive()
         service.keyRouter.postRimeJob("sentence_edit_apply") {
             val result = if (current(owner)) service.rimeEngine.applySentenceEdit(owner.snapshot,
                 owner.start, owner.end, segments) else null
@@ -360,7 +361,7 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
                 val goodWord = segments.joinToString("") { it.text }
                 val goodCode = segments.joinToString("") { it.code }
                 val sentenceAfter = owner.sentence(goodWord)
-                if (goodWord != owner.originalWord || goodCode != owner.originalCode) {
+                if (!privateSession && (goodWord != owner.originalWord || goodCode != owner.originalCode)) {
                     // 局部改字的联想反馈与双侧上下文回选学习一并延后至最终上屏时落盘：
                     // 改来改去（如 有 -> 又 -> 有）自动抵消，取消上屏不留脏记录。
                     SentenceEditPairLearning.onSentenceEditApplied(

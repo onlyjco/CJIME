@@ -182,7 +182,8 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
             requireFile(dir, "joiner-epoch-99-avg-1.int8.onnx"),
         )
         val tokensPath = requireFile(dir, "tokens.txt")
-        val privateSession = com.kingzcheung.xime.settings.SettingsPreferences.isIncognito(appContext)
+        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active ||
+            com.kingzcheung.xime.settings.SettingsPreferences.isIncognito(appContext)
         val hotwordsFile = if (privateSession) null else runCatching {
             val rules = com.kingzcheung.xime.settings.SettingsPreferences.getSttCorrectionsText(appContext)
             val candidates = OnlineSpeechApi.buildVolcengineContext(

@@ -348,4 +348,21 @@ class PersonalGlideCalibrationTest {
         PersonalGlideCalibration.onCommitted(tempDir, 401L, flypy.id, "jkru", "下个版本加入")
         assertEquals(0, PersonalGlideCalibration.stats(tempDir).sampleCount)
     }
+
+    @Test
+    fun confirmedWrongGlideDeletedAndRetypedStillRecordsConfusion() {
+        val badCode = "nhvj"
+        val goodCode = "nhuj"
+        val (xs, ys, ts) = trace(goodCode)
+        // 用户先误确认了错误的滑行首选（设置 learnedConsumed=true），随后立刻删掉并手动重打正确词。
+        PersonalGlideCalibration.noteDispatched(501L, flypy.id, "p", keyboard, xs, ys, ts, badCode)
+        PersonalGlideCalibration.onCommitted(tempDir, 501L, flypy.id, badCode, "你好为军")
+        PersonalGlideCalibration.noteGlideDeleted(501L)
+        PersonalGlideCalibration.noteManualTypingAfterGlide(501L)
+        PersonalGlideCalibration.onCommitted(tempDir, 501L, flypy.id, goodCode, "你好世界")
+
+        assertEquals(1, PersonalGlideCalibration.stats(tempDir).confusionCount)
+        val deltaBad = PersonalGlideCalibration.candidateCostDelta(tempDir, flypy.id, badCode, listOf(badCode, goodCode))
+        assertTrue("Expected badCode penalty > 0 after confirm-then-delete-retype, was $deltaBad", deltaBad > 0f)
+    }
 }

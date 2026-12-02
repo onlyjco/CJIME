@@ -258,15 +258,25 @@ class PredictionManager(
 
     fun recordInputPair(lastChar: String, candidate: String, previousContext: String = "") {
         if (com.kingzcheung.xime.settings.IncognitoState.active) return
-        if (SettingsPreferences.isSmartPredictionEnabled(context) && AssociationManager.isInitialized()) {
-            learn(lastChar + candidate)
-        }
         // submitText 可能已在回调前把 candidate 拼进 _lastCommittedText，此处务必还原为“本次上屏前的上文”。
         val prevFullCtx = when {
             previousContext.isNotEmpty() -> previousContext
             candidate.isNotEmpty() && _lastCommittedText.endsWith(candidate) ->
                 _lastCommittedText.dropLast(candidate.length)
             else -> _lastCommittedText
+        }
+        val boundaryPrefix = if (prevFullCtx.isNotEmpty()) prevFullCtx else lastChar
+        if (SettingsPreferences.isSmartPredictionEnabled(context) && AssociationManager.isInitialized() &&
+            boundaryPrefix.isNotEmpty() && candidate.isNotEmpty()
+        ) {
+            val bridge = traditionalBridge()
+            if (bridge == null) {
+                AssociationManager.recordBoundary(boundaryPrefix, candidate)
+            } else {
+                serviceScope.launch(learningLane) {
+                    AssociationManager.recordBoundary(bridge.toSimplified(boundaryPrefix), bridge.toSimplified(candidate))
+                }
+            }
         }
         val shownCtx = lastShownChineseContext
         val shownWords = lastShownChineseWords

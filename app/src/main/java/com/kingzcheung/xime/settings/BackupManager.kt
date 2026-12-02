@@ -84,6 +84,12 @@ object BackupManager {
         relative == "user_ngram_cache.json" -> personal
         relative.startsWith("learning-profiles/") && relative.endsWith(".json") &&
             relative.count { it == '/' } == 1 -> personal
+        // 联想个人反馈、九键/26键滑行个人校准
+        relative == "personal_assoc_boosts.tsv" || relative == "personal_assoc_penalties.tsv" ||
+            relative == "t9_glide_choices.txt" ||
+            relative == "personal_glide_offsets.tsv" || relative == "personal_glide_phrases.tsv" ||
+            relative == "personal_glide_confusions.tsv" || relative == "personal_glide_samples.tsv" ||
+            relative == "personal_glide_params.properties" -> personal
         // 手写：边写边学的模板和训练页录的样本
         relative in HANDWRITING_FILES -> personal
         else -> false
@@ -202,10 +208,14 @@ object BackupManager {
             (relative.startsWith("custom_phrase") && relative.endsWith(".txt")) ||
             relative == EnglishWordMemory.FILE_NAME ||
             relative == EnglishWordMemory.FREQ_FILE_NAME ||
+            relative == EnglishWordMemory.OBSERVED_FILE_NAME ||
             relative == EnglishWordMemory.DEMOTED_FILE_NAME ||
             // 设置页「删掉的候选」：旧版本长按删掉、现在还屏蔽着的候选（九键、26 键各一份）
             relative == "t9-suppressed-v1.txt" || relative == "cyime-hidden-candidates.txt" ||
             relative == "cyime_zh_word_freq.txt" ||
+            relative == com.kingzcheung.xime.service.SentenceEditPairLearning.FILE_NAME ||
+            relative == "cyime_pins.txt" ||
+            relative == "cylm_learned.tsv" ||
             // 补充词库生成的 user_cyime_cells_* 由补充词库设置重建，不算个人词库
             (relative.startsWith("user_") && !relative.startsWith("user_cyime_cells_") && relative.endsWith(".dict.yaml"))
     }

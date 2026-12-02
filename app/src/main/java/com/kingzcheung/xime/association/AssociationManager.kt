@@ -86,6 +86,10 @@ object AssociationManager {
     fun recordInput(text: String) {
         fusionEngine?.recordUserInput(text)
     }
+
+    fun recordBoundary(prefix: String, committed: String) {
+        fusionEngine?.recordUserBoundary(prefix, committed)
+    }
     
     /** Keyboard hidden: save typed observations now (typing saves at most every 30 s). */
     fun flushLearning() {
@@ -144,11 +148,11 @@ object AssociationManager {
         PersonalAssociationBooster.recordContinuation(dir, contextText, committedWord, weight)
     }
 
-    fun noteAssociationDeleted(ctx: Context, sessionId: Long) {
+    fun noteAssociationDeleted(ctx: Context, sessionId: Long, deletedChar: String? = null) {
         if (com.kingzcheung.xime.settings.IncognitoState.active) return
         if (!SettingsPreferences.isPersonalAssociationLearningEnabled(ctx)) return
         val dir = (ctx.applicationContext ?: ctx).filesDir
-        PersonalAssociationBooster.noteAssociationUndone(dir, sessionId)
+        PersonalAssociationBooster.noteAssociationUndone(dir, sessionId, deletedChar)
     }
 
     fun recordSentenceEditFeedback(
