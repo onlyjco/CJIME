@@ -268,6 +268,11 @@ val prepareChineseDictionaries by tasks.registering {
             domainFloors.merge(that + "\t" + code, which.second + 1, ::maxOf)
         }
         val domainTexts = domainFloors.keys.associateBy { it.substringBefore('\t') }
+        // 极低频书面异读与超高频日常读音同字（如「便宜」bian yi=9649 vs pian yi=578241）：
+        // 汉字词模型不区分读音，高权书面异读进入整句图后会借高频主读音词频抢掉常见同音词（如「在编译了」变「在便宜了」）。
+        // 仅按 text+code 精准封顶到略低于 near_homophone 阈值（15831 / e^3.5 ≈ 478），单打 bn'yi 仍保留在第一页，
+        // 对 pian yi、便宜行事/便宜从事与联想零影响。
+        val rareHeteronymCaps = mapOf("便宜\tbian yi" to 400)
         val domainPresent = mutableSetOf<String>()
         for (name in listOf("base", "ext", "tencent")) {
             val dict = File(root, "cn_dicts/$name.dict.yaml")
@@ -282,11 +287,15 @@ val prepareChineseDictionaries by tasks.registering {
                 val fields = line.split('\t')
                 // tencent has no code column (text, weight).
                 val key = if (fields.size == 3) fields[0] + "\t" + fields[1] else domainTexts[fields[0]]
+                val cap = if (body && fields.size == 3) rareHeteronymCaps[key] else null
                 val floor = if (body && fields.size in 2..3) key?.let(domainFloors::get) else null
                 if (floor != null) domainPresent += key!!
                 val weight = fields.last().toIntOrNull()
-                if (floor == null || weight == null || weight >= floor) line
-                else fields.dropLast(1).joinToString("\t") + "\t" + floor
+                when {
+                    cap != null && weight != null && weight > cap -> fields.dropLast(1).joinToString("\t") + "\t" + cap
+                    floor == null || weight == null || weight >= floor -> line
+                    else -> fields.dropLast(1).joinToString("\t") + "\t" + floor
+                }
             })
         }
         // The upstream corrector clears ordinary spelling annotations after the

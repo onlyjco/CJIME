@@ -9,8 +9,13 @@ internal object EnglishSchemes {
 
     data class Target(val schemaId: String, val asciiMode: Boolean)
 
-    /** 切到英文：在母语方案上开 ascii；若当前或已选是独立英文方案，则先回到 [nativeSchema]。 */
+    /**
+     * 切到英文用哪个方案：[selected] 是已启用的英文方案（单词）就换到它、关 ascii；否则是直接输入，在母语方案上开 ascii。
+     * 正在单词方案上改选直接输入时先回到 [nativeSchema] 再开 ascii；没有母语方案可回时返回 null（不切）。
+     */
     fun target(entries: List<SchemaInfo>, selected: String?, currentSchema: String, nativeSchema: String?): Target? {
+        val words = entries.firstOrNull { it.schemaId == selected && isEnglishSchema(it.schemaId, entries) }
+        if (words != null) return Target(words.schemaId, asciiMode = false)
         val base = if (isEnglishSchema(currentSchema, entries)) nativeSchema?.takeUnless { isEnglishSchema(it, entries) }
             else currentSchema
         return base?.takeIf { it.isNotBlank() }?.let { Target(it, asciiMode = true) }

@@ -21,7 +21,7 @@ enum class InputLanguage(val id: String, val displayName: String) {
 enum class InputScheme(val id: String, val displayName: String) {
     PINYIN("pinyin", "拼音"), DOUBLE_PINYIN("double_pinyin", "双拼"),
     WUBI("wubi", "五笔"), WUBI_PINYIN("wubi_pinyin", "五笔拼音混输"), STROKE("stroke", "笔画"),
-    DIRECT("direct", "直接输入"),
+    DIRECT("direct", "直接输入"), WORDS("words", "英文单词"),
     EXTERNAL("external", "自定义编码"), ZHUYIN("zhuyin", "注音"), CANGJIE("cangjie", "仓颉");
 
     companion object { fun fromId(id: String): InputScheme? = entries.firstOrNull { it.id == id } }
@@ -89,6 +89,7 @@ object InputProfiles {
                 ?.preview() ?: "双拼编码"
         }
         InputScheme.DIRECT -> "abc"
+        InputScheme.WORDS -> "hello"
         InputScheme.STROKE -> "一丨丿丶乛"
         InputScheme.WUBI, InputScheme.WUBI_PINYIN -> "字根编码"
         InputScheme.EXTERNAL -> if ((profile.engineProfile as? EngineProfile.Rime)?.schemaId in shapeCodeIds) "形码" else "自定义编码"
@@ -153,14 +154,15 @@ object InputProfiles {
     }
 
     private fun capabilities(scheme: InputScheme, id: String) = InputCapabilities(
-        editablePinyin = scheme == InputScheme.PINYIN || scheme == InputScheme.DOUBLE_PINYIN ||
+        editablePinyin = scheme == InputScheme.PINYIN || scheme == InputScheme.DOUBLE_PINYIN || scheme == InputScheme.WORDS ||
             (scheme == InputScheme.EXTERNAL && (id in editableExternalIds || id in glideConfiguredExternalIds)),
-        caseSensitiveCode = false,
+        caseSensitiveCode = scheme == InputScheme.WORDS,
     )
 
     private fun describeBackend(id: String): InputProfile {
         val inputScheme = when {
             id == InputModes.ENGLISH || LetterLanguage.ofSchema(id) != null -> InputScheme.DIRECT
+            id == InputModes.ENGLISH_WORDS -> InputScheme.WORDS
             id in pinyinIds || CustomKeyboardLayouts.isCustom(id) -> InputScheme.PINYIN
             id in doublePinyinIds || DoublePinyinSchemes.isGenerated(id) -> InputScheme.DOUBLE_PINYIN
             id in wubiIds -> InputScheme.WUBI
@@ -171,7 +173,7 @@ object InputProfiles {
             else -> InputScheme.EXTERNAL
         }
         val inputLanguage = when {
-            id == InputModes.ENGLISH -> InputLanguage.ENGLISH
+            id == InputModes.ENGLISH || id == InputModes.ENGLISH_WORDS -> InputLanguage.ENGLISH
             LetterLanguage.ofSchema(id) != null -> LetterLanguage.ofSchema(id)!!.language
             inputScheme in setOf(InputScheme.PINYIN, InputScheme.DOUBLE_PINYIN, InputScheme.WUBI,
                 InputScheme.WUBI_PINYIN, InputScheme.STROKE, InputScheme.ZHUYIN, InputScheme.CANGJIE) || id == "handwriting" ||

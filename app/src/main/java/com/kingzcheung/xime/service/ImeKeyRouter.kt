@@ -28,17 +28,18 @@ private fun isRimeIceCapitalSchema(id: String) =
     id == "rime_ice" || com.kingzcheung.xime.settings.CustomKeyboardLayouts.isCustom(id)
 
 /**
- * 大写字母进 Rime 组字（zuogeDNAjiance、Unicode 码 U2603）：雾凇系 26 键全拼与自定义 26 键布局。
+ * 大写字母进 Rime 组字（zuogeDNAjiance、Unicode 码 U2603）：雾凇系 26 键全拼、自定义 26 键布局与英文单词方案。
  */
-private fun typesEnglishCapitals(id: String) = isRimeIceCapitalSchema(id)
+private fun typesEnglishCapitals(id: String) =
+    isRimeIceCapitalSchema(id) || id == com.kingzcheung.xime.settings.InputModes.ENGLISH_WORDS
 
 /**
- * 挂载了 lua/cyime_en_memory.lua 的中文 26 键方案（雾凇全拼、自定义 26 键与各 26 键双拼方案，如首道/小鹤）：
+ * 挂载了 lua/cyime_en_memory.lua 的 26 键方案（雾凇全拼、自定义 26 键、各 26 键双拼方案与英文单词方案）：
  * 支持回车或无候选空格记英文生词、词后接数字记忆（Abc123），以及长按删除遗忘自造词/降权内置英文词。
  * 排除九键与 14/17 合并键双拼（其编码含数字或合并键大写字母，不是纯英文拼写）。
  */
 internal fun supportsEnglishMemorySchema(id: String): Boolean {
-    if (isRimeIceCapitalSchema(id)) return true
+    if (typesEnglishCapitals(id)) return true
     if (com.kingzcheung.xime.settings.DoublePinyinSchemes.isT9(id) ||
         com.kingzcheung.xime.settings.DoublePinyinSchemes.isK14(id)) return false
     val dp = com.kingzcheung.xime.settings.DoublePinyinSchemes.find(id)
@@ -880,7 +881,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (key.length != 1 || !englishPunctuationSpaceEnabled()) return false
         return withEditor {
             val ui = service.uiState.value
-            if (ui.inputTarget.isInternal || !(ui.isAsciiMode || ui.inputProfile.typesLettersDirectly)) return@withEditor false
+            if (ui.inputTarget.isInternal || !(ui.isAsciiMode || ui.inputProfile.typesLettersDirectly ||
+                    typesEnglishWords(ui.inputProfile, ui.isAsciiMode))) return@withEditor false
             if (service.editorInputPolicy.field.scoped || service.isSecretEditor() || service.isTerminalEditor()) return@withEditor false
             if (service.keyboardViewModel.keyboardState.value is KeyboardLayoutState.Number) return@withEditor false
             val candidates = service.candidateState.value
@@ -906,8 +908,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     /** 紧挨着的上一笔英文滑行（候选、大小写），连着划时连同它一起选；屏上不再紧跟它就作废。 */
     private var lastGlide: com.kingzcheung.xime.glide.PreviousGlide? = null
 
+    /** 英文单词方案这一轮组字的首字母是「首字母大写」自动打成大写的（回车记词时还原，见 [spellingWithoutAutoCap]）。按键线程读写。 */
+    private var wordsAutoCapped = false
+
     /** 英文直输模式下当前词首字母是否由「句首自动大写」触发（自动大写时还原为小写记词，手按 Shift 保留大写）。 */
     private var directEnglishAutoCapped = false
+
+    /** 英文单词方案选词后自动加空格（同「选词后自动加空格」开关，默认关，#311）：只在应用的输入框里、只跟在词后面。 */
+    private fun wordsAutoSpaceAfter(text: String): Boolean {
+        val ui = service.uiState.value
+        return typesEnglishWords(ui.inputProfile, ui.isAsciiMode) && !ui.inputTarget.isInternal && takesWordsAutoSpace(text) &&
+            SettingsPreferences.getPrefsPublic(service).getBoolean(EnglishAutoSpace.PREF_KEY, false)
+    }
 
     private fun shouldLearnDirectEnglish(): Boolean {
         val ui = service.uiState.value
@@ -2081,10 +2093,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             // English typed by hand (Obsidian / astra) is offered again next time, dictionary or not.
                             if (!isT9 && supportsEnglishMemorySchema(state.currentSchemaId)) {
                                 val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
+                                val remembered = if (wordsAutoCapped && typesEnglishWords(state.inputProfile, state.isAsciiMode))
+                                    spellingWithoutAutoCap(input) else input
                                 // 无痕时不记新词，但删过的词回车打出来照样回到原位：只是从「排到后面」里拿掉，不记下打了什么。
                                 if (com.kingzcheung.xime.settings.IncognitoState.active)
-                                    com.kingzcheung.xime.settings.EnglishWordMemory.undemote(rimeDir, input)
-                                else com.kingzcheung.xime.settings.EnglishWordMemory.remember(rimeDir, input)
+                                    com.kingzcheung.xime.settings.EnglishWordMemory.undemote(rimeDir, remembered)
+                                else com.kingzcheung.xime.settings.EnglishWordMemory.remember(rimeDir, remembered)
                             }
                         }
                         // 同步清空，避免异步 postRimeJob 延迟导致后续 backspace 拿到旧状态。
@@ -2445,7 +2459,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 service.rimeEngine.readQueuedComposition()?.input?.let(::isUnicodeCodeWithDigit) == true) {
                                 if (!commitHardwareLiteral("")) return@command
                             }
-                            val result = if (capitalsInRime) service.rimeEngine.processQueuedKeyAndGetResult(char.uppercase()[0].code, 0)
+                            // 英文单词方案开着「首字母大写」：句首打的第一个字母按大写进组字区，候选跟着首字母大写（Hello），
+                            // 和英文直接输入同一规则（#311）；实体键盘、手动 Shift 不在此列，打到一半不再判断。
+                            val wordsFirstLetter = isLetter && !mergedKey && typesEnglishWords(state.inputProfile, state.isAsciiMode) &&
+                                service.rimeEngine.readQueuedComposition()?.input.isNullOrEmpty()
+                            val wordsSentenceCap = wordsFirstLetter && hardwareEvent == null && !isShifted &&
+                                SettingsPreferences.getPrefsPublic(service).getBoolean(ENGLISH_SENTENCE_CAPS, false) &&
+                                withEditor { capitalizeEnglishHere() }
+                            if (wordsFirstLetter) {
+                                wordsAutoCapped = wordsSentenceCap
+                                service.rimeEngine.setOption("_cyime_autocap", wordsSentenceCap)
+                            }
+                            val result = if (capitalsInRime || wordsSentenceCap) service.rimeEngine.processQueuedKeyAndGetResult(char.uppercase()[0].code, 0)
                                 else service.rimeEngine.processQueuedKeyAndGetResult(keyCode, mask)
                             if (result.processed) {
                                 if (isShiftedChinese && !capitalsInRime && result.committedText != char) {
@@ -3363,9 +3388,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             } else {
                 textToMerge
             }
+            // 英文单词方案开着「选词后自动加空格」：点候选或按空格上屏的词后面跟一个空格，接着的键按 [EnglishAutoSpace] 处理（#311）。
+            val autoSpace = !isT9 && wordsAutoSpaceAfter(fullCommitText)
             val commitResult = deliverCandidateCommit(PendingCandidateCommit(
-                InputCommandOwner.requireOwner(), fullCommitText, isT9
+                InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9
             ))
+            if (autoSpace && commitResult.accepted) englishAutoSpace.arm(fullCommitText)
             if (commitResult.accepted && !isT9 && snapshot.inputText.isNotEmpty()) {
                 recordPersonalChineseGlideCommit(snapshot.inputText, fullCommitText)
             }
@@ -3863,9 +3891,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 snapshot.correctedCandidates[expandedCandidate.text].orEmpty())
             val committedText = selection.committedText
             if (committedText.isNotEmpty()) {
-                deliverCandidateCommit(PendingCandidateCommit(
-                    InputCommandOwner.requireOwner(), committedText, false
+                val autoSpace = wordsAutoSpaceAfter(committedText)
+                val delivered = deliverCandidateCommit(PendingCandidateCommit(
+                    InputCommandOwner.requireOwner(), if (autoSpace) "$committedText " else committedText, false
                 ))
+                if (autoSpace && delivered.accepted) englishAutoSpace.arm(committedText)
             } else {
                 // 引擎未产生 commit（选中后继续组句的多段场景）：刷新组合态
                 withEditor {
