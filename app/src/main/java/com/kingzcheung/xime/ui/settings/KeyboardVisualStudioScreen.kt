@@ -146,7 +146,7 @@ private enum class WorkshopPreviewHighlight {
     BOTTOM_LIFT,
 }
 
-private val LocalWorkshopNavigate = staticCompositionLocalOf<(String) -> Unit> { {} }
+internal val LocalWorkshopNavigate = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 private enum class KeyFunctionTarget(val title: String) {
     SHIFT("Shift 大小写键"),
@@ -892,7 +892,7 @@ internal fun KeyboardVisualStudioScreen(
 }
 
 @Composable
-private fun WorkshopTrialBar(
+internal fun WorkshopTrialBar(
     text: String,
     onTextChange: (String) -> Unit,
 ) {
@@ -1440,7 +1440,7 @@ private fun CandidateWorkshopTab(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PreeditSettingsPanel(
+internal fun PreeditSettingsPanel(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
@@ -1568,7 +1568,7 @@ private fun PreeditSettingsPanel(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CandidateSettingsPanel(
+internal fun CandidateSettingsPanel(
     context: Context,
     tick: Int,
     scheme: KeyboardColorScheme,
@@ -1682,7 +1682,7 @@ private fun CandidateSettingsPanel(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SkinAndKeyLookPanel(
+internal fun SkinAndKeyLookPanel(
     context: Context,
     tick: Int,
     themeId: String,
@@ -1998,7 +1998,7 @@ private fun SkinAndKeyLookPanel(
 }
 
 @Composable
-private fun FrameAndSizePanel(
+internal fun FrameAndSizePanel(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
@@ -2072,7 +2072,7 @@ private fun FrameAndSizePanel(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VisualEffectsOnlyPanel(context: Context, tick: Int, inputSettings: KeyboardInputPreferences) {
+internal fun VisualEffectsOnlyPanel(context: Context, tick: Int, inputSettings: KeyboardInputPreferences) {
     val navigate = LocalWorkshopNavigate.current
     val prefs = remember(context) { SettingsPreferences.getPrefsPublic(context) }
     val soundOn = remember(tick) { SettingsPreferences.isSoundEnabled(context) }
@@ -2167,7 +2167,7 @@ private fun VisualEffectsOnlyPanel(context: Context, tick: Int, inputSettings: K
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BottomLiftSettingsPanel(
+internal fun BottomLiftSettingsPanel(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
@@ -2263,7 +2263,7 @@ private fun BottomLiftSettingsPanel(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QwertyStudioTab(
+internal fun QwertyStudioTab(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
@@ -2999,7 +2999,7 @@ private fun QwertyLetterSwipeActionSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun T9StudioTab(
+internal fun T9StudioTab(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
@@ -3359,7 +3359,7 @@ private fun T9StudioTab(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FourteenStudioTab(
+internal fun FourteenStudioTab(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
@@ -3832,7 +3832,7 @@ private fun FourteenStudioTab(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CustomLayoutStudioTab(
+internal fun CustomLayoutStudioTab(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
@@ -4495,7 +4495,7 @@ private fun CustomLayoutStudioTab(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NumberKeyboardStudioSection(
+internal fun NumberKeyboardStudioSection(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
@@ -4694,7 +4694,7 @@ private fun NumberKeyboardStudioSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StrokeKeyboardStudioSection(
+internal fun StrokeKeyboardStudioSection(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
@@ -5353,7 +5353,7 @@ private fun EnterKeyPanel(context: Context, tick: Int) {
 }
 
 @Composable
-private fun StudioJumpLinkRow(
+internal fun StudioJumpLinkRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
@@ -5396,7 +5396,7 @@ private fun StudioZoneChip(label: String, selected: Boolean, onClick: () -> Unit
 }
 
 @Composable
-private fun StudioPanelCard(
+internal fun StudioPanelCard(
     title: String,
     scope: String,
     content: @Composable () -> Unit,
@@ -5421,7 +5421,7 @@ private fun StudioPanelCard(
 }
 
 @Composable
-private fun StudioSwitchRow(
+internal fun StudioSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,

@@ -17,7 +17,11 @@ object SettingsRoutes {
     const val PluginDetail = "plugin_detail/{pluginId}"
     const val Theme = "theme"
     const val KeyboardVisualStudio = "keyboard_visual_studio"
+    const val Zone = "zone/{zone}"
     const val KeyEffect = "key_effect"
+
+    fun zone(zone: String, tab: String? = null): String =
+        if (tab.isNullOrBlank()) "zone/$zone" else "zone/$zone?tab=$tab"
     const val LayoutDisplay = "layout_display"
     const val Dictionary = "dictionary"
     const val CellDictionaries = "cell_dictionaries"

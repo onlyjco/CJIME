@@ -111,9 +111,9 @@ fun SettingsScreen(
                     onNavigateToLanguages = { navController.navigate("languages") },
                     onNavigateToSchema = { navController.navigate(SettingsRoutes.Schema) },
                     onNavigateToMarket = { navController.navigate(SettingsRoutes.Market) },
-                    onNavigateToTheme = { navController.navigate(SettingsRoutes.Theme) },
-                    onNavigateToKeyEffect = { navController.navigate(SettingsRoutes.KeyEffect) },
-                    onNavigateToLayoutDisplay = { navController.navigate(SettingsRoutes.LayoutDisplay) },
+                    onNavigateToTheme = { navController.navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin")) },
+                    onNavigateToKeyEffect = { navController.navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound")) },
+                    onNavigateToLayoutDisplay = { navController.navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")) },
                     onNavigateToDictionary = { navController.navigate(SettingsRoutes.Dictionary) },
                     onNavigateToPlugins = { navController.navigate(SettingsRoutes.Plugins) },
                     onNavigateToModelLocal = { navController.navigate(SettingsRoutes.ModelLocal) },
@@ -123,6 +123,7 @@ fun SettingsScreen(
                     onNavigateToClipboard = { navController.navigate(SettingsRoutes.ClipboardPanel) },
                     onNavigateToBackup = { navController.navigate(SettingsRoutes.Backup) },
                     onNavigateToRoute = { navController.navigate(it) },
+                    onThemeChanged = onThemeChanged,
                 )
             }
         }
@@ -229,8 +230,25 @@ fun SettingsScreen(
                 onThemeChanged = onThemeChanged
             )
         }
+        composable(
+            route = "${SettingsRoutes.Zone}?tab={tab}",
+            arguments = listOf(
+                navArgument("zone") { type = NavType.StringType },
+                navArgument("tab") { type = NavType.StringType; nullable = true; defaultValue = null },
+            ),
+        ) { entry ->
+            SpatialZoneSettingsScreen(
+                zone = SettingsZone.fromKey(entry.arguments?.getString("zone")),
+                initialTabKey = entry.arguments?.getString("tab"),
+                onBack = { navController.popBackStack() },
+                onThemeChanged = onThemeChanged,
+                onNavigate = { route -> navController.navigate(route) },
+            )
+        }
         composable(SettingsRoutes.KeyboardVisualStudio) {
-            KeyboardVisualStudioScreen(
+            SpatialZoneSettingsScreen(
+                zone = SettingsZone.KEYBOARD,
+                initialTabKey = "skin",
                 onBack = { navController.popBackStack() },
                 onThemeChanged = onThemeChanged,
                 onNavigate = { route -> navController.navigate(route) },
@@ -240,11 +258,21 @@ fun SettingsScreen(
             route = "${SettingsRoutes.KeyboardVisualStudio}?tab={tab}",
             arguments = listOf(navArgument("tab") { type = NavType.StringType; nullable = true; defaultValue = null }),
         ) { entry ->
-            KeyboardVisualStudioScreen(
+            val rawTab = entry.arguments?.getString("tab")
+            val (mappedZone, mappedTab) = when (rawTab) {
+                "candidate" -> SettingsZone.CANDIDATE to "display"
+                "preedit" -> SettingsZone.PREEDIT to "display"
+                "bottom_lift" -> SettingsZone.BOTTOM_LIFT to "lift"
+                "size" -> SettingsZone.KEYBOARD to "size"
+                "keys" -> SettingsZone.KEYBOARD to "keys"
+                else -> SettingsZone.KEYBOARD to "skin"
+            }
+            SpatialZoneSettingsScreen(
+                zone = mappedZone,
+                initialTabKey = mappedTab,
                 onBack = { navController.popBackStack() },
                 onThemeChanged = onThemeChanged,
                 onNavigate = { route -> navController.navigate(route) },
-                initialTabKey = entry.arguments?.getString("tab"),
             )
         }
         composable(SettingsRoutes.Plugins) {
