@@ -280,9 +280,9 @@ fun SettingsMainContent(
                 SettingsSection(title = stringResource(R.string.section_look), searchKey = "外观", content = {
                     SettingsItem(
                         icon = Icons.TwoTone.Tune,
-                        title = "键盘可视化自定义", searchKey = "键盘可视化自定义",
-                        subtitle = "独立测试页：点哪里改哪里（皮肤、候选、各形态布局与按键）",
-                        status = "测试",
+                        title = "键盘工坊", searchKey = "键盘工坊",
+                        subtitle = "皮肤、尺寸、按键与候选，所见即所得",
+                        status = "新",
                         statusTone = SettingsStatusTone.OK,
                         onClick = { onNavigateToRoute(SettingsRoutes.KeyboardVisualStudio) },
                         showArrow = true

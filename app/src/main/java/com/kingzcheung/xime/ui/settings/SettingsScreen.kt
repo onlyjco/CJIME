@@ -233,6 +233,18 @@ fun SettingsScreen(
             KeyboardVisualStudioScreen(
                 onBack = { navController.popBackStack() },
                 onThemeChanged = onThemeChanged,
+                onNavigate = { route -> navController.navigate(route) },
+            )
+        }
+        composable(
+            route = "${SettingsRoutes.KeyboardVisualStudio}?tab={tab}",
+            arguments = listOf(navArgument("tab") { type = NavType.StringType; nullable = true; defaultValue = null }),
+        ) { entry ->
+            KeyboardVisualStudioScreen(
+                onBack = { navController.popBackStack() },
+                onThemeChanged = onThemeChanged,
+                onNavigate = { route -> navController.navigate(route) },
+                initialTabKey = entry.arguments?.getString("tab"),
             )
         }
         composable(SettingsRoutes.Plugins) {
