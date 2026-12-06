@@ -265,7 +265,6 @@ data class CandidateBarCallbacks(
     val onClipboardImageSelect: ((com.kingzcheung.xime.clipboard.ClipboardImage) -> Unit)? = null,
     val onExpandClipboardImages: (() -> Unit)? = null,
     val onCancelInput: (() -> Unit)? = null,
-    val onReorderToolbar: ((List<String>) -> Unit)? = null,
     // 长按候选：抛事件给宿主（键盘视图内弹确认覆盖层，不弹独立窗口——
     // 焦点型弹窗会抢焦点导致 IME 被系统收起）。
     val onCandidateLongPress: ((Int) -> Unit)? = null,
@@ -959,14 +958,14 @@ fun CandidateBar(
                             editor?.toolbarArea = it.boundsInRoot()
                         }, left = { leftWidth, rightWidth ->
                             ToolbarHalf(toolbarActions, protectedVisuals, iconButtonTint, voiceAmplitude, voiceRecognitionState,
-                                callbacks.onReorderToolbar, leftWidth, rightWidth, rightSide = false)
+                                leftWidth, rightWidth, rightSide = false)
                         }, right = { leftWidth, rightWidth ->
                             ToolbarHalf(toolbarActions, protectedVisuals, iconButtonTint, voiceAmplitude, voiceRecognitionState,
-                                callbacks.onReorderToolbar, leftWidth, rightWidth, rightSide = true)
+                                leftWidth, rightWidth, rightSide = true)
                         })
                     } else if (inlineSuggestions.isEmpty()) {
                         val editor = LocalInlineQuickActionEditor.current
-                        ReorderableToolbar(toolbarActions, protectedVisuals.accentColor, callbacks.onReorderToolbar,
+                        ReorderableToolbar(toolbarActions,
                             modifier = Modifier.weight(1f).onGloballyPositioned {
                                 editor?.toolbarArea = it.boundsInRoot()
                             },
@@ -2977,7 +2976,7 @@ private fun Modifier.candidateBaseline(fontSize: androidx.compose.ui.unit.TextUn
 @Composable
 private fun ToolbarHalf(
     actions: List<ToolbarAction>, visuals: CandidateBarVisuals, tint: Color, amplitude: Float,
-    voiceState: RecognitionState, onReorder: ((List<String>) -> Unit)?,
+    voiceState: RecognitionState,
     leftWidth: androidx.compose.ui.unit.Dp, rightWidth: androidx.compose.ui.unit.Dp, rightSide: Boolean,
 ) {
     val total = (leftWidth.value + rightWidth.value).coerceAtLeast(1f)
@@ -2986,12 +2985,7 @@ private fun ToolbarHalf(
     val right = actions.drop(leftCount)
     val mine = if (rightSide) right else left
     if (mine.isEmpty()) return
-    val save: ((List<String>) -> Unit)? = onReorder?.let { persist ->
-        { ids: List<String> ->
-            persist(if (rightSide) left.map { it.item.id } + ids else ids + right.map { it.item.id })
-        }
-    }
-    ReorderableToolbar(mine, visuals.accentColor, save, modifier = Modifier.fillMaxSize()) { action ->
+    ReorderableToolbar(mine, modifier = Modifier.fillMaxSize()) { action ->
         ToolbarActionButton(action, visuals, tint, amplitude, voiceState, modifier = Modifier.fillMaxWidth())
     }
 }
@@ -3241,7 +3235,7 @@ private fun Modifier.floatingToolbarDrag(
                 while (true) {
                     val initialEvent = awaitPointerEvent(PointerEventPass.Initial)
                     val initialChange = initialEvent.changes.firstOrNull { it.id == down.id } ?: break
-                    if (initialChange.isConsumed || ToolbarPressMenuGate.open || ToolbarPressMenuGate.reordering) {
+                    if (initialChange.isConsumed || ToolbarPressMenuGate.open) {
                         if (dragging) {
                             dragging = false
                             currentSession.onCancel()

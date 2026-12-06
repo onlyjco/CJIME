@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -188,7 +189,17 @@ internal fun SpatialHomeKeyboardCanvas(
         )
     }
 
-    val colors = resolveCanvasColors(scheme, isDark, customStyle)
+    val rawColors = resolveCanvasColors(scheme, isDark, customStyle)
+    val homeCardBg = MaterialTheme.colorScheme.surfaceContainerLow
+    val homeBarBg = MaterialTheme.colorScheme.surfaceContainer
+    fun syncHomeBlack(c: Color, fallback: Color): Color =
+        if (isDark && c.alpha > 0.5f && c.luminance() < 0.015f) fallback else c
+    val colors = rawColors.copy(
+        kbBg = syncHomeBlack(rawColors.kbBg, homeCardBg),
+        candBg = syncHomeBlack(rawColors.candBg, homeBarBg),
+        preeditBg = syncHomeBlack(rawColors.preeditBg, homeBarBg),
+        bottomBg = syncHomeBlack(rawColors.bottomBg, homeBarBg),
+    )
     val activeSkins = customStyle.activeSkinImages()
     val previewBgImg = rememberStudioSkinImage(activeSkins.keyboardBgFileFor(isDark))
     val previewBgVeil = activeSkins.keyboardBgVeilFor(isDark)
@@ -1000,7 +1011,7 @@ private fun CandidateZoneBody(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "在真实键盘工具栏长按图标可自由拖拽排序",
+                        text = "键盘展开工具栏后，点击右上角编辑图标可自由拖拽排序",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),

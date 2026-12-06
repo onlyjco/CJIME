@@ -2413,7 +2413,6 @@ fun KeyboardView(
                         visibleBarUsesExpanded = expandedDataMode
                     },
                     onVisibleAssociationsChanged = { visibleBarAssociations = it },
-                    onReorderToolbar = if (inlineEditor.active) null else callbacks.onUpdateToolbarButtons,
                     onCancelInput = {
                         if (strokeActive) { clearCandidateStroke(); return@CandidateBarCallbacks }
                         if (sentenceEdit != null) {

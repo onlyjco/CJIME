@@ -54,7 +54,7 @@ class ToolbarSlotSizingTest {
                         KeyboardView(vm, KeyboardUiState(currentSchemaId = "rime_ice", keyboardHeightDp = 380,
                             keyboardWidthDp = width, fixedWidthDp = width, isDarkTheme = true),
                             KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {},
-                                onHideKeyboard = {}, onUpdateToolbarButtons = {}),
+                                onHideKeyboard = {}),
                             modifier = Modifier.size(width.dp, 380.dp))
                     }
                 }
@@ -84,18 +84,6 @@ class ToolbarSlotSizingTest {
         assertTrue("toolbar stays inside the panel: ${hide.right} > ${width + 10}", hide.right <= width + 10.5f)
         assertTrue("menu stays inside the panel", leading.left >= 9.5f)
         save("$name-idle")
-        // 长按两秒进入拖动：外框与按钮胶囊同尺寸。
-        rule.mainClock.autoAdvance = false
-        rule.onNodeWithTag("toolbar-order-row").performTouchInput { down(centerLeft.copy(x = leading.width / 2f)) }
-        rule.mainClock.advanceTimeBy(2100L)
-        rule.waitForIdle()
-        val outline = bounds("toolbar-drag-outline")
-        val pill = toolbarPillSize(leading.width.dp)
-        assertEquals(pill.width.value, outline.width, 1f)
-        assertEquals(pill.height.value, outline.height, 1f)
-        save("$name-dragging")
-        rule.onNodeWithTag("toolbar-order-row").performTouchInput { up() }
-        rule.mainClock.autoAdvance = true
     }
 
     @Test fun tabletWidthSlotsAndOutlineMatch() = check(940, "tablet")

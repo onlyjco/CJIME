@@ -148,7 +148,6 @@ data class KeyboardCallbacks(
     val onCursorMove: ((Int) -> Unit)? = null,
     val onCursorMoveVertical: ((Int) -> Unit)? = null,
     val onGestureAction: ((GestureAction, String) -> Unit)? = null,
-    val onUpdateToolbarButtons: ((List<String>) -> Unit)? = null,
     /** 工具栏与菜单同时更新：排列编辑器跨区拖动后一次保存。 */
     val onUpdateQuickActions: ((com.kingzcheung.xime.keyboard.QuickActionLayout) -> Unit)? = null,
     /**

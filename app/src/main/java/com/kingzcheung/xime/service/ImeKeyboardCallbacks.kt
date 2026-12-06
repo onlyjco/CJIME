@@ -568,10 +568,6 @@ internal fun rememberImeKeyboardCallbacks(
             onGestureAction = { action, value ->
                 action.execute(service, value)
             },
-            onUpdateToolbarButtons = { buttons ->
-                SettingsPreferences.setToolbarButtons(service, buttons)
-                service.uiState.value = service.uiState.value.copy(toolbarButtons = buttons)
-            },
             onUpdateQuickActions = { layout ->
                 SettingsPreferences.setQuickActions(service, layout)
                 service.uiState.value = service.uiState.value.copy(

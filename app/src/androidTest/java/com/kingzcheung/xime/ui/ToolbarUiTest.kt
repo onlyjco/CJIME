@@ -316,35 +316,6 @@ class ToolbarUiTest {
         rule.runOnIdle { assertEquals(listOf("cancel"), events) }
     }
 
-    @Test fun twoSecondToolbarHoldReordersWithoutOpeningTools() {
-        val buttons = listOf(ToolbarButton.CLIPBOARD, ToolbarButton.EDIT, ToolbarButton.SCHEMA)
-        val clicks = mutableListOf<String>()
-        var saved = buttons.map { it.id }
-        rule.setContent {
-            MaterialTheme {
-                CandidateBar(state = CandidateBarState.Idle,
-                    toolbarActions = buttons.map { button -> ToolbarAction(ToolbarButtonItem.Builtin(button)) { clicks += button.id } },
-                    visuals = CandidateBarVisuals(Color.Black, Color.White, Color.Gray),
-                    callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onReorderToolbar = { saved = it }),
-                    modifier = Modifier.width(320.dp))
-            }
-        }
-        val first = rule.onNodeWithContentDescription(buttons[0].label).fetchSemanticsNode().boundsInRoot.center
-        val last = rule.onNodeWithContentDescription(buttons[2].label).fetchSemanticsNode().boundsInRoot.center
-        val row = rule.onNodeWithTag("toolbar-order-row")
-        val origin = row.fetchSemanticsNode().boundsInRoot.topLeft
-        rule.mainClock.autoAdvance = false
-        row.performTouchInput { down(first - origin) }
-        rule.mainClock.advanceTimeBy(1500)
-        rule.runOnIdle { assertEquals(buttons.map { it.id }, saved); assertTrue(clicks.isEmpty()) }
-        rule.mainClock.advanceTimeBy(600)
-        row.performTouchInput { moveTo(last - origin); up() }
-        rule.mainClock.advanceTimeByFrame()
-        rule.runOnIdle { assertEquals(listOf(buttons[1].id, buttons[2].id, buttons[0].id), saved); assertTrue(clicks.isEmpty()) }
-        rule.onNodeWithContentDescription(buttons[1].label).performTouchInput { down(center); up() }
-        rule.runOnIdle { assertEquals(listOf(buttons[1].id), clicks) }
-    }
-
     @Test fun activeModesRemainReachableWithCandidates() {
         val clicked = mutableListOf<String>()
         rule.setContent {
