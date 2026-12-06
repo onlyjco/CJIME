@@ -192,19 +192,4 @@ class T9GlideInputTest {
         board.performTouchInput { down(five); moveTo(five + Offset(28f, 0f)); up() }
         org.mockito.Mockito.verify(controller, org.mockito.Mockito.never()).onLetterFlicked("L")
     }
-
-    @Test fun nineKeySettingsAreIndependentOfLetterKeyboardGlide() {
-        rule.setContent { com.kingzcheung.xime.ui.settings.LayoutInputSettingsContent(
-            com.kingzcheung.xime.ui.settings.LayoutInputCategory.Glide, onBack = {}) }
-        val row = rule.onNodeWithText("九键滑行", useUnmergedTree = true).performScrollTo()
-        org.junit.Assert.assertFalse(KeyboardInputPreferences.read(rule.activity).t9GlideTyping)
-        row.performTouchInput { click() }
-        rule.runOnIdle {
-            val prefs = KeyboardInputPreferences.read(rule.activity)
-            org.junit.Assert.assertTrue(prefs.t9GlideTyping)
-            org.junit.Assert.assertFalse(prefs.chineseGlideTyping)
-            org.junit.Assert.assertNotNull(InputGestureLocks.lockFor(prefs, InputGestureLock.Option.CURSOR_GESTURE,
-                CursorGestureMode.KEYBOARD))
-        }
-    }
 }

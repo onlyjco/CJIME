@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardHide
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -125,30 +127,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private enum class WorkshopTab(val key: String, val label: String) {
-    SKIN("skin", "皮肤"),
-    SIZE("size", "尺寸"),
-    KEYS("keys", "按键"),
-    CANDIDATE("candidate", "候选"),
-}
-
-private enum class WorkshopForm(val label: String) {
-    QWERTY("26 键"),
-    T9("9 键"),
-    FOURTEEN("14 键"),
-    CUSTOM("自定义布局"),
-    NUMBER("数字键盘"),
-    STROKE("笔画键盘"),
-    HANDWRITING("手写与常用符号"),
-}
-
-private enum class WorkshopPreviewHighlight {
-    PREEDIT,
-    CANDIDATE,
-    KEYS,
-    BOTTOM_LIFT,
-}
-
 internal val LocalWorkshopNavigate = staticCompositionLocalOf<(String) -> Unit> { {} }
 internal val LocalZoneSwitchTab = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
@@ -165,1229 +143,6 @@ private enum class KeyFunctionTarget(val title: String) {
     NUMBER_ROW("数字行"),
     SIDE_T9("九键左栏符号"),
     T9_GRID("九键数字键"),
-}
-
-/**
- * 「键盘工坊」所见即所得定制中心：
- * - 画布形态（左上角下拉：26/9/14/自定义/数字/笔画/手写）与编辑任务（底部 4 Tab：皮肤/尺寸/按键/候选）解耦；
- * - 仅保留静态可见、空间可指、即时可预览的视觉与键位映射项；时间、算法、声音与振动留在独立功能页并通过只读行一键跳转；
- * - 底部固定真机试打输入框，点击直接弹起真实 CJIME 键盘检验效果。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun KeyboardVisualStudioScreen(
-    onBack: () -> Unit,
-    onThemeChanged: () -> Unit = {},
-    onNavigate: (String) -> Unit = {},
-    initialTabKey: String? = null,
-) {
-    val context = LocalContext.current
-    val inputSettings = rememberKeyboardInputPreferences()
-    val customStyle = rememberKeyCustomStyleConfig()
-    val hints = rememberSwipeHintsEnabled()
-    val defaultTabIndex = remember(initialTabKey) {
-        WorkshopTab.entries.indexOfFirst { it.key == initialTabKey }.takeIf { it >= 0 } ?: 0
-    }
-    var activeTab by rememberSaveable { mutableIntStateOf(defaultTabIndex) }
-    var activeFormIdx by rememberSaveable { mutableIntStateOf(0) }
-    var formMenuOpen by remember { mutableStateOf(false) }
-    var previewExpanded by rememberSaveable { mutableStateOf(true) }
-    var skinSubTab by rememberSaveable { mutableIntStateOf(0) }
-    var sizeFocusBottomLift by rememberSaveable { mutableStateOf(false) }
-    var candidateFocusPreedit by rememberSaveable { mutableStateOf(true) }
-    var previewHighlight by remember { mutableStateOf(WorkshopPreviewHighlight.KEYS) }
-    var trialText by rememberSaveable { mutableStateOf("") }
-    var prefRev by remember { mutableIntStateOf(0) }
-    val systemDark = isSystemInDarkTheme()
-    val darkMode = remember(prefRev) { SettingsPreferences.getDarkMode(context) }
-    val effectiveDark = when (darkMode) {
-        0 -> false
-        1 -> true
-        else -> systemDark
-    }
-    val themeId = remember(prefRev) { SettingsPreferences.getKeyboardTheme(context) }
-    val activeScheme = remember(themeId, prefRev) { KeyboardThemes.getThemeById(themeId) }
-
-    DisposableEffect(context) {
-        val prefs = SettingsPreferences.getPrefsPublic(context)
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> prefRev++ }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-
-    val currentTab = WorkshopTab.entries.getOrElse(activeTab) { WorkshopTab.SKIN }
-    val currentForm = WorkshopForm.entries.getOrElse(activeFormIdx) { WorkshopForm.QWERTY }
-    var moreMenuOpen by remember { mutableStateOf(false) }
-    var glideCaptureOpen by remember { mutableStateOf(false) }
-    var exportDialogOpen by remember { mutableStateOf(false) }
-    var pendingExportOptions by remember { mutableStateOf(com.kingzcheung.xime.settings.SkinExportOptions()) }
-    var importPreview by remember { mutableStateOf<com.kingzcheung.xime.settings.SkinImportPreview?>(null) }
-    var skinIoBusy by remember { mutableStateOf(false) }
-    val studioScope = rememberCoroutineScope()
-
-    val exportZipLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        skinIoBusy = true
-        studioScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                com.kingzcheung.xime.settings.StudioSkinPackageManager.exportToUri(
-                    context = context,
-                    uri = uri,
-                    style = customStyle,
-                    options = pendingExportOptions,
-                )
-            }
-            skinIoBusy = false
-            res.onSuccess { stats ->
-                val parts = buildList {
-                    if (stats.imageCount > 0) add("${stats.imageCount} 张贴图")
-                    if (stats.fontCount > 0) add("${stats.fontCount} 个字体")
-                    if (stats.layoutCount > 0) add("${stats.layoutCount} 个自定义布局")
-                }
-                val detail = if (parts.isEmpty()) "" else "（含 ${parts.joinToString("，")}）"
-                android.widget.Toast.makeText(
-                    context,
-                    "已导出配置包$detail",
-                    android.widget.Toast.LENGTH_LONG,
-                ).show()
-            }.onFailure { err ->
-                android.widget.Toast.makeText(context, err.message ?: "导出配置包失败", android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    val importZipLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        skinIoBusy = true
-        studioScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                com.kingzcheung.xime.settings.StudioSkinPackageManager.inspectUri(context, uri)
-            }
-            skinIoBusy = false
-            res.onSuccess { preview ->
-                com.kingzcheung.xime.settings.StudioSkinPackageManager.discardPreview(importPreview)
-                importPreview = preview
-            }.onFailure { err ->
-                android.widget.Toast.makeText(context, err.message ?: "解析配置包失败", android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    fun launchImportSkinPicker() {
-        importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
-    }
-
-    if (glideCaptureOpen) {
-        StudioGlideCaptureDialog(onDismiss = { glideCaptureOpen = false })
-    }
-
-    if (exportDialogOpen) {
-        val exportStats = remember(customStyle) {
-            com.kingzcheung.xime.settings.StudioSkinPackageManager.computeExportStats(context, customStyle)
-        }
-        val savedCustomLayouts = remember(prefRev) {
-            runCatching { com.kingzcheung.xime.settings.CustomKeyboardLayouts.load(context) }.getOrDefault(emptyList())
-        }
-        var skinName by remember { mutableStateOf("我的自定义配置") }
-        var includeStyle by remember { mutableStateOf(true) }
-        var includeAppearance by remember { mutableStateOf(true) }
-        var includeGeometry by remember { mutableStateOf(true) }
-        var includeFonts by remember { mutableStateOf(exportStats.fontCount > 0) }
-        var includeCustomLayouts by remember { mutableStateOf(savedCustomLayouts.isNotEmpty()) }
-        var selectedLayoutIds by remember(savedCustomLayouts) {
-            mutableStateOf(savedCustomLayouts.map { it.id }.toSet())
-        }
-        val effectiveLayoutIds = if (includeCustomLayouts) selectedLayoutIds else emptySet()
-        val hasAnySelection = includeStyle || includeAppearance || includeGeometry ||
-            (includeFonts && exportStats.fontCount > 0) || effectiveLayoutIds.isNotEmpty()
-        fun buildExportOptions() = com.kingzcheung.xime.settings.SkinExportOptions(
-            skinName = skinName.trim().ifEmpty { "自定义配置包" },
-            includeStyle = includeStyle,
-            includeAppearance = includeAppearance,
-            includeGeometry = includeGeometry,
-            includeFonts = includeFonts && exportStats.fontCount > 0,
-            customLayoutIds = effectiveLayoutIds,
-            customGeometryOnly = !includeStyle && !includeAppearance && effectiveLayoutIds.isNotEmpty(),
-        )
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { if (!skinIoBusy) exportDialogOpen = false },
-            title = { Text("导出皮肤与布局配置包 (.zip)") },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = skinName,
-                        onValueChange = { skinName = it.take(36) },
-                        label = { Text("配置包名称") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    StudioSwitchRow(
-                        "包含配色、贴图与编码区样式",
-                        "当前引用 ${exportStats.imageCount} 张贴图（${exportStats.formattedImageSize()}）；关闭可仅导出布局",
-                        includeStyle,
-                    ) { includeStyle = it }
-                    StudioSwitchRow("附带基础主题、玻璃、字号与底部留白预设", "含底部留白高度与底栏左右快捷按钮配置", includeAppearance) {
-                        includeAppearance = it
-                    }
-                    StudioSwitchRow("包含单键宽窄与行高几何", "含自定义布局独立功能键尺寸", includeGeometry) {
-                        includeGeometry = it
-                    }
-                    if (exportStats.fontCount > 0) {
-                        StudioSwitchRow(
-                            "包含自定义字体（${exportStats.fontCount} 个，${exportStats.formattedFontSize()}）",
-                            "中文字体通常较大，群内轻分享可关闭",
-                            includeFonts,
-                        ) { includeFonts = it }
-                    }
-                    if (savedCustomLayouts.isNotEmpty()) {
-                        StudioSwitchRow(
-                            "包含自定义布局（已选 ${effectiveLayoutIds.size}/${savedCustomLayouts.size}）",
-                            "连同键位排列、键宽比例与自定义上下滑符号一起打包",
-                            includeCustomLayouts,
-                        ) { includeCustomLayouts = it }
-                        if (includeCustomLayouts) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                savedCustomLayouts.forEach { layout ->
-                                    val checked = layout.id in selectedLayoutIds
-                                    FilterChip(
-                                        selected = checked,
-                                        onClick = {
-                                            selectedLayoutIds = if (checked) selectedLayoutIds - layout.id
-                                                else selectedLayoutIds + layout.id
-                                        },
-                                        label = { Text(layout.name) },
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Text(
-                            "当前没有自建布局；在「布局管理」新建后可在此一并勾选导出。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        enabled = !skinIoBusy && hasAnySelection,
-                        onClick = {
-                            val opts = buildExportOptions()
-                            exportDialogOpen = false
-                            skinIoBusy = true
-                            studioScope.launch {
-                                val res = withContext(Dispatchers.IO) {
-                                    com.kingzcheung.xime.settings.StudioSkinPackageManager.exportForShare(context, customStyle, opts)
-                                }
-                                skinIoBusy = false
-                                res.onSuccess { (shareUri, _) ->
-                                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                        type = "application/zip"
-                                        putExtra(android.content.Intent.EXTRA_STREAM, shareUri)
-                                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    runCatching {
-                                        context.startActivity(android.content.Intent.createChooser(shareIntent, "分享自定义配置包"))
-                                    }.onFailure {
-                                        android.widget.Toast.makeText(context, "无法打开分享面板：${it.message}", android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                }.onFailure { err ->
-                                    android.widget.Toast.makeText(context, err.message ?: "生成分享包失败", android.widget.Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        },
-                    ) { Text("直接分享") }
-                    Button(
-                        enabled = !skinIoBusy && hasAnySelection,
-                        onClick = {
-                            val opts = buildExportOptions()
-                            pendingExportOptions = opts
-                            exportDialogOpen = false
-                            exportZipLauncher.launch(
-                                com.kingzcheung.xime.settings.StudioSkinPackageManager.suggestedFileName(opts.skinName)
-                            )
-                        },
-                    ) { Text("保存到文件") }
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !skinIoBusy, onClick = { exportDialogOpen = false }) { Text("取消") }
-            },
-        )
-    }
-
-    val activeImportPreview = importPreview
-    if (activeImportPreview != null) {
-        var applyStyle by remember(activeImportPreview) { mutableStateOf(activeImportPreview.hasStyle) }
-        var applyAppearance by remember(activeImportPreview) { mutableStateOf(activeImportPreview.appearance != null) }
-        var applyBottomLift by remember(activeImportPreview) { mutableStateOf(false) }
-        var applyGeometry by remember(activeImportPreview) { mutableStateOf(activeImportPreview.hasGeometry) }
-        var applyFonts by remember(activeImportPreview) { mutableStateOf(activeImportPreview.fontFiles.isNotEmpty()) }
-        var applyCustomLayouts by remember(activeImportPreview) { mutableStateOf(activeImportPreview.hasCustomLayouts) }
-        var selectedLayoutIndices by remember(activeImportPreview) {
-            mutableStateOf(activeImportPreview.customLayouts.indices.toSet())
-        }
-        val effectiveImportLayoutIndices = if (applyCustomLayouts) selectedLayoutIndices else emptySet()
-        val hasAnyImport = (applyStyle && activeImportPreview.hasStyle) ||
-            (applyAppearance && activeImportPreview.appearance != null) ||
-            (applyBottomLift && activeImportPreview.appearance?.hasBottomLiftSettings == true) ||
-            (applyGeometry && activeImportPreview.hasGeometry) ||
-            (applyFonts && activeImportPreview.fontFiles.isNotEmpty()) ||
-            effectiveImportLayoutIndices.isNotEmpty()
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = {
-                if (!skinIoBusy) {
-                    com.kingzcheung.xime.settings.StudioSkinPackageManager.discardPreview(activeImportPreview)
-                    importPreview = null
-                }
-            },
-            title = { Text("导入配置包「${activeImportPreview.skinName}」") },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val summaryParts = buildList {
-                        if (activeImportPreview.imageFiles.isNotEmpty()) add("${activeImportPreview.imageFiles.size} 张贴图")
-                        if (activeImportPreview.fontFiles.isNotEmpty()) add("${activeImportPreview.fontFiles.size} 个字体")
-                        if (activeImportPreview.appearance != null) add("基础主题与玻璃预设")
-                        if (activeImportPreview.hasGeometry) add("按键尺寸与圆角")
-                        if (activeImportPreview.hasCustomLayouts) add("${activeImportPreview.customLayouts.size} 个自定义布局")
-                    }
-                    Text(
-                        "包内包含：${if (summaryParts.isEmpty()) "基础样式配置" else summaryParts.joinToString("，")}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (activeImportPreview.hasStyle) {
-                        StudioSwitchRow("套用配色、贴图与编码区样式", "关闭则保留你当前的主题配色与贴图", applyStyle) {
-                            applyStyle = it
-                        }
-                    }
-                    if (activeImportPreview.appearance != null) {
-                        StudioSwitchRow("套用基础主题与玻璃/圆角预设", "关闭则保留你当前的基础主题与玻璃设置", applyAppearance) {
-                            applyAppearance = it
-                        }
-                    }
-                    if (activeImportPreview.appearance?.hasBottomLiftSettings == true) {
-                        StudioSwitchRow("套用底部留白与底栏快捷按钮", "含底部留白高度、左右快捷按钮及光标滑动设置", applyBottomLift) {
-                            applyBottomLift = it
-                        }
-                    }
-                    if (activeImportPreview.hasGeometry) {
-                        StudioSwitchRow("套用单键宽窄与行高几何", "关闭则保留你当前的键宽与行高", applyGeometry) {
-                            applyGeometry = it
-                        }
-                    }
-                    if (activeImportPreview.fontFiles.isNotEmpty()) {
-                        StudioSwitchRow("导入并套用包内字体", "关闭则保留你当前的字体设置", applyFonts) {
-                            applyFonts = it
-                        }
-                    }
-                    if (activeImportPreview.hasCustomLayouts) {
-                        StudioSwitchRow(
-                            "导入自定义布局（已选 ${effectiveImportLayoutIndices.size}/${activeImportPreview.customLayouts.size}）",
-                            "自动避开重名并生成对应方案，不会覆盖现有布局",
-                            applyCustomLayouts,
-                        ) { applyCustomLayouts = it }
-                        if (applyCustomLayouts) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                activeImportPreview.customLayouts.forEachIndexed { idx, item ->
-                                    val checked = idx in selectedLayoutIndices
-                                    FilterChip(
-                                        selected = checked,
-                                        onClick = {
-                                            selectedLayoutIndices = if (checked) selectedLayoutIndices - idx
-                                                else selectedLayoutIndices + idx
-                                        },
-                                        label = { Text(item.layout.name) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Text(
-                        "提示：导入外观后随时可点顶部「一键还原」恢复；导入的自定义布局可在「布局管理」单独删除。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !skinIoBusy && hasAnyImport,
-                    onClick = {
-                        skinIoBusy = true
-                        val opts = com.kingzcheung.xime.settings.SkinImportOptions(
-                            applyStyle = applyStyle,
-                            applyAppearance = applyAppearance,
-                            applyBottomLift = applyBottomLift,
-                            applyGeometry = applyGeometry,
-                            applyFonts = applyFonts,
-                            applyCustomLayouts = applyCustomLayouts && effectiveImportLayoutIndices.isNotEmpty(),
-                            selectedLayoutIndices = effectiveImportLayoutIndices,
-                        )
-                        studioScope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                com.kingzcheung.xime.settings.StudioSkinPackageManager.applyImportedPackageDetailed(
-                                    context = context,
-                                    preview = activeImportPreview,
-                                    options = opts,
-                                )
-                            }
-                            skinIoBusy = false
-                            importPreview = null
-                            res.onSuccess { applied ->
-                                prefRev++
-                                onThemeChanged()
-                                val layoutHint = if (applied.importedLayoutNames.isNotEmpty()) {
-                                    "，已导入布局：${applied.importedLayoutNames.joinToString("、")}"
-                                } else ""
-                                android.widget.Toast.makeText(
-                                    context,
-                                    "已导入「${activeImportPreview.skinName}」$layoutHint",
-                                    android.widget.Toast.LENGTH_LONG,
-                                ).show()
-                            }.onFailure { err ->
-                                android.widget.Toast.makeText(context, err.message ?: "套用配置包失败", android.widget.Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    },
-                ) { Text(if (skinIoBusy) "导入中…" else "确认导入") }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !skinIoBusy,
-                    onClick = {
-                        com.kingzcheung.xime.settings.StudioSkinPackageManager.discardPreview(activeImportPreview)
-                        importPreview = null
-                    },
-                ) { Text("取消") }
-            },
-        )
-    }
-
-    CompositionLocalProvider(LocalWorkshopNavigate provides onNavigate) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            TopAppBar(
-                title = { Text("键盘工坊") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    Box {
-                        IconButton(onClick = { moreMenuOpen = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "更多选项")
-                        }
-                        DropdownMenu(expanded = moreMenuOpen, onDismissRequest = { moreMenuOpen = false }) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (customStyle.enabled) "暂停工坊自定义（当前已启用）"
-                                        else "启用工坊自定义（调色/贴图/字体/单键）",
-                                    )
-                                },
-                                onClick = {
-                                    moreMenuOpen = false
-                                    KeyCustomStyleStore.save(context, customStyle.copy(enabled = !customStyle.enabled))
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("导出皮肤与布局配置包 (.zip)") },
-                                onClick = {
-                                    moreMenuOpen = false
-                                    exportDialogOpen = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("导入皮肤与布局配置包 (.zip)") },
-                                onClick = {
-                                    moreMenuOpen = false
-                                    launchImportSkinPicker()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("自然快滑 20 句采集（滑行诊断）") },
-                                onClick = {
-                                    moreMenuOpen = false
-                                    glideCaptureOpen = true
-                                },
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-            )
-        },
-        bottomBar = {
-            WorkshopTrialBar(
-                text = trialText,
-                onTextChange = { trialText = it },
-            )
-        },
-    ) { scaffoldPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(scaffoldPadding),
-        ) {
-            // 顶部预览工具条：左选键盘形态，右控制预览展开/收起
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box {
-                    Surface(
-                        modifier = Modifier.clickable { formMenuOpen = true },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
-                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = currentForm.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Icon(
-                                Icons.Default.ArrowDropDown,
-                                contentDescription = "切换键盘形态",
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                    }
-                    DropdownMenu(expanded = formMenuOpen, onDismissRequest = { formMenuOpen = false }) {
-                        WorkshopForm.entries.forEachIndexed { idx, form ->
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            form.label,
-                                            fontWeight = if (idx == activeFormIdx) FontWeight.SemiBold else FontWeight.Normal,
-                                        )
-                                        if (idx == activeFormIdx) {
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    activeFormIdx = idx
-                                    formMenuOpen = false
-                                },
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                if (currentTab != WorkshopTab.KEYS) {
-                    TextButton(
-                        onClick = { previewExpanded = !previewExpanded },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            if (previewExpanded) "收起预览" else "展开预览",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                }
-            }
-
-            // 固定在 4 个 Tab 上方的纯净实时预览（不写假标注，点哪块区域自动切对应 Tab）
-            if (currentTab != WorkshopTab.KEYS && previewExpanded) {
-                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    WorkshopCleanPreview(
-                        scheme = activeScheme,
-                        isDark = effectiveDark,
-                        inputSettings = inputSettings,
-                        customStyle = customStyle,
-                        highlighted = previewHighlight,
-                        onTapPreedit = {
-                            previewHighlight = WorkshopPreviewHighlight.PREEDIT
-                            candidateFocusPreedit = true
-                            activeTab = WorkshopTab.CANDIDATE.ordinal
-                        },
-                        onTapCandidate = {
-                            previewHighlight = WorkshopPreviewHighlight.CANDIDATE
-                            candidateFocusPreedit = false
-                            activeTab = WorkshopTab.CANDIDATE.ordinal
-                        },
-                        onTapKeys = {
-                            previewHighlight = WorkshopPreviewHighlight.KEYS
-                            activeTab = WorkshopTab.SKIN.ordinal
-                        },
-                        onTapBottomLift = {
-                            previewHighlight = WorkshopPreviewHighlight.BOTTOM_LIFT
-                            sizeFocusBottomLift = true
-                            activeTab = WorkshopTab.SIZE.ordinal
-                        },
-                    )
-                }
-            }
-
-            // 任务维度 4 Tab：皮肤 / 尺寸 / 按键 / 候选
-            PrimaryTabRow(selectedTabIndex = activeTab) {
-                WorkshopTab.entries.forEachIndexed { idx, tab ->
-                    Tab(
-                        selected = activeTab == idx,
-                        onClick = {
-                            activeTab = idx
-                            previewHighlight = when (tab) {
-                                WorkshopTab.SKIN -> WorkshopPreviewHighlight.KEYS
-                                WorkshopTab.SIZE -> if (sizeFocusBottomLift) WorkshopPreviewHighlight.BOTTOM_LIFT else WorkshopPreviewHighlight.KEYS
-                                WorkshopTab.KEYS -> WorkshopPreviewHighlight.KEYS
-                                WorkshopTab.CANDIDATE -> if (candidateFocusPreedit) WorkshopPreviewHighlight.PREEDIT else WorkshopPreviewHighlight.CANDIDATE
-                            }
-                        },
-                        text = { Text(tab.label, maxLines = 1) },
-                    )
-                }
-            }
-
-            // 下方独立滚动区：不遮挡上方预览与底部试打框
-            val tick = prefRev
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .settingsVerticalScroll()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                when (currentTab) {
-                    WorkshopTab.SKIN -> SkinWorkshopTab(
-                        context = context,
-                        tick = tick,
-                        themeId = themeId,
-                        darkMode = darkMode,
-                        isDark = effectiveDark,
-                        scheme = activeScheme,
-                        inputSettings = inputSettings,
-                        customStyle = customStyle,
-                        selectedSubTab = skinSubTab,
-                        onSelectSubTab = { skinSubTab = it },
-                        onThemeChanged = onThemeChanged,
-                        onExportSkin = { exportDialogOpen = true },
-                        onImportSkin = ::launchImportSkinPicker,
-                    )
-                    WorkshopTab.SIZE -> SizeWorkshopTab(
-                        context = context,
-                        tick = tick,
-                        inputSettings = inputSettings,
-                        customStyle = customStyle,
-                        scheme = activeScheme,
-                        isDark = effectiveDark,
-                        focusBottomLift = sizeFocusBottomLift,
-                        onSelectSection = { isBottom ->
-                            sizeFocusBottomLift = isBottom
-                            previewHighlight = if (isBottom) WorkshopPreviewHighlight.BOTTOM_LIFT else WorkshopPreviewHighlight.KEYS
-                        },
-                    )
-                    WorkshopTab.KEYS -> KeysWorkshopTab(
-                        context = context,
-                        tick = tick,
-                        form = currentForm,
-                        inputSettings = inputSettings,
-                        customStyle = customStyle,
-                        isDark = effectiveDark,
-                        hintsUp = hints.up,
-                        hintsDown = hints.down,
-                        onSwitchForm = { target -> activeFormIdx = target.ordinal },
-                    )
-                    WorkshopTab.CANDIDATE -> CandidateWorkshopTab(
-                        context = context,
-                        tick = tick,
-                        inputSettings = inputSettings,
-                        scheme = activeScheme,
-                        isDark = effectiveDark,
-                        customStyle = customStyle,
-                        focusPreedit = candidateFocusPreedit,
-                        onSelectSection = { isPreedit ->
-                            candidateFocusPreedit = isPreedit
-                            previewHighlight = if (isPreedit) WorkshopPreviewHighlight.PREEDIT else WorkshopPreviewHighlight.CANDIDATE
-                        },
-                    )
-                }
-            }
-        }
-    }
-    }
-}
-
-@Composable
-internal fun WorkshopTrialBar(
-    text: String,
-    onTextChange: (String) -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 2.dp,
-        shadowElevation = 2.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = onTextChange,
-                placeholder = { Text("点这里真机试打，实时检验效果…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                trailingIcon = if (text.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { onTextChange("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "清空试打内容", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                } else null,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-}
-
-/* ========================================================================== */
-/* 纯净所见即所得顶部预览（去掉外置胶囊与假说明文字，点哪里跳哪里）              */
-/* ========================================================================== */
-
-@Composable
-private fun WorkshopCleanPreview(
-    scheme: KeyboardColorScheme,
-    isDark: Boolean,
-    inputSettings: KeyboardInputPreferences,
-    customStyle: KeyCustomStyleConfig,
-    highlighted: WorkshopPreviewHighlight,
-    onTapPreedit: () -> Unit,
-    onTapCandidate: () -> Unit,
-    onTapKeys: () -> Unit,
-    onTapBottomLift: () -> Unit,
-) {
-    LaunchedEffect(customStyle.isActive, customStyle.typography) {
-        val t = customStyle.activeTypography()
-        com.kingzcheung.xime.ui.keyboard.AppFonts.setStudioFontOverride(
-            keyFontFile = t.resolvedKeyFont(),
-            candidateFontFile = t.resolvedCandidateFont(),
-            commentFontFile = t.resolvedCommentFont(),
-        )
-    }
-    val customPalette = customStyle.paletteFor(isDark)
-    val typo = customStyle.activeTypography()
-    val kbBg = customPalette.keyboardBgArgb?.let(::Color) ?: if (isDark) scheme.keyboardBgDark else scheme.keyboardBgLight
-    val keyBg = customPalette.keyBgArgb?.let(::Color) ?: if (isDark) scheme.keyBgDark else scheme.keyBgLight
-    val specialBg = customPalette.functionKeyBgArgb?.let(::Color) ?: if (isDark) scheme.specialKeyDark else scheme.specialKeyLight
-    val enterBg = customPalette.enterKeyBgArgb?.let(::Color) ?: (if (isDark) scheme.enterKeyDark else scheme.enterKeyLight) ?: specialBg
-    val keyText = customPalette.keyTextArgb?.let(::Color) ?: if (isDark) scheme.keyTextColorDark else scheme.keyTextColorLight
-    val specialText = customPalette.functionKeyTextArgb?.let(::Color) ?: (if (isDark) scheme.specialKeyTextColorDark else scheme.specialKeyTextColorLight) ?: keyText
-    val candBg = customPalette.candidateBarBgArgb?.let(::Color) ?: if (isDark) scheme.candidateBarBgDark else scheme.candidateBarBgLight
-    val preeditBg = customPalette.inputBoxBgArgb?.let(::Color) ?: candBg
-    val preeditText = customPalette.inputBoxTextArgb?.let(::Color) ?: keyText
-    val candText = customPalette.candidateTextArgb?.let(::Color) ?: if (isDark) scheme.candidateTextColorDark else scheme.candidateTextColorLight
-    val candSelectedText = customPalette.candidateSelectedTextArgb?.let(::Color) ?: customPalette.accentArgb?.let(::Color)
-        ?: if (isDark) scheme.accentDark else scheme.accentLight
-    val bottomBg = customPalette.bottomBarBgArgb?.let(::Color) ?: specialBg.copy(alpha = 0.45f)
-    val keyCorner = customStyle.resolveCornerRadius(null, 6.dp).coerceAtMost(14.dp)
-    val keyFont = com.kingzcheung.xime.ui.keyboard.AppFonts.keyFontFamily
-    val candFont = com.kingzcheung.xime.ui.keyboard.AppFonts.candidateFontFamily
-    val keyWeight = typo.keyWeightOr(FontWeight.Normal)
-    val candWeight = typo.candidateWeightOr(FontWeight.Normal, isSelected = false)
-    val candSelectedWeight = typo.candidateWeightOr(FontWeight.SemiBold, isSelected = true)
-    val preeditWeight = typo.preeditWeightOr(FontWeight.Normal)
-    val activeSkins = customStyle.activeSkinImages()
-    val previewBgImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(activeSkins.keyboardBgFileFor(isDark))
-    val previewBgVeil = activeSkins.keyboardBgVeilFor(isDark)
-    val previewLetterImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(activeSkins.letterKeyImageFile)
-    val previewFnImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(activeSkins.functionKeyImageFile)
-    val previewSpaceImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(activeSkins.spaceKeyImageFile ?: activeSkins.letterKeyImageFile)
-    val previewEnterImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(activeSkins.enterKeyImageFile ?: activeSkins.functionKeyImageFile)
-    val previewKeyImgAlpha = activeSkins.keyImageAlpha
-
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (inputSettings.showPreeditPreview && inputSettings.inputTextLocation == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR) {
-            Surface(
-                modifier = Modifier.clickable(onClick = onTapPreedit),
-                shape = RoundedCornerShape(8.dp),
-                color = preeditBg,
-                border = if (highlighted == WorkshopPreviewHighlight.PREEDIT) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                    else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-            ) {
-                Text(
-                    text = "ming'tian",
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = candFont,
-                        fontWeight = preeditWeight,
-                    ),
-                    color = preeditText,
-                )
-            }
-        }
-
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = kbBg,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (previewBgImg != null) {
-                    androidx.compose.foundation.Image(
-                        bitmap = previewBgImg,
-                        contentDescription = null,
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        modifier = Modifier.matchParentSize(),
-                    )
-                    if (previewBgVeil > 0.001f) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background((if (isDark) Color.Black else Color.White).copy(alpha = previewBgVeil)),
-                        )
-                    }
-                }
-                Column(
-                    modifier = Modifier.padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    // 候选栏（点击切到「候选」Tab）
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onTapCandidate),
-                        shape = RoundedCornerShape(8.dp),
-                        color = candBg,
-                        border = if (highlighted == WorkshopPreviewHighlight.CANDIDATE) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                            else null,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("明天", color = candSelectedText, fontWeight = candSelectedWeight, fontFamily = candFont, style = MaterialTheme.typography.bodyMedium)
-                            Text("明天下午", color = candText, fontWeight = candWeight, fontFamily = candFont, style = MaterialTheme.typography.bodyMedium)
-                            Text("明天见", color = candText, fontWeight = candWeight, fontFamily = candFont, style = MaterialTheme.typography.bodyMedium)
-                            Spacer(Modifier.weight(1f))
-                            Icon(
-                                Icons.Default.ArrowDropDown,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = candText.copy(alpha = 0.6f),
-                            )
-                        }
-                    }
-
-                    // 主键区（真实键帽渲染，点击切到「皮肤」Tab）
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onTapKeys),
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color.Transparent,
-                        border = if (highlighted == WorkshopPreviewHighlight.KEYS) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(2.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            listOf(
-                                listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"),
-                                listOf("A", "S", "D", "F", "G", "H", "J", "K", "L"),
-                            ).forEach { row ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                ) {
-                                    if (row.size == 9) Spacer(Modifier.weight(0.5f))
-                                    row.forEach { ch ->
-                                        val singleImgFile = customStyle.resolveKeyImageFile(ch.lowercase(), isDark)
-                                        val capImg = if (singleImgFile == activeSkins.letterKeyImageFile) previewLetterImg
-                                            else com.kingzcheung.xime.settings.rememberStudioSkinImage(singleImgFile)
-                                        val capAlpha = customStyle.resolveKeyImageAlpha(ch.lowercase(), isDark)
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(28.dp)
-                                                .clip(RoundedCornerShape(keyCorner))
-                                                .background(if (customStyle.isTransparentKeysActive) Color.Transparent else keyBg),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            if (capImg != null) {
-                                                androidx.compose.foundation.Image(
-                                                    bitmap = capImg,
-                                                    contentDescription = null,
-                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                                    alpha = capAlpha,
-                                                    modifier = Modifier.matchParentSize(),
-                                                )
-                                            }
-                                            val label = if (inputSettings.uppercaseKeyLabels) ch else ch.lowercase()
-                                            Text(
-                                                label,
-                                                color = keyText,
-                                                fontSize = (12f * (typo.keyTextScale ?: 1f)).coerceIn(9f, 16f).sp,
-                                                fontWeight = keyWeight,
-                                                fontFamily = keyFont,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                    if (row.size == 9) Spacer(Modifier.weight(0.5f))
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                val spaceLabel = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() }
-                                    ?: if (customStyle.showSpaceIcon) "␣" else " "
-                                listOf(
-                                    Triple("!@#", 1.1f, Triple("symbol", specialBg to specialText, previewFnImg)),
-                                    Triple("123", 1.1f, Triple("number", specialBg to specialText, previewFnImg)),
-                                    Triple(spaceLabel, 4.2f, Triple("space", keyBg to keyText, previewSpaceImg)),
-                                    Triple("。", 1.0f, Triple("period", specialBg to specialText, previewFnImg)),
-                                    Triple("↵", 1.4f, Triple("enter", enterBg to specialText, previewEnterImg)),
-                                ).forEach { (label, w, meta) ->
-                                    val (kid, colors, fallbackImg) = meta
-                                    val singleFile = customStyle.resolveKeyImageFile(kid, isDark)
-                                    val capImg = when (singleFile) {
-                                        null -> null
-                                        activeSkins.functionKeyImageFile -> previewFnImg
-                                        activeSkins.spaceKeyImageFile -> previewSpaceImg
-                                        activeSkins.enterKeyImageFile -> previewEnterImg
-                                        activeSkins.letterKeyImageFile -> previewLetterImg
-                                        else -> com.kingzcheung.xime.settings.rememberStudioSkinImage(singleFile)
-                                    } ?: fallbackImg
-                                    val capAlpha = if (singleFile != null) customStyle.resolveKeyImageAlpha(kid, isDark) else previewKeyImgAlpha
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(w)
-                                            .height(28.dp)
-                                            .clip(RoundedCornerShape(keyCorner))
-                                            .background(if (customStyle.isTransparentKeysActive) Color.Transparent else colors.first),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (capImg != null) {
-                                            androidx.compose.foundation.Image(
-                                                bitmap = capImg,
-                                                contentDescription = null,
-                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                                alpha = capAlpha,
-                                                modifier = Modifier.matchParentSize(),
-                                            )
-                                        }
-                                        Text(
-                                            label,
-                                            color = colors.second,
-                                            fontSize = 11.sp,
-                                            fontWeight = keyWeight,
-                                            fontFamily = keyFont,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 底部留白条（点击切到「尺寸」Tab 的底部留白设置）
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onTapBottomLift),
-                        shape = RoundedCornerShape(6.dp),
-                        color = bottomBg,
-                        border = if (highlighted == WorkshopPreviewHighlight.BOTTOM_LIFT) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                            else null,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                if (inputSettings.bottomLiftActions) inputSettings.bottomLiftLeftAction.label else " ",
-                                color = keyText.copy(alpha = 0.78f),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                if (inputSettings.bottomLiftActions) inputSettings.bottomLiftRightAction.label else " ",
-                                color = keyText.copy(alpha = 0.78f),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/* ========================================================================== */
-/* 4 个任务 Tab：皮肤 / 尺寸 / 按键 / 候选                                      */
-/* ========================================================================== */
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SkinWorkshopTab(
-    context: Context,
-    tick: Int,
-    themeId: String,
-    darkMode: Int,
-    isDark: Boolean,
-    scheme: KeyboardColorScheme,
-    inputSettings: KeyboardInputPreferences,
-    customStyle: KeyCustomStyleConfig,
-    selectedSubTab: Int,
-    onSelectSubTab: (Int) -> Unit,
-    onThemeChanged: () -> Unit,
-    onExportSkin: () -> Unit,
-    onImportSkin: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        listOf(
-            0 to "主题与材质",
-            1 to "贴图与配置包",
-            2 to "自由调色",
-            3 to "文字与字体",
-            4 to "动效与光效",
-        ).forEach { (idx, label) ->
-            FilterChip(
-                selected = selectedSubTab == idx,
-                onClick = { onSelectSubTab(idx) },
-                label = { Text(label, maxLines = 1) },
-            )
-        }
-    }
-
-    when (selectedSubTab) {
-        1 -> StudioPanelCard(title = "背景图、键帽贴图与配置包", scope = "支持主题皮肤与自定义布局一体化导出/导入") {
-            StudioSkinImagesPanel(
-                context = context,
-                isDark = isDark,
-                customStyle = customStyle,
-                onExportSkin = onExportSkin,
-                onImportSkin = onImportSkin,
-            )
-        }
-        2 -> StudioPanelCard(title = "全自由调色板", scope = "逐区域实时调节背景、键帽、候选与强调色") {
-            StudioFullColorPalettePanel(
-                context = context,
-                scheme = scheme,
-                isDark = isDark,
-                customStyle = customStyle,
-            )
-        }
-        3 -> StudioPanelCard(title = "文字、字号与自定义字体", scope = "键帽、候选与编码区字体独立配置") {
-            StudioTypographyAndFontPanel(
-                context = context,
-                customStyle = customStyle,
-            )
-        }
-        4 -> StudioPanelCard(title = "按键视觉动效与键缝光效", scope = "所见即所得视觉特效；声音与振动已独立至功能页") {
-            VisualEffectsOnlyPanel(context = context, tick = tick, inputSettings = inputSettings)
-        }
-        else -> StudioPanelCard(title = "主题、材质、键帽与字号", scope = "全局外观预设") {
-            SkinAndKeyLookPanel(
-                context = context,
-                tick = tick,
-                themeId = themeId,
-                darkMode = darkMode,
-                isDark = isDark,
-                scheme = scheme,
-                inputSettings = inputSettings,
-                customStyle = customStyle,
-                onThemeChanged = onThemeChanged,
-                onExportSkin = onExportSkin,
-                onImportSkin = onImportSkin,
-                directThemeContent = true,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SizeWorkshopTab(
-    context: Context,
-    tick: Int,
-    inputSettings: KeyboardInputPreferences,
-    customStyle: KeyCustomStyleConfig,
-    scheme: KeyboardColorScheme,
-    isDark: Boolean,
-    focusBottomLift: Boolean,
-    onSelectSection: (Boolean) -> Unit,
-) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = !focusBottomLift,
-            onClick = { onSelectSection(false) },
-            label = { Text("整盘尺寸与边框") },
-        )
-        FilterChip(
-            selected = focusBottomLift,
-            onClick = { onSelectSection(true) },
-            label = { Text("底部留白与快捷按钮") },
-        )
-    }
-    if (!focusBottomLift) {
-        StudioPanelCard(title = "整盘尺寸与边框", scope = "高度、行高比例、宽按键、数字行与分体设置") {
-            FrameAndSizePanel(context, tick, inputSettings, customStyle)
-        }
-    } else {
-        StudioPanelCard(title = "底部留白与底栏快捷按钮", scope = "底部抬高高度、左右快捷按钮与光标滑动") {
-            BottomLiftSettingsPanel(context, tick, inputSettings, scheme, isDark, customStyle)
-        }
-    }
-}
-
-@Composable
-private fun KeysWorkshopTab(
-    context: Context,
-    tick: Int,
-    form: WorkshopForm,
-    inputSettings: KeyboardInputPreferences,
-    customStyle: KeyCustomStyleConfig,
-    isDark: Boolean,
-    hintsUp: Boolean,
-    hintsDown: Boolean,
-    onSwitchForm: (WorkshopForm) -> Unit,
-) {
-    val navigate = LocalWorkshopNavigate.current
-    when (form) {
-        WorkshopForm.QWERTY -> QwertyStudioTab(
-            context = context,
-            tick = tick,
-            inputSettings = inputSettings,
-            customStyle = customStyle,
-            isDark = isDark,
-            hintsUp = hintsUp,
-            hintsDown = hintsDown,
-            onOpenCustomLayout = { onSwitchForm(WorkshopForm.CUSTOM) },
-        )
-        WorkshopForm.T9 -> T9StudioTab(
-            context = context,
-            tick = tick,
-            inputSettings = inputSettings,
-            isDark = isDark,
-        )
-        WorkshopForm.FOURTEEN -> FourteenStudioTab(
-            context = context,
-            tick = tick,
-            inputSettings = inputSettings,
-            isDark = isDark,
-        )
-        WorkshopForm.CUSTOM -> CustomLayoutStudioTab(
-            context = context,
-            tick = tick,
-            inputSettings = inputSettings,
-            isDark = isDark,
-        )
-        WorkshopForm.NUMBER -> NumberKeyboardStudioSection(
-            context = context,
-            tick = tick,
-            inputSettings = inputSettings,
-            isDark = isDark,
-        )
-        WorkshopForm.STROKE -> StrokeKeyboardStudioSection(
-            context = context,
-            tick = tick,
-            inputSettings = inputSettings,
-            isDark = isDark,
-        )
-        WorkshopForm.HANDWRITING -> {
-            StudioPanelCard(title = "手写侧栏与常用符号栏", scope = "侧栏可视符号编辑") {
-                StudioJumpLinkRow(
-                    title = "手写识别参数（停顿 ${"%.1f".format(inputSettings.handwritingPauseSeconds)} 秒）",
-                    subtitle = "边写边识别、停顿秒数与公式标记已归入「手写」独立功能页",
-                    onClick = { navigate(SettingsRoutes.Handwriting) },
-                )
-            }
-            SideSymbolEditor(SideSymbolTarget.HANDWRITING)
-            SideSymbolEditor(SideSymbolTarget.COMMON)
-        }
-    }
-}
-
-@Composable
-private fun CandidateWorkshopTab(
-    context: Context,
-    tick: Int,
-    inputSettings: KeyboardInputPreferences,
-    scheme: KeyboardColorScheme,
-    isDark: Boolean,
-    customStyle: KeyCustomStyleConfig,
-    focusPreedit: Boolean,
-    onSelectSection: (Boolean) -> Unit,
-) {
-    val navigate = LocalWorkshopNavigate.current
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = focusPreedit,
-            onClick = { onSelectSection(true) },
-            label = { Text("拼音显示区") },
-        )
-        FilterChip(
-            selected = !focusPreedit,
-            onClick = { onSelectSection(false) },
-            label = { Text("候选栏与工具栏") },
-        )
-    }
-    if (focusPreedit) {
-        StudioPanelCard(title = "拼音显示区", scope = "编码位置、悬浮/贴边形态、展开候选显示编码") {
-            PreeditSettingsPanel(context, tick, inputSettings, scheme, isDark, customStyle)
-        }
-    } else {
-        StudioPanelCard(title = "候选栏与工具栏", scope = "候选字号、每页个数、注释与纠错标记显示") {
-            CandidateSettingsPanel(context, tick, scheme, isDark, customStyle)
-        }
-    }
-    StudioJumpLinkRow(
-        title = "智能联想、纠错与词频学习",
-        subtitle = "联想开关、锁词序与自学习算法设置在独立功能页管理",
-        onClick = { navigate(SettingsRoutes.SmartPrediction) },
-    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1429,23 +184,23 @@ internal fun PreeditSettingsPanel(
         return
     }
 
-    Text("拼音显示位置", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text("拼音显示位置", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("编码显示", bleed = 6.dp, bleedVertical = 4.dp))
+    ScrollableRowWithHint {
         FilterChip(
             selected = location == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR,
             onClick = { SettingsPreferences.setInputTextLocation(context, SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR) },
-            label = { Text("显示在候选栏") },
+            label = { Text("显示在候选栏", maxLines = 1) },
         )
         FilterChip(
             selected = location == SettingsPreferences.INPUT_TEXT_INPUT_BOX,
             onClick = { SettingsPreferences.setInputTextLocation(context, SettingsPreferences.INPUT_TEXT_INPUT_BOX) },
-            label = { Text("显示在输入框") },
+            label = { Text("显示在输入框", maxLines = 1) },
         )
     }
 
     if (location == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR) {
-        Text("编码显示形态", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("编码显示形态", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("拼音位置", bleed = 6.dp, bleedVertical = 4.dp))
+        ScrollableRowWithHint {
             listOf(
                 SettingsPreferences.PREEDIT_STYLE_DOCKED to "贴边一体（候选上方）",
                 SettingsPreferences.PREEDIT_STYLE_BUBBLE to "悬浮编码区",
@@ -1454,7 +209,7 @@ internal fun PreeditSettingsPanel(
                 FilterChip(
                     selected = style == id,
                     onClick = { SettingsPreferences.setPreeditStyle(context, id) },
-                    label = { Text(label) },
+                    label = { Text(label, maxLines = 1) },
                 )
             }
         }
@@ -1490,13 +245,14 @@ internal fun PreeditSettingsPanel(
                 value = opacity,
                 valueRange = 0.2f..1.0f,
                 steps = 15,
+                searchAliases = listOf("拼音气泡不透明度"),
             ) { SettingsPreferences.setPreeditBubbleOpacity(context, (it * 20f).roundToInt() / 20f) }
         }
 
         if (includeAppearanceCustomization) {
             if (style == SettingsPreferences.PREEDIT_STYLE_LINE) {
                 Text(
-                    text = "候选栏内极简小行直接沿用候选栏背景与全局预编辑字体配色，可在「皮肤 -> 文字与字体 / 自由调色」中统一调整。",
+                    text = "候选栏内极简小行直接沿用候选栏背景与全局预编辑字体配色，可在「外观 -> 文字字体 / 自由调色」中统一调整。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1582,8 +338,16 @@ internal fun CandidateSettingsPanel(
     val commentMode = remember(tick) { SettingsPreferences.candidateCommentMode(context) }
     val commentContent = remember(tick) { SettingsPreferences.candidateCommentContent(context) }
     val learnedMark = remember(tick) { SettingsPreferences.showLearnedMark(context) }
+    val pressPrefs = remember(context) { SettingsPreferences.getPrefsPublic(context) }
+    var pressHighlight by remember(tick) {
+        mutableStateOf(pressPrefs.getBoolean(SettingsPreferences.KEY_CANDIDATE_PRESS_HIGHLIGHT, false))
+    }
 
-    if (textSize != 18 || pageSize != 15) {
+    val typo = customStyle.typography
+    val candWeight = typo.candidateTextWeight
+    val commentScale = typo.commentTextScale ?: 1f
+
+    if (textSize != 18 || pageSize != 15 || candWeight != null || typo.commentTextScale != null) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End,
@@ -1591,6 +355,14 @@ internal fun CandidateSettingsPanel(
             TextButton(onClick = {
                 SettingsPreferences.setCandidateTextSize(context, 18)
                 SettingsPreferences.setPageSize(context, 15)
+                if (candWeight != null || typo.commentTextScale != null) {
+                    KeyCustomStyleStore.save(
+                        context,
+                        customStyle.withTypography {
+                            it.copy(candidateTextWeight = null, commentTextScale = null, candidateTextScale = null)
+                        },
+                    )
+                }
             }) { Text("恢复默认字号与个数") }
         }
     }
@@ -1604,6 +376,20 @@ internal fun CandidateSettingsPanel(
     ) { SettingsPreferences.setCandidateTextSize(context, it.roundToInt()) }
 
     StudioSliderRow(
+        title = "候选词字重",
+        valueLabel = if (candWeight == null) "默认（400）" else "$candWeight",
+        value = (candWeight ?: 400).toFloat().coerceIn(100f, 900f),
+        valueRange = 100f..900f,
+        steps = 7,
+    ) { v ->
+        val snapped = ((v / 100f).roundToInt() * 100).coerceIn(100, 900)
+        KeyCustomStyleStore.save(
+            context,
+            customStyle.withTypography { it.copy(candidateTextWeight = snapped.takeUnless { w -> w == 400 }) },
+        )
+    }
+
+    StudioSliderRow(
         title = "每页候选词数",
         valueLabel = "$pageSize 个",
         value = pageSize.toFloat().coerceIn(5f, 30f),
@@ -1614,7 +400,7 @@ internal fun CandidateSettingsPanel(
     StudioSwitchRow("候选词间距加宽", "候选之间留宽一些，用竖线隔开", wideSpacing) {
         SettingsPreferences.setWideCandidateSpacing(context, it)
     }
-    StudioSwitchRow("候选栏左侧取消按钮", "打字时在左端显示一键取消按钮", cancelBtn) {
+    StudioSwitchRow("候选栏左侧取消按钮", "打字时在左端显示一键取消按钮", cancelBtn, searchAliases = listOf("候选栏取消按钮")) {
         SettingsPreferences.setShowCandidateCancelButton(context, it)
     }
     if (cancelBtn) {
@@ -1625,9 +411,13 @@ internal fun CandidateSettingsPanel(
     StudioSwitchRow("显示自造词角标", "已学词条右上角显示小标记", learnedMark) {
         SettingsPreferences.setShowLearnedMark(context, it)
     }
+    StudioSwitchRow("候选栏按钮按压高亮", "按下候选栏按钮时显示高亮", pressHighlight) {
+        pressHighlight = it
+        pressPrefs.edit().putBoolean(SettingsPreferences.KEY_CANDIDATE_PRESS_HIGHLIGHT, it).apply()
+    }
 
-    Text("候选注释", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text("候选注释", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("候选注释", bleed = 6.dp, bleedVertical = 4.dp))
+    ScrollableRowWithHint {
         listOf(
             CandidateCommentMode.AUTO to "自动",
             CandidateCommentMode.SHOW to "始终显示",
@@ -1636,19 +426,19 @@ internal fun CandidateSettingsPanel(
             FilterChip(
                 selected = commentMode == m,
                 onClick = { SettingsPreferences.setCandidateCommentMode(context, m) },
-                label = { Text(label) },
+                label = { Text(label, maxLines = 1) },
             )
         }
     }
     if (commentMode != CandidateCommentMode.HIDE) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ScrollableRowWithHint(modifier = Modifier.settingsSearchAnchor("候选注释内容", bleed = 6.dp, bleedVertical = 4.dp)) {
             FilterChip(
                 selected = commentContent == CandidateCommentContent.PINYIN,
                 onClick = {
                     SettingsPreferences.setCandidateCommentContent(context, CandidateCommentContent.PINYIN)
                     com.kingzcheung.xime.gloss.CandidateGlossary.prepare(context)
                 },
-                label = { Text("显示读音") },
+                label = { Text("显示读音", maxLines = 1) },
             )
             FilterChip(
                 selected = commentContent == CandidateCommentContent.GLOSS,
@@ -1656,8 +446,20 @@ internal fun CandidateSettingsPanel(
                     SettingsPreferences.setCandidateCommentContent(context, CandidateCommentContent.GLOSS)
                     com.kingzcheung.xime.gloss.CandidateGlossary.prepare(context)
                 },
-                label = { Text("显示中英释义") },
+                label = { Text("显示中英释义", maxLines = 1) },
             )
+        }
+        StudioSliderRow(
+            title = "候选注释大小",
+            valueLabel = if (typo.commentTextScale == null) "默认（100%）" else "${(commentScale * 100f).roundToInt()}%",
+            value = commentScale.coerceIn(
+                com.kingzcheung.xime.settings.StudioTypographyConfig.MIN_TEXT_SCALE,
+                com.kingzcheung.xime.settings.StudioTypographyConfig.MAX_SUB_TEXT_SCALE,
+            ),
+            valueRange = com.kingzcheung.xime.settings.StudioTypographyConfig.MIN_TEXT_SCALE..com.kingzcheung.xime.settings.StudioTypographyConfig.MAX_SUB_TEXT_SCALE,
+            steps = 17,
+        ) { v ->
+            KeyCustomStyleStore.save(context, customStyle.withTypography { it.copy(commentTextScale = v) })
         }
         Text(
             text = if (commentContent == CandidateCommentContent.GLOSS) {
@@ -1705,7 +507,7 @@ internal fun SkinAndKeyLookPanel(
 ) {
     if (!directThemeContent) {
         var skinSubTab by rememberSaveable { mutableIntStateOf(0) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ScrollableRowWithHint {
             listOf(
                 0 to "皮肤与图片",
                 1 to "自由调色（滑块）",
@@ -1755,8 +557,8 @@ internal fun SkinAndKeyLookPanel(
     val visualStyle = remember(tick) { SettingsPreferences.getVisualStyle(context) }
     val keyShape = remember(tick) { SettingsPreferences.getKeyShape(context) }
 
-    Text("深浅色模式", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text("深浅色模式", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("显示模式", bleed = 6.dp, bleedVertical = 4.dp))
+    ScrollableRowWithHint {
         listOf(2 to "跟随系统", 0 to "浅色", 1 to "深色").forEach { (mode, label) ->
             FilterChip(
                 selected = darkMode == mode,
@@ -1764,18 +566,13 @@ internal fun SkinAndKeyLookPanel(
                     SettingsPreferences.setDarkMode(context, mode)
                     onThemeChanged()
                 },
-                label = { Text(label) },
+                label = { Text(label, maxLines = 1) },
             )
         }
     }
 
-    Text("配色主题", style = MaterialTheme.typography.labelLarge)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    Text("配色主题", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("配色方案", bleed = 6.dp, bleedVertical = 4.dp))
+    ScrollableRowWithHint {
         themes.forEach { t ->
             val selected = t.id == themeId
             val swatchBg = if (isDark) t.keyboardBgDark else t.keyboardBgLight
@@ -1822,7 +619,7 @@ internal fun SkinAndKeyLookPanel(
         KeyboardThemes.reload(context)
         onThemeChanged()
     }
-    // 合并按键形状与全局圆角为单一连续滑块：0=无框，1=分割框，2..26=独立键帽圆角 0..24dp（无小预览，直接看顶部大预览）
+    // 合并按键形状与全局圆角为单一连续滑块：0=无框，1=分割框，2..26=独立键帽圆角 0..24dp（右上角只显示简洁值，下方放可点击快捷档位条）
     val globalCorner = customStyle.globalCornerRadiusDp
     val unifiedPos = when {
         keyShape == KeyShape.BORDERLESS -> 0
@@ -1833,17 +630,51 @@ internal fun SkinAndKeyLookPanel(
         keyShape == KeyShape.ROUNDER -> 14
         else -> 10
     }
-    val shapeCornerLabel = when (unifiedPos) {
-        0 -> "无框（无缝拼接）"
-        1 -> "分割框（网格细线）"
-        2 -> "0 dp（直角）"
-        7 -> "5 dp（方形）"
-        10 -> if (globalCorner == null && keyShape == KeyShape.ROUNDED) "8 dp（默认圆角）" else "8 dp（圆角）"
-        14 -> "12 dp（大圆角）"
+    val shapeCornerValueLabel = when (unifiedPos) {
+        0 -> "无框"
+        1 -> "分割框"
         else -> "${unifiedPos - 2} dp"
     }
+    val applyUnifiedPos: (Int) -> Unit = { rawPos ->
+        val pos = rawPos.coerceIn(0, 26)
+        when (pos) {
+            0 -> {
+                SettingsPreferences.setKeyShape(context, KeyShape.BORDERLESS)
+                KeyShapes.current = KeyShape.BORDERLESS
+                if (customStyle.globalCornerRadiusDp != null) {
+                    KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(null))
+                }
+                KeyboardThemes.reload(context)
+                onThemeChanged()
+            }
+            1 -> {
+                SettingsPreferences.setKeyShape(context, KeyShape.DIVIDER_GRID)
+                KeyShapes.current = KeyShape.DIVIDER_GRID
+                if (customStyle.globalCornerRadiusDp != null) {
+                    KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(null))
+                }
+                KeyboardThemes.reload(context)
+                onThemeChanged()
+            }
+            else -> {
+                val dpVal = (pos - 2).toFloat()
+                if (keyShape != KeyShape.ROUNDED) {
+                    SettingsPreferences.setKeyShape(context, KeyShape.ROUNDED)
+                    KeyShapes.current = KeyShape.ROUNDED
+                    KeyboardThemes.reload(context)
+                    onThemeChanged()
+                }
+                KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(dpVal))
+            }
+        }
+    }
     val isShapeDefault = keyShape == KeyShape.ROUNDED && globalCorner == null
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .settingsSearchAnchor("按键形状", bleed = 6.dp, bleedVertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1851,7 +682,7 @@ internal fun SkinAndKeyLookPanel(
         ) {
             Text("按键形状与圆角", style = MaterialTheme.typography.labelLarge)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(shapeCornerLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(shapeCornerValueLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 if (!isShapeDefault) {
                     TextButton(
                         onClick = {
@@ -1868,51 +699,26 @@ internal fun SkinAndKeyLookPanel(
         }
         Slider(
             value = unifiedPos.toFloat(),
-            onValueChange = { raw ->
-                val pos = raw.roundToInt().coerceIn(0, 26)
-                when (pos) {
-                    0 -> {
-                        SettingsPreferences.setKeyShape(context, KeyShape.BORDERLESS)
-                        KeyShapes.current = KeyShape.BORDERLESS
-                        if (customStyle.globalCornerRadiusDp != null) {
-                            KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(null))
-                        }
-                        KeyboardThemes.reload(context)
-                        onThemeChanged()
-                    }
-                    1 -> {
-                        SettingsPreferences.setKeyShape(context, KeyShape.DIVIDER_GRID)
-                        KeyShapes.current = KeyShape.DIVIDER_GRID
-                        if (customStyle.globalCornerRadiusDp != null) {
-                            KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(null))
-                        }
-                        KeyboardThemes.reload(context)
-                        onThemeChanged()
-                    }
-                    else -> {
-                        val dpVal = (pos - 2).toFloat()
-                        if (keyShape != KeyShape.ROUNDED) {
-                            SettingsPreferences.setKeyShape(context, KeyShape.ROUNDED)
-                            KeyShapes.current = KeyShape.ROUNDED
-                            KeyboardThemes.reload(context)
-                            onThemeChanged()
-                        }
-                        KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(dpVal))
-                    }
-                }
-            },
+            onValueChange = { raw -> applyUnifiedPos(raw.roundToInt()) },
             valueRange = 0f..26f,
             steps = 25,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            listOf("无框", "分割框", "直角", "圆角", "大圆角", "24dp").forEach { tickLabel ->
-                Text(
-                    text = tickLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        val tierStops = listOf(
+            0 to "无框",
+            1 to "分割框",
+            2 to "直角 0dp",
+            7 to "方形 5dp",
+            10 to "圆角 8dp",
+            14 to "大圆角 12dp",
+            26 to "胶囊 24dp",
+        )
+        ScrollableRowWithHint(horizontalSpacing = 6.dp) {
+            tierStops.forEach { (targetPos, label) ->
+                val activeTier = unifiedPos == targetPos
+                FilterChip(
+                    selected = activeTier,
+                    onClick = { applyUnifiedPos(targetPos) },
+                    label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
                 )
             }
         }
@@ -2028,8 +834,24 @@ internal fun FrameAndSizePanel(
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
+    val floatingLocked = com.kingzcheung.xime.ui.keyboard.rememberFloatingGeometryLocked()
+    var perOrientation by remember(tick) {
+        mutableStateOf(com.kingzcheung.xime.settings.OrientationLayouts.isEnabled(context))
+    }
+    StudioSwitchRow("横竖屏分开记布局", "横屏、竖屏和折叠屏的两块屏各用各的布局", perOrientation) {
+        perOrientation = it
+        com.kingzcheung.xime.settings.OrientationLayouts.setEnabled(context, it)
+    }
     StudioSwitchRow("悬浮键盘模式", "卡片式悬浮显示，可自由拖动", floating) {
         SettingsPreferences.setFloatingMode(context, it, isLandscape = false)
+    }
+    StudioSwitchRow(
+        "锁定悬浮键盘位置和大小",
+        "锁定后不能移动或缩放，长按底部横条可解锁",
+        floatingLocked,
+        searchAliases = listOf("键盘尺寸与位置"),
+    ) {
+        SettingsPreferences.setFloatingGeometryLocked(context, it)
     }
     StudioSwitchRow("底部圆角与透明导航栏", "底部圆角并使系统导航栏透明", roundedBottom) {
         SettingsPreferences.setRoundedKeyboardBottom(context, it)
@@ -2041,10 +863,10 @@ internal fun FrameAndSizePanel(
         SettingsPreferences.setSplitKeyboardEnabled(context, it)
     }
     if (inputSettings.splitKeyboardEnabled) {
-        StudioSwitchRow("分体右半边补充 G 键", "右半中排多放一个 G 键", inputSettings.splitRightG) {
+        StudioSwitchRow("分体右半边补充 G 键", "右半中排多放一个 G 键", inputSettings.splitRightG, searchAliases = listOf("右半边也放 G 键")) {
             SettingsPreferences.setSplitRightGEnabled(context, it)
         }
-        StudioSwitchRow("填满分体中缝与两侧空白", "用键盘底色填满镂空区域", inputSettings.fillBlankAreas) {
+        StudioSwitchRow("填满分体中缝与两侧空白", "用键盘底色填满镂空区域", inputSettings.fillBlankAreas, searchAliases = listOf("填满留空处")) {
             inputSettings.copy(fillBlankAreas = it).save(context)
         }
     }
@@ -2168,29 +990,68 @@ internal fun BottomLiftSettingsPanel(
         }) { Text("恢复默认（自动、留白 0）") }
     }
 
-    StudioSwitchRow("底部留白快捷按钮", "留白足够高时在左右两侧显示快捷按钮", inputSettings.bottomLiftActions) {
+    StudioSwitchRow(
+        "底部留白快捷按钮",
+        "留白足够高时在左右两侧显示快捷按钮（支持工具栏常用功能）",
+        inputSettings.bottomLiftActions,
+        searchAliases = listOf("底部位置", "底部留白校准"),
+    ) {
         inputSettings.copy(bottomLiftActions = it).save(context)
     }
     if (inputSettings.bottomLiftActions) {
-        Text("左侧快捷按钮功能", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "左侧快捷按钮功能",
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.settingsSearchAnchor("底部留白左侧按钮功能", bleed = 6.dp, bleedVertical = 4.dp),
+        )
+        ScrollableRowWithHint {
             BottomLiftAction.entries.forEach { act ->
+                val actIcon = act.toolbarButton?.icon ?: Icons.Default.KeyboardHide
                 FilterChip(
                     selected = inputSettings.bottomLiftLeftAction == act,
                     onClick = { inputSettings.copy(bottomLiftLeftAction = act).save(context) },
-                    label = { Text(act.label) },
+                    leadingIcon = { Icon(actIcon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(act.label, maxLines = 1) },
                 )
             }
         }
-        Text("右侧快捷按钮功能", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "右侧快捷按钮功能",
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.settingsSearchAnchor("底部留白右侧按钮功能", bleed = 6.dp, bleedVertical = 4.dp),
+        )
+        ScrollableRowWithHint {
             BottomLiftAction.entries.forEach { act ->
+                val actIcon = act.toolbarButton?.icon ?: Icons.Default.KeyboardHide
                 FilterChip(
                     selected = inputSettings.bottomLiftRightAction == act,
                     onClick = { inputSettings.copy(bottomLiftRightAction = act).save(context) },
-                    label = { Text(act.label) },
+                    leadingIcon = { Icon(actIcon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(act.label, maxLines = 1) },
                 )
             }
+        }
+    }
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    val diagnostic = remember(tick) { SettingsPreferences.getKeyboardBottomDiagnostic(context) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .settingsSearchAnchor("底部诊断", bleed = 6.dp, bleedVertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("底部诊断", style = MaterialTheme.typography.labelLarge)
+        Text(
+            diagnostic ?: "反馈底部被挡住或有缝时，打开一次键盘后在此复制机型与导航栏诊断信息。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!diagnostic.isNullOrBlank()) {
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            OutlinedButton(onClick = {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(diagnostic))
+            }) { Text("复制底部诊断") }
         }
     }
 
@@ -2276,10 +1137,7 @@ internal fun QwertyStudioTab(
     }
 
     // 语言切换 + 结构并行开关条
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    ScrollableRowWithHint {
         FilterChip(selected = !english, onClick = { english = false }, label = { Text("中文 26 键") })
         FilterChip(selected = english, onClick = { english = true }, label = { Text("英文 26 键") })
         FilterChip(
@@ -2564,7 +1422,7 @@ internal fun QwertyStudioTab(
                 "${if (english) "英文" else "中文"} 26 键底排标点" else "功能键行为与单键外观",
         ) {
             if (activeStyleKeyId != null) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ScrollableRowWithHint {
                     FilterChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                     FilterChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
                     FilterChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
@@ -2604,6 +1462,7 @@ internal fun QwertyStudioTab(
                         if (isComma) "显示底排逗号键" else "显示底排句号键",
                         "隐藏后空格键会自动加宽",
                         if (isComma) commaEnabled else periodEnabled,
+                        searchAliases = if (isComma) listOf("空格两侧的标点", "空格左侧逗号键") else listOf("空格右侧句号键"),
                     ) {
                         if (isComma) inputSettings.copy(qwertyCommaKey = it).save(context)
                         else inputSettings.copy(qwertyPeriodKey = it).save(context)
@@ -2676,7 +1535,7 @@ internal fun QwertyStudioTab(
             title = "按键「${key.uppercase()}」",
             scope = "${if (english) "英文" else "中文"} 26 键 - ${variant.label}",
         ) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScrollableRowWithHint {
                 FilterChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("角标与动作") })
                 FilterChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
                 FilterChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
@@ -2914,14 +1773,12 @@ internal fun T9StudioTab(
         }
     }
 
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    ScrollableRowWithHint {
         FilterChip(
             selected = inputSettings.t9MergeZeroIntoEnter,
             onClick = { inputSettings.copy(t9MergeZeroIntoEnter = !inputSettings.t9MergeZeroIntoEnter).save(context) },
             label = { Text("去 0 键加高回车") },
+            modifier = Modifier.settingsSearchAnchor("去掉 0 键，回车加高", bleed = 4.dp, bleedVertical = 4.dp),
         )
         FilterChip(
             selected = inputSettings.t9FlickLetters,
@@ -3141,7 +1998,7 @@ internal fun T9StudioTab(
 
     StudioPanelCard(title = activeStyleLabel, scope = if (isT9SideRail) "左侧符号栏内容与皮肤" else "9 键形态与单键外观") {
         if (activeStyleId != null) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScrollableRowWithHint {
                 FilterChip(
                     selected = t9SubTab == 0 || (isT9SideRail && t9SubTab == 1),
                     onClick = { t9SubTab = 0 },
@@ -3227,7 +2084,15 @@ internal fun T9StudioTab(
                     value = inputSettings.candidateDragPercent.coerceIn(20f, 80f),
                     valueRange = 20f..80f,
                     steps = 5,
+                    searchAliases = listOf("拖到候选选词的距离"),
                 ) { inputSettings.copy(candidateDragPercent = (it / 10f).roundToInt() * 10f).save(context) }
+                StudioSliderRow(
+                    title = "滑动触发距离",
+                    valueLabel = "${inputSettings.fourteenLetterSwipeDp.roundToInt()} dp",
+                    value = inputSettings.fourteenLetterSwipeDp.coerceIn(12f, 72f),
+                    valueRange = 12f..72f,
+                    steps = 29,
+                ) { inputSettings.copy(fourteenLetterSwipeDp = (it / 2f).roundToInt() * 2f).save(context) }
                 StudioSliderRow(
                     title = "长按符号触发时长",
                     valueLabel = "${"%.2f".format(inputSettings.symbolLongPressSeconds)} 秒",
@@ -3284,7 +2149,7 @@ internal fun FourteenStudioTab(
         }
     }
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    ScrollableRowWithHint {
         FilterChip(
             selected = inputSettings.numberRow,
             onClick = { SettingsPreferences.setNumberRowEnabled(context, !inputSettings.numberRow) },
@@ -3294,6 +2159,7 @@ internal fun FourteenStudioTab(
             selected = inputSettings.evenMergedKeys,
             onClick = { SettingsPreferences.setEvenMergedKeysEnabled(context, !inputSettings.evenMergedKeys) },
             label = { Text("合键均匀排布") },
+            modifier = Modifier.settingsSearchAnchor("合并键均匀排布", bleed = 4.dp, bleedVertical = 4.dp),
         )
         FilterChip(
             selected = inputSettings.fourteenLetterSwipe,
@@ -3579,7 +2445,7 @@ internal fun FourteenStudioTab(
             scope = "14 键功能键行为与单键外观",
         ) {
             if (activeStyleKeyId != null) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ScrollableRowWithHint {
                     FilterChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                     FilterChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
                     FilterChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
@@ -3619,6 +2485,7 @@ internal fun FourteenStudioTab(
                         if (isComma) "显示底排逗号键" else "显示底排句号键",
                         "隐藏后空格键会自动加宽",
                         if (isComma) commaEnabled else periodEnabled,
+                        searchAliases = if (isComma) listOf("空格两侧的标点", "空格左侧逗号键") else listOf("空格右侧句号键"),
                     ) {
                         if (isComma) inputSettings.copy(qwertyCommaKey = it).save(context)
                         else inputSettings.copy(qwertyPeriodKey = it).save(context)
@@ -3666,7 +2533,7 @@ internal fun FourteenStudioTab(
         var downText by remember(key, values) { mutableStateOf(values["down.$key"].orEmpty()) }
 
         StudioPanelCard(title = "14 键「${key.uppercase()}」", scope = "角标符号、上下滑动作、尺寸圆角与单键皮肤") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScrollableRowWithHint {
                 FilterChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("上下符号与动作") })
                 FilterChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
                 FilterChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
@@ -3774,7 +2641,7 @@ internal fun CustomLayoutStudioTab(
         }
     }
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    ScrollableRowWithHint {
         layouts.forEach { item ->
             FilterChip(
                 selected = activeId == item.id,
@@ -3812,7 +2679,7 @@ internal fun CustomLayoutStudioTab(
         return
     }
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    ScrollableRowWithHint {
         FilterChip(
             selected = inputSettings.numberRow,
             onClick = { SettingsPreferences.setNumberRowEnabled(context, !inputSettings.numberRow) },
@@ -3822,6 +2689,7 @@ internal fun CustomLayoutStudioTab(
             selected = inputSettings.evenMergedKeys,
             onClick = { SettingsPreferences.setEvenMergedKeysEnabled(context, !inputSettings.evenMergedKeys) },
             label = { Text("合键均匀排布") },
+            modifier = Modifier.settingsSearchAnchor("合并键均匀排布", bleed = 4.dp, bleedVertical = 4.dp),
         )
         FilterChip(
             selected = inputSettings.fourteenLetterSwipe,
@@ -4148,7 +3016,7 @@ internal fun CustomLayoutStudioTab(
     if (activeFn != null) {
         StudioPanelCard(title = activeFnTitleCustom, scope = "自定义布局功能键行为、隐藏与单键外观") {
             if (activeFnStyleId != null) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ScrollableRowWithHint {
                     FilterChip(selected = fnSubTab == 0, onClick = { fnSubTab = 0 }, label = { Text("按键功能") })
                     FilterChip(selected = fnSubTab == 1, onClick = { fnSubTab = 1 }, label = { Text("尺寸与圆角") })
                     FilterChip(selected = fnSubTab == 2, onClick = { fnSubTab = 2 }, label = { Text("单键皮肤") })
@@ -4220,7 +3088,7 @@ internal fun CustomLayoutStudioTab(
             title = if (sel != null) "自定义布局「${current.name}」- 按键「${sel.uppercase()}」" else "自定义布局「${current.name}」",
             scope = "排布键宽、符号滑动动作、单键尺寸圆角与单键皮肤",
         ) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScrollableRowWithHint {
                 FilterChip(selected = editTab == 0, onClick = { editTab = 0 }, label = { Text("排布与键宽") })
                 FilterChip(selected = editTab == 1, onClick = { editTab = 1 }, label = { Text("符号与滑动动作") })
                 FilterChip(selected = editTab == 2, onClick = { editTab = 2 }, label = { Text("尺寸与圆角") })
@@ -4393,11 +3261,24 @@ internal fun NumberKeyboardStudioSection(
         }
     }
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    var autoNumberKeyboard by remember(tick) {
+        mutableStateOf(SettingsPreferences.isAutoNumberKeyboardEnabled(context))
+    }
+    ScrollableRowWithHint {
+        FilterChip(
+            selected = autoNumberKeyboard,
+            onClick = {
+                autoNumberKeyboard = !autoNumberKeyboard
+                SettingsPreferences.setAutoNumberKeyboardEnabled(context, autoNumberKeyboard)
+            },
+            label = { Text("数字框自动数字键盘") },
+            modifier = Modifier.settingsSearchAnchor("数字框自动数字键盘", bleed = 4.dp, bleedVertical = 4.dp),
+        )
         FilterChip(
             selected = inputSettings.numberKeyboardSwapSymbolReturn,
             onClick = { inputSettings.copy(numberKeyboardSwapSymbolReturn = !inputSettings.numberKeyboardSwapSymbolReturn).save(context) },
             label = { Text("左下角互换「返回」与「!@#」") },
+            modifier = Modifier.settingsSearchAnchor("数字键盘互换符号与返回键", bleed = 4.dp, bleedVertical = 4.dp),
         )
     }
 
@@ -4517,8 +3398,8 @@ internal fun NumberKeyboardStudioSection(
 
     if (selectedTarget == "side_number") {
         var sideSubTab by rememberSaveable { mutableIntStateOf(0) }
-        StudioPanelCard(title = "数字左侧符号栏", scope = "编辑符号内容或自定义侧栏颜色与贴图") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        StudioPanelCard(title = "数字左侧符号栏", scope = "编辑符号内容或自定义侧栏颜色与贴图", searchKeys = listOf("数字键盘左栏符号")) {
+            ScrollableRowWithHint {
                 FilterChip(selected = sideSubTab == 0, onClick = { sideSubTab = 0 }, label = { Text("符号编辑") })
                 FilterChip(selected = sideSubTab == 1, onClick = { sideSubTab = 1 }, label = { Text("侧栏皮肤") })
             }
@@ -4545,7 +3426,7 @@ internal fun NumberKeyboardStudioSection(
             title = targetTitle,
             scope = if (hasFunctionTab) "数字键盘功能与单键外观" else "数字单键尺寸圆角与皮肤",
         ) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScrollableRowWithHint {
                 if (hasFunctionTab) {
                     FilterChip(selected = effectiveSubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                 }
@@ -4594,11 +3475,12 @@ internal fun StrokeKeyboardStudioSection(
         )
     }
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    ScrollableRowWithHint {
         FilterChip(
             selected = inputSettings.strokeMergeZeroIntoEnter,
             onClick = { inputSettings.copy(strokeMergeZeroIntoEnter = !inputSettings.strokeMergeZeroIntoEnter).save(context) },
             label = { Text("去掉 0 键并加高回车") },
+            modifier = Modifier.settingsSearchAnchor("笔画去掉 0 键，回车加高", bleed = 4.dp, bleedVertical = 4.dp),
         )
     }
 
@@ -4836,7 +3718,7 @@ internal fun StrokeKeyboardStudioSection(
     if (selectedTarget == "side") {
         var strokeSideSubTab by rememberSaveable { mutableIntStateOf(0) }
         StudioPanelCard(title = "笔画左侧符号栏", scope = "编辑符号内容或自定义侧栏颜色与贴图") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScrollableRowWithHint {
                 FilterChip(selected = strokeSideSubTab == 0, onClick = { strokeSideSubTab = 0 }, label = { Text("符号编辑") })
                 FilterChip(selected = strokeSideSubTab == 1, onClick = { strokeSideSubTab = 1 }, label = { Text("侧栏皮肤") })
             }
@@ -4853,7 +3735,7 @@ internal fun StrokeKeyboardStudioSection(
             title = targetTitle,
             scope = if (hasFunctionTab) "笔画键盘功能与单键外观" else "笔画单键尺寸圆角与皮肤",
         ) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScrollableRowWithHint {
                 if (hasFunctionTab) {
                     FilterChip(selected = effectiveSubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                 }
@@ -5064,6 +3946,7 @@ private fun SymbolKeyPanel(
             value = inputSettings.symbolKeyHoldSeconds.coerceIn(0.1f, 2.0f),
             valueRange = 0.1f..2.0f,
             steps = 18,
+            searchAliases = listOf("符号键松手打开符号的时限"),
         ) { inputSettings.copy(symbolKeyHoldSeconds = (it * 10f).roundToInt() / 10f).save(context) }
         Text(
             text = "未满此时长松手会照常打开符号面板；按满此时长或手指滑出符号键，键面即切换为 Ctrl 快捷键。",
@@ -5282,10 +4165,14 @@ private fun StudioZoneChip(label: String, selected: Boolean, onClick: () -> Unit
 internal fun StudioPanelCard(
     title: String,
     scope: String,
+    searchKeys: List<String> = emptyList(),
     content: @Composable () -> Unit,
 ) {
+    val anchorModifier = searchKeys.fold(Modifier.fillMaxWidth()) { acc, key ->
+        acc.settingsSearchAnchor(key, bleed = 4.dp, bleedVertical = 4.dp)
+    }
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = anchorModifier,
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
@@ -5308,11 +4195,14 @@ internal fun StudioSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    searchAliases: List<String> = emptyList(),
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val anchorMod = (listOf(title) + searchAliases).distinct().fold(Modifier.fillMaxWidth()) { acc, key ->
+        acc.settingsSearchAnchor(key, bleed = 6.dp, bleedVertical = 4.dp)
+    }
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = anchorMod
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -5335,9 +4225,13 @@ internal fun StudioSliderRow(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     steps: Int,
+    searchAliases: List<String> = emptyList(),
     onValueChange: (Float) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
+    val anchorMod = (listOf(title) + searchAliases).distinct().fold(Modifier.fillMaxWidth()) { acc, key ->
+        acc.settingsSearchAnchor(key, bleed = 6.dp, bleedVertical = 4.dp)
+    }
+    Column(anchorMod) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
             Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -5493,14 +4387,23 @@ private fun RowScope.StudioKeyCap(
                     )
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Text(
-                        label,
-                        modifier = Modifier.padding(horizontal = 2.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = customSkin?.second ?: Color.Unspecified,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (styleKeyId == "language" || label == "🌐") {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = "切换语言",
+                            tint = customSkin?.second ?: defaultText,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Text(
+                            label,
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = customSkin?.second ?: Color.Unspecified,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     if (hidden) {
                         Text(
                             "已隐藏",
@@ -5811,7 +4714,7 @@ private fun PerKeySkinPanel(
     val rightLetterText = rightLetterId?.let { customStyle.skinsFor(isDark)[it]?.textColorArgb }
     val hasAnyTextOverride = currentText != null || leftLetterText != null || rightLetterText != null
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    ScrollableRowWithHint {
         FilterChip(
             selected = skinColorTarget == 0,
             onClick = { skinColorTarget = 0 },
@@ -5896,7 +4799,7 @@ private fun PerKeySkinPanel(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScrollableRowWithHint {
                 FilterChip(
                     selected = mergedTextPart == 0,
                     onClick = { mergedTextPart = 0 },

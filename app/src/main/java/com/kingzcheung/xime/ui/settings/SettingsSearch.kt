@@ -117,12 +117,12 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
     val gestures = "$input › 主键盘按键区 › 功能"
     val hardware = "$input › 物理键盘"
     val preeditPath = "$look › 编码显示区"
-    val theme = "$look › 主键盘按键区 › 皮肤"
+    val theme = "$look › 主键盘按键区 › 外观"
     val candidates = "$look › 候选栏与工具栏"
     val effect = "$look › 主键盘按键区 › 音震光效"
     val bottomLiftPath = "$look › 底部留白与快捷栏"
     val dictionary = "$smart › 词库"
-    val prediction = "$smart › 智能联想"
+    val prediction = "$smart › 无痕与词频学习"
     val speech = "$smart › 语音输入"
     val captionPage = "$system › 扩展 › 插件 › 字幕"
     val handwriting = "$smart › 手写"
@@ -148,6 +148,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
     val keysStroke = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:stroke")
     val keysNumber = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:number")
     val effectPage = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound")
+    val effectHaptic = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound:haptic")
+    val effectVisual = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound:visual")
     val bottomLiftPage = SettingsRoutes.zone(SettingsZone.BOTTOM_LIFT.key, "lift")
     val bottomGesturePage = SettingsRoutes.zone(SettingsZone.BOTTOM_LIFT.key, "gesture")
     fun page(title: String, path: String, target: String, keywords: String, anchor: String? = title) =
@@ -157,13 +159,13 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         page("语言与方案", input, "languages", "语言 输入方案 键盘布局 切换方式 双拼 五笔 形码 笔画 仓颉 速成 注音 大千 粤语 英语 九键 26键 14键 语言管理 中文 英文 拼音 导入方案的语言 未标注语言 方案语言"),
         page("键盘布局", input, layoutIndex, "布局 26键 九键 14键 布局与显示 自定义布局 按键符号 分体"),
         page("按键与手势", input, gesturePage, "手势 角标 光标 空格 长按 上滑 下滑 滑动"),
-        page("按键技巧", gestures, layoutPage("key_tips"), "技巧 说明 教程 帮助 Shift Ctrl 大写 锁定 快捷键 复制 粘贴 隐藏 功能 拖动 九键 数字键"),
+        page("按键技巧", gestures, SettingsRoutes.KeyTips, "技巧 说明 教程 帮助 Shift Ctrl 大写 锁定 快捷键 复制 粘贴 隐藏 功能 拖动 九键 数字键"),
         page("物理键盘", input, SettingsRoutes.HardwareKeyboard, "实体键盘 蓝牙键盘 外接键盘 硬键盘 语言切换快捷键 候选跟随 浮条 浮窗"),
         page("主题与外观", look, themePage, "主题 皮肤 颜色 配色 深色 浅色 夜间 玻璃 背景 外观 视觉样式 定制"),
         page("候选词", look, candidatePage, "候选 候选栏 字号 候选注释 每页候选数"),
         page("按键效果", look, effectPage, "按键音 声音 音效 振动 震动 反馈 发光 动画 炫光"),
         page("词库", smart, SettingsRoutes.Dictionary, "我的短语 导入的词库 分类词库 删掉的候选 查词 个人词库 用户词 自定义短语 方案词库 词典 词库管理 导入词库"),
-        page("智能联想", smart, SettingsRoutes.SmartPrediction, "联想 预测 个人学习 模型增强 下一个词"),
+        page("智能联想", smart, candidateSmart, "联想 预测 个人学习 模型增强 下一个词"),
         page("语音转文本", smart, SettingsRoutes.SpeechToText, "语音 识别 麦克风 说话 听写 在线 本地 语音输入 开关 字幕 语音在哪 语音输入在哪 怎么说话"),
         page("手写", smart, SettingsRoutes.Handwriting, "手写 写字 笔迹 公式 手写模型"),
         page("剪贴板", system, SettingsRoutes.ClipboardPanel, "剪贴板 剪贴板面板 剪贴板与同步 菜单 更多 设置 面板 验证码 短信 复制"),
@@ -218,8 +220,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("数字键盘互换符号与返回键", layouts, keysNumber, "数字键盘 互换 对调 符号 返回 主键盘 中文 !@# 位置"),
         SettingsSearchEntry("数字键盘左栏符号", layouts, keysNumber, "数字键盘 左栏 侧栏 符号 运算符 加减乘除 + - * / 冒号 自定义 顺序 上下滑 数字侧栏"),
         SettingsSearchEntry("数字行", layouts, kbSize, "数字行 数字栏 一排数字 顶部数字 第五行 平板 1234567890 数字顺序 数字位置 自定义数字 数字行一样高 数字键太小 数字行太矮"),
-        page("键盘尺寸与位置", layouts, SettingsRoutes.KeyboardResize, "尺寸 大小 高度 宽度 调整尺寸 键盘调节 悬浮 浮动 分体 透明度 底部留白 单手 单手模式 位置 旋转"),
-        SettingsSearchEntry("锁定悬浮键盘位置和大小", layouts, SettingsRoutes.KeyboardResize, "固定悬浮键盘 防误拖 锁住 解锁 底部短横条 底部小锁 长按 宽高 四角"),
+        page("键盘尺寸与位置", layouts, kbSize, "尺寸 大小 高度 宽度 调整尺寸 键盘调节 悬浮 浮动 分体 透明度 底部留白 单手 单手模式 位置 旋转"),
+        SettingsSearchEntry("锁定悬浮键盘位置和大小", layouts, kbSize, "固定悬浮键盘 防误拖 锁住 解锁 底部短横条 底部小锁 长按 宽高 四角"),
         SettingsSearchEntry("底部诊断", bottomLiftPath, bottomLiftPage, "诊断 机型 导航方式 反馈 底部 被挡 有缝 复制"),
         SettingsSearchEntry("底部留白快捷按钮", bottomLiftPath, bottomLiftPage, "底部留白 快捷按钮 切换中英文 剪贴板 语音 收起键盘 开关 左右按钮 底部按钮 自定义"),
         SettingsSearchEntry("底部留白左侧按钮功能", bottomLiftPath, bottomLiftPage, "底部留白 左侧按钮 语言切换 剪贴板 语音 收起键盘 自定义", anchor = "底部留白快捷按钮"),
@@ -322,7 +324,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("下方角标提示", layouts, keysQwerty, "角标 提示 符号 显示 下方 干净 干净模式 简洁 隐藏"),
         SettingsSearchEntry("角标不透明度", theme, themeFont, "角标 透明度 不透明度 淡 变淡 减淡 颜色 灰 玻璃 层次 突出 主字"),
         SettingsSearchEntry("功能键不显示提示字", theme, themeFont, "空格 方案名 方案名称 隐藏 不显示 删除键 清空 重输 提示 小字 功能键 干净"),
-        SettingsSearchEntry("点按弹出气泡", effect, effectPage, "气泡 预览 弹出 按键放大"),
+        SettingsSearchEntry("点按弹出气泡", effect, effectVisual, "气泡 预览 弹出 按键放大"),
         SettingsSearchEntry("底部圆角与透明导航栏", layouts, kbSize, "圆角 导航栏 底部 直角 键盘底部样式"),
         // 外观 › 候选词
         SettingsSearchEntry("候选字大小", candidates, candidatePage, "候选 字号 字体大小 文字大小"),
@@ -350,38 +352,38 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("按键音色", effect, effectPage, "音色 Rain75 紫薇轴 线性轴 机械键盘 实体键盘 按键声音 音效", section = "按键音效"),
         SettingsSearchEntry("音量大小", effect, effectPage, "音量 声音大小 按键音", section = "按键音效"),
         SettingsSearchEntry("录屏时包含按键音", effect, effectPage, "录屏 录制 屏幕录制 按键音 媒体音量 声音", section = "按键音效"),
-        SettingsSearchEntry("触觉反馈模式", effect, effectPage, "振动 震动 触感 触觉 跟随系统 关闭振动 马达"),
-        SettingsSearchEntry("按键抬起振动", effect, effectPage, "抬起 松手 振动 震动", section = "振动反馈"),
-        SettingsSearchEntry("按键振动时长", effect, effectPage, "振动 震动 时长 强度", section = "振动反馈"),
-        SettingsSearchEntry("长按振动时长", effect, effectPage, "长按 振动 震动 时长", section = "振动反馈"),
-        SettingsSearchEntry("按键振动振幅", effect, effectPage, "振动 震动 振幅 强度 力度 马达", section = "振动反馈"),
-        SettingsSearchEntry("长按振动振幅", effect, effectPage, "长按 振动 震动 振幅 强度", section = "振动反馈"),
-        SettingsSearchEntry("按键动效", effect, effectPage, "动效 动画 缩放 回弹 键帽"),
-        SettingsSearchEntry("键内炫光", effect, effectPage, "炫光 发光 光效 渐变 彩虹"),
-        SettingsSearchEntry("键缝动效", effect, effectPage, "键缝 动效 动画 光线 线路 流光 扩散 特效"),
+        SettingsSearchEntry("触觉反馈模式", effect, effectHaptic, "振动 震动 触感 触觉 跟随系统 关闭振动 马达"),
+        SettingsSearchEntry("按键抬起振动", effect, effectHaptic, "抬起 松手 振动 震动", section = "振动反馈"),
+        SettingsSearchEntry("按键振动时长", effect, effectHaptic, "振动 震动 时长 强度", section = "振动反馈"),
+        SettingsSearchEntry("长按振动时长", effect, effectHaptic, "长按 振动 震动 时长", section = "振动反馈"),
+        SettingsSearchEntry("按键振动振幅", effect, effectHaptic, "振动 震动 振幅 强度 力度 马达", section = "振动反馈"),
+        SettingsSearchEntry("长按振动振幅", effect, effectHaptic, "长按 振动 震动 振幅 强度", section = "振动反馈"),
+        SettingsSearchEntry("按键动效", effect, effectVisual, "动效 动画 缩放 回弹 键帽"),
+        SettingsSearchEntry("键内炫光", effect, effectVisual, "炫光 发光 光效 渐变 彩虹"),
+        SettingsSearchEntry("键缝动效", effect, effectVisual, "键缝 动效 动画 光线 线路 流光 扩散 特效"),
         // 智能 › 词库
         page("导入的词库", dictionary, SettingsRoutes.CellDictionaries, "分类词库 细胞词库 搜狗 scel txt json 导入词库 下载词库 本地导入 删除词库 自动更新词库 词库更新 在线词库 新词 导出词库 导出 QQ 百度 Gboard 微软拼音 dctx 电脑版"),
         SettingsSearchEntry("我的短语", dictionary, SettingsRoutes.Dictionary, "自定义短语 短语 快捷短语 常用语 编码"),
         SettingsSearchEntry("查词", dictionary, SettingsRoutes.Dictionary, "方案词库 词库 词条 编码 查找"),
         SettingsSearchEntry("删掉的候选", dictionary, SettingsRoutes.Dictionary, "屏蔽的候选 屏蔽 恢复 候选 九键 删词 忘记"),
-        // 智能 › 智能联想
-        SettingsSearchEntry("启用智能联想", prediction, SettingsRoutes.SmartPrediction, "联想 开关 预测 基础联想"),
-        SettingsSearchEntry("空格上屏联想候选", prediction, SettingsRoutes.SmartPrediction, "空格 联想 上屏", section = "功能开关"),
+        // 智能 › 联想与词频学习
+        SettingsSearchEntry("启用智能联想", candidates, candidateSmart, "联想 开关 预测 基础联想"),
+        SettingsSearchEntry("空格上屏联想候选", candidates, candidateSmart, "空格 联想 上屏", section = "智能联想"),
         SettingsSearchEntry("退格直接删字", candidates, candidateSmart, "退格 删除 删除键 删字 联想 收起联想 按两下 清空 正文 上滑 下滑 滑动清空时跳过联想 跳过联想"),
         SettingsSearchEntry("删字后给同音字", candidates, candidateSmart, "退格 删除 删除键 删错 恢复 撤销 同音字 纠错"),
-        SettingsSearchEntry("删空字符后恢复联想", prediction, SettingsRoutes.SmartPrediction, "删空 字符 恢复 联想", section = "联想行为"),
-        SettingsSearchEntry("连续联想", prediction, SettingsRoutes.SmartPrediction, "连续 联想 推理", section = "功能开关"),
-        SettingsSearchEntry("单次联想", prediction, SettingsRoutes.SmartPrediction, "单次 联想 停止", section = "功能开关"),
+        SettingsSearchEntry("删空字符后恢复联想", candidates, candidateSmart, "删空 字符 恢复 联想", section = "联想行为"),
+        SettingsSearchEntry("连续联想", candidates, candidateSmart, "连续 联想 推理", section = "智能联想"),
+        SettingsSearchEntry("单次联想", candidates, candidateSmart, "单次 联想 停止", section = "智能联想"),
         SettingsSearchEntry("无痕模式", prediction, SettingsRoutes.SmartPrediction, "无痕 隐私 不学习 不记录 剪贴板 私密 密码"),
-        SettingsSearchEntry("删掉刚打的词不学习", prediction, SettingsRoutes.SmartPrediction, "自学习 学习 误触 怪词 删除 退格 删掉 不记 词库 调频", section = "无痕"),
-        SettingsSearchEntry("锁定词序", prediction, SettingsRoutes.SmartPrediction, "锁定词权 词权 词频 调频 固定 顺序 盲打 专业 不学习 候选顺序", section = "无痕"),
-        SettingsSearchEntry("显示自造词角标", prediction, SettingsRoutes.SmartPrediction, "自造词 编辑 角标 圆点 小圆点 铅笔 图标 学到的词 用户词 隐藏", section = "无痕"),
+        SettingsSearchEntry("删掉刚打的词不学习", prediction, SettingsRoutes.SmartPrediction, "自学习 学习 误触 怪词 删除 退格 删掉 不记 词库 调频", section = "无痕与词频学习"),
+        SettingsSearchEntry("锁定词序", prediction, SettingsRoutes.SmartPrediction, "锁定词权 词权 词频 调频 固定 顺序 盲打 专业 不学习 候选顺序", section = "无痕与词频学习"),
+        SettingsSearchEntry("显示自造词角标", prediction, SettingsRoutes.SmartPrediction, "自造词 编辑 角标 圆点 小圆点 铅笔 图标 学到的词 用户词 隐藏", section = "无痕与词频学习"),
         SettingsSearchEntry("用户学习数据", prediction, SettingsRoutes.SmartPrediction, "学习 记忆 个人语料 导出 导入 保存 统计 学习文件"),
         SettingsSearchEntry("数字出短语", prediction, SettingsRoutes.SmartPrediction, "数字 短语 我的短语 自定义短语 邮箱 网址 号码 数字串 候选"),
         SettingsSearchEntry("英文出短语", prediction, SettingsRoutes.SmartPrediction, "英文 字母 短语 我的短语 自定义短语 编码 英文状态 候选"),
         SettingsSearchEntry("联想常用数字", prediction, SettingsRoutes.SmartPrediction, "数字 常用数字 号码 电话 联想 学习 候选"),
         SettingsSearchEntry("全输入联想与局部改错自递进", prediction, SettingsRoutes.SmartPrediction, "联想 自递进 局部改错 重排 自学习"),
-        SettingsSearchEntry("个人整句滑行自递进校准", prediction, SettingsRoutes.SmartPrediction, "滑行 整句 自递进 校准 偏移 个人短语"),
+        SettingsSearchEntry("个人整句滑行自递进校准", glidePath, glide, "滑行 整句 自递进 校准 偏移 个人短语"),
         SettingsSearchEntry("查看 / 导出自学习校准数据", prediction, SettingsRoutes.SmartPrediction, "导出 备份 脱敏 轨迹 样本 报告 自学习 校准"),
         SettingsSearchEntry("整句滑行历史调优", prediction, SettingsRoutes.SmartPrediction, "滑行 历史 调优 参数 回放"),
         // 智能 › 语音转文本

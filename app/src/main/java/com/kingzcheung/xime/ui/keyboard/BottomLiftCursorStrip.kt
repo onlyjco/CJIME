@@ -118,7 +118,7 @@ internal fun BottomLiftAction.longPressHint(languageKeyImePicker: Boolean): Stri
     BottomLiftAction.LANGUAGE -> if (languageKeyImePicker) "长按切换系统输入法" else "长按切换语言列表"
     BottomLiftAction.CLIPBOARD -> "长按进入常用语"
     BottomLiftAction.VOICE -> "长按切换连续语音"
-    BottomLiftAction.HIDE_KEYBOARD -> null
+    else -> null
 }
 
 private data class ResolvedBottomLiftSlot(
@@ -160,6 +160,7 @@ internal fun BottomLiftSpacer(
     onToggleVoice: (() -> Unit)? = null,
     onToggleContinuousVoice: (() -> Unit)? = null,
     onHideKeyboard: (() -> Unit)? = null,
+    onToolbarAction: ((ToolbarButton) -> Unit)? = null,
     onLeftButtonBounds: ((Rect) -> Unit)? = null,
     onRightButtonBounds: ((Rect) -> Unit)? = null,
 ) {
@@ -211,6 +212,19 @@ internal fun BottomLiftSpacer(
                 onLongClick = null,
                 onClick = click,
             )
+        }
+        else -> {
+            val btn = action.toolbarButton
+            if (btn != null && onToolbarAction != null) {
+                ResolvedBottomLiftSlot(
+                    icon = btn.icon,
+                    contentDescription = action.label,
+                    testTag = "bottom-lift-$sideTag-${action.id}",
+                    longPressTimeoutMillis = null,
+                    onLongClick = null,
+                    onClick = { onToolbarAction(btn) },
+                )
+            } else null
         }
     }
 

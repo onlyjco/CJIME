@@ -41,7 +41,6 @@ import com.kingzcheung.xime.ui.keyboard.LocalKeyboardExplicitWidth
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.SymbolKeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.legibleForTheme
-import com.kingzcheung.xime.ui.settings.KeyShapePicker
 import com.kingzcheung.xime.ui.settings.VisualStylePicker
 import com.kingzcheung.xime.ui.theme.KeyShape
 import com.kingzcheung.xime.ui.theme.KeyShapes
@@ -220,7 +219,6 @@ class KeyShapeRenderTest {
                     Column(Modifier.requiredWidth(360.dp).testTag("picker-body")
                         .background(MaterialTheme.colorScheme.surface).padding(16.dp)) {
                         VisualStylePicker(VisualStyles.current) {}
-                        Box(Modifier.padding(top = 16.dp)) { KeyShapePicker(KeyShapes.current) {} }
                     }
                 }
             }

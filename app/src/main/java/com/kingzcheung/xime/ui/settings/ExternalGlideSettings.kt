@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.twotone.Gesture
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -96,5 +97,44 @@ private fun ExternalGlideChoice(title: String, selected: Boolean, onClick: () ->
         RadioButton(selected = selected, onClick = null)
         Spacer(Modifier.width(12.dp))
         Text(title, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun ExternalGlideSettingsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val settings = com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences()
+    androidx.compose.material3.Scaffold(
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            androidx.compose.material3.TopAppBar(
+                title = { com.kingzcheung.xime.ui.i18n.Text("第三方方案滑行编码") },
+                navigationIcon = {
+                    androidx.compose.material3.IconButton(onClick = onBack) {
+                        androidx.compose.material3.Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                        )
+                    }
+                },
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ),
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+        ) {
+            SettingsSection(title = "导入方案滑行编码", content = {
+                ExternalGlideSchemeItems(settings) { next -> next.save(context) }
+            })
+            SettingsNote("已启用的自定义编码字母方案可在此配置滑行时的拼音出码规则；没有外部方案时列表为空。")
+        }
     }
 }

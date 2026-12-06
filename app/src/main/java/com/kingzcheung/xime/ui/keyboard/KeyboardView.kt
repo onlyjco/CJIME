@@ -3812,6 +3812,12 @@ fun KeyboardView(
             BottomLiftAction.LANGUAGE -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.SchemaList ||
                 systemImePickerAnchor != null
             BottomLiftAction.HIDE_KEYBOARD -> false
+            else -> action.toolbarButton?.let { btn ->
+                quickAction(btn.id)?.active
+            } == true
+        }
+        val bottomLiftToolbarAction: (com.kingzcheung.xime.keyboard.ToolbarButton) -> Unit = { btn ->
+            quickAction(btn.id)?.onClick?.invoke()
         }
         BottomLiftSpacer(
             heightDp = renderedBottomPaddingDp,
@@ -3835,6 +3841,7 @@ fun KeyboardView(
             onToggleVoice = bottomLiftToggleVoice,
             onToggleContinuousVoice = bottomLiftToggleContinuousVoice,
             onHideKeyboard = bottomLiftHideKeyboard,
+            onToolbarAction = bottomLiftToolbarAction,
             onLeftButtonBounds = { bounds -> if (bottomLiftLeftBounds != bounds) bottomLiftLeftBounds = bounds },
             onRightButtonBounds = { bounds -> if (bottomLiftRightBounds != bounds) bottomLiftRightBounds = bounds },
         )

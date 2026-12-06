@@ -116,134 +116,24 @@ fun SmartPredictionSettingsContent(
         }
     }
 
-    KeyboardSettingsScaffold("智能联想", onBack, preview = pendingImport == null,
-        example = if (uiState.isEnabled) com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Example.Associations
-            else com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Example.Keyboard) { modifier ->
+    KeyboardSettingsScaffold("无痕与词频学习", onBack, preview = false) { modifier ->
         val listState = rememberSettingsSearchListState()
         LazyColumn(
             state = listState,
             modifier = modifier.settingsGutterScroll(listState)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = keyboardPreviewContentPadding(top = 8.dp, bottom = 8.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
         ) {
-            item {
-                SettingsSection(title = "功能开关", content = {
-                    Row(
-                        modifier = Modifier.settingsSearchAnchor("启用智能联想")
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "启用智能联想",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = "上屏后接着给出下一个词；英文直接输入时补全单词",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.PREDICTION)
-                        }
-                        if (uiState.isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Switch(
-                                checked = uiState.isEnabled,
-                                onCheckedChange = { viewModel.setEnabled(it) },
-                                colors = SwitchDefaults.colors()
-                            )
-                        }
-                    }
-                })
-            }
-
-            if (uiState.isEnabled) {
-                item {
-                    var spaceCommitEnabled by remember {
-                        mutableStateOf(SettingsPreferences.isSpaceCommitAssociationEnabled(context))
-                    }
-                    var singleMode by remember {
-                        mutableStateOf(SettingsPreferences.isSingleAssociationMode(context))
-                    }
-                    var restoreAssociations by remember {
-                        mutableStateOf(SettingsPreferences.isRestorePreviousAssociationsEnabled(context))
-                    }
-                    Column { SettingsSection(title = "联想行为", content = {
-                        SettingsToggleItem(
-                            icon = Icons.TwoTone.AutoAwesome,
-                            title = "空格上屏联想候选",
-                            subtitle = "有联想词时，按空格上屏第一个",
-                            checked = spaceCommitEnabled,
-                            onCheckedChange = {
-                                spaceCommitEnabled = it
-                                SettingsPreferences.setSpaceCommitAssociationEnabled(context, it)
-                            }
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                        SettingsToggleItem(
-                            icon = Icons.TwoTone.AutoAwesome,
-                            title = "删空字符后恢复联想",
-                            subtitle = "联想出现后继续输入，删空新输入的字符时恢复之前的联想。",
-                            checked = restoreAssociations,
-                            onCheckedChange = {
-                                restoreAssociations = it
-                                SettingsPreferences.setRestorePreviousAssociationsEnabled(context, it)
-                            }
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                        AssociationModeRow(
-                            title = "连续联想",
-                            subtitle = "选了联想词后接着出下一批，接不上时自动停",
-                            isSelected = !singleMode,
-                            onClick = {
-                                singleMode = false
-                                SettingsPreferences.setAssociationSingleMode(context, false)
-                            }
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                        AssociationModeRow(
-                            title = "单次联想",
-                            subtitle = "选一个联想词就停，下次打字再出",
-                            isSelected = singleMode,
-                            onClick = {
-                                singleMode = true
-                                SettingsPreferences.setAssociationSingleMode(context, true)
-                            }
-                        )
-                    })
-                    // 「退格直接删字」「删字后给同音字」11-01 搬到 按键与手势 › 删除键，这里只指个路，不放第二个开关。
-                    SettingsNote("退格直接删字、删字后给同音字在「按键与手势 › 删除键」。", jumps = listOf("按键与手势 › 删除键"))
-                    }
-                }
-            }
-
             item {
                 // 与键盘菜单「无痕」是同一个开关，两边改动立即互相反映。
                 val toggles = com.kingzcheung.xime.ui.keyboard.rememberQuickToggleStates()
-                SettingsSection(title = "无痕", content = {
+                var assocLearning by remember { mutableStateOf(SettingsPreferences.isPersonalAssociationLearningEnabled(context)) }
+                SettingsSection(title = "无痕与词频学习", content = {
                     SettingsToggleItem(
                         icon = Icons.TwoTone.VisibilityOff,
                         title = "无痕模式",
-                        subtitle = "不学习打过的词，不记录剪贴板",
+                        subtitle = "不学习打过的词，不记录剪贴板；开启后下方学习项自动停用",
                         checked = toggles.incognito,
                         onCheckedChange = { SettingsPreferences.setIncognito(context, it) }
                     )
@@ -288,7 +178,22 @@ fun SmartPredictionSettingsContent(
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                     )
-                    // 自造词角标（用户 11-19 要开关，默认显示，同以前）：关掉只是候选上不画角标，照常学习。角标已从小铅笔改成实心小圆点，这里的图标和说明跟着改。
+                    SettingsToggleItem(
+                        icon = Icons.TwoTone.Spellcheck,
+                        title = "全输入联想与局部改错自递进",
+                        subtitle = "打字/滑行/局部改错的选词、删词和句内纠错反馈会本机重排后续所有联想候选",
+                        checked = assocLearning,
+                        onCheckedChange = {
+                            assocLearning = it
+                            SettingsPreferences.setPersonalAssociationLearningEnabled(context, it)
+                        },
+                        lockMessage = if (toggles.incognito) "无痕模式开着时不会学习" else null,
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
                     var showLearnedMark by remember { mutableStateOf(SettingsPreferences.showLearnedMark(context)) }
                     SettingsToggleItem(
                         icon = androidx.compose.material.icons.Icons.TwoTone.FiberManualRecord,
@@ -368,36 +273,12 @@ fun SmartPredictionSettingsContent(
                 var reportText by remember { mutableStateOf("") }
                 val tuneScope = rememberCoroutineScope()
 
-                SettingsSection(title = "自递进校准与数据", content = {
-                    SettingsToggleItem(
-                        Icons.TwoTone.Spellcheck,
-                        "全输入联想与局部改错自递进",
-                        "打字/滑行/局部改错的选词、删词和句内纠错反馈会本机重排后续所有联想候选",
-                        checked = assocLearning,
-                        onCheckedChange = {
-                            assocLearning = it
-                            SettingsPreferences.setPersonalAssociationLearningEnabled(context, it)
-                        },
-                    )
-                    HorizontalDivider(Modifier.padding(start = 16.dp))
-                    SettingsToggleItem(
-                        Icons.TwoTone.Gesture,
-                        "个人整句滑行自递进校准",
-                        "仅在本机记住按键偏移、常用连划整句与纠错习惯，不上传",
-                        checked = glidePrefs.personalChineseGlideLearning,
-                        onCheckedChange = {
-                            glidePrefs = glidePrefs.copy(personalChineseGlideLearning = it)
-                            glidePrefs.save(context)
-                        },
-                        lockMessage = "需先打开「中文滑行」"
-                            .takeIf { !glidePrefs.personalChineseGlideLearning && !glidePrefs.chineseGlideTyping },
-                    )
+                SettingsSection(title = "自学习校准与诊断", content = {
                     if (glidePrefs.personalChineseGlideLearning || assocLearning) {
-                        HorizontalDivider(Modifier.padding(start = 16.dp))
                         SettingsItem(
                             Icons.TwoTone.Spellcheck,
                             "查看 / 导出自学习校准数据",
-                            "滑行 ${glideStats.calibratedKeys} 键 · 混淆 ${glideStats.confusionCount} 组 · 联想 ${assocStats.boostCount} 强化 / ${assocStats.penaltyCount} 降权",
+                            "滑行 ${glideStats.calibratedKeys} 键 / 混淆 ${glideStats.confusionCount} 组 / 联想 ${assocStats.boostCount} 强化 / ${assocStats.penaltyCount} 降权",
                             onClick = {
                                 tuneScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                     val report = com.kingzcheung.xime.glide.PersonalGlideCalibration.buildDiagnosticReport(context.filesDir)
@@ -412,11 +293,11 @@ fun SmartPredictionSettingsContent(
                                 }
                             },
                         )
+                        HorizontalDivider(Modifier.padding(start = 16.dp))
                     }
                     if (glidePrefs.personalChineseGlideLearning) {
-                        HorizontalDivider(Modifier.padding(start = 16.dp))
                         val subtitle = if (tuningGlide) "正在回放历史滑行样本并调优…"
-                        else "已校准 ${glideStats.calibratedKeys} 键 · 个人短语 ${glideStats.phraseCount} 条 · 历史样本 ${glideStats.sampleCount} 条（点击调优）"
+                        else "已校准 ${glideStats.calibratedKeys} 键 / 个人短语 ${glideStats.phraseCount} 条 / 历史样本 ${glideStats.sampleCount} 条（点击调优）"
                         SettingsItem(
                             Icons.TwoTone.Spellcheck,
                             "整句滑行历史调优",
@@ -444,8 +325,8 @@ fun SmartPredictionSettingsContent(
                                 }
                             },
                         )
+                        HorizontalDivider(Modifier.padding(start = 16.dp))
                     }
-                    HorizontalDivider(Modifier.padding(start = 16.dp))
                     SettingsItem(
                         Icons.AutoMirrored.TwoTone.Undo,
                         "还原默认滑行参数",

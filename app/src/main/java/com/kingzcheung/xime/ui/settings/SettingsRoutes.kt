@@ -41,6 +41,8 @@ object SettingsRoutes {
     const val Backup = "backup"
     const val RimeFileBrowser = "rime_file_browser"
     const val KeyboardResize = "keyboard_resize"
+    const val KeyTips = "key_tips"
+    const val ExternalGlide = "external_glide"
     const val TypingStats = "typing_stats"
     const val Other = "other_settings"
 }

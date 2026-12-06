@@ -307,8 +307,6 @@ fun SettingsMainContent(
                             icon = Icons.TwoTone.GraphicEq,
                             title = "语音输入",
                             subtitle = if (entryStatus.sttEnabled) "已启用听写" else "离线与在线",
-                            badge = if (entryStatus.sttEnabled) "开" else null,
-                            badgePositive = entryStatus.sttEnabled,
                             onClick = onNavigateToSpeechToText,
                         ),
                         HomeModuleItem(
@@ -504,8 +502,12 @@ internal fun readMainEntryStatus(context: android.content.Context): MainEntrySta
 /** 下载提示里的大小：和模型管理里写的 MB 一样按 1024 × 1024 字节算，取整。 */
 internal fun formatModelMegabytes(bytes: Long): String = "${(bytes + 524_288) / 1_048_576} MB"
 
-/** 首页上直接开关统计时让标题栏的小字跟着出现、消失（它平时只在回到前台时重读）。 */
+/** 首页上直接开关或重置统计时让标题栏的小字立即重读。 */
 private val typingStatsSwitched = mutableIntStateOf(0)
+
+internal fun notifyTypingStatsChanged() {
+    typingStatsSwitched.intValue++
+}
 
 /** 标题栏右边一行小字：今天打了多少字，点进打字统计。关掉统计后不显示。 */
 @Composable

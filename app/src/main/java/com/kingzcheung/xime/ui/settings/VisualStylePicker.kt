@@ -1,193 +1,140 @@
 package com.kingzcheung.xime.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.kingzcheung.xime.ui.theme.MaterialLevel
+import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.theme.VisualStyle
-import com.kingzcheung.xime.ui.theme.VisualStyles
-import com.kingzcheung.xime.ui.theme.KeyShape
-import com.kingzcheung.xime.ui.theme.keyDividerColor
-import com.kingzcheung.xime.ui.theme.keyDividerFrame
-import com.kingzcheung.xime.settings.KeysConfigHelper
-import com.kingzcheung.xime.ui.theme.visualMaterial
-import com.kingzcheung.xime.ui.theme.visualEnvironment
-import com.kingzcheung.xime.ui.theme.LocalKeyboardPalette
-import com.kingzcheung.xime.ui.theme.LocalMaterialPalette
-import com.kingzcheung.xime.ui.theme.MaterialPalette
-import kotlin.math.roundToInt
-
-@Composable
-internal fun VisualStylePicker(selected: VisualStyle, onSelect: (VisualStyle) -> Unit) {
-    val keyboard = LocalKeyboardPalette.current
-    val keyRadius = KeysConfigHelper.getKeyboardKeyConfig().cornerRadius.dp
-    Column(Modifier.settingsSearchAnchor("视觉样式", bleed = 6.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("视觉样式", style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary)
-        Text("只改材质，颜色跟随主题。",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        VisualStyle.offered.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { style ->
-                    val palette = MaterialTheme.colorScheme
-                    val surface = keyboard?.background ?: palette.surface
-                    val accent = keyboard?.accent ?: palette.primary
-                    val key = keyboard?.key ?: palette.surfaceContainerHigh
-                    val ink = keyboard?.text ?: palette.onSurface
-                    val shape = RoundedCornerShape(16.dp)
-                    CompositionLocalProvider(LocalMaterialPalette provides MaterialPalette(surface, accent)) {
-                    Column(Modifier.weight(1f).testTag("visual-style-${style.id}")
-                        .semantics { this.selected = selected == style }
-                        .clip(shape).background(surface).visualEnvironment(style)
-                        .border(if (selected == style) 2.dp else 1.dp,
-                            accent.copy(alpha = if (selected == style) 1f else .24f), shape)
-                        .clickable { onSelect(style) }.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("拼音    你好", color = keyboard?.candidateText ?: ink, fontSize = 13.sp,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp)
-                                .visualMaterial(style, 6.dp, level = MaterialLevel.BASE)
-                                .padding(horizontal = 7.dp, vertical = 6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            listOf("A", "S", "D").forEach { label ->
-                                Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(keyRadius))
-                                    .background(key)
-                                    .visualMaterial(style, keyRadius), contentAlignment = Alignment.Center) {
-                                    Text(label, color = ink, fontSize = 16.sp)
-                                }
-                            }
-                        }
-                        Text(style.title + if (selected == style) " · 已选" else "",
-                            color = ink, style = MaterialTheme.typography.labelLarge)
-                    }
-                    }
-                }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-}
 
 /**
- * Key corners: one preview of real-size keys in the current material and colours, and a slider under it (11-11: four
- * cards with the same two keys were redundant). The slider has exactly the four stored shapes as stops, ordered by
- * radius, so nothing is stored differently and an upgraded keyboard keeps its look. Dragging only moves the preview;
- * the choice is saved on release, so the keyboard theme is not reloaded on every step.
+ * 通用单排横滑容器：内容没超出一行时与普通 Row 完全一致（不渲染渐变和箭头）；
+ * 只有在窄屏、大字体或选项较多真实溢出时，才自动在边缘显示柔和渐变与左右滚动提示箭头。
  */
 @Composable
-internal fun KeyShapePicker(selected: KeyShape, onSelect: (KeyShape) -> Unit) {
-    val keyboard = LocalKeyboardPalette.current
-    val style = VisualStyles.current
-    // The theme's own radius; the preview caps it the way the keyboard would.
-    val configured = KeysConfigHelper.configuredKeyCornerRadius()
-    val stops = KEY_SHAPE_SLIDER_STOPS
-    var position by remember(selected) { mutableFloatStateOf(stops.indexOf(selected).coerceAtLeast(0).toFloat()) }
-    val shown = stops[position.roundToInt().coerceIn(0, stops.lastIndex)]
-    Column(Modifier.settingsSearchAnchor("按键形状", bleed = 6.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("按键形状：${shown.title}", style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary)
-        Text(
-            when (shown) {
-                KeyShape.BORDERLESS -> "所有按键无间距、无边框，连成一体显示。"
-                KeyShape.DIVIDER_GRID -> "所有按键无间距拼接，仅保留细分割框。"
-                else -> "所有布局的按键一起改。"
-            },
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+internal fun ScrollableRowWithHint(
+    modifier: Modifier = Modifier,
+    fadeColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    horizontalSpacing: Dp = 8.dp,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    var rowHeightPx by remember { mutableIntStateOf(0) }
+    val overlayHeight = with(density) { rowHeightPx.toDp().coerceAtLeast(36.dp) }
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { rowHeightPx = it.height }
+                .horizontalScroll(scrollState)
+                .padding(end = if (scrollState.canScrollForward) 24.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
         )
-        val palette = MaterialTheme.colorScheme
-        val surface = keyboard?.background ?: palette.surface
-        val accent = keyboard?.accent ?: palette.primary
-        val key = keyboard?.key ?: palette.surfaceContainerHigh
-        val ink = keyboard?.text ?: palette.onSurface
-        val fnKey = keyboard?.function ?: palette.surfaceContainerHighest
-        val fnInk = keyboard?.functionText ?: ink
-        val radius = shown.radius(configured).dp
-        val seamless = shown.isSeamless
-        val keyGap = if (seamless) 0.dp else 5.dp
-        val cardShape = RoundedCornerShape(16.dp)
-        val previewRows = listOf(
-            listOf("Q" to false, "W" to false, "E" to false, "R" to false),
-            listOf("A" to false, "S" to false, "D" to false, "⌫" to true),
-        )
-        CompositionLocalProvider(LocalMaterialPalette provides MaterialPalette(surface, accent)) {
+        if (scrollState.canScrollBackward) {
             Box(
-                Modifier.fillMaxWidth().testTag("key-shape-preview").clip(cardShape).background(surface)
-                    .visualEnvironment(style).border(1.dp, accent.copy(alpha = .24f), cardShape)
-                    .padding(10.dp),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(26.dp)
+                    .height(overlayHeight)
+                    .background(Brush.horizontalGradient(listOf(fadeColor, Color.Transparent))),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Column(
-                    Modifier.fillMaxWidth().height(81.dp).clip(RoundedCornerShape(if (seamless) 8.dp else 0.dp)),
-                    verticalArrangement = Arrangement.spacedBy(keyGap),
-                ) {
-                    previewRows.forEach { row ->
-                        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
-                            row.forEach { (label, isFn) ->
-                                val bg = if (isFn) fnKey else key
-                                val fg = if (isFn) fnInk else ink
-                                val keySurface = when {
-                                    shown.isBorderless -> Modifier
-                                    shown.hasDividerFrame -> Modifier.keyDividerFrame(keyDividerColor(ink))
-                                    else -> Modifier.visualMaterial(style, radius)
-                                }
-                                Box(
-                                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(radius))
-                                        .background(bg).then(keySurface),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(label, color = fg, fontSize = 15.sp)
-                                }
-                            }
-                        }
-                    }
-                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "向左滚动更多",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
-        Slider(value = position, onValueChange = { position = it },
-            onValueChangeFinished = {
-                val chosen = stops[position.roundToInt().coerceIn(0, stops.lastIndex)]
-                if (chosen != selected) onSelect(chosen)
-            },
-            valueRange = 0f..stops.lastIndex.toFloat(), steps = stops.size - 2,
-            modifier = Modifier.fillMaxWidth().testTag("key-shape-slider")
-                .semantics { stateDescription = shown.title })
-        // Stop names under the track: clickable labels matching every slider tick from borderless to roundest.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            stops.forEachIndexed { index, shape ->
-                Text(
-                    shape.title,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    color = if (shape == shown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.clickable {
-                        position = index.toFloat()
-                        if (shape != selected) onSelect(shape)
-                    }.padding(vertical = 2.dp),
+        if (scrollState.canScrollForward) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(30.dp)
+                    .height(overlayHeight)
+                    .background(Brush.horizontalGradient(listOf(Color.Transparent, fadeColor, fadeColor))),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "向右滚动更多",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
     }
 }
 
-/** Slider stops from borderless/seamless to roundest. All stored IDs remain upgrade compatible. */
-internal val KEY_SHAPE_SLIDER_STOPS = listOf(
-    KeyShape.BORDERLESS, KeyShape.DIVIDER_GRID, KeyShape.SHARP, KeyShape.SQUARE, KeyShape.ROUNDED, KeyShape.ROUNDER,
-)
+/**
+ * 视觉样式选择器：移除旧版冗余小预览卡片，材质效果直接在顶部实时键盘预览联动展示。
+ */
+@Composable
+internal fun VisualStylePicker(selected: VisualStyle, onSelect: (VisualStyle) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .settingsSearchAnchor("视觉样式", bleed = 6.dp, bleedVertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("视觉样式", style = MaterialTheme.typography.labelLarge)
+        Text(
+            "只改按键与面板材质，效果在顶部实时键盘预览中同步显示。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ScrollableRowWithHint {
+            VisualStyle.offered.forEach { style ->
+                val isSelected = selected == style
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelect(style) },
+                    leadingIcon = if (isSelected) {
+                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    label = { Text(style.title, maxLines = 1) },
+                    modifier = Modifier
+                        .testTag("visual-style-${style.id}")
+                        .semantics { this.selected = isSelected },
+                )
+            }
+        }
+    }
+}

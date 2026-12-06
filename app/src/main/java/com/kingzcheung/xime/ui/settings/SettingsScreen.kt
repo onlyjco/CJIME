@@ -225,9 +225,12 @@ fun SettingsScreen(
             )
         }
         composable(SettingsRoutes.Theme) {
-            ThemeSettingsContent(
+            SpatialZoneSettingsScreen(
+                zone = SettingsZone.KEYBOARD,
+                initialTabKey = "skin",
                 onBack = { navController.popBackStack() },
-                onThemeChanged = onThemeChanged
+                onThemeChanged = onThemeChanged,
+                onNavigate = { route -> navController.navigate(route) },
             )
         }
         composable(
@@ -302,23 +305,53 @@ fun SettingsScreen(
             )
         }
         composable(SettingsRoutes.KeyEffect) {
-            KeyEffectSettingsContent(
-                onBack = { navController.popBackStack() }
+            SpatialZoneSettingsScreen(
+                zone = SettingsZone.KEYBOARD,
+                initialTabKey = "sound",
+                onBack = { navController.popBackStack() },
+                onThemeChanged = onThemeChanged,
+                onNavigate = { route -> navController.navigate(route) },
             )
         }
         composable("${SettingsRoutes.LayoutDisplay}?page={page}",
             arguments = listOf(navArgument("page") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
-            LayoutDisplaySettingsContent(
-                onBack = { navController.popBackStack() },
-                onOpenLayout = { navController.navigate(it) },
-                initialPage = entry.arguments?.getString("page"),
-            )
-        }
-        LayoutInputCategory.entries.forEach { category ->
-            composable(category.route) {
-                LayoutInputSettingsContent(category, onBack = { navController.popBackStack() },
-                    onNavigate = { navController.navigate(it) })
+            when (entry.arguments?.getString("page")) {
+                "key_tips" -> KeyTipsScreen(onBack = { navController.popBackStack() })
+                "candidates" -> SpatialZoneSettingsScreen(
+                    zone = SettingsZone.CANDIDATE,
+                    initialTabKey = "display",
+                    onBack = { navController.popBackStack() },
+                    onThemeChanged = onThemeChanged,
+                    onNavigate = { route -> navController.navigate(route) },
+                )
+                "bottom_gap" -> SpatialZoneSettingsScreen(
+                    zone = SettingsZone.BOTTOM_LIFT,
+                    initialTabKey = "lift",
+                    onBack = { navController.popBackStack() },
+                    onThemeChanged = onThemeChanged,
+                    onNavigate = { route -> navController.navigate(route) },
+                )
+                "gestures" -> SpatialZoneSettingsScreen(
+                    zone = SettingsZone.KEYBOARD,
+                    initialTabKey = "function",
+                    onBack = { navController.popBackStack() },
+                    onThemeChanged = onThemeChanged,
+                    onNavigate = { route -> navController.navigate(route) },
+                )
+                else -> SpatialZoneSettingsScreen(
+                    zone = SettingsZone.KEYBOARD,
+                    initialTabKey = "keys",
+                    onBack = { navController.popBackStack() },
+                    onThemeChanged = onThemeChanged,
+                    onNavigate = { route -> navController.navigate(route) },
+                )
             }
+        }
+        composable(SettingsRoutes.KeyTips) {
+            KeyTipsScreen(onBack = { navController.popBackStack() })
+        }
+        composable(SettingsRoutes.ExternalGlide) {
+            ExternalGlideSettingsScreen(onBack = { navController.popBackStack() })
         }
         composable(SettingsRoutes.SmartPrediction) {
             SmartPredictionSettingsContent(onBack = { navController.popBackStack() })
@@ -358,7 +391,13 @@ fun SettingsScreen(
             )
         }
         composable(SettingsRoutes.KeyboardResize) {
-            KeyboardPanelSettingsContent(com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Panel.RESIZE) { navController.popBackStack() }
+            SpatialZoneSettingsScreen(
+                zone = SettingsZone.KEYBOARD,
+                initialTabKey = "size",
+                onBack = { navController.popBackStack() },
+                onThemeChanged = onThemeChanged,
+                onNavigate = { route -> navController.navigate(route) },
+            )
         }
         composable(SettingsRoutes.Other) {
             OtherSettingsContent(onBack = { navController.popBackStack() }, onNavigateToRoute = { navController.navigate(it) })

@@ -22,7 +22,8 @@ class MenuSettingsLinksTest {
     /** 除纯动作和临时状态外，每个菜单功能都有设置项；新增菜单功能时要在这里决定归属。 */
     @Test fun onlyActionsAndTransientStatesHaveNoSetting() {
         val noSetting = setOf(
-            ToolbarButton.EDIT, ToolbarButton.FULL_SHAPE, ToolbarButton.SETTINGS, ToolbarButton.EMOJI, ToolbarButton.SYMBOL,
+            ToolbarButton.EDIT, ToolbarButton.FULL_SHAPE, ToolbarButton.SETTINGS,
+            ToolbarButton.EMOJI, ToolbarButton.SYMBOL, ToolbarButton.LANGUAGE, ToolbarButton.RADICAL_LOOKUP,
         )
         assertEquals(ToolbarButton.entries.toSet() - noSetting, MenuSettingsTitles.keys)
         for (b in noSetting) assertNull(b.id, menuSettingsEntry(ToolbarButtonItem.Builtin(b)))
@@ -30,8 +31,8 @@ class MenuSettingsLinksTest {
 
     @Test fun sizeAndFloatingOpenTheKeyboardPanelPages() {
         fun target(b: ToolbarButton) = menuSettingsEntry(ToolbarButtonItem.Builtin(b))?.target
-        assertEquals(SettingsRoutes.KeyboardResize, target(ToolbarButton.FLOAT))
-        assertEquals(SettingsRoutes.KeyboardResize, target(ToolbarButton.FLOATING))
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "size"), target(ToolbarButton.FLOAT))
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "size"), target(ToolbarButton.FLOATING))
         assertEquals(SettingsRoutes.ClipboardPanel, target(ToolbarButton.CLIPBOARD))
         assertEquals(SettingsRoutes.SmartPrediction, target(ToolbarButton.INCOGNITO))
         assertEquals("无痕模式", menuSettingsEntry(ToolbarButtonItem.Builtin(ToolbarButton.INCOGNITO))?.anchor)

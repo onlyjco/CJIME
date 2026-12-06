@@ -213,10 +213,7 @@ internal fun StudioFullColorPalettePanel(
         if (grouped.size > 1) {
             Text(groupName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        ScrollableRowWithHint(horizontalSpacing = 8.dp) {
             groupSlots.forEach { slot ->
                 val overridden = palette.valueOf(slot)
                 val shownArgb = overridden ?: fallbackArgbForSlot(slot, scheme, editDark)
@@ -238,6 +235,7 @@ internal fun StudioFullColorPalettePanel(
                             text = if (overridden != null) "${slot.label} *" else slot.label,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -426,7 +424,7 @@ internal fun StudioTypographyAndFontPanel(
         }
     }
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    ScrollableRowWithHint {
         listOf(
             "global" to ("全局统一" + (typo.globalFontFile?.let { "（已设）" } ?: "")),
             "key" to ("仅按键" + (typo.keyFontFile?.let { "（已设）" } ?: "")),
@@ -437,7 +435,7 @@ internal fun StudioTypographyAndFontPanel(
             FilterChip(
                 selected = fontTargetSlot == slot,
                 onClick = { fontTargetSlot = slot },
-                label = { Text(label, fontSize = 12.sp) },
+                label = { Text(label, fontSize = 12.sp, maxLines = 1) },
             )
         }
     }
@@ -589,14 +587,16 @@ internal fun StudioTypographyAndFontPanel(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
-    TypographyScaleAndWeightBlock(
-        title = "按键主字",
-        scale = typo.keyTextScale,
-        maxScale = StudioTypographyConfig.MAX_TEXT_SCALE,
-        weight = typo.keyTextWeight,
-        onScaleChange = { v -> applyTypography { it.copy(keyTextScale = v) } },
-        onWeightChange = { w -> applyTypography { it.copy(keyTextWeight = w) } },
-    )
+    Column(modifier = Modifier.fillMaxWidth().settingsSearchAnchor("按键字号", bleed = 6.dp, bleedVertical = 4.dp)) {
+        TypographyScaleAndWeightBlock(
+            title = "按键主字",
+            scale = typo.keyTextScale,
+            maxScale = StudioTypographyConfig.MAX_TEXT_SCALE,
+            weight = typo.keyTextWeight,
+            onScaleChange = { v -> applyTypography { it.copy(keyTextScale = v) } },
+            onWeightChange = { w -> applyTypography { it.copy(keyTextWeight = w) } },
+        )
+    }
 
     TypographyScaleAndWeightBlock(
         title = "按键角标 / 上滑副字",
@@ -607,52 +607,13 @@ internal fun StudioTypographyAndFontPanel(
         onWeightChange = { w -> applyTypography { it.copy(keySubTextWeight = w) } },
     )
 
-    TypographyScaleAndWeightBlock(
-        title = "候选词",
-        scale = typo.candidateTextScale,
-        maxScale = StudioTypographyConfig.MAX_TEXT_SCALE,
-        weight = typo.candidateTextWeight,
-        onScaleChange = { v -> applyTypography { it.copy(candidateTextScale = v) } },
-        onWeightChange = { w -> applyTypography { it.copy(candidateTextWeight = w) } },
-    )
-
-    TypographyScaleAndWeightBlock(
-        title = "拼音预编辑 / 编码条",
-        scale = typo.preeditTextScale,
-        maxScale = StudioTypographyConfig.MAX_SUB_TEXT_SCALE,
-        weight = typo.preeditTextWeight,
-        onScaleChange = { v -> applyTypography { it.copy(preeditTextScale = v) } },
-        onWeightChange = { w -> applyTypography { it.copy(preeditTextWeight = w) } },
-    )
-
-    // 注释字号倍率
-    val commentScale = typo.commentTextScale ?: 1f
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("候选注释大小", style = MaterialTheme.typography.bodyMedium)
-            Text(
-                if (typo.commentTextScale == null) "默认（100%）" else "${(commentScale * 100f).roundToInt()}%",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        Slider(
-            value = commentScale.coerceIn(StudioTypographyConfig.MIN_TEXT_SCALE, StudioTypographyConfig.MAX_SUB_TEXT_SCALE),
-            onValueChange = { v -> applyTypography { it.copy(commentTextScale = v) } },
-            valueRange = StudioTypographyConfig.MIN_TEXT_SCALE..StudioTypographyConfig.MAX_SUB_TEXT_SCALE,
-            steps = 17,
-        )
-    }
-
     if (inputSettings != null) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         val emojiPct = (inputSettings.emojiSizeScale * 100f / 5f).roundToInt() * 5
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .settingsSearchAnchor("Emoji 显示大小", bleed = 6.dp, bleedVertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -686,26 +647,35 @@ internal fun StudioTypographyAndFontPanel(
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        Text("键帽字母大小写（只改显示）", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "键帽字母大小写（只改显示）",
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.settingsSearchAnchor("键帽字母大小写", bleed = 6.dp, bleedVertical = 4.dp),
+        )
+        ScrollableRowWithHint {
             FilterChip(
                 selected = !inputSettings.uppercaseKeyLabels && !inputSettings.chineseUppercaseKeyLabels,
                 onClick = { inputSettings.copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = false).save(context) },
-                label = { Text("默认（跟随 Shift）") },
+                label = { Text("默认（跟随 Shift）", maxLines = 1) },
             )
             FilterChip(
                 selected = inputSettings.uppercaseKeyLabels,
                 onClick = { inputSettings.copy(uppercaseKeyLabels = true, chineseUppercaseKeyLabels = false).save(context) },
-                label = { Text("一律大写") },
+                label = { Text("一律大写", maxLines = 1) },
             )
             FilterChip(
                 selected = !inputSettings.uppercaseKeyLabels && inputSettings.chineseUppercaseKeyLabels,
                 onClick = { inputSettings.copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = true).save(context) },
-                label = { Text("仅中文大写") },
+                label = { Text("仅中文大写", maxLines = 1) },
             )
         }
 
-        StudioSwitchRow("隐藏功能键提示字", "空格不写方案名，删除键不写「清空」", inputSettings.hideFunctionKeyHints) {
+        StudioSwitchRow(
+            "隐藏功能键提示字",
+            "空格不写方案名，删除键不写「清空」",
+            inputSettings.hideFunctionKeyHints,
+            searchAliases = listOf("功能键不显示提示字"),
+        ) {
             inputSettings.copy(hideFunctionKeyHints = it).save(context)
         }
         val cornerChanged = kotlin.math.abs(inputSettings.cornerHintOpacity - 0.55f) > 0.03f ||
@@ -735,7 +705,7 @@ internal fun StudioTypographyAndFontPanel(
         ) { inputSettings.copy(cornerHintOpacity = (it * 20f).roundToInt() / 20f).save(context) }
 
         Text("上角标水平位置", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ScrollableRowWithHint {
             listOf(
                 KeyCustomStyleConfig.CORNER_ALIGN_START to "靠左",
                 KeyCustomStyleConfig.CORNER_ALIGN_CENTER to "居中",
@@ -745,13 +715,13 @@ internal fun StudioTypographyAndFontPanel(
                 FilterChip(
                     selected = selected,
                     onClick = { KeyCustomStyleStore.save(context, customStyle.withCornerAlign(up = align)) },
-                    label = { Text(label) },
+                    label = { Text(label, maxLines = 1) },
                 )
             }
         }
 
         Text("下角标水平位置", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ScrollableRowWithHint {
             listOf(
                 KeyCustomStyleConfig.CORNER_ALIGN_START to "靠左（默认）",
                 KeyCustomStyleConfig.CORNER_ALIGN_CENTER to "居中",
@@ -761,7 +731,7 @@ internal fun StudioTypographyAndFontPanel(
                 FilterChip(
                     selected = selected,
                     onClick = { KeyCustomStyleStore.save(context, customStyle.withCornerAlign(down = align)) },
-                    label = { Text(label) },
+                    label = { Text(label, maxLines = 1) },
                 )
             }
         }
@@ -1444,7 +1414,7 @@ internal fun StudioPreeditCustomizationPanel(
     }
 
     Text(if (editingDocked) "贴边对齐方式" else "悬浮对齐与增长方向", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    ScrollableRowWithHint {
         listOf(
             com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_LEFT to "靠左",
             com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER to "居中（对称扩展）",
@@ -1453,7 +1423,7 @@ internal fun StudioPreeditCustomizationPanel(
             FilterChip(
                 selected = currentCfg.normalizedAlign() == id,
                 onClick = { updateCfg { it.copy(align = id) } },
-                label = { Text(label) },
+                label = { Text(label, maxLines = 1) },
             )
         }
     }
@@ -1479,11 +1449,11 @@ internal fun StudioPreeditCustomizationPanel(
     ) { v -> updateCfg { it.copy(textWeight = ((v / 100f).roundToInt() * 100).coerceIn(100, 900)) } }
 
     Text("编码区独立字体", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    ScrollableRowWithHint {
         FilterChip(
             selected = currentCfg.fontFile.isNullOrBlank(),
             onClick = { updateCfg { it.copy(fontFile = null) } },
-            label = { Text("跟随全局字体") },
+            label = { Text("跟随全局字体", maxLines = 1) },
         )
         fonts.forEach { font ->
             FilterChip(
@@ -1525,7 +1495,7 @@ internal fun StudioPreeditCustomizationPanel(
     }
     val effectiveColorSlot = if (activeColorSlot in visibleColorSlots) activeColorSlot else PreeditColorSlot.BG
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    ScrollableRowWithHint {
         visibleColorSlots.forEach { slot ->
             val currentArgb = when (slot) {
                 PreeditColorSlot.TEXT -> currentCfg.textArgbFor(editDark)
@@ -1535,7 +1505,7 @@ internal fun StudioPreeditCustomizationPanel(
             FilterChip(
                 selected = effectiveColorSlot == slot,
                 onClick = { colorSlotName = slot.name },
-                label = { Text(if (currentArgb != null) "${slot.label} *" else slot.label) },
+                label = { Text(if (currentArgb != null) "${slot.label} *" else slot.label, maxLines = 1) },
             )
         }
     }

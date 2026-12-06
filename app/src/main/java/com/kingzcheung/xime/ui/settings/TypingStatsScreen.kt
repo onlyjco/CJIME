@@ -74,21 +74,49 @@ fun TypingStatsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var data by remember { mutableStateOf<TypingStatsData?>(null) }
     var enabled by remember { mutableStateOf(TypingStats.isEnabled(context)) }
+    var confirmReset by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { data = withContext(Dispatchers.IO) { TypingStats.snapshot(context) } }
     val today = remember { TypingStats.today() }
 
+    if (confirmReset) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("重置全部打字统计？") },
+            text = { Text("将清空累计字数、每日曲线、时段分布、速度和纠错等全部本机统计记录，清空后无法恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    TypingStats.clear(context)
+                    data = TypingStatsData()
+                    notifyTypingStatsChanged()
+                    android.widget.Toast.makeText(context, "打字统计已重置", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("确认重置") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text("取消") }
+            },
+        )
+    }
+
     Scaffold(modifier = Modifier.testTag("typing-stats"), containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(title = { Text("打字统计", modifier = Modifier.settingsSearchTitleAnchor("打字统计")) }, navigationIcon = {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-            }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface))
+            TopAppBar(
+                title = { Text("打字统计", modifier = Modifier.settingsSearchTitleAnchor("打字统计")) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                },
+                actions = {
+                    TextButton(onClick = { confirmReset = true }) { Text("重置统计") }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+            )
         }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             val stats = data ?: TypingStatsData()
             SettingsSection(title = "开关", content = {
                 SettingsToggleItem(Icons.TwoTone.QueryStats, "记录打字统计", "关闭后停止计数，已有数据保留",
-                    checked = enabled, onCheckedChange = { enabled = it; TypingStats.setEnabled(context, it) },
+                    checked = enabled, onCheckedChange = { enabled = it; TypingStats.setEnabled(context, it); notifyTypingStatsChanged() },
                     costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.TYPING_STATS)
             })
             TodayCard(stats, today)

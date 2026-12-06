@@ -74,11 +74,14 @@ class SettingsSearchTest {
         assertEquals(SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "smart"), partial.target)
     }
 
-    /** 「时长与距离」默认收起：里面每一项搜到都要能让它自动展开（用户 10-31）。 */
-    @Test fun foldedTimingItemsExpandOnSearch() {
-        val folded = SettingsSearchIndex.filter { it.section == "时长与距离" }.map { it.title }
-        assertEquals(6, folded.size)
-        assertTrue("没登记自动展开：${folded - TIMING_SEARCH_KEYS}", TIMING_SEARCH_KEYS.containsAll(folded))
+    /** 音震光效各项按子标签精准直达，联想开关归属候选栏联想子页。 */
+    @Test fun soundAndPredictionSubTabsRouteAccurately() {
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound:haptic"),
+            SettingsSearchIndex.single { it.title == "触觉反馈模式" }.target)
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound:visual"),
+            SettingsSearchIndex.single { it.title == "点按弹出气泡" }.target)
+        assertEquals(SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "smart"),
+            SettingsSearchIndex.single { it.title == "启用智能联想" }.target)
     }
 
     /** 滑行（英文、中文、九键和两个选项）统一归入「主键盘按键区 › 滑行输入」，搜「滑行输入」先出这一页，各项都在同一页。 */

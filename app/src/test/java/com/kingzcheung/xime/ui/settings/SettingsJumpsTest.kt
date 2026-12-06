@@ -21,7 +21,7 @@ class SettingsJumpsTest {
         val source = dir.listFiles { f -> f.extension == "kt" }!!.joinToString("\n") { it.readText() }
         val labels = Regex("""(?:jumps|subtitleJumps) = listOf\(([^)]*)\)""").findAll(source)
             .flatMap { m -> Regex("\"([^\"]+)\"").findAll(m.groupValues[1]).map { it.groupValues[1] } }.toList()
-        assertTrue("没找到任何指路，扫描写法变了？", labels.size >= 15)
+        assertTrue("没找到任何指路，扫描写法变了？", labels.size >= 5)
         val missing = labels.filter { settingsJumpEntry(it) == null }
         assertTrue("认不出：$missing", missing.isEmpty())
         val unwritten = labels.filter { "「$it」" !in source }

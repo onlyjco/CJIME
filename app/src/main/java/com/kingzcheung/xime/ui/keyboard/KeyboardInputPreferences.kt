@@ -783,12 +783,31 @@ data class KeyboardInputActions(
     val onCommitExactText: ((String) -> Unit)? = null,
 )
 
-/** 固定键盘底部留白左右两个快捷按钮可选功能。 */
-enum class BottomLiftAction(val id: String, val label: String) {
-    LANGUAGE("language", "语言切换"),
-    CLIPBOARD("clipboard", "剪贴板"),
-    VOICE("voice", "语音"),
-    HIDE_KEYBOARD("hide_keyboard", "收起键盘");
+/** 固定键盘底部留白左右两个快捷按钮可选功能（兼容原有 4 项并开放工具栏各常用功能）。 */
+enum class BottomLiftAction(
+    val id: String,
+    val label: String,
+    val toolbarButton: com.kingzcheung.xime.keyboard.ToolbarButton? = null,
+) {
+    LANGUAGE("language", "语言切换", com.kingzcheung.xime.keyboard.ToolbarButton.LANGUAGE),
+    CLIPBOARD("clipboard", "剪贴板", com.kingzcheung.xime.keyboard.ToolbarButton.CLIPBOARD),
+    VOICE("voice", "语音", com.kingzcheung.xime.keyboard.ToolbarButton.VOICE),
+    HIDE_KEYBOARD("hide_keyboard", "收起键盘", null),
+    EMOJI("emoji", "表情", com.kingzcheung.xime.keyboard.ToolbarButton.EMOJI),
+    EDIT("edit", "编辑", com.kingzcheung.xime.keyboard.ToolbarButton.EDIT),
+    SYMBOL("symbol", "符号", com.kingzcheung.xime.keyboard.ToolbarButton.SYMBOL),
+    SCHEMA("schema", "输入方式", com.kingzcheung.xime.keyboard.ToolbarButton.SCHEMA),
+    HANDWRITING_LOOKUP("handwriting_lookup", "手写", com.kingzcheung.xime.keyboard.ToolbarButton.HANDWRITING_LOOKUP),
+    RADICAL_LOOKUP("radical_lookup", "拼字输入", com.kingzcheung.xime.keyboard.ToolbarButton.RADICAL_LOOKUP),
+    FLOAT("float", "键盘调节", com.kingzcheung.xime.keyboard.ToolbarButton.FLOAT),
+    SETTINGS("settings", "设置", com.kingzcheung.xime.keyboard.ToolbarButton.SETTINGS),
+    SOUND("sound", "声音振动", com.kingzcheung.xime.keyboard.ToolbarButton.SOUND),
+    FLOATING("floating", "悬浮", com.kingzcheung.xime.keyboard.ToolbarButton.FLOATING),
+    GLASS("glass", "玻璃", com.kingzcheung.xime.keyboard.ToolbarButton.GLASS),
+    DARK_MODE("dark_mode", "深浅色", com.kingzcheung.xime.keyboard.ToolbarButton.DARK_MODE),
+    INCOGNITO("incognito", "无痕", com.kingzcheung.xime.keyboard.ToolbarButton.INCOGNITO),
+    FULL_SHAPE("full_shape", "全角/半角", com.kingzcheung.xime.keyboard.ToolbarButton.FULL_SHAPE),
+    TRADITIONAL("traditional", "简繁", com.kingzcheung.xime.keyboard.ToolbarButton.TRADITIONAL);
 
     companion object {
         fun fromId(id: String?, default: BottomLiftAction): BottomLiftAction =
