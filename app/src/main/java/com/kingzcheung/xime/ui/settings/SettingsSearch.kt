@@ -209,7 +209,6 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("底部留白快捷按钮", layouts, layoutPage("bottom_gap"), "底部留白 快捷按钮 切换中英文 剪贴板 语音 收起键盘 开关 左右按钮 底部按钮 自定义"),
         SettingsSearchEntry("底部留白左侧按钮功能", layouts, layoutPage("bottom_gap"), "底部留白 左侧按钮 语言切换 剪贴板 语音 收起键盘 自定义"),
         SettingsSearchEntry("底部留白右侧按钮功能", layouts, layoutPage("bottom_gap"), "底部留白 右侧按钮 语言切换 剪贴板 语音 收起键盘 自定义"),
-        SettingsSearchEntry("合并符号数字并隐藏切换键", layouts, layoutPage("bottom_gap"), "合并 符号 数字 123 拖拽 隐藏 切换中英文 空格 居中 回车 精简底排"),
         SettingsSearchEntry("底部位置", layouts, layoutPage("bottom_gap"), "手势导航时键盘贴底 贴到最底 留出导航按钮 切换输入法按钮 收起键盘按钮 键盘底部留白 下边距 底部空白 贴到底 手势导航栏 忽略窗口边衬区 忽略系统窗口边衬区 边衬区 insets 全面屏手势 底部高度"),
         page("底部留白校准", layouts, layoutPage("bottom_gap"), "底部空白 多一行 全面屏手势 导航栏 挡住 按键重叠 底边拖不动 调低 抬高 恢复系统建议"),
         SettingsSearchEntry("邻键纠错", chinesePath, chinese, "纠错 打错 误触 全拼 双拼 按错 相邻 26键", section = "拼音纠错"),

@@ -305,13 +305,6 @@ private fun LayoutDisplayPage(
                         onClick = { com.kingzcheung.xime.ui.keyboard.openSideSymbolEditor(context,
                             com.kingzcheung.xime.ui.keyboard.SideSymbolTarget.NUMBER_ROW) },
                         showArrow = true)
-                    if (numberRow) {
-                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                        SettingsToggleItem(Icons.TwoTone.FormatListNumbered, "数字行和字母一样高",
-                            "关着时数字行矮一点。键盘总高不变",
-                            checked = numberRowPrefs.numberRowFullHeight,
-                            onCheckedChange = { SettingsPreferences.setNumberRowFullHeight(context, it) })
-                    }
                 })
             }
             if (page == "candidates") item {
@@ -804,10 +797,6 @@ private fun FixedBottomCalibrationSettings() {
             com.kingzcheung.xime.ui.keyboard.BottomLiftAction.CLIPBOARD,
         ))
     }
-    var bottomLiftCompactBottomRow by remember(context) {
-        mutableStateOf(SettingsPreferences.getPrefsPublic(context)
-            .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, false))
-    }
     DisposableEffect(context) {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -834,10 +823,6 @@ private fun FixedBottomCalibrationSettings() {
                     prefs.getString(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY, null),
                     com.kingzcheung.xime.ui.keyboard.BottomLiftAction.CLIPBOARD,
                 )
-            }
-            if (key == com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY) {
-                bottomLiftCompactBottomRow = prefs.getBoolean(
-                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, false)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -1002,44 +987,6 @@ private fun FixedBottomCalibrationSettings() {
                         .putInt(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY, nextGen)
                         .apply()
                     bottomLiftRightAction = action
-                },
-            )
-        }
-        HorizontalDivider(Modifier.padding(start = 32.dp, end = 16.dp))
-        Row(
-            Modifier.settingsSearchAnchor("合并符号数字并隐藏切换键", bleed = 16.dp, bleedVertical = 6.dp)
-                .fillMaxWidth()
-                .padding(start = 32.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "合并符号数字并隐藏切换键",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (bottomLiftActions) MaterialTheme.colorScheme.onSurface
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val hasBottomLiftLanguage = bottomLiftLeftAction == com.kingzcheung.xime.ui.keyboard.BottomLiftAction.LANGUAGE ||
-                    bottomLiftRightAction == com.kingzcheung.xime.ui.keyboard.BottomLiftAction.LANGUAGE
-                Text(
-                    if (hasBottomLiftLanguage)
-                        "将底排符号与数字合并为 123（保留拖动功能），去掉切换中英文键并居中延长空格；若留白左右均未设「语言切换」，建议关闭此项或在工具栏保留语言切换入口"
-                    else
-                        "注意：当前留白左右按钮均未设为「语言切换」，开启此项后会隐藏主键盘底排的切换中英文键，请确认已保留其他切换入口",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (hasBottomLiftLanguage) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.error,
-                )
-            }
-            Switch(
-                checked = bottomLiftCompactBottomRow && bottomLiftActions,
-                enabled = bottomLiftActions,
-                modifier = Modifier.testTag("bottom-lift-compact-bottom-row-switch"),
-                onCheckedChange = { enabled ->
-                    bottomLiftCompactBottomRow = enabled
-                    SettingsPreferences.getPrefsPublic(context).edit()
-                        .putBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, enabled)
-                        .apply()
                 },
             )
         }

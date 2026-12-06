@@ -6,9 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.twotone.Backup
 import androidx.compose.material.icons.twotone.BatterySaver
-import androidx.compose.material.icons.twotone.Speed
+import androidx.compose.material.icons.twotone.QueryStats
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,7 +43,7 @@ fun OtherSettingsContent(onBack: () -> Unit, onNavigateToRoute: (String) -> Unit
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.item_other_title), modifier = Modifier.settingsSearchTitleAnchor("其他设置")) },
+                title = { Text("通用与系统", modifier = Modifier.settingsSearchTitleAnchor("其他设置")) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -66,20 +65,19 @@ fun OtherSettingsContent(onBack: () -> Unit, onNavigateToRoute: (String) -> Unit
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             SettingsSection(title = stringResource(R.string.section_system), searchKey = "其他设置", content = {
-                SettingsItem(
-                    icon = Icons.TwoTone.Backup,
-                    title = stringResource(R.string.item_backup_title), searchKey = "备份与恢复",
-                    subtitle = stringResource(R.string.item_backup_summary),
-                    onClick = { onNavigateToRoute(SettingsRoutes.Backup) },
-                    showArrow = true
-                )
-                // 界面语言：默认跟随系统；选英文时设置各页按 assets/i18n/en.tsv 显示英文。
+                AppLanguageItem()
                 HorizontalDivider(
                     modifier = Modifier.padding(start = 56.dp),
                     thickness = 0.5.dp,
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                 )
-                AppLanguageItem()
+                SettingsItem(
+                    icon = Icons.TwoTone.QueryStats,
+                    title = "打字统计", searchKey = "打字统计",
+                    subtitle = "只在本机记字数、速度和码长，不记内容",
+                    onClick = { onNavigateToRoute(SettingsRoutes.TypingStats) },
+                    showArrow = true
+                )
             })
             backgroundSteps?.let { steps ->
                 SettingsSection(title = "后台", content = {

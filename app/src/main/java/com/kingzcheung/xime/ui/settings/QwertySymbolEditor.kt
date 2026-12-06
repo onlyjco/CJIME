@@ -330,7 +330,7 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
             if (commaOn || periodOn) {
                 val (defComma, defPeriod) = spacePunctuationKeys(commaOn, periodOn, fullWidth = true, english = english)
                 val (leftSplit, rightSplit) = syllableSplitOnPunctuation(inputSettings.syllableSplitKey, defComma, defPeriod)
-                val bottomWeights = if (inputSettings.compactBottomRow) QwertyBottomRowWeights.Compact else QwertyBottomRowWeights.Standard
+                val bottomWeights = QwertyBottomRowWeights.Standard
                 val punctCount = (if (commaOn) 1 else 0) + (if (periodOn) 1 else 0)
                 val spaceWeight = bottomWeights.space + bottomWeights.punctuation * (1 - punctCount)
                 @Composable

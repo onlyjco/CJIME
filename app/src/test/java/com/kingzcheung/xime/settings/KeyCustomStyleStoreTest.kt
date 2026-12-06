@@ -263,33 +263,6 @@ class KeyCustomStyleStoreTest {
     }
 
     @Test
-    fun baselineSnapshotDetectsDiffsAndExcludesInternalKeys() {
-        val base = mapOf(
-            "keyboard_theme" to "soft_blue",
-            "dark_mode" to 2,
-            "rime_deploy_version" to "1.15",
-            "qwerty_symbols_zh_up.q" to "!",
-            "k14_symbols_zh_up.qw" to "@",
-            "custom_layout_symbols_demo_up.er" to "#",
-            "letter_swipes_zh" to setOf("up.z\tundo"),
-            "side_symbols_number_row" to "1\n2",
-            KeyCustomStyleStore.PREF_KEY to "{\"enabled\":true}",
-        )
-        val encoded = StudioBaselineSnapshot.encodePrefs(base)
-        assertFalse(encoded.contains("rime_deploy_version"))
-        assertFalse(encoded.contains("qwerty_symbols_zh_up.q"))
-        assertFalse(encoded.contains("k14_symbols_zh_up.qw"))
-        assertFalse(encoded.contains("custom_layout_symbols_demo_up.er"))
-        assertFalse(encoded.contains("letter_swipes_zh"))
-        assertFalse(encoded.contains("side_symbols_number_row"))
-        assertFalse(encoded.contains(KeyCustomStyleStore.PREF_KEY))
-        assertFalse(StudioBaselineSnapshot.encodedDiffersFromCurrent(encoded, base))
-
-        val modified = base + ("keyboard_theme" to "pure_black")
-        assertTrue(StudioBaselineSnapshot.encodedDiffersFromCurrent(encoded, modified))
-    }
-
-    @Test
     fun keyLabelFontSlotRoundTripsAndDoesNotInheritGlobalFont() {
         val withGlobalOnly = KeyCustomStyleConfig.EMPTY.withTypography {
             it.copy(globalFontFile = "MiSans.ttf")
@@ -685,7 +658,6 @@ class KeyCustomStyleStoreTest {
             bottomLiftActions = true,
             bottomLiftLeftAction = "language",
             bottomLiftRightAction = "clipboard",
-            bottomLiftCompactBottomRow = true,
             bottomLiftCursor = true,
             bottomLiftCursorLongPressSelect = false,
         )
@@ -699,7 +671,6 @@ class KeyCustomStyleStoreTest {
         assertEquals(true, decoded.bottomLiftActions)
         assertEquals("language", decoded.bottomLiftLeftAction)
         assertEquals("clipboard", decoded.bottomLiftRightAction)
-        assertEquals(true, decoded.bottomLiftCompactBottomRow)
         assertEquals(true, decoded.bottomLiftCursor)
         assertEquals(false, decoded.bottomLiftCursorLongPressSelect)
 

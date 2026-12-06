@@ -208,7 +208,7 @@ fun KeyboardLayout(
     val numberKeys = remember(numberRowPrefs.numberRow, zhuyin, numberRowPrefs.sideSymbols) {
         if (numberRowShown(numberRowPrefs.numberRow, zhuyin)) numberRowPrefs.numberRowKeys() else emptyList()
     }
-    val numberRowWeight = if (numberKeys.isEmpty()) 0f else numberRowHeightWeight(numberRowPrefs.numberRowFullHeight)
+    val numberRowWeight = if (numberKeys.isEmpty()) 0f else NUMBER_ROW_HEIGHT_WEIGHT
     val metricContext = LocalContext.current
     val metricDisplay = LocalView.current.display
     val metricConfiguration = LocalConfiguration.current
@@ -1191,18 +1191,16 @@ fun KeyboardLayout(
                     // 底排保留共用权重及逗号/地球等宽；宽屏实体字母错位不移动底排。
                     // 注音的底排同 26 键的比例（首行 11 键不是旧式布局）。
                     val bottomPrefs = LocalKeyboardInputPreferences.current
-                    val compactBottom = bottomPrefs.compactBottomRow
-                    val bottom = letterKeyboardBottomRow(keyRows, fourteenKey || zhuyin, compact = compactBottom)
-                    val symbolHidden = compactBottom || customKeyStyle.isKeyHidden("symbol")
+                    val bottom = letterKeyboardBottomRow(keyRows, fourteenKey || zhuyin)
+                    val symbolHidden = customKeyStyle.isKeyHidden("symbol")
                     val numberHidden = customKeyStyle.isKeyHidden("number")
-                    val languageHidden = compactBottom || customKeyStyle.isKeyHidden("language")
+                    val languageHidden = customKeyStyle.isKeyHidden("language")
                     val modeSlots = buildList {
                         if (!symbolHidden) add(1)
                         if (!numberHidden) add(2)
                     }
-                    val baseModeSlotsCount = if (compactBottom) 1 else 2
-                    val hiddenModeWeight = bottom.mode * (baseModeSlotsCount - modeSlots.size).coerceAtLeast(0)
-                    val hiddenLanguageWeight = if (!compactBottom && languageHidden) bottom.language else 0f
+                    val hiddenModeWeight = bottom.mode * (2 - modeSlots.size).coerceAtLeast(0)
+                    val hiddenLanguageWeight = if (languageHidden) bottom.language else 0f
                     // 空格左侧逗号、右侧句号；支持在可视化自定义中单独隐藏。
                     val commaOnLeft = bottomPrefs.qwertyCommaKey && !customKeyStyle.isKeyHidden("comma")
                     val periodOnRight = bottomPrefs.qwertyPeriodKey && !customKeyStyle.isKeyHidden("period")
@@ -1292,7 +1290,7 @@ fun KeyboardLayout(
                                 modifier = Modifier.weight(bottom.punctuation)
                             )
                         } else {
-                            val mergedCtrlOnNumber = compactBottom || (symbolHidden && !numberHidden)
+                            val mergedCtrlOnNumber = symbolHidden && !numberHidden
                             for (slot in modeSlots) {
                                 KeyboardModeKey(
                                     slot = slot, onKeyPress = onKeyPress,

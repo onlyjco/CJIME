@@ -147,6 +147,7 @@ private enum class WorkshopPreviewHighlight {
 }
 
 internal val LocalWorkshopNavigate = staticCompositionLocalOf<(String) -> Unit> { {} }
+internal val LocalZoneSwitchTab = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
 private enum class KeyFunctionTarget(val title: String) {
     SHIFT("Shift 大小写键"),
@@ -214,7 +215,6 @@ internal fun KeyboardVisualStudioScreen(
     val currentTab = WorkshopTab.entries.getOrElse(activeTab) { WorkshopTab.SKIN }
     val currentForm = WorkshopForm.entries.getOrElse(activeFormIdx) { WorkshopForm.QWERTY }
     var moreMenuOpen by remember { mutableStateOf(false) }
-    var confirmRestoreOpen by remember { mutableStateOf(false) }
     var glideCaptureOpen by remember { mutableStateOf(false) }
     var exportDialogOpen by remember { mutableStateOf(false) }
     var pendingExportOptions by remember { mutableStateOf(com.kingzcheung.xime.settings.SkinExportOptions()) }
@@ -579,45 +579,6 @@ internal fun KeyboardVisualStudioScreen(
         )
     }
 
-    // 首次进入测试页自动静默备份当前主线设置，方便随时一键无损还原
-    LaunchedEffect(context) {
-        com.kingzcheung.xime.settings.StudioBaselineSnapshot.captureIfAbsent(context)
-    }
-
-    val hasTestChanges = remember(prefRev, customStyle) {
-        com.kingzcheung.xime.settings.StudioBaselineSnapshot.hasAnyTestChange(context, customStyle)
-    }
-
-    fun executeOneTapRestore() {
-        com.kingzcheung.xime.settings.StudioBaselineSnapshot.restoreAll(context)
-        com.kingzcheung.xime.ui.keyboard.AppFonts.setStudioFontOverride(null, null, null, forceReload = true)
-        com.kingzcheung.xime.settings.StudioSkinImageManager.clearMemoryCache()
-        KeyboardThemes.reload(context)
-        com.kingzcheung.xime.settings.StudioBaselineSnapshot.captureIfAbsent(context)
-        prefRev++
-        onThemeChanged()
-        android.widget.Toast.makeText(context, "已一键还原全部测试改动，键盘已恢复原样", android.widget.Toast.LENGTH_SHORT).show()
-    }
-
-    if (confirmRestoreOpen) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { confirmRestoreOpen = false },
-            title = { Text("一键还原全部测试改动？") },
-            text = {
-                Text("将清空本测试页内的自定义调色、皮肤图片、字体、单键几何与单键皮肤，并把测试期间修改的键盘外观与按键开关恢复到进入测试页之前的原样（不会影响词库、方案与剪贴板）。")
-            },
-            confirmButton = {
-                Button(onClick = {
-                    confirmRestoreOpen = false
-                    executeOneTapRestore()
-                }) { Text("立即还原") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmRestoreOpen = false }) { Text("取消") }
-            },
-        )
-    }
-
     CompositionLocalProvider(LocalWorkshopNavigate provides onNavigate) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -630,11 +591,6 @@ internal fun KeyboardVisualStudioScreen(
                     }
                 },
                 actions = {
-                    if (hasTestChanges) {
-                        TextButton(onClick = { confirmRestoreOpen = true }) {
-                            Text("还原")
-                        }
-                    }
                     Box {
                         IconButton(onClick = { moreMenuOpen = true }) {
                             Icon(Icons.Default.MoreVert, contentDescription = "更多选项")
@@ -671,13 +627,6 @@ internal fun KeyboardVisualStudioScreen(
                                 onClick = {
                                     moreMenuOpen = false
                                     glideCaptureOpen = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("一键还原全部视觉改动") },
-                                onClick = {
-                                    moreMenuOpen = false
-                                    confirmRestoreOpen = true
                                 },
                             )
                         }
@@ -1447,6 +1396,7 @@ internal fun PreeditSettingsPanel(
     scheme: KeyboardColorScheme,
     isDark: Boolean,
     customStyle: KeyCustomStyleConfig,
+    includeAppearanceCustomization: Boolean = true,
 ) {
     val location = inputSettings.inputTextLocation
     val style = inputSettings.preeditStyle
@@ -1540,15 +1490,67 @@ internal fun PreeditSettingsPanel(
             ) { SettingsPreferences.setPreeditBubbleOpacity(context, (it * 20f).roundToInt() / 20f) }
         }
 
-        if (style == SettingsPreferences.PREEDIT_STYLE_LINE) {
+        if (includeAppearanceCustomization) {
+            if (style == SettingsPreferences.PREEDIT_STYLE_LINE) {
+                Text(
+                    text = "候选栏内极简小行直接沿用候选栏背景与全局预编辑字体配色，可在「皮肤 -> 文字与字体 / 自由调色」中统一调整。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Text("编码显示区独立外观定制", style = MaterialTheme.typography.labelLarge)
+                StudioPreeditCustomizationPanel(
+                    context = context,
+                    activePreeditMode = style,
+                    scheme = scheme,
+                    isDark = isDark,
+                    customStyle = customStyle,
+                )
+            }
+        }
+    } else {
+        Text(
+            text = "编码直接嵌入当前应用的输入框内显示，样式由目标应用输入框决定。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+internal fun PreeditAppearancePanel(
+    context: Context,
+    inputSettings: KeyboardInputPreferences,
+    scheme: KeyboardColorScheme,
+    isDark: Boolean,
+    customStyle: KeyCustomStyleConfig,
+) {
+    val location = inputSettings.inputTextLocation
+    val style = inputSettings.preeditStyle
+    when {
+        !inputSettings.showPreeditPreview -> {
             Text(
-                text = "候选栏内极简小行直接沿用候选栏背景与全局预编辑字体配色，可在「皮肤与按键外观」中统一调整。",
+                text = "当前已关闭编码预览，开启后即可在这里定制贴边或悬浮编码区的外观样式。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        } else {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Text("编码显示区独立外观定制", style = MaterialTheme.typography.labelLarge)
+        }
+        location != SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR -> {
+            Text(
+                text = "当前编码直接显示在宿主应用输入框中，外观由目标应用决定；切回「显示在候选栏」后可自定义样式。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        style == SettingsPreferences.PREEDIT_STYLE_LINE -> {
+            Text(
+                text = "候选栏内极简小行沿用候选栏背景与全局预编辑文字样式，可在「主键盘 -> 皮肤」中调整。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        else -> {
             StudioPreeditCustomizationPanel(
                 context = context,
                 activePreeditMode = style,
@@ -1557,12 +1559,6 @@ internal fun PreeditSettingsPanel(
                 customStyle = customStyle,
             )
         }
-    } else {
-        Text(
-            text = "编码直接嵌入当前应用的输入框内显示，样式由目标应用输入框决定。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -1582,7 +1578,6 @@ internal fun CandidateSettingsPanel(
     val assocCross = remember(tick) { SettingsPreferences.isAssociationCancelCross(context) }
     val commentMode = remember(tick) { SettingsPreferences.candidateCommentMode(context) }
     val commentContent = remember(tick) { SettingsPreferences.candidateCommentContent(context) }
-    val correctionMarks = remember(tick) { SettingsPreferences.showCorrectionMarks(context) }
     val learnedMark = remember(tick) { SettingsPreferences.showLearnedMark(context) }
 
     StudioSliderRow(
@@ -1611,9 +1606,6 @@ internal fun CandidateSettingsPanel(
         StudioSwitchRow("联想关闭键用叉号", "联想词的关闭按钮显示为 ⊗", assocCross) {
             SettingsPreferences.setAssociationCancelCross(context, it)
         }
-    }
-    StudioSwitchRow("纠错候选显示改正拼音", "在纠错词旁标出改正后的读音", correctionMarks) {
-        SettingsPreferences.setShowCorrectionMarks(context, it)
     }
     StudioSwitchRow("显示自造词角标", "已学词条右上角显示小标记", learnedMark) {
         SettingsPreferences.setShowLearnedMark(context, it)
@@ -1736,6 +1728,7 @@ internal fun SkinAndKeyLookPanel(
             StudioTypographyAndFontPanel(
                 context = context,
                 customStyle = customStyle,
+                inputSettings = inputSettings,
             )
             return
         }
@@ -1894,107 +1887,6 @@ internal fun SkinAndKeyLookPanel(
             }
         }
     }
-
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-    val pct = (inputSettings.keyTextScale * 100f / 5f).roundToInt() * 5
-    StudioSliderRow(
-        title = "按键字号",
-        valueLabel = "$pct%",
-        value = pct.toFloat().coerceIn(80f, 160f),
-        valueRange = 80f..160f,
-        steps = 15,
-    ) {
-        val snapped = (it / 5f).roundToInt() * 5 / 100f
-        inputSettings.copy(keyTextScale = snapped).save(context)
-    }
-
-    val emojiPct = (inputSettings.emojiSizeScale * 100f / 5f).roundToInt() * 5
-    StudioSliderRow(
-        title = "Emoji 显示大小",
-        valueLabel = "$emojiPct%",
-        value = emojiPct.toFloat().coerceIn(75f, 220f),
-        valueRange = 75f..220f,
-        steps = 28,
-    ) {
-        val snapped = (it / 5f).roundToInt() * 5 / 100f
-        inputSettings.copy(emojiSizeScale = snapped).save(context)
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val previewSp = (20f * inputSettings.emojiSizeScale).coerceIn(14f, 44f).sp
-        listOf("😀", "😂", "❤️", "👍", "✨").forEach { sample ->
-            Text(sample, fontSize = previewSp)
-        }
-    }
-
-    Text("键帽字母大小写（只改显示）", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = !inputSettings.uppercaseKeyLabels && !inputSettings.chineseUppercaseKeyLabels,
-            onClick = { inputSettings.copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = false).save(context) },
-            label = { Text("默认（跟随 Shift）") },
-        )
-        FilterChip(
-            selected = inputSettings.uppercaseKeyLabels,
-            onClick = { inputSettings.copy(uppercaseKeyLabels = true, chineseUppercaseKeyLabels = false).save(context) },
-            label = { Text("一律大写") },
-        )
-        FilterChip(
-            selected = !inputSettings.uppercaseKeyLabels && inputSettings.chineseUppercaseKeyLabels,
-            onClick = { inputSettings.copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = true).save(context) },
-            label = { Text("仅中文大写") },
-        )
-    }
-
-    StudioSwitchRow("点按弹出气泡", "按键时在上方弹出放大气泡（全局共用）", inputSettings.showPressBubble) {
-        SettingsPreferences.setShowPressBubble(context, it)
-    }
-    StudioSwitchRow("隐藏功能键提示字", "空格不写方案名，删除键不写「清空」", inputSettings.hideFunctionKeyHints) {
-        inputSettings.copy(hideFunctionKeyHints = it).save(context)
-    }
-    StudioSliderRow(
-        title = "角标不透明度",
-        valueLabel = "${(inputSettings.cornerHintOpacity * 100).roundToInt()}%",
-        value = inputSettings.cornerHintOpacity,
-        valueRange = 0.1f..1.0f,
-        steps = 17,
-    ) { inputSettings.copy(cornerHintOpacity = (it * 20f).roundToInt() / 20f).save(context) }
-
-    Text("上角标水平位置", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            KeyCustomStyleConfig.CORNER_ALIGN_START to "靠左",
-            KeyCustomStyleConfig.CORNER_ALIGN_CENTER to "居中",
-            KeyCustomStyleConfig.CORNER_ALIGN_END to "靠右（默认）",
-        ).forEach { (align, label) ->
-            val selected = (customStyle.upCornerAlign ?: KeyCustomStyleConfig.CORNER_ALIGN_END) == align
-            FilterChip(
-                selected = selected,
-                onClick = { KeyCustomStyleStore.save(context, customStyle.withCornerAlign(up = align)) },
-                label = { Text(label) },
-            )
-        }
-    }
-
-    Text("下角标水平位置", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            KeyCustomStyleConfig.CORNER_ALIGN_START to "靠左（默认）",
-            KeyCustomStyleConfig.CORNER_ALIGN_CENTER to "居中",
-            KeyCustomStyleConfig.CORNER_ALIGN_END to "靠右",
-        ).forEach { (align, label) ->
-            val selected = (customStyle.downCornerAlign ?: KeyCustomStyleConfig.CORNER_ALIGN_START) == align
-            FilterChip(
-                selected = selected,
-                onClick = { KeyCustomStyleStore.save(context, customStyle.withCornerAlign(down = align)) },
-                label = { Text(label) },
-            )
-        }
-    }
 }
 
 @Composable
@@ -2036,7 +1928,7 @@ internal fun FrameAndSizePanel(
             valueLabel = "${(cur * 100f).roundToInt()}%",
             value = cur.coerceIn(KeyCustomStyleConfig.MIN_ROW_HEIGHT_SCALE, KeyCustomStyleConfig.MAX_ROW_HEIGHT_SCALE),
             valueRange = KeyCustomStyleConfig.MIN_ROW_HEIGHT_SCALE..KeyCustomStyleConfig.MAX_ROW_HEIGHT_SCALE,
-            steps = 13,
+            steps = 18,
         ) { v ->
             KeyCustomStyleStore.save(context, customStyle.withRowHeight(rowId, v))
         }
@@ -2073,11 +1965,7 @@ internal fun FrameAndSizePanel(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VisualEffectsOnlyPanel(context: Context, tick: Int, inputSettings: KeyboardInputPreferences) {
-    val navigate = LocalWorkshopNavigate.current
     val prefs = remember(context) { SettingsPreferences.getPrefsPublic(context) }
-    val soundOn = remember(tick) { SettingsPreferences.isSoundEnabled(context) }
-    val soundVol = remember(tick) { SettingsPreferences.getSoundVolume(context) }
-    val hapticMode = remember(tick) { SettingsPreferences.getHapticMode(context) }
     val glowOn = remember(tick) { KeyEffectPreferences.glowEnabled(prefs) }
     val animOn = remember(tick) { KeyEffectPreferences.animationEnabled(prefs) }
     val gapLight = remember(tick) { com.kingzcheung.xime.settings.KeyGapLightPreferences.read(prefs) }
@@ -2150,19 +2038,6 @@ internal fun VisualEffectsOnlyPanel(context: Context, tick: Int, inputSettings: 
 
     Spacer(Modifier.height(4.dp))
     KeyEffectPreviewStrip(glowOn, animOn, gapLight)
-
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-    val soundSummary = if (soundOn) "按键音 $soundVol%" else "按键音已关"
-    val hapticSummary = when (hapticMode) {
-        "enabled" -> "自定义振动"
-        "disabled" -> "振动已关"
-        else -> "跟随系统振动"
-    }
-    StudioJumpLinkRow(
-        title = "声音与振动（音效包 / 音量 / 马达）",
-        subtitle = "当前：$soundSummary / $hapticSummary",
-        onClick = { navigate(SettingsRoutes.KeyEffect) },
-    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2228,20 +2103,6 @@ internal fun BottomLiftSettingsPanel(
                     label = { Text(act.label) },
                 )
             }
-        }
-        StudioSwitchRow(
-            "合并符号数字并隐藏切换键",
-            "底排合并为 123 并居中延长空格",
-            inputSettings.bottomLiftCompactBottomRow,
-        ) { inputSettings.copy(bottomLiftCompactBottomRow = it).save(context) }
-    }
-
-    StudioSwitchRow("底部留白滑动移动光标", "在底部留白区左右滑移光标", inputSettings.bottomLiftCursor) {
-        inputSettings.copy(bottomLiftCursor = it).save(context)
-    }
-    if (inputSettings.bottomLiftCursor) {
-        StudioSwitchRow("留白长按 1 秒进入拖选", "按住空白区进入选中文字模式", inputSettings.bottomLiftCursorLongPressSelect) {
-            inputSettings.copy(bottomLiftCursorLongPressSelect = it).save(context)
         }
     }
 
@@ -2347,16 +2208,6 @@ internal fun QwertyStudioTab(
             selected = hintsDown,
             onClick = { SettingsPreferences.setSwipeDownHintsEnabled(context, !hintsDown) },
             label = { Text("下角标") },
-        )
-        FilterChip(
-            selected = inputSettings.splitKeyboardEnabled,
-            onClick = { SettingsPreferences.setSplitKeyboardEnabled(context, !inputSettings.splitKeyboardEnabled) },
-            label = { Text("分体") },
-        )
-        FilterChip(
-            selected = inputSettings.wideKeys,
-            onClick = { SettingsPreferences.setWideKeysEnabled(context, !inputSettings.wideKeys) },
-            label = { Text("加宽") },
         )
     }
 
@@ -2506,24 +2357,22 @@ internal fun QwertyStudioTab(
         val commaOn = inputSettings.qwertyCommaKey
         val periodOn = inputSettings.qwertyPeriodKey
         val (defComma, defPeriod) = spacePunctuationKeys(commaOn, periodOn, fullWidth = true, english = english)
-        val bottomWeights = if (inputSettings.compactBottomRow) QwertyBottomRowWeights.Compact else QwertyBottomRowWeights.Standard
+        val bottomWeights = QwertyBottomRowWeights.Standard
         val punctCount = (if (defComma != null) 1 else 0) + (if (defPeriod != null) 1 else 0)
         val spaceWeight = bottomWeights.space + bottomWeights.punctuation * (1 - punctCount)
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            if (!inputSettings.compactBottomRow) {
-                StudioKeyCap(
-                    label = "!@#",
-                    weight = bottomWeights.mode * customStyle.widthScaleFor("symbol"),
-                    selected = activeFn == KeyFunctionTarget.SYMBOL,
-                    special = true,
-                    customStyle = customStyle,
-                    styleKeyId = "symbol",
-                    isDark = isDark,
-                    hidden = customStyle.isKeyHidden("symbol"),
-                ) {
-                    paintOrSelect("symbol") { selectedLetter = null; selectedFn = KeyFunctionTarget.SYMBOL.name }
-                }
+            StudioKeyCap(
+                label = "!@#",
+                weight = bottomWeights.mode * customStyle.widthScaleFor("symbol"),
+                selected = activeFn == KeyFunctionTarget.SYMBOL,
+                special = true,
+                customStyle = customStyle,
+                styleKeyId = "symbol",
+                isDark = isDark,
+                hidden = customStyle.isKeyHidden("symbol"),
+            ) {
+                paintOrSelect("symbol") { selectedLetter = null; selectedFn = KeyFunctionTarget.SYMBOL.name }
             }
             StudioKeyCap(
                 label = "123",
@@ -2646,10 +2495,6 @@ internal fun QwertyStudioTab(
                 KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings, customStyle, isDark)
                 KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
                 KeyFunctionTarget.NUMBER_ROW -> {
-                    StudioSwitchRow("数字行与字母一样高", "键盘总高度不变", inputSettings.numberRowFullHeight) {
-                        SettingsPreferences.setNumberRowFullHeight(context, it)
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SideSymbolEditor(SideSymbolTarget.NUMBER_ROW)
                 }
                 KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
@@ -2819,55 +2664,6 @@ internal fun QwertyStudioTab(
                     },
                 )
             }
-        }
-    }
-
-    // 26 键专属子选项
-    StudioPanelCard(title = "26 键通用手势与提示", scope = "26 键形态子选项") {
-        val zxcvDir = LetterSwipeBindings.directions.getValue(LetterSwipeBindings.upperDirection(reverseSwipe))
-        val zxcvOn = LetterSwipeBindings.hasEditPreset(swipes, reverseSwipe)
-        StudioSwitchRow(
-            title = "Z X C V 快捷编辑预设",
-            subtitle = "开启后在「${if (english) "英文" else "中文"} 26 键」上${zxcvDir} Z 撤销、X 剪切、C 复制、V 粘贴（对应上方角标方向，关闭可一键撤回）",
-            checked = zxcvOn,
-        ) { enabled ->
-            val next = if (enabled) {
-                LetterSwipeBindings.withEditPreset(swipes, reverseSwipe)
-            } else {
-                LetterSwipeBindings.withoutEditPreset(swipes, reverseSwipe)
-            }
-            persistLetter(
-                values,
-                next,
-                followOverrides,
-                notice = if (enabled) "已开启 Z X C V 快捷编辑预设" else "已关闭 Z X C V 快捷编辑预设",
-            )
-        }
-        StudioSwitchRow("启用角标符号输入", "关闭后只保留提示，不触发角标输入", inputSettings.cornerSymbolInput) {
-            inputSettings.copy(cornerSymbolInput = it).save(context)
-        }
-        if (inputSettings.cornerSymbolInput) {
-            Text("角标输入方式", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = inputSettings.symbolInputMode == SymbolInputMode.SWIPE_UP,
-                    onClick = { inputSettings.copy(symbolInputMode = SymbolInputMode.SWIPE_UP).save(context) },
-                    label = { Text("上下滑输入") },
-                )
-                FilterChip(
-                    selected = inputSettings.symbolInputMode == SymbolInputMode.LONG_PRESS,
-                    onClick = { inputSettings.copy(symbolInputMode = SymbolInputMode.LONG_PRESS).save(context) },
-                    label = { Text("长按输入") },
-                )
-            }
-            if (inputSettings.symbolInputMode == SymbolInputMode.SWIPE_UP) {
-                StudioSwitchRow("反转上下滑方向", "互换上滑和下滑对应的角标", inputSettings.reverseSymbolSwipe) {
-                    inputSettings.copy(reverseSymbolSwipe = it).save(context)
-                }
-            }
-        }
-        StudioSwitchRow("双拼键位提示", "在字母键上显示当前双拼方案韵母", inputSettings.doublePinyinKeyHints) {
-            inputSettings.copy(doublePinyinKeyHints = it).save(context)
         }
     }
 }
@@ -3338,9 +3134,6 @@ internal fun T9StudioTab(
                     valueRange = 0.1f..1f,
                     steps = 17,
                 ) { inputSettings.copy(symbolLongPressSeconds = (it * 20f).roundToInt() / 20f).save(context) }
-                StudioSwitchRow("点按弹出气泡（全局共用）", "同步影响所有键盘形态", inputSettings.showPressBubble) {
-                    SettingsPreferences.setShowPressBubble(context, it)
-                }
             }
             KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings)
             KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings, t9CustomStyle, isDark)
@@ -3395,11 +3188,6 @@ internal fun FourteenStudioTab(
             selected = inputSettings.numberRow,
             onClick = { SettingsPreferences.setNumberRowEnabled(context, !inputSettings.numberRow) },
             label = { Text("数字行") },
-        )
-        FilterChip(
-            selected = inputSettings.doublePinyinKeyHints,
-            onClick = { inputSettings.copy(doublePinyinKeyHints = !inputSettings.doublePinyinKeyHints).save(context) },
-            label = { Text("双拼键位提示") },
         )
         FilterChip(
             selected = inputSettings.evenMergedKeys,
@@ -3585,23 +3373,21 @@ internal fun FourteenStudioTab(
         val commaOn = inputSettings.qwertyCommaKey
         val periodOn = inputSettings.qwertyPeriodKey
         val (defComma, defPeriod) = spacePunctuationKeys(commaOn, periodOn, fullWidth = true, english = false)
-        val bottomWeights = if (inputSettings.compactBottomRow) QwertyBottomRowWeights.Compact else QwertyBottomRowWeights.Standard
+        val bottomWeights = QwertyBottomRowWeights.Standard
         val punctCount = (if (defComma != null) 1 else 0) + (if (defPeriod != null) 1 else 0)
         val spaceWeight = bottomWeights.space + bottomWeights.punctuation * (1 - punctCount)
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            if (!inputSettings.compactBottomRow) {
-                StudioKeyCap(
-                    label = "!@#",
-                    weight = bottomWeights.mode * customStyle.widthScaleFor("symbol"),
-                    selected = activeFn == KeyFunctionTarget.SYMBOL,
-                    special = true,
-                    customStyle = customStyle,
-                    styleKeyId = "symbol",
-                    isDark = isDark,
-                    hidden = customStyle.isKeyHidden("symbol"),
-                ) { paintOrSelect14("symbol") { selectedKey = null; selectedFn = KeyFunctionTarget.SYMBOL.name; statusMsg = "" } }
-            }
+            StudioKeyCap(
+                label = "!@#",
+                weight = bottomWeights.mode * customStyle.widthScaleFor("symbol"),
+                selected = activeFn == KeyFunctionTarget.SYMBOL,
+                special = true,
+                customStyle = customStyle,
+                styleKeyId = "symbol",
+                isDark = isDark,
+                hidden = customStyle.isKeyHidden("symbol"),
+            ) { paintOrSelect14("symbol") { selectedKey = null; selectedFn = KeyFunctionTarget.SYMBOL.name; statusMsg = "" } }
             StudioKeyCap(
                 label = "123",
                 weight = bottomWeights.mode * customStyle.widthScaleFor("number"),
@@ -3711,10 +3497,6 @@ internal fun FourteenStudioTab(
                 KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings, customStyle, isDark)
                 KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
                 KeyFunctionTarget.NUMBER_ROW -> {
-                    StudioSwitchRow("数字行与字母一样高", "键盘总高度不变", inputSettings.numberRowFullHeight) {
-                        SettingsPreferences.setNumberRowFullHeight(context, it)
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SideSymbolEditor(SideSymbolTarget.NUMBER_ROW)
                 }
                 KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
@@ -3934,11 +3716,6 @@ internal fun CustomLayoutStudioTab(
             selected = inputSettings.numberRow,
             onClick = { SettingsPreferences.setNumberRowEnabled(context, !inputSettings.numberRow) },
             label = { Text("数字行") },
-        )
-        FilterChip(
-            selected = inputSettings.doublePinyinKeyHints,
-            onClick = { inputSettings.copy(doublePinyinKeyHints = !inputSettings.doublePinyinKeyHints).save(context) },
-            label = { Text("双拼键位提示") },
         )
         FilterChip(
             selected = inputSettings.evenMergedKeys,
@@ -4168,23 +3945,21 @@ internal fun CustomLayoutStudioTab(
         val commaOn = inputSettings.qwertyCommaKey
         val periodOn = inputSettings.qwertyPeriodKey
         val (defComma, defPeriod) = spacePunctuationKeys(commaOn, periodOn, fullWidth = true, english = false)
-        val bottomWeights = if (inputSettings.compactBottomRow) QwertyBottomRowWeights.Compact else QwertyBottomRowWeights.Standard
+        val bottomWeights = QwertyBottomRowWeights.Standard
         val punctCount = (if (defComma != null) 1 else 0) + (if (defPeriod != null) 1 else 0)
         val spaceWeight = bottomWeights.space + bottomWeights.punctuation * (1 - punctCount)
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            if (!inputSettings.compactBottomRow) {
-                StudioKeyCap(
-                    label = "!@#",
-                    weight = bottomWeights.mode * customStyle.widthScaleFor("symbol"),
-                    selected = activeFn == KeyFunctionTarget.SYMBOL,
-                    special = true,
-                    customStyle = customStyle,
-                    styleKeyId = "symbol",
-                    isDark = isDark,
-                    hidden = customStyle.isKeyHidden("symbol"),
-                ) { paintOrSelectCustom("symbol") { selectedKey = null; selectedFn = KeyFunctionTarget.SYMBOL.name; swapSourceKey = null; msg = "" } }
-            }
+            StudioKeyCap(
+                label = "!@#",
+                weight = bottomWeights.mode * customStyle.widthScaleFor("symbol"),
+                selected = activeFn == KeyFunctionTarget.SYMBOL,
+                special = true,
+                customStyle = customStyle,
+                styleKeyId = "symbol",
+                isDark = isDark,
+                hidden = customStyle.isKeyHidden("symbol"),
+            ) { paintOrSelectCustom("symbol") { selectedKey = null; selectedFn = KeyFunctionTarget.SYMBOL.name; swapSourceKey = null; msg = "" } }
             StudioKeyCap(
                 label = "123",
                 weight = bottomWeights.mode * customStyle.widthScaleFor("number"),
@@ -4291,10 +4066,6 @@ internal fun CustomLayoutStudioTab(
                 KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings, customStyle, isDark)
                 KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
                 KeyFunctionTarget.NUMBER_ROW -> {
-                    StudioSwitchRow("数字行与字母一样高", "键盘总高度不变", inputSettings.numberRowFullHeight) {
-                        SettingsPreferences.setNumberRowFullHeight(context, it)
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SideSymbolEditor(SideSymbolTarget.NUMBER_ROW)
                 }
                 KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
@@ -5103,16 +4874,18 @@ private fun SpaceKeyPanel(
     } else {
         "长按：${active.label}（${"%.1f".format(inputSettings.cursorHoldSeconds)} 秒）"
     }
+    val switchTab = LocalZoneSwitchTab.current
     StudioJumpLinkRow(
         title = "空格键长按与手势行为",
-        subtitle = "当前：$holdSummary；前往「按键与手势」调整",
-        onClick = { navigate("${SettingsRoutes.LayoutDisplay}?page=gestures") },
+        subtitle = "当前：$holdSummary；前往本页「功能」标签调整",
+        onClick = { switchTab?.invoke("function") ?: navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")) },
     )
 }
 
 @Composable
 private fun DeleteKeyPanel(context: Context, tick: Int, inputSettings: KeyboardInputPreferences) {
     val navigate = LocalWorkshopNavigate.current
+    val switchTab = LocalZoneSwitchTab.current
     val skipAssoc = remember(tick) { SettingsPreferences.isDeleteSkipsAssociation(context) }
     val summary = buildList {
         if (inputSettings.swipeDistanceDelete) add("横滑连删已开")
@@ -5120,15 +4893,16 @@ private fun DeleteKeyPanel(context: Context, tick: Int, inputSettings: KeyboardI
         add("清空距离 ${inputSettings.clearSwipePercent.roundToInt()}%")
     }.joinToString(" / ")
     StudioJumpLinkRow(
-        title = "删除键滑动与联想行为",
-        subtitle = "当前：$summary；前往「按键与手势」调整",
-        onClick = { navigate("${SettingsRoutes.LayoutDisplay}?page=gestures") },
+        title = "删除键滑动与清空行为",
+        subtitle = "当前：$summary；前往本页「功能」标签调整",
+        onClick = { switchTab?.invoke("function") ?: navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")) },
     )
 }
 
 @Composable
 private fun ShiftKeyPanel(context: Context, inputSettings: KeyboardInputPreferences) {
     val navigate = LocalWorkshopNavigate.current
+    val switchTab = LocalZoneSwitchTab.current
     val summary = buildList {
         if (inputSettings.shiftTapLocks) add("点按锁定大写")
         if (inputSettings.shiftSyllableSplit) add("充当分词键")
@@ -5136,8 +4910,8 @@ private fun ShiftKeyPanel(context: Context, inputSettings: KeyboardInputPreferen
     }.joinToString(" / ").ifEmpty { "默认大小写切换" }
     StudioJumpLinkRow(
         title = "Shift 锁定与分词行为",
-        subtitle = "当前：$summary；前往「按键与手势」调整",
-        onClick = { navigate("${SettingsRoutes.LayoutDisplay}?page=gestures") },
+        subtitle = "当前：$summary；前往本页「功能」标签调整",
+        onClick = { switchTab?.invoke("function") ?: navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")) },
     )
 }
 
@@ -5309,20 +5083,6 @@ private fun SymbolKeyPanel(
             }
         }
     }
-
-    if (inputSettings.bottomLiftActions) {
-        StudioSwitchRow(
-            "合并符号数字并隐藏切换键",
-            "底排合并为 123 并居中延长空格（长按 123 打开符号面板）",
-            inputSettings.bottomLiftCompactBottomRow,
-        ) { inputSettings.copy(bottomLiftCompactBottomRow = it).save(context) }
-    } else {
-        Text(
-            text = "如需合并符号与数字键并延长空格，请先在「尺寸 -> 底部留白与快捷按钮」中开启快捷按钮。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
 }
 
 @Composable
@@ -5332,23 +5092,25 @@ private fun LanguageKeyPanel(
     customStyle: KeyCustomStyleConfig,
 ) {
     val navigate = LocalWorkshopNavigate.current
+    val switchTab = LocalZoneSwitchTab.current
     HideKeySwitchRow(context, "language", "🌐 语言切换", customStyle)
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     StudioJumpLinkRow(
         title = "长按语言键行为与触发时长",
-        subtitle = "当前：长按 ${"%.2f".format(inputSettings.languageMenuHoldSeconds)} 秒${if (inputSettings.languageKeyImePicker) "切系统输入法" else "开语言列表"}；前往「按键与手势」调整",
-        onClick = { navigate("${SettingsRoutes.LayoutDisplay}?page=gestures") },
+        subtitle = "当前：长按 ${"%.2f".format(inputSettings.languageMenuHoldSeconds)} 秒${if (inputSettings.languageKeyImePicker) "切系统输入法" else "开语言列表"}；前往本页「功能」标签调整",
+        onClick = { switchTab?.invoke("function") ?: navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")) },
     )
 }
 
 @Composable
 private fun EnterKeyPanel(context: Context, tick: Int) {
     val navigate = LocalWorkshopNavigate.current
+    val switchTab = LocalZoneSwitchTab.current
     val enterSends = remember(tick) { SettingsPreferences.isEnterSendsEnabled(context) }
     StudioJumpLinkRow(
         title = "回车键发送与换行行为",
-        subtitle = if (enterSends) "当前：点按直接发送，长按换行；前往「按键与手势」调整" else "当前：默认换行；前往「按键与手势」调整",
-        onClick = { navigate("${SettingsRoutes.LayoutDisplay}?page=gestures") },
+        subtitle = if (enterSends) "当前：点按直接发送，长按换行；前往本页「功能」标签调整" else "当前：默认换行；前往本页「功能」标签调整",
+        onClick = { switchTab?.invoke("function") ?: navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")) },
     )
 }
 

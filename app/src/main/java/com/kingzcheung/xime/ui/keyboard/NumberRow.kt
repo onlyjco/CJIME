@@ -16,32 +16,27 @@ import kotlin.math.roundToInt
  */
 internal const val NUMBER_ROW_HEIGHT_WEIGHT = 0.8f
 
-/** 数字行占几排高：默认矮一点；开了「数字行和字母一样高」（#444，默认关）就是整排。 */
-internal fun numberRowHeightWeight(fullHeight: Boolean): Float = if (fullHeight) 1f else NUMBER_ROW_HEIGHT_WEIGHT
-
 /** 开启数字行时自动增加的键盘高度（dp）：按字母区 4 排比例叠加，未开数字行或注音布局返回 0。 */
 internal fun numberRowExtraHeightDp(
     baseKeyboardHeightDp: Int,
     numberRow: Boolean,
-    fullHeight: Boolean,
     zhuyin: Boolean,
 ): Int {
     if (!numberRowShown(numberRow, zhuyin) || baseKeyboardHeightDp <= 0) return 0
     val bodyHeight = (baseKeyboardHeightDp - CANDIDATE_BAR_BASE_HEIGHT_DP).coerceAtLeast(0f)
-    return (bodyHeight * (numberRowHeightWeight(fullHeight) / 4f)).roundToInt()
+    return (bodyHeight * (NUMBER_ROW_HEIGHT_WEIGHT / 4f)).roundToInt()
 }
 
 /** 从含数字行的总高度还原 4 排基础高度（调节尺寸确认保存时使用，避免重复叠加）。 */
 internal fun stripNumberRowExtraHeightDp(
     totalKeyboardHeightDp: Int,
     numberRow: Boolean,
-    fullHeight: Boolean,
     zhuyin: Boolean,
 ): Int {
     if (!numberRowShown(numberRow, zhuyin) || totalKeyboardHeightDp <= 0) return totalKeyboardHeightDp
     val bar = CANDIDATE_BAR_BASE_HEIGHT_DP
     val body = (totalKeyboardHeightDp - bar).coerceAtLeast(0f)
-    val factor = 1f + numberRowHeightWeight(fullHeight) / 4f
+    val factor = 1f + NUMBER_ROW_HEIGHT_WEIGHT / 4f
     return (bar + body / factor).roundToInt()
 }
 

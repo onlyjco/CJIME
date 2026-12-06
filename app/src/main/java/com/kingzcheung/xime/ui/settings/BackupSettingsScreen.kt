@@ -1,6 +1,8 @@
 package com.kingzcheung.xime.ui.settings
 
+import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.twotone.ContentPaste
 import androidx.compose.material.icons.twotone.Download
 import androidx.compose.material.icons.twotone.Person
@@ -31,6 +35,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,6 +44,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.settings.BackupManager
+import com.kingzcheung.xime.settings.SkinExportOptions
+import com.kingzcheung.xime.settings.SkinImportPreview
+import com.kingzcheung.xime.settings.StudioSkinPackageManager
+import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,9 +62,71 @@ import java.util.Locale
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BackupSettingsContent(onBack: () -> Unit) {
+fun BackupSettingsContent(
+    onBack: () -> Unit,
+    onThemeChanged: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val customStyle = rememberKeyCustomStyleConfig()
+    var pkgPrefRev by remember { mutableIntStateOf(0) }
+    var showExportPkgDialog by remember { mutableStateOf(false) }
+    var pendingExportPkgOptions by remember { mutableStateOf<SkinExportOptions?>(null) }
+    var importPkgPreview by remember { mutableStateOf<SkinImportPreview?>(null) }
+    var pkgBusy by remember { mutableStateOf(false) }
+    var pkgMessage by remember { mutableStateOf<String?>(null) }
+
+    val savePkgLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        val opts = pendingExportPkgOptions
+        pendingExportPkgOptions = null
+        if (uri != null && opts != null) {
+            pkgBusy = true
+            pkgMessage = null
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    StudioSkinPackageManager.exportToUri(context, uri, customStyle, opts)
+                }
+                pkgBusy = false
+                res.onSuccess { stats ->
+                    val parts = buildList {
+                        if (stats.imageCount > 0) add("${stats.imageCount} 张贴图")
+                        if (stats.fontCount > 0) add("${stats.fontCount} 个字体")
+                        if (stats.layoutCount > 0) add("${stats.layoutCount} 个自定义布局")
+                    }
+                    val detail = if (parts.isEmpty()) "" else "（含 ${parts.joinToString("，")}）"
+                    pkgMessage = "配置包已导出$detail"
+                    Toast.makeText(context, pkgMessage, Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    pkgMessage = "导出失败：${err.message ?: "未知错误"}"
+                    Toast.makeText(context, pkgMessage, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    val pickImportPkgLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            pkgBusy = true
+            pkgMessage = null
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    StudioSkinPackageManager.inspectUri(context, uri)
+                }
+                pkgBusy = false
+                res.onSuccess { preview ->
+                    StudioSkinPackageManager.discardPreview(importPkgPreview)
+                    importPkgPreview = preview
+                }.onFailure { err ->
+                    pkgMessage = "无法读取配置包：${err.message ?: "格式错误"}"
+                    Toast.makeText(context, pkgMessage, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     // 和其他开关一样记住选择（以前只存在页面状态里，退出再进来就变回关）。
     var includePersonal by remember { mutableStateOf(BackupChoices.includePersonal(context)) }
     var includeClipboardHistory by remember { mutableStateOf(BackupChoices.includeClipboardHistory(context)) }
@@ -166,7 +237,7 @@ fun BackupSettingsContent(onBack: () -> Unit) {
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
-                title = { Text("备份与恢复", modifier = Modifier.settingsSearchTitleAnchor("备份与恢复")) },
+                title = { Text("备份与配置包", modifier = Modifier.settingsSearchTitleAnchor("备份与恢复")) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -191,7 +262,55 @@ fun BackupSettingsContent(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             SettingsSection(
-                title = "备份内容",
+                title = "皮肤与布局配置包（分享与局部导入）",
+                content = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = "按需勾选配色、贴图、主题留白、单键尺寸、字体或指定的自定义布局打包分享；导入时可局部套用，自定义布局自动避重名追加，不影响个人词库与剪贴板。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Button(
+                                onClick = { showExportPkgDialog = true },
+                                modifier = Modifier.weight(1f),
+                                enabled = !pkgBusy && !busy,
+                            ) {
+                                BusyIcon(pkgBusy) {
+                                    Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                                Text("导出 / 分享", modifier = Modifier.padding(start = 6.dp))
+                            }
+                            OutlinedButton(
+                                onClick = { pickImportPkgLauncher.launch(arrayOf("*/*")) },
+                                modifier = Modifier.weight(1f),
+                                enabled = !pkgBusy && !busy,
+                            ) {
+                                Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text("导入配置包", modifier = Modifier.padding(start = 6.dp))
+                            }
+                        }
+                        pkgMessage?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+            )
+
+            SettingsSection(
+                title = "整机备份与恢复（换机与完整迁移）",
                 content = {
                     SettingsToggleItem(
                         icon = Icons.TwoTone.Person,
@@ -271,6 +390,78 @@ fun BackupSettingsContent(onBack: () -> Unit) {
                 }
             )
         }
+    }
+
+    if (showExportPkgDialog) {
+        ZonePackageExportDialog(
+            context = context,
+            customStyle = customStyle,
+            prefRev = pkgPrefRev,
+            busy = pkgBusy,
+            onDismiss = { showExportPkgDialog = false },
+            onShare = { opts ->
+                showExportPkgDialog = false
+                pkgBusy = true
+                pkgMessage = null
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        StudioSkinPackageManager.exportForShare(context, customStyle, opts)
+                    }
+                    pkgBusy = false
+                    res.onSuccess { (shareUri, _) ->
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_STREAM, shareUri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(intent, "分享 CJIME 配置包")) }
+                    }.onFailure { err ->
+                        pkgMessage = "打包失败：${err.message ?: "未知错误"}"
+                        Toast.makeText(context, pkgMessage, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onSaveFile = { opts ->
+                showExportPkgDialog = false
+                pendingExportPkgOptions = opts
+                savePkgLauncher.launch(StudioSkinPackageManager.suggestedFileName(opts.skinName))
+            },
+        )
+    }
+
+    val activePkgPreview = importPkgPreview
+    if (activePkgPreview != null) {
+        ZonePackageImportDialog(
+            preview = activePkgPreview,
+            busy = pkgBusy,
+            onDismiss = {
+                StudioSkinPackageManager.discardPreview(activePkgPreview)
+                importPkgPreview = null
+            },
+            onConfirm = { opts ->
+                pkgBusy = true
+                pkgMessage = null
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        StudioSkinPackageManager.applyImportedPackageDetailed(context, activePkgPreview, opts)
+                    }
+                    pkgBusy = false
+                    importPkgPreview = null
+                    res.onSuccess { applied ->
+                        pkgPrefRev++
+                        onThemeChanged()
+                        val layoutHint = if (applied.importedLayoutNames.isNotEmpty()) {
+                            "，已导入布局：${applied.importedLayoutNames.joinToString("、")}"
+                        } else ""
+                        pkgMessage = "已导入「${activePkgPreview.skinName}」$layoutHint"
+                        Toast.makeText(context, pkgMessage, Toast.LENGTH_LONG).show()
+                    }.onFailure { err ->
+                        pkgMessage = "导入失败：${err.message ?: "未知错误"}"
+                        Toast.makeText(context, pkgMessage, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        )
     }
 }
 

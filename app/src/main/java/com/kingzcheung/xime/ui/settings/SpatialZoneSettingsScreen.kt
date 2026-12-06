@@ -84,7 +84,6 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.SkinExportOptions
 import com.kingzcheung.xime.settings.SkinImportOptions
 import com.kingzcheung.xime.settings.SkinImportPreview
-import com.kingzcheung.xime.settings.StudioBaselineSnapshot
 import com.kingzcheung.xime.settings.StudioSkinImageManager
 import com.kingzcheung.xime.settings.StudioSkinPackageManager
 import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
@@ -96,6 +95,7 @@ import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.QwertyStaggerMode
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
 import com.kingzcheung.xime.ui.keyboard.SpaceHoldAction
+import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.rememberSwipeHintsEnabled
 import com.kingzcheung.xime.ui.theme.KeyboardColorScheme
@@ -428,10 +428,6 @@ internal fun SpatialZoneSettingsScreen(
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    LaunchedEffect(context) {
-        StudioBaselineSnapshot.captureIfAbsent(context)
-    }
-
     val zoneTabs = remember(zone) {
         when (zone) {
             SettingsZone.PREEDIT -> listOf("display" to "显示与位置", "style" to "外观与纠错")
@@ -452,8 +448,6 @@ internal fun SpatialZoneSettingsScreen(
     var activeTabIdx by rememberSaveable(zone.key) { mutableIntStateOf(defaultTabIdx) }
     var previewExpanded by rememberSaveable(zone.key) { mutableStateOf(true) }
     var trialText by rememberSaveable { mutableStateOf("") }
-    var moreMenuOpen by remember { mutableStateOf(false) }
-    var confirmRestoreOpen by remember { mutableStateOf(false) }
     var glideCaptureOpen by remember { mutableStateOf(false) }
     var exportDialogOpen by remember { mutableStateOf(false) }
     var pendingExportOptions by remember { mutableStateOf(SkinExportOptions()) }
@@ -574,36 +568,16 @@ internal fun SpatialZoneSettingsScreen(
         )
     }
 
-    val hasCustomChanges = remember(prefRev, customStyle) {
-        StudioBaselineSnapshot.hasAnyTestChange(context, customStyle)
-    }
-
-    if (confirmRestoreOpen) {
-        AlertDialog(
-            onDismissRequest = { confirmRestoreOpen = false },
-            title = { Text("一键还原外观自定义？") },
-            text = { Text("将恢复视觉自定义调色、贴图、字体与单键覆盖到备份基线（不影响词库、方案、剪贴板和输入习惯）。") },
-            confirmButton = {
-                Button(onClick = {
-                    confirmRestoreOpen = false
-                    StudioBaselineSnapshot.restoreAll(context)
-                    AppFonts.setStudioFontOverride(null, null, null, forceReload = true)
-                    StudioSkinImageManager.clearMemoryCache()
-                    KeyboardThemes.reload(context)
-                    StudioBaselineSnapshot.captureIfAbsent(context)
-                    prefRev++
-                    onThemeChanged()
-                    android.widget.Toast.makeText(context, "已恢复外观基线", android.widget.Toast.LENGTH_SHORT).show()
-                }) { Text("立即还原") }
-            },
-            dismissButton = { TextButton(onClick = { confirmRestoreOpen = false }) { Text("取消") } },
-        )
-    }
-
     val currentTabKey = zoneTabs.getOrNull(activeTabIdx)?.first ?: zoneTabs.first().first
     val hideTopPreview = zone == SettingsZone.KEYBOARD && currentTabKey == "keys"
 
-    CompositionLocalProvider(LocalWorkshopNavigate provides onNavigate) {
+    CompositionLocalProvider(
+        LocalWorkshopNavigate provides onNavigate,
+        LocalZoneSwitchTab provides { targetKey ->
+            val idx = zoneTabs.indexOfFirst { it.first == targetKey }
+            if (idx >= 0) activeTabIdx = idx
+        },
+    ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
@@ -618,27 +592,6 @@ internal fun SpatialZoneSettingsScreen(
                         if (!hideTopPreview) {
                             TextButton(onClick = { previewExpanded = !previewExpanded }) {
                                 Text(if (previewExpanded) "收起预览" else "展开预览")
-                            }
-                        }
-                        Box {
-                            IconButton(onClick = { moreMenuOpen = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "更多")
-                            }
-                            DropdownMenu(expanded = moreMenuOpen, onDismissRequest = { moreMenuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("导出皮肤与布局配置包 (.zip)") },
-                                    onClick = { moreMenuOpen = false; exportDialogOpen = true },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("导入皮肤与布局配置包 (.zip)") },
-                                    onClick = { moreMenuOpen = false; launchImportPicker() },
-                                )
-                                if (hasCustomChanges) {
-                                    DropdownMenuItem(
-                                        text = { Text("一键还原外观自定义") },
-                                        onClick = { moreMenuOpen = false; confirmRestoreOpen = true },
-                                    )
-                                }
                             }
                         }
                     },
@@ -771,24 +724,29 @@ private fun PreeditZoneBody(
     customStyle: KeyCustomStyleConfig,
 ) {
     if (tabKey == "display") {
-        StudioPanelCard(title = "编码显示与位置", scope = "控制编码预览开关、展开候选显示、候选栏/输入框位置及独立形态") {
-            PreeditSettingsPanel(context, tick, inputSettings, scheme, isDark, customStyle)
+        StudioPanelCard(title = "编码显示与位置", scope = "控制编码预览开关、展开候选显示、候选栏/输入框位置及形态") {
+            PreeditSettingsPanel(
+                context = context,
+                tick = tick,
+                inputSettings = inputSettings,
+                scheme = scheme,
+                isDark = isDark,
+                customStyle = customStyle,
+                includeAppearanceCustomization = false,
+            )
         }
     } else {
         val showCorrectionMarks = remember(tick) { SettingsPreferences.showCorrectionMarks(context) }
-        val showLearnedMark = remember(tick) { SettingsPreferences.showLearnedMark(context) }
-        StudioPanelCard(title = "拼音纠错与读音标记", scope = "编码纠错提示与双拼原始编码展示") {
+        StudioPanelCard(title = "编码显示区独立外观", scope = "自定义贴边一体与悬浮编码区的尺寸、圆角、字体、颜色与背景图") {
+            PreeditAppearancePanel(context, inputSettings, scheme, isDark, customStyle)
+        }
+        StudioPanelCard(title = "拼音纠错与双拼编码", scope = "编码纠错提示与双拼原始编码展示") {
             DoublePinyinRawPreeditToggle()
             StudioSwitchRow(
                 title = "显示纠错标记",
                 subtitle = "在纠错候选旁显示改正后的拼音读音",
                 checked = showCorrectionMarks,
             ) { SettingsPreferences.setShowCorrectionMarks(context, it) }
-            StudioSwitchRow(
-                title = "显示个人学习标记",
-                subtitle = "在用户自造/高权重学习词旁显示小标记",
-                checked = showLearnedMark,
-            ) { SettingsPreferences.setShowLearnedMark(context, it) }
         }
     }
 }
@@ -816,8 +774,7 @@ private fun CandidateZoneBody(
             val deleteSkipAssoc = remember(tick) { SettingsPreferences.isDeleteSkipsAssociation(context) }
             val deleteRecovery = remember(tick) { SettingsPreferences.isDeleteRecovery(context) }
             val lockOrder = remember(tick) { SettingsPreferences.isLockWordOrder(context) }
-            val showCorrectionMarks = remember(tick) { SettingsPreferences.showCorrectionMarks(context) }
-            StudioPanelCard(title = "联想、纠错与词频", scope = "直接开关常用联想与纠错行为") {
+            StudioPanelCard(title = "联想、退格与词频", scope = "直接开关常用联想、删字恢复与词序锁定") {
                 StudioSwitchRow("智能词组联想", "选词上屏后在候选栏推荐后续衔接词", predictionOn) {
                     SettingsPreferences.setSmartPredictionEnabled(context, it)
                 }
@@ -829,12 +786,6 @@ private fun CandidateZoneBody(
                 }
                 StudioSwitchRow("锁定候选词序", "关闭动态调频，保持词典固定候选顺序", lockOrder) {
                     SettingsPreferences.setLockWordOrder(context, it)
-                }
-                StudioSwitchRow("邻键智能纠错（26键）", "打字略微偏键时自动纠正拼音", inputSettings.neighborCorrection) {
-                    inputSettings.copy(neighborCorrection = it).save(context)
-                }
-                StudioSwitchRow("显示纠错标记", "在纠错候选旁标出改正后的拼音", showCorrectionMarks) {
-                    SettingsPreferences.setShowCorrectionMarks(context, it)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 StudioJumpLinkRow(
@@ -966,10 +917,10 @@ private fun KeyboardZoneBody(
                 2 -> StudioPanelCard(title = "全自由调色板", scope = "逐区域调节背景、键帽、候选与强调色") {
                     StudioFullColorPalettePanel(context, scheme, isDark, customStyle)
                 }
-                3 -> StudioPanelCard(title = "文字、字号与自定义字体", scope = "键帽、候选与编码区字体独立配置") {
-                    StudioTypographyAndFontPanel(context, customStyle)
+                3 -> StudioPanelCard(title = "文字、字号、角标与自定义字体", scope = "键帽、候选、Emoji 大小、角标与字体统一配置") {
+                    StudioTypographyAndFontPanel(context, customStyle, inputSettings)
                 }
-                else -> StudioPanelCard(title = "主题、材质、键帽与字号", scope = "全局外观预设") {
+                else -> StudioPanelCard(title = "主题、材质与键帽形状", scope = "深浅色、配色、圆角与玻璃材质预设") {
                     SkinAndKeyLookPanel(
                         context = context,
                         tick = tick,
@@ -1041,18 +992,19 @@ private fun KeyboardFunctionTabBody(
     onNavigate: (String) -> Unit,
 ) {
     var fnSub by rememberSaveable { mutableIntStateOf(0) }
+    val safeFnSub = fnSub.coerceIn(0, 2)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        listOf(0 to "通用手势", 1 to "滑行输入", 2 to "26键与双拼", 3 to "9键/14键/笔画").forEach { (idx, label) ->
-            FilterChip(selected = fnSub == idx, onClick = { fnSub = idx }, label = { Text(label, maxLines = 1) })
+        listOf(0 to "通用手势", 1 to "滑行输入", 2 to "26 键与双拼").forEach { (idx, label) ->
+            FilterChip(selected = safeFnSub == idx, onClick = { fnSub = idx }, label = { Text(label, maxLines = 1) })
         }
     }
 
-    when (fnSub) {
+    when (safeFnSub) {
         0 -> {
             val enterSends = remember(tick) { SettingsPreferences.isEnterSendsEnabled(context) }
             val activeSpace = inputSettings.effectiveSpaceHold
@@ -1090,6 +1042,37 @@ private fun KeyboardFunctionTabBody(
                     }
                 }
             }
+            StudioPanelCard(title = "角标符号与边缘防误触", scope = "角标输入方式、滑动方向与屏幕边缘手势拦截") {
+                StudioSwitchRow("启用角标符号输入", "关闭后只保留键面提示，不触发角标输入", inputSettings.cornerSymbolInput) {
+                    inputSettings.copy(cornerSymbolInput = it).save(context)
+                }
+                if (inputSettings.cornerSymbolInput) {
+                    Text("角标输入方式", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = inputSettings.symbolInputMode == SymbolInputMode.SWIPE_UP,
+                            onClick = { inputSettings.copy(symbolInputMode = SymbolInputMode.SWIPE_UP).save(context) },
+                            label = { Text("上下滑输入") },
+                        )
+                        FilterChip(
+                            selected = inputSettings.symbolInputMode == SymbolInputMode.LONG_PRESS,
+                            onClick = { inputSettings.copy(symbolInputMode = SymbolInputMode.LONG_PRESS).save(context) },
+                            label = { Text("长按输入") },
+                        )
+                    }
+                    if (inputSettings.symbolInputMode == SymbolInputMode.SWIPE_UP) {
+                        StudioSwitchRow("反转上下滑方向", "互换上滑和下滑对应的角标", inputSettings.reverseSymbolSwipe) {
+                            inputSettings.copy(reverseSymbolSwipe = it).save(context)
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                StudioSwitchRow(
+                    title = "按键区防边缘返回误触",
+                    subtitle = "拦截屏幕左右边缘返回手势，避免点贴边字母时误返回",
+                    checked = inputSettings.edgeGestureExclusion,
+                ) { inputSettings.copy(edgeGestureExclusion = it).save(context) }
+            }
             StudioPanelCard(title = "删除、回车、Shift 与语言键", scope = "各功能键滑动与点按行为") {
                 StudioSwitchRow("删除键左右滑动连删", "按住删除键左右滑批量删字", inputSettings.swipeDistanceDelete) {
                     inputSettings.copy(swipeDistanceDelete = it).save(context)
@@ -1120,9 +1103,6 @@ private fun KeyboardFunctionTabBody(
                 StudioSwitchRow("Shift 充当分词键", "中文打字中按 Shift 插入分词符", inputSettings.shiftSyllableSplit) {
                     inputSettings.copy(shiftSyllableSplit = it).save(context)
                 }
-                StudioSwitchRow("符号键按住当 Ctrl 快捷键", "按住 !@# 组合字母触发复制/粘贴/撤销等快捷键", inputSettings.symbolKeyCtrlEnabled) {
-                    inputSettings.copy(symbolKeyCtrlEnabled = it).save(context)
-                }
                 StudioSwitchRow("长按语言键切系统输入法", "弹出系统输入法选择框而非语言列表", inputSettings.languageKeyImePicker) {
                     inputSettings.copy(languageKeyImePicker = it).save(context)
                 }
@@ -1152,7 +1132,7 @@ private fun KeyboardFunctionTabBody(
                 StudioSwitchRow("个人中文滑行自学习", "根据你的指法习惯自动微调中文滑行轨迹权重", inputSettings.personalChineseGlideLearning) {
                     inputSettings.copy(personalChineseGlideLearning = it).save(context)
                 }
-                StudioSwitchRow("退格整词删除滑行结果", "刚滑行上屏的词按一次退格整词删掉", inputSettings.deleteChineseGlideCharacter) {
+                StudioSwitchRow("逐字删除中文滑行", "按退格一次只删掉滑行输入的一个字", inputSettings.deleteChineseGlideCharacter) {
                     inputSettings.copy(deleteChineseGlideCharacter = it).save(context)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1166,8 +1146,8 @@ private fun KeyboardFunctionTabBody(
                 )
             }
         }
-        2 -> {
-            StudioPanelCard(title = "26 键与双拼专属功能", scope = "中英混输、错位、标点与双拼辅助") {
+        else -> {
+            StudioPanelCard(title = "26 键与双拼专属功能", scope = "中英混输、邻键纠错、双拼辅助与错位") {
                 StudioSwitchRow("中文全拼中英混输", "中文 26 键直接连打英文单词（如 nihaohello）", inputSettings.mixedInput) {
                     inputSettings.copy(mixedInput = it).save(context)
                 }
@@ -1177,17 +1157,11 @@ private fun KeyboardFunctionTabBody(
                 StudioSwitchRow("双拼邻键纠错", "双拼 26 键开启邻键纠错", inputSettings.doublePinyinCorrection) {
                     inputSettings.copy(doublePinyinCorrection = it).save(context)
                 }
-                StudioSwitchRow("双拼键位提示", "在 26 键上显示当前双拼方案的声韵母提示", inputSettings.doublePinyinKeyHints) {
+                StudioSwitchRow("双拼键位提示", "在字母键上显示当前双拼方案的声韵母提示", inputSettings.doublePinyinKeyHints) {
                     inputSettings.copy(doublePinyinKeyHints = it).save(context)
                 }
                 StudioSwitchRow("微软双拼 ing 放 Shift 键", "无需独立分号键，声母后按 Shift 输入 ing", inputSettings.doublePinyinSemicolonOnShift) {
                     inputSettings.copy(doublePinyinSemicolonOnShift = it).save(context)
-                }
-                StudioSwitchRow("显示逗号键", "空格左侧保留逗号键", inputSettings.qwertyCommaKey) {
-                    inputSettings.copy(qwertyCommaKey = it).save(context)
-                }
-                StudioSwitchRow("显示句号键", "空格右侧保留句号键", inputSettings.qwertyPeriodKey) {
-                    inputSettings.copy(qwertyPeriodKey = it).save(context)
                 }
                 StudioSwitchRow("逗号键分词", "打拼音时用逗号键左下角插入分词符", inputSettings.syllableSplitKey) {
                     inputSettings.copy(syllableSplitKey = it).save(context)
@@ -1207,31 +1181,6 @@ private fun KeyboardFunctionTabBody(
                             label = { Text(mode.label) },
                         )
                     }
-                }
-            }
-        }
-        else -> {
-            StudioPanelCard(title = "9 键、14 键与笔画专属功能", scope = "拂动选字母、合并键均匀排布与大回车") {
-                StudioSwitchRow("九键拂动选字母", "九键数字格按方向拂动直接输入指定字母", inputSettings.t9FlickLetters) {
-                    inputSettings.copy(t9FlickLetters = it).save(context)
-                }
-                StudioSwitchRow("显示拂动方向盘", "按住支持拂动的按键时弹出方向选择圆盘", inputSettings.flickDirectionDisc) {
-                    inputSettings.copy(flickDirectionDisc = it).save(context)
-                }
-                StudioSwitchRow("九键去掉 0 键合并大回车", "回车占两格高度，0 改为回车上滑", inputSettings.t9MergeZeroIntoEnter) {
-                    inputSettings.copy(t9MergeZeroIntoEnter = it).save(context)
-                }
-                StudioSwitchRow("14 键左右滑选字母", "合并键左滑前字母、右滑后字母", inputSettings.fourteenLetterSwipe) {
-                    inputSettings.copy(fourteenLetterSwipe = it).save(context)
-                }
-                StudioSwitchRow("合并键均匀排布", "14 键与自定义合并键更紧凑均匀", inputSettings.evenMergedKeys) {
-                    inputSettings.copy(evenMergedKeys = it).save(context)
-                }
-                StudioSwitchRow("笔画去掉 0 键合并大回车", "笔画键盘回车占两格高度", inputSettings.strokeMergeZeroIntoEnter) {
-                    inputSettings.copy(strokeMergeZeroIntoEnter = it).save(context)
-                }
-                StudioSwitchRow("数字键盘互换符号与返回键", "左下角互换 !@# 与返回主键盘按钮", inputSettings.numberKeyboardSwapSymbolReturn) {
-                    inputSettings.copy(numberKeyboardSwapSymbolReturn = it).save(context)
                 }
             }
         }
@@ -1397,11 +1346,6 @@ private fun BottomLiftZoneBody(
                     checked = inputSettings.bottomLiftCursorLongPressSelect,
                 ) { inputSettings.copy(bottomLiftCursorLongPressSelect = it).save(context) }
             }
-            StudioSwitchRow(
-                title = "按键区防边缘返回误触",
-                subtitle = "拦截屏幕左右边缘返回手势，避免点贴边字母时误返回",
-                checked = inputSettings.edgeGestureExclusion,
-            ) { inputSettings.copy(edgeGestureExclusion = it).save(context) }
         }
     }
 }

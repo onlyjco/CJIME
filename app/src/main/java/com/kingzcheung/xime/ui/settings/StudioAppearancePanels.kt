@@ -361,6 +361,7 @@ internal fun StudioFullColorPalettePanel(
 internal fun StudioTypographyAndFontPanel(
     context: Context,
     customStyle: KeyCustomStyleConfig,
+    inputSettings: com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences? = null,
 ) {
     val scope = rememberCoroutineScope()
     val typo = customStyle.typography
@@ -667,6 +668,94 @@ internal fun StudioTypographyAndFontPanel(
             valueRange = StudioTypographyConfig.MIN_TEXT_SCALE..StudioTypographyConfig.MAX_SUB_TEXT_SCALE,
             steps = 17,
         )
+    }
+
+    if (inputSettings != null) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        val emojiPct = (inputSettings.emojiSizeScale * 100f / 5f).roundToInt() * 5
+        StudioSliderRow(
+            title = "Emoji 显示大小",
+            valueLabel = "$emojiPct%",
+            value = emojiPct.toFloat().coerceIn(75f, 220f),
+            valueRange = 75f..220f,
+            steps = 28,
+        ) {
+            val snapped = (it / 5f).roundToInt() * 5 / 100f
+            inputSettings.copy(emojiSizeScale = snapped).save(context)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val previewSp = (20f * inputSettings.emojiSizeScale).coerceIn(14f, 44f).sp
+            listOf("😀", "😂", "❤️", "👍", "✨").forEach { sample ->
+                Text(sample, fontSize = previewSp)
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        Text("键帽字母大小写（只改显示）", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = !inputSettings.uppercaseKeyLabels && !inputSettings.chineseUppercaseKeyLabels,
+                onClick = { inputSettings.copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = false).save(context) },
+                label = { Text("默认（跟随 Shift）") },
+            )
+            FilterChip(
+                selected = inputSettings.uppercaseKeyLabels,
+                onClick = { inputSettings.copy(uppercaseKeyLabels = true, chineseUppercaseKeyLabels = false).save(context) },
+                label = { Text("一律大写") },
+            )
+            FilterChip(
+                selected = !inputSettings.uppercaseKeyLabels && inputSettings.chineseUppercaseKeyLabels,
+                onClick = { inputSettings.copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = true).save(context) },
+                label = { Text("仅中文大写") },
+            )
+        }
+
+        StudioSwitchRow("隐藏功能键提示字", "空格不写方案名，删除键不写「清空」", inputSettings.hideFunctionKeyHints) {
+            inputSettings.copy(hideFunctionKeyHints = it).save(context)
+        }
+        StudioSliderRow(
+            title = "角标不透明度",
+            valueLabel = "${(inputSettings.cornerHintOpacity * 100).roundToInt()}%",
+            value = inputSettings.cornerHintOpacity,
+            valueRange = 0.1f..1.0f,
+            steps = 17,
+        ) { inputSettings.copy(cornerHintOpacity = (it * 20f).roundToInt() / 20f).save(context) }
+
+        Text("上角标水平位置", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                KeyCustomStyleConfig.CORNER_ALIGN_START to "靠左",
+                KeyCustomStyleConfig.CORNER_ALIGN_CENTER to "居中",
+                KeyCustomStyleConfig.CORNER_ALIGN_END to "靠右（默认）",
+            ).forEach { (align, label) ->
+                val selected = (customStyle.upCornerAlign ?: KeyCustomStyleConfig.CORNER_ALIGN_END) == align
+                FilterChip(
+                    selected = selected,
+                    onClick = { KeyCustomStyleStore.save(context, customStyle.withCornerAlign(up = align)) },
+                    label = { Text(label) },
+                )
+            }
+        }
+
+        Text("下角标水平位置", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                KeyCustomStyleConfig.CORNER_ALIGN_START to "靠左（默认）",
+                KeyCustomStyleConfig.CORNER_ALIGN_CENTER to "居中",
+                KeyCustomStyleConfig.CORNER_ALIGN_END to "靠右",
+            ).forEach { (align, label) ->
+                val selected = (customStyle.downCornerAlign ?: KeyCustomStyleConfig.CORNER_ALIGN_START) == align
+                FilterChip(
+                    selected = selected,
+                    onClick = { KeyCustomStyleStore.save(context, customStyle.withCornerAlign(down = align)) },
+                    label = { Text(label) },
+                )
+            }
+        }
     }
 }
 

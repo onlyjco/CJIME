@@ -2552,9 +2552,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val defaultBottomPadding = if (!editingFixedBottom) 0 else minimumBottomDp
                 val geometryBottomSpace = if (state.isFloatingMode) floatingMinY else
                     state.keyboardBottomPaddingDp + activeBottomDp
-                // 显式读取数字行开关，确保切换数字行或全高数字行时立刻触发重组并重算键盘高度。
+                // 显式读取数字行开关，确保切换数字行时立刻触发重组并重算键盘高度。
                 @Suppress("UNUSED_VARIABLE")
-                val numberRowHeightTrigger = keyboardPrefs.numberRow to keyboardPrefs.numberRowFullHeight
+                val numberRowHeightTrigger = keyboardPrefs.numberRow
                 val protectedSize = resolveKeyboardSize(screenWidthDp, effectiveScreenH, geometryBottomSpace, state)
                 val resetSize = resolveKeyboardSize(screenWidthDp, effectiveScreenH,
                     if (state.isFloatingMode) floatingMinY else previewInsetDp + defaultBottomPadding,
@@ -3159,7 +3159,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                        val baseHeightToSave = if (numberRowActive) {
                                            com.kingzcheung.xime.ui.keyboard.stripNumberRowExtraHeightDp(
                                                newHeight, true,
-                                               SettingsPreferences.isNumberRowFullHeight(this@XimeInputMethodService),
                                                zhuyin = false,
                                            )
                                        } else newHeight
@@ -3497,12 +3496,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC,
             com.kingzcheung.xime.settings.LayoutKind.MERGED,
         ) && SettingsPreferences.isNumberRowEnabled(this)
-        val numberRowFull = if (numberRowActive) SettingsPreferences.isNumberRowFullHeight(this) else false
         val numberRowExtra = if (numberRowActive && !preview) {
-            com.kingzcheung.xime.ui.keyboard.numberRowExtraHeightDp(height, true, numberRowFull, zhuyin = false)
+            com.kingzcheung.xime.ui.keyboard.numberRowExtraHeightDp(height, true, zhuyin = false)
         } else 0
         val numberRowMaxExtra = if (numberRowActive) {
-            com.kingzcheung.xime.ui.keyboard.numberRowExtraHeightDp(heightBounds.last, true, numberRowFull, zhuyin = false)
+            com.kingzcheung.xime.ui.keyboard.numberRowExtraHeightDp(heightBounds.last, true, zhuyin = false)
         } else 0
         val maximumHeight = (heightBounds.last + numberRowMaxExtra).coerceAtMost(availableHeight)
         val requestedHeight = (height + numberRowExtra).coerceIn(heightBounds.first.coerceAtMost(maximumHeight)..maximumHeight)

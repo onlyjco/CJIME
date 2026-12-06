@@ -860,7 +860,7 @@ data class KeyCustomStyleConfig(
         const val MIN_INSET_DP = -1.5f
         const val MAX_INSET_DP = 8.0f
         const val MIN_ROW_HEIGHT_SCALE = 0.7f
-        const val MAX_ROW_HEIGHT_SCALE = 1.4f
+        const val MAX_ROW_HEIGHT_SCALE = 1.65f
 
         const val ROW_NUM = "num"
         const val ROW_0 = "row0"

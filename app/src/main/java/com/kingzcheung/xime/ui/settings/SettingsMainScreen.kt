@@ -2,16 +2,11 @@ package com.kingzcheung.xime.ui.settings
 
 import android.content.Intent
 import android.content.SharedPreferences
-import android.net.Uri
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,16 +20,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.twotone.MenuBook
-import androidx.compose.material.icons.outlined.DashboardCustomize
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.twotone.AppSettingsAlt
 import androidx.compose.material.icons.twotone.Backup
 import androidx.compose.material.icons.twotone.CloudDownload
@@ -47,14 +37,10 @@ import androidx.compose.material.icons.twotone.Language
 import androidx.compose.material.icons.twotone.MoreHoriz
 import androidx.compose.material.icons.twotone.Storefront
 import androidx.compose.material.icons.twotone.ToggleOn
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
@@ -68,7 +54,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,14 +73,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.kingzcheung.xime.R
 import com.kingzcheung.xime.settings.SettingsPreferences
-import com.kingzcheung.xime.settings.SkinExportOptions
-import com.kingzcheung.xime.settings.SkinImportPreview
-import com.kingzcheung.xime.settings.StudioSkinPackageManager
 import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(
@@ -125,7 +106,6 @@ fun SettingsMainContent(
     onThemeChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var entryStatus by remember { mutableStateOf(readMainEntryStatus(context)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -160,60 +140,6 @@ fun SettingsMainContent(
         }
     }
 
-    // 皮肤与布局配置包导出 / 导入状态
-    var showOverflowMenu by remember { mutableStateOf(false) }
-    var showExportDialog by remember { mutableStateOf(false) }
-    var pendingExportOptions by remember { mutableStateOf<SkinExportOptions?>(null) }
-    var importPreview by remember { mutableStateOf<SkinImportPreview?>(null) }
-    var packageBusy by remember { mutableStateOf(false) }
-
-    val savePackageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip"),
-    ) { uri ->
-        val opts = pendingExportOptions
-        pendingExportOptions = null
-        if (uri != null && opts != null) {
-            packageBusy = true
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    StudioSkinPackageManager.exportToUri(context, uri, customStyle, opts)
-                }
-                packageBusy = false
-                res.onSuccess { stats ->
-                    val parts = buildList {
-                        if (stats.imageCount > 0) add("${stats.imageCount} 张贴图")
-                        if (stats.fontCount > 0) add("${stats.fontCount} 个字体")
-                        if (stats.layoutCount > 0) add("${stats.layoutCount} 个自定义布局")
-                    }
-                    val detail = if (parts.isEmpty()) "" else "（含 ${parts.joinToString("，")}）"
-                    Toast.makeText(context, "已导出配置包$detail", Toast.LENGTH_LONG).show()
-                }.onFailure { err ->
-                    Toast.makeText(context, "导出失败：${err.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-
-    val pickImportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            packageBusy = true
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    StudioSkinPackageManager.inspectUri(context, uri)
-                }
-                packageBusy = false
-                res.onSuccess { preview ->
-                    StudioSkinPackageManager.discardPreview(importPreview)
-                    importPreview = preview
-                }.onFailure { err ->
-                    Toast.makeText(context, "无法读取配置包：${err.message ?: "格式错误"}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val imeBottomDp = with(density) { imeBottomPx.toDp() }
@@ -233,40 +159,6 @@ fun SettingsMainContent(
                 },
                 actions = {
                     TypingStatsTitleEntry { onNavigateToRoute(SettingsRoutes.TypingStats) }
-                    Box {
-                        IconButton(onClick = { showOverflowMenu = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作")
-                        }
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("导出皮肤与布局配置包") },
-                                leadingIcon = { Icon(Icons.Outlined.FileUpload, contentDescription = null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showExportDialog = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("导入配置包 (.zip)") },
-                                leadingIcon = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    pickImportLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("自定义布局管理") },
-                                leadingIcon = { Icon(Icons.Outlined.DashboardCustomize, contentDescription = null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    context.startActivity(Intent(context, com.kingzcheung.xime.CustomLayoutActivity::class.java))
-                                },
-                            )
-                        }
-                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -386,37 +278,6 @@ fun SettingsMainContent(
                     )
                 }
 
-                // 皮肤/布局配置包与自定义布局快捷操作条
-                item(key = "quick_actions") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = { showExportDialog = true },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        ) {
-                            Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("导出配置包", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                pickImportLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                            },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        ) {
-                            Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("导入配置包", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        }
-                    }
-                }
-
                 // 非空间功能模块：键盘下方双列紧凑卡片入口
                 item(key = "non_spatial_header") {
                     Text(
@@ -478,14 +339,14 @@ fun SettingsMainContent(
                         ),
                         HomeModuleItem(
                             icon = Icons.TwoTone.Backup,
-                            title = "备份与恢复",
-                            subtitle = "整机配置导出迁移",
+                            title = "备份与配置包",
+                            subtitle = "整机备份、皮肤与布局分享",
                             onClick = onNavigateToBackup,
                         ),
                         HomeModuleItem(
                             icon = Icons.TwoTone.MoreHoriz,
-                            title = stringResource(R.string.item_other_title),
-                            subtitle = "性能、省电与统计",
+                            title = "通用与系统",
+                            subtitle = "界面语言、保活与打字统计",
                             onClick = { onNavigateToRoute(SettingsRoutes.Other) },
                         ),
                         HomeModuleItem(
@@ -517,73 +378,6 @@ fun SettingsMainContent(
                 }
             }
         }
-    }
-
-    if (showExportDialog) {
-        ZonePackageExportDialog(
-            context = context,
-            customStyle = customStyle,
-            prefRev = prefRev,
-            busy = packageBusy,
-            onDismiss = { showExportDialog = false },
-            onShare = { opts ->
-                showExportDialog = false
-                packageBusy = true
-                scope.launch {
-                    val res = withContext(Dispatchers.IO) {
-                        StudioSkinPackageManager.exportForShare(context, customStyle, opts)
-                    }
-                    packageBusy = false
-                    res.onSuccess { (shareUri, _) ->
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/zip"
-                            putExtra(Intent.EXTRA_STREAM, shareUri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        runCatching { context.startActivity(Intent.createChooser(intent, "分享 CJIME 配置包")) }
-                    }.onFailure { err ->
-                        Toast.makeText(context, "打包失败：${err.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
-                    }
-                }
-            },
-            onSaveFile = { opts ->
-                showExportDialog = false
-                pendingExportOptions = opts
-                savePackageLauncher.launch(StudioSkinPackageManager.suggestedFileName(opts.skinName))
-            },
-        )
-    }
-
-    val preview = importPreview
-    if (preview != null) {
-        ZonePackageImportDialog(
-            preview = preview,
-            busy = packageBusy,
-            onDismiss = {
-                StudioSkinPackageManager.discardPreview(preview)
-                importPreview = null
-            },
-            onConfirm = { opts ->
-                packageBusy = true
-                scope.launch {
-                    val res = withContext(Dispatchers.IO) {
-                        StudioSkinPackageManager.applyImportedPackageDetailed(context, preview, opts)
-                    }
-                    packageBusy = false
-                    importPreview = null
-                    res.onSuccess { applied ->
-                        prefRev++
-                        onThemeChanged()
-                        val layoutHint = if (applied.importedLayoutNames.isNotEmpty()) {
-                            "，已导入布局：${applied.importedLayoutNames.joinToString("、")}"
-                        } else ""
-                        Toast.makeText(context, "已导入「${preview.skinName}」$layoutHint", Toast.LENGTH_LONG).show()
-                    }.onFailure { err ->
-                        Toast.makeText(context, "导入失败：${err.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
-                    }
-                }
-            },
-        )
     }
 }
 

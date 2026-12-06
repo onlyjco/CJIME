@@ -129,22 +129,4 @@ class CustomKeySoundManagerTest {
         assertEquals("青轴 3", CustomKeySoundManager.uniquePackName("青轴", listOf("青轴", "青轴 2")))
         assertEquals("pack_a__b", CustomKeySoundManager.sanitizePackId("pack/a..b"))
     }
-
-    @Test
-    fun studioBaselineWhitelistProtectsInputHabitsAndRestoresVisualAppearanceOnly() {
-        assertTrue(StudioBaselineSnapshot.isManagedUiPrefKey("keyboard_theme"))
-        assertTrue(StudioBaselineSnapshot.isManagedUiPrefKey("dark_mode"))
-        assertTrue(StudioBaselineSnapshot.isManagedUiPrefKey("frosted_glass_enabled"))
-        assertTrue(StudioBaselineSnapshot.isManagedUiPrefKey("key_gap_light_enabled"))
-        assertTrue(StudioBaselineSnapshot.isManagedUiPrefKey("key_text_scale"))
-        assertTrue(StudioBaselineSnapshot.isManagedUiPrefKey(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.EMOJI_SIZE_SCALE_KEY))
-
-        assertFalse(StudioBaselineSnapshot.isManagedUiPrefKey("keyboard_height_dp"))
-        assertFalse(StudioBaselineSnapshot.isManagedUiPrefKey(SettingsPreferences.KEY_WIDE_KEYS))
-        assertFalse(StudioBaselineSnapshot.isManagedUiPrefKey(SettingsPreferences.KEY_NUMBER_ROW))
-        assertFalse(StudioBaselineSnapshot.isManagedUiPrefKey(SettingsPreferences.KEY_ENTER_SENDS))
-        assertFalse(StudioBaselineSnapshot.isManagedUiPrefKey("smart_prediction_enabled"))
-        assertFalse(StudioBaselineSnapshot.isManagedUiPrefKey("custom_key_sound_packs_v2"))
-        assertFalse(StudioBaselineSnapshot.isManagedUiPrefKey("letter_swipes_zh"))
-    }
 }

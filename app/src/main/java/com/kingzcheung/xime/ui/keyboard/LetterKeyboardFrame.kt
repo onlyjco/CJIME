@@ -104,9 +104,7 @@ internal fun letterKeyboardColumns(rows: List<List<String>>, fourteenKey: Boolea
 internal fun letterKeyboardBottomRow(
     rows: List<List<String>>,
     fourteenKey: Boolean,
-    compact: Boolean = false,
-): QwertyBottomRowWeights =
-    if (compact) QwertyBottomRowWeights.Compact else QwertyBottomRowWeights.Standard
+): QwertyBottomRowWeights = QwertyBottomRowWeights.Standard
 
 /**
  * 第一行一格的宽度（dp），给 xime.custom.yaml 的 geometry.middle_row_inset 当单位：

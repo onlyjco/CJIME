@@ -137,14 +137,13 @@ data class SkinPackageAppearance(
     val bottomLiftActions: Boolean? = null,
     val bottomLiftLeftAction: String? = null,
     val bottomLiftRightAction: String? = null,
-    val bottomLiftCompactBottomRow: Boolean? = null,
     val bottomLiftCursor: Boolean? = null,
     val bottomLiftCursorLongPressSelect: Boolean? = null,
 ) {
     val hasBottomLiftSettings: Boolean
         get() = bottomPosition != null || bottomAdjustmentDp != null ||
             bottomLiftActions != null || bottomLiftLeftAction != null || bottomLiftRightAction != null ||
-            bottomLiftCompactBottomRow != null || bottomLiftCursor != null || bottomLiftCursorLongPressSelect != null
+            bottomLiftCursor != null || bottomLiftCursorLongPressSelect != null
 
     fun toJson(): JSONObject = JSONObject().apply {
         themeId?.let { put("themeId", it) }
@@ -167,7 +166,6 @@ data class SkinPackageAppearance(
         bottomLiftActions?.let { put("bottomLiftActions", it) }
         bottomLiftLeftAction?.let { put("bottomLiftLeftAction", it) }
         bottomLiftRightAction?.let { put("bottomLiftRightAction", it) }
-        bottomLiftCompactBottomRow?.let { put("bottomLiftCompactBottomRow", it) }
         bottomLiftCursor?.let { put("bottomLiftCursor", it) }
         bottomLiftCursorLongPressSelect?.let { put("bottomLiftCursorLongPressSelect", it) }
     }
@@ -200,7 +198,6 @@ data class SkinPackageAppearance(
                 bottomLiftActions = optBool("bottomLiftActions"),
                 bottomLiftLeftAction = optStr("bottomLiftLeftAction"),
                 bottomLiftRightAction = optStr("bottomLiftRightAction"),
-                bottomLiftCompactBottomRow = optBool("bottomLiftCompactBottomRow"),
                 bottomLiftCursor = optBool("bottomLiftCursor"),
                 bottomLiftCursorLongPressSelect = optBool("bottomLiftCursorLongPressSelect"),
             )
@@ -230,7 +227,6 @@ data class SkinPackageAppearance(
                 bottomLiftActions = input.bottomLiftActions,
                 bottomLiftLeftAction = input.bottomLiftLeftAction.id,
                 bottomLiftRightAction = input.bottomLiftRightAction.id,
-                bottomLiftCompactBottomRow = input.bottomLiftCompactBottomRow,
                 bottomLiftCursor = input.bottomLiftCursor,
                 bottomLiftCursorLongPressSelect = input.bottomLiftCursorLongPressSelect,
             )
@@ -849,7 +845,6 @@ object StudioSkinPackageManager {
                         bottomLiftRightAction = app.bottomLiftRightAction?.let {
                             com.kingzcheung.xime.ui.keyboard.BottomLiftAction.fromId(it, curInput.bottomLiftRightAction)
                         } ?: curInput.bottomLiftRightAction,
-                        bottomLiftCompactBottomRow = app.bottomLiftCompactBottomRow ?: curInput.bottomLiftCompactBottomRow,
                         bottomLiftCursor = app.bottomLiftCursor ?: curInput.bottomLiftCursor,
                         bottomLiftCursorLongPressSelect = app.bottomLiftCursorLongPressSelect ?: curInput.bottomLiftCursorLongPressSelect,
                     )

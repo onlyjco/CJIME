@@ -364,7 +364,10 @@ fun SettingsScreen(
             OtherSettingsContent(onBack = { navController.popBackStack() }, onNavigateToRoute = { navController.navigate(it) })
         }
         composable(SettingsRoutes.Backup) {
-            BackupSettingsContent(onBack = { navController.popBackStack() })
+            BackupSettingsContent(
+                onBack = { navController.popBackStack() },
+                onThemeChanged = onThemeChanged,
+            )
         }
         composable(SettingsRoutes.About) {
             AboutContent(
