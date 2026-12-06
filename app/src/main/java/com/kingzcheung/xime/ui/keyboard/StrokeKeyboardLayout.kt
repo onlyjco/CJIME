@@ -410,11 +410,21 @@ private fun StrokeKeyboardContent(
     // 符号面板统一阴影（与九键左栏候选面板同款样式）
     val density = LocalDensity.current
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
-    val symbolPanelShadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, keyBackgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
+    val customStyleForRail = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDarkForRail = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val railSkin = customStyleForRail.resolveSideRailSkin("side_stroke", customStyleDarkForRail, keyBackgroundColor, keyTextColor)
+    val railSkinBg = railSkin?.first
+    val railTextColor = railSkin?.second ?: keyTextColor
+    val railSkinImageFile = customStyleForRail.resolveKeyImageFile("side_stroke", customStyleDarkForRail)
+    val railSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(railSkinImageFile)
+    val railSkinImageAlpha = customStyleForRail.resolveKeyImageAlpha("side_stroke", customStyleDarkForRail)
+    val railCorner = if (KeyShapes.current.isSeamless) 0.dp else customStyleForRail.resolveCornerRadius("side_stroke", LocalKeyCornerRadius.current)
+    val effectiveRailShadowBase = railSkinBg ?: keyBackgroundColor
+    val symbolPanelShadowModifier = remember(shadowEnabled, shadowElevation, railCorner, KeyShapes.current, density, effectiveRailShadowBase, frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveRailShadowBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
-            val color = crispShadowColor(keyBackgroundColor)
+            val cornerPx = with(density) { railCorner.toPx() }
+            val color = crispShadowColor(effectiveRailShadowBase)
             Modifier.drawBehind {
                 drawRoundRect(
                     color = color,
@@ -472,10 +482,7 @@ private fun StrokeKeyboardContent(
             modifier = Modifier.fillMaxHeight().weight(NineGridFrame.SIDE),
             verticalArrangement = Arrangement.Top
         ) {
-            val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
-            val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
-            val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, keyBackgroundColor, keyTextColor)
-            val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
+            val railBorderless = railSkinImage == null && railSkinBg != null && railSkinBg.alpha < 0.05f
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
@@ -484,9 +491,26 @@ private fun StrokeKeyboardContent(
                     // 键缝动效：左栏不是键，按它不画；登记位置是为了线能绕着它走。
                     .then(keyGapLightSource(GapLightKind.NONE))
                     .then(if (railBorderless) Modifier else symbolPanelShadowModifier)
-                    .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+                    .clip(RoundedCornerShape(railCorner))
                     .background(railSkinBg ?: frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
-                    .then(if (!railBorderless && KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(keyTextColor)) else Modifier)
+                    .then(if (railSkinImage != null) {
+                        Modifier.drawBehind {
+                            val srcW = railSkinImage.width.toFloat().coerceAtLeast(1f)
+                            val srcH = railSkinImage.height.toFloat().coerceAtLeast(1f)
+                            val fillScale = maxOf(size.width / srcW, size.height / srcH)
+                            val drawW = (srcW * fillScale).toInt().coerceAtLeast(1)
+                            val drawH = (srcH * fillScale).toInt().coerceAtLeast(1)
+                            val dx = ((size.width - drawW) / 2f).toInt()
+                            val dy = ((size.height - drawH) / 2f).toInt()
+                            drawImage(
+                                image = railSkinImage,
+                                dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy),
+                                dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
+                                alpha = railSkinImageAlpha.coerceIn(0f, 1f),
+                            )
+                        }
+                    } else Modifier)
+                    .then(if (!railBorderless && KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(railTextColor)) else Modifier)
             ) {
                 // 和九键左栏一样：一屏四格，多出的上下滑，右缘有滚动条；末尾一格「编辑」打开「按键符号 → 笔画侧栏」（11-18 贡献者）。
                 BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -495,7 +519,7 @@ private fun StrokeKeyboardContent(
                     LazyColumn(
                         state = railState,
                         modifier = Modifier.fillMaxSize().testTag("stroke-side-symbols")
-                            .railScrollIndicator(railState, keyTextColor.copy(alpha = 0.35f)),
+                            .railScrollIndicator(railState, railTextColor.copy(alpha = 0.35f)),
                         verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         itemsIndexed(strokeSideSymbols) { index, symbol ->
@@ -504,14 +528,14 @@ private fun StrokeKeyboardContent(
                                 preserveWidth = customSymbols != null,
                                 onClick = { commitSymbol(symbol) },
                                 onPress = { onKeyPressDown?.invoke(symbol) },
-                                backgroundColor = keyBackgroundColor,
-                                textColor = keyTextColor,
+                                backgroundColor = railSkinBg ?: keyBackgroundColor,
+                                textColor = railTextColor,
                                 fontSize = symbolFontSize,
                                 modifier = Modifier.fillMaxWidth().height(rowHeight).testTag("stroke-side-symbol:$index")
                             )
                         }
                         item(key = "edit") {
-                            SideRailEditItem(SideSymbolTarget.STROKE, keyTextColor, keyBackgroundColor,
+                            SideRailEditItem(SideSymbolTarget.STROKE, railTextColor, railSkinBg ?: keyBackgroundColor,
                                 iconSize = (symbolFontSize.value * 1.1f).dp, onPress = { onKeyPressDown?.invoke("edit") },
                                 modifier = Modifier.fillMaxWidth().height(rowHeight).testTag("stroke-side-symbols-edit"))
                         }

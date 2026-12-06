@@ -765,12 +765,19 @@ data class KeyCustomStyleConfig(
         return if (paletteBg.alpha < 0.99f) paletteBg to baseText else null
     }
 
-    /** 侧栏符号条（数字/九键/笔画左侧栏）实际底色：全键透明、批量字母键透明度或全局半透明调色均同步生效。 */
-    fun resolveSideRailBackground(isDark: Boolean, baseBg: Color, baseText: Color): Color? {
+    /** 侧栏符号条（数字/九键/笔画左侧栏）实际背景色与文字色：支持独立单键皮肤、全键透明、批量按键底色及自动高对比反色。 */
+    fun resolveSideRailSkin(sideKeyId: String?, isDark: Boolean, baseBg: Color, baseText: Color): Pair<Color, Color>? {
         if (!isActive) return null
-        if (isTransparentKeysActive) return Color.Transparent
-        return resolveSkinColors(null, isDark, baseBg, baseText, isFunctionKey = false)?.first
+        if (sideKeyId != null) {
+            resolveSkinColors(sideKeyId, isDark, baseBg, baseText, isFunctionKey = false)?.let { return it }
+        }
+        if (isTransparentKeysActive) return Color.Transparent to baseText
+        return resolveSkinColors(null, isDark, baseBg, baseText, isFunctionKey = false)
     }
+
+    /** 侧栏符号条（数字/九键/笔画左侧栏）实际底色：保留兼容旧调用方。 */
+    fun resolveSideRailBackground(isDark: Boolean, baseBg: Color, baseText: Color): Color? =
+        resolveSideRailSkin(null, isDark, baseBg, baseText)?.first
 
     fun withGlobalCorner(dp: Float?): KeyCustomStyleConfig {
         val clean = dp?.coerceIn(MIN_CORNER_DP, MAX_CORNER_DP)?.roundToInt()?.toFloat()

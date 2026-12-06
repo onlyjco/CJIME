@@ -47,11 +47,19 @@ internal fun settingsJumpEntry(label: String, index: List<SettingsSearchEntry> =
 
 /** 当前在 [pattern]（带 {参数} 的导航路由）、参数为 [arg] 的页面时，[target] 是不是就是这一页（只需高亮，不再压一层）。 */
 internal fun settingsPageMatches(pattern: String?, arg: (String) -> String?, target: String): Boolean {
-    if (pattern == null || pattern.substringBefore('?') != target.substringBefore('?')) return false
+    if (pattern == null) return false
+    val placeholder = Regex("\\{(\\w+)\\}")
+    val patternPath = pattern.substringBefore('?')
+    val targetPath = target.substringBefore('?')
+    var missingPathArg = false
+    val resolvedPath = placeholder.replace(patternPath) { m ->
+        arg(m.groupValues[1]) ?: run { missingPathArg = true; "" }
+    }
+    if (missingPathArg || resolvedPath != targetPath) return false
     val wanted = target.substringAfter('?', "").split('&').filter { it.isNotEmpty() }
         .associate { it.substringBefore('=') to it.substringAfter('=', "") }
-    val names = Regex("\\{(\\w+)\\}").findAll(pattern).map { it.groupValues[1] }.toList()
-    return names.all { arg(it) == wanted[it] }
+    val queryNames = placeholder.findAll(pattern.substringAfter('?', "")).map { it.groupValues[1] }.toList()
+    return queryNames.all { arg(it) == wanted[it] }
 }
 
 /**

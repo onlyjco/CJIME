@@ -139,9 +139,44 @@ internal fun SideSymbolEditor(target: SideSymbolTarget, onResetReady: ((() -> Un
             modifier = modifier) { draft = list.getOrNull(index).orEmpty(); editingKey = of.key; editingIndex = index }
     }
 
+    var confirmReset by rememberSaveable(page) { mutableStateOf(false) }
+    val hasCustomSymbols = remember(lists, page) {
+        targets.any { t -> items(t) != t.resolve(null) }
+    }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("恢复「${sideSymbolPageLabel(page)}」默认符号？") },
+            text = { Text("将把本栏所有自定义符号恢复为系统默认排布。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    reset()
+                }) { Text("恢复默认") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text("取消") }
+            },
+        )
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("点有颜色的格子修改", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                "点有颜色的格子修改",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (hasCustomSymbols) {
+                TextButton(onClick = { confirmReset = true }) {
+                    Text("恢复默认", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
         when (page) {
             SideSymbolTarget.T9, SideSymbolTarget.STROKE -> {
                 SketchCaption(page.where)

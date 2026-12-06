@@ -139,17 +139,6 @@ internal fun StudioFullColorPalettePanel(
     val activeSlot = slots.firstOrNull { it.name == selectedSlotName } ?: slots.first()
     val palette = customStyle.rawPaletteFor(editDark)
 
-    if (customStyle.hasAnyOverride && !customStyle.enabled) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("视觉工坊自定义当前已暂停", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { KeyCustomStyleStore.save(context, customStyle.copy(enabled = true)) }) { Text("立即恢复") }
-        }
-    }
-
     if (PaletteColorSlot.KEY_BG in slots) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -410,17 +399,6 @@ internal fun StudioTypographyAndFontPanel(
         }
     }
 
-    if (customStyle.hasAnyOverride && !customStyle.enabled) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("视觉工坊自定义当前已暂停", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { KeyCustomStyleStore.save(context, customStyle.copy(enabled = true)) }) { Text("立即恢复") }
-        }
-    }
-
     // ── 1. 自定义字体导入与槽位分配 ──
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -673,8 +651,21 @@ internal fun StudioTypographyAndFontPanel(
     if (inputSettings != null) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         val emojiPct = (inputSettings.emojiSizeScale * 100f / 5f).roundToInt() * 5
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Emoji 显示大小", style = MaterialTheme.typography.labelLarge)
+            if (emojiPct != 100) {
+                TextButton(
+                    onClick = { inputSettings.copy(emojiSizeScale = 1.0f).save(context) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) { Text("恢复默认", fontSize = 12.sp) }
+            }
+        }
         StudioSliderRow(
-            title = "Emoji 显示大小",
+            title = "缩放倍率",
             valueLabel = "$emojiPct%",
             value = emojiPct.toFloat().coerceIn(75f, 220f),
             valueRange = 75f..220f,
@@ -716,6 +707,24 @@ internal fun StudioTypographyAndFontPanel(
 
         StudioSwitchRow("隐藏功能键提示字", "空格不写方案名，删除键不写「清空」", inputSettings.hideFunctionKeyHints) {
             inputSettings.copy(hideFunctionKeyHints = it).save(context)
+        }
+        val cornerChanged = kotlin.math.abs(inputSettings.cornerHintOpacity - 0.55f) > 0.03f ||
+            customStyle.upCornerAlign != null || customStyle.downCornerAlign != null
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("角标样式与位置", style = MaterialTheme.typography.labelLarge)
+            if (cornerChanged) {
+                TextButton(
+                    onClick = {
+                        inputSettings.copy(cornerHintOpacity = 0.55f).save(context)
+                        KeyCustomStyleStore.save(context, customStyle.copy(upCornerAlign = null, downCornerAlign = null))
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) { Text("恢复默认", fontSize = 12.sp) }
+            }
         }
         StudioSliderRow(
             title = "角标不透明度",
@@ -946,17 +955,6 @@ internal fun StudioSkinImagesPanel(
         )
     }
 
-    if (customStyle.hasAnyOverride && !customStyle.enabled) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("视觉工坊自定义当前已暂停", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { KeyCustomStyleStore.save(context, customStyle.copy(enabled = true)) }) { Text("立即恢复") }
-        }
-    }
-
     if (onExportSkin != null || onImportSkin != null) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -1130,6 +1128,41 @@ internal fun StudioSkinImagesPanel(
                 valueRange = 0.1f..1.0f,
                 steps = 17,
             )
+        }
+    }
+
+    val hasAnySkinImageOrVeil = skins.keyboardBgLightFile != null || skins.keyboardBgDarkFile != null ||
+        skins.letterKeyImageFile != null || skins.functionKeyImageFile != null ||
+        skins.spaceKeyImageFile != null || skins.enterKeyImageFile != null ||
+        kotlin.math.abs(skins.keyboardBgVeilLight - StudioSkinImagesConfig.DEFAULT_VEIL_LIGHT) > 0.02f ||
+        kotlin.math.abs(skins.keyboardBgVeilDark - StudioSkinImagesConfig.DEFAULT_VEIL_DARK) > 0.02f ||
+        kotlin.math.abs(skins.keyImageAlpha - 1f) > 0.02f
+    var confirmClearAllImages by remember { mutableStateOf(false) }
+    if (confirmClearAllImages) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAllImages = false },
+            title = { Text("清空全部背景与键帽贴图？") },
+            text = { Text("将移除所有自定义键盘背景图与批量按键贴图，并恢复默认遮罩和不透明度。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearAllImages = false
+                    listOf(
+                        skins.keyboardBgLightFile, skins.keyboardBgDarkFile,
+                        skins.letterKeyImageFile, skins.functionKeyImageFile,
+                        skins.spaceKeyImageFile, skins.enterKeyImageFile,
+                    ).forEach { StudioSkinImageManager.deleteFile(context, it) }
+                    KeyCustomStyleStore.save(context, customStyle.withSkinImages { StudioSkinImagesConfig.EMPTY })
+                }) { Text("清空全部") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearAllImages = false }) { Text("取消") } },
+        )
+    }
+    if (hasAnySkinImageOrVeil) {
+        OutlinedButton(
+            onClick = { confirmClearAllImages = true },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("清空全部贴图与遮罩")
         }
     }
 }

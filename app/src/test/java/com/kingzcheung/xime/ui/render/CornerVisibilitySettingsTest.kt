@@ -103,7 +103,7 @@ class CornerVisibilitySettingsTest {
         rule.onNodeWithTag("settings-search-anchor:上方角标提示").assertIsOff()
         rule.onNodeWithTag("settings-search-anchor:下方角标提示").assertIsOn()
         for (title in listOf("上方角标提示", "下方角标提示")) {
-            assertEquals(SettingsRoutes.LayoutDisplay + "?page=gestures",
+            assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:qwerty"),
                 SettingsSearchIndex.single { it.title == title }.target)
         }
     }

@@ -25,11 +25,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.MoreVert
@@ -67,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -299,6 +302,7 @@ internal fun SpatialHomeKeyboardCanvas(
                     }
 
                     // 3. 主键盘按键区热块（自动匹配当前键盘形态）
+                    val homeKeyShape = remember(tick) { SettingsPreferences.getKeyShape(context) }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -309,13 +313,14 @@ internal fun SpatialHomeKeyboardCanvas(
                     ) {
                         Column(
                             modifier = Modifier.padding(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (homeKeyShape.isSeamless) 0.dp else 4.dp),
                         ) {
                             PreviewKeyRowsForForm(
                                 form = activeForm,
                                 colors = colors,
                                 inputSettings = inputSettings,
                                 customStyle = customStyle,
+                                keyShape = homeKeyShape,
                                 isDark = isDark,
                                 keyCorner = keyCorner,
                                 keyWeight = keyWeight,
@@ -442,10 +447,12 @@ internal fun SpatialZoneSettingsScreen(
             SettingsZone.BOTTOM_LIFT -> listOf("lift" to "留白与快捷按钮", "gesture" to "留白手势")
         }
     }
-    val defaultTabIdx = remember(zone, initialTabKey) {
-        zoneTabs.indexOfFirst { it.first == initialTabKey }.takeIf { it >= 0 } ?: 0
+    val primaryTabKey = initialTabKey?.substringBefore(':')
+    val subTabKey = initialTabKey?.substringAfter(':', "")?.ifEmpty { null }
+    val defaultTabIdx = remember(zone, primaryTabKey) {
+        zoneTabs.indexOfFirst { it.first == primaryTabKey }.takeIf { it >= 0 } ?: 0
     }
-    var activeTabIdx by rememberSaveable(zone.key) { mutableIntStateOf(defaultTabIdx) }
+    var activeTabIdx by rememberSaveable(zone.key, initialTabKey) { mutableIntStateOf(defaultTabIdx) }
     var previewExpanded by rememberSaveable(zone.key) { mutableStateOf(true) }
     var trialText by rememberSaveable { mutableStateOf("") }
     var glideCaptureOpen by remember { mutableStateOf(false) }
@@ -677,6 +684,7 @@ internal fun SpatialZoneSettingsScreen(
                         )
                         SettingsZone.KEYBOARD -> KeyboardZoneBody(
                             tabKey = currentTabKey,
+                            subTabKey = subTabKey,
                             context = context,
                             tick = tick,
                             themeId = themeId,
@@ -787,6 +795,13 @@ private fun CandidateZoneBody(
                 StudioSwitchRow("锁定候选词序", "关闭动态调频，保持词典固定候选顺序", lockOrder) {
                     SettingsPreferences.setLockWordOrder(context, it)
                 }
+                StudioSwitchRow(
+                    "首候选拖动局部修改",
+                    "在候选栏首词上左右拖选部分字进行句内改错；关闭可防止横滑选词时误触",
+                    inputSettings.sentencePartialEditEnabled,
+                ) {
+                    inputSettings.copy(sentencePartialEditEnabled = it).save(context)
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 StudioJumpLinkRow(
                     title = "更多智能联想、AI 续写与英文拼写纠错",
@@ -863,6 +878,7 @@ private fun CandidateZoneBody(
 @Composable
 private fun KeyboardZoneBody(
     tabKey: String,
+    subTabKey: String?,
     context: Context,
     tick: Int,
     themeId: String,
@@ -884,6 +900,7 @@ private fun KeyboardZoneBody(
             context = context,
             tick = tick,
             inputSettings = inputSettings,
+            initialSubKey = subTabKey,
             onOpenGlideCapture = onOpenGlideCapture,
             onNavigate = onNavigate,
         )
@@ -899,14 +916,19 @@ private fun KeyboardZoneBody(
             }
         }
         "skin" -> {
-            var skinSub by rememberSaveable { mutableIntStateOf(0) }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            val defaultSkinSub = when (subTabKey) {
+                "image" -> 1
+                "color" -> 2
+                "font" -> 3
+                else -> 0
+            }
+            var skinSub by rememberSaveable(subTabKey) { mutableIntStateOf(defaultSkinSub) }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                listOf(0 to "主题与材质", 1 to "贴图与配置包", 2 to "自由调色", 3 to "文字与字体").forEach { (idx, label) ->
+                listOf(0 to "主题材质", 1 to "贴图配置", 2 to "自由调色", 3 to "文字字体").forEach { (idx, label) ->
                     FilterChip(selected = skinSub == idx, onClick = { skinSub = idx }, label = { Text(label, maxLines = 1) })
                 }
             }
@@ -940,14 +962,19 @@ private fun KeyboardZoneBody(
         }
         "keys" -> {
             // 只在「按键」Tab 内部展示形态子标签，默认自动选中当前正在用的键盘形态
-            var formIdx by rememberSaveable { mutableIntStateOf(detectActiveFormChip(context).ordinal) }
+            val defaultFormIdx = when (subTabKey) {
+                "qwerty" -> KeyboardFormChip.QWERTY.ordinal
+                "nine" -> KeyboardFormChip.T9.ordinal
+                "14" -> KeyboardFormChip.FOURTEEN.ordinal
+                "stroke" -> KeyboardFormChip.STROKE.ordinal
+                "number" -> KeyboardFormChip.NUMBER.ordinal
+                "symbol" -> KeyboardFormChip.HANDWRITING.ordinal
+                "custom" -> KeyboardFormChip.CUSTOM.ordinal
+                else -> detectActiveFormChip(context).ordinal
+            }
+            var formIdx by rememberSaveable(subTabKey) { mutableIntStateOf(defaultFormIdx) }
             val currentForm = KeyboardFormChip.entries.getOrElse(formIdx) { KeyboardFormChip.QWERTY }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            ScrollableChipsRowWithHint {
                 KeyboardFormChip.entries.forEachIndexed { idx, chip ->
                     FilterChip(
                         selected = formIdx == idx,
@@ -988,10 +1015,16 @@ private fun KeyboardFunctionTabBody(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
+    initialSubKey: String? = null,
     onOpenGlideCapture: () -> Unit,
     onNavigate: (String) -> Unit,
 ) {
-    var fnSub by rememberSaveable { mutableIntStateOf(0) }
+    val defaultFnSub = when (initialSubKey) {
+        "glide" -> 1
+        "qwerty" -> 2
+        else -> 0
+    }
+    var fnSub by rememberSaveable(initialSubKey) { mutableIntStateOf(defaultFnSub) }
     val safeFnSub = fnSub.coerceIn(0, 2)
     Row(
         modifier = Modifier
@@ -1113,6 +1146,20 @@ private fun KeyboardFunctionTabBody(
                     valueRange = 0.05f..1.0f,
                     steps = 18,
                 ) { inputSettings.copy(languageMenuHoldSeconds = (it * 20f).roundToInt() / 20f).save(context) }
+                val timingModified = kotlin.math.abs(inputSettings.cursorHoldSeconds - 0.2f) > 0.02f ||
+                    kotlin.math.abs(inputSettings.clearSwipePercent - 100f) > 1f ||
+                    kotlin.math.abs(inputSettings.languageMenuHoldSeconds - 0.15f) > 0.02f
+                if (timingModified) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = {
+                            inputSettings.copy(
+                                cursorHoldSeconds = 0.2f,
+                                clearSwipePercent = 100f,
+                                languageMenuHoldSeconds = 0.15f,
+                            ).save(context)
+                        }) { Text("恢复默认时长与距离") }
+                    }
+                }
             }
         }
         1 -> {
@@ -1307,6 +1354,16 @@ private fun SoundHapticVisualTabBody(
                             steps = 50,
                         ) { SettingsPreferences.setVibrationLongPressAmplitude(context, it.roundToInt()) }
                     }
+                    if (pressDuration != 0 || longPressDuration != 0 || pressAmplitude != 0 || longPressAmplitude != 0) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = {
+                                SettingsPreferences.setVibrationPressDuration(context, 0)
+                                SettingsPreferences.setVibrationLongPressDuration(context, 0)
+                                SettingsPreferences.setVibrationPressAmplitude(context, 0)
+                                SettingsPreferences.setVibrationLongPressAmplitude(context, 0)
+                            }) { Text("恢复系统默认振动") }
+                        }
+                    }
                 }
             }
         }
@@ -1475,6 +1532,7 @@ private fun ZoneLocalPreviewStrip(
         }
         SettingsZone.KEYBOARD -> {
             val activeForm = remember(tick) { detectActiveFormChip(context) }
+            val previewKeyShape = remember(tick) { SettingsPreferences.getKeyShape(context) }
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = colors.kbBg,
@@ -1488,12 +1546,13 @@ private fun ZoneLocalPreviewStrip(
                             Box(Modifier.matchParentSize().background((if (isDark) Color.Black else Color.White).copy(alpha = previewBgVeil)))
                         }
                     }
-                    Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(if (previewKeyShape.isSeamless) 0.dp else 3.dp)) {
                         PreviewKeyRowsForForm(
                             form = activeForm,
                             colors = colors,
                             inputSettings = inputSettings,
                             customStyle = customStyle,
+                            keyShape = previewKeyShape,
                             isDark = isDark,
                             keyCorner = keyCorner,
                             keyWeight = typo.keyWeightOr(FontWeight.Normal),
@@ -1561,11 +1620,64 @@ private fun ZoneLocalPreviewStrip(
 }
 
 @Composable
+private fun ScrollableChipsRowWithHint(
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    val surface = MaterialTheme.colorScheme.surface
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scrollState)
+                .padding(end = if (scrollState.canScrollForward) 24.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            content = content,
+        )
+        if (scrollState.canScrollBackward) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(26.dp)
+                    .height(40.dp)
+                    .background(Brush.horizontalGradient(listOf(surface, Color.Transparent))),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "向左滚动更多",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        if (scrollState.canScrollForward) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(30.dp)
+                    .height(40.dp)
+                    .background(Brush.horizontalGradient(listOf(Color.Transparent, surface, surface))),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "向右滚动更多",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PreviewKeyRowsForForm(
     form: KeyboardFormChip,
     colors: CanvasPalette,
     inputSettings: KeyboardInputPreferences,
     customStyle: KeyCustomStyleConfig,
+    keyShape: com.kingzcheung.xime.ui.theme.KeyShape,
     isDark: Boolean,
     keyCorner: androidx.compose.ui.unit.Dp,
     keyWeight: FontWeight,
@@ -1578,6 +1690,9 @@ private fun PreviewKeyRowsForForm(
     keyImgAlpha: Float,
     showActionTag: Boolean,
 ) {
+    val effectiveCorner = if (keyShape.isSeamless) 0.dp else keyCorner
+    val effectiveGap = if (keyShape.isSeamless) 0.dp else 3.dp
+    val dividerColor = colors.keyText.copy(alpha = 0.22f)
     val rows: List<List<String>> = when (form) {
         KeyboardFormChip.T9 -> listOf(
             listOf("分词", "ABC", "DEF"),
@@ -1601,15 +1716,16 @@ private fun PreviewKeyRowsForForm(
     }
 
     rows.forEach { row ->
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {
             if (form == KeyboardFormChip.QWERTY && row.size == 9) Spacer(Modifier.weight(0.5f))
             row.forEach { ch ->
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .height(30.dp)
-                        .clip(RoundedCornerShape(keyCorner))
-                        .background(if (customStyle.isTransparentKeysActive) Color.Transparent else colors.keyBg),
+                        .clip(RoundedCornerShape(effectiveCorner))
+                        .background(if (customStyle.isTransparentKeysActive) Color.Transparent else colors.keyBg)
+                        .then(if (keyShape.hasDividerFrame) Modifier.border(0.5.dp, dividerColor) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (letterImg != null) {
@@ -1630,9 +1746,9 @@ private fun PreviewKeyRowsForForm(
         }
     }
 
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {
         val spaceLabel = if (showActionTag) {
-            "功能 / 尺寸 / 皮肤 / 按键 ›"
+            "主键盘设置 ›"
         } else {
             customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: if (customStyle.showSpaceIcon) "␣" else " "
         }
@@ -1648,8 +1764,9 @@ private fun PreviewKeyRowsForForm(
                 modifier = Modifier
                     .weight(w)
                     .height(30.dp)
-                    .clip(RoundedCornerShape(keyCorner))
-                    .background(if (customStyle.isTransparentKeysActive) Color.Transparent else pair.first),
+                    .clip(RoundedCornerShape(effectiveCorner))
+                    .background(if (customStyle.isTransparentKeysActive) Color.Transparent else pair.first)
+                    .then(if (keyShape.hasDividerFrame) Modifier.border(0.5.dp, dividerColor) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
                 if (img != null) {

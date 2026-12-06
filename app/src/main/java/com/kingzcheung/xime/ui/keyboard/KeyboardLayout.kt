@@ -2018,7 +2018,7 @@ internal fun ShiftCapsKeyButton(
     val shiftSkinImageFile = customStyle.resolveKeyImageFile("shift", customStyleDark)
     val shiftSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(shiftSkinImageFile)
     val shiftSkinImageAlpha = customStyle.resolveKeyImageAlpha("shift", customStyleDark)
-    val keyCornerRadius = customStyle.resolveCornerRadius("shift", LocalKeyCornerRadius.current)
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius("shift", LocalKeyCornerRadius.current)
     val shiftPadding = customStyle.resolveVisualPadding("shift", scaledKeyVisualPadding())
     val honeycombEdge = LocalHoneycombEdge.current
     val keyClipShape = remember(keyCornerRadius, honeycombEdge) {
@@ -2055,10 +2055,10 @@ internal fun ShiftCapsKeyButton(
         baseColors.copy(background = bg, foreground = fg)
     } else baseColors
     val shiftCapVisible = shiftSkinImage != null || (customSkin?.first ?: colors.background).alpha > 0.01f
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, colors.background, frostedGlass.enabled, shiftCapVisible, shiftSkinImage) {
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, colors.background, frostedGlass.enabled, shiftCapVisible, shiftSkinImage) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && shiftCapVisible && shiftSkinImage == null) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
             val color = crispShadowColor(colors.background)
             Modifier.drawBehind {
                 drawRoundRect(

@@ -342,37 +342,61 @@ private fun NumberSymbolRail(
     val density = LocalDensity.current
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val shapes = KeyShapes.current
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, shapes, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled && !shapes.isSeamless) {
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val railSkin = customStyle.resolveSideRailSkin("side_number", customStyleDark, backgroundColor, textColor)
+    val railSkinBg = railSkin?.first
+    val railTextColor = railSkin?.second ?: textColor
+    val railSkinImageFile = customStyle.resolveKeyImageFile("side_number", customStyleDark)
+    val railSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(railSkinImageFile)
+    val railSkinImageAlpha = customStyle.resolveKeyImageAlpha("side_number", customStyleDark)
+    val railCorner = if (shapes.isSeamless) 0.dp else customStyle.resolveCornerRadius("side_number", LocalKeyCornerRadius.current)
+    val effectiveShadowBase = railSkinBg ?: backgroundColor
+    val shadowModifier = remember(shadowEnabled, shadowElevation, railCorner, shapes, density, effectiveShadowBase, frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !shapes.isSeamless && effectiveShadowBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { shapes.radius(shadowShapeRadius).toPx() }
-            val color = crispShadowColor(backgroundColor)
+            val cornerPx = with(density) { railCorner.toPx() }
+            val color = crispShadowColor(effectiveShadowBase)
             Modifier.drawBehind {
                 drawRoundRect(color = color, topLeft = Offset(0f, offsetPx), size = size, cornerRadius = CornerRadius(cornerPx))
             }
         } else Modifier
     }
-    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
-    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
-    val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, backgroundColor, textColor)
-    val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
+    val railBorderless = railSkinImage == null && railSkinBg != null && railSkinBg.alpha < 0.05f
     BoxWithConstraints(modifier
         .then(if (railBorderless) Modifier else shadowModifier)
-        .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+        .clip(RoundedCornerShape(railCorner))
         .background(railSkinBg ?: frostedKeyColor(backgroundColor, textColor, frostedGlass))
-        .then(if (!railBorderless && shapes.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(textColor)) else Modifier)) {
+        .then(if (railSkinImage != null) {
+            Modifier.drawBehind {
+                val srcW = railSkinImage.width.toFloat().coerceAtLeast(1f)
+                val srcH = railSkinImage.height.toFloat().coerceAtLeast(1f)
+                val fillScale = maxOf(size.width / srcW, size.height / srcH)
+                val drawW = (srcW * fillScale).toInt().coerceAtLeast(1)
+                val drawH = (srcH * fillScale).toInt().coerceAtLeast(1)
+                val dx = ((size.width - drawW) / 2f).toInt()
+                val dy = ((size.height - drawH) / 2f).toInt()
+                drawImage(
+                    image = railSkinImage,
+                    dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy),
+                    dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
+                    alpha = railSkinImageAlpha.coerceIn(0f, 1f),
+                )
+            }
+        } else Modifier)
+        .then(if (!railBorderless && shapes.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(railTextColor)) else Modifier)) {
         val rowHeight = maxHeight / NineGridFrame.SIDE_VISIBLE_SLOTS
         val railState = rememberLazyListState()
         LazyColumn(state = railState, modifier = Modifier.fillMaxSize().testTag("number-symbol-rail")
-            .railScrollIndicator(railState, textColor.copy(alpha = 0.35f))) {
+            .railScrollIndicator(railState, railTextColor.copy(alpha = 0.35f))) {
             itemsIndexed(symbols) { index, symbol ->
                 NumberSymbolKey(text = symbol, onClick = { onKeyPress(symbol) },
-                    onPress = { onKeyPressDown?.invoke(symbol) }, backgroundColor = backgroundColor,
-                    textColor = textColor, fontSize = fontSize,
+                    onPress = { onKeyPressDown?.invoke(symbol) }, backgroundColor = railSkinBg ?: backgroundColor,
+                    textColor = railTextColor, fontSize = fontSize,
                     modifier = Modifier.fillMaxWidth().height(rowHeight).testTag("number-symbol:$index"))
             }
             item(key = "edit") {
-                SideRailEditItem(SideSymbolTarget.NUMBER, textColor, backgroundColor,
+                SideRailEditItem(SideSymbolTarget.NUMBER, railTextColor, railSkinBg ?: backgroundColor,
                     iconSize = (fontSize.value * 1.1f).dp, onPress = { onKeyPressDown?.invoke("edit") },
                     modifier = Modifier.fillMaxWidth().height(rowHeight).testTag("number-symbols-edit"))
             }

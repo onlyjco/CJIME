@@ -213,8 +213,12 @@ fun rememberSwipeBubbleDrawData(
         }
     }
 
+    val inputPrefs = LocalKeyboardInputPreferences.current
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val keyTextScale = inputPrefs.keyTextScale * (customStyle.activeTypography().keyTextScale ?: 1f)
     return measureSwipeBubble(swipeState, keyBounds, keyBackgroundColor, keyTextColor, accentColor,
-        keyWidth, keyboardWidth, LocalDensity.current, bubbleReferenceHeightDp(), longPressIconBitmaps)
+        keyWidth, keyboardWidth, LocalDensity.current, bubbleReferenceHeightDp(), longPressIconBitmaps,
+        textScale = keyTextScale)
 }
 
 @Composable
@@ -224,7 +228,8 @@ internal fun bubbleReferenceHeightDp() =
 internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBackgroundColor: Color,
     keyTextColor: Color, accentColor: Color, keyWidth: Float, keyboardWidth: Float, density: Density,
     referenceHeightDp: Float, longPressIconBitmaps: List<Bitmap> = emptyList(),
-    keyLabelTypeface: Typeface = AppFonts.keyLabelTypeface): BubbleDrawData? {
+    keyLabelTypeface: Typeface = AppFonts.keyLabelTypeface,
+    textScale: Float = 1f): BubbleDrawData? {
     val isLongPressMode = swipeState.isLongPress && swipeState.longPressItems.isNotEmpty()
     val displayText = if (isLongPressMode) null
         else if (swipeState.isPressed) swipeState.pressedText
@@ -255,7 +260,8 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
     } else keyBackgroundColor).toArgb()
     val textColor = (if (swipeState.isDanger) Color.White else keyTextColor).toArgb()
 
-    bubbleMeasurePaint.textSize = with(density) { 16.sp.toPx() } * bubbleScale
+    val effectiveTextScale = textScale.coerceIn(0.8f, 1.5f)
+    bubbleMeasurePaint.textSize = with(density) { 16.sp.toPx() } * bubbleScale * effectiveTextScale
 
     // A single long-press choice (the digit of a nine-key flick key) is the round bubble too.
     val menuCells = KeyboardKeyMetrics.longPressMenuCells(keyBounds.left, keyWidthPx, swipeState.longPressItems.size,
@@ -268,9 +274,9 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
         maxOf(bubbleMeasurePaint.measureText(displayText!!) + with(density) { 20.dp.toPx() } * bubbleScale, minBodyWidthPx)
     }
 
-    val textSizePx = with(density) { 16.sp.toPx() } * bubbleScale
-    val selectedFontSizePx = with(density) { 20.sp.toPx() } * bubbleScale
-    val normalFontSizePx = with(density) { 16.sp.toPx() } * bubbleScale
+    val textSizePx = with(density) { 16.sp.toPx() } * bubbleScale * effectiveTextScale
+    val selectedFontSizePx = with(density) { 20.sp.toPx() } * bubbleScale * effectiveTextScale
+    val normalFontSizePx = with(density) { 16.sp.toPx() } * bubbleScale * effectiveTextScale
     val selectedBgRadiusPx = with(density) { 6.dp.toPx() } * bubbleScale
 
     val pointerCenterX = keyBounds.left + keyBounds.width / 2f

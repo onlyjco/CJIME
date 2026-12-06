@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import com.kingzcheung.xime.ui.theme.KeyShapes
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -444,10 +445,12 @@ fun SymbolKeyboardLayout(
                 val categorySkin = customStyle.resolveSkinColors("_symbol_category", customStyleDark, categoryBase, textColor, isFunctionKey = true)
                 val categoryColor = categorySkin?.first ?: frostedKeyColor(categoryBase, textColor, glass,
                     legacyStateColor = textColor.copy(alpha = 0.05f))
+                val categoryTextColor = categorySkin?.second ?: textColor
+                val categoryCorner = if (KeyShapes.current.isSeamless) 0.dp else LocalKeyCornerRadius.current
                 androidx.compose.foundation.lazy.LazyRow(
                     state = tabListState,
                     modifier = Modifier.fillMaxSize().padding(scaledKeyVisualPadding())
-                        .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+                        .clip(RoundedCornerShape(categoryCorner))
                         .background(categoryColor),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -467,8 +470,8 @@ fun SymbolKeyboardLayout(
                             },
                             // The rail already paints the fill; tabs only add the selection tint.
                             backgroundColor = Color.Transparent,
-                            textColor = textColor,
-                            selectedBackgroundColor = textColor.copy(alpha = 0.12f),
+                            textColor = categoryTextColor,
+                            selectedBackgroundColor = categoryTextColor.copy(alpha = 0.14f),
                             fontSize = tabFontSize,
                             horizontalPadding = if (compactBottom) 8.dp else 6.dp,
                             modifier = Modifier.widthIn(min = tabMinWidth).fillMaxHeight()

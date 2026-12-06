@@ -244,10 +244,11 @@ internal fun KanaFlickButton(
     val suppressCursorMove = LocalSuppressCursorMove.current
     val inputPreferences = LocalKeyboardInputPreferences.current
     val frostedGlass = inputPreferences.frostedGlass
-    val shadow = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, background, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled) Modifier.drawBehind {
+    val kanaCorner = if (KeyShapes.current.isSeamless) 0.dp else LocalKeyCornerRadius.current
+    val shadow = remember(shadowEnabled, shadowElevation, kanaCorner, KeyShapes.current, density, background, frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) Modifier.drawBehind {
             drawRoundRect(crispShadowColor(background), topLeft = Offset(0f, shadowElevation.toPx()),
-                size = size, cornerRadius = CornerRadius(KeyShapes.current.radius(shadowShapeRadius).toPx()))
+                size = size, cornerRadius = CornerRadius(kanaCorner.toPx()))
         } else Modifier
     }
     val textScale = inputPreferences.keyTextScale

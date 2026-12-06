@@ -294,19 +294,19 @@ fun SettingsMainContent(
                         HomeModuleItem(
                             icon = Icons.TwoTone.Language,
                             title = stringResource(R.string.item_languages_title),
-                            subtitle = "方案、双拼与中英",
+                            subtitle = "方案与双拼",
                             onClick = onNavigateToLanguages,
                         ),
                         HomeModuleItem(
                             icon = Icons.AutoMirrored.TwoTone.MenuBook,
                             title = stringResource(R.string.item_dictionary_title),
-                            subtitle = "短语、词库与查词",
+                            subtitle = "短语与查词",
                             onClick = onNavigateToDictionary,
                         ),
                         HomeModuleItem(
                             icon = Icons.TwoTone.GraphicEq,
-                            title = stringResource(R.string.item_speech_title),
-                            subtitle = if (entryStatus.sttEnabled) "已启用语音输入" else "离线与在线听写",
+                            title = "语音输入",
+                            subtitle = if (entryStatus.sttEnabled) "已启用听写" else "离线与在线",
                             badge = if (entryStatus.sttEnabled) "开" else null,
                             badgePositive = entryStatus.sttEnabled,
                             onClick = onNavigateToSpeechToText,
@@ -314,19 +314,19 @@ fun SettingsMainContent(
                         HomeModuleItem(
                             icon = Icons.TwoTone.ContentPaste,
                             title = stringResource(R.string.item_clipboard_title),
-                            subtitle = "面板、收藏与同步",
+                            subtitle = "面板与同步",
                             onClick = onNavigateToClipboard,
                         ),
                         HomeModuleItem(
                             icon = Icons.TwoTone.Draw,
                             title = stringResource(R.string.item_handwriting_title),
-                            subtitle = "笔迹、停顿与模型",
+                            subtitle = "笔迹与模型",
                             onClick = { onNavigateToRoute(SettingsRoutes.Handwriting) },
                         ),
                         HomeModuleItem(
                             icon = Icons.TwoTone.KeyboardAlt,
                             title = stringResource(R.string.item_hardware_title),
-                            subtitle = if (entryStatus.keyboardConnected) "实体键盘已连接" else "外接与蓝牙键盘",
+                            subtitle = if (entryStatus.keyboardConnected) "实体键盘已连" else "外接与蓝牙",
                             badge = if (entryStatus.keyboardConnected) "已连" else null,
                             badgePositive = entryStatus.keyboardConnected,
                             onClick = onNavigateToHardwareKeyboard,
@@ -334,25 +334,25 @@ fun SettingsMainContent(
                         HomeModuleItem(
                             icon = Icons.TwoTone.Storefront,
                             title = stringResource(R.string.item_extensions_title),
-                            subtitle = "方案、模型与插件",
+                            subtitle = "方案与插件",
                             onClick = onNavigateToMarket,
                         ),
                         HomeModuleItem(
                             icon = Icons.TwoTone.Backup,
                             title = "备份与配置包",
-                            subtitle = "整机备份、皮肤与布局分享",
+                            subtitle = "整机与分享",
                             onClick = onNavigateToBackup,
                         ),
                         HomeModuleItem(
                             icon = Icons.TwoTone.MoreHoriz,
                             title = "通用与系统",
-                            subtitle = "界面语言、保活与打字统计",
+                            subtitle = "语言与统计",
                             onClick = { onNavigateToRoute(SettingsRoutes.Other) },
                         ),
                         HomeModuleItem(
                             icon = Icons.TwoTone.Info,
                             title = stringResource(R.string.item_about_title),
-                            subtitle = "版本、更新与日志",
+                            subtitle = "版本与日志",
                             onClick = onNavigateToAbout,
                         ),
                     )
@@ -406,12 +406,12 @@ private fun HomeModuleCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
             ) {
                 Icon(
@@ -419,14 +419,14 @@ private fun HomeModuleCard(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier
-                        .padding(8.dp)
-                        .size(20.dp),
+                        .padding(6.dp)
+                        .size(18.dp),
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = item.title,
@@ -454,7 +454,7 @@ private fun HomeModuleCard(
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                                 maxLines = 1,
                             )
                         }
@@ -465,7 +465,7 @@ private fun HomeModuleCard(
                     text = item.subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

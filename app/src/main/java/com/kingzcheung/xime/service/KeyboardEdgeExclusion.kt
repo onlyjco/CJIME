@@ -11,8 +11,10 @@ package com.kingzcheung.xime.service
 data class KeyboardEdgeExclusion(
     /** 按键区底边到容器底边的距离（底部留白 + 系统导航避让），px。 */
     val keysBottomInsetPx: Int,
-    /** 按键区（含候选栏）高度，px。 */
+    /** 按键区（含候选栏）总高度，px。 */
     val keysHeightPx: Int,
+    /** 顶部候选栏/工具栏高度（不参与按键边缘拦截，跳过以便 200dp 优先完整罩住 Q-P / A-L / Z-M 字母区），px。 */
+    val topBarHeightPx: Int = 0,
 )
 
 /** 一条排除区，容器坐标，px。 */
@@ -26,9 +28,14 @@ internal const val EDGE_EXCLUSION_WIDTH_DP = 48f
 
 internal fun keyboardEdgeExclusionBands(widthPx: Int, heightPx: Int, spec: KeyboardEdgeExclusion?, density: Float): List<EdgeBand> {
     if (spec == null || widthPx <= 0 || heightPx <= 0 || spec.keysHeightPx <= 0) return emptyList()
-    val bottom = (heightPx - spec.keysBottomInsetPx.coerceAtLeast(0)).coerceAtMost(heightPx)
+    val keysBottom = (heightPx - spec.keysBottomInsetPx.coerceAtLeast(0)).coerceAtMost(heightPx)
+    val effectiveBar = spec.topBarHeightPx.coerceIn(0, (spec.keysHeightPx - 1).coerceAtLeast(0))
+    val keysTop = (keysBottom - spec.keysHeightPx + effectiveBar).coerceAtLeast(0)
+    if (keysBottom <= keysTop) return emptyList()
     val maxHeight = (EDGE_EXCLUSION_MAX_HEIGHT_DP * density).toInt()
-    val top = (bottom - minOf(spec.keysHeightPx, maxHeight)).coerceAtLeast(0)
+    // 优先从按键区顶边（Q/P 排或数字行顶边）往下覆盖满 200dp，确保最易误触返回的上排字母不被漏掉。
+    val top = keysTop
+    val bottom = minOf(keysBottom, top + maxHeight)
     if (bottom <= top) return emptyList()
     val band = minOf((EDGE_EXCLUSION_WIDTH_DP * density).toInt(), widthPx / 2)
     return listOf(EdgeBand(0, top, band, bottom), EdgeBand(widthPx - band, top, widthPx, bottom))

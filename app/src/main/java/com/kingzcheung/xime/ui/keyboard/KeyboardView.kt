@@ -2530,9 +2530,12 @@ fun KeyboardView(
                             }
                         }
                     },
-                    onSentenceSelectionChange = { start, end -> updateSentenceDrag(start, end, cs.engineRevision) },
-                    onSentenceSelectionEnd = ::endSentenceDrag,
-                    onSentenceSelection = if (sentenceEdit == null && !showHandwritingCandidates && !glossSwap &&
+                    onSentenceSelectionChange = if (inputPreferences.sentencePartialEditEnabled) {
+                        { start, end -> updateSentenceDrag(start, end, cs.engineRevision) }
+                    } else null,
+                    onSentenceSelectionEnd = if (inputPreferences.sentencePartialEditEnabled) ::endSentenceDrag else null,
+                    onSentenceSelection = if (inputPreferences.sentencePartialEditEnabled &&
+                        sentenceEdit == null && !showHandwritingCandidates && !glossSwap &&
                         !state.isAsciiMode && usesSentenceDragEdit(state.inputProfile) &&
                         !expandedDataMode && (cs.candidates.firstOrNull()?.length ?: 0) >= 2) { start, end ->
                         val cachedOwner = sentenceDragOwner?.takeIf { it.start == start && it.end == end && it.snapshot.revision == cs.engineRevision }

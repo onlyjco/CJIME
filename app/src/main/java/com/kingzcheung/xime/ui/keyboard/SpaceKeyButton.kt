@@ -125,13 +125,13 @@ fun SpaceKeyButton(
     val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
     val customSkin = customStyle.resolveSkinColors("space", customStyleDark, backgroundColor, textColor)
-    val spaceCorner = customStyle.resolveCornerRadius("space", LocalKeyCornerRadius.current)
+    val spaceCorner = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius("space", LocalKeyCornerRadius.current)
     val spacePadding = customStyle.resolveVisualPadding("space", scaledKeyVisualPadding())
     val effectiveSpaceBase = customSkin?.first ?: backgroundColor
-    val shadow = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, effectiveSpaceBase, frostedGlass.enabled) {
+    val shadow = remember(shadowEnabled, shadowElevation, spaceCorner, KeyShapes.current, density, effectiveSpaceBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveSpaceBase.alpha > 0.01f) Modifier.drawBehind {
             drawRoundRect(crispShadowColor(effectiveSpaceBase), topLeft = Offset(0f, shadowElevation.toPx()),
-                size = size, cornerRadius = CornerRadius(KeyShapes.current.radius(shadowShapeRadius).toPx()))
+                size = size, cornerRadius = CornerRadius(spaceCorner.toPx()))
         } else Modifier
     }
     val keyFill = if (customSkin != null) {

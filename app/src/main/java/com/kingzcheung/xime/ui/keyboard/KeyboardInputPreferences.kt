@@ -299,6 +299,8 @@ data class KeyboardInputPreferences(
     val voiceSwipeCancel: Boolean = false,
     /** 固定键盘按键区左右两边不触发系统边缘手势（返回、侧边栏），默认关（11-20 荣耀用户：边缘手势吞掉贴边按键）。 */
     val edgeGestureExclusion: Boolean = false,
+    /** 候选栏首候选支持左右拖选部分字进行句内局部修改；默认开。 */
+    val sentencePartialEditEnabled: Boolean = true,
     /** Emoji 面板显示大小缩放倍率（0.75..1.45，默认 1.0）。 */
     val emojiSizeScale: Float = DEFAULT_EMOJI_SIZE_SCALE,
 ) {
@@ -437,6 +439,8 @@ data class KeyboardInputPreferences(
         const val VOICE_SWIPE_CANCEL_KEY = "voice_swipe_cancel"
         /** 按键区挡住屏幕边缘手势，见 [edgeGestureExclusion]。新键（11-20），读不到就是关。 */
         const val EDGE_GESTURE_EXCLUSION_KEY = "keyboard_edge_gesture_exclusion"
+        /** 首候选拖动局部修改开关，见 [sentencePartialEditEnabled]。 */
+        const val SENTENCE_PARTIAL_EDIT_KEY = "sentence_partial_edit_enabled"
         const val HANDWRITING_RECOGNIZE_EARLY_KEY = "handwriting_recognize_while_writing"
         const val LANGUAGE_KEY_IME_PICKER_KEY = "language_key_ime_picker"
         const val SYMBOL_KEY_CTRL_ENABLED_KEY = "symbol_key_ctrl_enabled"
@@ -471,7 +475,7 @@ data class KeyboardInputPreferences(
                 com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY,
                 SettingsPreferences.KEY_SWIPE_UP_HINTS_ENABLED, SettingsPreferences.KEY_SWIPE_DOWN_HINTS_ENABLED,
                 *SideSymbolTarget.entries.map { it.prefKey }.toTypedArray(),
-                BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, SPACE_STROKE_FILTER_KEY, KEYBOARD_STROKE_FILTER_KEY, BOTTOM_LIFT_ACTIONS_KEY, BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY, NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, VOICE_SWIPE_CANCEL_KEY, EDGE_GESTURE_EXCLUSION_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY,
+                BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, SPACE_STROKE_FILTER_KEY, KEYBOARD_STROKE_FILTER_KEY, BOTTOM_LIFT_ACTIONS_KEY, BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY, NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, VOICE_SWIPE_CANCEL_KEY, EDGE_GESTURE_EXCLUSION_KEY, SENTENCE_PARTIAL_EDIT_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY,
                 "handwriting_pause_seconds", "handwriting_pause_seconds_v2", "handwriting_formula_delimiter") + FrostedGlassPreferences.keys +
                 com.kingzcheung.xime.settings.KeyGapLightPreferences.keys
         }
@@ -550,6 +554,7 @@ data class KeyboardInputPreferences(
                 numberKeyboardSwapSymbolReturn = prefs.getBoolean(NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, false),
                 voiceSwipeCancel = prefs.getBoolean(VOICE_SWIPE_CANCEL_KEY, false),
                 edgeGestureExclusion = prefs.getBoolean(EDGE_GESTURE_EXCLUSION_KEY, false),
+                sentencePartialEditEnabled = prefs.getBoolean(SENTENCE_PARTIAL_EDIT_KEY, true),
                 languageMenuHoldSeconds = normalizeLanguageMenuHoldSeconds(languageHold),
                 languageKeyImePicker = prefs.getBoolean(LANGUAGE_KEY_IME_PICKER_KEY, false),
                 symbolKeyCtrlEnabled = prefs.getBoolean(SYMBOL_KEY_CTRL_ENABLED_KEY, true),
@@ -712,6 +717,7 @@ data class KeyboardInputPreferences(
             .putBoolean(NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, numberKeyboardSwapSymbolReturn)
             .putBoolean(VOICE_SWIPE_CANCEL_KEY, voiceSwipeCancel)
             .putBoolean(EDGE_GESTURE_EXCLUSION_KEY, edgeGestureExclusion)
+            .putBoolean(SENTENCE_PARTIAL_EDIT_KEY, sentencePartialEditEnabled)
             .putFloat("key_text_scale", keyTextScale.coerceIn(0.8f, 1.6f))
             .putFloat(EMOJI_SIZE_SCALE_KEY, normalizeEmojiSizeScale(emojiSizeScale))
             .putFloat(CORNER_HINT_OPACITY_KEY, normalizeCornerHintOpacity(cornerHintOpacity))

@@ -12,10 +12,11 @@ class KeyboardEdgeExclusionTest {
         assertTrue(keyboardEdgeExclusionBands(1080, 900, null, density).isEmpty())
     }
 
-    @Test fun coversKeysFromTheirBottomEdgeUpTo200dp() {
-        // 键盘 280dp 高（含候选栏），下面留白 + 导航避让 40dp，容器 320dp。
-        val bands = keyboardEdgeExclusionBands(1080, 960, KeyboardEdgeExclusion(120, 840), density)
-        assertEquals(listOf(EdgeBand(0, 240, 144, 840), EdgeBand(936, 240, 1080, 840)), bands)
+    @Test fun coversKeysFromTheirTopEdgeDownTo200dp() {
+        // 键盘 280dp 高（含 44dp 候选栏），下面留白 + 导航避让 40dp，容器 320dp。
+        // 从按键区顶边（44dp = 132px）往下罩满 200dp（600px），保证 Q/P 排不被漏掉。
+        val bands = keyboardEdgeExclusionBands(1080, 960, KeyboardEdgeExclusion(120, 840, topBarHeightPx = 132), density)
+        assertEquals(listOf(EdgeBand(0, 132, 144, 732), EdgeBand(936, 132, 1080, 732)), bands)
     }
 
     @Test fun shortKeyboardIsCoveredWhole() {

@@ -199,13 +199,13 @@ fun KeyButton(
     val keySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, customStyleDark)
     val effectiveTextColor = customSkin?.second ?: textColor
     val effectiveBgBase = customSkin?.first ?: backgroundColor
-    val keyCornerRadius = customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
     val keyClipShape = remember(keyCornerRadius) { RoundedCornerShape(keyCornerRadius) }
     val keyPadding = customStyle.resolveVisualPadding(styleKeyId, scaledKeyVisualPadding())
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, effectiveBgBase, frostedGlass.enabled) {
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveBgBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveBgBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
             val color = crispShadowColor(effectiveBgBase)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -757,10 +757,12 @@ fun SwipeableKeyButton(
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val hexagonal = LocalHoneycombKeys.current && (letterGroup ?: text).let { it.length == 1 && it[0].lowercaseChar() in 'a'..'z' }
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, resolvedBackground, frostedGlass.enabled, hexagonal) {
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
+    val keyClipShape = remember(keyCornerRadius, hexagonal) { if (hexagonal) HexagonShape else RoundedCornerShape(keyCornerRadius) }
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, resolvedBackground, frostedGlass.enabled, hexagonal) {
         if (shadowEnabled && !frostedGlass.enabled && !hexagonal && !KeyShapes.current.isSeamless && resolvedBackground.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
             val color = crispShadowColor(resolvedBackground)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -772,8 +774,6 @@ fun SwipeableKeyButton(
             }
         } else Modifier
     }
-    val keyCornerRadius = customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
-    val keyClipShape = remember(keyCornerRadius, hexagonal) { if (hexagonal) HexagonShape else RoundedCornerShape(keyCornerRadius) }
     val swipeKeySkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current)
     val swipeKeySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(swipeKeySkinImageFile)
     val swipeKeySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current)
@@ -849,7 +849,8 @@ fun SwipeableKeyButton(
                 // 键缝动效的长按进度：按这个键实际生效的那套手势算（角标长按、长按菜单、九键数字），没有长按就不画。
                 gapLightHoldMillis = effectiveActions.longPressDelayMillis(
                     androidx.compose.ui.platform.LocalViewConfiguration.current.longPressTimeoutMillis),
-                slideLit = slideGlow)
+                slideLit = slideGlow,
+                cornerRadiusOverride = keyCornerRadius)
             .then(if (hexagonal) Modifier.honeycombLabelArea() else Modifier),
         contentAlignment = if (layoutMode == ButtonLayout.COMPACT) Alignment.TopStart else Alignment.Center
     ) {
@@ -1186,13 +1187,13 @@ fun IconKeyButton(
     val iconSkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, customStyleDark)
     val effectiveIconBg = customSkin?.first ?: backgroundColor
     val effectiveIconTint = customSkin?.second ?: iconColor
-    val keyCornerRadius = customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
     val keyClipShape = remember(keyCornerRadius) { RoundedCornerShape(keyCornerRadius) }
     val iconPadding = customStyle.resolveVisualPadding(styleKeyId, scaledKeyVisualPadding())
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, effectiveIconBg, frostedGlass.enabled) {
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveIconBg, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveIconBg.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
             val color = crispShadowColor(effectiveIconBg)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -1369,10 +1370,15 @@ fun SwipeableIconKeyButton(
     val keySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, customStyleDark)
     val effectiveBgBase = customSkin?.first ?: backgroundColor
     val effectiveIconColor = customSkin?.second ?: iconColor
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, effectiveBgBase, frostedGlass.enabled) {
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
+    val honeycombEdge = LocalHoneycombEdge.current
+    val keyClipShape = remember(keyCornerRadius, honeycombEdge) {
+        honeycombEdge?.let(::HalfHexagonShape) ?: RoundedCornerShape(keyCornerRadius)
+    }
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveBgBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveBgBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
             val color = crispShadowColor(effectiveBgBase)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -1383,11 +1389,6 @@ fun SwipeableIconKeyButton(
                 )
             }
         } else Modifier
-    }
-    val keyCornerRadius = customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
-    val honeycombEdge = LocalHoneycombEdge.current
-    val keyClipShape = remember(keyCornerRadius, honeycombEdge) {
-        honeycombEdge?.let(::HalfHexagonShape) ?: RoundedCornerShape(keyCornerRadius)
     }
     val effectivePadding = customStyle.resolveVisualPadding(styleKeyId, visualPadding ?: scaledKeyVisualPadding())
     

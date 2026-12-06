@@ -64,10 +64,14 @@ class SettingsSearchTest {
         assertTrue(titles("不存在的设置词").isEmpty())
     }
 
-    @Test fun layoutSubPagesExistAndEveryPageIsSearchable() {
-        val pages = LayoutDisplayPages.map { it.first }.toSet()
-        val linked = SettingsSearchIndex.mapNotNull { it.target.substringAfter("?page=", "").ifEmpty { null } }.toSet()
-        assertEquals(pages, linked)
+    @Test fun spatialZonesAreAllSearchableAndPartialEditIsIndexed() {
+        val zoneKeys = SettingsZone.entries.map { it.key }.toSet()
+        val linkedZones = SettingsSearchIndex.mapNotNull { entry ->
+            entry.target.takeIf { it.startsWith("zone/") }?.removePrefix("zone/")?.substringBefore('?')
+        }.toSet()
+        assertEquals(zoneKeys, linkedZones)
+        val partial = SettingsSearchIndex.single { it.title == "首候选拖动局部修改" }
+        assertEquals(SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "smart"), partial.target)
     }
 
     /** 「时长与距离」默认收起：里面每一项搜到都要能让它自动展开（用户 10-31）。 */
@@ -77,15 +81,16 @@ class SettingsSearchTest {
         assertTrue("没登记自动展开：${folded - TIMING_SEARCH_KEYS}", TIMING_SEARCH_KEYS.containsAll(folded))
     }
 
-    /** 滑行（英文、中文、九键和两个选项）已提升到一级菜单「输入 › 滑行输入」，搜「滑行输入」先出这一页，各项都在同一页。 */
+    /** 滑行（英文、中文、九键和两个选项）统一归入「主键盘按键区 › 滑行输入」，搜「滑行输入」先出这一页，各项都在同一页。 */
     @Test fun glideSettingsLiveOnOnePage() {
         val found = searchSettings("滑行输入")
+        val expectedRoute = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function:glide")
         assertEquals("滑行输入", found.first().title)
-        assertEquals(LayoutInputCategory.Glide.route, found.first().target)
+        assertEquals(expectedRoute, found.first().target)
         for (title in listOf("英文滑行", "中文滑行", "九键滑行", "滑行时实时显示词", "逐字删除中文滑行")) {
             val entry = found.single { it.title == title }
-            assertEquals(title, LayoutInputCategory.Glide.route, entry.target)
-            assertEquals(title, "输入 › 滑行输入", entry.path)
+            assertEquals(title, expectedRoute, entry.target)
+            assertEquals(title, "输入 › 主键盘按键区 › 滑行输入", entry.path)
         }
         assertTrue("九键滑行" in titles("九宫格 滑行"))
     }

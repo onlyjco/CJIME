@@ -507,11 +507,21 @@ private fun T9KeyboardContent(
     val density = LocalDensity.current
     val dragSpace = LocalKeyDragSpace.current
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
-    val candidateShadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, keyBackgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
+    val railCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val railCustomStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val railSkin = railCustomStyle.resolveSideRailSkin("side_t9", railCustomStyleDark, keyBackgroundColor, keyTextColor)
+    val railSkinBg = railSkin?.first
+    val railTextColor = railSkin?.second ?: keyTextColor
+    val railSkinImageFile = railCustomStyle.resolveKeyImageFile("side_t9", railCustomStyleDark)
+    val railSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(railSkinImageFile)
+    val railSkinImageAlpha = railCustomStyle.resolveKeyImageAlpha("side_t9", railCustomStyleDark)
+    val railCorner = if (KeyShapes.current.isSeamless) 0.dp else railCustomStyle.resolveCornerRadius("side_t9", LocalKeyCornerRadius.current)
+    val effectiveRailShadowBase = railSkinBg ?: keyBackgroundColor
+    val candidateShadowModifier = remember(shadowEnabled, shadowElevation, railCorner, KeyShapes.current, density, effectiveRailShadowBase, frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveRailShadowBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
-            val color = crispShadowColor(keyBackgroundColor)
+            val cornerPx = with(density) { railCorner.toPx() }
+            val color = crispShadowColor(effectiveRailShadowBase)
             Modifier.drawBehind {
                 drawRoundRect(
                     color = color,
@@ -537,10 +547,7 @@ private fun T9KeyboardContent(
                 .weight(NineGridFrame.SIDE).testTag("t9-left-rail"),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
-            val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
-            val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, keyBackgroundColor, keyTextColor)
-            val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
+            val railBorderless = railSkinImage == null && railSkinBg != null && railSkinBg.alpha < 0.05f
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxHeight()
@@ -549,9 +556,26 @@ private fun T9KeyboardContent(
                     // 键缝动效：左边这块面板不是键，按它不画；登记位置是为了线能绕着它走、半透明时光不从它底下透出来。
                     .then(keyGapLightSource(GapLightKind.NONE))
                     .then(if (railBorderless) Modifier else candidateShadowModifier)
-                    .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+                    .clip(RoundedCornerShape(railCorner))
                     .background(railSkinBg ?: frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
-                    .then(if (!railBorderless && KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(keyTextColor)) else Modifier)
+                    .then(if (railSkinImage != null) {
+                        Modifier.drawBehind {
+                            val srcW = railSkinImage.width.toFloat().coerceAtLeast(1f)
+                            val srcH = railSkinImage.height.toFloat().coerceAtLeast(1f)
+                            val fillScale = maxOf(size.width / srcW, size.height / srcH)
+                            val drawW = (srcW * fillScale).toInt().coerceAtLeast(1)
+                            val drawH = (srcH * fillScale).toInt().coerceAtLeast(1)
+                            val dx = ((size.width - drawW) / 2f).toInt()
+                            val dy = ((size.height - drawH) / 2f).toInt()
+                            drawImage(
+                                image = railSkinImage,
+                                dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy),
+                                dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
+                                alpha = railSkinImageAlpha.coerceIn(0f, 1f),
+                            )
+                        }
+                    } else Modifier)
+                    .then(if (!railBorderless && KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(railTextColor)) else Modifier)
             ) {
                 val showCandidates = controller.leftPanelState != T9InputController.LeftPanelState.IDLE
                 // 左栏只关心高亮候选的第一个音节：只读这一项，候选换了但音节没变（多数按键）时左栏不跟着重组。
@@ -590,7 +614,7 @@ private fun T9KeyboardContent(
                 LazyColumn(
                     state = railState,
                     modifier = Modifier.fillMaxSize().testTag("t9-pinyin-options")
-                        .railScrollIndicator(railState, keyTextColor.copy(alpha = 0.35f)),
+                        .railScrollIndicator(railState, railTextColor.copy(alpha = 0.35f)),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     itemsIndexed(displayItems) { index, item ->
@@ -612,8 +636,8 @@ private fun T9KeyboardContent(
                                 } else commitDirect(item)
                             },
                             onPress = { onKeyPressDown?.invoke(item) },
-                            textColor = keyTextColor,
-                            backgroundColor = keyBackgroundColor,
+                            textColor = railTextColor,
+                            backgroundColor = railSkinBg ?: keyBackgroundColor,
                             accentColor = accentColor,
                             // 读音整列共用同一个字号（按最宽标准音节缩放），超长异常项单独在本格缩宽，不拖垮整列。
                             fontSize = if (option != null) pinyinFontSize else candidateFontSize.sp,
@@ -625,7 +649,7 @@ private fun T9KeyboardContent(
                         )
                     }
                     if (!showCandidates) item(key = "edit") {
-                        SideRailEditItem(SideSymbolTarget.T9, keyTextColor, keyBackgroundColor,
+                        SideRailEditItem(SideSymbolTarget.T9, railTextColor, railSkinBg ?: keyBackgroundColor,
                             iconSize = (candidateFontSize * 1.1f).dp, onPress = { onKeyPressDown?.invoke("edit") },
                             modifier = Modifier.fillMaxWidth().height(metrics.rowHeightDp.dp).testTag("t9-side-symbols-edit"))
                     }
@@ -1359,13 +1383,13 @@ internal fun ResetKey(
     val resetSkinImageAlpha = customStyle.resolveKeyImageAlpha("reset", customStyleDark)
     val effectiveResetBg = customSkin?.first ?: backgroundColor
     val effectiveResetText = customSkin?.second ?: textColor
-    val resetCornerRadius = customStyle.resolveCornerRadius("reset", KeyShapes.current.radius(shadowShapeRadius))
+    val resetCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius("reset", LocalKeyCornerRadius.current)
     val shape = RoundedCornerShape(resetCornerRadius)
     val resetPadding = customStyle.resolveVisualPadding("reset", scaledKeyVisualPadding())
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, effectiveResetBg, frostedGlass.enabled) {
+    val shadowModifier = remember(shadowEnabled, shadowElevation, resetCornerRadius, KeyShapes.current, density, effectiveResetBg, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveResetBg.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
+            val cornerPx = with(density) { resetCornerRadius.toPx() }
             val color = crispShadowColor(effectiveResetBg)
             Modifier.drawBehind {
                 drawRoundRect(

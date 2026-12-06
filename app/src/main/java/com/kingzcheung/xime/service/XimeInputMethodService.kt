@@ -2571,8 +2571,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val edgeExclusion = if (keyboardPrefs.edgeGestureExclusion && !state.isFloatingMode && !state.showKeyboardResize &&
                     !handwritingExpanded && !state.isCompact && !state.voiceCollapsed) {
                     val density = resources.displayMetrics.density
-                    KeyboardEdgeExclusion(((activeBottomDp + contentBottomPaddingDp) * density).roundToInt(),
-                        (keyboardHeight * density).roundToInt())
+                    val barHeightDp = com.kingzcheung.xime.ui.keyboard.candidateBarHeightDp(
+                        com.kingzcheung.xime.ui.keyboard.candidateBarScale(protectedSize.width.toFloat(), keyboardHeight.toFloat())
+                    )
+                    KeyboardEdgeExclusion(
+                        keysBottomInsetPx = ((activeBottomDp + contentBottomPaddingDp) * density).roundToInt(),
+                        keysHeightPx = (keyboardHeight * density).roundToInt(),
+                        topBarHeightPx = (barHeightDp * density).roundToInt(),
+                    )
                 } else null
                 SideEffect { keyboardContainer.setEdgeExclusion(edgeExclusion) }
                 val floatingDragBarHeight = if (state.isFloatingMode && !handwritingExpanded) resources.configuration.floatingFooterHeightDp else 0

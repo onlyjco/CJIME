@@ -69,7 +69,7 @@ class SettingsJumpsTest {
         // 「：」后面是选项值。
         assertEquals("按键角标的符号和数字", settingsJumpEntry("按键角标的符号和数字：长按输入")!!.title)
         // 整页没有锚点，只打开页面。
-        assertNull(settingsJumpEntry("性能与省电")!!.anchor)
+        assertNull(settingsJumpEntry("主键盘按键区")!!.anchor)
         assertNull(settingsJumpEntry("全部"))
         assertNull(settingsJumpEntry("语音开关"))
     }
@@ -83,5 +83,9 @@ class SettingsJumpsTest {
         assertTrue(settingsPageMatches(SettingsRoutes.Theme, { null }, SettingsRoutes.Theme))
         assertFalse(settingsPageMatches(SettingsRoutes.Theme, { null }, SettingsRoutes.KeyEffect))
         assertFalse(settingsPageMatches(null, { null }, SettingsRoutes.Theme))
+        val zonePattern = "${SettingsRoutes.Zone}?tab={tab}"
+        assertTrue(settingsPageMatches(zonePattern, { if (it == "zone") "keyboard" else "skin" }, "zone/keyboard?tab=skin"))
+        assertFalse(settingsPageMatches(zonePattern, { if (it == "zone") "keyboard" else "size" }, "zone/keyboard?tab=skin"))
+        assertFalse(settingsPageMatches(zonePattern, { if (it == "zone") "preedit" else "display" }, "zone/keyboard?tab=display"))
     }
 }

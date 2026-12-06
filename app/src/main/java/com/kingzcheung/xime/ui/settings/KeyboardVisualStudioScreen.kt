@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -93,6 +95,7 @@ import com.kingzcheung.xime.settings.KeyCustomStyleConfig
 import com.kingzcheung.xime.settings.KeyCustomStyleStore
 import com.kingzcheung.xime.settings.KeyEffectPreferences
 import com.kingzcheung.xime.settings.KeySkinOverride
+import com.kingzcheung.xime.ui.theme.KeyShape
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LetterSwipeBindings
 import com.kingzcheung.xime.settings.QwertySwipeSymbols
@@ -1580,6 +1583,18 @@ internal fun CandidateSettingsPanel(
     val commentContent = remember(tick) { SettingsPreferences.candidateCommentContent(context) }
     val learnedMark = remember(tick) { SettingsPreferences.showLearnedMark(context) }
 
+    if (textSize != 18 || pageSize != 15) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = {
+                SettingsPreferences.setCandidateTextSize(context, 18)
+                SettingsPreferences.setPageSize(context, 15)
+            }) { Text("恢复默认字号与个数") }
+        }
+    }
+
     StudioSliderRow(
         title = "候选字大小",
         valueLabel = "$textSize sp",
@@ -1807,11 +1822,100 @@ internal fun SkinAndKeyLookPanel(
         KeyboardThemes.reload(context)
         onThemeChanged()
     }
-    KeyShapePicker(keyShape) { shape ->
-        SettingsPreferences.setKeyShape(context, shape)
-        KeyShapes.current = shape
-        KeyboardThemes.reload(context)
-        onThemeChanged()
+    // 合并按键形状与全局圆角为单一连续滑块：0=无框，1=分割框，2..26=独立键帽圆角 0..24dp（无小预览，直接看顶部大预览）
+    val globalCorner = customStyle.globalCornerRadiusDp
+    val unifiedPos = when {
+        keyShape == KeyShape.BORDERLESS -> 0
+        keyShape == KeyShape.DIVIDER_GRID -> 1
+        globalCorner != null -> 2 + globalCorner.roundToInt().coerceIn(0, 24)
+        keyShape == KeyShape.SHARP -> 2
+        keyShape == KeyShape.SQUARE -> 7
+        keyShape == KeyShape.ROUNDER -> 14
+        else -> 10
+    }
+    val shapeCornerLabel = when (unifiedPos) {
+        0 -> "无框（无缝拼接）"
+        1 -> "分割框（网格细线）"
+        2 -> "0 dp（直角）"
+        7 -> "5 dp（方形）"
+        10 -> if (globalCorner == null && keyShape == KeyShape.ROUNDED) "8 dp（默认圆角）" else "8 dp（圆角）"
+        14 -> "12 dp（大圆角）"
+        else -> "${unifiedPos - 2} dp"
+    }
+    val isShapeDefault = keyShape == KeyShape.ROUNDED && globalCorner == null
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("按键形状与圆角", style = MaterialTheme.typography.labelLarge)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(shapeCornerLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                if (!isShapeDefault) {
+                    TextButton(
+                        onClick = {
+                            SettingsPreferences.setKeyShape(context, KeyShape.ROUNDED)
+                            KeyShapes.current = KeyShape.ROUNDED
+                            KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(null))
+                            KeyboardThemes.reload(context)
+                            onThemeChanged()
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    ) { Text("恢复默认", style = MaterialTheme.typography.labelSmall) }
+                }
+            }
+        }
+        Slider(
+            value = unifiedPos.toFloat(),
+            onValueChange = { raw ->
+                val pos = raw.roundToInt().coerceIn(0, 26)
+                when (pos) {
+                    0 -> {
+                        SettingsPreferences.setKeyShape(context, KeyShape.BORDERLESS)
+                        KeyShapes.current = KeyShape.BORDERLESS
+                        if (customStyle.globalCornerRadiusDp != null) {
+                            KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(null))
+                        }
+                        KeyboardThemes.reload(context)
+                        onThemeChanged()
+                    }
+                    1 -> {
+                        SettingsPreferences.setKeyShape(context, KeyShape.DIVIDER_GRID)
+                        KeyShapes.current = KeyShape.DIVIDER_GRID
+                        if (customStyle.globalCornerRadiusDp != null) {
+                            KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(null))
+                        }
+                        KeyboardThemes.reload(context)
+                        onThemeChanged()
+                    }
+                    else -> {
+                        val dpVal = (pos - 2).toFloat()
+                        if (keyShape != KeyShape.ROUNDED) {
+                            SettingsPreferences.setKeyShape(context, KeyShape.ROUNDED)
+                            KeyShapes.current = KeyShape.ROUNDED
+                            KeyboardThemes.reload(context)
+                            onThemeChanged()
+                        }
+                        KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(dpVal))
+                    }
+                }
+            },
+            valueRange = 0f..26f,
+            steps = 25,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            listOf("无框", "分割框", "直角", "圆角", "大圆角", "24dp").forEach { tickLabel ->
+                Text(
+                    text = tickLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 
     StudioSwitchRow(
@@ -1821,22 +1925,6 @@ internal fun SkinAndKeyLookPanel(
     ) { enabled ->
         KeyCustomStyleStore.save(context, customStyle.withTransparentKeys(enabled))
         onThemeChanged()
-    }
-
-    val globalCorner = customStyle.globalCornerRadiusDp
-    StudioSliderRow(
-        title = "全局按键圆角弧度（连续滑块）",
-        valueLabel = if (globalCorner == null) "跟随预设形状" else "${globalCorner.roundToInt()} dp",
-        value = (globalCorner ?: 8f).coerceIn(KeyCustomStyleConfig.MIN_CORNER_DP, KeyCustomStyleConfig.MAX_CORNER_DP),
-        valueRange = KeyCustomStyleConfig.MIN_CORNER_DP..KeyCustomStyleConfig.MAX_CORNER_DP,
-        steps = 23,
-    ) { v ->
-        KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(v))
-    }
-    if (globalCorner != null) {
-        TextButton(onClick = { KeyCustomStyleStore.save(context, customStyle.withGlobalCorner(null)) }) {
-            Text("恢复全局圆角跟随预设")
-        }
     }
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -3032,6 +3120,7 @@ internal fun T9StudioTab(
     }
 
     val activeStyleId: String? = selectedT9StyleId ?: when (active) {
+        KeyFunctionTarget.SIDE_T9 -> "side_t9"
         KeyFunctionTarget.T9_GRID -> selectedT9Digit
         KeyFunctionTarget.DELETE -> "delete"
         KeyFunctionTarget.SPACE -> "space"
@@ -3041,22 +3130,34 @@ internal fun T9StudioTab(
         KeyFunctionTarget.LANGUAGE -> "language"
         else -> null
     }
+    val isT9SideRail = active == KeyFunctionTarget.SIDE_T9
     val activeStyleLabel = when (activeStyleId) {
+        "side_t9" -> "九键左侧符号栏"
         "reset" -> "重输键"
         "0" -> "0 / 下一项键"
         in LetterSwipeBindings.t9Digits -> "数字键「$activeStyleId」"
         else -> active.title
     }
 
-    StudioPanelCard(title = activeStyleLabel, scope = "9 键形态与单键外观") {
+    StudioPanelCard(title = activeStyleLabel, scope = if (isT9SideRail) "左侧符号栏内容与皮肤" else "9 键形态与单键外观") {
         if (activeStyleId != null) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = t9SubTab == 0, onClick = { t9SubTab = 0 }, label = { Text("按键功能") })
-                FilterChip(selected = t9SubTab == 1, onClick = { t9SubTab = 1 }, label = { Text("尺寸与圆角") })
-                FilterChip(selected = t9SubTab == 2, onClick = { t9SubTab = 2 }, label = { Text("单键皮肤") })
+                FilterChip(
+                    selected = t9SubTab == 0 || (isT9SideRail && t9SubTab == 1),
+                    onClick = { t9SubTab = 0 },
+                    label = { Text(if (isT9SideRail) "符号编辑" else "按键功能") },
+                )
+                if (!isT9SideRail) {
+                    FilterChip(selected = t9SubTab == 1, onClick = { t9SubTab = 1 }, label = { Text("尺寸与圆角") })
+                }
+                FilterChip(
+                    selected = t9SubTab == 2,
+                    onClick = { t9SubTab = 2 },
+                    label = { Text(if (isT9SideRail) "侧栏皮肤" else "单键皮肤") },
+                )
             }
         }
-        if (activeStyleId != null && t9SubTab == 1) {
+        if (activeStyleId != null && !isT9SideRail && t9SubTab == 1) {
             PerKeyGeometryPanel(context, activeStyleId, activeStyleLabel, t9CustomStyle)
         } else if (activeStyleId != null && t9SubTab == 2) {
             PerKeySkinPanel(context, activeStyleId, activeStyleLabel, t9CustomStyle, isDark, skinBrush) { skinBrush = it }
@@ -4415,8 +4516,17 @@ internal fun NumberKeyboardStudioSection(
     }
 
     if (selectedTarget == "side_number") {
-        StudioPanelCard(title = "数字侧栏符号", scope = "数字键盘形态") {
-            SideSymbolEditor(SideSymbolTarget.NUMBER)
+        var sideSubTab by rememberSaveable { mutableIntStateOf(0) }
+        StudioPanelCard(title = "数字左侧符号栏", scope = "编辑符号内容或自定义侧栏颜色与贴图") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = sideSubTab == 0, onClick = { sideSubTab = 0 }, label = { Text("符号编辑") })
+                FilterChip(selected = sideSubTab == 1, onClick = { sideSubTab = 1 }, label = { Text("侧栏皮肤") })
+            }
+            if (sideSubTab == 1) {
+                PerKeySkinPanel(context, "side_number", "数字左侧符号栏", customStyle, isDark, skinBrush) { skinBrush = it }
+            } else {
+                SideSymbolEditor(SideSymbolTarget.NUMBER)
+            }
         }
     } else {
         val targetTitle = when (selectedTarget) {
@@ -4724,7 +4834,18 @@ internal fun StrokeKeyboardStudioSection(
     }
 
     if (selectedTarget == "side") {
-        SideSymbolEditor(SideSymbolTarget.STROKE)
+        var strokeSideSubTab by rememberSaveable { mutableIntStateOf(0) }
+        StudioPanelCard(title = "笔画左侧符号栏", scope = "编辑符号内容或自定义侧栏颜色与贴图") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = strokeSideSubTab == 0, onClick = { strokeSideSubTab = 0 }, label = { Text("符号编辑") })
+                FilterChip(selected = strokeSideSubTab == 1, onClick = { strokeSideSubTab = 1 }, label = { Text("侧栏皮肤") })
+            }
+            if (strokeSideSubTab == 1) {
+                PerKeySkinPanel(context, "side_stroke", "笔画左侧符号栏", customStyle, isDark, skinBrush) { skinBrush = it }
+            } else {
+                SideSymbolEditor(SideSymbolTarget.STROKE)
+            }
+        }
     } else {
         val hasFunctionTab = selectedTarget in setOf("delete", "symbol", "number", "space", "language", "enter", "0")
         val effectiveSubTab = if (!hasFunctionTab && keySubTab == 0) 2 else keySubTab
@@ -5405,16 +5526,6 @@ private fun PerKeyGeometryPanel(
     label: String,
     customStyle: KeyCustomStyleConfig,
 ) {
-    if (customStyle.hasAnyOverride && !customStyle.enabled) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("单键自定义当前已暂停", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { KeyCustomStyleStore.save(context, customStyle.copy(enabled = true)) }) { Text("立即恢复") }
-        }
-    }
     val geo = customStyle.rawGeometryFor(keyId)
     val widthScale = geo?.widthScale ?: 1.0f
     val insetDp = geo?.visualInsetDp ?: 0f
@@ -5457,10 +5568,45 @@ private fun PerKeyGeometryPanel(
         KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(cornerRadiusDp = v) })
     }
 
-    if (geo != null && !geo.isEmpty) {
-        TextButton(onClick = {
-            KeyCustomStyleStore.save(context, customStyle.clearGeometry(keyId))
-        }) { Text("恢复「$label」默认尺寸与圆角") }
+    val scopePrefix = customStyle.geometryScope?.takeIf { it.isNotBlank() }?.let { "$it:" }
+    val hasAnyScopeGeo = customStyle.geometry.keys.any { k ->
+        if (scopePrefix == null) ':' !in k else k.startsWith(scopePrefix)
+    }
+    var confirmClearScopeGeo by remember { mutableStateOf(false) }
+    if (confirmClearScopeGeo) {
+        AlertDialog(
+            onDismissRequest = { confirmClearScopeGeo = false },
+            title = { Text("重置当前形态全部单键尺寸？") },
+            text = { Text("将清除当前键盘形态下所有单键的宽窄、内缩与独立圆角，恢复默认排布。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearScopeGeo = false
+                    val nextGeo = customStyle.geometry.filterKeys { k ->
+                        if (scopePrefix == null) ':' in k else !k.startsWith(scopePrefix)
+                    }
+                    KeyCustomStyleStore.save(context, customStyle.copy(geometry = nextGeo))
+                }) { Text("全部重置") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearScopeGeo = false }) { Text("取消") } },
+        )
+    }
+    if ((geo != null && !geo.isEmpty) || hasAnyScopeGeo) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (geo != null && !geo.isEmpty) {
+                TextButton(onClick = {
+                    KeyCustomStyleStore.save(context, customStyle.clearGeometry(keyId))
+                }) { Text("恢复此键默认") }
+            } else Spacer(Modifier.width(1.dp))
+            if (hasAnyScopeGeo) {
+                TextButton(onClick = { confirmClearScopeGeo = true }) {
+                    Text("重置全部单键尺寸")
+                }
+            }
+        }
     }
 }
 
@@ -5516,16 +5662,6 @@ private fun PerKeySkinPanel(
     activeBrush: KeySkinBrush? = null,
     onToggleBrush: ((KeySkinBrush?) -> Unit)? = null,
 ) {
-    if (customStyle.hasAnyOverride && !customStyle.enabled) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("单键自定义当前已暂停", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { KeyCustomStyleStore.save(context, customStyle.copy(enabled = true)) }) { Text("立即恢复") }
-        }
-    }
     val skin = customStyle.skinsFor(isDark)[keyId]
     val currentBg = skin?.bgColorArgb
     val currentAlpha = skin?.bgAlpha ?: 1.0f
@@ -5637,6 +5773,34 @@ private fun PerKeySkinPanel(
                     customStyle.applySkinToKeys(listOf(keyId), isDark, null),
                 )
             }) { Text("恢复此键皮肤") }
+        }
+    }
+    val allCurrentSkins = customStyle.skinsFor(isDark)
+    var confirmClearAllSkins by remember { mutableStateOf(false) }
+    if (confirmClearAllSkins) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAllSkins = false },
+            title = { Text("清空当前${if (isDark) "深色" else "浅色"}全部单键皮肤？") },
+            text = { Text("将清除全部单键自定义颜色、透明度与单键贴图，恢复为全局主题样式。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearAllSkins = false
+                    val next = if (isDark) customStyle.copy(darkSkins = emptyMap())
+                    else customStyle.copy(lightSkins = emptyMap())
+                    KeyCustomStyleStore.save(context, next)
+                }) { Text("清空全部") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearAllSkins = false }) { Text("取消") } },
+        )
+    }
+    if (allCurrentSkins.isNotEmpty()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = { confirmClearAllSkins = true }) {
+                Text("清空全部${if (isDark) "深色" else "浅色"}单键皮肤（${allCurrentSkins.size} 键）", style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 
