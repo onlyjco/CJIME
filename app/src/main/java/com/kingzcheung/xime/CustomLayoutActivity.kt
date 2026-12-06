@@ -75,17 +75,18 @@ class CustomLayoutActivity : ComponentActivity() {
                 prefs.registerOnSharedPreferenceChangeListener(listener)
                 onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
             }
-            val dark = when (darkMode) { 0 -> false; 1 -> true; else -> isSystemInDarkTheme() }
+            val uiDark = isSystemInDarkTheme()
+            val kbDark = when (darkMode) { 0 -> false; 1 -> true; else -> uiDark }
             SideEffect {
                 WindowInsetsControllerCompat(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
+                    isAppearanceLightStatusBars = !uiDark
+                    isAppearanceLightNavigationBars = !uiDark
                 }
             }
-            // Match MainActivity and the IME: do not fall back to the YAML dark-theme ID.
-            XimeTheme(darkTheme = dark, themeId = themeId) {
+            // 设置页壳体跟随系统深浅色与独立护眼色板，预览仍用键盘自身深浅色与主题。
+            XimeTheme(darkTheme = uiDark, themeId = themeId) {
                 Surface(Modifier.fillMaxSize()) { com.kingzcheung.xime.ui.settings.SettingsWidthLimit {
-                    CustomLayoutManager(themeId, dark,
+                    CustomLayoutManager(themeId, kbDark,
                         initialLanguage = intent.getStringExtra(EXTRA_LANGUAGE)?.let(InputLanguage::fromId),
                         editSymbols = intent.getBooleanExtra("edit_symbols", false),
                         symbolTarget = intent.getStringExtra("symbol_target"),

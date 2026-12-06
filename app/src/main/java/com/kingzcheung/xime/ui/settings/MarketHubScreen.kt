@@ -840,10 +840,10 @@ private fun CategoryChips(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         itemsIndexed(categories) { _, category ->
-            FilterChip(
+            SettingsChoiceChip(
                 selected = category == selected,
                 onClick = { onSelect(category) },
-                label = { Text(category, style = MaterialTheme.typography.labelMedium) },
+                label = category,
             )
         }
     }

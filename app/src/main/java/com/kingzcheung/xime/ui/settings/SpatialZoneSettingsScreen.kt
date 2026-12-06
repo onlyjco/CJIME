@@ -53,6 +53,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -220,7 +221,7 @@ internal fun SpatialHomeKeyboardCanvas(
                 ) {
                     Text(
                         text = when {
-                            !inputSettings.showPreeditPreview -> "编码已隐藏"
+                            !inputSettings.showPreeditPreview -> "编码隐藏"
                             inputSettings.inputTextLocation == SettingsPreferences.INPUT_TEXT_INPUT_BOX -> "ming'tian（输入框）"
                             else -> "ming'tian"
                         },
@@ -235,7 +236,7 @@ internal fun SpatialHomeKeyboardCanvas(
             }
             Spacer(Modifier.weight(1f))
             Text(
-                text = "点击任意部位进入设置",
+                text = "点击对应部位进入相关设置",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -276,7 +277,7 @@ internal fun SpatialHomeKeyboardCanvas(
                             .clickable { onOpenZone(SettingsZone.CANDIDATE) },
                         shape = RoundedCornerShape(10.dp),
                         color = colors.candBg,
-                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -319,7 +320,7 @@ internal fun SpatialHomeKeyboardCanvas(
                                 .clickable { onOpenZone(SettingsZone.KEYBOARD) },
                             shape = RoundedCornerShape(12.dp),
                             color = Color.Transparent,
-                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                         ) {
                             Box(
                                 modifier = Modifier
@@ -357,7 +358,7 @@ internal fun SpatialHomeKeyboardCanvas(
                             .clickable { onOpenZone(SettingsZone.BOTTOM_LIFT) },
                         shape = RoundedCornerShape(8.dp),
                         color = colors.bottomBg,
-                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -388,7 +389,8 @@ internal fun SpatialHomeKeyboardCanvas(
 private fun ZoneMiniHintBadge(label: String) {
     Surface(
         shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f),
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
     ) {
         Row(
             modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 1.dp, bottom = 1.dp),
@@ -468,6 +470,15 @@ internal fun SpatialZoneSettingsScreen(
     }
     var activeTabIdx by rememberSaveable(zone.key, initialTabKey) { mutableIntStateOf(defaultTabIdx) }
     var previewExpanded by rememberSaveable(zone.key) { mutableStateOf(true) }
+    val contentScrollState = rememberScrollState()
+    var jumpToken by remember { mutableIntStateOf(0) }
+    val resetScrollToTop: () -> Unit = {
+        studioScope.launch {
+            if (SettingsSearchFocus.request == null) {
+                contentScrollState.scrollTo(0)
+            }
+        }
+    }
     var exportDialogOpen by remember { mutableStateOf(false) }
     var pendingExportOptions by remember { mutableStateOf(SkinExportOptions()) }
     var importPreview by remember { mutableStateOf<SkinImportPreview?>(null) }
@@ -592,9 +603,24 @@ internal fun SpatialZoneSettingsScreen(
 
     CompositionLocalProvider(
         LocalWorkshopNavigate provides onNavigate,
-        LocalZoneSwitchTab provides { targetKey ->
+        LocalZoneSwitchTab provides { targetKey, highlightAnchor ->
             val idx = zoneTabs.indexOfFirst { it.first == targetKey }
-            if (idx >= 0) activeTabIdx = idx
+            if (idx >= 0) {
+                activeTabIdx = idx
+                if (highlightAnchor != null) {
+                    jumpToken++
+                    SettingsSearchFocus.open(
+                        SettingsSearchEntry(
+                            title = highlightAnchor,
+                            path = "",
+                            target = SettingsRoutes.zone(zone.key, targetKey),
+                            anchor = highlightAnchor,
+                        ),
+                    )
+                } else {
+                    resetScrollToTop()
+                }
+            }
         },
     ) {
         KeyboardSettingsScaffold(
@@ -610,7 +636,6 @@ internal fun SpatialZoneSettingsScreen(
                 }
             },
         ) { contentMod ->
-            val bottomInset = LocalKeyboardPreviewInset.current
             Column(modifier = contentMod) {
                 // 区域专属局部预览（只画和当前区域相关的部分，省空间！）
                 if (!hideTopPreview && previewExpanded) {
@@ -627,37 +652,84 @@ internal fun SpatialZoneSettingsScreen(
                     }
                 }
 
-                // 区域专属横向一级大类标签
+                // 区域专属横向一级大类标签（强调色文字 + 强调色指示条，与二级标签的柔和白边拉开层级）
                 if (zoneTabs.size >= 5) {
-                    PrimaryScrollableTabRow(selectedTabIndex = activeTabIdx, edgePadding = 12.dp) {
+                    PrimaryScrollableTabRow(
+                        selectedTabIndex = activeTabIdx,
+                        edgePadding = 12.dp,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        indicator = {
+                            TabRowDefaults.PrimaryIndicator(
+                                modifier = Modifier.tabIndicatorOffset(activeTabIdx, matchContentSize = true),
+                                color = MaterialTheme.colorScheme.primary,
+                                height = 3.dp,
+                            )
+                        },
+                    ) {
                         zoneTabs.forEachIndexed { idx, (_, label) ->
+                            val selected = activeTabIdx == idx
                             Tab(
-                                selected = activeTabIdx == idx,
-                                onClick = { activeTabIdx = idx },
-                                text = { Text(label, maxLines = 1) },
+                                selected = selected,
+                                onClick = {
+                                    activeTabIdx = idx
+                                    resetScrollToTop()
+                                },
+                                selectedContentColor = MaterialTheme.colorScheme.primary,
+                                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = {
+                                    Text(
+                                        label,
+                                        maxLines = 1,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    )
+                                },
                             )
                         }
                     }
                 } else {
-                    PrimaryTabRow(selectedTabIndex = activeTabIdx) {
+                    PrimaryTabRow(
+                        selectedTabIndex = activeTabIdx,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        indicator = {
+                            TabRowDefaults.PrimaryIndicator(
+                                modifier = Modifier.tabIndicatorOffset(activeTabIdx, matchContentSize = true),
+                                color = MaterialTheme.colorScheme.primary,
+                                height = 3.dp,
+                            )
+                        },
+                    ) {
                         zoneTabs.forEachIndexed { idx, (_, label) ->
+                            val selected = activeTabIdx == idx
                             Tab(
-                                selected = activeTabIdx == idx,
-                                onClick = { activeTabIdx = idx },
-                                text = { Text(label, maxLines = 1) },
+                                selected = selected,
+                                onClick = {
+                                    activeTabIdx = idx
+                                    resetScrollToTop()
+                                },
+                                selectedContentColor = MaterialTheme.colorScheme.primary,
+                                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = {
+                                    Text(
+                                        label,
+                                        maxLines = 1,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    )
+                                },
                             )
                         }
                     }
                 }
 
-                // 下方主编辑区
+                // 下方主编辑区（settingsVerticalScroll 内部已含预览键盘底距，无需重复加 bottomInset）
                 val tick = prefRev
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .settingsVerticalScroll()
-                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + bottomInset),
+                        .settingsVerticalScroll(contentScrollState)
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     when (zone) {
@@ -697,6 +769,8 @@ internal fun SpatialZoneSettingsScreen(
                             onExportSkin = { exportDialogOpen = true },
                             onImportSkin = ::launchImportPicker,
                             onNavigate = onNavigate,
+                            onResetScroll = resetScrollToTop,
+                            jumpToken = jumpToken,
                         )
                         SettingsZone.BOTTOM_LIFT -> BottomLiftZoneBody(
                             tabKey = currentTabKey,
@@ -820,13 +894,13 @@ private fun CandidateZoneBody(
                     }
                     Text("联想方式", style = MaterialTheme.typography.labelLarge)
                     ScrollableRowWithHint {
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = !singleAssoc,
                             onClick = { SettingsPreferences.setAssociationSingleMode(context, false) },
                             label = { Text("连续联想", maxLines = 1) },
                             modifier = Modifier.settingsSearchAnchor("连续联想", bleed = 4.dp, bleedVertical = 2.dp),
                         )
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = singleAssoc,
                             onClick = { SettingsPreferences.setAssociationSingleMode(context, true) },
                             label = { Text("单次联想", maxLines = 1) },
@@ -873,7 +947,7 @@ private fun CandidateZoneBody(
                 ) {
                     candidates.forEach { btn ->
                         val selected = btn.id in activeSet
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = selected,
                             onClick = {
                                 val next = if (selected) {
@@ -942,6 +1016,8 @@ private fun KeyboardZoneBody(
     onExportSkin: () -> Unit,
     onImportSkin: () -> Unit,
     onNavigate: (String) -> Unit,
+    onResetScroll: () -> Unit = {},
+    jumpToken: Int = 0,
 ) {
     when (tabKey) {
         "function" -> KeyboardFunctionTabBody(
@@ -950,6 +1026,8 @@ private fun KeyboardZoneBody(
             inputSettings = inputSettings,
             initialSubKey = subTabKey,
             onNavigate = onNavigate,
+            onResetScroll = onResetScroll,
+            jumpToken = jumpToken,
         )
         "size" -> {
             StudioPanelCard(title = "整盘尺寸与边框", scope = "竖屏高度、各排高度比例、宽按键、悬浮锁定与分体设置") {
@@ -966,7 +1044,7 @@ private fun KeyboardZoneBody(
             var skinSub by rememberSaveable(subTabKey) { mutableIntStateOf(defaultSkinSub) }
             ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
                 listOf(0 to "主题材质", 1 to "贴图配置", 2 to "自由调色", 3 to "文字字体").forEach { (idx, label) ->
-                    FilterChip(selected = skinSub == idx, onClick = { skinSub = idx }, label = { Text(label, maxLines = 1) })
+                    SettingsChoiceChip(selected = skinSub == idx, onClick = { skinSub = idx; onResetScroll() }, label = label)
                 }
             }
             when (skinSub) {
@@ -1018,10 +1096,10 @@ private fun KeyboardZoneBody(
                     .settingsSearchAnchor("九键与 14 键", bleed = 4.dp, bleedVertical = 4.dp),
             ) {
                 KeyboardFormChip.entries.forEachIndexed { idx, chip ->
-                    FilterChip(
+                    SettingsChoiceChip(
                         selected = formIdx == idx,
-                        onClick = { formIdx = idx },
-                        label = { Text(chip.label, maxLines = 1) },
+                        onClick = { formIdx = idx; onResetScroll() },
+                        label = chip.label,
                     )
                 }
             }
@@ -1047,7 +1125,13 @@ private fun KeyboardZoneBody(
                 }
             }
         }
-        else -> SoundHapticVisualTabBody(context = context, tick = tick, inputSettings = inputSettings, initialSubKey = subTabKey)
+        else -> SoundHapticVisualTabBody(
+            context = context,
+            tick = tick,
+            inputSettings = inputSettings,
+            initialSubKey = subTabKey,
+            onResetScroll = onResetScroll,
+        )
     }
 }
 
@@ -1059,6 +1143,8 @@ private fun KeyboardFunctionTabBody(
     inputSettings: KeyboardInputPreferences,
     initialSubKey: String? = null,
     onNavigate: (String) -> Unit,
+    onResetScroll: () -> Unit = {},
+    jumpToken: Int = 0,
 ) {
     val defaultFnSub = when (initialSubKey) {
         "glide" -> 1
@@ -1066,10 +1152,13 @@ private fun KeyboardFunctionTabBody(
         else -> 0
     }
     var fnSub by rememberSaveable(initialSubKey) { mutableIntStateOf(defaultFnSub) }
+    LaunchedEffect(jumpToken) {
+        if (jumpToken > 0) fnSub = 0
+    }
     val safeFnSub = fnSub.coerceIn(0, 2)
     ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
         listOf(0 to "通用手势", 1 to "滑行输入", 2 to "26 键与双拼").forEach { (idx, label) ->
-            FilterChip(selected = safeFnSub == idx, onClick = { fnSub = idx }, label = { Text(label, maxLines = 1) })
+            SettingsChoiceChip(selected = safeFnSub == idx, onClick = { fnSub = idx; onResetScroll() }, label = label)
         }
     }
 
@@ -1085,7 +1174,7 @@ private fun KeyboardFunctionTabBody(
                 Text("长按空格动作", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("长按空格", bleed = 6.dp, bleedVertical = 4.dp))
                 ScrollableRowWithHint {
                     SpaceHoldAction.entries.forEach { act ->
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = activeSpace == act,
                             onClick = {
                                 val next = if (act == SpaceHoldAction.CURSOR) {
@@ -1165,12 +1254,12 @@ private fun KeyboardFunctionTabBody(
                 if (inputSettings.cornerSymbolInput) {
                     Text("角标输入方式", style = MaterialTheme.typography.labelLarge)
                     ScrollableRowWithHint {
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = inputSettings.symbolInputMode == SymbolInputMode.SWIPE_UP,
                             onClick = { inputSettings.copy(symbolInputMode = SymbolInputMode.SWIPE_UP).save(context) },
                             label = { Text("上下滑输入", maxLines = 1) },
                         )
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = inputSettings.symbolInputMode == SymbolInputMode.LONG_PRESS,
                             onClick = { inputSettings.copy(symbolInputMode = SymbolInputMode.LONG_PRESS).save(context) },
                             label = { Text("长按输入", maxLines = 1) },
@@ -1417,7 +1506,7 @@ private fun KeyboardFunctionTabBody(
                 Text("三排错位风格", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("三行字母错位", bleed = 6.dp, bleedVertical = 4.dp))
                 ScrollableRowWithHint {
                     QwertyStaggerMode.entries.forEach { mode ->
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = inputSettings.qwertyStagger == mode,
                             onClick = { inputSettings.copy(qwertyStagger = mode).save(context) },
                             label = { Text(mode.label, maxLines = 1) },
@@ -1435,6 +1524,7 @@ private fun SoundHapticVisualTabBody(
     tick: Int,
     inputSettings: KeyboardInputPreferences,
     initialSubKey: String? = null,
+    onResetScroll: () -> Unit = {},
 ) {
     val defaultSub = when (initialSubKey) {
         "haptic" -> 1
@@ -1443,9 +1533,9 @@ private fun SoundHapticVisualTabBody(
     }
     var sub by rememberSaveable(initialSubKey) { mutableIntStateOf(defaultSub) }
     ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
-        FilterChip(selected = sub == 0, onClick = { sub = 0 }, label = { Text("按键音", maxLines = 1) })
-        FilterChip(selected = sub == 1, onClick = { sub = 1 }, label = { Text("振动反馈", maxLines = 1) })
-        FilterChip(selected = sub == 2, onClick = { sub = 2 }, label = { Text("动效与光效", maxLines = 1) })
+        SettingsChoiceChip(selected = sub == 0, onClick = { sub = 0; onResetScroll() }, label = "按键音")
+        SettingsChoiceChip(selected = sub == 1, onClick = { sub = 1; onResetScroll() }, label = "振动反馈")
+        SettingsChoiceChip(selected = sub == 2, onClick = { sub = 2; onResetScroll() }, label = "动效与光效")
     }
     when (sub) {
         0 -> {
@@ -1918,18 +2008,14 @@ private fun PreviewKeyRowsForForm(
         }
 
         Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {
-            val spaceLabel = if (showActionTag) {
-                "主键盘设置 ›"
-            } else {
-                customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: if (customStyle.showSpaceIcon) "␣" else " "
-            }
+            val spaceLabel = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: if (customStyle.showSpaceIcon) "␣" else " "
             listOf(
                 Triple("!@#", 1.1f, colors.specialBg to colors.specialText to fnImg),
                 Triple("123", 1.1f, colors.specialBg to colors.specialText to fnImg),
                 Triple(spaceLabel, 4.4f, colors.keyBg to colors.keyText to spaceImg),
                 Triple("。", 1.0f, colors.specialBg to colors.specialText to fnImg),
                 Triple("↵", 1.4f, colors.enterBg to colors.specialText to enterImg),
-            ).forEach { (label, w, meta) ->
+            ).forEachIndexed { idx, (label, w, meta) ->
                 val (pair, img) = meta
                 Box(
                     modifier = Modifier
@@ -1943,15 +2029,19 @@ private fun PreviewKeyRowsForForm(
                     if (img != null) {
                         Image(bitmap = img, contentDescription = null, contentScale = ContentScale.Crop, alpha = keyImgAlpha, modifier = Modifier.matchParentSize())
                     }
-                    Text(
-                        label,
-                        color = pair.second,
-                        fontSize = 10.5.sp,
-                        fontWeight = keyWeight,
-                        fontFamily = keyFont,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (showActionTag && idx == 2) {
+                        ZoneMiniHintBadge("主键盘设置")
+                    } else {
+                        Text(
+                            label,
+                            color = pair.second,
+                            fontSize = 10.5.sp,
+                            fontWeight = keyWeight,
+                            fontFamily = keyFont,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -2020,7 +2110,7 @@ internal fun ZonePackageExportDialog(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             savedCustomLayouts.forEach { layout ->
                                 val checked = layout.id in selectedLayoutIds
-                                FilterChip(
+                                SettingsChoiceChip(
                                     selected = checked,
                                     onClick = { selectedLayoutIds = if (checked) selectedLayoutIds - layout.id else selectedLayoutIds + layout.id },
                                     label = { Text(layout.name) },
@@ -2079,7 +2169,7 @@ internal fun ZonePackageImportDialog(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             preview.customLayouts.forEachIndexed { idx, item ->
                                 val checked = idx in selectedLayoutIndices
-                                FilterChip(
+                                SettingsChoiceChip(
                                     selected = checked,
                                     onClick = { selectedLayoutIndices = if (checked) selectedLayoutIndices - idx else selectedLayoutIndices + idx },
                                     label = { Text(item.layout.name) },

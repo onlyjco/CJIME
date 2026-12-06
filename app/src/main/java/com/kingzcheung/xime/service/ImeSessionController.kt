@@ -467,13 +467,25 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     internal fun syncGlideUnderlineRanges(rawInput: String, displayText: String, isComposing: Boolean): List<IntRange> =
         glideTracker.sync(rawInput, displayText, isComposing)
 
-    /** 仅滑行片段在输入框组合编码下显示横线；并复用与局部修改一致的逐字底色边界，避免开始/拖动局部修改时字距跳动。 */
+    /** 仅滑行片段在输入框组合编码下显示横线；并附带当前高亮候选的纠错原地标红（做法 A，不改变字符与长度）。 */
     internal fun styledInputBoxComposing(text: String): CharSequence =
         styledInputBoxComposing(text, glideTracker.currentRanges())
 
+    private fun currentCorrectionErrorRanges(text: String): List<IntRange> {
+        if (text.isEmpty() || !SettingsPreferences.showCorrectionMarks(service)) return emptyList()
+        val cs = service.candidateState.value
+        if (!cs.isComposing || service.uiState.value.isAsciiMode || cs.correctedCandidates.isEmpty()) return emptyList()
+        val highlighted = cs.candidates.getOrNull(cs.candidateFocus?.index ?: 0) ?: cs.candidates.firstOrNull() ?: return emptyList()
+        val marks = cs.correctedCandidates[highlighted] ?: return emptyList()
+        val scheme = com.kingzcheung.xime.settings.DoublePinyinSchemes.find(service.uiState.value.currentSchemaId)
+        val rawKeys = com.kingzcheung.xime.settings.SpellingPatches.doublePinyinRawPreedit(service)
+        return com.kingzcheung.xime.rime.CorrectionMarks.inputBoxErrorRanges(text, marks, scheme, rawKeys)
+    }
+
     private fun styledInputBoxComposing(text: String, ranges: List<IntRange>): CharSequence {
         if (text.isEmpty()) return text
-        return sentenceCodeHighlight(text, 0, 0, ranges)
+        val errorRanges = currentCorrectionErrorRanges(text)
+        return sentenceCodeHighlight(text, 0, 0, ranges, errorRanges)
     }
 
     /** 在输入框模式向编辑器写入编码文本。 */

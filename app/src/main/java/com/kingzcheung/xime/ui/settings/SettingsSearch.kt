@@ -222,7 +222,6 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("数字行", layouts, kbSize, "数字行 数字栏 一排数字 顶部数字 第五行 平板 1234567890 数字顺序 数字位置 自定义数字 数字行一样高 数字键太小 数字行太矮"),
         page("键盘尺寸与位置", layouts, kbSize, "尺寸 大小 高度 宽度 调整尺寸 键盘调节 悬浮 浮动 分体 透明度 底部留白 单手 单手模式 位置 旋转"),
         SettingsSearchEntry("锁定悬浮键盘位置和大小", layouts, kbSize, "固定悬浮键盘 防误拖 锁住 解锁 底部短横条 底部小锁 长按 宽高 四角"),
-        SettingsSearchEntry("底部诊断", bottomLiftPath, bottomLiftPage, "诊断 机型 导航方式 反馈 底部 被挡 有缝 复制"),
         SettingsSearchEntry("底部留白快捷按钮", bottomLiftPath, bottomLiftPage, "底部留白 快捷按钮 切换中英文 剪贴板 语音 收起键盘 开关 左右按钮 底部按钮 自定义"),
         SettingsSearchEntry("底部留白左侧按钮功能", bottomLiftPath, bottomLiftPage, "底部留白 左侧按钮 语言切换 剪贴板 语音 收起键盘 自定义", anchor = "底部留白快捷按钮"),
         SettingsSearchEntry("底部留白右侧按钮功能", bottomLiftPath, bottomLiftPage, "底部留白 右侧按钮 语言切换 剪贴板 语音 收起键盘 自定义", anchor = "底部留白快捷按钮"),

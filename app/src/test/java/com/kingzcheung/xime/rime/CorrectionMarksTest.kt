@@ -53,4 +53,36 @@ class CorrectionMarksTest {
         assertEquals(emptyList<CorrectionMark>(), CorrectionMarks.parse(""))
         assertEquals(keep("ni") + Gap + keep("hao"), CorrectionMarks.parse("ni hao"))
     }
+
+    @Test
+    fun `input box error ranges mark typed letters in place without changing text`() {
+        // Swap: "mign tian" with "mign=ming tian" -> "gn" at indices 2..3
+        assertEquals(listOf(2..3), CorrectionMarks.inputBoxErrorRanges("mign tian", "mign=ming tian"))
+        // Replace with committed prefix + apostrophe: "今天 zhing'guo" -> 'i' at index 5
+        assertEquals(listOf(5..5), CorrectionMarks.inputBoxErrorRanges("今天 zhing'guo", "zhing=zhong guo"))
+        // Extra letter: "chxeng" -> 'x' at index 2
+        assertEquals(listOf(2..2), CorrectionMarks.inputBoxErrorRanges("chxeng", "chxeng=cheng"))
+        // Missing letter: "chen gong" with "chen=cheng gong" -> marks adjacent 'n' at index 3
+        assertEquals(listOf(3..3), CorrectionMarks.inputBoxErrorRanges("chen gong", "chen=cheng gong"))
+        // Double pinyin raw keys: "uo ni" with "uo=shi ni" -> 'o' at index 1
+        assertEquals(
+            listOf(1..1),
+            CorrectionMarks.inputBoxErrorRanges(
+                displayText = "uo ni",
+                marks = "uo=shi ni",
+                doublePinyinScheme = com.kingzcheung.xime.settings.DoublePinyinScheme.FLYPY,
+                doublePinyinRawKeys = true,
+            ),
+        )
+        // Double pinyin full display: "shi ni" with "uo=shi ni" -> 'i' at index 2
+        assertEquals(
+            listOf(2..2),
+            CorrectionMarks.inputBoxErrorRanges(
+                displayText = "shi ni",
+                marks = "uo=shi ni",
+                doublePinyinScheme = com.kingzcheung.xime.settings.DoublePinyinScheme.FLYPY,
+                doublePinyinRawKeys = false,
+            ),
+        )
+    }
 }

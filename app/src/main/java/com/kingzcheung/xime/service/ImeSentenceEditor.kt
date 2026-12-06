@@ -11,12 +11,15 @@ internal const val SENTENCE_CODE_HIGHLIGHT_COLOR_ALT = 0x663399fe
 internal const val SENTENCE_CODE_NEUTRAL_BG = 0x01808080
 internal const val SENTENCE_CODE_NEUTRAL_BG_ALT = 0x01808081
 
+private const val INPUT_BOX_CORRECTION_RED = 0xFFE53935.toInt()
+
 /** Use parcelable system spans and keep the same character boundaries for each selection. */
 internal fun sentenceCodeHighlight(
     text: String,
     from: Int,
     to: Int,
     underlineRanges: List<IntRange> = emptyList(),
+    errorRanges: List<IntRange> = emptyList(),
 ): android.text.SpannableString =
     android.text.SpannableString(text).apply {
         // 显式附带 NORMAL 样式阻止宿主 EditText 默认给整段组合编码加下划线，仅对滑行片段区间画下划线。
@@ -25,6 +28,16 @@ internal fun sentenceCodeHighlight(
             val s = r.first.coerceIn(0, text.length)
             val e = (r.last + 1).coerceIn(s, text.length)
             if (e > s) setSpan(android.text.style.UnderlineSpan(), s, e, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        for (r in errorRanges) {
+            val s = r.first.coerceIn(0, text.length)
+            val e = (r.last + 1).coerceIn(s, text.length)
+            if (e > s) setSpan(
+                android.text.style.ForegroundColorSpan(INPUT_BOX_CORRECTION_RED),
+                s,
+                e,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
         }
         var index = 0
         var charStep = 0

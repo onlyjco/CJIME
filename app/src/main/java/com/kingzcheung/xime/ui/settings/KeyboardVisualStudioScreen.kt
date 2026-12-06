@@ -128,7 +128,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 internal val LocalWorkshopNavigate = staticCompositionLocalOf<(String) -> Unit> { {} }
-internal val LocalZoneSwitchTab = staticCompositionLocalOf<((String) -> Unit)?> { null }
+internal val LocalZoneSwitchTab = staticCompositionLocalOf<((String, String?) -> Unit)?> { null }
 
 private enum class KeyFunctionTarget(val title: String) {
     SHIFT("Shift 大小写键"),
@@ -186,12 +186,12 @@ internal fun PreeditSettingsPanel(
 
     Text("拼音显示位置", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("编码显示", bleed = 6.dp, bleedVertical = 4.dp))
     ScrollableRowWithHint {
-        FilterChip(
+        SettingsChoiceChip(
             selected = location == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR,
             onClick = { SettingsPreferences.setInputTextLocation(context, SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR) },
             label = { Text("显示在候选栏", maxLines = 1) },
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = location == SettingsPreferences.INPUT_TEXT_INPUT_BOX,
             onClick = { SettingsPreferences.setInputTextLocation(context, SettingsPreferences.INPUT_TEXT_INPUT_BOX) },
             label = { Text("显示在输入框", maxLines = 1) },
@@ -206,7 +206,7 @@ internal fun PreeditSettingsPanel(
                 SettingsPreferences.PREEDIT_STYLE_BUBBLE to "悬浮编码区",
                 SettingsPreferences.PREEDIT_STYLE_LINE to "候选栏内极简小行",
             ).forEach { (id, label) ->
-                FilterChip(
+                SettingsChoiceChip(
                     selected = style == id,
                     onClick = { SettingsPreferences.setPreeditStyle(context, id) },
                     label = { Text(label, maxLines = 1) },
@@ -423,7 +423,7 @@ internal fun CandidateSettingsPanel(
             CandidateCommentMode.SHOW to "始终显示",
             CandidateCommentMode.HIDE to "隐藏",
         ).forEach { (m, label) ->
-            FilterChip(
+            SettingsChoiceChip(
                 selected = commentMode == m,
                 onClick = { SettingsPreferences.setCandidateCommentMode(context, m) },
                 label = { Text(label, maxLines = 1) },
@@ -432,7 +432,7 @@ internal fun CandidateSettingsPanel(
     }
     if (commentMode != CandidateCommentMode.HIDE) {
         ScrollableRowWithHint(modifier = Modifier.settingsSearchAnchor("候选注释内容", bleed = 6.dp, bleedVertical = 4.dp)) {
-            FilterChip(
+            SettingsChoiceChip(
                 selected = commentContent == CandidateCommentContent.PINYIN,
                 onClick = {
                     SettingsPreferences.setCandidateCommentContent(context, CandidateCommentContent.PINYIN)
@@ -440,7 +440,7 @@ internal fun CandidateSettingsPanel(
                 },
                 label = { Text("显示读音", maxLines = 1) },
             )
-            FilterChip(
+            SettingsChoiceChip(
                 selected = commentContent == CandidateCommentContent.GLOSS,
                 onClick = {
                     SettingsPreferences.setCandidateCommentContent(context, CandidateCommentContent.GLOSS)
@@ -514,7 +514,7 @@ internal fun SkinAndKeyLookPanel(
                 2 to "文字与字体",
                 3 to "主题与材质",
             ).forEach { (idx, label) ->
-                FilterChip(
+                SettingsChoiceChip(
                     selected = skinSubTab == idx,
                     onClick = { skinSubTab = idx },
                     label = { Text(label) },
@@ -560,7 +560,7 @@ internal fun SkinAndKeyLookPanel(
     Text("深浅色模式", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("显示模式", bleed = 6.dp, bleedVertical = 4.dp))
     ScrollableRowWithHint {
         listOf(2 to "跟随系统", 0 to "浅色", 1 to "深色").forEach { (mode, label) ->
-            FilterChip(
+            SettingsChoiceChip(
                 selected = darkMode == mode,
                 onClick = {
                     SettingsPreferences.setDarkMode(context, mode)
@@ -584,28 +584,28 @@ internal fun SkinAndKeyLookPanel(
                     onThemeChanged()
                 },
                 shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                    else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface)
+                    else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(18.dp)
+                            .size(16.dp)
                             .clip(CircleShape)
                             .background(swatchBg)
                             .border(1.5.dp, swatchAccent, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (selected) {
-                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(12.dp), tint = swatchAccent)
-                        }
-                    }
-                    Text(t.name, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    )
+                    Text(
+                        t.name,
+                        style = SettingsChipTextStyle,
+                        color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -715,10 +715,10 @@ internal fun SkinAndKeyLookPanel(
         ScrollableRowWithHint(horizontalSpacing = 6.dp) {
             tierStops.forEach { (targetPos, label) ->
                 val activeTier = unifiedPos == targetPos
-                FilterChip(
+                SettingsChoiceChip(
                     selected = activeTier,
                     onClick = { applyUnifiedPos(targetPos) },
-                    label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                    label = label,
                 )
             }
         }
@@ -1007,7 +1007,7 @@ internal fun BottomLiftSettingsPanel(
         ScrollableRowWithHint {
             BottomLiftAction.entries.forEach { act ->
                 val actIcon = act.toolbarButton?.icon ?: Icons.Default.KeyboardHide
-                FilterChip(
+                SettingsChoiceChip(
                     selected = inputSettings.bottomLiftLeftAction == act,
                     onClick = { inputSettings.copy(bottomLiftLeftAction = act).save(context) },
                     leadingIcon = { Icon(actIcon, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -1023,35 +1023,13 @@ internal fun BottomLiftSettingsPanel(
         ScrollableRowWithHint {
             BottomLiftAction.entries.forEach { act ->
                 val actIcon = act.toolbarButton?.icon ?: Icons.Default.KeyboardHide
-                FilterChip(
+                SettingsChoiceChip(
                     selected = inputSettings.bottomLiftRightAction == act,
                     onClick = { inputSettings.copy(bottomLiftRightAction = act).save(context) },
                     leadingIcon = { Icon(actIcon, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text(act.label, maxLines = 1) },
                 )
             }
-        }
-    }
-
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-    val diagnostic = remember(tick) { SettingsPreferences.getKeyboardBottomDiagnostic(context) }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .settingsSearchAnchor("底部诊断", bleed = 6.dp, bleedVertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text("底部诊断", style = MaterialTheme.typography.labelLarge)
-        Text(
-            diagnostic ?: "反馈底部被挡住或有缝时，打开一次键盘后在此复制机型与导航栏诊断信息。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (!diagnostic.isNullOrBlank()) {
-            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-            OutlinedButton(onClick = {
-                clipboard.setText(androidx.compose.ui.text.AnnotatedString(diagnostic))
-            }) { Text("复制底部诊断") }
         }
     }
 
@@ -1138,19 +1116,19 @@ internal fun QwertyStudioTab(
 
     // 语言切换 + 结构并行开关条
     ScrollableRowWithHint {
-        FilterChip(selected = !english, onClick = { english = false }, label = { Text("中文 26 键") })
-        FilterChip(selected = english, onClick = { english = true }, label = { Text("英文 26 键") })
-        FilterChip(
+        SettingsChoiceChip(selected = !english, onClick = { english = false }, label = { Text("中文 26 键") })
+        SettingsChoiceChip(selected = english, onClick = { english = true }, label = { Text("英文 26 键") })
+        SettingsChoiceChip(
             selected = inputSettings.numberRow,
             onClick = { SettingsPreferences.setNumberRowEnabled(context, !inputSettings.numberRow) },
             label = { Text("数字行") },
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = hintsUp,
             onClick = { SettingsPreferences.setSwipeUpHintsEnabled(context, !hintsUp) },
             label = { Text("上角标") },
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = hintsDown,
             onClick = { SettingsPreferences.setSwipeDownHintsEnabled(context, !hintsDown) },
             label = { Text("下角标") },
@@ -1220,6 +1198,7 @@ internal fun QwertyStudioTab(
                         weight = 1.4f * customStyle.widthScaleFor("shift"),
                         selected = activeFn == KeyFunctionTarget.SHIFT,
                         special = true,
+                        heightDp = 58,
                         customStyle = customStyle,
                         styleKeyId = "shift",
                         isDark = isDark,
@@ -1291,6 +1270,7 @@ internal fun QwertyStudioTab(
                         weight = 1.4f * customStyle.widthScaleFor("delete"),
                         selected = activeFn == KeyFunctionTarget.DELETE,
                         special = true,
+                        heightDp = 58,
                         customStyle = customStyle,
                         styleKeyId = "delete",
                         isDark = isDark,
@@ -1299,13 +1279,12 @@ internal fun QwertyStudioTab(
             }
         }
 
-        // 26 键底排功能键
+        // 26 键底排功能键（逗号/句号关闭时仍在预览中灰显保留，方便随时点选恢复）
         val commaOn = inputSettings.qwertyCommaKey
         val periodOn = inputSettings.qwertyPeriodKey
-        val (defComma, defPeriod) = spacePunctuationKeys(commaOn, periodOn, fullWidth = true, english = english)
+        val (defComma, defPeriod) = spacePunctuationKeys(true, true, fullWidth = true, english = english)
         val bottomWeights = QwertyBottomRowWeights.Standard
-        val punctCount = (if (defComma != null) 1 else 0) + (if (defPeriod != null) 1 else 0)
-        val spaceWeight = bottomWeights.space + bottomWeights.punctuation * (1 - punctCount)
+        val spaceWeight = bottomWeights.space - bottomWeights.punctuation
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             StudioKeyCap(
@@ -1342,7 +1321,7 @@ internal fun QwertyStudioTab(
                     customStyle = customStyle,
                     styleKeyId = "comma",
                     isDark = isDark,
-                    hidden = customStyle.isKeyHidden("comma"),
+                    hidden = !commaOn || customStyle.isKeyHidden("comma"),
                 ) {
                     paintOrSelect("comma") { selectedLetter = null; selectedFn = KeyFunctionTarget.COMMA.name }
                 }
@@ -1366,7 +1345,7 @@ internal fun QwertyStudioTab(
                     customStyle = customStyle,
                     styleKeyId = "period",
                     isDark = isDark,
-                    hidden = customStyle.isKeyHidden("period"),
+                    hidden = !periodOn || customStyle.isKeyHidden("period"),
                 ) {
                     paintOrSelect("period") { selectedLetter = null; selectedFn = KeyFunctionTarget.PERIOD.name }
                 }
@@ -1423,9 +1402,9 @@ internal fun QwertyStudioTab(
         ) {
             if (activeStyleKeyId != null) {
                 ScrollableRowWithHint {
-                    FilterChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
-                    FilterChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
-                    FilterChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                    SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
+                    SettingsChoiceChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
+                    SettingsChoiceChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
                 }
             }
             if (activeStyleKeyId != null && keySubTab == 1) {
@@ -1536,9 +1515,9 @@ internal fun QwertyStudioTab(
             scope = "${if (english) "英文" else "中文"} 26 键 - ${variant.label}",
         ) {
             ScrollableRowWithHint {
-                FilterChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("角标与动作") })
-                FilterChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
-                FilterChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("角标与动作") })
+                SettingsChoiceChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
+                SettingsChoiceChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
             }
             if (keySubTab == 1) {
                 PerKeyGeometryPanel(context, key, "按键「${key.uppercase()}」", customStyle)
@@ -1563,12 +1542,12 @@ internal fun QwertyStudioTab(
                 }
                 if (!english) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = upFollow,
                             onClick = { persistLetter(values, swipes, followOverrides + (upKey to !upFollow), "已切换全半角跟随") },
                             label = { Text("上方跟随全半角") },
                         )
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = downFollow,
                             onClick = { persistLetter(values, swipes, followOverrides + (downKey to !downFollow), "已切换全半角跟随") },
                             label = { Text("下方跟随全半角") },
@@ -1671,7 +1650,7 @@ private fun QwertyLetterSwipeActionSection(
                 val dirTitle = LetterSwipeBindings.directions.getValue(dir)
                 val b = swipes["$letter.$dir"]
                 val tag = b?.let { LetterSwipeBindings.actions[it] ?: "文字" }
-                FilterChip(
+                SettingsChoiceChip(
                     selected = selectedDir == dir,
                     onClick = { selectedDir = dir },
                     label = { Text(if (tag != null) "$dirTitle: $tag" else dirTitle) },
@@ -1689,7 +1668,7 @@ private fun QwertyLetterSwipeActionSection(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            FilterChip(
+            SettingsChoiceChip(
                 selected = binding.isEmpty() && !wantCustomText,
                 onClick = {
                     wantCustomText = false
@@ -1698,7 +1677,7 @@ private fun QwertyLetterSwipeActionSection(
                 label = { Text("沿用原动作") },
             )
             LetterSwipeBindings.actions.forEach { (id, title) ->
-                FilterChip(
+                SettingsChoiceChip(
                     selected = binding == id && !wantCustomText,
                     onClick = {
                         wantCustomText = false
@@ -1707,7 +1686,7 @@ private fun QwertyLetterSwipeActionSection(
                     label = { Text(title) },
                 )
             }
-            FilterChip(
+            SettingsChoiceChip(
                 selected = showCustomText,
                 onClick = { wantCustomText = true },
                 label = { Text("输入自定义文字") },
@@ -1774,23 +1753,23 @@ internal fun T9StudioTab(
     }
 
     ScrollableRowWithHint {
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.t9MergeZeroIntoEnter,
             onClick = { inputSettings.copy(t9MergeZeroIntoEnter = !inputSettings.t9MergeZeroIntoEnter).save(context) },
             label = { Text("去 0 键加高回车") },
             modifier = Modifier.settingsSearchAnchor("去掉 0 键，回车加高", bleed = 4.dp, bleedVertical = 4.dp),
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.t9FlickLetters,
             onClick = { inputSettings.copy(t9FlickLetters = !inputSettings.t9FlickLetters).save(context) },
             label = { Text("九键拂动选字母") },
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.flickDirectionDisc,
             onClick = { inputSettings.copy(flickDirectionDisc = !inputSettings.flickDirectionDisc).save(context) },
             label = { Text("拂动方向圆盘") },
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.t9GlideTyping,
             onClick = { inputSettings.copy(t9GlideTyping = !inputSettings.t9GlideTyping).save(context) },
             label = { Text("九键滑行") },
@@ -1999,15 +1978,15 @@ internal fun T9StudioTab(
     StudioPanelCard(title = activeStyleLabel, scope = if (isT9SideRail) "左侧符号栏内容与皮肤" else "9 键形态与单键外观") {
         if (activeStyleId != null) {
             ScrollableRowWithHint {
-                FilterChip(
+                SettingsChoiceChip(
                     selected = t9SubTab == 0 || (isT9SideRail && t9SubTab == 1),
                     onClick = { t9SubTab = 0 },
                     label = { Text(if (isT9SideRail) "符号编辑" else "按键功能") },
                 )
                 if (!isT9SideRail) {
-                    FilterChip(selected = t9SubTab == 1, onClick = { t9SubTab = 1 }, label = { Text("尺寸与圆角") })
+                    SettingsChoiceChip(selected = t9SubTab == 1, onClick = { t9SubTab = 1 }, label = { Text("尺寸与圆角") })
                 }
-                FilterChip(
+                SettingsChoiceChip(
                     selected = t9SubTab == 2,
                     onClick = { t9SubTab = 2 },
                     label = { Text(if (isT9SideRail) "侧栏皮肤" else "单键皮肤") },
@@ -2055,7 +2034,7 @@ internal fun T9StudioTab(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     (mapOf("" to "不设") + LetterSwipeBindings.actions).forEach { (id, title) ->
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = currentAction == id,
                             onClick = {
                                 val next = if (id.isEmpty()) t9Swipes - slot else t9Swipes + (slot to id)
@@ -2150,18 +2129,18 @@ internal fun FourteenStudioTab(
     }
 
     ScrollableRowWithHint {
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.numberRow,
             onClick = { SettingsPreferences.setNumberRowEnabled(context, !inputSettings.numberRow) },
             label = { Text("数字行") },
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.evenMergedKeys,
             onClick = { SettingsPreferences.setEvenMergedKeysEnabled(context, !inputSettings.evenMergedKeys) },
             label = { Text("合键均匀排布") },
             modifier = Modifier.settingsSearchAnchor("合并键均匀排布", bleed = 4.dp, bleedVertical = 4.dp),
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.fourteenLetterSwipe,
             onClick = { inputSettings.copy(fourteenLetterSwipe = !inputSettings.fourteenLetterSwipe).save(context) },
             label = { Text("双字母左右滑") },
@@ -2336,13 +2315,12 @@ internal fun FourteenStudioTab(
             }
         }
 
-        // 14 键底排功能键（与实际键盘一致）
+        // 14 键底排功能键（逗号/句号关闭时仍在预览中灰显保留，方便随时点选恢复）
         val commaOn = inputSettings.qwertyCommaKey
         val periodOn = inputSettings.qwertyPeriodKey
-        val (defComma, defPeriod) = spacePunctuationKeys(commaOn, periodOn, fullWidth = true, english = false)
+        val (defComma, defPeriod) = spacePunctuationKeys(true, true, fullWidth = true, english = false)
         val bottomWeights = QwertyBottomRowWeights.Standard
-        val punctCount = (if (defComma != null) 1 else 0) + (if (defPeriod != null) 1 else 0)
-        val spaceWeight = bottomWeights.space + bottomWeights.punctuation * (1 - punctCount)
+        val spaceWeight = bottomWeights.space - bottomWeights.punctuation
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             StudioKeyCap(
@@ -2375,7 +2353,7 @@ internal fun FourteenStudioTab(
                     customStyle = customStyle,
                     styleKeyId = "comma",
                     isDark = isDark,
-                    hidden = customStyle.isKeyHidden("comma"),
+                    hidden = !commaOn || customStyle.isKeyHidden("comma"),
                 ) { paintOrSelect14("comma") { selectedKey = null; selectedFn = KeyFunctionTarget.COMMA.name; statusMsg = "" } }
             }
             StudioKeyCap(
@@ -2397,7 +2375,7 @@ internal fun FourteenStudioTab(
                     customStyle = customStyle,
                     styleKeyId = "period",
                     isDark = isDark,
-                    hidden = customStyle.isKeyHidden("period"),
+                    hidden = !periodOn || customStyle.isKeyHidden("period"),
                 ) { paintOrSelect14("period") { selectedKey = null; selectedFn = KeyFunctionTarget.PERIOD.name; statusMsg = "" } }
             }
             if (bottomWeights.language > 0f) {
@@ -2446,9 +2424,9 @@ internal fun FourteenStudioTab(
         ) {
             if (activeStyleKeyId != null) {
                 ScrollableRowWithHint {
-                    FilterChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
-                    FilterChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
-                    FilterChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                    SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
+                    SettingsChoiceChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
+                    SettingsChoiceChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
                 }
             }
             if (activeStyleKeyId != null && keySubTab == 1) {
@@ -2534,9 +2512,9 @@ internal fun FourteenStudioTab(
 
         StudioPanelCard(title = "14 键「${key.uppercase()}」", scope = "角标符号、上下滑动作、尺寸圆角与单键皮肤") {
             ScrollableRowWithHint {
-                FilterChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("上下符号与动作") })
-                FilterChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
-                FilterChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("上下符号与动作") })
+                SettingsChoiceChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
+                SettingsChoiceChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
             }
             when (keySubTab) {
                 1 -> PerKeyGeometryPanel(context, key, "14 键「${key.uppercase()}」", customStyle)
@@ -2643,7 +2621,7 @@ internal fun CustomLayoutStudioTab(
 
     ScrollableRowWithHint {
         layouts.forEach { item ->
-            FilterChip(
+            SettingsChoiceChip(
                 selected = activeId == item.id,
                 onClick = { activeId = item.id; draft = item; selectedKey = null; selectedFn = null; swapSourceKey = null; msg = "" },
                 label = { Text(item.name) },
@@ -2680,18 +2658,18 @@ internal fun CustomLayoutStudioTab(
     }
 
     ScrollableRowWithHint {
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.numberRow,
             onClick = { SettingsPreferences.setNumberRowEnabled(context, !inputSettings.numberRow) },
             label = { Text("数字行") },
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.evenMergedKeys,
             onClick = { SettingsPreferences.setEvenMergedKeysEnabled(context, !inputSettings.evenMergedKeys) },
             label = { Text("合键均匀排布") },
             modifier = Modifier.settingsSearchAnchor("合并键均匀排布", bleed = 4.dp, bleedVertical = 4.dp),
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.fourteenLetterSwipe,
             onClick = { inputSettings.copy(fourteenLetterSwipe = !inputSettings.fourteenLetterSwipe).save(context) },
             label = { Text("双字母左右滑") },
@@ -2910,13 +2888,12 @@ internal fun CustomLayoutStudioTab(
             }
         }
 
-        // 底排功能键（与 26 键 / 14 键完全对齐，支持单键隐藏与皮肤）
+        // 底排功能键（逗号/句号关闭时仍在预览中灰显保留，方便随时点选恢复）
         val commaOn = inputSettings.qwertyCommaKey
         val periodOn = inputSettings.qwertyPeriodKey
-        val (defComma, defPeriod) = spacePunctuationKeys(commaOn, periodOn, fullWidth = true, english = false)
+        val (defComma, defPeriod) = spacePunctuationKeys(true, true, fullWidth = true, english = false)
         val bottomWeights = QwertyBottomRowWeights.Standard
-        val punctCount = (if (defComma != null) 1 else 0) + (if (defPeriod != null) 1 else 0)
-        val spaceWeight = bottomWeights.space + bottomWeights.punctuation * (1 - punctCount)
+        val spaceWeight = bottomWeights.space - bottomWeights.punctuation
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             StudioKeyCap(
@@ -2949,7 +2926,7 @@ internal fun CustomLayoutStudioTab(
                     customStyle = customStyle,
                     styleKeyId = "comma",
                     isDark = isDark,
-                    hidden = customStyle.isKeyHidden("comma"),
+                    hidden = !commaOn || customStyle.isKeyHidden("comma"),
                 ) { paintOrSelectCustom("comma") { selectedKey = null; selectedFn = KeyFunctionTarget.COMMA.name; swapSourceKey = null; msg = "" } }
             }
             StudioKeyCap(
@@ -2971,7 +2948,7 @@ internal fun CustomLayoutStudioTab(
                     customStyle = customStyle,
                     styleKeyId = "period",
                     isDark = isDark,
-                    hidden = customStyle.isKeyHidden("period"),
+                    hidden = !periodOn || customStyle.isKeyHidden("period"),
                 ) { paintOrSelectCustom("period") { selectedKey = null; selectedFn = KeyFunctionTarget.PERIOD.name; swapSourceKey = null; msg = "" } }
             }
             if (bottomWeights.language > 0f) {
@@ -3017,9 +2994,9 @@ internal fun CustomLayoutStudioTab(
         StudioPanelCard(title = activeFnTitleCustom, scope = "自定义布局功能键行为、隐藏与单键外观") {
             if (activeFnStyleId != null) {
                 ScrollableRowWithHint {
-                    FilterChip(selected = fnSubTab == 0, onClick = { fnSubTab = 0 }, label = { Text("按键功能") })
-                    FilterChip(selected = fnSubTab == 1, onClick = { fnSubTab = 1 }, label = { Text("尺寸与圆角") })
-                    FilterChip(selected = fnSubTab == 2, onClick = { fnSubTab = 2 }, label = { Text("单键皮肤") })
+                    SettingsChoiceChip(selected = fnSubTab == 0, onClick = { fnSubTab = 0 }, label = { Text("按键功能") })
+                    SettingsChoiceChip(selected = fnSubTab == 1, onClick = { fnSubTab = 1 }, label = { Text("尺寸与圆角") })
+                    SettingsChoiceChip(selected = fnSubTab == 2, onClick = { fnSubTab = 2 }, label = { Text("单键皮肤") })
                 }
             }
             if (activeFnStyleId != null && fnSubTab == 1) {
@@ -3089,10 +3066,10 @@ internal fun CustomLayoutStudioTab(
             scope = "排布键宽、符号滑动动作、单键尺寸圆角与单键皮肤",
         ) {
             ScrollableRowWithHint {
-                FilterChip(selected = editTab == 0, onClick = { editTab = 0 }, label = { Text("排布与键宽") })
-                FilterChip(selected = editTab == 1, onClick = { editTab = 1 }, label = { Text("符号与滑动动作") })
-                FilterChip(selected = editTab == 2, onClick = { editTab = 2 }, label = { Text("尺寸与圆角") })
-                FilterChip(selected = editTab == 3, onClick = { editTab = 3 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = editTab == 0, onClick = { editTab = 0 }, label = { Text("排布与键宽") })
+                SettingsChoiceChip(selected = editTab == 1, onClick = { editTab = 1 }, label = { Text("符号与滑动动作") })
+                SettingsChoiceChip(selected = editTab == 2, onClick = { editTab = 2 }, label = { Text("尺寸与圆角") })
+                SettingsChoiceChip(selected = editTab == 3, onClick = { editTab = 3 }, label = { Text("单键皮肤") })
             }
             when (editTab) {
                 0 -> {
@@ -3265,7 +3242,7 @@ internal fun NumberKeyboardStudioSection(
         mutableStateOf(SettingsPreferences.isAutoNumberKeyboardEnabled(context))
     }
     ScrollableRowWithHint {
-        FilterChip(
+        SettingsChoiceChip(
             selected = autoNumberKeyboard,
             onClick = {
                 autoNumberKeyboard = !autoNumberKeyboard
@@ -3274,7 +3251,7 @@ internal fun NumberKeyboardStudioSection(
             label = { Text("数字框自动数字键盘") },
             modifier = Modifier.settingsSearchAnchor("数字框自动数字键盘", bleed = 4.dp, bleedVertical = 4.dp),
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.numberKeyboardSwapSymbolReturn,
             onClick = { inputSettings.copy(numberKeyboardSwapSymbolReturn = !inputSettings.numberKeyboardSwapSymbolReturn).save(context) },
             label = { Text("左下角互换「返回」与「!@#」") },
@@ -3400,8 +3377,8 @@ internal fun NumberKeyboardStudioSection(
         var sideSubTab by rememberSaveable { mutableIntStateOf(0) }
         StudioPanelCard(title = "数字左侧符号栏", scope = "编辑符号内容或自定义侧栏颜色与贴图", searchKeys = listOf("数字键盘左栏符号")) {
             ScrollableRowWithHint {
-                FilterChip(selected = sideSubTab == 0, onClick = { sideSubTab = 0 }, label = { Text("符号编辑") })
-                FilterChip(selected = sideSubTab == 1, onClick = { sideSubTab = 1 }, label = { Text("侧栏皮肤") })
+                SettingsChoiceChip(selected = sideSubTab == 0, onClick = { sideSubTab = 0 }, label = { Text("符号编辑") })
+                SettingsChoiceChip(selected = sideSubTab == 1, onClick = { sideSubTab = 1 }, label = { Text("侧栏皮肤") })
             }
             if (sideSubTab == 1) {
                 PerKeySkinPanel(context, "side_number", "数字左侧符号栏", customStyle, isDark, skinBrush) { skinBrush = it }
@@ -3428,10 +3405,10 @@ internal fun NumberKeyboardStudioSection(
         ) {
             ScrollableRowWithHint {
                 if (hasFunctionTab) {
-                    FilterChip(selected = effectiveSubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
+                    SettingsChoiceChip(selected = effectiveSubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                 }
-                FilterChip(selected = effectiveSubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
-                FilterChip(selected = effectiveSubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = effectiveSubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
+                SettingsChoiceChip(selected = effectiveSubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
             }
             when (effectiveSubTab) {
                 1 -> PerKeyGeometryPanel(context, selectedTarget, targetTitle, customStyle)
@@ -3476,7 +3453,7 @@ internal fun StrokeKeyboardStudioSection(
     }
 
     ScrollableRowWithHint {
-        FilterChip(
+        SettingsChoiceChip(
             selected = inputSettings.strokeMergeZeroIntoEnter,
             onClick = { inputSettings.copy(strokeMergeZeroIntoEnter = !inputSettings.strokeMergeZeroIntoEnter).save(context) },
             label = { Text("去掉 0 键并加高回车") },
@@ -3719,8 +3696,8 @@ internal fun StrokeKeyboardStudioSection(
         var strokeSideSubTab by rememberSaveable { mutableIntStateOf(0) }
         StudioPanelCard(title = "笔画左侧符号栏", scope = "编辑符号内容或自定义侧栏颜色与贴图") {
             ScrollableRowWithHint {
-                FilterChip(selected = strokeSideSubTab == 0, onClick = { strokeSideSubTab = 0 }, label = { Text("符号编辑") })
-                FilterChip(selected = strokeSideSubTab == 1, onClick = { strokeSideSubTab = 1 }, label = { Text("侧栏皮肤") })
+                SettingsChoiceChip(selected = strokeSideSubTab == 0, onClick = { strokeSideSubTab = 0 }, label = { Text("符号编辑") })
+                SettingsChoiceChip(selected = strokeSideSubTab == 1, onClick = { strokeSideSubTab = 1 }, label = { Text("侧栏皮肤") })
             }
             if (strokeSideSubTab == 1) {
                 PerKeySkinPanel(context, "side_stroke", "笔画左侧符号栏", customStyle, isDark, skinBrush) { skinBrush = it }
@@ -3737,10 +3714,10 @@ internal fun StrokeKeyboardStudioSection(
         ) {
             ScrollableRowWithHint {
                 if (hasFunctionTab) {
-                    FilterChip(selected = effectiveSubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
+                    SettingsChoiceChip(selected = effectiveSubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                 }
-                FilterChip(selected = effectiveSubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
-                FilterChip(selected = effectiveSubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = effectiveSubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
+                SettingsChoiceChip(selected = effectiveSubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
             }
             when (effectiveSubTab) {
                 1 -> PerKeyGeometryPanel(context, selectedTarget, targetTitle, customStyle)
@@ -3881,7 +3858,14 @@ private fun SpaceKeyPanel(
     StudioJumpLinkRow(
         title = "空格键长按与手势行为",
         subtitle = "当前：$holdSummary；前往本页「功能」标签调整",
-        onClick = { switchTab?.invoke("function") ?: navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")) },
+        onClick = {
+            if (switchTab != null) {
+                switchTab("function", "长按空格")
+            } else {
+                SettingsSearchFocus.open(SettingsSearchEntry("长按空格", "", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"), anchor = "长按空格"))
+                navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"))
+            }
+        },
     )
 }
 
@@ -3898,7 +3882,14 @@ private fun DeleteKeyPanel(context: Context, tick: Int, inputSettings: KeyboardI
     StudioJumpLinkRow(
         title = "删除键滑动与清空行为",
         subtitle = "当前：$summary；前往本页「功能」标签调整",
-        onClick = { switchTab?.invoke("function") ?: navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")) },
+        onClick = {
+            if (switchTab != null) {
+                switchTab("function", "删除键左右滑动连删")
+            } else {
+                SettingsSearchFocus.open(SettingsSearchEntry("删除键左右滑动连删", "", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"), anchor = "删除键左右滑动连删"))
+                navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"))
+            }
+        },
     )
 }
 
@@ -3914,7 +3905,14 @@ private fun ShiftKeyPanel(context: Context, inputSettings: KeyboardInputPreferen
     StudioJumpLinkRow(
         title = "Shift 锁定与分词行为",
         subtitle = "当前：$summary；前往本页「功能」标签调整",
-        onClick = { switchTab?.invoke("function") ?: navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")) },
+        onClick = {
+            if (switchTab != null) {
+                switchTab("function", "点按 Shift 锁定大写")
+            } else {
+                SettingsSearchFocus.open(SettingsSearchEntry("点按 Shift 锁定大写", "", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"), anchor = "点按 Shift 锁定大写"))
+                navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"))
+            }
+        },
     )
 }
 
@@ -4072,7 +4070,7 @@ private fun SymbolKeyPanel(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         com.kingzcheung.xime.keyboard.CtrlShortcuts.commonShortcuts.forEach { (ch, name) ->
-                            FilterChip(
+                            SettingsChoiceChip(
                                 selected = currentLetter == ch,
                                 onClick = {
                                     val next = overrides.toMutableMap()
@@ -4102,7 +4100,14 @@ private fun LanguageKeyPanel(
     StudioJumpLinkRow(
         title = "长按语言键行为与触发时长",
         subtitle = "当前：长按 ${"%.2f".format(inputSettings.languageMenuHoldSeconds)} 秒${if (inputSettings.languageKeyImePicker) "切系统输入法" else "开语言列表"}；前往本页「功能」标签调整",
-        onClick = { switchTab?.invoke("function") ?: navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")) },
+        onClick = {
+            if (switchTab != null) {
+                switchTab("function", "长按语言键切系统输入法")
+            } else {
+                SettingsSearchFocus.open(SettingsSearchEntry("长按语言键切系统输入法", "", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"), anchor = "长按语言键切系统输入法"))
+                navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"))
+            }
+        },
     )
 }
 
@@ -4114,7 +4119,14 @@ private fun EnterKeyPanel(context: Context, tick: Int) {
     StudioJumpLinkRow(
         title = "回车键发送与换行行为",
         subtitle = if (enterSends) "当前：点按直接发送，长按换行；前往本页「功能」标签调整" else "当前：默认换行；前往本页「功能」标签调整",
-        onClick = { switchTab?.invoke("function") ?: navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")) },
+        onClick = {
+            if (switchTab != null) {
+                switchTab("function", "回车直接发送消息")
+            } else {
+                SettingsSearchFocus.open(SettingsSearchEntry("回车直接发送消息", "", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"), anchor = "回车直接发送消息"))
+                navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"))
+            }
+        },
     )
 }
 
@@ -4158,7 +4170,7 @@ internal fun StudioJumpLinkRow(
 
 @Composable
 private fun StudioZoneChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(selected = selected, onClick = onClick, label = { Text(label, maxLines = 1) })
+    SettingsChoiceChip(selected = selected, onClick = onClick, label = { Text(label, maxLines = 1) })
 }
 
 @Composable
@@ -4392,7 +4404,7 @@ private fun RowScope.StudioKeyCap(
                             imageVector = Icons.Default.Language,
                             contentDescription = "切换语言",
                             tint = customSkin?.second ?: defaultText,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(if (hidden) 15.dp else 18.dp),
                         )
                     } else {
                         Text(
@@ -4406,8 +4418,9 @@ private fun RowScope.StudioKeyCap(
                     }
                     if (hidden) {
                         Text(
-                            "已隐藏",
-                            style = MaterialTheme.typography.labelSmall,
+                            "隐藏",
+                            fontSize = 9.sp,
+                            lineHeight = 10.sp,
                             color = MaterialTheme.colorScheme.outline,
                             maxLines = 1,
                         )
@@ -4715,17 +4728,17 @@ private fun PerKeySkinPanel(
     val hasAnyTextOverride = currentText != null || leftLetterText != null || rightLetterText != null
 
     ScrollableRowWithHint {
-        FilterChip(
+        SettingsChoiceChip(
             selected = skinColorTarget == 0,
             onClick = { skinColorTarget = 0 },
             label = { Text("按键背景色" + if (currentBg != null || skin?.bgAlpha != null) " *" else "") },
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = skinColorTarget == 1,
             onClick = { skinColorTarget = 1 },
             label = { Text("按键文字色" + if (hasAnyTextOverride) " *" else "") },
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = skinColorTarget == 2,
             onClick = { skinColorTarget = 2 },
             label = { Text("单键贴图" + if (currentImage != null) " *" else "") },
@@ -4800,17 +4813,17 @@ private fun PerKeySkinPanel(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ScrollableRowWithHint {
-                FilterChip(
+                SettingsChoiceChip(
                     selected = mergedTextPart == 0,
                     onClick = { mergedTextPart = 0 },
                     label = { Text("整键同色" + if (currentText != null) " *" else "") },
                 )
-                FilterChip(
+                SettingsChoiceChip(
                     selected = mergedTextPart == 1,
                     onClick = { mergedTextPart = 1 },
                     label = { Text("左字母 $leftChar" + if (leftLetterText != null) " *" else "") },
                 )
-                FilterChip(
+                SettingsChoiceChip(
                     selected = mergedTextPart == 2,
                     onClick = { mergedTextPart = 2 },
                     label = { Text("右字母 $rightChar" + if (rightLetterText != null) " *" else "") },

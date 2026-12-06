@@ -65,6 +65,115 @@ object CorrectionMarks {
         return result
     }
 
+    /**
+     * 输入框模式纠错原地标红（做法 A）：不改变输入框实际显示文本与字符长度，
+     * 返回 [displayText] 中被纠错改动（替换/多余/换位，或漏打邻近字符）的字符区间。
+     */
+    fun inputBoxErrorRanges(
+        displayText: String,
+        marks: String,
+        doublePinyinScheme: com.kingzcheung.xime.settings.DoublePinyinScheme? = null,
+        doublePinyinRawKeys: Boolean = false,
+    ): List<IntRange> {
+        if (displayText.isEmpty() || marks.isBlank()) return emptyList()
+        val effectiveMarks = if (doublePinyinScheme != null && doublePinyinRawKeys) {
+            doublePinyin(marks, doublePinyinScheme)
+        } else {
+            marks
+        }
+        val useDecodedDoublePinyin = doublePinyinScheme != null && !doublePinyinRawKeys
+        val syllables = effectiveMarks.trim().split(' ').filter { it.isNotEmpty() }
+        if (syllables.isEmpty()) return emptyList()
+
+        // 收集每个音节期望在 displayText 中出现的字符及其是否标红
+        val expectedChars = ArrayList<Pair<Char, Boolean>>()
+        if (useDecodedDoublePinyin) {
+            val fullMarks = doublePinyinFull(marks, doublePinyinScheme!!)
+            for (m in fullMarks) {
+                when (m) {
+                    is CorrectionMark.Keep -> expectedChars += m.letter.lowercaseChar() to false
+                    is CorrectionMark.Missing -> expectedChars += m.letter.lowercaseChar() to true
+                    is CorrectionMark.Replace -> expectedChars += m.correct.lowercaseChar() to true
+                    is CorrectionMark.Swap -> m.correct.forEach { expectedChars += it.lowercaseChar() to true }
+                    is CorrectionMark.Extra, CorrectionMark.Gap -> Unit
+                }
+            }
+        } else {
+            for (syllable in syllables) {
+                val eq = syllable.indexOf('=')
+                if (eq < 0) {
+                    syllable.forEach { expectedChars += it.lowercaseChar() to false }
+                    continue
+                }
+                val typed = syllable.substring(0, eq)
+                val correct = syllable.substring(eq + 1)
+                val aligned = align(typed, correct)
+                val startIdx = expectedChars.size
+                val missingAt = ArrayList<Int>()
+                for (m in aligned) {
+                    when (m) {
+                        is CorrectionMark.Keep -> expectedChars += m.letter.lowercaseChar() to false
+                        is CorrectionMark.Replace -> expectedChars += m.typed.lowercaseChar() to true
+                        is CorrectionMark.Extra -> expectedChars += m.letter.lowercaseChar() to true
+                        is CorrectionMark.Swap -> {
+                            val localStart = expectedChars.size - startIdx
+                            if (localStart + 1 < typed.length) {
+                                expectedChars += typed[localStart].lowercaseChar() to true
+                                expectedChars += typed[localStart + 1].lowercaseChar() to true
+                            }
+                        }
+                        is CorrectionMark.Missing -> missingAt += (expectedChars.size - startIdx)
+                        CorrectionMark.Gap -> Unit
+                    }
+                }
+                val endIdx = expectedChars.size
+                if (endIdx > startIdx) {
+                    for (relPos in missingAt) {
+                        val markIdx = (startIdx + (relPos - 1).coerceAtLeast(0)).coerceIn(startIdx, endIdx - 1)
+                        expectedChars[markIdx] = expectedChars[markIdx].first to true
+                    }
+                }
+            }
+        }
+        if (expectedChars.none { it.second }) return emptyList()
+
+        // 将期望字母序列与 displayText 尾部对齐（跳过已上屏汉字、空格、分词符等非字母）
+        val letterPositions = ArrayList<Int>(displayText.length)
+        for (i in displayText.indices) {
+            val ch = displayText[i]
+            if (ch in 'a'..'z' || ch in 'A'..'Z' || ch == ';') {
+                letterPositions += i
+            }
+        }
+        if (letterPositions.size < expectedChars.size) return emptyList()
+        val offset = letterPositions.size - expectedChars.size
+        for (k in expectedChars.indices) {
+            val actualChar = displayText[letterPositions[offset + k]].lowercaseChar()
+            if (actualChar != expectedChars[k].first) return emptyList()
+        }
+
+        val rawIndices = expectedChars.indices
+            .filter { expectedChars[it].second }
+            .map { letterPositions[offset + it] }
+        if (rawIndices.isEmpty()) return emptyList()
+
+        val merged = ArrayList<IntRange>()
+        var rangeStart = rawIndices[0]
+        var rangeEnd = rawIndices[0]
+        for (idx in 1 until rawIndices.size) {
+            val cur = rawIndices[idx]
+            if (cur == rangeEnd + 1) {
+                rangeEnd = cur
+            } else {
+                merged += rangeStart..rangeEnd
+                rangeStart = cur
+                rangeEnd = cur
+            }
+        }
+        merged += rangeStart..rangeEnd
+        return merged
+    }
+
     fun align(typed: String, correct: String): List<CorrectionMark> {
         val n = typed.length
         val m = correct.length

@@ -116,12 +116,12 @@ private fun MotionSpeedRow(selected: BackgroundMotionSpeed, onSelect: (Backgroun
                 modifier = Modifier.weight(1f).heightIn(min = 40.dp)
                     .testTag("background-motion-speed:${speed.name}").semantics { this.selected = chosen },
                 shape = RoundedCornerShape(10.dp),
-                color = if (chosen) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                border = BorderStroke(if (chosen) 1.5.dp else 1.dp,
-                    if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)) {
+                color = if (chosen) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                border = BorderStroke(if (chosen) 1.5.dp else 0.8.dp,
+                    if (chosen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant)) {
                 Box(Modifier.heightIn(min = 40.dp), contentAlignment = Alignment.Center) {
-                    Text(speed.label, style = MaterialTheme.typography.bodyMedium,
-                        color = if (chosen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                    Text(speed.label, style = SettingsChipTextStyle,
+                        color = if (chosen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

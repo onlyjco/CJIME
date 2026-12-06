@@ -187,12 +187,12 @@ internal fun StudioFullColorPalettePanel(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilterChip(
+        SettingsChoiceChip(
             selected = !editDark,
             onClick = { editDark = false },
             label = { Text("浅色配色") },
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = editDark,
             onClick = { editDark = true },
             label = { Text("深色配色") },
@@ -432,10 +432,10 @@ internal fun StudioTypographyAndFontPanel(
             "candidate" to ("仅候选词" + (typo.candidateFontFile?.let { "（已设）" } ?: "")),
             "comment" to ("拆字 / 注释" + (typo.commentFontFile?.let { "（已设）" } ?: "")),
         ).forEach { (slot, label) ->
-            FilterChip(
+            SettingsChoiceChip(
                 selected = fontTargetSlot == slot,
                 onClick = { fontTargetSlot = slot },
-                label = { Text(label, fontSize = 12.sp, maxLines = 1) },
+                label = label,
             )
         }
     }
@@ -653,17 +653,17 @@ internal fun StudioTypographyAndFontPanel(
             modifier = Modifier.settingsSearchAnchor("键帽字母大小写", bleed = 6.dp, bleedVertical = 4.dp),
         )
         ScrollableRowWithHint {
-            FilterChip(
+            SettingsChoiceChip(
                 selected = !inputSettings.uppercaseKeyLabels && !inputSettings.chineseUppercaseKeyLabels,
                 onClick = { inputSettings.copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = false).save(context) },
                 label = { Text("默认（跟随 Shift）", maxLines = 1) },
             )
-            FilterChip(
+            SettingsChoiceChip(
                 selected = inputSettings.uppercaseKeyLabels,
                 onClick = { inputSettings.copy(uppercaseKeyLabels = true, chineseUppercaseKeyLabels = false).save(context) },
                 label = { Text("一律大写", maxLines = 1) },
             )
-            FilterChip(
+            SettingsChoiceChip(
                 selected = !inputSettings.uppercaseKeyLabels && inputSettings.chineseUppercaseKeyLabels,
                 onClick = { inputSettings.copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = true).save(context) },
                 label = { Text("仅中文大写", maxLines = 1) },
@@ -712,7 +712,7 @@ internal fun StudioTypographyAndFontPanel(
                 KeyCustomStyleConfig.CORNER_ALIGN_END to "靠右（默认）",
             ).forEach { (align, label) ->
                 val selected = (customStyle.upCornerAlign ?: KeyCustomStyleConfig.CORNER_ALIGN_END) == align
-                FilterChip(
+                SettingsChoiceChip(
                     selected = selected,
                     onClick = { KeyCustomStyleStore.save(context, customStyle.withCornerAlign(up = align)) },
                     label = { Text(label, maxLines = 1) },
@@ -728,7 +728,7 @@ internal fun StudioTypographyAndFontPanel(
                 KeyCustomStyleConfig.CORNER_ALIGN_END to "靠右",
             ).forEach { (align, label) ->
                 val selected = (customStyle.downCornerAlign ?: KeyCustomStyleConfig.CORNER_ALIGN_START) == align
-                FilterChip(
+                SettingsChoiceChip(
                     selected = selected,
                     onClick = { KeyCustomStyleStore.save(context, customStyle.withCornerAlign(down = align)) },
                     label = { Text(label, maxLines = 1) },
@@ -1272,12 +1272,12 @@ internal fun StudioPreeditCustomizationPanel(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilterChip(
+        SettingsChoiceChip(
             selected = editingDocked,
             onClick = { editingDocked = true },
             label = { Text("贴边一体外观") },
         )
-        FilterChip(
+        SettingsChoiceChip(
             selected = !editingDocked,
             onClick = { editingDocked = false },
             label = { Text("悬浮编码外观") },
@@ -1420,7 +1420,7 @@ internal fun StudioPreeditCustomizationPanel(
             com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER to "居中（对称扩展）",
             com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT to "靠右",
         ).forEach { (id, label) ->
-            FilterChip(
+            SettingsChoiceChip(
                 selected = currentCfg.normalizedAlign() == id,
                 onClick = { updateCfg { it.copy(align = id) } },
                 label = { Text(label, maxLines = 1) },
@@ -1450,13 +1450,13 @@ internal fun StudioPreeditCustomizationPanel(
 
     Text("编码区独立字体", style = MaterialTheme.typography.labelLarge)
     ScrollableRowWithHint {
-        FilterChip(
+        SettingsChoiceChip(
             selected = currentCfg.fontFile.isNullOrBlank(),
             onClick = { updateCfg { it.copy(fontFile = null) } },
             label = { Text("跟随全局字体", maxLines = 1) },
         )
         fonts.forEach { font ->
-            FilterChip(
+            SettingsChoiceChip(
                 selected = currentCfg.fontFile == font.fileName,
                 onClick = { updateCfg { it.copy(fontFile = font.fileName) } },
                 label = { Text(font.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -1467,8 +1467,8 @@ internal fun StudioPreeditCustomizationPanel(
     // 颜色、透明度与边框
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        FilterChip(selected = !editDark, onClick = { editDark = false }, label = { Text("浅色配色") })
-        FilterChip(selected = editDark, onClick = { editDark = true }, label = { Text("深色配色") })
+        SettingsChoiceChip(selected = !editDark, onClick = { editDark = false }, label = { Text("浅色配色") })
+        SettingsChoiceChip(selected = editDark, onClick = { editDark = true }, label = { Text("深色配色") })
     }
 
     val bgAlphaVal = currentCfg.bgAlpha ?: if (editingDocked) 1f else 0.85f
@@ -1502,7 +1502,7 @@ internal fun StudioPreeditCustomizationPanel(
                 PreeditColorSlot.BG -> currentCfg.bgArgbFor(editDark)
                 PreeditColorSlot.BORDER -> currentCfg.borderArgbFor(editDark)
             }
-            FilterChip(
+            SettingsChoiceChip(
                 selected = effectiveColorSlot == slot,
                 onClick = { colorSlotName = slot.name },
                 label = { Text(if (currentArgb != null) "${slot.label} *" else slot.label, maxLines = 1) },

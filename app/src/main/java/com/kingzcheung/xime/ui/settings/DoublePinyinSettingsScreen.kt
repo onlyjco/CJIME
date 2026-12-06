@@ -226,7 +226,7 @@ fun DoublePinyinSettingsContent(onBack: () -> Unit) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             (DoublePinyinScheme.SPECIAL_INITIALS + DoublePinyinScheme.FINALS).forEach { item ->
                                 val key = current.initials[item] ?: current.finals[item]
-                                FilterChip(selected = picked == item, onClick = { picked = if (picked == item) null else item },
+                                SettingsChoiceChip(selected = picked == item, onClick = { picked = if (picked == item) null else item },
                                     enabled = !busy, modifier = Modifier.testTag("double-pinyin-item:$item"),
                                     label = { Text("${finalLabel(item)} · ${key?.uppercaseChar() ?: "?"}") })
                             }

@@ -568,7 +568,7 @@ private fun UiNodeEditor(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         options.forEach { option ->
-                            FilterChip(
+                            SettingsChoiceChip(
                                 selected = option in selected,
                                 onClick = {
                                     val next = if (option in selected) {

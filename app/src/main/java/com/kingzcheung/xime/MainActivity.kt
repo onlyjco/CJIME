@@ -224,11 +224,8 @@ class MainActivity : ComponentActivity() {
                 onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
             }
             
-            val isDarkTheme = when (darkMode) {
-                2 -> isSystemInDarkTheme()
-                1 -> true
-                else -> false
-            }
+            // 设置页深浅色独立跟随手机系统，与键盘深浅色模式解耦。
+            val isDarkTheme = isSystemInDarkTheme()
 
             XimeTheme(darkTheme = isDarkTheme, themeId = keyboardTheme) {
                 val view = LocalView.current
