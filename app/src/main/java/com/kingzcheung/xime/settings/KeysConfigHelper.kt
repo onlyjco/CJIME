@@ -460,6 +460,17 @@ data class KeyboardFontConfig(
     val commentFont: String = "",
 )
 
+/** 导入方案包的按方案字体绑定：既包含包内隔离 xime.custom.yaml 的显式字体配置，也包含该包自带的 fonts/ 字根字体。 */
+data class SchemaFontBinding(
+    val explicit: KeyboardFontPartial? = null,
+    val bundledFonts: List<String> = emptyList(),
+) {
+    val isEmpty: Boolean
+        get() = (explicit == null || (explicit.keyFont.isNullOrBlank() && explicit.keyLabelFont.isNullOrBlank() &&
+            explicit.candidateFont.isNullOrBlank() && explicit.commentFont.isNullOrBlank())) &&
+            bundledFonts.isEmpty()
+}
+
 /**
  * 九键（T9）键盘配置，从 xime.yaml keyboard.t9 加载。
  */
@@ -505,7 +516,7 @@ data class KeyboardStrokeConfig(
  * 部分配置：仅包含 YAML 中显式配置的字段，null = 未配置。
  * 用于 custom → builtIn → 代码默认值的字段级一路 fallback 合并。
  */
-internal data class KeyboardFontPartial(
+data class KeyboardFontPartial(
     val keyFont: String? = null,
     val keyLabelFont: String? = null,
     val candidateFont: String? = null,
@@ -668,7 +679,9 @@ object KeysConfigHelper {
 
     // 字体配置缓存
     private var keyboardFontConfig: KeyboardFontConfig = KeyboardFontConfig()
+    private var _schemaFontBindings: Map<String, SchemaFontBinding> = emptyMap()
     fun getKeyboardFontConfig(): KeyboardFontConfig = keyboardFontConfig
+    fun getSchemaFontBinding(schemaId: String): SchemaFontBinding? = _schemaFontBindings[schemaId]
     
     // 按键布局模式缓存（中文 qwerty / 英文 qwerty_en、section 级覆盖、全局 custom 覆盖及导入包方案专属覆盖）
     private var _buttonLayoutZh: ButtonLayout = ButtonLayout.STANDARD
@@ -804,6 +817,7 @@ object KeysConfigHelper {
      */
     fun setActiveKeyboardSchema(schemaId: String) {
         _activeSchemaId = schemaId
+        com.kingzcheung.xime.ui.keyboard.AppFonts.setActiveSchemaFonts(schemaId, _schemaFontBindings[schemaId])
         val section = mergedSectionForSchema(schemaId)
         if (schemaId == _appliedLayoutSchemaId && section == _activeMergedSection) return
         _appliedLayoutSchemaId = schemaId
@@ -1063,6 +1077,24 @@ object KeysConfigHelper {
             _customSectionButtonLayouts = parsedSectionLayouts.second
             _pkgSchemaButtonLayouts = parsePackageButtonLayouts(pkgEntries)
             _pkgSchemaGestures = parsePackageSchemaGestures(pkgEntries)
+            // 按方案包汇总字体：包内隔离的 xime.custom.yaml keyboard.fonts + 方案包自带的 fonts/*.ttf/.otf/.ttc
+            val pkgExplicitFonts = buildMap<String, KeyboardFontPartial> {
+                for (entry in pkgEntries) {
+                    val parsedFonts = parseKeyboardFontsYamlText(entry.text) ?: continue
+                    for (sid in entry.schemaIds) put(sid, parsedFonts)
+                }
+            }
+            val pkgBundledFonts = SchemaManifestManager.listSchemaBundledFonts(context)
+            _schemaFontBindings = buildMap {
+                for (sid in (pkgExplicitFonts.keys + pkgBundledFonts.keys)) {
+                    val binding = SchemaFontBinding(
+                        explicit = pkgExplicitFonts[sid],
+                        bundledFonts = pkgBundledFonts[sid].orEmpty(),
+                    )
+                    if (!binding.isEmpty) put(sid, binding)
+                }
+            }
+            com.kingzcheung.xime.ui.keyboard.AppFonts.setActiveSchemaFonts(_activeSchemaId, _schemaFontBindings[_activeSchemaId])
             // 九键/笔画手势（keyboard.t9.keys / keyboard.stroke.keys，custom 键级覆盖）
             _t9GestureConfigs = parseGesturesSection(context, "t9")
             _strokeGestureConfigs = parseGesturesSection(context, "stroke")

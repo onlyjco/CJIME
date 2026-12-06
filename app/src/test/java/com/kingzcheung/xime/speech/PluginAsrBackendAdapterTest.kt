@@ -100,20 +100,82 @@ class PluginAsrBackendAdapterTest {
     }
 
     @Test
-    fun `流式插件照旧：错误直接报，不改用本地，只认中文`() {
+    fun `流式插件同步收尾失败改用本地兜底，未声明 languages any 仍只认中文`() {
         val sink = Sink()
         val local = FakeLocal()
-        val plugin = FakePlugin(error = "断线")
-        val adapter = PluginAsrBackendAdapter("腾讯云", plugin, localFallback = { local })
+        val plugin = FakePlugin(error = "还没连上豆包就结束了")
+        val adapter = PluginAsrBackendAdapter("豆包语音", plugin, localFallback = { local },
+            onNotice = { sink.notices += it })
         sink.bind(adapter)
         adapter.start(InputLanguage.CHINESE)
         assertEquals("", plugin.startedWith)
         adapter.processAudioChunk(ByteArray(320))
         adapter.stop()
-        assertEquals(listOf("断线"), sink.errors)
-        assertEquals(0, local.bytes)
+        assertEquals(listOf("本地结果"), sink.results)
+        assertEquals(320, local.bytes)
+        assertTrue(sink.errors.isEmpty())
+        assertTrue(sink.notices.single().contains("还没连上豆包就结束了"))
         assertFalse(adapter.resultKeepsPunctuation)
         assertTrue(runCatching { adapter.start(InputLanguage.ENGLISH) }.isFailure)
+    }
+
+    @Test
+    fun `流式插件异步收尾断连时改用本地兜底并屏蔽后续 ERROR 状态`() {
+        val sink = Sink()
+        val local = FakeLocal(text = "本地补认结果")
+        val streamingPlugin = object : AsrPluginBackend {
+            var callback: AsrPluginListener? = null
+            override val isRunning: Boolean = false
+            override fun setListener(listener: AsrPluginListener) { callback = listener }
+            override fun initialize(): Boolean = true
+            override fun start(): Boolean = true
+            override fun start(languageId: String): Boolean = true
+            override fun processAudioChunk(pcm: ByteArray) {}
+            override fun stop() { /* 非阻塞返回，等待异步回调 */ }
+            override fun cancel() {}
+            override fun release() {}
+        }
+        val streamingCaps = PluginCapabilities.SpeechCapabilities(
+            inputMode = "streaming",
+            supportsPartialResults = true,
+            keepsPunctuation = true,
+            anyLanguage = true,
+        )
+        val adapter = PluginAsrBackendAdapter(
+            "豆包语音",
+            streamingPlugin,
+            streamingCaps,
+            localFallback = { local },
+            onNotice = { sink.notices += it },
+        )
+        sink.bind(adapter)
+        assertTrue(adapter.start(InputLanguage.CHINESE))
+        adapter.processAudioChunk(ByteArray(6400))
+        adapter.stop()
+        // 模拟豆包 WS 在收尾阶段被动断开：先 emitError 再 emitState(ERROR)
+        streamingPlugin.callback?.onError("豆包没有返回识别结果")
+        streamingPlugin.callback?.onStateChanged(com.kingzcheung.xime.plugin.core.api.AsrPluginState.ERROR)
+
+        assertEquals(listOf("本地补认结果"), sink.results)
+        assertEquals(6400, local.bytes)
+        assertTrue(sink.errors.isEmpty())
+        assertEquals(RecognitionState.IDLE, sink.states.last())
+        assertFalse(adapter.resultKeepsPunctuation)
+        assertTrue(sink.notices.single().contains("豆包没有返回识别结果"))
+    }
+
+    @Test
+    fun `流式插件录音中途未到收尾阶段报错时直接上报错误`() {
+        val sink = Sink()
+        val local = FakeLocal()
+        val streamingPlugin = FakePlugin()
+        val adapter = PluginAsrBackendAdapter("豆包语音", streamingPlugin, localFallback = { local })
+        sink.bind(adapter)
+        adapter.start(InputLanguage.CHINESE)
+        adapter.processAudioChunk(ByteArray(320))
+        streamingPlugin.callback?.onError("豆包连接断了")
+        assertEquals(listOf("豆包连接断了"), sink.errors)
+        assertEquals(0, local.bytes)
     }
 
     @Test

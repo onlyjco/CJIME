@@ -373,8 +373,9 @@ internal fun BoxScope.InlineQuickActionOverlay(
             }
         } else {
             val toggle = (action.item as? ToolbarButtonItem.Builtin)?.button in ToolbarButton.TOGGLES
+            val toolbarDarkMode = LocalToolbarDarkMode.current
             CompositionLocalProvider(LocalInlineQuickActionEditor provides null) {
-                MenuItemButton(MenuItem(label = action.item.stateLabel(action.active), action = {},
+                MenuItemButton(MenuItem(label = action.item.stateLabel(action.active, toolbarDarkMode), action = {},
                     toolbarItem = action.item, selected = if (toggle) action.active else null),
                     keyColor, textColor, Modifier.fillMaxSize())
             }

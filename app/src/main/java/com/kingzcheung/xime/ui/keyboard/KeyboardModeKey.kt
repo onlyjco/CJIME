@@ -37,15 +37,21 @@ internal fun KeyboardModeKey(
 ) {
     val target = modeSlotTarget(page, slot, LocalTextModeLabel.current)
     androidx.compose.runtime.CompositionLocalProvider(LocalKeyboardPunctuation provides null) {
-    val useCtrlDrag = ctrlTargets != null && onCtrlShortcut != null &&
+    val inputPrefs = LocalKeyboardInputPreferences.current
+    val useCtrlDrag = inputPrefs.symbolKeyCtrlEnabled && ctrlTargets != null && onCtrlShortcut != null &&
         (target.action == "symbol" || (allowMergedCtrlDrag && target.action == "number"))
     val mergedLongPressSymbol: (() -> Unit)? = if (allowMergedCtrlDrag && target.action == "number") {
         { onKeyPress("symbol") }
     } else null
+    val modeStyleId = when (target.action) {
+        "symbol" -> "symbol"
+        "number" -> "number"
+        else -> "back"
+    }
     if (useCtrlDrag) CtrlSymbolKeyButton(
         text = target.label,
         targets = ctrlTargets,
-        holdMillis = LocalKeyboardInputPreferences.current.symbolKeyHoldMs,
+        holdMillis = inputPrefs.symbolKeyHoldMs,
         onOpenSymbols = { onKeyPress(target.action) },
         onShortcut = onCtrlShortcut,
         onPressDown = { onKeyPressDown?.invoke("mode_change") },
@@ -56,17 +62,20 @@ internal fun KeyboardModeKey(
         shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,
         onLongPress = mergedLongPressSymbol,
+        styleKeyIdOverride = modeStyleId,
     ) else KeyButton(
         text = target.label,
         fontSize = 16.sp,
         onClick = { onKeyPress(target.action) },
         onPress = { onKeyPressDown?.invoke("mode_change") },
+        onLongClick = mergedLongPressSymbol,
         backgroundColor = backgroundColor,
         textColor = textColor,
         modifier = modifier.testTag("mode-slot-$slot").semantics { if (target.action == "abc") contentDescription = "返回键盘" },
         shadowEnabled = shadowEnabled,
         shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,
+        styleKeyIdOverride = modeStyleId,
     )
     }
 }

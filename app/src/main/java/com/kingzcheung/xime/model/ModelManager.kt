@@ -281,6 +281,7 @@ object ModelManager {
                         com.kingzcheung.xime.speech.SpeechEnginePack.afterInstall(context, model)
                         // 轻量版下好汉字手写模型时，生僻字模板一起下。
                         com.kingzcheung.xime.handwriting.HandwritingRarePack.afterInstall(context, model)
+                        com.kingzcheung.xime.settings.JapanesePack.afterInstall(context, model.id)
                         notifyInstalledModelsChanged()
                     }
                     onProgress(state)

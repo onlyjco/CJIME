@@ -122,8 +122,8 @@ object SchemaManager {
             val name = file.name
             if (name == "default.yaml" || name == "xime.yaml") return@forEach
             if (isProtectedImportName(name)) return@forEach
-            // themes/ 存放用户导入或自定义的背景图片，全量清理时保留
-            if (name == "themes") return@forEach
+            // themes/ 存放背景图，fonts/ 存放用户/方案导入的字体，全量清理时均保留
+            if (name == "themes" || name == "fonts") return@forEach
             if (file.isDirectory) {
                 file.deleteRecursively()
             } else {
@@ -386,15 +386,32 @@ object SchemaManager {
             }
 
             // 至少启用一个新方案，避免 RimeEngine 因 schema_list 为空而挂起。
+            // 导入纯小语种合集包时一次性启用包内全部小语种方案并按需拉取补全词表。
             // 更新已安装方案时（switchEnabled=false）不强制切换启用列表，保留用户现有方案。
             val availableIds = targetSchemaIds.intersect(after)
+            val importedLetterSchemas = availableIds.filter { LetterLanguage.ofSchema(it) != null }
             val firstSchema = CuratedRimeSchemes.preferredSchema(packageId, availableIds)
                 ?: declaredOrder.firstOrNull { it in availableIds }
                 ?: newIds.firstOrNull { it in availableIds }
                 ?: availableIds.firstOrNull()
-            if (firstSchema != null && switchEnabled) {
+            if (switchEnabled && importedLetterSchemas.isNotEmpty() && importedLetterSchemas.size == availableIds.size) {
+                setEnabledSchemas(context, (getEnabledSchemas(context) + importedLetterSchemas).distinct())
+                importedLetterSchemas.forEach { id ->
+                    LanguagePreferences.enableForSchema(context, id)
+                    LetterLanguage.ofSchema(id)?.let { lang ->
+                        com.kingzcheung.xime.association.WordCompletion.download(context, lang)
+                    }
+                }
+            } else if (firstSchema != null && switchEnabled) {
                 setEnabledSchemas(context, (getEnabledSchemas(context) + firstSchema).distinct())
                 LanguagePreferences.enableForSchema(context, firstSchema)
+                LetterLanguage.ofSchema(firstSchema)?.let { lang ->
+                    com.kingzcheung.xime.association.WordCompletion.download(context, lang)
+                }
+            }
+
+            if (JapaneseSchemas.ids.any { it in availableIds }) {
+                JapanesePack.prepareImportedAsync(context)
             }
 
             invalidateRecognizerLeadsCache()
@@ -1193,7 +1210,18 @@ object SchemaManager {
         val available = discoverSchemas(context).map { it.schemaId }.toSet()
         val removedIds = (beforeSchemas - available) + packageId
         if (removedIds.isNotEmpty()) {
-            removedIds.forEach { SchemaLanguageChoice.remove(context, it) }
+            removedIds.forEach { id ->
+                SchemaLanguageChoice.remove(context, id)
+                if (id !in available) {
+                    LetterLanguage.ofSchema(id)?.let { lang ->
+                        LanguagePreferences.disableRemovedLetterLanguage(context, lang.language)
+                    }
+                    if (JapaneseSchemas.isJapanese(id) && JapaneseSchemas.ids.none { it in available }) {
+                        JapanesePack.removeImportedResources(context)
+                        LanguagePreferences.disableRemovedLetterLanguage(context, InputLanguage.JAPANESE)
+                    }
+                }
+            }
             val prefs = runCatching { SettingsPreferences.getPrefsPublic(context) }.getOrNull()
             if (prefs != null) {
                 val oldMap = com.kingzcheung.xime.glide.ExternalGlideEncodings.parse(
@@ -1246,6 +1274,7 @@ object SchemaManager {
     fun isFont(name: String): Boolean =
         name.endsWith(".ttf", ignoreCase = true) ||
         name.endsWith(".otf", ignoreCase = true) ||
+        name.endsWith(".ttc", ignoreCase = true) ||
         name.endsWith(".woff", ignoreCase = true) ||
         name.endsWith(".woff2", ignoreCase = true)
 
@@ -1351,6 +1380,13 @@ object SchemaManager {
                     if (schemaId !in enabled) {
                         enabled.add(schemaId)
                         setEnabledSchemas(context, enabled)
+                    }
+                    LanguagePreferences.enableForSchema(context, schemaId)
+                    LetterLanguage.ofSchema(schemaId)?.let { lang ->
+                        com.kingzcheung.xime.association.WordCompletion.download(context, lang)
+                    }
+                    if (JapaneseSchemas.isJapanese(schemaId)) {
+                        JapanesePack.prepareImportedAsync(context)
                     }
                 }
                 FileLogger.i(TAG, "Imported $name -> rime/ (direct)")

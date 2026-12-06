@@ -965,7 +965,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
                         deque<an<Sentence>>* sentences, bool slip_only,
                         vector<std::pair<double, an<Sentence>>>* runners_up,
                         const deque<an<Sentence>>* built, double built_rime_weight, bool* stray_decided,
-                        const vector<int>* built_fuzzy, double fuzzy_penalty) {
+                        const vector<int>* built_fuzzy, double fuzzy_penalty, const string& left_context) {
   // translator/max_sentences gave the n-best to choose from; the menu keeps one sentence, as with
   // max_sentences: 1 (followed by Rime's best when that one is a correction).
   auto corrected = [&](const an<Sentence>& sentence) {
@@ -1049,6 +1049,71 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       ids.emplace(word, id);
       return id;
     };
+    // Optional committed left context (26-key full/double pinyin): mirror t9_joint_decoder.cc by taking the
+    // trailing continuous Han run (up to 16 chars) and seeding the first word's bigram/trigram history.
+    int32_t ctx_prev2 = ::T9NgramModel::kUnseen;
+    int32_t ctx_prev1 = ::T9NgramModel::kUnseen;
+    {
+      string ctx_raw;
+      if (!left_context.empty() && left_context[0] == '\x1e') {
+        ctx_raw = left_context.substr(1);
+      }
+      if (q.start > 0 && q.translator) {
+        const string preceding = q.translator->GetPrecedingText(q.start);
+        if (!preceding.empty()) ctx_raw += preceding;
+      }
+      if (!ctx_raw.empty()) {
+        vector<std::pair<size_t, uint32_t>> cps;
+        for (size_t i = 0; i < ctx_raw.size();) {
+          const size_t pos = i;
+          const uint32_t cp = DecodeUtf8Codepoint(ctx_raw, i);
+          cps.emplace_back(pos, cp);
+        }
+        size_t run_idx = cps.size();
+        size_t chars = 0;
+        bool bounded = false;
+        while (run_idx > 0 && chars < 16) {
+          const uint32_t c = cps[run_idx - 1].second;
+          if (!(IsHanCodepoint(c) || c == 0x3007)) {
+            bounded = true;
+            break;
+          }
+          --run_idx;
+          ++chars;
+        }
+        if (chars > 0) {
+          const string han_run = ctx_raw.substr(cps[run_idx].first);
+          vector<int32_t> parts;
+          ngram->Decompose(han_run, &parts);
+          if (!parts.empty() && parts.back() != ::T9NgramModel::kUnseen) {
+            ctx_prev1 = parts.back();
+            ctx_prev2 = parts.size() >= 2 ? parts[parts.size() - 2]
+                                          : (bounded ? ngram->Bos() : ::T9NgramModel::kUnseen);
+          }
+        }
+      }
+    }
+    const bool has_left_ctx = ctx_prev1 != ::T9NgramModel::kUnseen;
+    // Sentence-final particle EOS comparison (same principle as T9's particle_eos_weight):
+    // only active when at least one candidate ends with a common final particle (吗/呢/吧/啊…),
+    // with gentle weight 0.5 so natural collocations (去草原看野马) stay intact while 候选页吗 beats 候选野马.
+    auto ends_with_final_particle = [](const Sentence& sentence) -> bool {
+      static const std::unordered_set<string> kFinalParticles = {
+          "吧", "呗", "呢", "吗", "啊", "嘛", "啦", "呀", "哦", "咯", "哟", "哇", "嘞", "喽", "呐",
+      };
+      const auto& comps = sentence.components();
+      return !comps.empty() && kFinalParticles.count(comps.back().text) > 0;
+    };
+    bool use_particle_eos = false;
+    for (const auto& s : *sentences) {
+      if (s && ends_with_final_particle(*s)) { use_particle_eos = true; break; }
+    }
+    if (!use_particle_eos && built) {
+      for (const auto& s : *built) {
+        if (s && ends_with_final_particle(*s)) { use_particle_eos = true; break; }
+      }
+    }
+    constexpr double kParticleEosWeight = 0.5;
     // ln P(text): summed over its splits into model words (words up to 8 characters) under the
     // bigram/trigram chain, so 被嫌弃了 and 被掀起了 compare as text whatever words Rime used; plus the
     // sentence-position rules Rime applied while making it (吧 not first, 被 not last). A small beam of
@@ -1108,16 +1173,23 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       thread_local uint64_t kept_model_id = 0;
       thread_local bool kept_start = false;
       thread_local uint64_t kept_personal_gen = 0;
+      thread_local bool kept_has_ctx = false;
+      thread_local int32_t kept_ctx_prev1 = ::T9NgramModel::kUnseen;
+      thread_local int32_t kept_ctx_prev2 = ::T9NgramModel::kUnseen;
       if (kept_model_id != cur_model_id || kept_start != ngram_sentence_start ||
-          kept_personal_gen != personal_gen || kept.size() > 2048) {
+          kept_personal_gen != personal_gen || kept_has_ctx != has_left_ctx ||
+          kept_ctx_prev1 != ctx_prev1 || kept_ctx_prev2 != ctx_prev2 || kept.size() > 2048) {
         kept.clear();
         kept_model_id = cur_model_id;
         kept_start = ngram_sentence_start;
         kept_personal_gen = personal_gen;
+        kept_has_ctx = has_left_ctx;
+        kept_ctx_prev1 = ctx_prev1;
+        kept_ctx_prev2 = ctx_prev2;
       }
       const bool keep = wholes.empty();
       vector<vector<State>> states(n + 1);
-      states[0].push_back({0, root, root, false});
+      states[0].push_back(has_left_ctx ? State{0, ctx_prev2, ctx_prev1, true} : State{0, root, root, false});
       size_t first = 1;
       string prefix;
       for (; keep && first <= n; ++first) {
@@ -1165,7 +1237,14 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         }
       }
       double total = -std::numeric_limits<double>::infinity();
-      for (const State& s : states[n]) total = log_add(total, s.value);
+      const int32_t eos_id = use_particle_eos ? ngram->Eos() : ::T9NgramModel::kUnseen;
+      for (const State& s : states[n]) {
+        double v = s.value;
+        if (use_particle_eos && eos_id != ::T9NgramModel::kUnseen && s.started) {
+          v += kParticleEosWeight * ngram->LogProb3(s.prev2, s.prev1, eos_id);
+        }
+        total = log_add(total, v);
+      }
       const auto& words = sentence.components();
       if (!words.empty() && poet) {
         total += poet->PositionAdjust(words.front().text, true, words.size() == 1);
@@ -1847,7 +1926,9 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     // letters of a slip nearly always still read as something and the typed reading kept the first place whatever it
     // said. A corrected sentence among Rime's n-best now leads when the word model finds it more likely than the
     // typed choice by `slip_margin` for every corrected syllable (t9/slip_correction_margin, ln units; 0: off).
-    // The typed choice follows.
+    // The typed choice follows. When no corrected sentence crosses `slip_margin`, keep the best single-slip
+    // non-fuzzy corrected sentence as runner-up if the word model prefers it by > 3.0 ln (~20x) over `chosen`.
+    an<Sentence> slip_runner_up;
     if (slip_margin > 0 && q.enable_correction && std::isfinite(chosen_score) && !corrected(chosen)) {
       auto slips_of = [&](const an<Sentence>& sentence) {
         const string marks = sentence->correction_marks();
@@ -1865,11 +1946,18 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       }
       struct Eligible { double value; std::ptrdiff_t slips; an<Sentence> sentence; };
       vector<Eligible> eligible;
+      constexpr double kSlipRunnerUpMinGain = 3.0;
+      double best_alt_score = chosen_score + kSlipRunnerUpMinGain;
       for (const auto& sentence : *sentences) {
         if (!corrected(sentence)) continue;
         const std::ptrdiff_t sc = slips_of(sentence);
-        const double value = total(*sentence) - slip_margin * sc;
+        const double raw_score = total(*sentence);
+        const double value = raw_score - slip_margin * sc;
         if (value > chosen_score) eligible.push_back({value, sc, sentence});
+        if (sc == 1 && sentence->text() != chosen->text() && raw_score > best_alt_score) {
+          best_alt_score = raw_score;
+          slip_runner_up = sentence;
+        }
       }
       if (!eligible.empty()) {
         std::stable_sort(eligible.begin(), eligible.end(),
@@ -1907,6 +1995,17 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         sentences->push_back(fuzzy_choice);
       return;
     }
+    sentences->clear();
+    sentences->push_back(chosen);
+    if (slip_runner_up && slip_runner_up->text() != chosen->text())
+      sentences->push_back(slip_runner_up);
+    if (fuzzy_choice && fuzzy_choice->text() != chosen->text() &&
+        (!slip_runner_up || fuzzy_choice->text() != slip_runner_up->text()))
+      sentences->push_back(fuzzy_choice);
+    if (rime_best && rime_best != chosen && corrected(rime_best) &&
+        (!slip_runner_up || rime_best->text() != slip_runner_up->text()))
+      sentences->push_back(rime_best);
+    return;
   }
   sentences->clear();
   sentences->push_back(chosen);

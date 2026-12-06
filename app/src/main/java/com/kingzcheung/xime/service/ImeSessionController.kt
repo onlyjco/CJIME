@@ -274,7 +274,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         if (suppressFieldComposition()) return
         val inputText = composition.input
         val codeInInputBox = TerminalEditor.inputTextLocation(service) == SettingsPreferences.INPUT_TEXT_INPUT_BOX
-        val preeditText = composition.preedit
+        val preeditText = service.japaneseInputController.normalizePreedit(inputText, composition.preedit)
         val candidatesWithComments = composition.candidates.toList()
         val isAsciiMode = composition.isAsciiMode
         val hasNextPage = composition.hasNextPage
@@ -517,7 +517,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         if (suppressFieldComposition()) return
         val isAsciiMode = result.isAsciiMode
         val candidatesWithComments = result.candidates
-        val preeditText = result.preeditText
+        val preeditText = service.japaneseInputController.normalizePreedit(result.inputText, result.preeditText)
 
         val pendingEnglish = service.candidateState.value.pendingEnglishText
 
@@ -765,7 +765,8 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         // 中文的全角只管标点：候选里的英文、数字和空格照候选栏显示的半角上屏（GitHub 不会变成 ＧｉｔＨｕｂ）。
         // 日文的全角英数是常用写法，仍由引擎整段转成全角。
         val language = InputLanguage.forSchema(service.rimeEngine.getCurrentSchema())
-        service.rimeEngine.setOption(FULL_SHAPE_ASCII_OPTION, false)
+        val japanese = language == InputLanguage.JAPANESE
+        service.rimeEngine.setOption(FULL_SHAPE_ASCII_OPTION, japanese)
         // 英文单词方案不开 ascii 也是英文：和英文模式一样固定半角，不随中文的全角选择。
         if (asciiMode || language == InputLanguage.ENGLISH) {
             service.rimeEngine.setOption("full_shape", false)

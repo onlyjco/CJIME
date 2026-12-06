@@ -18,4 +18,31 @@ class LetterSwipeBindingsTest {
         assertNull(bound.onRight)
         assertSame(base, base.withLetterSwipes("b", overrides, sent::add))
     }
+
+    @Test fun mergedKeyBindingsAcceptUpDownAndRejectLeftRight() {
+        val parsed = com.kingzcheung.xime.settings.LetterSwipeBindings.parse(
+            setOf(
+                "qw.up\tcopy",
+                "qw.down\ttext:测试",
+                "qw.left\tpaste",
+                "qw.right\tcut",
+                "a.left\thome",
+                "abc.up\tcopy",
+            )
+        )
+        assertEquals("copy", parsed["qw.up"])
+        assertEquals("text:测试", parsed["qw.down"])
+        assertNull(parsed["qw.left"])
+        assertNull(parsed["qw.right"])
+        assertEquals("home", parsed["a.left"])
+        assertNull(parsed["abc.up"])
+        assertEquals(
+            "测试" to "复制",
+            com.kingzcheung.xime.settings.LetterSwipeBindings.cornerLabels(parsed, "qw", reverse = false),
+        )
+        assertEquals(
+            "复制" to "测试",
+            com.kingzcheung.xime.settings.LetterSwipeBindings.cornerLabels(parsed, "qw", reverse = true),
+        )
+    }
 }

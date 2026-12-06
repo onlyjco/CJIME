@@ -126,6 +126,7 @@ class RimeEngine {
 
     companion object {
         private const val TAG = "RimeEngine"
+        private const val DEFAULT_RIME_SELECT_KEYS = "1234567890"
         private var instance: RimeEngine? = null
         private var deploymentCallback: ((Boolean, String) -> Unit)? = null
 
@@ -182,10 +183,15 @@ class RimeEngine {
     private var userDataDir: String = ""
     private var sharedDataDir: String = ""
     @Volatile private var mergedAlphabet: Pair<String, String>? = null
+    @Volatile private var mergedSelectKeys: Pair<String, String>? = null
 
     private fun mergedSpellerAlphabet(): String {
         val schema = nativeGetCurrentSchema().orEmpty()
         readAuxCode(schema)
+        if (mergedSelectKeys?.first != schema) {
+            val alt = nativeGetSchemaString(schema, "menu/alternative_select_keys").orEmpty()
+            mergedSelectKeys = schema to alt.ifEmpty { DEFAULT_RIME_SELECT_KEYS }
+        }
         return mergedAlphabet?.takeIf { it.first == schema }?.second ?: run {
             nativeGetSchemaString(schema, "speller/alphabet").orEmpty().also { mergedAlphabet = schema to it }
         }
@@ -217,6 +223,12 @@ class RimeEngine {
      */
     internal fun spellerAlphabetHas(schemaId: String, c: Char): Boolean =
         mergedAlphabet?.takeIf { it.first == schemaId }?.second?.contains(c) == true
+
+    /** 不加锁：当前方案（[schemaId]）的候选选词键（menu/alternative_select_keys，未配置时默认 1234567890）是否包含 [c]。 */
+    internal fun selectKeyHas(schemaId: String, c: Char): Boolean {
+        val keys = mergedSelectKeys?.takeIf { it.first == schemaId }?.second ?: DEFAULT_RIME_SELECT_KEYS
+        return c in keys
+    }
 
     /** 不加锁：[schemaId] 的字母表已经读过（读到空串也算），辅助码也读过（换过会话要重读）。 */
     internal fun spellerAlphabetKnown(schemaId: String): Boolean = mergedAlphabet?.first == schemaId &&
@@ -391,6 +403,7 @@ class RimeEngine {
                         notifyDeploymentStatus(true, "正在加载输入法引擎...")
                         nativeInitialize(userDataDir, sharedDataDir)
                         mergedAlphabet = null
+                        mergedSelectKeys = null
                         sessionReplaced()
                         isInitialized = true
                         com.kingzcheung.xime.model.CandidateModelAssets.onModelFilesChanged = { clearT9ModelCache() }
@@ -890,8 +903,10 @@ class RimeEngine {
         val input = snapshot.getOrNull(0).orEmpty()
         val confirmed = snapshot.getOrNull(2)?.toIntOrNull() ?: return@locked null
         if (input.isEmpty() || confirmed !in 0..input.length) return@locked null
-        val group = if (merged14)
-            MergedLetterInput.singleKeyGroup(input, snapshot.getOrNull(1)?.toIntOrNull(), confirmed)
+        val activeMergedGroups = if (merged14) MergedLetterInput.groups
+            else com.kingzcheung.xime.settings.CustomKeyboardLayouts.forSchema(nativeGetCurrentSchema().orEmpty())?.mergedGroups.orEmpty()
+        val group = if (activeMergedGroups.isNotEmpty())
+            MergedLetterInput.singleKeyGroup(input, snapshot.getOrNull(1)?.toIntOrNull(), confirmed, activeMergedGroups)
                 ?.takeIf { pair ->
                     val alphabet = mergedSpellerAlphabet()
                     pair.first().uppercaseChar() in alphabet && pair.all { it in alphabet }
@@ -934,8 +949,12 @@ class RimeEngine {
         val group = owner.letterGroup
         editPinyinAndReadState {
             if (group != null) {
+                val activeMergedGroups = MergedLetterInput.activeGroupsFor(
+                    com.kingzcheung.xime.settings.InputProfiles.describe(owner.schemaId).layout,
+                    owner.schemaId,
+                )
                 if (MergedLetterInput.singleKeyGroup(owner.inputText, before.getOrNull(1)?.toIntOrNull(),
-                        owner.protectedLength) != group) return@editPinyinAndReadState false
+                        owner.protectedLength, activeMergedGroups) != group) return@editPinyinAndReadState false
                 val letter = group.getOrNull(index)?.toString() ?: return@editPinyinAndReadState false
                 if (letter == owner.inputText) return@editPinyinAndReadState true
                 if (!nativeSetInput(letter)) return@editPinyinAndReadState false
@@ -1150,6 +1169,7 @@ class RimeEngine {
             mergedEditReading = null
             val switched = nativeSwitchSchema(schemaId)
             mergedAlphabet = null
+            mergedSelectKeys = null
             if (switched) schemaAppliedGeneration = sessionGeneration.get()
             if (switched) mergedSpellerAlphabet()
             // 九键的上文只有九键键盘会更新（每次开始组词时重设）。换到别的布局后它还留在引擎里，
@@ -1176,6 +1196,7 @@ class RimeEngine {
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@mutateLocked false
         val current = nativeGetCurrentSchema().orEmpty()
         mergedAlphabet = null
+        mergedSelectKeys = null
         phraseReadings = null
         mergedEditReading = null
         (current.isNotEmpty() && nativeSwitchSchema(current)).also {
@@ -1520,6 +1541,8 @@ class RimeEngine {
     private external fun nativeGetSuppressedCandidates(): Array<String>
     private external fun nativeGetHiddenCandidates(): Array<String>
     private external fun nativeRestoreHiddenCandidate(text: String): Boolean
+    private external fun nativeDemoteZhCandidate(text: String): Boolean
+    private external fun nativeUndemoteZhCandidate(text: String): Boolean
     private external fun nativeT9ScoringStatus(): String
     private external fun nativePageDown(): Boolean
     private external fun nativePageUp(): Boolean
@@ -1799,6 +1822,32 @@ class RimeEngine {
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked -1
         candidateRevision.incrementAndGet()
         nativeLearn(rows)
+    }
+
+    /** 26 键/双拼/14 键起新输入时传入光标前文，供整句词组模型重排参考。 */
+    @androidx.annotation.WorkerThread
+    internal fun setLeftContext(leftContext: String?) = locked {
+        if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked
+        if (leftContext != t9LeftContext) {
+            t9LeftContext = leftContext
+            nativeSetT9LeftContext(leftContext)
+        }
+    }
+
+    /** 长按遗忘无学习记录的 2 字及以上原生中文词：压到前 4 个候选之后，再选恢复原位。 */
+    @androidx.annotation.WorkerThread
+    internal fun demoteZhCandidate(text: String): Boolean = locked {
+        if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked false
+        val ok = nativeDemoteZhCandidate(text)
+        if (ok) candidateRevision.incrementAndGet()
+        ok
+    }
+
+    /** 用户重新点选曾降权的原生中文词时自动解除降权，恢复原位。 */
+    @androidx.annotation.WorkerThread
+    internal fun undemoteZhCandidate(text: String): Boolean = locked {
+        if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked false
+        nativeUndemoteZhCandidate(text)
     }
 
     /**

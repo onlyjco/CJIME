@@ -16,6 +16,10 @@ local MIN_COMPLETION_PREFIX = 3
 local MIN_MERGED_COMPLETION_PREFIX = 4
 local MAX_COMPLETION_PREFIX = 12
 local MAX_COMPLETIONS = 2
+-- Inside an all-lowercase sentence that is already valid Chinese, ignore obscure 4..5-letter
+-- non-memory dictionary words (e.g. "woes" / "sith", weight <= 1) while keeping common words
+-- (code/demo/test/sync/wifi/debug/token, weight >= 800) and all personal-memory words.
+local MIN_AMBIG_SHORT_WORD_WEIGHT = 800
 
 -- Semantic quality tiers read by cyime_candidate_policy (candidate_policy.cc):
 -- Every mixed candidate stays >= 999 so UnionTranslation always hands it to PolicyTranslation,
@@ -168,9 +172,21 @@ local function get_dp_table(schema)
   local id = schema.schema_id
   if dp_cache[id] then return dp_cache[id] end
   local dp = { codes = {}, firsts = {}, uses_semicolon = false }
-  local forms = {}
-  for syllable in pairs(SYLLABLES) do forms[#forms + 1] = syllable end
   local algebra = schema.config:get_list("speller/algebra")
+  local has_aux_semicolon = false
+  for i = 0, (algebra and algebra.size or 0) - 1 do
+    local rule = algebra:get_value_at(i).value
+    if rule:find("erase/.*;.*/", 1, true)
+        or rule:find(";.*", 1, true)
+        or rule:find("^xform/%^%(%[a%-z%]%+%);") then
+      has_aux_semicolon = true
+      break
+    end
+  end
+  local forms = {}
+  for syllable in pairs(SYLLABLES) do
+    forms[#forms + 1] = has_aux_semicolon and (syllable .. ";") or syllable
+  end
   for i = 0, (algebra and algebra.size or 0) - 1 do
     local rule = algebra:get_value_at(i).value
     local kind, parts, tagged = rule_parts(rule)
@@ -197,18 +213,39 @@ local function get_dp_table(schema)
     end
   end
   for _, code in ipairs(forms) do
-    if #code == 2 and not code:find("[%s'%u]") then
+    if #code == 2 and not code:find("[%s'%u%d]") then
       dp.codes[code] = true
       dp.firsts[code:sub(1, 1)] = true
       if code:find(";", 1, true) then dp.uses_semicolon = true end
+    end
+  end
+  -- External double-pinyin schemas with tones or aux suffixes may not leave raw 2-key forms after algebra.
+  -- Only run fallbacks when standard extraction found nothing, so built-in schemas stay byte-for-byte unchanged.
+  if next(dp.codes) == nil then
+    for _, code in ipairs(forms) do
+      local base = code:gsub("%d+$", "")
+      if #base == 2 and not base:find("[%s'%u%d]") then
+        dp.codes[base] = true
+        dp.firsts[base:sub(1, 1)] = true
+        if base:find(";", 1, true) then dp.uses_semicolon = true end
+      end
+    end
+  end
+  if next(dp.codes) == nil then
+    local ref = schema.config:get_string("cyime_mixed_dp_scheme")
+    if ref and ref ~= "" and ref ~= id and Schema then
+      local ok, ref_schema = pcall(Schema, ref)
+      if ok and ref_schema then
+        dp = get_dp_table(ref_schema)
+      end
     end
   end
   dp_cache[id] = dp
   return dp
 end
 
--- User English memory (cyime_en_memory.txt + fallback cyime_en_observed.txt): reloaded when file content changes.
-local mem_cache = { raw = nil, obs_raw = nil, map = {}, list = {}, obs = {} }
+-- User English memory (cyime_en_memory.txt + cyime_en_observed.txt + cyime_en_demoted.txt): reloaded on change.
+local mem_cache = { raw = nil, obs_raw = nil, demoted_raw = nil, map = {}, list = {}, obs = {}, demoted = {} }
 local function load_memory()
   local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
   if not dir then return mem_cache end
@@ -254,19 +291,50 @@ local function load_memory()
     end
     mem_cache.obs_raw, mem_cache.obs = oraw, obs
   end
+  local df = io.open(dir .. "/cyime_en_demoted.txt", "r")
+  local draw = ""
+  if df then
+    draw = df:read("*a") or ""
+    df:close()
+  end
+  if draw ~= mem_cache.demoted_raw then
+    local demoted = {}
+    for line in draw:gmatch("[^\r\n]+") do
+      local w = line:match("^%s*(%a+)%s*$")
+      if w and #w >= 2 and #w <= MAX_WORD then
+        demoted[w:lower()] = true
+      end
+    end
+    mem_cache.demoted_raw, mem_cache.demoted = draw, demoted
+  end
   return mem_cache
 end
 
 local words             -- lowercase spelling → dictionary text; loaded once per Lua state
+local en_display = {}   -- lowercase spelling → preferred standalone English display from cyime_english.dict.yaml
+local word_weights = {} -- lowercase spelling → frequency weight from cyime_english.dict.yaml
 local mixed_words = {}  -- the cn_en part of words
+local cn_en_entries = {} -- { code = lower_code, text = text, weight = int } from cyime_cn_en.dict.yaml / cn_en.txt
+local cn_en_text_weights = {} -- text → max weight (reused to rank double-pinyin cn_en_<scheme>.txt entries)
 local prefix3           -- 3-letter prefix → space-separated candidate keys (short first)
 local function load_words()
   if words then return words end
   words = {}
-  local dir = rime_api.get_shared_data_dir() .. "/en_dicts/"
-  local user = rime_api.get_user_data_dir() .. "/en_dicts/"
+  local shared_root = rime_api.get_shared_data_dir()
+  local user_root = rime_api.get_user_data_dir()
+  local dir = shared_root .. "/en_dicts/"
+  local user = user_root .. "/en_dicts/"
   local buckets = {}
   local bucket_seen = {}
+  local function add_bucket(key)
+    if #key >= 4 and not bucket_seen[key] then
+      bucket_seen[key] = true
+      local p3 = key:sub(1, 3)
+      local b = buckets[p3]
+      if not b then b = {}; buckets[p3] = b end
+      b[#b + 1] = key
+    end
+  end
   for _, name in ipairs({ "en_ext.dict.yaml", "en.dict.yaml" }) do
     local f = io.open(dir .. name, "r") or io.open(user .. name, "r")
     if f then
@@ -278,13 +346,7 @@ local function load_words()
             local key = text:lower()
             -- Plain lowercase entry (ok) wins over capitalized one (OK); otherwise first seen (WiFi).
             if not words[key] or text == key then words[key] = text end
-            if #key >= 4 and not bucket_seen[key] then
-              bucket_seen[key] = true
-              local p3 = key:sub(1, 3)
-              local b = buckets[p3]
-              if not b then b = {}; buckets[p3] = b end
-              b[#b + 1] = key
-            end
+            add_bucket(key)
           end
         elseif line == "..." or line == "...\r" then
           body = true
@@ -292,6 +354,31 @@ local function load_words()
       end
       f:close()
     end
+  end
+  -- Read frequency weights and standalone display forms from cyime_english.dict.yaml (shared with 14-key).
+  local ef = io.open(shared_root .. "/cyime_english.dict.yaml", "r") or io.open(user_root .. "/cyime_english.dict.yaml", "r")
+  if ef then
+    local body = false
+    for line in ef:lines() do
+      if body then
+        local text, code, w = line:match("^(%a+)\t(%a+)\t(%d+)")
+        if text and #text <= MAX_WORD and text:lower() == code:lower() then
+          local key = text:lower()
+          local wt = tonumber(w) or 0
+          if wt > (word_weights[key] or 0) then
+            word_weights[key] = wt
+            en_display[key] = text
+          elseif not en_display[key] then
+            en_display[key] = text
+          end
+          if not words[key] then words[key] = text end
+          add_bucket(key)
+        end
+      elseif line == "..." or line == "...\r" then
+        body = true
+      end
+    end
+    ef:close()
   end
   -- Store each 3-letter bucket as a single string (shortest words first) to keep Lua GC pressure near zero.
   prefix3 = {}
@@ -302,24 +389,129 @@ local function load_words()
     end)
     prefix3[p3] = table.concat(list, " ")
   end
-  -- Mixed words of the cn_en table (打call, DNA检测) also count as one English word inside a sentence.
-  local f = io.open(dir .. "cn_en.txt", "r") or io.open(user .. "cn_en.txt", "r")
-  if f then
-    for line in f:lines() do
-      local text, code = line:match("^([^\t#][^\t]*)\t(%a+)$")
-      if text and #code <= MAX_WORD and not words[code:lower()] then
-        words[code:lower()] = text
-        mixed_words[code:lower()] = true
+  -- Mixed words of cyime_cn_en.dict.yaml (with weights) or fallback en_dicts/cn_en.txt (打call, 哆啦A梦, T恤).
+  local cn_en_seen = {}
+  local cf = io.open(shared_root .. "/cyime_cn_en.dict.yaml", "r") or io.open(user_root .. "/cyime_cn_en.dict.yaml", "r")
+  if cf then
+    local body = false
+    for line in cf:lines() do
+      if body then
+        local text, code, w = line:match("^([^\t#][^\t]*)\t(%a+)\t(%d+)")
+        if text and #code >= 2 and #code <= MAX_WORD then
+          local ck = code:lower()
+          local wt = tonumber(w) or 1
+          if wt > (cn_en_text_weights[text] or 0) then cn_en_text_weights[text] = wt end
+          local pair_key = ck .. "\0" .. text
+          local existing = cn_en_seen[pair_key]
+          if not existing then
+            local entry = { code = ck, text = text, weight = wt }
+            cn_en_seen[pair_key] = entry
+            cn_en_entries[#cn_en_entries + 1] = entry
+          elseif wt > existing.weight then
+            existing.weight = wt
+          end
+          if not words[ck] then
+            words[ck] = text
+            mixed_words[ck] = true
+          end
+        end
+      elseif line == "..." or line == "...\r" then
+        body = true
       end
     end
-    f:close()
+    cf:close()
+  else
+    local f = io.open(dir .. "cn_en.txt", "r") or io.open(user .. "cn_en.txt", "r")
+    if f then
+      for line in f:lines() do
+        local text, code = line:match("^([^\t#][^\t]*)\t(%a+)$")
+        if text and #code >= 2 and #code <= MAX_WORD then
+          local ck = code:lower()
+          local pair_key = ck .. "\0" .. text
+          if not cn_en_seen[pair_key] then
+            local entry = { code = ck, text = text, weight = 1 }
+            cn_en_seen[pair_key] = entry
+            cn_en_entries[#cn_en_entries + 1] = entry
+          end
+          if not words[ck] then
+            words[ck] = text
+            mixed_words[ck] = true
+          end
+        end
+      end
+      f:close()
+    end
   end
   return words
 end
 
-local function lookup_word(key, mem)
+local function load_schema_cn_en_entries(schema)
+  load_words()
+  local user_dict = schema and schema.config and schema.config:get_string("cn_en/user_dict")
+  if not user_dict or user_dict == "" or user_dict == "en_dicts/cn_en" then
+    return cn_en_entries
+  end
+  local shared_root = rime_api.get_shared_data_dir()
+  local user_root = rime_api.get_user_data_dir()
+  local rel = user_dict:match("%.txt$") and user_dict or (user_dict .. ".txt")
+  local f = io.open(shared_root .. "/" .. rel, "r") or io.open(user_root .. "/" .. rel, "r")
+  if not f then return cn_en_entries end
+  local list, seen = {}, {}
+  for line in f:lines() do
+    local text, code = line:match("^([^\t#][^\t]*)\t([%a;]+)$")
+    if text and #code >= 2 and #code <= MAX_WORD then
+      local ck = code:lower()
+      local pair_key = ck .. "\0" .. text
+      if not seen[pair_key] then
+        seen[pair_key] = true
+        list[#list + 1] = { code = ck, text = text, weight = cn_en_text_weights[text] or 1 }
+      end
+    end
+  end
+  f:close()
+  return #list > 0 and list or cn_en_entries
+end
+
+local schema_mixed_cache = {}
+local active_schema_mixed = nil
+
+local function get_schema_mixed_words(schema)
+  if not schema then return nil end
+  local id = schema.schema_id
+  local cached = schema_mixed_cache[id]
+  if cached ~= nil then return cached or nil end
+  local user_dict = schema.config and schema.config:get_string("cn_en/user_dict")
+  if not user_dict or user_dict == "" or user_dict == "en_dicts/cn_en" then
+    schema_mixed_cache[id] = false
+    return nil
+  end
+  local entries = load_schema_cn_en_entries(schema)
+  if not entries or entries == cn_en_entries then
+    schema_mixed_cache[id] = false
+    return nil
+  end
+  local map, best_wt = {}, {}
+  for _, e in ipairs(entries) do
+    local wt = e.weight or 1
+    if not map[e.code] or wt > (best_wt[e.code] or 0) then
+      map[e.code] = e.text
+      best_wt[e.code] = wt
+    end
+  end
+  schema_mixed_cache[id] = next(map) ~= nil and map or false
+  return schema_mixed_cache[id] or nil
+end
+
+local function lookup_word(key, mem, allow_demoted)
   local mw = mem.map[key]
   if mw then return mw, false, true end
+  if not allow_demoted and mem.demoted and mem.demoted[key] then
+    return nil, false, false
+  end
+  if active_schema_mixed then
+    local smw = active_schema_mixed[key]
+    if smw then return smw, true, false end
+  end
   local dw = load_words()[key]
   if dw then return dw, mixed_words[key] == true, false end
   local ow = mem.obs and mem.obs[key]
@@ -454,37 +646,65 @@ local function get_merged_info(schema, is_dp)
   return info
 end
 
-local function ensure_merged_en_index(merged)
+local function cmp_en_weight(a, b)
+  local wa, wb = word_weights[a] or 0, word_weights[b] or 0
+  if wa ~= wb then return wa > wb end
+  if #a ~= #b then return #a < #b end
+  return a < b
+end
+
+local function ensure_merged_en_index(merged, schema)
   if merged.en_index then return end
   load_words()
-  local idx, p4 = {}, {}
+  local idx, short_idx, p4 = {}, {}, {}
   local map = merged.map
-  for key, text in pairs(words) do
-    if #key >= 5 and not mixed_words[key] and key:match("^%l+$") then
-      local sig = encode_with_map(key, map)
-      local slot = idx[sig]
-      if not slot then
-        idx[sig] = { key }
-      elseif #slot < 4 then
-        slot[#slot + 1] = key
-      end
-      local head4 = sig:sub(1, 4)
-      local b = p4[head4]
-      if not b then
-        p4[head4] = { key }
-      elseif #b < 24 then
-        b[#b + 1] = key
+  for key, _ in pairs(words) do
+    if not mixed_words[key] and key:match("^%l+$") then
+      local len = #key
+      if len >= 5 then
+        local sig = encode_with_map(key, map)
+        local slot = idx[sig]
+        if not slot then idx[sig] = { key } else slot[#slot + 1] = key end
+        local head4 = sig:sub(1, 4)
+        local b = p4[head4]
+        if not b then p4[head4] = { key } else b[#b + 1] = key end
+      elseif len >= 3 and ((word_weights[key] or 0) > 0 or THREE_LETTER[key]) then
+        local sig = encode_with_map(key, map)
+        local slot = short_idx[sig]
+        if not slot then short_idx[sig] = { key } else slot[#slot + 1] = key end
       end
     end
   end
-  for _, list in pairs(p4) do
+  for sig, list in pairs(idx) do
+    table.sort(list, cmp_en_weight)
+    if #list > 6 then for k = 7, #list do list[k] = nil end end
+  end
+  for sig, list in pairs(short_idx) do
+    table.sort(list, cmp_en_weight)
+    if #list > 6 then for k = 7, #list do list[k] = nil end end
+  end
+  for head4, list in pairs(p4) do
+    table.sort(list, cmp_en_weight)
+    if #list > 24 then for k = 25, #list do list[k] = nil end end
+  end
+  local cn_en_idx = {}
+  local entries = load_schema_cn_en_entries(schema)
+  for _, entry in ipairs(entries) do
+    local sig = encode_with_map(entry.code, map)
+    local slot = cn_en_idx[sig]
+    if not slot then cn_en_idx[sig] = { entry } else slot[#slot + 1] = entry end
+  end
+  for sig, list in pairs(cn_en_idx) do
     table.sort(list, function(a, b)
-      if #a ~= #b then return #a < #b end
-      return a < b
+      if a.weight ~= b.weight then return a.weight > b.weight end
+      return a.text < b.text
     end)
+    if #list > 6 then for k = 7, #list do list[k] = nil end end
   end
   merged.en_index = idx
+  merged.en_short = short_idx
   merged.prefix4 = p4
+  merged.cn_en_exact = cn_en_idx
 end
 
 -- Check whether an English candidate matches any exact (long-pressed / single-letter / uppercase) chars in raw_span.
@@ -496,7 +716,7 @@ local function matches_merged_exact(word_lower, raw_span, merged)
     if uses_upper then
       if r:match("%l") then
         if w ~= r then return false end
-      elseif map[w] ~= r then
+      elseif (map[w] or w) ~= r then
         return false
       end
     else
@@ -527,12 +747,18 @@ local function english(s, lower, i, j, n, full_from, dp, mem)
   if span:find("[;']", 1) then return nil end
   if span:match("^%u%u+$") then return span, false end
   local key = lower:sub(i, j)
+  local has_upper = span:find("%u") ~= nil
   local text, is_mixed, from_mem
   if #key == 2 then
-    text = mem.map[key] or SHORT_WORDS[key]
-    from_mem = mem.map[key] ~= nil
+    if mem.map[key] then
+      text = mem.map[key]
+      from_mem = true
+    elseif has_upper or not (mem.demoted and mem.demoted[key]) then
+      text = SHORT_WORDS[key]
+      from_mem = false
+    end
   elseif #key >= 3 then
-    text, is_mixed, from_mem = lookup_word(key, mem)
+    text, is_mixed, from_mem = lookup_word(key, mem, has_upper)
   end
   if not text then return nil end
   if #key == 3 and not THREE_LETTER[key] and not text:match("^%u%u%u$") and not is_mixed and not from_mem then
@@ -656,6 +882,20 @@ local function split(s, dp, mem)
         end
       end
     end
+    -- Single explicitly capitalized letter adjacent to complete Chinese syllables (e.g. daklBvj -> 打开B站,
+    -- womlTxu -> 我买T恤, iwsuUpj -> 插上U盘, wodeB -> 我的B). Higher tie-break cost (+2) ensures any real
+    -- multi-letter English word (Code, AI, Gemini) always wins over splitting its leading capital.
+    if s:sub(i, i):match("^%u$") then
+      local nxt = best[i + 1]
+      if nxt and nxt.cost[1] == 0 and not (nxt.step and nxt.step.kind == "en") then
+        local bad_fp_vowel = (not dp) and nxt.step and nxt.step.kind == "py" and nxt.step.text:match("^[aeo]")
+        if not bad_fp_vowel then
+          local c = nxt.cost
+          try({ c[1], c[2] + 1, c[3] + 2 },
+              { kind = "en", text = s:sub(i, i), raw = s:sub(i, i), key = lower:sub(i, i) }, i + 1)
+        end
+      end
+    end
     for j = i + 1, math.min(n, i + MAX_WORD - 1) do
       if lower:sub(j, j) == "'" then break end
       local nxt = best[j + 1]
@@ -770,7 +1010,8 @@ local function pinyin_word(s, mem)
               or (j < n and lower:sub(j + 1):find("[^']") ~= nil)
           if has_other then
             local text, is_mixed, from_mem = lookup_word(key, mem)
-            if text and not is_mixed and SYLLABLES[key] == nil
+            local allow_short = #key >= 6 or from_mem or (word_weights[key] or 0) >= MIN_AMBIG_SHORT_WORD_WEIGHT
+            if text and not is_mixed and allow_short and SYLLABLES[key] == nil
                 and (not best or #key > #best.key) and not cuts(i, j, key) then
               best = { i = i, j = j, key = key, text = text, from_mem = from_mem }
               break
@@ -857,8 +1098,9 @@ local function dp_pinyin_word(s, dp, mem)
                 break
               elseif #key >= 4 and (tail_exact[j + 1] or from_mem) then
                 -- In all-lowercase valid double-pinyin sentences, do not let 4..5-letter capitalized
-                -- dictionary proper nouns (e.g. "Levi" over le'vi = 了之) hijack Chinese unless memorized.
-                if from_mem or not text:find("%u") then
+                -- dictionary proper nouns (e.g. "Levi" over le'vi = 了之) or rare weight-1 words
+                -- (e.g. "woes" over wo'es = 我手) hijack Chinese unless memorized.
+                if from_mem or (not text:find("%u") and (word_weights[key] or 0) >= MIN_AMBIG_SHORT_WORD_WEIGHT) then
                   if not best_short or #key > #best_short.key then
                     best_short = { i = i, j = j, key = key, text = text, from_mem = from_mem }
                   end
@@ -993,7 +1235,8 @@ local function trailing_completions(s, dp, mem, exclude_word)
               local bucket = prefix3 and prefix3[en_lower:sub(1, 3)]
               if bucket then
                 for key in bucket:gmatch("%S+") do
-                  if #key > plen and key:sub(1, plen) == en_lower and key ~= excl and not seen[key] then
+                  if #key > plen and key:sub(1, plen) == en_lower and key ~= excl and not seen[key]
+                      and (has_upper or not (mem.demoted and mem.demoted[key])) then
                     local dw = words[key]
                     if dw then
                       seen[key] = true
@@ -1065,8 +1308,13 @@ local function init(env)
       or cfg:get_string("schema/input_scheme") == "double_pinyin"
       or false
   env.merged = (not env.skip_schema) and get_merged_info(schema, env.double_pinyin) or nil
+  -- Custom merged-key schemas (17/18/custom layouts) lack built-in 14-key's static k14_english/cn_en_k14
+  -- tables; serve dynamic merged-key English & cn_en lookup unconditionally so they match 26-key/14-key.
+  local k14_en = cfg:get_string("k14_english/dictionary")
+  env.custom_merged_standalone = (env.merged ~= nil)
+      and (not k14_en or k14_en == "")
   local context = env.engine.context
-  if not env.skip_schema and context:get_option(OPTION) then make_pinyin(env) end
+  if not env.skip_schema and (context:get_option(OPTION) or env.custom_merged_standalone) then make_pinyin(env) end
   env.option = context.option_update_notifier:connect(function(ctx, name)
     if not env.skip_schema and name == OPTION and ctx:get_option(OPTION) then make_pinyin(env) end
   end)
@@ -1153,7 +1401,7 @@ local function translate_merged(input, seg, env, merged, is_dp, mem, emit)
   local full_cn, full_kind = convert_cached(env, input, seg)
   if full_cn and full_kind ~= "sentence" and full_kind ~= false then return end
 
-  ensure_merged_en_index(merged)
+  ensure_merged_en_index(merged, env.engine.schema)
   local sig = encode_with_map(input, merged.map)
 
   -- Valid Chinese prefix / suffix split points in merged-key space.
@@ -1372,10 +1620,264 @@ local function build_mixed_preedit(rendered_parts)
   return #buf > 0 and table.concat(buf) or nil
 end
 
+-- Dynamic standalone English (good, nice, English, perfect) & cn_en (哆啦A梦, B站, T恤) lookup
+-- for custom merged-key schemas that do not have static 14-key k14_english/cn_en_k14 tables.
+local function translate_custom_merged_standalone(input, seg, env, merged, is_dp, mem, emit)
+  local n = #input
+  if n < 2 or n > MAX_WORD or not input:match("^[%a;]+$") then return end
+  ensure_merged_en_index(merged, env.engine.schema)
+  local sig = encode_with_map(input, merged.map)
+  local full_cn, full_kind = convert_cached(env, input, seg)
+  local has_cn_word = (full_cn ~= nil and full_kind ~= "sentence" and full_kind ~= "completion" and full_kind ~= false)
+  local span_is_cn = full_merged_cn(sig, merged, is_dp)[1] == true
+  local emitted_lower = {}
+
+  -- 1) Mixed cn_en exact matches (哆啦A梦, B站, T恤, etc.).
+  local cn_en_list = merged.cn_en_exact and merged.cn_en_exact[sig]
+  if cn_en_list then
+    local count = 0
+    for _, entry in ipairs(cn_en_list) do
+      if matches_merged_exact(entry.code, input, merged) then
+        local q = (has_cn_word and Q_EXACT_AMBIG_STRONG or Q_EXACT_NON_CN) - count * 0.1
+        emit(entry.text, q, nil)
+        count = count + 1
+        if count >= 2 then break end
+      end
+    end
+  end
+
+  if n < 3 or input:find(";", 1, true) then return end
+
+  -- 2) Exact standalone English words (user memory first, then frequency-ranked cyime_english/en_dicts).
+  local exact_hits = {}
+  for _, mw in ipairs(mem.list) do
+    local ml = mw:lower()
+    if #ml == n and not emitted_lower[ml]
+        and encode_with_map(ml, merged.map) == sig
+        and matches_merged_exact(ml, input, merged) then
+      emitted_lower[ml] = true
+      local disp = (not merged.uses_upper and input:find("%u")) and match_case(input, mw) or mw
+      exact_hits[#exact_hits + 1] = { text = disp, from_mem = true }
+      if #exact_hits >= 2 then break end
+    end
+  end
+  if #exact_hits < 2 then
+    local bucket = n >= 5 and merged.en_index[sig] or merged.en_short[sig]
+    if bucket then
+      for _, key in ipairs(bucket) do
+        if not emitted_lower[key] and matches_merged_exact(key, input, merged) then
+          local dw = en_display[key] or words[key]
+          if dw then
+            emitted_lower[key] = true
+            local disp = (not merged.uses_upper and input:find("%u")) and match_case(input, dw) or dw
+            exact_hits[#exact_hits + 1] = { text = disp, from_mem = false }
+            if #exact_hits >= 2 then break end
+          end
+        end
+      end
+    end
+  end
+  for idx, hit in ipairs(exact_hits) do
+    local q
+    if not span_is_cn and not has_cn_word then
+      q = Q_EXACT_NON_CN
+    elseif hit.from_mem or (n >= 5 and not has_cn_word) then
+      q = Q_EXACT_AMBIG_STRONG
+    else
+      q = Q_EXACT_AMBIG_WEAK
+    end
+    emit(hit.text, q - (idx - 1) * 0.1, nil)
+  end
+
+  -- 3) Prefix completions for 4+ typed keys (engl -> English, perf -> perfect), strictly capped behind #1.
+  if n >= MIN_MERGED_COMPLETION_PREFIX and n <= MAX_COMPLETION_PREFIX then
+    local comp_count = 0
+    for _, mw in ipairs(mem.list) do
+      local ml = mw:lower()
+      if #ml > n and not emitted_lower[ml]
+          and encode_with_map(ml:sub(1, n), merged.map) == sig
+          and matches_merged_exact(ml:sub(1, n), input, merged) then
+        emitted_lower[ml] = true
+        local disp = (not merged.uses_upper and input:find("%u")) and match_case(input, mw) or mw
+        emit(disp, Q_COMPLETION_AMBIG - comp_count * 0.1, nil)
+        comp_count = comp_count + 1
+        if comp_count >= MAX_COMPLETIONS then break end
+      end
+    end
+    if comp_count < MAX_COMPLETIONS then
+      local bucket = merged.prefix4 and merged.prefix4[sig:sub(1, 4)]
+      if bucket then
+        for _, key in ipairs(bucket) do
+          if #key > n and not emitted_lower[key]
+              and encode_with_map(key:sub(1, n), merged.map) == sig
+              and matches_merged_exact(key:sub(1, n), input, merged) then
+            local dw = en_display[key] or words[key]
+            if dw then
+              emitted_lower[key] = true
+              local disp = (not merged.uses_upper and input:find("%u")) and match_case(input, dw) or dw
+              emit(disp, Q_COMPLETION_AMBIG - comp_count * 0.1, nil)
+              comp_count = comp_count + 1
+              if comp_count >= MAX_COMPLETIONS then break end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+-- Lossless fallback for double-pinyin schemas with direct/indirect auxiliary codes (e.g. Wanxiang Pro Shoudao):
+-- Only called when standard 2-key split() already returned nil and the user explicitly typed uppercase letters
+-- as English anchors (e.g. daklBvjxkfjv, daklBvj/xkfjv, daxklBvjxl -> 打开B站看番剧 / 打开B站).
+-- Validates each non-uppercase Chinese chunk directly via env.pinyin:query(), leaving all built-in schemas untouched.
+local function explicit_upper_english(s, lower, i, j, mem)
+  local span = s:sub(i, j)
+  if span:find("[^%a]") then return nil end
+  if span:match("^%u%u+$") then return span end
+  local key = lower:sub(i, j)
+  local text, is_mixed, from_mem
+  if #key == 2 then
+    if mem.map[key] then
+      text = mem.map[key]
+      from_mem = true
+    else
+      text = SHORT_WORDS[key]
+      from_mem = false
+    end
+  elseif #key >= 3 then
+    text, is_mixed, from_mem = lookup_word(key, mem, true)
+  end
+  if not text then return nil end
+  if #key == 3 and not THREE_LETTER[key] and not text:match("^%u%u%u$") and not is_mixed and not from_mem then
+    return nil
+  end
+  if is_mixed then return text end
+  if text:lower() == key then return span end
+  return text
+end
+
+local function split_dp_with_explicit_upper_aux(s, mem, env, seg)
+  local n = #s
+  if n < 3 or n > MAX_INPUT then return nil end
+  local first = s:sub(1, 1)
+  if first == "/" or first == "`" or s:match("^U[0-9a-f]+$") then return nil end
+  if not s:match("^[%w';/]+$") then return nil end
+  if not s:find("%u") or not s:find("%l") then return nil end
+  local lower = s:lower()
+  local next_upper = {}
+  local nu = n + 1
+  for i = n, 1, -1 do
+    if s:sub(i, i):match("%u") then nu = i end
+    next_upper[i] = nu
+  end
+  local best = { [n + 1] = { cost = { 0, 0 } } }
+  local function better2(a, b)
+    if a[1] ~= b[1] then return a[1] < b[1] end
+    return a[2] < b[2]
+  end
+  for i = n, 1, -1 do
+    local b = nil
+    local function try(cost, step, tail)
+      if not b or better2(cost, b.cost) then b = { cost = cost, step = step, tail = tail } end
+    end
+    local ch = s:sub(i, i)
+    if ch == "'" then
+      local nxt = best[i + 1]
+      if nxt then
+        try({ nxt.cost[1], nxt.cost[2] }, { kind = "sep", text = "'", raw = "'" }, i + 1)
+      end
+    elseif ch:match("%u") then
+      -- 1) Maximal contiguous all-caps run (AI, DNA, CPU).
+      if i + 1 <= n and s:sub(i + 1, i + 1):match("%u") then
+        local u_end = i + 1
+        while u_end < n and s:sub(u_end + 1, u_end + 1):match("%u") do u_end = u_end + 1 end
+        local nxt = best[u_end + 1]
+        if nxt then
+          local span = s:sub(i, u_end)
+          try({ nxt.cost[1] + 1, nxt.cost[2] - (u_end - i + 1) },
+              { kind = "en", text = span, raw = span, key = lower:sub(i, u_end) }, u_end + 1)
+        end
+      end
+      -- 2) Capitalized dictionary/memory English word (Code, Gemini, App).
+      for j = i + 1, math.min(n, i + MAX_WORD - 1) do
+        if not s:sub(j, j):match("%a") then break end
+        local nxt = best[j + 1]
+        if nxt then
+          local text = explicit_upper_english(s, lower, i, j, mem)
+          if text then
+            try({ nxt.cost[1] + 1, nxt.cost[2] - (j - i + 1) },
+                { kind = "en", text = text, raw = s:sub(i, j), key = lower:sub(i, j) }, j + 1)
+          end
+        end
+      end
+      -- 3) Single explicit uppercase letter (B, T, U, C, A); +2 tie-break lets real multi-letter words win.
+      local nxt = best[i + 1]
+      if nxt and not (nxt.step and nxt.step.kind == "en") then
+        try({ nxt.cost[1] + 1, nxt.cost[2] + 2 },
+            { kind = "en", text = ch, raw = ch, key = lower:sub(i, i) }, i + 1)
+      end
+    else
+      -- Non-uppercase chunk up to the next uppercase letter (or end): validate directly with active schema translator.
+      local chunk_end = next_upper[i] - 1
+      local nxt = best[chunk_end + 1]
+      if nxt and chunk_end >= i then
+        local raw_chunk = s:sub(i, chunk_end)
+        local query_piece = raw_chunk:gsub("^'+", ""):gsub("'+$", "")
+        if query_piece ~= "" and query_piece:find("%l") then
+          local cn = convert_cached(env, query_piece, seg)
+          if cn then
+            try({ nxt.cost[1], nxt.cost[2] },
+                { kind = "py", text = query_piece, raw = raw_chunk, whole = true }, chunk_end + 1)
+          end
+        end
+      end
+    end
+    best[i] = b
+  end
+  if not best[1] or best[1].cost[1] == 0 then return nil end
+  local parts, i, py_count = {}, 1, 0
+  local pending_sep_raw = ""
+  while i <= n do
+    local step = best[i].step
+    if step.kind == "sep" then
+      if #parts > 0 and parts[#parts].kind == "py" then
+        parts[#parts].text = parts[#parts].text .. "'"
+        parts[#parts].raw = parts[#parts].raw .. "'"
+      else
+        pending_sep_raw = pending_sep_raw .. "'"
+      end
+    else
+      if step.kind == "py" then py_count = py_count + 1 end
+      if step.kind == "py" and #parts > 0 and parts[#parts].kind == "py" then
+        parts[#parts].text = parts[#parts].text .. step.text
+        parts[#parts].raw = parts[#parts].raw .. pending_sep_raw .. step.raw
+        pending_sep_raw = ""
+      else
+        parts[#parts + 1] = {
+          kind = step.kind,
+          text = step.text,
+          raw = pending_sep_raw .. step.raw,
+          key = step.key,
+        }
+        pending_sep_raw = ""
+      end
+    end
+    i = best[i].tail
+  end
+  if pending_sep_raw ~= "" and #parts > 0 then
+    parts[#parts].raw = parts[#parts].raw .. pending_sep_raw
+  end
+  if py_count == 0 then return nil end
+  return parts
+end
+
 local function translator(input, seg, env)
-  if env.skip_schema or not env.engine.context:get_option(OPTION) then return end
+  if env.skip_schema then return end
+  local mixed_on = env.engine.context:get_option(OPTION)
+  if not mixed_on and not env.custom_merged_standalone then return end
   if not env.pinyin then return end
-  if #input < 3 or #input > MAX_INPUT then
+  local min_len = env.custom_merged_standalone and 2 or 3
+  if #input < min_len or #input > MAX_INPUT then
     env.engine.context:set_property(META_PROP, "")
     return
   end
@@ -1404,14 +1906,23 @@ local function translator(input, seg, env)
   end
 
   if env.merged then
-    translate_merged(input, seg, env, env.merged, env.double_pinyin, mem, emit)
+    if env.custom_merged_standalone then
+      translate_custom_merged_standalone(input, seg, env, env.merged, env.double_pinyin, mem, emit)
+    end
+    if mixed_on then
+      translate_merged(input, seg, env, env.merged, env.double_pinyin, mem, emit)
+    end
     if #meta_entries == 0 then env.engine.context:set_property(META_PROP, "") end
     return
   end
 
   local dp = env.double_pinyin and get_dp_table(env.engine.schema) or nil
+  active_schema_mixed = env.double_pinyin and get_schema_mixed_words(env.engine.schema) or nil
   local parts = split(input, dp, mem)
   local base_quality = Q_EXACT_NON_CN
+  if not parts and dp and input:find("%u") then
+    parts = split_dp_with_explicit_upper_aux(input, mem, env, seg)
+  end
   if not parts then
     if dp then
       parts, base_quality = dp_pinyin_word(input, dp, mem)

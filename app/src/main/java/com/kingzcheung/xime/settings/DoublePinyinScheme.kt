@@ -352,18 +352,32 @@ data class DoublePinyinScheme(
                 "  description: |\n    CyIME 双拼方案（由键位表生成）在自建布局「$layoutName」上的版本，词库与 26 键双拼相同。\n"))
         check(schemaBlock.contains("  schema_id: $layoutVariantId\n")) { "双拼方案缺少 schema_id" }
         text = text.replaceRange(header.range, schemaBlock)
+        val upperReps = groups.filter { it.length > 1 }.map { it[0].uppercaseChar() }.distinct().joinToString("")
         val merged = semicolonOnL() + mergedDerives(groups)
-        // 原有规则一字不动，合并键的派生接在最后（作用在已经换好的双拼编码上）。
+        // 原有规则一字不动，合并键的大写歧义派生接在最后（与 14 键版本一致，左右滑/长按发小写精确字母）。
         val speller = Regex("(?ms)^speller:\\n.*?(?=^[a-zA-Z_][a-zA-Z_0-9]*:|\\z)").find(text) ?: error("双拼方案缺少 speller 段")
         val algebra = Regex("(?m)^  algebra:[^\\n]*\\n(?:    [^\\n]*\\n)*").find(speller.value) ?: error("双拼方案缺少 algebra")
-        val appended = speller.value.replaceRange(algebra.range, algebra.value + merged.joinToString("") { "    - \"$it\"\n" })
-        text = text.replaceRange(speller.range, appended)
+        var spellerBlock = speller.value.replaceRange(
+            algebra.range,
+            algebra.value.replaceFirst(
+                Regex("(?m)^  algebra:[^\\n]*\\n"),
+                Regex.escapeReplacement("  algebra:\n    - \"erase/^[A-Z]$/\"\n"),
+            ) + merged.joinToString("") { "    - \"$it\"\n" },
+        )
+        if (upperReps.isNotEmpty()) {
+            spellerBlock = spellerBlock.replaceFirst(
+                Regex("(?m)^  alphabet:.*$"),
+                "  alphabet: zyxwvutsrqponmlkjihgfedcba${if (usesSemicolon) ";" else ""}$upperReps",
+            )
+        }
+        text = text.replaceRange(speller.range, spellerBlock)
         val translator = Regex("(?ms)^translator:\\n.*?(?=^[a-zA-Z_][a-zA-Z_0-9]*:|\\z)").find(text) ?: error("双拼方案缺少 translator 段")
         val prism = Regex("(?m)^  prism: \\S+.*$")
         check(prism.containsMatchIn(translator.value)) { "双拼方案缺少 prism" }
+        val preeditFmt = if (upperReps.isNotEmpty()) "  preedit_format:\n    - xlit/$upperReps/${upperReps.lowercase()}/\n" else "  preedit_format: []\n"
         val translatorBlock = translator.value
             .replace(Regex("(?m)^  (enable_correction|cyime_neighbor_correction|spelling_hints|always_show_comments):.*\\n"), "")
-            .replace(Regex("(?m)^  preedit_format:[^\\n]*\\n(?:    [^\\n]*\\n)*"), "  preedit_format: []\n")
+            .replace(Regex("(?m)^  preedit_format:[^\\n]*\\n(?:    [^\\n]*\\n)*"), preeditFmt)
             .replaceFirst(prism, "  prism: $layoutVariantId\n  spelling_hints: 8\n  always_show_comments: true")
         text = text.replaceRange(translator.range, translatorBlock)
         // 停顿后的纠错和邻键纠错一样不开：合并键上一个键是几个字母，少一个键、两键打反的读法太多。
@@ -458,9 +472,9 @@ data class DoublePinyinScheme(
         /** 14 键版本，与 14 键小鹤双拼 double_pinyin_flypy_14jian 同样的后缀。 */
         const val K14_SUFFIX = "_14jian"
         fun k14Id(id: String) = id + K14_SUFFIX
-        /** 合并键的派生：双拼两键编码里每一位，组里后面的字母都能用组里第一个字母（点按送的那个）代替。 */
+        /** 合并键的派生（与 14 键双拼一致）：点按发大写歧义码，左右滑/长按发小写精确字母。 */
         internal fun mergedDerives(groups: List<String>): List<String> = (0..1).flatMap { position ->
-            groups.filter { it.length > 1 }.map { group -> "derive/^(.{$position})[${group.drop(1)}](.*)$/\$1${group[0]}\$2/" }
+            groups.filter { it.length > 1 }.map { group -> "derive/^(.{$position})[$group](.*)$/\$1${group[0].uppercaseChar()}\$2/" }
         }
 
         /**
@@ -471,7 +485,8 @@ data class DoublePinyinScheme(
         fun importedLayoutSchema(baseId: String, baseName: String, variantId: String, layoutName: String,
             groups: List<String>, semicolon: Boolean): String {
             val name = "\"" + baseName.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-            val derives = (if (semicolon) listOf("derive/;/l/") else emptyList()) + mergedDerives(groups)
+            val upperReps = groups.filter { it.length > 1 }.map { it[0].uppercaseChar() }.distinct().joinToString("")
+            val derives = listOf("erase/^[A-Z]$/") + (if (semicolon) listOf("derive/;/l/") else emptyList()) + mergedDerives(groups)
             return buildString {
                 append("$GENERATED_MARK$variantId\n")
                 append("schema:\n  schema_id: $variantId\n  name: $name\n  language: zh\n  input_scheme: double_pinyin\n")
@@ -482,7 +497,12 @@ data class DoublePinyinScheme(
                 append("    schema/name: $name\n")
                 append("    translator/prism: $variantId\n")
                 append("    translator/enable_correction: false\n")
-                append("    translator/preedit_format: []\n")
+                if (upperReps.isNotEmpty()) {
+                    append("    speller/alphabet: zyxwvutsrqponmlkjihgfedcba${if (semicolon) ";" else ""}$upperReps\n")
+                    append("    translator/preedit_format:\n      - xlit/$upperReps/${upperReps.lowercase()}/\n")
+                } else {
+                    append("    translator/preedit_format: []\n")
+                }
                 append("    speller/algebra/+:\n")
                 derives.forEach { append("      - \"$it\"\n") }
             }

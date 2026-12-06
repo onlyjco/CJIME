@@ -173,6 +173,37 @@ private fun LeaveEnglishOnOpenToggle() {
         })
 }
 
+/** 英文拼写纠错（默认开）与可选空格/标点自动纠正（默认关）。 */
+@Composable
+private fun EnglishSpellCorrectionToggles() {
+    val context = LocalContext.current
+    var spellOn by remember { mutableStateOf(com.kingzcheung.xime.service.EnglishAutoCorrect.isSpellCorrectionEnabled(context)) }
+    var autoOn by remember { mutableStateOf(com.kingzcheung.xime.service.EnglishAutoCorrect.isAutoCorrectEnabled(context)) }
+    SettingsToggleItem(
+        Icons.TwoTone.Translate,
+        "英文拼写纠错",
+        "输入误触邻键、字母打反、漏多字或漏空格时在候选栏给出纠正建议",
+        checked = spellOn,
+        onCheckedChange = {
+            spellOn = it
+            com.kingzcheung.xime.service.EnglishAutoCorrect.setSpellCorrectionEnabled(context, it)
+        },
+    )
+    if (spellOn) {
+        HorizontalDivider()
+        SettingsToggleItem(
+            Icons.TwoTone.SpaceBar,
+            "英文空格自动纠正",
+            "按空格或句末标点时自动替换高把握拼写错误，紧接着按退格可一键撤销",
+            checked = autoOn,
+            onCheckedChange = {
+                autoOn = it
+                com.kingzcheung.xime.service.EnglishAutoCorrect.setAutoCorrectEnabled(context, it)
+            },
+        )
+    }
+}
+
 @Composable
 private fun EnglishInputSection() {
     val context = LocalContext.current
@@ -183,6 +214,8 @@ private fun EnglishInputSection() {
             checked = input.addressFieldsEnglish, onCheckedChange = { input.copy(addressFieldsEnglish = it).save(context) })
         HorizontalDivider()
         LeaveEnglishOnOpenToggle()
+        HorizontalDivider()
+        EnglishSpellCorrectionToggles()
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.SpaceBar, "选词后自动加空格",
             "英文选词后自动加一个空格",

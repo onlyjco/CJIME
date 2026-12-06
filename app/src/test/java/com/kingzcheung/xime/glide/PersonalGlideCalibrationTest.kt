@@ -386,4 +386,35 @@ class PersonalGlideCalibrationTest {
             dir2.deleteRecursively()
         }
     }
+
+    @Test
+    fun bucketForIsolatesCustomLetterWidthsFromStandardLayouts() {
+        val standardPortrait = buildMap {
+            listOf("qwertyuiop" to 0f, "asdfghjkl" to 0.5f, "zxcvbnm" to 1.5f).forEachIndexed { r, (row, inset) ->
+                row.forEachIndexed { idx, c ->
+                    put(c, LetterKeyRect((inset + idx) * 36f, r * 54f, 36f, 54f))
+                }
+            }
+        }
+        assertEquals("p", PersonalGlideCalibration.bucketFor(standardPortrait))
+        assertEquals("p_cw", PersonalGlideCalibration.bucketFor(standardPortrait, customWidths = true))
+
+        val tweakedPortrait = standardPortrait.toMutableMap().apply {
+            val fRect = getValue('f')
+            put('f', fRect.copy(width = fRect.width * 1.2f))
+        }
+        assertEquals("p_cw", PersonalGlideCalibration.bucketFor(tweakedPortrait))
+
+        val onlyShiftWidth = com.kingzcheung.xime.settings.KeyCustomStyleConfig(
+            enabled = true,
+            geometry = mapOf("shift" to com.kingzcheung.xime.settings.KeyGeometryOverride(widthScale = 1.3f)),
+        )
+        assertFalse(onlyShiftWidth.hasCustomLetterWidth)
+
+        val letterWidth = com.kingzcheung.xime.settings.KeyCustomStyleConfig(
+            enabled = true,
+            geometry = mapOf("f" to com.kingzcheung.xime.settings.KeyGeometryOverride(widthScale = 1.2f)),
+        )
+        assertTrue(letterWidth.hasCustomLetterWidth)
+    }
 }

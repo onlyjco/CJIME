@@ -79,6 +79,9 @@ class WsHostApiImpl(
         lastErrorMsg = null
 
         synchronized(this) {
+            if (webSocket != null && (state == STATE_CLOSED || state == STATE_IDLE)) {
+                webSocket = null
+            }
             if (webSocket != null) {
                 Log.w(TAG, "Already connected, reusing")
                 return true
@@ -110,11 +113,17 @@ class WsHostApiImpl(
     }
 
     override fun close() {
-        synchronized(this) {
-            webSocket?.close(1000, "closed")
+        val toClose = synchronized(this) {
+            val current = webSocket
             webSocket = null
             state = STATE_CLOSED
             listener = null
+            current
+        }
+        try {
+            toClose?.close(1000, "closed")
+        } catch (e: Exception) {
+            Log.w(TAG, "close failed", e)
         }
     }
 
@@ -133,19 +142,39 @@ class WsHostApiImpl(
 
     private val wsListener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            state = STATE_OPEN
-            listener?.onOpen()
+            val cb = synchronized(this@WsHostApiImpl) {
+                if (this@WsHostApiImpl.webSocket !== webSocket) return
+                state = STATE_OPEN
+                listener
+            }
+            cb?.onOpen()
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            listener?.onMessage(text)
+            val cb = synchronized(this@WsHostApiImpl) {
+                if (this@WsHostApiImpl.webSocket !== webSocket) return
+                listener
+            }
+            cb?.onMessage(text)
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
-            listener?.onBinary(bytes.toByteArray())
+            val cb = synchronized(this@WsHostApiImpl) {
+                if (this@WsHostApiImpl.webSocket !== webSocket) return
+                listener
+            }
+            cb?.onBinary(bytes.toByteArray())
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            val cb = synchronized(this@WsHostApiImpl) {
+                if (this@WsHostApiImpl.webSocket !== webSocket) return
+                this@WsHostApiImpl.webSocket = null
+                state = STATE_CLOSED
+                val current = listener
+                listener = null
+                current
+            }
             val serverMsg = response?.let { r ->
                 val body = try { r.body?.string() ?: "" } catch (e: Exception) { "" }
                 val reason = extractServerError(body) ?: "HTTP ${r.code}"
@@ -158,13 +187,19 @@ class WsHostApiImpl(
                 serverMsg.ifEmpty { t.message ?: "连接失败" },
                 t
             )
-            state = STATE_CLOSED
-            listener?.onError(serverMsg.ifEmpty { t.message ?: "连接失败" })
+            cb?.onError(serverMsg.ifEmpty { t.message ?: "连接失败" })
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            state = STATE_CLOSED
-            listener?.onClose()
+            val cb = synchronized(this@WsHostApiImpl) {
+                if (this@WsHostApiImpl.webSocket !== webSocket) return
+                this@WsHostApiImpl.webSocket = null
+                state = STATE_CLOSED
+                val current = listener
+                listener = null
+                current
+            }
+            cb?.onClose()
         }
     }
 }

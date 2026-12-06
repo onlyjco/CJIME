@@ -75,6 +75,66 @@ object GlideSampleRecorder {
             .put("aspect", width.toDouble() / height).put("points", JSONArray(points)).toString()
     }
 
+    /**
+     * 自然快滑基准采集专用原始序列化：
+     * - 不丢弃起终点偏出目标键的快滑轨迹（保留真实首尾漂移样本）；
+     * - 不做 256 点抽稀，完整保留原始触控点 XYT 与真实 26 键矩形表，便于离线 1:1 像素级复算。
+     */
+    fun rawCaptureJson(
+        stroke: Stroke,
+        schema: String,
+        promptIndex: Int,
+        promptText: String,
+        targetCode: String,
+        id: String = UUID.randomUUID().toString().replace("-", ""),
+    ): String? {
+        val n = stroke.xs.size
+        if (n < 2 || stroke.ys.size != n || stroke.ts.size != n || stroke.keys.isEmpty()) return null
+        val t0 = stroke.ts[0]
+        val xsArr = JSONArray()
+        val ysArr = JSONArray()
+        val tsArr = JSONArray()
+        for (i in 0 until n) {
+            xsArr.put(((stroke.xs[i] * 10f).roundToInt()) / 10.0)
+            ysArr.put(((stroke.ys[i] * 10f).roundToInt()) / 10.0)
+            tsArr.put((stroke.ts[i] - t0).coerceIn(0L, MAX_MS))
+        }
+        val keysObj = JSONObject()
+        for ((ch, rect) in stroke.keys) {
+            val arr = JSONArray()
+            arr.put(((rect.x * 10f).roundToInt()) / 10.0)
+            arr.put(((rect.y * 10f).roundToInt()) / 10.0)
+            arr.put(((rect.width * 10f).roundToInt()) / 10.0)
+            arr.put(((rect.height * 10f).roundToInt()) / 10.0)
+            keysObj.put(ch.toString(), arr)
+        }
+        val cleanCode = targetCode.lowercase().filter { it in 'a'..'z' }
+        val startKey = keyAt(stroke.keys, stroke.xs[0], stroke.ys[0])?.toString().orEmpty()
+        val endKey = keyAt(stroke.keys, stroke.xs[n - 1], stroke.ys[n - 1])?.toString().orEmpty()
+        val startHit = cleanCode.isNotEmpty() && startKey == keyFor(stroke.layout, cleanCode.first())?.toString()
+        val endHit = cleanCode.isNotEmpty() && endKey == keyFor(stroke.layout, cleanCode.last())?.toString()
+        return JSONObject()
+            .put("ver", 3)
+            .put("capture_mode", "fast_natural")
+            .put("id", id)
+            .put("schema", schema)
+            .put("layout", stroke.layout)
+            .put("prompt_index", promptIndex)
+            .put("prompt_text", promptText)
+            .put("target_code", cleanCode)
+            .put("start_key", startKey)
+            .put("end_key", endKey)
+            .put("start_hit", startHit)
+            .put("end_hit", endHit)
+            .put("duration_ms", (stroke.ts[n - 1] - t0).coerceAtLeast(0L))
+            .put("point_count", n)
+            .put("keys", keysObj)
+            .put("xs", xsArr)
+            .put("ys", ysArr)
+            .put("ts", tsArr)
+            .toString()
+    }
+
     private const val MAX_POINTS = 256
     private const val MAX_MS = 30000L
 }

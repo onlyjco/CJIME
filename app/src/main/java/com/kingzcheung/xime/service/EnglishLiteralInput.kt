@@ -20,13 +20,20 @@ internal const val WORD_HYPHEN = "-"
  * 俄语、韩语、越南语不用撇号，中文、日语不走这里。
  */
 internal fun apostropheJoinsWord(language: com.kingzcheung.xime.settings.InputLanguage, pending: String): Boolean =
-    pending.lastOrNull()?.isLetter() == true && language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH
+    pending.lastOrNull()?.isLetter() == true && (language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH ||
+        com.kingzcheung.xime.settings.LetterLanguage.of(language).let {
+            it != null && it != com.kingzcheung.xime.settings.LetterLanguage.RUSSIAN &&
+                it != com.kingzcheung.xime.settings.LetterLanguage.KOREAN &&
+                it != com.kingzcheung.xime.settings.LetterLanguage.VIETNAMESE
+        })
 
 /**
- * 接进正在打的词的符号：撇号见 [apostropheJoinsWord]。
+ * 接进正在打的词的符号：撇号见 [apostropheJoinsWord]；连字符只在马来语（叠词 kanak-kanak 很多，打了 kanak- 补全接着出 kanak-kanak），
+ * 同样要光标前是这个词的字母。
  */
 internal fun markJoinsWord(mark: String, language: com.kingzcheung.xime.settings.InputLanguage, pending: String): Boolean = when (mark) {
     WORD_APOSTROPHE -> apostropheJoinsWord(language, pending)
+    WORD_HYPHEN -> language == com.kingzcheung.xime.settings.InputLanguage.MALAY && pending.lastOrNull()?.isLetter() == true
     else -> false
 }
 
@@ -53,10 +60,13 @@ internal fun commitEnglishLetter(
         inputText = "", preeditText = "", isComposing = false,
         candidates = emptyList(), candidateComments = emptyList(), candidateActions = emptyList(),
         pendingEnglishText = pending, glidedWord = "",
-        // Keep only suggestions that still match until the updated list arrives.
+        // Keep matching suggestions (or hold the previous list when none match yet, e.g. spell correction)
+        // until the async result arrives so the candidate bar does not flash empty between keystrokes.
         associationCandidates = if (!afterGlide && state.pendingEnglishText.isNotEmpty() && supportsCompletion && completionOn &&
-            !EmailSuffixes.isSuggestionList(state.associationCandidates))
-            state.associationCandidates.filter { it.startsWith(pending, ignoreCase = true) } else emptyList(),
+            !EmailSuffixes.isSuggestionList(state.associationCandidates)) {
+            state.associationCandidates.filter { it.startsWith(pending, ignoreCase = true) }
+                .ifEmpty { state.associationCandidates }
+        } else emptyList(),
         englishReplaceSupported = supportsCompletion,
         englishCompletionOff = !completionOn,
         hasNextPage = false, hasPrevPage = false, isShowingRecentClipboard = false,

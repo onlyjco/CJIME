@@ -71,4 +71,26 @@ class BaseAssociationModelTest {
   // No continuation longer than two characters may lead a single-character context.
   listOf("这","我","你","不","是","的").forEach { c -> assertTrue(c+top(c,1), top(c,1).first().length<=2) }
  }
+ @Test fun packedBinaryRoundTripMatchesTextLoaderBitForBit() {
+  val dir = java.io.File("src/main/assets/association")
+  val table = java.io.File(dir, "lccc-base-v1.bin")
+  val marks = java.io.File(dir, "lccc-base-v1.completions.gz")
+  fun gz(f: java.io.File) = java.util.zip.GZIPInputStream(f.inputStream()).reader(Charsets.UTF_8)
+  val textModel = gz(table).use { t ->
+   BaseAssociationModel.readWithWordCompletions(t, gz(marks).use(BaseAssociationModel::readWordCompletions))
+  }
+  val bytes = java.io.ByteArrayOutputStream()
+  textModel.writeBinary(bytes)
+  val binModel = BaseAssociationModel.readBinary(java.io.ByteArrayInputStream(bytes.toByteArray()))
+  assertEquals(textModel.contextCount, binModel.contextCount)
+  val probes = listOf("这", "我", "你", "不", "莫", "你在吃饭莫", "吃饭", "你在吃饭吗", "你好", "今天晚上", "未知词组")
+  for (q in probes) {
+   assertEquals("contextLength($q)", textModel.contextLength(q), binModel.contextLength(q))
+   for (whole in listOf(false, true)) {
+    val a = textModel.predict(q, BaseAssociationModel.MAX_PER_CONTEXT, whole)
+    val b = binModel.predict(q, BaseAssociationModel.MAX_PER_CONTEXT, whole)
+    assertEquals("predict($q, whole=$whole)", a, b)
+   }
+  }
+ }
 }

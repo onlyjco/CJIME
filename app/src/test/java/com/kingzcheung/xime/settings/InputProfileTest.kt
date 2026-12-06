@@ -242,6 +242,26 @@ class InputProfileTest {
         assertNull(InputProfileSelection.changeLayout(entries, entry("stroke"), InputLayout.ZHUYIN.id))
         assertEquals(listOf(InputLayout.STROKE), InputProfileSelection.layouts(entries, entry("stroke")))
     }
+
+    @Test fun `japanese 12-key kana pairs smoothly with japanese romaji`() {
+        val kana = InputProfiles.current(JapaneseSchemas.KANA_ID)
+        assertEquals(InputLanguage.JAPANESE, kana.language)
+        assertEquals(InputScheme.KANA, kana.scheme)
+        assertEquals(InputLayout.KANA, kana.layout)
+        assertEquals(LayoutKind.KANA_KEYPAD, kana.layout.kind)
+        assertTrue(kana.capabilities.japaneseConversion)
+
+        val entries = listOf(entry(JapaneseSchemas.ROMAJI_ID), entry(JapaneseSchemas.KANA_ID))
+        val toKana = InputProfileSelection.switchLayout(entries, entries[0], InputLayout.KANA.id)
+        assertNotNull(toKana)
+        assertEquals(JapaneseSchemas.KANA_ID, toKana!!.entry.schemaId)
+        assertTrue(toKana.keepsScheme)
+
+        val toRomaji = InputProfileSelection.switchLayout(entries, entries[1], InputLayout.QWERTY.id)
+        assertNotNull(toRomaji)
+        assertEquals(JapaneseSchemas.ROMAJI_ID, toRomaji!!.entry.schemaId)
+        assertTrue(toRomaji.keepsScheme)
+    }
 }
 
 /** #565：导入的万象拼音没写 input_scheme，仍算自定义编码，但组字区的编码能点开改。 */

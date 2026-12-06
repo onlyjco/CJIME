@@ -30,7 +30,7 @@ object KeyboardPanelLaunch {
             if (this != Letters && this != Keypad && this != DoublePinyin) return null
             fun matches(profile: InputProfile) = when (this) {
                 Letters -> profile.layout.kind == LayoutKind.ALPHABETIC
-                Keypad -> profile.layout.kind in setOf(LayoutKind.T9, LayoutKind.MERGED)
+                Keypad -> profile.layout.kind in setOf(LayoutKind.T9, LayoutKind.MERGED, LayoutKind.KANA_KEYPAD)
                 DoublePinyin -> profile.scheme == InputScheme.DOUBLE_PINYIN && profile.layout.kind in setOf(LayoutKind.ALPHABETIC, LayoutKind.MERGED)
                 else -> false
             }

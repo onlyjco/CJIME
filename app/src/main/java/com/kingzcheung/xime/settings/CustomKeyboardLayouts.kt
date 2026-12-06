@@ -176,17 +176,46 @@ data class CustomKeyboardLayout(
         require(valid())
         var text = base.replace("schema_id: rime_ice", "schema_id: $id")
             .replace("name: 雾凇拼音", "name: ${JSONObject.quote(name)}")
-        if (rows.flatten().any { it.length == 2 }) {
+        if (mergedGroups.isNotEmpty()) {
+            val upperReps = mergedUpperAlphabet()
             val speller = Regex("(?ms)^speller:.*?(?=^[a-zA-Z_][a-zA-Z_0-9]*:|\\z)").find(text)
                 ?: error("中文26键缺少拼写器配置")
             check(speller.value.contains("  algebra:")) { "中文26键缺少编码规则" }
-            text = text.replaceRange(speller.range,
-                typoRulesAsFuzz(speller.value).trimEnd() + "\n" + mergedRules() + "\n")
+            var spellerBlock = typoRulesAsFuzz(speller.value)
+            spellerBlock = spellerBlock.replaceFirst(
+                Regex("(?m)^  alphabet:.*$"),
+                "  alphabet: zyxwvutsrqponmlkjihgfedcba$upperReps",
+            )
+            if (!spellerBlock.contains("erase/^[A-Z]$/")) {
+                spellerBlock = spellerBlock.replaceFirst(
+                    Regex("(?m)^  algebra:[^\\r\\n]*\\r?\\n"),
+                    Regex.escapeReplacement("  algebra:\n    - erase/^[A-Z]$/\n"),
+                )
+            }
+            text = text.replaceRange(
+                speller.range,
+                spellerBlock.trimEnd() + "\n" + mergedRules() + "\n",
+            )
             text = text.replace(Regex("(?m)^  prism:.*$"), "  prism: $id")
             if (!text.contains("  prism: $id")) text = text.replace("translator:\n", "translator:\n  prism: $id\n")
+            val xlitRule = "    - xlit/$upperReps/${upperReps.lowercase()}/"
+            val translatorSec = Regex("(?ms)^translator:\\r?\\n.*?(?=^[a-zA-Z_][a-zA-Z_0-9]*:|\\z)").find(text)
+            if (translatorSec != null && !translatorSec.value.contains(xlitRule)) {
+                val updatedTr = if (translatorSec.value.contains("  preedit_format:")) {
+                    translatorSec.value.replaceFirst(
+                        Regex("(?m)^  preedit_format:[^\\r\\n]*\\r?\\n"),
+                        "  preedit_format:\n$xlitRule\n",
+                    )
+                } else {
+                    translatorSec.value.trimEnd() + "\n  preedit_format:\n$xlitRule\n"
+                }
+                text = text.replaceRange(translatorSec.range, updatedTr)
+            }
             val letters = "abcdefghijklmnopqrstuvwxyz"
-            text = text.replace("cyime_particle_shortcuts:/common\n  alphabet: $letters",
-                "cyime_particle_shortcuts:/common\n  alphabet: ${encode(letters)}")
+            text = text.replace(
+                "cyime_particle_shortcuts:/common\n  alphabet: $letters",
+                "cyime_particle_shortcuts:/common\n  alphabet: ${encodeParticleAlphabet(letters)}",
+            )
         }
         return text
     }
@@ -203,12 +232,35 @@ data class CustomKeyboardLayout(
         val end = speller.indexOf('\n', at).let { if (it < 0) speller.length else it }
         return speller.substring(0, end) + speller.substring(end).replace(Regex("(?m)^(\\s*)- derive/"), "\$1- fuzz/")
     }
+
+    /** 合并键的大写歧义代表字母表（与内置 14 键一致：点按送大写歧义码，左右滑/长按送小写精确字母）。 */
+    fun mergedUpperAlphabet(): String = mergedGroups.map { it[0].uppercaseChar() }.distinct().joinToString("")
+
+    /** 语气词快捷表字母映射：合并键映到大写代表字母，单字母键保留小写。 */
+    fun encodeParticleAlphabet(text: String): String = text.map { c ->
+        val group = rows.flatten().firstOrNull { c in it }
+        when {
+            group == null -> c
+            group.length > 1 -> group[0].uppercaseChar()
+            else -> group[0]
+        }
+    }.joinToString("")
+
     /**
-     * 合并键的拼写规则：每组派生一条，把组里其他字母换成代表字母（键上第一个字母，点按送的就是它），原拼写保留。
-     * 点按打出的全是代表字母，和原来整表 xlit 一样；长按气泡选的另一个字母（如 we 键的 e）也照原拼音认，
-     * 不会被整表替换掉而解成别的字（xlit 时 wen 出“额”）。
+     * 合并键的拼写规则（与内置 14 键同源）：每一位可独立为小写精确字母（左右滑/长按）或大写合并键（点按），
+     * 彻底解决「左滑发小写左字母仍与右字母混淆、滑选只有右字母生效」问题。
      */
-    fun mergedRules(): String = mergedGroups.joinToString("") { "    - derive/[${it.drop(1)}]/${it[0]}/\n" }
+    fun mergedRules(): String = buildString {
+        for (pos in 0..6) {
+            for (group in mergedGroups) {
+                append("    - derive/^(.{$pos})[$group](.*)$/\$1${group[0].uppercaseChar()}\$2/\n")
+            }
+        }
+    }
+
+    /** 旧版（小写代表字母）合并键规则，供旧方案平滑迁移。 */
+    internal fun legacyLowerMergedRules(): String =
+        mergedGroups.joinToString("") { "    - derive/[${it.drop(1)}]/${it[0]}/\n" }
 
     companion object {
         const val EMPTY_SLOT = "_"

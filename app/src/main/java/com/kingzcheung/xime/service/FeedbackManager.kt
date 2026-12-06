@@ -85,11 +85,15 @@ class FeedbackManager(private val context: Context) {
         const val KEY_SOUND_STYLE = "key_sound_style"
 
         /**
-         * 按键音色：default（原有）或 mahjong（显示名「Rain75 紫薇轴」，用户实录）；只影响普通键、空格、回车、删除。
-         * 未选音色时软键盘和实体键盘都用 Rain75；显式选用原音或旧值的软键盘保持原音。
+         * 按键音色：default（原有）、mahjong（显示名「Rain75 紫薇轴」，用户实录）或 custom（用户自定义导入音频）。
+         * 只影响普通键、空格、回车、删除。未选音色时软键盘和实体键盘都用 Rain75；显式选用原音或自定义时优先使用。
          */
-        fun resolveKeySoundStyle(stored: String?, hardware: Boolean): String =
-            if (hardware || stored == null || stored == "mahjong") "mahjong" else "default"
+        fun resolveKeySoundStyle(stored: String?, hardware: Boolean): String = when {
+            stored == com.kingzcheung.xime.settings.CustomKeySoundManager.STYLE_CUSTOM ->
+                com.kingzcheung.xime.settings.CustomKeySoundManager.STYLE_CUSTOM
+            hardware || stored == null || stored == "mahjong" -> "mahjong"
+            else -> "default"
+        }
 
         /** 不支持点击触感的普通马达上，按键震动时长：短于约 30 ms 时转子马达基本震不起来。 */
         fun plainMotorDurationMs(longPress: Boolean, light: Boolean): Long = when {
@@ -277,6 +281,22 @@ class FeedbackManager(private val context: Context) {
             soundIds["voice_start"] = pool.load(context, R.raw.kb_voice_start, 1)
             soundIds["voice_end"] = pool.load(context, R.raw.kb_voice_end, 1)
             soundIds["handwriting_erase"] = pool.load(context, R.raw.kb_handwriting_erase, 1)
+            loadCustomSoundsLocked(pool)
+        }
+    }
+
+    /** 加载用户自定义按键音效槽位（custom:standard / space / delete / enter），在声音线程或初始化阶段调用。 */
+    private fun loadCustomSoundsLocked(pool: SoundPool) {
+        val customKeys = soundIds.keys.filter { it.startsWith("custom:") }.toList()
+        customKeys.forEach { k ->
+            soundIds.remove(k)?.let { id -> runCatching { pool.unload(id) } }
+        }
+        for (slot in com.kingzcheung.xime.settings.CustomKeySoundSlot.entries) {
+            val file = com.kingzcheung.xime.settings.CustomKeySoundManager.resolveSlotFile(context, slot) ?: continue
+            runCatching {
+                val id = pool.load(file.absolutePath, 1)
+                if (id > 0) soundIds["custom:${slot.key}"] = id
+            }
         }
     }
 
@@ -313,6 +333,11 @@ class FeedbackManager(private val context: Context) {
                 "sound_enabled" -> soundEnabled = SettingsPreferences.isSoundEnabled(context)
                 "sound_volume" -> soundVolume = SettingsPreferences.getSoundVolume(context)
                 KEY_SOUND_STYLE -> keySoundStyle = readKeySoundStyle()
+                com.kingzcheung.xime.settings.CustomKeySoundManager.KEY_CUSTOM_SOUND_REVISION -> {
+                    soundHandler().post {
+                        soundPool?.let { pool -> loadCustomSoundsLocked(pool) }
+                    }
+                }
                 KEY_SOUND_CAPTURABLE -> {
                     val capturable = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, false)
                     if (capturable != soundCapturable) {
@@ -351,7 +376,15 @@ class FeedbackManager(private val context: Context) {
             if (soundIsStale(postedAt, android.os.SystemClock.uptimeMillis())) return@post
             if (capturable && runCatching { mutedForCapture(context, true) }.getOrDefault(false)) return@post
             val pool = soundPool ?: return@post
-            val soundId = soundIds["$style:$keyType"] ?: soundIds[keyType] ?: soundIds["standard"] ?: return@post
+            val soundId = if (style == com.kingzcheung.xime.settings.CustomKeySoundManager.STYLE_CUSTOM) {
+                soundIds["custom:$keyType"]
+                    ?: soundIds["custom:standard"]
+                    ?: soundIds["mahjong:$keyType"]
+                    ?: soundIds[keyType]
+                    ?: soundIds["standard"]
+            } else {
+                soundIds["$style:$keyType"] ?: soundIds[keyType] ?: soundIds["standard"]
+            } ?: return@post
             // 长按删除每 30 ms 连发一次：新的一下切断上一下删除音，避免多层叠成刺耳的嗡声。
             if (chokesPrevious(keyType)) lastDeleteStream.takeIf { it != 0 }?.let { pool.stop(it) }
             val stream = pool.play(soundId, volume, volume, 1, 0, 1.0f)

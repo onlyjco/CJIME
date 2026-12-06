@@ -265,6 +265,7 @@ data class KeyboardCallbacks(
     /** Explicit symbol categories commit the chosen glyph without width conversion. */
     val onCommitExactText: ((String) -> Unit)? = null,
     val onDeleteKaomoji: ((String?) -> String?)? = null,
+    val onJapaneseKanaAction: ((JapaneseKanaAction) -> Unit)? = null,
     /** Create a gesture-local editor; its argument is the net number of characters to remove
      *  before the caret, or minus the number to remove after it (right swipe = forward delete). */
     val startDeleteDrag: (() -> DeleteDragSession)? = null,

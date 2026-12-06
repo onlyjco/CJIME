@@ -30,6 +30,17 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         
         val result = userNgramCache.initialize()
         baseModel = withContext(Dispatchers.IO) {
+            // 优先直读构建期预打包的二进制数组，避免启动时先建 39 万个临时候选对象与分组 HashMap。
+            val packed = try {
+                context.assets.open(BaseAssociationModel.PACKED_ASSET).use(BaseAssociationModel::readBinary)
+            } catch (_: java.io.FileNotFoundException) {
+                null
+            } catch (error: Exception) {
+                Log.w(TAG, "Packed base association model failed, falling back to text asset", error)
+                null
+            }
+            if (packed != null) return@withContext packed
+
             // Without the marks the table still works; after a whole word it then behaves as before.
             val wordCompletions = try {
                 openTextAsset(BaseAssociationModel.WORD_COMPLETIONS_ASSET).use(BaseAssociationModel::readWordCompletions)

@@ -48,4 +48,30 @@ class VoicePillResumeTest {
         assertFalse(voicePillResumeFieldAllows(sensitive = false, locksNativeInput = false, inCall = true, hasMicPermission = true))
         assertFalse(voicePillResumeFieldAllows(sensitive = false, locksNativeInput = false, inCall = false, hasMicPermission = false))
     }
+
+    @Test fun `interrupt package prefers active session package and falls back cleanly`() {
+        assertEquals("com.tencent.mm", resolveVoicePillInterruptPackage("com.tencent.mm", "com.tencent.mobileqq"))
+        assertEquals("com.tencent.mm", resolveVoicePillInterruptPackage(null, "com.tencent.mm"))
+        assertEquals("com.tencent.mm", resolveVoicePillInterruptPackage("", "com.tencent.mm"))
+        assertEquals(null, resolveVoicePillInterruptPackage(null, ""))
+    }
+
+    @Test fun `communication audio mode retries only while other guards pass and within retry cap`() {
+        assertTrue(voicePillShouldRetryForAudioMode(sensitive = false, locksNativeInput = false, inCommunicationMode = true, hasMicPermission = true, retriesUsed = 0))
+        assertTrue(voicePillShouldRetryForAudioMode(sensitive = false, locksNativeInput = false, inCommunicationMode = true, hasMicPermission = true, retriesUsed = VOICE_PILL_AUDIO_MODE_RETRY_MAX - 1))
+        assertFalse("cap reached", voicePillShouldRetryForAudioMode(sensitive = false, locksNativeInput = false, inCommunicationMode = true, hasMicPermission = true, retriesUsed = VOICE_PILL_AUDIO_MODE_RETRY_MAX))
+        assertFalse("not communication mode", voicePillShouldRetryForAudioMode(sensitive = false, locksNativeInput = false, inCommunicationMode = false, hasMicPermission = true, retriesUsed = 0))
+        assertFalse("sensitive field", voicePillShouldRetryForAudioMode(sensitive = true, locksNativeInput = false, inCommunicationMode = true, hasMicPermission = true, retriesUsed = 0))
+        assertFalse("no mic permission", voicePillShouldRetryForAudioMode(sensitive = false, locksNativeInput = false, inCommunicationMode = true, hasMicPermission = false, retriesUsed = 0))
+    }
+
+    @Test fun `unlimited resume survives hours of idle and works across apps`() {
+        val mark = VoicePillResumeMark(wechat, atMs = 1_000L)
+        val hoursLater = 1_000L + 6L * 60L * 60L * 1_000L
+        assertTrue(voicePillResumeApplies(mark, wechat, nowMs = hoursLater, unlimited = true))
+        assertTrue(voicePillResumeApplies(mark, "com.android.chrome", nowMs = hoursLater, unlimited = true))
+        assertTrue(voicePillResumeApplies(VoicePillResumeMark("", atMs = 0L), "com.android.chrome", nowMs = hoursLater, unlimited = true))
+        assertFalse("still requires active editor package", voicePillResumeApplies(mark, null, nowMs = hoursLater, unlimited = true))
+        assertFalse("still requires armed mark", voicePillResumeApplies(null, wechat, nowMs = hoursLater, unlimited = true))
+    }
 }

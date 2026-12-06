@@ -9,8 +9,24 @@ import android.content.Context
  */
 object VersionUtil {
 
-    /** 读取宿主 app 的 versionName。 */
+    private const val HOST_COMPAT_META_KEY = "com.kingzcheung.xime.plugin.host_compat_version"
+
+    /**
+     * 读取宿主用于插件兼容性判定的版本号：
+     * 优先读取 AndroidManifest `<meta-data android:name="com.kingzcheung.xime.plugin.host_compat_version" .../>`
+     *（个人版展示版本号如 V1.7 与上游插件协议版本号 1.15.105 解耦），未声明时回落 packageInfo.versionName。
+     */
     fun getHostVersionName(context: Context): String? {
+        val compat = try {
+            val appInfo = context.packageManager.getApplicationInfo(
+                context.packageName,
+                android.content.pm.PackageManager.GET_META_DATA,
+            )
+            appInfo.metaData?.getString(HOST_COMPAT_META_KEY)?.trim()?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+        if (compat != null) return compat
         return try {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         } catch (e: Exception) {
@@ -41,7 +57,8 @@ object VersionUtil {
     }
 
     private fun parse(v: String): IntArray? {
-        val digits = v.split(Regex("[.\\-+]"))
+        val normalized = v.trim().removePrefix("v").removePrefix("V")
+        val digits = normalized.split(Regex("[.\\-+]"))
             .filter { it.isNotEmpty() && it.all(Char::isDigit) }
         if (digits.isEmpty()) return null
         return IntArray(4) { i -> digits.getOrNull(i)?.toIntOrNull() ?: 0 }

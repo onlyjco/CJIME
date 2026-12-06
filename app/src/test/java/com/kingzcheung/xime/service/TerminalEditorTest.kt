@@ -81,4 +81,26 @@ class TerminalEditorTest {
         assertEquals(SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR, TerminalEditor.inputTextLocation(context))
         verifyNoInteractions(context)
     }
+
+    @Test fun `disabling preedit preview suppresses input box composing without changing preferred location`() {
+        assertEquals(
+            SettingsPreferences.INPUT_TEXT_INPUT_BOX,
+            TerminalEditor.inputTextLocation(showPreeditPreview = true) { SettingsPreferences.INPUT_TEXT_INPUT_BOX },
+        )
+        assertEquals(
+            SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR,
+            TerminalEditor.inputTextLocation(showPreeditPreview = false) { SettingsPreferences.INPUT_TEXT_INPUT_BOX },
+        )
+    }
+
+    @Test fun `expanded candidate preedit toggle only shows preedit when expanded and preview is off`() {
+        val prefs = com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences(
+            showPreeditPreview = false,
+            showPreeditOnExpandedCandidates = true,
+            inputTextLocation = SettingsPreferences.INPUT_TEXT_INPUT_BOX,
+        )
+        assertEquals(false, prefs.showCodeInCandidateBar)
+        assertEquals(false, prefs.showsPreeditInCandidateBar(candidatePageExpanded = false))
+        assertEquals(true, prefs.showsPreeditInCandidateBar(candidatePageExpanded = true))
+    }
 }

@@ -641,7 +641,7 @@ class DoublePinyinSchemeTest {
                 - erase/^xx${'$'}/
             """.trimIndent() + "\n"
         val groups = listOf("q", "we", "r", "t", "yu", "i", "op", "as", "d", "f", "g", "h", "jk", "l", "z", "x", "cv", "b", "n", "m")
-        fun merged(c: Char) = groups.firstOrNull { c in it }?.get(0) ?: c
+        fun merged(c: Char) = groups.firstOrNull { c in it }?.let { if (it.length > 1) it[0].uppercaseChar() else it[0] } ?: c
         val layout = "custom_pinyin_" + "2".repeat(32)
         for (scheme in DoublePinyinScheme.BUILTINS.drop(1) + custom) {
             val id = DoublePinyinScheme.layoutVariantId(scheme.id, layout)
@@ -654,12 +654,13 @@ class DoublePinyinSchemeTest {
             assertTrue(text.contains("  name: ${org.json.JSONObject.quote(scheme.name)}\n"))
             assertTrue(text.contains("自建布局「二十键」"))
             assertTrue(text.contains("  prism: $id\n  spelling_hints: 8\n  always_show_comments: true\n"))
-            // 代表字母是小写，26 键的编码显示会把它显示成别的音节；临键纠错按 26 键位置算，合并键上不开。
-            assertTrue(text.contains("  preedit_format: []\n"))
+            // 大写代表字母在屏上转回小写，与内置 14 键同源；临键纠错按 26 键位置算，合并键上不开。
+            assertTrue(text.contains("  preedit_format:\n    - xlit/WYOAJC/wyoajc/\n"))
+            assertTrue(text.contains("WYOAJC"))
             assertFalse(text.contains("enable_correction") || text.contains("cyime_neighbor_correction"))
             val rules = text.substringAfter("  algebra:\n").lines().takeWhile { it.startsWith("    - ") }
                 .map { it.removePrefix("    - \"").removeSuffix("\"").replace("\\\"", "\"").replace("\\\\", "\\") }
-            assertEquals(scheme.algebra() + scheme.separatorRules() + listOfNotNull("derive/;/l/".takeIf { scheme.usesSemicolon }) + listOf(0, 1).flatMap { p -> groups.filter { it.length == 2 }.map { "derive/^(.{$p})[${it[1]}](.*)$/\$1${it[0]}\$2/" } }, rules)
+            assertEquals(listOf("erase/^[A-Z]$/") + scheme.algebra() + scheme.separatorRules() + listOfNotNull("derive/;/l/".takeIf { scheme.usesSemicolon }) + listOf(0, 1).flatMap { p -> groups.filter { it.length == 2 }.map { "derive/^(.{$p})[$it](.*)$/\$1${it[0].uppercaseChar()}\$2/" } }, rules)
             for (syllable in DoublePinyinScheme.SYLLABLES) {
                 val expected = codes(scheme, syllable).flatMap(::onL).flatMap { setOf(it, "${merged(it[0])}${it[1]}", "${it[0]}${merged(it[1])}", "${merged(it[0])}${merged(it[1])}") }.toSet()
                 assertEquals(syllable, expected, spellings(rules, syllable).filterNot { '\'' in it }.toSet())

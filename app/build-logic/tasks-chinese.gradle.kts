@@ -191,6 +191,23 @@ val prepareChineseDictionaries by tasks.registering {
         // Single characters (8105.dict.yaml) also had written-text weights: 把 3.8M over 吧 2.4M although chat uses
         // 吧 seven times as often, so 下个月吧 came out as 下个月把. Same blend as base (chat_base_weights.py --dict 8105).
         reweight("8105", charWeights)
+        // 上游 8105 把「咯」的四个读音（lo/luo/ge/ka）全给了相同权重 36467，导致生僻读音 ka（咯血）挤进 ka 单字前四，
+        // 压过「卡」使 dv'ka 出「对咯」而非「对卡」；「会」的生僻读音 kuai（会计）给了 6697，进整句词图后借高频主读音
+        // 「会(hui)」的语言模型概率反杀「快」，使首道 kg'ih'vi'le（快重置了）错出「会重置了」。
+        // 下调这些生僻读音的单字权重，保留主读音及词组（如 会计 kuai ji）权重完全不变。
+        run {
+            val f8105 = File(root, "cn_dicts/8105.dict.yaml")
+            val adjusted = f8105.readLines().joinToString("\n", postfix = "\n") { line ->
+                val parts = line.split('\t')
+                when {
+                    parts.size >= 3 && parts[0] == "咯" && parts[1] == "ka" -> "咯\tka\t10"
+                    parts.size >= 3 && parts[0] == "咯" && parts[1] == "ge" -> "咯\tge\t500"
+                    parts.size >= 3 && parts[0] == "会" && parts[1] == "kuai" -> "会\tkuai\t10"
+                    else -> line
+                }
+            }
+            f8105.writeText(adjusted)
+        }
         // tencent.dict.yaml (about a million phrases) also gives every entry the placeholder 100, so 被嫌弃 and 被掀起
         // tied and the sentence took either. Same corpus estimate as ext, spread less (ext_weights.py tencent).
         reweight("tencent", tencentWeights)
@@ -966,9 +983,10 @@ val prepareChineseDictionaries by tasks.registering {
             // No force_gc translator, as in full pinyin above.
             .also { check(it.contains("\n    - lua_translator@*force_gc")) { "Upstream double_pinyin_flypy translator list changed" } }
             .also { check(it.contains("\n    - lua_filter@*autocap_filter")) { "Upstream double_pinyin_flypy filter list changed" } }
-            // English memory as in full pinyin (11-25 他：双拼里打过的 Abc123 也要能补全): the letters typed are the word's.
+            // English memory & acronym filter as in full pinyin: keep first 4 Chinese candidates intact,
+            // surface matching 2-3 letter uppercase acronyms at slot 5, and drop noisy single-letter English completions.
             .lineSequence().filterNot { it.contains("- lua_translator@*force_gc") }
-            .flatMap { if (it.contains("- lua_filter@*autocap_filter")) sequenceOf(it, "    - lua_filter@*cyime_en_memory") else sequenceOf(it) }
+            .flatMap { if (it.contains("- lua_filter@*autocap_filter")) sequenceOf(it, "    - lua_filter@*cyime_acronym_filter", "    - lua_filter@*cyime_en_memory") else sequenceOf(it) }
             .joinToString("\n")
             .let { withUserPhraseForms(withGreekLetters(withSymbolNames(withDatetimeHints(it)))) }
             // 生僻字 also for double pinyin (GitHub #72, same default-off switch): the Lua translator maps the two keys
@@ -977,6 +995,7 @@ val prepareChineseDictionaries by tasks.registering {
                 check(schema.split("    - script_translator\n").size == 2) { "Upstream double_pinyin_flypy translator list changed" }
                 schema.replace("    - script_translator\n", "    - script_translator\n    - lua_translator@*cyime_mixed_input\n    - lua_translator@*cyime_rare_chars\n") +
                     "\ncyime_rare_double_pinyin: true\ncyime_mixed_double_pinyin: true\n" +
+                    "\nfull_pinyin:\n  offer_homophone_tails: true\n" +
                     "\nt9:\n  sentence_rescore: true\n  rescore_keys_per_syllable: 2\n  ngram_model: t9_ngram\n" +
                     "  slip_correction_margin: 7.0\n  slip_whole_words: true\n" +
                     "  extra_corrections_pay_margin: true\n  correction_lead_bias: 2.3\n" +

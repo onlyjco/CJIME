@@ -196,9 +196,14 @@ translator:
   sentence_position_penalty: -2.0
   sentence_position_final_only: [吧, 呗, 呢, 吗, 啊, 嘛, 啦, 呀, 哦, 咯, 哟, 哇, 嘞, 喽, 个, 只, 条, 张, 件, 位, 块]
   sentence_position_initial_only: [把, 被]
-  # 四条整句备选，由词组模型挑最自然的一条放第一（菜单仍只显示一条），同 26 键（t9/sentence_rescore）。
-  max_sentences: 4
+  # 整句搜索宽度对齐 26 键，由词组模型挑最自然的一条放第一（并支持近同音备选与前缀拆句）。
+  max_sentences: 16
   sentence_cutoff_threshold: 100
+  sentence_word_homophones: 2
+  sentence_word_max_syllables: 4
+  sentence_other_prefixes: 4
+  sentence_near_homophone_margin: 3.5
+  sentence_short_max_sentences: 32
   packs:
     - user_simp
   spelling_hints: 8
@@ -244,6 +249,12 @@ t9:
   # 出词时不造句，不纠；英文和专名照样第一（CTUmE 仍是 CyIME）。2026-11-22 门槛扫过 5～9，回归数字见 k14-correct-1122。
   slip_correction_margin: 7.0
   slip_whole_words: true
+  extra_corrections_pay_margin: true
+  correction_lead_bias: 2.3
+  near_homophone_penalty: 3.0
+  menu_sentences: 2
+  menu_sentence_margin: 1.8
+  menu_prefixes: 3
   sentence_rescore: true
   ngram_model: t9_ngram
   ngram_sentence_start: false

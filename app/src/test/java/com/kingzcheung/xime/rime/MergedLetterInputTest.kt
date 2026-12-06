@@ -32,4 +32,19 @@ class MergedLetterInputTest {
         }
         assertEquals("ni'hao", merged14Preedit("BUGaO", "bu'gao", "ni hao"))
     }
+
+    @Test fun customMergedGroupsUseSameUppercaseTapAndExactLowercaseSwipeProtocol() {
+        val customGroups = listOf("we", "yu", "op")
+        for (group in customGroups) {
+            assertEquals(group, MergedLetterInput.tapValue(group, group.take(1), true, false, customGroups))
+            assertEquals(group.take(1).uppercase(), MergedLetterInput.tapValue(group, group.take(1), true, true, customGroups))
+            assertTrue(MergedLetterInput.isGroup(group, true, customGroups))
+            assertFalse(MergedLetterInput.isGroup(group[0].toString(), true, customGroups))
+            assertFalse(MergedLetterInput.isGroup(group[1].toString(), true, customGroups))
+            assertEquals(group, MergedLetterInput.singleKeyGroup(group[0].uppercase(), 1, 0, customGroups))
+            assertEquals(group, MergedLetterInput.singleKeyGroup(group[0].toString(), 1, 0, customGroups))
+            assertEquals(group, MergedLetterInput.singleKeyGroup(group[1].toString(), 1, 0, customGroups))
+        }
+        assertNull(MergedLetterInput.singleKeyGroup("Q", 1, 0, customGroups))
+    }
 }

@@ -115,6 +115,47 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
     var deleteId by remember { mutableStateOf<String?>(null) }
     var discard by remember { mutableStateOf(false) }
     var symbols by rememberSaveable { mutableStateOf(editSymbols) }
+    var exportingLayout by remember { mutableStateOf<CustomKeyboardLayout?>(null) }
+    var pendingExportOptions by remember { mutableStateOf<SkinExportOptions?>(null) }
+    var importPreview by remember { mutableStateOf<SkinImportPreview?>(null) }
+    val exportZipLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        val opts = pendingExportOptions ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val style = KeyCustomStyleStore.load(context)
+                StudioSkinPackageManager.exportToUri(context, uri, style, opts)
+            }
+            busy = false
+            res.onSuccess { stats ->
+                message = "已导出「${opts.skinName}」（含 ${stats.layoutCount} 个布局）"
+                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                message = "导出失败：${err.message}"
+                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val importZipLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { StudioSkinPackageManager.inspectUri(context, uri) }
+            busy = false
+            res.onSuccess { preview ->
+                StudioSkinPackageManager.discardPreview(importPreview)
+                importPreview = preview
+            }.onFailure { err ->
+                message = "解析配置包失败：${err.message}"
+                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     if (symbols) {
         com.kingzcheung.xime.ui.settings.QwertySymbolEditor(
             onBack = { if (editSymbols) close() else symbols = false }, initialTarget = symbolTarget)
@@ -155,6 +196,16 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
+                actions = {
+                    if (id == null) {
+                        TextButton(
+                            enabled = !busy,
+                            onClick = {
+                                importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                            },
+                        ) { Text("导入") }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.onSurface)
@@ -181,6 +232,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
                     if (index > 0) SettingsRowDivider()
                     CustomLayoutRow(layout, enabled = !busy, onEdit = { edit(layout) },
                         onCopy = { edit(layout.copy(id = CustomKeyboardLayout.fresh().id, name = (layout.name.take(27) + " 副本"))) },
+                        onExport = { exportingLayout = layout },
                         onDelete = { deleteId = layout.id })
                 }
             }
@@ -269,6 +321,210 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
     if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text("放弃未保存的修改？") },
         confirmButton = { TextButton(onClick = { discard = false; id = null }) { Text("放弃") } },
         dismissButton = { TextButton(onClick = { discard = false }) { Text("继续编辑") } })
+    val activeExportLayout = exportingLayout
+    if (activeExportLayout != null) {
+        val currentStyle = remember(activeExportLayout) { KeyCustomStyleStore.load(context) }
+        val exportStats = remember(currentStyle) { StudioSkinPackageManager.computeExportStats(context, currentStyle) }
+        var packName by remember(activeExportLayout) { mutableStateOf(activeExportLayout.name) }
+        var includeGeometry by remember(activeExportLayout) { mutableStateOf(true) }
+        var includeTheme by remember(activeExportLayout) { mutableStateOf(false) }
+        var includeFonts by remember(activeExportLayout) { mutableStateOf(false) }
+        fun buildQuickOptions() = SkinExportOptions(
+            skinName = packName.trim().ifEmpty { activeExportLayout.name },
+            includeStyle = includeTheme,
+            includeAppearance = includeTheme,
+            includeGeometry = includeGeometry,
+            includeFonts = includeTheme && includeFonts && exportStats.fontCount > 0,
+            customLayoutIds = setOf(activeExportLayout.id),
+            customGeometryOnly = !includeTheme,
+        )
+        AlertDialog(
+            onDismissRequest = { if (!busy) exportingLayout = null },
+            title = { Text("导出布局「${activeExportLayout.name}」") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = packName,
+                        onValueChange = { packName = it.take(36) },
+                        label = { Text("导出包名称") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("附带自定义布局功能键尺寸", style = MaterialTheme.typography.bodyMedium)
+                            Text("包含在视觉工坊中调整的 Shift/删除/空格等宽窄与圆角", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = includeGeometry, onCheckedChange = { includeGeometry = it }, colors = settingsSwitchColors())
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("一并附带当前主题与皮肤", style = MaterialTheme.typography.bodyMedium)
+                            Text("含主题配色、贴图与玻璃预设（${exportStats.imageCount} 张贴图）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = includeTheme, onCheckedChange = { includeTheme = it }, colors = settingsSwitchColors())
+                    }
+                    if (includeTheme && exportStats.fontCount > 0) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("一并附带自定义字体", style = MaterialTheme.typography.bodyMedium)
+                                Text("${exportStats.fontCount} 个字体（${exportStats.formattedFontSize()}）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = includeFonts, onCheckedChange = { includeFonts = it }, colors = settingsSwitchColors())
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = {
+                            val opts = buildQuickOptions()
+                            exportingLayout = null
+                            busy = true
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    StudioSkinPackageManager.exportForShare(context, currentStyle, opts)
+                                }
+                                busy = false
+                                res.onSuccess { (shareUri, _) ->
+                                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "application/zip"
+                                        putExtra(android.content.Intent.EXTRA_STREAM, shareUri)
+                                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    runCatching {
+                                        context.startActivity(android.content.Intent.createChooser(shareIntent, "分享布局配置包"))
+                                    }.onFailure {
+                                        android.widget.Toast.makeText(context, "无法打开分享面板：${it.message}", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                }.onFailure { err ->
+                                    message = "生成分享包失败：${err.message}"
+                                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                    ) { Text("直接分享") }
+                    Button(
+                        enabled = !busy,
+                        onClick = {
+                            val opts = buildQuickOptions()
+                            pendingExportOptions = opts
+                            exportingLayout = null
+                            exportZipLauncher.launch(StudioSkinPackageManager.suggestedFileName(opts.skinName))
+                        },
+                    ) { Text("保存到文件") }
+                }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { exportingLayout = null }) { Text("取消") } },
+        )
+    }
+    val activeImport = importPreview
+    if (activeImport != null) {
+        var applyCustomLayouts by remember(activeImport) { mutableStateOf(activeImport.hasCustomLayouts) }
+        var applyGeometry by remember(activeImport) { mutableStateOf(activeImport.hasGeometry) }
+        var applyTheme by remember(activeImport) { mutableStateOf(!activeImport.hasCustomLayouts && (activeImport.hasStyle || activeImport.appearance != null)) }
+        var applyFonts by remember(activeImport) { mutableStateOf(false) }
+        val hasSelection = (applyCustomLayouts && activeImport.hasCustomLayouts) ||
+            (applyGeometry && activeImport.hasGeometry) ||
+            (applyTheme && (activeImport.hasStyle || activeImport.appearance != null)) ||
+            (applyFonts && activeImport.fontFiles.isNotEmpty())
+        AlertDialog(
+            onDismissRequest = {
+                if (!busy) {
+                    StudioSkinPackageManager.discardPreview(activeImport)
+                    importPreview = null
+                }
+            },
+            title = { Text("导入配置包「${activeImport.skinName}」") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (activeImport.hasCustomLayouts) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("导入自定义布局（${activeImport.customLayouts.size} 个）", style = MaterialTheme.typography.bodyMedium)
+                                Text(activeImport.customLayouts.joinToString("、") { it.layout.name }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = applyCustomLayouts, onCheckedChange = { applyCustomLayouts = it }, colors = settingsSwitchColors())
+                        }
+                    } else {
+                        Text("此配置包内未包含自定义布局，仅含主题皮肤配置。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (activeImport.hasGeometry) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("套用按键尺寸与圆角几何", style = MaterialTheme.typography.bodyMedium)
+                                Text("关闭则保留你当前的功能键宽窄与圆角", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = applyGeometry, onCheckedChange = { applyGeometry = it }, colors = settingsSwitchColors())
+                        }
+                    }
+                    if (activeImport.hasStyle || activeImport.appearance != null) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("同时套用包内主题与皮肤", style = MaterialTheme.typography.bodyMedium)
+                                Text("关闭则只导入布局，不改动你当前的主题", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = applyTheme, onCheckedChange = { applyTheme = it }, colors = settingsSwitchColors())
+                        }
+                    }
+                    if (activeImport.fontFiles.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("导入并套用包内字体（${activeImport.fontFiles.size} 个）", style = MaterialTheme.typography.bodyMedium)
+                            }
+                            Switch(checked = applyFonts, onCheckedChange = { applyFonts = it }, colors = settingsSwitchColors())
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !busy && hasSelection,
+                    onClick = {
+                        busy = true
+                        val opts = SkinImportOptions(
+                            applyStyle = applyTheme && activeImport.hasStyle,
+                            applyAppearance = applyTheme && activeImport.appearance != null,
+                            applyBottomLift = false,
+                            applyGeometry = applyGeometry,
+                            applyFonts = applyFonts,
+                            applyCustomLayouts = applyCustomLayouts,
+                        )
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                StudioSkinPackageManager.applyImportedPackageDetailed(context, activeImport, opts).also {
+                                    if (it.isSuccess) layouts = CustomKeyboardLayouts.load(context)
+                                }
+                            }
+                            busy = false
+                            importPreview = null
+                            res.onSuccess { applied ->
+                                val detail = if (applied.importedLayoutNames.isNotEmpty()) {
+                                    "已导入布局：${applied.importedLayoutNames.joinToString("、")}"
+                                } else "已套用配置包「${activeImport.skinName}」"
+                                message = detail
+                                android.widget.Toast.makeText(context, detail, android.widget.Toast.LENGTH_LONG).show()
+                            }.onFailure { err ->
+                                message = "导入失败：${err.message}"
+                                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                ) { Text(if (busy) "导入中…" else "确认导入") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        StudioSkinPackageManager.discardPreview(activeImport)
+                        importPreview = null
+                    },
+                ) { Text("取消") }
+            },
+        )
+    }
     deleteId?.let { target -> AlertDialog(onDismissRequest = { deleteId = null }, title = { Text("删除自定义布局？") },
         text = { Text("只删除这个布局，不删除词库和学习记录。当前正在使用它时会切回中文26键。") },
         confirmButton = { TextButton(onClick = {
@@ -284,14 +540,15 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
 /** 布局管理里的一个布局：点整行编辑，复制和删除在「更多」里，和词库页的一行一样。 */
 @Composable
 private fun CustomLayoutRow(layout: CustomKeyboardLayout, enabled: Boolean,
-    onEdit: () -> Unit, onCopy: () -> Unit, onDelete: () -> Unit) {
+    onEdit: () -> Unit, onCopy: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    SettingsListRow(layout.name, "${layout.typingRows().sumOf { it.size }}个按键 · ${layout.movedLetters().size}个字母改位",
+    SettingsListRow(layout.name, "${layout.typingRows().sumOf { it.size }}个按键 / ${layout.movedLetters().size}个字母改位",
         Modifier.clickable(enabled = enabled, onClick = onEdit)) {
         Box {
             IconButton(onClick = { menu = true }, enabled = enabled) { Icon(Icons.Default.MoreVert, "更多") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; onEdit() })
+                DropdownMenuItem(text = { Text("导出") }, onClick = { menu = false; onExport() })
                 DropdownMenuItem(text = { Text("复制") }, onClick = { menu = false; onCopy() })
                 DropdownMenuItem(text = { Text("删除", color = MaterialTheme.colorScheme.error) },
                     onClick = { menu = false; onDelete() })

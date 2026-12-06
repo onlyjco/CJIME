@@ -91,6 +91,8 @@ internal fun KeyboardKeySpacingScope(
     /** Four-row typing grids opt in with their existing X/Y spacing overrides. */
     growthSpacing: Pair<Float?, Float?>? = null,
     gridBottomMargin: Dp = KeyboardGridBottomMargin,
+    /** 展开类面板（如拉高的剪贴板）固定按折叠态高度计算键帽纵缝，防止拉高后按钮被大纵缝压扁。 */
+    metricsHeightDp: Float? = null,
     /** 「加宽按键」：只作用于铺 gutter 的主键盘体（见 [KeyVisualPolicy.widened]）。 */
     widenKeys: Boolean = LocalKeyboardInputPreferences.current.wideKeys,
     content: @Composable (Modifier) -> Unit,
@@ -116,10 +118,11 @@ internal fun KeyboardKeySpacingScope(
             widened -> minOf(horizontalInset.value, KeyVisualPolicy.WideKeysGutter)
             else -> horizontalInset.value
         }
+        val resolvedMetricsHeightDp = metricsHeightDp?.takeIf { it.isFinite() && it > 1f } ?: maxHeight.value
         val metrics = keyboardGridMetrics(
             policy = effectivePolicy,
             availableWidthDp = maxWidth.value,
-            availableHeightDp = maxHeight.value,
+            availableHeightDp = resolvedMetricsHeightDp,
             columns = columns,
             rows = rows,
             verticalInsetDp = if (seamless) 0f else verticalInset.value,

@@ -617,7 +617,10 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
           T9_WORK_COUNT(beam_evaluations);
           double score = previous->score;
           int32_t lm_id = ::T9NgramModel::kUnseen, lm_prev = ::T9NgramModel::kUnseen;
-          if (o.t9_ngram_) {
+          const bool model_sentences_only = !o.t9_joint_;
+  const size_t effective_sentence_beam =
+      model_sentences_only ? std::max<size_t>(o.t9_sentence_beam_, 16) : o.t9_sentence_beam_;
+  if (o.t9_ngram_) {
             // One weight scale: ln P(word | previous words) from one set of corpus counts
             // replaces the dictionary weight, the grammar and the per-word penalty.
             T9_WORK_COUNT(ngram_lookups);
@@ -682,8 +685,11 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
           // paths cannot enter a full beam; equal scores still reach tie-breaks.
           // Keyboard-neighbour corrections (26-key touch typing): the word model scores a corrected
           // word as if it had been typed, so charge it t9/correction_penalty (nine-key has no corrector).
-          if (q.enable_correction && q.IsCorrection(entry->code, end.first, start.first))
+          if (q.enable_correction && q.IsCorrection(entry->code, end.first, start.first)) {
+            // t9/model_sentences 只收零纠错原样长句，搜索阶段直接跳过纠错词条，避免挤占窄束。
+            if (model_sentences_only) continue;
             score += o.t9_correction_penalty_;
+          }
           // t9/fuzzy_initial_penalty: a word reached only through a fuzzy initial (T9FuzzyInitials) pays for each.
           if (!fuzzy_initials.empty()) {
             const int fuzzy = fuzzy_initials[static_cast<size_t>(&entry - end.second.data())];
@@ -698,7 +704,7 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
             score += o.t9_tail_completion_weight_ * static_cast<double>(completed.second);
           }
           score -= spelling_penalty * std::max(0.0, unmatched);
-          if (target.size() >= o.t9_sentence_beam_ && score < target.back()->score) { T9_WORK_COUNT(beam_rejected); continue; }
+          if (target.size() >= effective_sentence_beam && score < target.back()->score) { T9_WORK_COUNT(beam_rejected); continue; }
           auto line = New<T9Line>();
           line->previous = previous;
           line->entry = entry;
@@ -731,7 +737,7 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
           const auto pos = std::lower_bound(target.begin(), target.end(), line, better);
           target.insert(pos, line);
           T9_WORK_COUNT(beam_insertions);
-          if (target.size() > o.t9_sentence_beam_) target.pop_back();
+          if (target.size() > effective_sentence_beam) target.pop_back();
         }
       }
     }

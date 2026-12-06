@@ -76,7 +76,8 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
             // 拖动顺序要等下一帧才跟上开关：刚关掉的语言还在 dragOrder.order 里，又出现在未启用那段，
             // 同一个 key 出现两次，LazyColumn 直接崩溃、设置页重开（11-02 关西班牙语）。这里只认当前真启用的。
-            val rows = languageRows(dragOrder.order + orderedLanguages.map { it.id }, languages)
+            val installedSchemaIds = profilesState.allSchemas.mapTo(HashSet()) { it.schemaId }
+            val rows = languageRows(dragOrder.order + orderedLanguages.map { it.id }, languages, installedSchemaIds)
             items(languageListRows(rows, languages, moreLanguagesOpen), key = { it }) { id ->
                 if (id == MORE_LANGUAGES_ROW) {
                     MoreLanguagesRow(foldedLanguages(rows, languages), moreLanguagesOpen) { moreLanguagesOpen = !moreLanguagesOpen }
@@ -158,7 +159,7 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
             // 语言 → 方案（导入、已安装、双拼）→ 导入方案的语言 → 输入设置（中文、英文、语言键）。
             item(key = "schema-resources") {
                 SettingsSection(title = "方案") {
-                    SettingsItem(Icons.TwoTone.Download, "导入方案", "选 Rime 方案文件或压缩包导入",
+                    SettingsItem(Icons.TwoTone.Download, "导入方案", "选 Rime 方案、小语种方案包或压缩包导入",
                         onClick = onImportSchema, showArrow = true)
                     SettingsItem(Icons.TwoTone.Inventory, "已安装的方案",
                         "启用、停用和排序语言、方案与布局的组合", onClick = onOpenSchemaResources, showArrow = true)
@@ -240,8 +241,22 @@ private fun MoreLanguagesRow(folded: List<String>, open: Boolean, onToggle: () -
     }
 }
 
-/** 语言卡片的顺序：启用的按拖动顺序，后面是没启用的；每种语言只出现一次（LazyColumn 的 key 不能重复）。 */
-internal fun languageRows(enabledOrder: List<String>, enabled: Set<InputLanguage>): List<String> {
-    val head = enabledOrder.distinct().filter { id -> enabled.any { it.id == id } }
-    return head + InputLanguage.supported.map { it.id }.filterNot { it in head }
+/**
+ * 语言卡片的顺序：启用的按拖动顺序，后面是没启用的；每种语言只出现一次（LazyColumn 的 key 不能重复）。
+ * [installedSchemas] 非空时，未导入方案文件的小语种（[LetterLanguage]）不列出，保持界面精简，导入对应方案包后立即出现。
+ */
+internal fun languageRows(
+    enabledOrder: List<String>,
+    enabled: Set<InputLanguage>,
+    installedSchemas: Set<String>? = null,
+): List<String> {
+    fun visible(id: String): Boolean {
+        if (installedSchemas == null) return true
+        val lang = InputLanguage.fromId(id) ?: return false
+        if (lang == InputLanguage.JAPANESE) return com.kingzcheung.xime.settings.JapaneseSchemas.ids.any { it in installedSchemas }
+        val letter = LetterLanguage.of(lang) ?: return true
+        return letter.schemaId in installedSchemas
+    }
+    val head = enabledOrder.distinct().filter { id -> enabled.any { it.id == id } && visible(id) }
+    return head + InputLanguage.supported.map { it.id }.filter { it !in head && visible(it) }
 }

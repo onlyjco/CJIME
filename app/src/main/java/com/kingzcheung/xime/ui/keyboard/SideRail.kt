@@ -104,9 +104,16 @@ internal fun SideRailEditItem(target: SideSymbolTarget, textColor: Color, backgr
     // 和字母键一样松手也给「按键抬起震动」（用户 11-23：九键抬起震动无效）。
     val currentOnRelease by rememberUpdatedState(keyReleaseOrShared(null, onPress != null))
     val frosted = LocalKeyboardInputPreferences.current.frostedGlass
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, backgroundColor, textColor)
+    val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
     Box(modifier
-        .background(if (pressed) frostedKeyColor(backgroundColor, textColor, frosted,
-            legacyStateColor = backgroundColor.copy(alpha = 0.7f), pressed = true) else Color.Transparent)
+        .background(if (pressed) {
+            if (railBorderless) textColor.copy(alpha = 0.14f)
+            else frostedKeyColor(backgroundColor, textColor, frosted,
+                legacyStateColor = backgroundColor.copy(alpha = 0.7f), pressed = true)
+        } else Color.Transparent)
         .pointerInput(target) {
             detectTapGestures(onPress = {
                 pressed = true

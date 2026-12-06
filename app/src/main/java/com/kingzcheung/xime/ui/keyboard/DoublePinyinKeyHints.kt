@@ -48,16 +48,27 @@ internal fun doublePinyinKeyHints(scheme: DoublePinyinScheme): Map<Char, DoubleP
         if (labels.first == null && finals.isEmpty()) null else key to DoublePinyinKeyHint(labels.first, finals)
     }.toMap()
 
-/** 这个键的提示：单个字母（或微软双拼的分号）键才有，大小写都认。 */
-internal fun Map<Char, DoublePinyinKeyHint>.forKey(key: String): DoublePinyinKeyHint? =
-    key.singleOrNull()?.lowercaseChar()?.let(::get)
+/** 这个键的提示：支持单字母（含微软双拼分号）以及 14 键 / 自定义合并键（两字母合并显示声母与韵母），大小写都认。 */
+internal fun Map<Char, DoublePinyinKeyHint>.forKey(key: String): DoublePinyinKeyHint? {
+    val lower = key.lowercase()
+    if (lower.isEmpty() || lower.length > 2) return null
+    if (lower.length == 1) return get(lower[0])
+    val hints = lower.mapNotNull(::get)
+    if (hints.isEmpty()) return null
+    val initial = hints.mapNotNull { it.initial }.distinct().joinToString("/").ifEmpty { null }
+    val finals = hints.flatMap { it.finals }.distinct()
+    return if (initial == null && finals.isEmpty()) null else DoublePinyinKeyHint(initial, finals)
+}
 
 /**
- * 开着键位提示时这个键不画上下角标：所有字母键（和微软双拼的分号键）一样，不管键上有没有提示。
- * 只有一部分键藏角标时，a、e 还留着角标、别的键没有，看着像漏了（用户 10-31 走查）。
+ * 开着键位提示时这个键不画默认角标（分层排开时由 DoublePinyinCornerFace 统一排布）：
+ * 所有单字母与合并字母键（及微软双拼的分号键）统一走这一套逻辑，保持键面一致。
  */
-internal fun Map<Char, DoublePinyinKeyHint>.hidesCornerLabels(key: String): Boolean =
-    key.singleOrNull()?.lowercaseChar()?.let { it in 'a'..'z' || it in this } == true
+internal fun Map<Char, DoublePinyinKeyHint>.hidesCornerLabels(key: String): Boolean {
+    val lower = key.lowercase()
+    if (lower.isEmpty() || lower.length > 2) return false
+    return lower.all { it in 'a'..'z' || it in this }
+}
 
 /** 字母下面的韵母排成几行、多大字号；[heightDp] 是这几行连同底边距占的高度。 */
 internal data class DoublePinyinFinalsLayout(val lines: List<String>, val fontSp: Float, val heightDp: Float)

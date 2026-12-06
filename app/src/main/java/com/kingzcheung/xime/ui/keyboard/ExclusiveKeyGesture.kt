@@ -101,15 +101,14 @@ internal fun KeyGestureActions.withLetterSwipes(
 }
 
 /**
- * 「按键符号」给单字母键设的上下滑动作，键面角标改写动作名（如 Z X C V 预设的撤销、剪切、复制、粘贴）。
- * 条件和 SwipeableKeyButton 套用 [withLetterSwipes] 时一样；返回（上方角标, 下方角标），没设的方向为 null。
+ * 「按键符号」给字母键（含 14 键与自定义合键）设的上下滑动作，键面角标改写动作名（如 Z X C V 预设的撤销、剪切、复制、粘贴）。
+ * 返回（上方角标, 下方角标），没设的方向为 null。
  */
 @androidx.compose.runtime.Composable
 internal fun letterSwipeCornerLabels(key: String): Pair<String?, String?> {
     val preferences = LocalKeyboardInputPreferences.current
     val actions = LocalKeyboardInputActions.current
-    if (key.length != 1 || actions.onLetterSwipeAction == null || letterSwipeAvailable(LocalFourteenKeyLayout.current,
-            LocalCustomLayout.current?.mergedGroups?.isNotEmpty() == true)) return null to null
+    if (key.length !in 1..2 || actions.onLetterSwipeAction == null) return null to null
     val bindings = if (actions.englishLetters) preferences.englishLetterSwipes else preferences.chineseLetterSwipes
     return com.kingzcheung.xime.settings.LetterSwipeBindings.cornerLabels(bindings, key, preferences.reverseSymbolSwipe)
 }
@@ -309,10 +308,10 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                         downSwipe -> actions.onDown?.invoke(actions.downText.orEmpty())
                         left -> actions.onLeft?.invoke()
                         right -> actions.onRight?.invoke()
-                        letterGlide && nextDown == null && actions.onUp != null &&
+                        reserveDragForGlide && letterGlide && nextDown == null && actions.onUp != null &&
                             isUnclaimedFastFlickUp(down.position, change.position, down.uptimeMillis, change.uptimeMillis, size.height.toFloat(), viewConfiguration.touchSlop, maxThresholdPx = swipeThreshold) ->
                             actions.onUp.invoke(actions.upText.orEmpty())
-                        letterGlide && nextDown == null && actions.onDown != null &&
+                        reserveDragForGlide && letterGlide && nextDown == null && actions.onDown != null &&
                             isUnclaimedFastFlickDown(down.position, change.position, down.uptimeMillis, change.uptimeMillis, size.height.toFloat(), viewConfiguration.touchSlop, maxThresholdPx = swipeThreshold) ->
                             actions.onDown.invoke(actions.downText.orEmpty())
                         letterGlide && nextDown == null && actions.glideTopUp != null &&
@@ -352,8 +351,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
  * 滑词需要跨键移动接管；单键短时拂动未被滑行接管（!tracker.claimed）时在抬手时触发对应角标输入。
  */
 internal const val FAST_FLICK_TIMEOUT_MS = 260L
-/** 快速上下拂动允许的水平偏移比例（约 ±33°），过滤快打跨行切键时的斜向惯性带尾。 */
-internal const val FAST_FLICK_MAX_HORIZONTAL_RATIO = 0.65f
+/** 快速上下拂动允许的水平偏移比例（约 ±24°），过滤快打跨行切键（尤其第三排上移）时的斜向惯性带尾。 */
+internal const val FAST_FLICK_MAX_HORIZONTAL_RATIO = 0.45f
 
 internal fun isUnclaimedFastFlickUp(
     down: Offset, up: Offset,
@@ -365,7 +364,8 @@ internal fun isUnclaimedFastFlickUp(
     if (upTime - downTime > timeoutMs) return false
     val dx = up.x - down.x
     val dy = up.y - down.y
-    val minDistance = minOf(maxOf(slop * 2.2f, keyHeight * 0.48f), maxThresholdPx)
+    val scaledMin = if (maxThresholdPx < Float.MAX_VALUE) maxThresholdPx * 0.78f else 0f
+    val minDistance = minOf(maxOf(slop * 2.5f, keyHeight * 0.65f, scaledMin), maxThresholdPx)
     return dy < 0f && -dy >= minDistance && abs(dx) <= -dy * FAST_FLICK_MAX_HORIZONTAL_RATIO
 }
 
@@ -379,7 +379,8 @@ internal fun isUnclaimedFastFlickDown(
     if (upTime - downTime > timeoutMs) return false
     val dx = up.x - down.x
     val dy = up.y - down.y
-    val minDistance = minOf(maxOf(slop * 2.2f, keyHeight * 0.48f), maxThresholdPx)
+    val scaledMin = if (maxThresholdPx < Float.MAX_VALUE) maxThresholdPx * 0.78f else 0f
+    val minDistance = minOf(maxOf(slop * 2.5f, keyHeight * 0.65f, scaledMin), maxThresholdPx)
     return dy > 0f && dy >= minDistance && abs(dx) <= dy * FAST_FLICK_MAX_HORIZONTAL_RATIO
 }
 

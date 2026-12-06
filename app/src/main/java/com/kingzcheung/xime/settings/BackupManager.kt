@@ -215,6 +215,7 @@ object BackupManager {
             // 设置页「删掉的候选」：旧版本长按删掉、现在还屏蔽着的候选（九键、26 键各一份）
             relative == "t9-suppressed-v1.txt" || relative == "cyime-hidden-candidates.txt" ||
             relative == "cyime_zh_word_freq.txt" ||
+            relative == "cyime_zh_demoted.txt" ||
             relative == com.kingzcheung.xime.service.SentenceEditPairLearning.FILE_NAME ||
             relative == "cyime_pins.txt" ||
             relative == "cylm_learned.tsv" ||

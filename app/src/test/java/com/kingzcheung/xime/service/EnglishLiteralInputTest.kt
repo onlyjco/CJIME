@@ -13,6 +13,12 @@ class EnglishLiteralInputTest {
         val mixed = CandidateState(pendingEnglishText = "i", associationCandidates = listOf("information", "is"))
         val narrowed = requireNotNull(commitEnglishLetter(mixed, "n", false, { true }) { true })
         assertEquals(listOf("information"), narrowed.associationCandidates)
+        // When a typo (e.g. "teh") matches none of the previous prefix completions, hold the previous list
+        // until the async spell correction arrives instead of flashing empty.
+        val typo = CandidateState(pendingEnglishText = "te", associationCandidates = listOf("tell", "team"))
+        val held = requireNotNull(commitEnglishLetter(typo, "h", false, { true }) { true })
+        assertEquals("teh", held.pendingEnglishText)
+        assertEquals(typo.associationCandidates, held.associationCandidates)
         val newWord = requireNotNull(commitEnglishLetter(state, "w", false, { true }, afterGlide = true) { true })
         assertTrue(newWord.associationCandidates.isEmpty())
         val unsupported = requireNotNull(commitEnglishLetter(state, "l", false, { false }) { true })

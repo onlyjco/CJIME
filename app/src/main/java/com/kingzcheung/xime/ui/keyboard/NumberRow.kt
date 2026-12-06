@@ -102,12 +102,14 @@ internal fun NumberKeyRow(
     onSwipeStateChange: ((SwipeState, Rect) -> Unit)? = null,
 ) {
     val longPressMs = LocalKeyboardInputPreferences.current.symbolLongPressMs
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val spans = numberRowSpans(keys.size, splitAt)
     Row(modifier.fillMaxWidth().testTag("number-row")) {
         keys.forEachIndexed { index, key ->
             if (index == splitAt) SplitGapSpacer(NUMBER_ROW_SPLIT_ROW, splitGap)
             val shift = numberRowShiftSymbol(key)
             val commitShift: ((String) -> Unit)? = shift?.let { symbol -> { _: String -> onInput(symbol) } }
+            val numStyleId = com.kingzcheung.xime.settings.KeyCustomStyleConfig.numberRowKeyId(index, key)
             SwipeableKeyButton(
                 text = key,
                 onClick = { onInput(key) },
@@ -119,12 +121,13 @@ internal fun NumberKeyRow(
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor,
                 textColor = keyTextColor,
-                modifier = Modifier.weight(spans[index]).testTag("number-row-key:$index"),
+                modifier = Modifier.weight((spans[index] * customStyle.widthScaleFor(numStyleId)).coerceAtLeast(0.35f)).testTag("number-row-key:$index"),
                 onPress = { onKeyPressDown?.invoke(key) },
                 onRelease = { onKeyRelease?.invoke(key) },
                 shadowEnabled = shadowEnabled,
                 shadowElevation = shadowElevation,
                 shadowShapeRadius = shadowShapeRadius,
+                styleKeyIdOverride = numStyleId,
             )
         }
     }

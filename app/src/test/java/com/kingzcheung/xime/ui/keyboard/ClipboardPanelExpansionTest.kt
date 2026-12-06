@@ -193,4 +193,32 @@ class ClipboardPanelExpansionTest {
         assertFalse("closing/changing page cannot leave a frozen backdrop", panel.isInMotion)
     }
 
+    @Test fun expectedCollapsedBoardHeightKeepsRailColumnsStableAcrossSearchCloseFrames() {
+        val steadyHeight = 230f
+        val boardWidth = 390f
+        val expectedCols = symbolGridGeometry(boardWidth, steadyHeight * 0.75f).columns
+
+        // Frame 1 with stale aboveCandidateBarPx (0dp) or shrinking search window (520dp) must keep steady railColumns
+        for (transientMeasuredHeight in listOf(0f, 12f, 230f, 520f)) {
+            val baseHeight = com.kingzcheung.xime.ui.menubar.resolveClipboardBaseBoardHeightDp(
+                measuredHeightDp = transientMeasuredHeight,
+                measuredCollapsedHeightDp = transientMeasuredHeight,
+                expectedCollapsedBoardHeightDp = steadyHeight,
+            )
+            assertEquals(steadyHeight, baseHeight, 0.001f)
+            assertEquals(expectedCols, symbolGridGeometry(boardWidth, baseHeight * 0.75f).columns)
+        }
+
+        // Without an expected height (e.g. standalone test host), preserve original fallback behavior
+        assertEquals(
+            230f,
+            com.kingzcheung.xime.ui.menubar.resolveClipboardBaseBoardHeightDp(
+                measuredHeightDp = 500f,
+                measuredCollapsedHeightDp = 230f,
+                expectedCollapsedBoardHeightDp = null,
+            ),
+            0.001f,
+        )
+    }
+
 }

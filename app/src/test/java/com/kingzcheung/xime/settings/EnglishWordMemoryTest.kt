@@ -232,4 +232,33 @@ class EnglishWordMemoryTest {
         assertFalse(com.kingzcheung.xime.service.supportsEnglishMemorySchema("t9_pinyin"))
         assertFalse(com.kingzcheung.xime.service.supportsEnglishMemorySchema("pinyin_14jian"))
     }
+
+    @Test
+    fun threeLetterLowercaseWordPromotesOnSecondEnterAndIgnoresTwoLetter() {
+        val dir = tempDir.root
+        val memFile = File(dir, EnglishWordMemory.FILE_NAME)
+        val obsFile = File(dir, EnglishWordMemory.OBSERVED_FILE_NAME)
+
+        // Two-letter lowercase words are still ignored to avoid jianpin slips.
+        EnglishWordMemory.remember(dir, "ab")
+        EnglishWordMemory.remember(dir, "ab")
+        assertFalse(memFile.exists())
+        assertFalse(obsFile.exists())
+
+        // First Enter on 3-letter lowercase `sku` goes to observed pool only (not promoted yet).
+        EnglishWordMemory.remember(dir, "sku")
+        assertFalse(memFile.exists())
+        assertTrue(obsFile.isFile)
+        assertEquals(listOf("sku"), obsFile.readLines())
+
+        // Second Enter on `sku` promotes it to permanent memory and records frequency.
+        EnglishWordMemory.remember(dir, "sku")
+        assertEquals(listOf("sku"), words(dir))
+        assertEquals(1, EnglishWordMemory.frequencyOf(dir, "sku"))
+        assertEquals(emptyList<String>(), obsFile.readLines().filter { it.isNotBlank() })
+
+        // Third Enter refreshes frequency.
+        EnglishWordMemory.remember(dir, "sku")
+        assertEquals(2, EnglishWordMemory.frequencyOf(dir, "sku"))
+    }
 }

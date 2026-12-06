@@ -622,7 +622,9 @@ private fun EmojiGridContent(
     onOpenTonePicker: (SkinTonePicker) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
-        val grid = emojiGridGeometry(maxWidth.value, maxHeight.value)
+        val emojiSizeScale = LocalKeyboardInputPreferences.current.emojiSizeScale
+        val grid = emojiGridGeometry(maxWidth.value, maxHeight.value, emojiSizeScale)
+        val cellWidthDp = ((maxWidth.value - 2f * (grid.columns - 1)) / grid.columns).coerceAtLeast(1f)
         val rows = remember(emojis, grid.columns) { emojis.chunked(grid.columns) }
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(rows) { row ->
@@ -634,6 +636,8 @@ private fun EmojiGridContent(
                             onClick = { onPick(emoji) },
                             modifier = Modifier.weight(1f).height(grid.rowHeightDp.dp),
                             cellHeightDp = grid.rowHeightDp,
+                            cellWidthDp = cellWidthDp,
+                            sizeScale = emojiSizeScale,
                             onLongClick = tones.takeIf { it.isNotEmpty() }?.let {
                                 { cell: LayoutCoordinates ->
                                     val panel = panelCoords[0]
@@ -704,10 +708,14 @@ fun EmojiButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     cellHeightDp: Float? = null,
+    cellWidthDp: Float? = null,
+    sizeScale: Float = 1f,
     /** 非空时长按回调，带上格子坐标（肤色条据此定位）。 */
     onLongClick: ((LayoutCoordinates) -> Unit)? = null,
 ) {
     val cell = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val scale = KeyboardInputPreferences.normalizeEmojiSizeScale(sizeScale)
+    val emojiFontSp = emojiIconFontSp(cellHeightDp, scale, cellWidthDp)
     Box(
         modifier = modifier
             .then(if (cellHeightDp == null) Modifier.aspectRatio(1f) else Modifier)
@@ -720,10 +728,30 @@ fun EmojiButton(
     ) {
         Text(
             text = emoji,
-            fontSize = (cellHeightDp?.let { (it * 0.45f).coerceIn(22f, 36f) } ?: 22f).sp,
+            fontSize = emojiFontSp.sp,
+            lineHeight = (emojiFontSp * 1.02f).sp,
+            maxLines = 1,
+            softWrap = false,
+            style = androidx.compose.ui.text.TextStyle(
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
             textAlign = TextAlign.Center
         )
     }
+}
+
+/** 仅按缩放比例调整 Emoji 图标字号，单元格行列与间距保持不变；放大上限可贴近单元格边缘填满间隙。 */
+internal fun emojiIconFontSp(
+    cellHeightDp: Float?,
+    sizeScale: Float,
+    cellWidthDp: Float? = null,
+): Float {
+    val scale = KeyboardInputPreferences.normalizeEmojiSizeScale(sizeScale)
+    return cellHeightDp?.let { h ->
+        val limit = minOf(h, cellWidthDp ?: h)
+        val raw = h * 0.45f * scale
+        raw.coerceIn(14f, (limit * 0.96f).coerceAtLeast(18f)).coerceAtMost(52f)
+    } ?: (22f * scale).coerceIn(14f, 48f)
 }
 
 @Composable

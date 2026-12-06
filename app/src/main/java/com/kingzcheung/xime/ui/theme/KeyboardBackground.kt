@@ -309,6 +309,74 @@ fun Modifier.keyboardBackgroundBelowCard(
 }
 
 /**
+ * 贴边一体编码区（紧贴键盘顶边向上延伸）：
+ * - 渐变主题（如 iOS 渐变、落日余晖、极光青蓝）：复用键盘卡片坐标系下的同一条线性渐变（支持毛玻璃透明度），
+ *   让编码区底边与键盘顶边逐像素完全同色无缝衔接；
+ * - 图片主题：沿键盘顶边向上镜像，接缝处与键盘第一行像素无缝衔接；
+ * - 纯色与毛玻璃：按相同底色与不透明度铺底。
+ */
+@Composable
+fun Modifier.keyboardBackgroundAboveCard(
+    background: BackgroundConfig?,
+    isDark: Boolean,
+    fallbackColor: Color,
+    cardWidthPx: Float,
+    cardHeightPx: Float,
+    tabOffsetXInCardPx: Float,
+    frostedGlass: FrostedGlassConfig = rememberKeyboardInputPreferences(isDark).frostedGlass,
+    alphaOverride: Float? = null,
+): Modifier {
+    @Suppress("NAME_SHADOWING") val background = background.withCurrentSlide()
+    val hasCard = cardWidthPx > 0f && cardHeightPx > 0f
+    if (background != null && background.type == "gradient") {
+        val rawColors = gradientColors(background, isDark)
+        if (rawColors != null) {
+            val alpha = alphaOverride ?: if (frostedGlass.enabled) frostedGlass.forBackground(background).backgroundOpacity else 1f
+            val colors = if (alpha < 0.999f) rawColors.map { it.copy(alpha = it.alpha * alpha) } else rawColors
+            return this.drawWithContent {
+                val frame = if (hasCard) {
+                    Rect(-tabOffsetXInCardPx, size.height, cardWidthPx - tabOffsetXInCardPx, size.height + cardHeightPx)
+                } else {
+                    Rect(Offset.Zero, size)
+                }
+                val (start, end) = gradientLine(background, frame)
+                drawRect(Brush.linearGradient(colors, start, end), size = size)
+                drawContent()
+            }
+        }
+    }
+    if (background != null && background.type == "image" && hasCard) {
+        val src = themeImageSource(background, isDark)
+        if (!src.isNullOrBlank()) {
+            val bitmap = rememberThemeImage(src)
+            val motion = LocalKeyboardBackgroundMotion.current
+            if (bitmap != null) {
+                val alpha = alphaOverride ?: if (frostedGlass.enabled) frostedGlass.forBackground(background).backgroundOpacity else 1f
+                return this.drawWithContent {
+                    val frame = Rect(-tabOffsetXInCardPx, size.height, cardWidthPx - tabOffsetXInCardPx, size.height + cardHeightPx)
+                    drawRect(fallbackColor.copy(alpha = fallbackColor.alpha * alpha))
+                    clipRect {
+                        val transform = motion?.transform
+                        translate(frame.left, frame.top) {
+                            scale(1f, -1f, pivot = Offset.Zero) {
+                                drawMovingImageBackground(bitmap, background, fallbackColor, frame.width, frame.height, transform)
+                            }
+                        }
+                    }
+                    drawImageOverlay(background, isDark)
+                    drawContent()
+                }
+            }
+        }
+    }
+    val effectiveGlass = if (alphaOverride != null && frostedGlass.enabled) {
+        frostedGlass.copy(backgroundOpacity = alphaOverride.coerceIn(0f, 1f), lightPanelCustom = true)
+    } else frostedGlass
+    val effectiveFallback = alphaOverride?.let { fallbackColor.copy(alpha = it.coerceIn(0f, 1f)) } ?: fallbackColor
+    return this.keyboardBackground(background, isDark, effectiveFallback, effectiveGlass)
+}
+
+/**
  * 固定卡片窄于整宽时两侧的留空（设置「填满留空处」打开时）：只在卡片那一段高度里铺满整宽。
  * 渐变沿卡片同一条线延伸；图片没有卡片以外的部分，沿卡片左右边镜像过来（和导航条沿底边镜像同一做法），
  * 接缝处和卡片边上那一列同色，两侧比卡片还宽时更远处铺主题底色；

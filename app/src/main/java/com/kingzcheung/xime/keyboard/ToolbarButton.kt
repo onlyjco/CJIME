@@ -9,6 +9,7 @@ import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.KeyboardAlt
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Paid
@@ -28,6 +29,7 @@ enum class ToolbarButton(
     EMOJI("emoji", "表情", Icons.Outlined.EmojiEmotions),
     CLIPBOARD("clipboard", "剪贴板", Icons.AutoMirrored.Outlined.Assignment),
     SCHEMA("schema", "输入方式", Icons.Outlined.KeyboardAlt),
+    LANGUAGE("language", "切换语言", Icons.Outlined.Language),
     SYMBOL("symbol", "符号", Icons.Outlined.Paid),
     // 保留已保存的旧 ID，悬浮模式统一在键盘调节中设置。
     FLOAT("float", "键盘调节", Icons.Outlined.Tune),
@@ -42,6 +44,7 @@ enum class ToolbarButton(
     SOUND("sound", "声音振动", Icons.AutoMirrored.Outlined.VolumeUp),
     FLOATING("floating", "悬浮", Icons.Outlined.PictureInPictureAlt),
     GLASS("glass", "玻璃", Icons.Outlined.BlurOn),
+    DARK_MODE("dark_mode", "深浅色", ThemeAutoIcon),
     INCOGNITO("incognito", "无痕", Icons.Outlined.VisibilityOff),
     // 图标随状态切换（半角月牙 / 全角满圆），见 WidthShapeIcons.kt。
     // 名称用于自定义列表；键盘上按当前状态显示“全角”或“半角”（见 [stateLabel]）。
@@ -61,14 +64,14 @@ enum class ToolbarButton(
 
         /** 菜单默认入口：只放打字时会临时调整的入口，其余可在菜单内拖拽加入。 */
         // 字幕不在这份清单里：它是「字幕」插件的按钮，插件装上并启用时才放进菜单（CaptionPlugin）。
-        val DEFAULT_MENU = listOf(SETTINGS, FLOAT, SOUND, GLASS, INCOGNITO, FULL_SHAPE)
+        val DEFAULT_MENU = listOf(SETTINGS, FLOAT, LANGUAGE, SOUND, GLASS, DARK_MODE, INCOGNITO, FULL_SHAPE)
         /** 布局手势开关：每个布局只显示适用的一两个。 */
         val LAYOUT_GESTURES = listOf(GLIDE, T9_FLICK, FOURTEEN_SWIPE, FLICK_DISC)
         /** 开关类入口：菜单中显示开/关状态，工具栏中开启时高亮。 */
-        val TOGGLES = setOf(SOUND, FLOATING, GLASS, INCOGNITO, FULL_SHAPE, TRADITIONAL) + LAYOUT_GESTURES
+        val TOGGLES = setOf(SOUND, FLOATING, GLASS, DARK_MODE, INCOGNITO, FULL_SHAPE, TRADITIONAL) + LAYOUT_GESTURES
 
         /** 通过图标形态本身区分开/关的开关：任务栏与卡片均不显示高亮选框背景。 */
-        val ICON_STATE_TOGGLES = setOf(FULL_SHAPE, SOUND, INCOGNITO, TRADITIONAL, GLIDE, GLASS)
+        val ICON_STATE_TOGGLES = setOf(FULL_SHAPE, SOUND, INCOGNITO, TRADITIONAL, GLIDE, GLASS, DARK_MODE)
 
         val CUSTOMIZABLE = entries.toList()
 

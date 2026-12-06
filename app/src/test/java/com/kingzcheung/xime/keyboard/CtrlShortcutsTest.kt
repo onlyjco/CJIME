@@ -52,4 +52,19 @@ class CtrlShortcutsTest {
         assertNull(CtrlShortcuts.t9Letter('0'))
         assertNull(CtrlShortcuts.t9Letter('a'))
     }
+
+    @Test
+    fun t9OverridesParseEncodeAndResolveCleanly() {
+        val raw = "1=a, 4=w, 2=r, 0=c, x=z, 9=S"
+        val parsed = CtrlShortcuts.parseT9Overrides(raw)
+        // 2=r equals default so omitted; 0 and x are invalid digits; 9=S normalized to lowercase 's'
+        assertEquals(mapOf('1' to 'a', '4' to 'w', '9' to 's'), parsed)
+        assertEquals('a', CtrlShortcuts.resolveT9Letter('1', parsed))
+        assertEquals('r', CtrlShortcuts.resolveT9Letter('2', parsed))
+        assertEquals('w', CtrlShortcuts.resolveT9Letter('4', parsed))
+        assertEquals('s', CtrlShortcuts.resolveT9Letter('9', parsed))
+        assertNull(CtrlShortcuts.resolveT9Letter('0', parsed))
+        assertEquals("1=a,4=w,9=s", CtrlShortcuts.encodeT9Overrides(parsed))
+        assertEquals("", CtrlShortcuts.encodeT9Overrides(mapOf('1' to 'w', '8' to 'c')))
+    }
 }

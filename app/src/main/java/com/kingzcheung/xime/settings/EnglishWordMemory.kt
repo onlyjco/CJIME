@@ -111,7 +111,42 @@ object EnglishWordMemory {
         // 以前那时不会撤销「排到后面」（2026-11-26 appointment 删了以后回车打几遍也回不来）。
         undemote(rimeDir, text)
         // A word, or a word with digits after it (Abc123 + Enter, 11-25).
-        if (!STORED.matches(text) || !isLearnable(text.trimEnd { it in '0'..'9' })) return
+        if (!STORED.matches(text)) return
+        val baseWord = text.trimEnd { it in '0'..'9' }
+        if (!isLearnable(baseWord)) {
+            // 3 字母纯小写英文词（如 sku、api、sdk）：首次回车先进入观察池（防单次简拼误按回车污染候选），
+            // 第 2 次回车再打同一个词自动转正进常驻库并记频；若常驻库已有对应大小写词则保留其大小写并刷新顺位。
+            if (baseWord.length == 3 && WORD.matches(baseWord) && text == baseWord) {
+                ensureLoaded(rimeDir)
+                val memIdx = memoryWords.indexOfFirst { it.equals(text, ignoreCase = true) }
+                if (memIdx >= 0) {
+                    val existing = memoryWords[memIdx]
+                    val chosen = preferCasing(text, existing)
+                    if (memIdx != memoryWords.lastIndex || chosen != existing) {
+                        memoryWords.removeAt(memIdx)
+                        memoryWords.add(chosen)
+                        persistNow(rimeDir, memory = true, observed = false)
+                        revisionCounter.incrementAndGet()
+                    }
+                    bumpFrequency(rimeDir, chosen)
+                    return
+                }
+                val obsIdx = observedWords.indexOfFirst { it.equals(text, ignoreCase = true) }
+                if (obsIdx >= 0) {
+                    observedWords.removeAt(obsIdx)
+                    memoryWords.add(text)
+                    while (memoryWords.size > MAX_WORDS) memoryWords.removeAt(0)
+                    persistNow(rimeDir, memory = true, observed = true)
+                    revisionCounter.incrementAndGet()
+                    bumpFrequency(rimeDir, text)
+                } else {
+                    observedWords.add(text)
+                    while (observedWords.size > MAX_OBSERVED) observedWords.removeAt(0)
+                    persistNow(rimeDir, memory = false, observed = true)
+                }
+            }
+            return
+        }
         ensureLoaded(rimeDir)
         val idx = memoryWords.indexOfFirst { it.equals(text, ignoreCase = true) }
         val sameTail = memoryWords.lastOrNull() == text

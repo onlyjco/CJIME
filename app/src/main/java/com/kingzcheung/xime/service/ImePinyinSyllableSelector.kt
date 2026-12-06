@@ -35,7 +35,8 @@ internal class ImePinyinSyllableSelector(private val service: XimeInputMethodSer
     fun select(snapshot: PinyinSyllableChoices, index: Int, reply: (PinyinSyllableChoices?) -> Unit) {
         val layout = service.uiState.value.inputProfile.layout
         val isCurrent = { current(snapshot.inputSessionId, snapshot.schemaId, layout) }
-        if (!isCurrent() || (snapshot.letterGroup != null && layout != InputLayout.MERGED14)) { reply(null); return }
+        val activeMergedGroups = com.kingzcheung.xime.rime.MergedLetterInput.activeGroupsFor(layout, snapshot.schemaId)
+        if (!isCurrent() || (snapshot.letterGroup != null && activeMergedGroups.isEmpty())) { reply(null); return }
         service.keyRouter.postRimeJob {
             if (!isCurrent()) return@postRimeJob
             val result = service.rimeEngine.selectPinyinSyllable(snapshot, index, isCurrent)

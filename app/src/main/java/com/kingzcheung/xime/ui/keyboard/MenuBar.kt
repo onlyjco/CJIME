@@ -121,10 +121,11 @@ fun MenuBar(
     val configuration = LocalConfiguration.current
     val isLandscape = !state.isFloatingMode && configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val inlineEditor = LocalInlineQuickActionEditor.current
+    val toolbarDarkMode = LocalToolbarDarkMode.current
     val menuItems = (actions.map { it to false } + hiddenActions.map { it to true }).map { (action, hidden) ->
         val builtin = (action.item as? ToolbarButtonItem.Builtin)?.button
         val toggle = builtin in ToolbarButton.TOGGLES || builtin == ToolbarButton.VOICE || builtin == ToolbarButton.RADICAL_LOOKUP
-        MenuItem(label = action.item.stateLabel(action.active), action = action.onClick, id = action.item.id,
+        MenuItem(label = action.item.stateLabel(action.active, toolbarDarkMode), action = action.onClick, id = action.item.id,
             currentState = if (toggle) (if (action.active) "已开启" else "已关闭") else null,
             selected = if (toggle) action.active else null, toolbarItem = action.item, onLongClick = action.onLongClick,
             hidden = hidden)
@@ -166,13 +167,18 @@ fun MenuItemButton(
     // 用图标形态本身区分状态的开关（全角、声音、无痕、简繁、滑行、玻璃）和语音动态光圈卡片不显示反色底；
     // 拼字输入卡片开启时沿用工具栏图标的强调色（普通主题 28% 强调色底 + 强调色图标文字，玻璃主题强调色底 + 反差色）。
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val customCardColors = customStyle.resolveSkinColors(null, customStyleDark, bgColor, textColor, isFunctionKey = false)
+    val cardBaseFill = customCardColors?.first ?: frostedKeyColor(bgColor, textColor, glass)
+    val cardBaseText = customCardColors?.second ?: textColor
     val fill = when {
         showSelectedBox -> if (glass.enabled) textColor.copy(alpha = MENU_ON_GLASS_ALPHA) else textColor
         isRadicalCard && on -> {
             if (glass.enabled) accentColor.copy(alpha = MENU_ON_GLASS_ALPHA)
-            else accentColor.copy(alpha = 0.28f).compositeOver(frostedKeyColor(bgColor, textColor, glass))
+            else accentColor.copy(alpha = 0.28f).compositeOver(cardBaseFill)
         }
-        else -> frostedKeyColor(bgColor, textColor, glass)
+        else -> cardBaseFill
     }
     val content = when {
         showSelectedBox -> if (textColor.luminance() > .5f) Color.Black else Color.White
@@ -180,7 +186,7 @@ fun MenuItemButton(
             if (accentColor.luminance() > .5f) Color.Black else Color.White
         } else accentColor
         isVoiceCard && on -> accentColor
-        else -> textColor
+        else -> cardBaseText
     }
     val displayLabel = if (voiceContinuous) "连续语音" else item.label
     Box(modifier.onGloballyPositioned { inlineEditor?.registerMenuSize(it.boundsInRoot()) }

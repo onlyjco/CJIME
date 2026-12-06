@@ -347,6 +347,15 @@ object RimeConfigHelper {
         check(installing.delete()) { "Cannot finish bundled asset installation" }
         // 必须在删除 installing 标记后再清理：否则 getEnabledSchemas 会返回内置默认列表而非真实 default.custom.yaml。
         cleanupRetiredForeignRimeFiles(context, rimeDir)
+        // 若已导入精简版日语 26 键方案：导出原生库路径并解压随包导入的 azooKey 词典（失败不阻塞其他方案启动）。
+        try {
+            com.kingzcheung.xime.settings.JapanesePack.exportLibraryPath(context)
+            if (com.kingzcheung.xime.settings.JapanesePack.isSchemaInstalled(context)) {
+                com.kingzcheung.xime.settings.JapanesePack.installDictionary(context)
+            }
+        } catch (e: Exception) {
+            FileLogger.e(TAG, "Failed to prepare imported Japanese resources", e)
+        }
         // 内置排列和自建布局是中文26键方案的副本：26 键方案随版本更新后，按当前方案重新生成，不停在旧快照。
         com.kingzcheung.xime.settings.CustomKeyboardLayouts.followBaseSchema(context)
         com.kingzcheung.xime.settings.CustomKeyboardLayouts.enableMeasuredCorrection(context)
@@ -391,7 +400,7 @@ object RimeConfigHelper {
             }?.forEach { it.delete() }
         }
         rimeDir.listFiles { _, name ->
-            name == "cyime_japanese_romaji.lua" || name == "cyime_japanese_particles.dict.yaml" ||
+            name == "cyime_japanese_particles.dict.yaml" ||
                 name.startsWith("jaroomaji.") && name.endsWith(".dict.yaml")
         }?.forEach { it.delete() }
         File(rimeDir, "lua/cyime_japanese_completion.lua").takeIf { it.isFile }?.delete()

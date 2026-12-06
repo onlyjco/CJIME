@@ -390,7 +390,21 @@ fun SymbolKeyboardLayout(
             }
         }
 
-        // 底栏与数字键盘按列对齐：「中文」「123」「回车」各占 1 列，中间标签栏占余下列且每项标签同为 1 列宽。
+        // 底栏与数字键盘按列对齐：按钮调大缩到 4 列时适度收窄两侧功能键，给中间分类标签栏留出可辨识的滑动宽度。
+        val compactBottom = columns <= 4
+        val modeKeyWeight = if (compactBottom) 0.78f else 1f
+        val enterKeyWeight = if (compactBottom) 0.84f else 1f
+        val stripWeight = if (compactBottom) {
+            (columns.toFloat() - modeKeyWeight * 2f - enterKeyWeight).coerceAtLeast(1.5f)
+        } else {
+            (columns - 3).toFloat().coerceAtLeast(1f)
+        }
+        val tabListState = androidx.compose.foundation.lazy.rememberLazyListState()
+        LaunchedEffect(selectedTabIndex, displayCategories.size) {
+            if (selectedTabIndex in displayCategories.indices) {
+                tabListState.animateScrollToItem(selectedTabIndex)
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -406,33 +420,39 @@ fun SymbolKeyboardLayout(
                         if (onKeyPressDown != null) onKeyPressDown(action) else onHapticFeedback?.invoke()
                     },
                     backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(modeKeyWeight),
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                     shadowShapeRadius = shadowShapeRadius,
                 )
             }
             Box(
                 modifier = Modifier
-                    .weight((columns - 3).toFloat().coerceAtLeast(1f))
+                    .weight(stripWeight)
                     .fillMaxHeight()
                     .testTag("symbol-category-strip"),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                val tabWidth = cellWidth
+                val tabMinWidth = if (compactBottom) 44.dp else minOf(cellWidth, 64.dp).coerceAtLeast(44.dp)
+                val tabFontSize = if (compactBottom) 14.sp else 16.sp
                 val glass = LocalKeyboardInputPreferences.current.frostedGlass
+                val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+                val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
                 // Under glass the rail is a translucent keycap like its neighbours, not a solid bar.
                 // A light tint over whatever is below (solid colour, gradient or glass); on a solid
                 // background this equals the former lerp(background, text, 0.05).
-                val categoryColor = frostedKeyColor(lerp(backgroundColor, textColor, 0.05f), textColor, glass,
+                val categoryBase = lerp(backgroundColor, textColor, 0.05f)
+                val categorySkin = customStyle.resolveSkinColors("_symbol_category", customStyleDark, categoryBase, textColor, isFunctionKey = true)
+                val categoryColor = categorySkin?.first ?: frostedKeyColor(categoryBase, textColor, glass,
                     legacyStateColor = textColor.copy(alpha = 0.05f))
-                Row(
-                    Modifier.fillMaxSize().padding(scaledKeyVisualPadding())
+                androidx.compose.foundation.lazy.LazyRow(
+                    state = tabListState,
+                    modifier = Modifier.fillMaxSize().padding(scaledKeyVisualPadding())
                         .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-                        .background(categoryColor)
-                        .horizontalScroll(rememberScrollState()),
+                        .background(categoryColor),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    displayCategories.forEachIndexed { index, category ->
+                    items(displayCategories.size) { index ->
+                        val category = displayCategories[index]
                         SymbolCategoryTab(
                             name = category.name,
                             isSelected = index == selectedTabIndex,
@@ -449,7 +469,9 @@ fun SymbolKeyboardLayout(
                             backgroundColor = Color.Transparent,
                             textColor = textColor,
                             selectedBackgroundColor = textColor.copy(alpha = 0.12f),
-                            modifier = Modifier.width(tabWidth).fillMaxHeight()
+                            fontSize = tabFontSize,
+                            horizontalPadding = if (compactBottom) 8.dp else 6.dp,
+                            modifier = Modifier.widthIn(min = tabMinWidth).fillMaxHeight()
                                 .testTag("symbol-category:${category.id}"),
                         )
                     }
@@ -461,7 +483,7 @@ fun SymbolKeyboardLayout(
                 onClick = { onSelect("enter") },
                 backgroundColor = specialKeyBackgroundColor,
                 textColor = specialKeyTextColor,
-                modifier = Modifier.weight(1f).testTag("symbol-enter"),
+                modifier = Modifier.weight(enterKeyWeight).testTag("symbol-enter"),
                 onPress = { onKeyPressDown?.invoke("enter") },
                 shadowEnabled = shadowEnabled,
                 shadowElevation = shadowElevation,
@@ -599,6 +621,17 @@ private fun SymbolButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val customSkin = customStyle.resolveSkinColors(null, customStyleDark, backgroundColor, textColor)
+    val effectiveText = customSkin?.second ?: textColor
+    val effectiveBase = customSkin?.first ?: backgroundColor
+    val cellFill = if (customSkin != null) {
+        customSkinStateFill(effectiveBase, effectiveText, isPressed = isPressed, useAlphaFade = true)
+    } else {
+        frostedKeyColor(backgroundColor, textColor,
+            LocalKeyboardInputPreferences.current.frostedGlass, pressed = isPressed)
+    }
     Box(
         modifier = modifier
             .tolerantClick(
@@ -608,15 +641,14 @@ private fun SymbolButton(
             )
             .padding(scaledKeyVisualPadding())
             .keyGlow(Modifier.clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-                .background(frostedKeyColor(backgroundColor, textColor,
-                    LocalKeyboardInputPreferences.current.frostedGlass, pressed = isPressed))),
+                .background(cellFill), applyMaterial = effectiveBase.alpha > 0.01f),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = if (preserveWidth) symbol else punctuationKeyLabel(symbol),
             fontSize = fontSize,
             textAlign = TextAlign.Center,
-            color = textColor,
+            color = effectiveText,
             fontFamily = AppFonts.keyFontFamily
         )
     }
@@ -664,6 +696,7 @@ internal fun SymbolCategoryTab(
     fontSize: androidx.compose.ui.unit.TextUnit = 16.sp,
     description: String? = null,
     showIndicator: Boolean = true,
+    horizontalPadding: Dp = 0.dp,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val fill = if (isSelected) selectedBackgroundColor else backgroundColor
@@ -682,7 +715,8 @@ internal fun SymbolCategoryTab(
                 onLongClick = onLongClick,
                 onClick = onClick,
             )
-            .background(fill),
+            .background(fill)
+            .then(if (horizontalPadding > 0.dp) Modifier.padding(horizontal = horizontalPadding) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Text(name, color = if (isSelected) textColor else textColor.copy(alpha = 0.65f),

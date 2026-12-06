@@ -229,6 +229,12 @@ fun SettingsScreen(
                 onThemeChanged = onThemeChanged
             )
         }
+        composable(SettingsRoutes.KeyboardVisualStudio) {
+            KeyboardVisualStudioScreen(
+                onBack = { navController.popBackStack() },
+                onThemeChanged = onThemeChanged,
+            )
+        }
         composable(SettingsRoutes.Plugins) {
             PluginsSettingsContent(
                 onBack = { navController.popBackStack() },

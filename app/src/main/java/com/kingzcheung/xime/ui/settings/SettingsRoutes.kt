@@ -16,6 +16,7 @@ object SettingsRoutes {
     const val ModelMarketDetail = "model_market_detail/{modelId}"
     const val PluginDetail = "plugin_detail/{pluginId}"
     const val Theme = "theme"
+    const val KeyboardVisualStudio = "keyboard_visual_studio"
     const val KeyEffect = "key_effect"
     const val LayoutDisplay = "layout_display"
     const val Dictionary = "dictionary"

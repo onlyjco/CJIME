@@ -265,4 +265,94 @@ class SentenceEditPairLearningTest {
         assertTrue(store.loadRecords(rimeDir).isEmpty())
         assertFalse(store.forgetWord(rimeDir, "张三"))
     }
+
+    @Test
+    fun confirmedSentenceEditAutoCommitsOnlyOnMatchingRevisionChineseEncodingKey() {
+        val state = ConfirmedSentenceEditState(
+            sessionId = 701L,
+            schemaId = "double_pinyin_shoudao",
+            revision = 42L,
+            inputCode = "dakl",
+        )
+
+        // Matching Chinese encoding key (letter / Shift+letter / merged key) auto-commits first
+        assertTrue(
+            shouldAutoCommitConfirmedSentenceEdit(
+                confirmed = state,
+                sessionId = 701L,
+                schemaId = "double_pinyin_shoudao",
+                currentRevision = 42L,
+                isChinese = true,
+                isEncodingKey = true,
+            )
+        )
+
+        // Non-encoding keys (backspace, space, punctuation) must NOT auto-commit through this hook
+        assertFalse(
+            shouldAutoCommitConfirmedSentenceEdit(
+                confirmed = state,
+                sessionId = 701L,
+                schemaId = "double_pinyin_shoudao",
+                currentRevision = 42L,
+                isChinese = true,
+                isEncodingKey = false,
+            )
+        )
+
+        // ASCII mode must NOT auto-commit
+        assertFalse(
+            shouldAutoCommitConfirmedSentenceEdit(
+                confirmed = state,
+                sessionId = 701L,
+                schemaId = "double_pinyin_shoudao",
+                currentRevision = 42L,
+                isChinese = false,
+                isEncodingKey = true,
+            )
+        )
+
+        // After backspace / candidate select / clear, engine revision advances -> stale, no auto-commit
+        assertFalse(
+            shouldAutoCommitConfirmedSentenceEdit(
+                confirmed = state,
+                sessionId = 701L,
+                schemaId = "double_pinyin_shoudao",
+                currentRevision = 43L,
+                isChinese = true,
+                isEncodingKey = true,
+            )
+        )
+
+        // Switching input field or schema invalidates the confirmed lock
+        assertFalse(
+            shouldAutoCommitConfirmedSentenceEdit(
+                confirmed = state,
+                sessionId = 702L,
+                schemaId = "double_pinyin_shoudao",
+                currentRevision = 42L,
+                isChinese = true,
+                isEncodingKey = true,
+            )
+        )
+        assertFalse(
+            shouldAutoCommitConfirmedSentenceEdit(
+                confirmed = state,
+                sessionId = 701L,
+                schemaId = "rime_ice",
+                currentRevision = 42L,
+                isChinese = true,
+                isEncodingKey = true,
+            )
+        )
+        assertFalse(
+            shouldAutoCommitConfirmedSentenceEdit(
+                confirmed = null,
+                sessionId = 701L,
+                schemaId = "double_pinyin_shoudao",
+                currentRevision = 42L,
+                isChinese = true,
+                isEncodingKey = true,
+            )
+        )
+    }
 }

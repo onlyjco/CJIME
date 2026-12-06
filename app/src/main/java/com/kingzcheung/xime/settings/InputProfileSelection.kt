@@ -69,6 +69,12 @@ object InputProfileSelection {
     private fun variantId(entry: SchemaInfo): String = CyimeInputDefaults.companionNeeds(entry.schemaId)
         ?.firstOrNull { InputProfiles.describe(it).scheme == entry.profile.scheme } ?: entry.schemaId
 
+    private val JAPANESE_KANA_SCHEMES = setOf(InputScheme.ROMAJI, InputScheme.KANA)
+
+    private fun japaneseKanaPair(a: SchemaInfo, b: SchemaInfo): Boolean =
+        a.profile.language == InputLanguage.JAPANESE && b.profile.language == InputLanguage.JAPANESE &&
+            a.profile.scheme in JAPANESE_KANA_SCHEMES && b.profile.scheme in JAPANESE_KANA_SCHEMES
+
     /** 换到某布局后用的条目；[keepsScheme] 为假表示这个布局没有当前方案，只能换成它有的方案。 */
     data class LayoutSwitch(val entry: SchemaInfo, val keepsScheme: Boolean)
 
@@ -77,7 +83,9 @@ object InputProfileSelection {
         all: List<SchemaInfo> = entries): LayoutSwitch? {
         val offering = entries.filter { it.profile.mode == InputMode.KEYBOARD &&
             it.profile.language == current.profile.language && offers(it, layoutId, all) }
-        (offering.firstOrNull { it.schemaId == current.schemaId } ?: offering.firstOrNull { sameScheme(it, current) })
+        (offering.firstOrNull { it.schemaId == current.schemaId }
+            ?: offering.firstOrNull { sameScheme(it, current) }
+            ?: offering.firstOrNull { japaneseKanaPair(it, current) })
             ?.let { return LayoutSwitch(it, true) }
         return (offering.firstOrNull { it.profile.scheme == current.profile.scheme } ?: offering.firstOrNull())
             ?.let { LayoutSwitch(it, false) }

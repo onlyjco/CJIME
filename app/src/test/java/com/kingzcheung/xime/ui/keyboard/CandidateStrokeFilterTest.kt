@@ -14,6 +14,27 @@ class CandidateStrokeFilterTest {
         assertFalse(table.matches("王国", "hsp"))
         assertFalse(table.matches("未知", "h"))
     }
+    @Test fun binaryRoundTripPreservesSupplementaryPlaneAndAlternateStrokes() {
+        val extB = String(Character.toChars(0x20000)) // 𠀀
+        val source = CandidateStrokeTable(mapOf(
+            "王" to listOf("hhsh"),
+            "重" to listOf("phsh", "shsh"),
+            "雷" to listOf("hnzsnnnnszhsh"),
+            extB to listOf("hspnz"),
+        ))
+        val out = java.io.ByteArrayOutputStream()
+        source.writeBinary(out)
+        val decoded = CandidateStrokeTable.readBinary(java.io.ByteArrayInputStream(out.toByteArray()))
+        assertEquals(source.characterCount, decoded.characterCount)
+        assertEquals(source.strokeSequenceCount, decoded.strokeSequenceCount)
+        assertEquals(source.totalStrokeBytes, decoded.totalStrokeBytes)
+        assertTrue(decoded.matches("王国", "hhs"))
+        assertTrue(decoded.matches("重庆", "phsh"))
+        assertTrue(decoded.matches("重庆", "shsh"))
+        assertTrue(decoded.matches("雷雨", "hN"))
+        assertTrue(decoded.matches("${extB}字", "hspn"))
+        assertFalse(decoded.matches("${extB}字", "s"))
+    }
     @Test fun shortLeftDotMatchesBothDotAndAmbiguousShortFallingStroke() {
         val table = CandidateStrokeTable(mapOf("雷" to listOf("hnzsnnnnszhsh"), "某" to listOf("hpzs")))
         val shortLeft = listOf(Offset(40f, 0f), Offset(26f, 18f))

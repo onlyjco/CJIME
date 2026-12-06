@@ -70,6 +70,24 @@ import kotlinx.coroutines.launch
 private data class ClipboardMenuAnchor(val bounds: Rect = Rect.Zero, val occupied: List<Rect> = emptyList(),
     val preferSide: Boolean = true, val corner: Dp = 8.dp)
 
+/** 剪贴板/常用语面板在折叠态下的已知稳定高度（不含候选栏），防止关闭搜索首帧高度抖动引起右侧列宽跳变。 */
+internal val LocalClipboardCollapsedBoardHeightDp = staticCompositionLocalOf<Float?> { null }
+
+internal fun resolveClipboardBaseBoardHeightDp(
+    measuredHeightDp: Float,
+    measuredCollapsedHeightDp: Float,
+    expectedCollapsedBoardHeightDp: Float?,
+): Float {
+    if (expectedCollapsedBoardHeightDp != null && expectedCollapsedBoardHeightDp > 1f) {
+        return expectedCollapsedBoardHeightDp
+    }
+    return if (measuredCollapsedHeightDp > 0f) {
+        minOf(measuredHeightDp, measuredCollapsedHeightDp)
+    } else {
+        measuredHeightDp
+    }.coerceAtLeast(1f)
+}
+
 /** Corner of a record card; the long-press highlight uses the same one so its outline matches the card. */
 internal fun clipboardCardCorner(oneLine: Boolean): Dp = if (oneLine) 10.dp else 12.dp
 private data class ClipboardItemMenuAnchor(val card: ClipboardCard, val position: ClipboardMenuAnchor)
@@ -579,6 +597,8 @@ internal fun ClipboardBoardView(
     DisposableEffect(keyboard) { onDispose { keyboard?.attach(null) } }
     val showRightRail = showControls && searchChip && searchQuery == null
     val keySpacing = com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardKeyConfig().spacingFor("qwerty")
+    val clipboardMetricsHeightDp = LocalClipboardCollapsedBoardHeightDp.current
+        ?: LocalClipboardPanelExpansion.current?.let { (it.collapsedHeight - 44f).coerceAtLeast(1f) }
     Box(modifier.fillMaxSize().keyboardPanelBackground(colors.surface).testTag("clipboard-board")
         .onGloballyPositioned { boardCoordinates[0] = it }) {
         KeyboardKeySpacingScope(
@@ -587,6 +607,7 @@ internal fun ClipboardBoardView(
             allowShrink = false,
             applyGutter = showRightRail,
             growthSpacing = keySpacing,
+            metricsHeightDp = clipboardMetricsHeightDp,
         ) { bodyModifier ->
         CompositionLocalProvider(
             LocalKeyVisualPadding provides PaddingValues(
@@ -616,11 +637,14 @@ internal fun ClipboardBoardView(
         if (!isPanelExpanded && maxHeight.value > 0f) {
             measuredCollapsedHeight = maxHeight.value
         }
-        val baseBoardHeightDp = if (measuredCollapsedHeight > 0f) {
-            minOf(maxHeight.value, measuredCollapsedHeight)
-        } else {
-            maxHeight.value
-        }.coerceAtLeast(1f)
+        val expectedCollapsedBoardHeightDp = LocalClipboardCollapsedBoardHeightDp.current?.let { raw ->
+            (raw - if (showRightRail) KeyboardGridBottomMargin.value else 0f).coerceAtLeast(1f)
+        }
+        val baseBoardHeightDp = resolveClipboardBaseBoardHeightDp(
+            measuredHeightDp = maxHeight.value,
+            measuredCollapsedHeightDp = measuredCollapsedHeight,
+            expectedCollapsedBoardHeightDp = expectedCollapsedBoardHeightDp,
+        )
         val railGridHeightDp = (baseBoardHeightDp * 0.75f).coerceAtLeast(1f)
         val railColumns = symbolGridGeometry(maxWidth.value, railGridHeightDp).columns
         val leftWeight = (railColumns - 1).toFloat().coerceAtLeast(1f)

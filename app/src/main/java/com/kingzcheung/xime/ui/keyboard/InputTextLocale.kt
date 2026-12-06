@@ -20,6 +20,7 @@ internal fun inputTextLocaleTag(language: InputLanguage, scheme: InputScheme, tr
         InputLanguage.CHINESE ->
             if (scheme == InputScheme.ZHUYIN || scheme == InputScheme.CANGJIE || traditionalOutput) "zh-TW" else "zh-CN"
         InputLanguage.CANTONESE -> "zh-HK"
+        InputLanguage.JAPANESE -> "ja-JP"
         else -> null
     }
 

@@ -39,6 +39,10 @@ using namespace rime;
 // All access belongs to the serialized Rime engine, including initialization.
 std::set<std::string> hidden;
 std::string hidden_path;
+std::set<std::string> demoted_zh;
+std::string demoted_zh_path;
+constexpr size_t kMaxDemotedZh = 2000;
+constexpr size_t kDemotedZhAfterCount = 4;
 thread_local Context* omission_context = nullptr;
 thread_local bool omission_inserted = false;
 // The refresh after a pause put a completion of the last syllable first (TailCompletion).
@@ -277,7 +281,7 @@ class PolicyTranslation : public Translation {
                     Prism* spatial_prism = nullptr,
                     const std::string& spatial_delimiters = std::string(),
                     size_t seg_start = 0)
-      : source_(source), end_(input.size()), drop_corrections_(drop_corrections),
+      : source_(source), end_(input.size()), numeric_(numeric), drop_corrections_(drop_corrections),
         merged_corrections_(merged_corrections) {
     // Bound the work independently of dictionary size. This is native candidate
     // identity-preserving ordering, not a separate UI list with stale indices.
@@ -327,6 +331,9 @@ class PolicyTranslation : public Translation {
       if (numeric || !p || As<Sentence>(p) || p->end() != end_) return false;
       const auto& entry = p->entry();
       if (!entry.IsPredictiveMatch() || entry.commit_count > 0) return false;
+      // 既经过拼写纠错、又比当前编码多补出字的预测词（如双拼 4 音节靠邻键纠错再补出 5 字「软件是什么」），
+      // 不插队到精准匹配的整句/词前面。
+      if (Corrected(p)) return true;
       const size_t total_han = HanCharacters(p->text()).size();
       const size_t extra = entry.code.size() > entry.matching_code_size
           ? entry.code.size() - entry.matching_code_size : 0;
@@ -467,6 +474,7 @@ class PolicyTranslation : public Translation {
       });
       if (has_mixed) {
         an<Phrase> best_cn;
+        an<Phrase> best_uncorrected_full_cn;
         bool has_exact_en = false;
         for (const auto& c : head_) {
           if (c->type() == "mixed") continue;
@@ -474,19 +482,22 @@ class PolicyTranslation : public Translation {
               (c->text() == input || SameWordOtherCase(c, input, 0, end_))) {
             has_exact_en = true;
           }
-          if (!best_cn) {
-            const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
-            if (p && p->end() == end_ && !HanCharacters(p->text()).empty()) {
-              best_cn = p;
+          const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
+          if (p && p->end() == end_ && !HanCharacters(p->text()).empty()) {
+            if (!best_cn) best_cn = p;
+            if (!best_uncorrected_full_cn && !Corrected(p) &&
+                (SpellingCoverage(p) >= 1.0 || p->spelt_in_full())) {
+              best_uncorrected_full_cn = p;
             }
           }
         }
         // Rime's lv4 index caps quality_len at 3 syllables, so 4+ syllable words inside a full-spelled
         // sentence (e.g. 编辑界面弄好了之后吧) need spelt_in_full() in addition to SpellingCoverage >= 1.0.
-        const bool has_full_cn = best_cn != nullptr &&
-            (SpellingCoverage(best_cn) >= 1.0 || best_cn->spelt_in_full()) &&
-            !Corrected(best_cn);
-        const bool has_strong_cn_phrase = has_full_cn && !As<Sentence>(best_cn);
+        const bool has_full_cn = best_uncorrected_full_cn != nullptr;
+        const bool has_any_full_cn = has_full_cn ||
+            (best_cn != nullptr && (SpellingCoverage(best_cn) >= 1.0 || best_cn->spelt_in_full()));
+        const bool has_strong_cn_phrase = best_cn != nullptr && !As<Sentence>(best_cn) &&
+            !Corrected(best_cn) && (SpellingCoverage(best_cn) >= 1.0 || best_cn->spelt_in_full());
 
         CandidateList lead_mixed, second_mixed, others;
         for (const auto& c : head_) {
@@ -504,8 +515,9 @@ class PolicyTranslation : public Translation {
               // yield #1 to whole-input Chinese dictionary/user phrases.
               can_lead = !has_strong_cn_phrase && !has_exact_en;
             } else if (q >= 1000.75) {
-              // Q_EXACT_AMBIG_WEAK (2..5-letter non-memory dict word or Lua-demoted): cap at #2 when Chinese reads full input.
-              can_lead = !has_full_cn && !has_exact_en;
+              // Q_EXACT_AMBIG_WEAK (2..5-letter non-memory dict word or Lua-demoted): cap at #2 whenever
+              // Chinese reads full input (including single-key neighbor-corrected full Chinese sentences).
+              can_lead = !has_any_full_cn && !has_exact_en;
             } else if (q >= 1000.25) {
               // Q_COMPLETION_CLEAR: trailing English completion may lead only when neither Chinese nor exact English reads full input.
               can_lead = !has_full_cn && !has_exact_en;
@@ -1045,6 +1057,24 @@ class PolicyTranslation : public Translation {
       }
     }
     if (particles) particles->Promote(input, particle_start, head_, hidden, seen_);
+    if (!demoted_zh.empty() && head_.size() > 1) {
+      CandidateList out, held;
+      out.reserve(head_.size());
+      size_t emitted = 0;
+      for (auto& c : head_) {
+        if (emitted < kDemotedZhAfterCount && demoted_zh.count(c->text())) {
+          held.push_back(std::move(c));
+          continue;
+        }
+        out.push_back(std::move(c));
+        if (++emitted == kDemotedZhAfterCount && !held.empty()) {
+          for (auto& h : held) out.push_back(std::move(h));
+          held.clear();
+        }
+      }
+      for (auto& h : held) out.push_back(std::move(h));
+      head_ = std::move(out);
+    }
     Advance();
   }
   bool Next() override { current_.reset(); Advance(); return !exhausted(); }
@@ -1110,6 +1140,16 @@ class PolicyTranslation : public Translation {
         }
       }
     }
+    // 26 键长串输入中的短前缀词（end < end_）：若非用户自造词且同时纠正了 2 个及以上音节
+    // （如 7 音节长句里 3 字前缀连改两个声母凑出「主任级」），直接过滤；保留整串词和单键纠错前缀。
+    if (!numeric_ && !merged_corrections_ && cand->start() == 0 && cand->end() < end_) {
+      if (const auto p = As<Phrase>(Candidate::GetGenuineCandidate(cand))) {
+        if (!As<Sentence>(p) && p->type() != "user_phrase" && p->entry().commit_count == 0) {
+          const auto& marks = p->correction_marks();
+          if (std::count(marks.begin(), marks.end(), '=') >= 2) return nullptr;
+        }
+      }
+    }
     // Keep the engine's complete predictive word and identity. Trimming to the
     // matched prefix discarded precisely the completion the user could select.
     if (hidden.count(cand->text()) || !seen_.insert(cand->text()).second) return nullptr;
@@ -1129,6 +1169,7 @@ class PolicyTranslation : public Translation {
   }
   an<Translation> source_;
   size_t end_, position_ = 0, tail_position_ = 0;
+  bool numeric_ = false;
   bool drop_corrections_ = false;
   bool merged_corrections_ = false;
   bool merged_corrected_whole_ = false;
@@ -1524,8 +1565,59 @@ void InitializeCandidatePolicy(const std::string& user_dir) {
   hidden_path = user_dir + "/cyime-hidden-candidates.txt";
   std::ifstream preferences(hidden_path);
   while (std::getline(preferences, line)) if (!line.empty()) hidden.insert(line);
+  demoted_zh.clear();
+  demoted_zh_path = user_dir + "/cyime_zh_demoted.txt";
+  std::ifstream demoted_in(demoted_zh_path);
+  while (std::getline(demoted_in, line)) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    if (!line.empty() && demoted_zh.size() < kMaxDemotedZh) demoted_zh.insert(line);
+  }
   Registry::instance().Register("cyime_candidate_policy", new Component<CandidatePolicy>());
   pins::Initialize(user_dir);
+}
+
+namespace {
+bool StoreDemotedZh(const std::set<std::string>& next) {
+  if (demoted_zh_path.empty()) return false;
+  const std::string pending = demoted_zh_path + ".tmp";
+  {
+    std::ofstream out(pending, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    for (const auto& item : next) out << item << '\n';
+    out.flush();
+    if (!out) return false;
+  }
+  if (std::rename(pending.c_str(), demoted_zh_path.c_str()) != 0) {
+    std::remove(demoted_zh_path.c_str());
+    if (std::rename(pending.c_str(), demoted_zh_path.c_str()) != 0) {
+      std::remove(pending.c_str());
+      return false;
+    }
+  }
+  demoted_zh = next;
+  return true;
+}
+}  // namespace
+
+bool DemoteZhCandidate(const std::string& text) {
+  if (text.empty() || text.find_first_of("\r\n\t") != std::string::npos) return false;
+  if (HanCharacters(text).size() < 2) return false;
+  if (demoted_zh.count(text)) return true;
+  auto next = demoted_zh;
+  while (next.size() >= kMaxDemotedZh && !next.empty()) next.erase(next.begin());
+  next.insert(text);
+  return StoreDemotedZh(next);
+}
+
+bool UndemoteZhCandidate(const std::string& text) {
+  if (text.empty() || !demoted_zh.count(text)) return false;
+  auto next = demoted_zh;
+  next.erase(text);
+  return StoreDemotedZh(next);
+}
+
+bool IsZhCandidateDemoted(const std::string& text) {
+  return !text.empty() && demoted_zh.count(text) > 0;
 }
 
 bool HideCandidate(const std::string& text) {

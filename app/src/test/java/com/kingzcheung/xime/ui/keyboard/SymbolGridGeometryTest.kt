@@ -36,4 +36,24 @@ class SymbolGridGeometryTest {
         }
         assertTrue(emojiGridGeometry(760f, 148f).columns > emojiGridGeometry(372f, 148f).columns)
     }
+
+    @Test fun emojiGridKeepsFixedColumnsAndSpacingWhileIconFontScales() {
+        val compact = emojiGridGeometry(372f, 180f, sizeScale = 0.75f)
+        val normal = emojiGridGeometry(372f, 180f, sizeScale = 1.0f)
+        val large = emojiGridGeometry(372f, 180f, sizeScale = 1.45f)
+        assertEquals(normal.columns, compact.columns)
+        assertEquals(normal.columns, large.columns)
+        assertEquals(normal.rowHeightDp, compact.rowHeightDp, 0.001f)
+        assertEquals(normal.rowHeightDp, large.rowHeightDp, 0.001f)
+
+        val smallIcon = emojiIconFontSp(normal.rowHeightDp, 0.75f, cellWidthDp = 44f)
+        val normalIcon = emojiIconFontSp(normal.rowHeightDp, 1.0f, cellWidthDp = 44f)
+        val largeIcon = emojiIconFontSp(normal.rowHeightDp, 1.5f, cellWidthDp = 44f)
+        val fillIcon = emojiIconFontSp(normal.rowHeightDp, 2.2f, cellWidthDp = 44f)
+        assertTrue(smallIcon < normalIcon)
+        assertTrue(normalIcon < largeIcon)
+        assertTrue(largeIcon < fillIcon)
+        assertTrue("Max scale fills cell closely", fillIcon >= minOf(normal.rowHeightDp, 44f) * 0.90f)
+        assertTrue("Max icon stays within fixed cell bounds", fillIcon <= minOf(normal.rowHeightDp, 44f) * 0.96f)
+    }
 }

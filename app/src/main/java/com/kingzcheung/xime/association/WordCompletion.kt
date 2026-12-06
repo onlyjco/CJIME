@@ -131,7 +131,11 @@ internal object WordCompletion {
 
     fun file(context: Context, language: LetterLanguage): File? {
         val model = language.wordsModel ?: return null
-        return File(com.kingzcheung.xime.model.ModelStorage.getModelDir(context, model), language.wordsFile!!)
+        val wordsFile = language.wordsFile ?: return null
+        // 优先读取随小语种方案包离线导入到 rime/ 目录的词表；不存在时再回退到模型下载目录。
+        val imported = File(com.kingzcheung.xime.settings.SchemaManager.getRimeDir(context), wordsFile)
+        if (imported.isFile && imported.length() > 0L) return imported
+        return File(com.kingzcheung.xime.model.ModelStorage.getModelDir(context, model), wordsFile)
     }
 
     fun isInstalled(context: Context, language: LetterLanguage): Boolean =

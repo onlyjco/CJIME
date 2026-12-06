@@ -197,7 +197,11 @@ onKeyPressDown: ((String) -> Unit)?,
     // 键缝动效的光层（默认关，关着时是 null）。
     val gapLight = rememberKeyGapLight()
 
-    CompositionLocalProvider(LocalKeyCornerRadius provides keyCornerRadius, LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
+    val strokeScopedCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        .withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_STROKE)
+    CompositionLocalProvider(
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides strokeScopedCustomStyle,
+        LocalKeyCornerRadius provides keyCornerRadius, LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
         LocalKeyGapLight provides gapLight) {
     Box(
         modifier = modifier
@@ -468,6 +472,10 @@ private fun StrokeKeyboardContent(
             modifier = Modifier.fillMaxHeight().weight(NineGridFrame.SIDE),
             verticalArrangement = Arrangement.Top
         ) {
+            val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+            val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+            val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, keyBackgroundColor, keyTextColor)
+            val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
@@ -475,10 +483,10 @@ private fun StrokeKeyboardContent(
                     .padding(scaledKeyVisualPadding())
                     // 键缝动效：左栏不是键，按它不画；登记位置是为了线能绕着它走。
                     .then(keyGapLightSource(GapLightKind.NONE))
-                    .then(symbolPanelShadowModifier)
+                    .then(if (railBorderless) Modifier else symbolPanelShadowModifier)
                     .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-                    .background(frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
-                    .then(if (KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(keyTextColor)) else Modifier)
+                    .background(railSkinBg ?: frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
+                    .then(if (!railBorderless && KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(keyTextColor)) else Modifier)
             ) {
                 // 和九键左栏一样：一屏四格，多出的上下滑，右缘有滚动条；末尾一格「编辑」打开「按键符号 → 笔画侧栏」（11-18 贡献者）。
                 BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -519,6 +527,7 @@ private fun StrokeKeyboardContent(
         }
 
         // ── 第2列：笔画键区 ──
+        val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
         Column(
             modifier = Modifier.fillMaxHeight().weight(NineGridFrame.MAIN),
         ) {
@@ -529,6 +538,8 @@ private fun StrokeKeyboardContent(
                 ) {
                     row.forEach { key ->
                         val tap = strokeTapFor(key, KeysConfigHelper.getStrokeKeyGesture(key.id)?.tap)
+                        val strokeStyleId = com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(text = tap.label)
+                        val keyWeight = if (customKeyStyle.isActive) customKeyStyle.widthScaleFor(strokeStyleId) else 1f
                         val onClick: () -> Unit = {
                             when (val action = tap.action) {
                                 // ，。这类符号走和左栏一样的上屏路：打着笔画时先上屏高亮的候选再接符号（11-18 贡献者），
@@ -547,7 +558,7 @@ private fun StrokeKeyboardContent(
                             onPress = onPress,
                             backgroundColor = keyBackgroundColor,
                             textColor = keyTextColor,
-                            modifier = Modifier.weight(1f).testTag("stroke-key:${key.id}"),
+                            modifier = Modifier.weight(keyWeight).testTag("stroke-key:${key.id}"),
                             shadowEnabled = shadowEnabled,
                             shadowElevation = shadowElevation,
                             shadowShapeRadius = shadowShapeRadius,
@@ -561,7 +572,7 @@ private fun StrokeKeyboardContent(
                             onPress = onPress,
                             backgroundColor = keyBackgroundColor,
                             textColor = keyTextColor,
-                            modifier = Modifier.weight(1f).testTag("stroke-key:${key.id}"),
+                            modifier = Modifier.weight(keyWeight).testTag("stroke-key:${key.id}"),
                             shadowEnabled = shadowEnabled,
                             shadowElevation = shadowElevation,
                             shadowShapeRadius = shadowShapeRadius,
@@ -578,7 +589,7 @@ private fun StrokeKeyboardContent(
                 KeyboardModeKey(
                     slot = 2, onKeyPress = onKeyPress,
                     backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
-                    modifier = Modifier.weight(NineGridFrame.BOTTOM_MODE), onKeyPressDown = onKeyPressDown,
+                    modifier = Modifier.weight(NineGridFrame.BOTTOM_MODE * customKeyStyle.widthScaleFor("number")), onKeyPressDown = onKeyPressDown,
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                 )
                 StrokeSpaceButton(
@@ -586,7 +597,7 @@ private fun StrokeKeyboardContent(
                     onKeyPressDown = onKeyPressDown,
                     backgroundColor = keyBackgroundColor,
                     textColor = keyTextColor,
-                    modifier = Modifier.weight(NineGridFrame.BOTTOM_SPACE),
+                    modifier = Modifier.weight(NineGridFrame.BOTTOM_SPACE * customKeyStyle.widthScaleFor("space")),
                     shadowEnabled = shadowEnabled,
                     shadowElevation = shadowElevation,
                     shadowShapeRadius = shadowShapeRadius,
@@ -596,7 +607,7 @@ private fun StrokeKeyboardContent(
                     icon = rememberVectorPainter(Icons.Default.Language),
                     onClick = { onKeyPress("ime_switch") },
                     backgroundColor = specialKeyBackgroundColor, iconColor = specialKeyTextColor,
-                    modifier = Modifier.weight(NineGridFrame.BOTTOM_LANGUAGE),
+                    modifier = Modifier.weight(NineGridFrame.BOTTOM_LANGUAGE * customKeyStyle.widthScaleFor("language")),
                     onPress = { onKeyPressDown?.invoke("ime_switch") },
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                 )
@@ -734,13 +745,20 @@ private fun StrokeSymbolItem(
     val currentOnRelease by rememberUpdatedState(keyReleaseOrShared(null, onPress != null))
     // 面板样式与九键左栏（CandidateItem）一致：条目自身透明、按压时垫底层加深，
     // 圆角/阴影由外层面板统一负责
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, backgroundColor, textColor)
+    val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .background(if (isPressed) frostedKeyColor(
-                backgroundColor, textColor, LocalKeyboardInputPreferences.current.frostedGlass,
-                legacyStateColor = backgroundColor.copy(alpha = 0.7f), pressed = true,
-            ) else Color.Transparent)
+            .background(if (isPressed) {
+                if (railBorderless) textColor.copy(alpha = 0.14f)
+                else frostedKeyColor(
+                    backgroundColor, textColor, LocalKeyboardInputPreferences.current.frostedGlass,
+                    legacyStateColor = backgroundColor.copy(alpha = 0.7f), pressed = true,
+                )
+            } else Color.Transparent)
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     isPressed = true

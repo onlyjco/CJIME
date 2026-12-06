@@ -6,6 +6,7 @@ import java.security.MessageDigest
 // The adapted schema lives in src/main/assets/rime_chinese/stroke.schema.yaml; only the table is generated here.
 val strokeRevision = "1e8fff9b9494ddec23b0cbc526bcfd8171a6fd48"
 val strokeDictSha = "b3e93dce89c185f45c3d6e189b86b3a8626913352cc85e1094c786579a665791"
+val strokeAssetsDir = layout.buildDirectory.dir("generated/stroke-assets")
 val strokeAssetRoot = layout.buildDirectory.dir("generated/stroke-assets/rime_chinese")
 /** 笔画词表收词的最低词频：雾凇 base 里两到四字、词频不低于它的约十四万个词（明目张胆 21510、巅峰对决 1105 都在）。 */
 val STROKE_PHRASE_MIN_WEIGHT = 1000L
@@ -22,12 +23,12 @@ val prepareStrokeDictionary by tasks.registering {
     description = "Fetch the pinned rime-stroke table and rank it by simplified Chinese character frequency"
     inputs.property("revision", strokeRevision)
     inputs.property("sha256", strokeDictSha)
-    inputs.property("policy", 2)
+    inputs.property("policy", 3)
     val charWeights = file("data/rime_ice_8105_weights.tsv.gz")
     inputs.file(charWeights)
     val wordWeights = file("data/rime_ice_base_weights.tsv.gz")
     inputs.file(wordWeights)
-    outputs.dir(strokeAssetRoot)
+    outputs.dir(strokeAssetsDir)
     doLast {
         val source = File(rootProject.projectDir, ".gradle/stroke-data/$strokeRevision.stroke.dict.yaml")
         if (!source.isFile || strokeSha(source) != strokeDictSha) {
@@ -92,7 +93,56 @@ val prepareStrokeDictionary by tasks.registering {
             out.append(text).append('\t').append(fields[1]).append('\t').append(weight).append('\n')
         }
         check(body && kept > 40000 && ranked > 8000) { "Unexpected stroke table: rows=$kept ranked=$ranked" }
-        File(root, "stroke.dict.yaml").writeText(out.toString())
+        val strokeYamlText = out.toString()
+        File(root, "stroke.dict.yaml").writeText(strokeYamlText)
+
+        // 供 CandidateStrokeTable 直接加载的扁平二进制（位于 stroke/ 下，不进 rime_chinese 部署目录）：
+        // 按 Unicode 码点升序存 IntArray + 偏移 IntArray + 连续 ASCII 字节，常驻 Java 堆仅 ~1.0 MiB。
+        val byCodePoint = java.util.TreeMap<Int, MutableList<String>>()
+        strokeYamlText.lineSequence().forEach { line ->
+            val fields = line.split('\t', limit = 3)
+            if (fields.size >= 2 && fields[0].isNotEmpty() && fields[1].isNotEmpty() &&
+                fields[1].all { it in "hspnz" }) {
+                val cp = fields[0].codePointAt(0)
+                if (Character.charCount(cp) == fields[0].length) {
+                    byCodePoint.getOrPut(cp) { mutableListOf() }.add(fields[1])
+                }
+            }
+        }
+        val charCount = byCodePoint.size
+        var strokeCount = 0
+        var byteCount = 0
+        for (list in byCodePoint.values) {
+            strokeCount += list.size
+            for (s in list) byteCount += s.length
+        }
+        val binDir = File(strokeAssetsDir.get().asFile, "stroke").apply { mkdirs() }
+        java.io.DataOutputStream(java.io.BufferedOutputStream(File(binDir, "candidate_stroke_v1.bin").outputStream())).use { dos ->
+            dos.writeInt(0x43535431) // "CST1"
+            dos.writeInt(charCount)
+            dos.writeInt(strokeCount)
+            dos.writeInt(byteCount)
+            for (cp in byCodePoint.keys) dos.writeInt(cp)
+            var sOff = 0
+            for (list in byCodePoint.values) {
+                dos.writeInt(sOff)
+                sOff += list.size
+            }
+            dos.writeInt(sOff)
+            var bOff = 0
+            for (list in byCodePoint.values) {
+                for (s in list) {
+                    dos.writeInt(bOff)
+                    bOff += s.length
+                }
+            }
+            dos.writeInt(bOff)
+            for (list in byCodePoint.values) {
+                for (s in list) {
+                    for (i in s.indices) dos.writeByte(s[i].code)
+                }
+            }
+        }
 
         // 笔画分词打词（用户 11-09 录屏：每个字只打头几笔、用分词键隔开，出不了词）。
         // 码表只有单字，这里另生成一张词表：雾凇 base 词库里两到四字的常用词，编码是每个字的第一笔；

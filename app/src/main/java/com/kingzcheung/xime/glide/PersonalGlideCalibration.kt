@@ -127,15 +127,34 @@ object PersonalGlideCalibration {
     fun offsetRevision(): Long = offsetRevisionCounter.get()
     fun paramsRevision(): Long = paramsRevisionCounter.get()
 
-    fun bucketFor(keys: Map<Char, LetterKeyRect>): String {
-        if (keys.isEmpty()) return "p"
+    /**
+     * 按键盘朝向及是否启用自定义字母键宽分桶（p / l / p_cw / l_cw），
+     * 防止在视觉工坊里微调单键宽度或测试还原期间，把偏移样本混写进标准 26 键校准桶。
+     */
+    fun bucketFor(keys: Map<Char, LetterKeyRect>, customWidths: Boolean = false): String {
+        if (keys.isEmpty()) return if (customWidths) "p_cw" else "p"
         val minX = keys.values.minOf { it.x }
         val maxX = keys.values.maxOf { it.x + it.width }
         val minY = keys.values.minOf { it.y }
         val maxY = keys.values.maxOf { it.y + it.height }
         val w = maxX - minX
         val h = maxY - minY
-        return if (h > 0f && w / h > 2.35f) "l" else "p"
+        val base = if (h > 0f && w / h > 2.35f) "l" else "p"
+        val uneven = customWidths || hasUnevenLetterWidths(keys)
+        return if (uneven) "${base}_cw" else base
+    }
+
+    private fun hasUnevenLetterWidths(keys: Map<Char, LetterKeyRect>): Boolean {
+        var minW = Float.POSITIVE_INFINITY
+        var maxW = 0f
+        var count = 0
+        for ((ch, rect) in keys) {
+            if (ch !in 'a'..'z' || !rect.width.isFinite() || rect.width <= 0f) continue
+            if (rect.width < minW) minW = rect.width
+            if (rect.width > maxW) maxW = rect.width
+            count++
+        }
+        return count >= 20 && minW.isFinite() && maxW > minW * 1.06f
     }
 
     @Synchronized
@@ -662,7 +681,9 @@ object PersonalGlideCalibration {
         ensureLoaded(dir)
         val isPinyin = isPinyinSchemaKey(schemaKey)
         val scopedBaseline = if (isPinyin) currentPinyinParams else currentDpParams
-        val targetSamples = samples.filter { it.schema == schemaKey && it.code.length >= 4 }.takeLast(200)
+        val targetSamples = samples.filter {
+            it.schema == schemaKey && it.code.length >= 4 && !it.bucket.endsWith("_cw")
+        }.takeLast(200)
         if (targetSamples.size < 12) {
             val r = evaluateSamples(targetSamples, keyboard, syllables, scopedBaseline)
             return TuneResult(targetSamples.size, r.first, r.first, r.second, r.second, updated = false)
@@ -1239,7 +1260,12 @@ object PersonalGlideCalibration {
                 appendLine("暂无键位偏移记录（多确认几次滑行上屏后自动出现）")
             } else {
                 flatOffsets.forEach { (bucket, ch, off) ->
-                    val bName = if (bucket == "l") "横" else "竖"
+                    val bName = when (bucket) {
+                        "l" -> "横"
+                        "l_cw" -> "横(自定宽)"
+                        "p_cw" -> "竖(自定宽)"
+                        else -> "竖"
+                    }
                     val dirX = if (abs(off.dx) < 0.01f) "居中" else if (off.dx > 0f) "偏右${"%.2f".format(off.dx)}" else "偏左${"%.2f".format(-off.dx)}"
                     val dirY = if (abs(off.dy) < 0.01f) "居中" else if (off.dy > 0f) "偏下${"%.2f".format(off.dy)}" else "偏上${"%.2f".format(-off.dy)}"
                     appendLine("  [$bName] '$ch': $dirX, $dirY (${off.count}次)")

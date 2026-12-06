@@ -275,7 +275,11 @@ private fun T9KeyboardSwipeOverlay(
     KeyGapLightMode(gapLight, uiState.isAsciiMode to uiState.inputProfile)
     KeyGapLightUncover(gapLight)
 
-    CompositionLocalProvider(LocalKeyCornerRadius provides keyCornerRadius, LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
+    val t9ScopedCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        .withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_T9)
+    CompositionLocalProvider(
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides t9ScopedCustomStyle,
+        LocalKeyCornerRadius provides keyCornerRadius, LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
         LocalT9GlideKeys provides glideKeys,
         LocalKeyGapLight provides gapLight) {
     Box(
@@ -533,6 +537,10 @@ private fun T9KeyboardContent(
                 .weight(NineGridFrame.SIDE).testTag("t9-left-rail"),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
+            val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+            val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+            val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, keyBackgroundColor, keyTextColor)
+            val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxHeight()
@@ -540,10 +548,10 @@ private fun T9KeyboardContent(
                     .padding(scaledKeyVisualPadding())
                     // 键缝动效：左边这块面板不是键，按它不画；登记位置是为了线能绕着它走、半透明时光不从它底下透出来。
                     .then(keyGapLightSource(GapLightKind.NONE))
-                    .then(candidateShadowModifier)
+                    .then(if (railBorderless) Modifier else candidateShadowModifier)
                     .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-                    .background(frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
-                    .then(if (KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(keyTextColor)) else Modifier)
+                    .background(railSkinBg ?: frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
+                    .then(if (!railBorderless && KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(keyTextColor)) else Modifier)
             ) {
                 val showCandidates = controller.leftPanelState != T9InputController.LeftPanelState.IDLE
                 // 左栏只关心高亮候选的第一个音节：只读这一项，候选换了但音节没变（多数按键）时左栏不跟着重组。
@@ -646,7 +654,9 @@ private fun T9KeyboardContent(
                     swipes = swipesFor("1"),
 
                     digit = "1", letters = "分词", flickDigitLongPress = true,
-                    ctrlShortcutLetter = com.kingzcheung.xime.keyboard.CtrlShortcuts.t9Letter('1'),
+                    ctrlShortcutLetter = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveT9Letter(
+                        '1', LocalKeyboardInputPreferences.current.t9CtrlShortcuts
+                    ),
                     onSwipeStateChange = onSwipeStateChange,
                     onClick = { if (callbacks.onPreeditKeyInput?.invoke("1") != true) controller.onDigitPressed("1") },
                     backgroundColor = keyBackgroundColor, textColor = keyTextColor,
@@ -969,6 +979,7 @@ internal fun T9MergedEnterKey(
         followSymbolSwipeDirection = true,
         gapLight = GapLightKind.SWEEP,
         shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+        styleKeyIdOverride = "enter",
     )
 }
 
@@ -1087,7 +1098,9 @@ internal fun T9DigitKey(
         shadowEnabled = shadowEnabled,
         shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,
-        ctrlShortcutLetter = digit.singleOrNull()?.let(com.kingzcheung.xime.keyboard.CtrlShortcuts::t9Letter),
+        ctrlShortcutLetter = digit.singleOrNull()?.let {
+            com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveT9Letter(it, inputPreferences.t9CtrlShortcuts)
+        },
     )
 }
 
@@ -1128,13 +1141,20 @@ internal fun T9CandidateItem(
     val currentOnPress by rememberUpdatedState(onPress)
     // 和字母键一样松手也给「按键抬起震动」（用户 11-23：九键抬起震动无效）。
     val currentOnRelease by rememberUpdatedState(keyReleaseOrShared(null, onPress != null))
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, backgroundColor, textColor)
+    val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .background(if (isPressed) frostedKeyColor(
-                backgroundColor, textColor, LocalKeyboardInputPreferences.current.frostedGlass,
-                legacyStateColor = backgroundColor.copy(alpha = 0.7f), pressed = true,
-            ) else Color.Transparent)
+            .background(if (isPressed) {
+                if (railBorderless) textColor.copy(alpha = 0.14f)
+                else frostedKeyColor(
+                    backgroundColor, textColor, LocalKeyboardInputPreferences.current.frostedGlass,
+                    legacyStateColor = backgroundColor.copy(alpha = 0.7f), pressed = true,
+                )
+            } else Color.Transparent)
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     isPressed = true
@@ -1330,13 +1350,23 @@ internal fun ResetKey(
     // 和字母键一样松手也给「按键抬起震动」（用户 11-23：九键抬起震动无效）。
     val currentOnRelease by rememberUpdatedState(keyReleaseOrShared(null, onPress != null))
     val density = LocalDensity.current
-    val shape = RoundedCornerShape(KeyShapes.current.radius(shadowShapeRadius))
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val customSkin = customStyle.resolveSkinColors("reset", customStyleDark, backgroundColor, textColor)
+    val resetSkinImageFile = customStyle.resolveKeyImageFile("reset", customStyleDark)
+    val resetSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(resetSkinImageFile)
+    val resetSkinImageAlpha = customStyle.resolveKeyImageAlpha("reset", customStyleDark)
+    val effectiveResetBg = customSkin?.first ?: backgroundColor
+    val effectiveResetText = customSkin?.second ?: textColor
+    val resetCornerRadius = customStyle.resolveCornerRadius("reset", KeyShapes.current.radius(shadowShapeRadius))
+    val shape = RoundedCornerShape(resetCornerRadius)
+    val resetPadding = customStyle.resolveVisualPadding("reset", scaledKeyVisualPadding())
+    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, effectiveResetBg, frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveResetBg.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
             val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
-            val color = crispShadowColor(backgroundColor)
+            val color = crispShadowColor(effectiveResetBg)
             Modifier.drawBehind {
                 drawRoundRect(
                     color = color,
@@ -1347,6 +1377,13 @@ internal fun ResetKey(
             }
         } else Modifier
     }
+    val resetBgFill = if (customSkin != null) {
+        customSkinStateFill(effectiveResetBg, effectiveResetText, isPressed = isPressed, useAlphaFade = true)
+    } else frostedKeyColor(
+        backgroundColor, textColor, frostedGlass,
+        legacyStateColor = if (isPressed) backgroundColor.copy(alpha = 0.7f) else backgroundColor,
+        pressed = isPressed,
+    )
 
     BoxWithConstraints(
         modifier = modifier
@@ -1360,14 +1397,27 @@ internal fun ResetKey(
                     currentOnRelease?.invoke()
                 }, onTap = { currentOnClick() })
             }
-            .padding(scaledKeyVisualPadding())
+            .padding(resetPadding)
             .keyGlow(Modifier.then(shadowModifier)
             .clip(shape)
-            .background(frostedKeyColor(
-                backgroundColor, textColor, frostedGlass,
-                legacyStateColor = if (isPressed) backgroundColor.copy(alpha = 0.7f) else backgroundColor,
-                pressed = isPressed,
-            ))), contentAlignment = Alignment.Center
+            .background(resetBgFill)
+            .then(if (resetSkinImage != null) {
+                Modifier.drawBehind {
+                    val srcW = resetSkinImage.width.toFloat().coerceAtLeast(1f)
+                    val srcH = resetSkinImage.height.toFloat().coerceAtLeast(1f)
+                    val fillScale = maxOf(size.width / srcW, size.height / srcH)
+                    val drawW = (srcW * fillScale).toInt().coerceAtLeast(1)
+                    val drawH = (srcH * fillScale).toInt().coerceAtLeast(1)
+                    val dx = ((size.width - drawW) / 2f).toInt()
+                    val dy = ((size.height - drawH) / 2f).toInt()
+                    drawImage(
+                        image = resetSkinImage,
+                        dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy),
+                        dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
+                        alpha = (resetSkinImageAlpha * (if (isPressed) 0.78f else 1f)).coerceIn(0f, 1f),
+                    )
+                }
+            } else Modifier), applyMaterial = resetSkinImage != null || effectiveResetBg.alpha > 0.01f), contentAlignment = Alignment.Center
     ) {
         val contentScale = keyContentScale(maxWidth.value, maxHeight.value)
         // 与退格键同一套：提示字 10 号、图标基准 FunctionIconSize（紧凑模式也不另缩小）。
@@ -1377,16 +1427,21 @@ internal fun ResetKey(
         Icon(
             imageVector = Icons.Default.Refresh,
             contentDescription = "重输",
-            tint = textColor,
+            tint = effectiveResetText,
             modifier = Modifier.size((backspaceIconSize * ResetIconGlyphScale).dp)
         )
 
         // 键太矮放不下时只留图标，文字不能压在图标上。字形与退格同高，按退格的图标框判断，两键同时藏或同时显示。
         if (!compactMode && !LocalKeyboardInputPreferences.current.hideFunctionKeyHints &&
             KeyboardKeyMetrics.hintClearsIcon(hintOffset, hintSize, density.fontScale, backspaceIconSize)) {
+            val resetCornerOpacity = LocalKeyboardInputPreferences.current.cornerHintOpacity
+            val resetSubColor = customStyle.paletteFor(customStyleDark).keySubTextArgb?.let {
+                val c = Color(it)
+                c.copy(alpha = (c.alpha * resetCornerOpacity).coerceIn(0f, 1f))
+            }
             Text(
                 text = "重输",
-                color = keyHintColor(textColor, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
+                color = resetSubColor ?: keyHintColor(effectiveResetText, frostedGlass, 0.5f, resetCornerOpacity),
                 fontSize = hintSize.sp,
                 lineHeight = (hintSize * 1.2f).sp,
                 fontWeight = FontWeight.Normal,

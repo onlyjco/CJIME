@@ -40,6 +40,15 @@ object LanguagePreferences {
         SettingsPreferences.getPrefsPublic(context).edit().putStringSet(KEY, next.map { it.id }.toSet()).commit()
     }
 
+    /** 卸载已导入的可导入语言方案（小语种或日语 26 键）后，从已启用语言中移除，避免语言键切到空语言。 */
+    fun disableRemovedLetterLanguage(context: Context, language: InputLanguage) {
+        if (LetterLanguage.of(language) == null && language != InputLanguage.JAPANESE) return
+        val current = enabled(context)
+        if (language !in current) return
+        val next = current - language
+        SettingsPreferences.getPrefsPublic(context).edit().putStringSet(KEY, next.map { it.id }.toSet()).commit()
+    }
+
     /** The engine needs a real schema even when English is the only visible language. */
     internal fun nativeSchema(saved: String, available: List<String>, languages: Set<InputLanguage>): String =
         saved.takeIf { it in available && it != InputModes.ENGLISH && InputLanguage.forSchema(it) in languages }
@@ -54,8 +63,12 @@ object LanguagePreferences {
         val next = before.toMutableSet().apply { if (enabled) add(language) else remove(language) }
         if (enabled && language !in before) InputModes.moveLanguageLast(context, language)
         val schemasBefore = SchemaManager.getEnabledSchemas(context)
-        // Bundled languages bring their own schemas; others only show what is already installed.
-        val bundled = LetterLanguage.of(language)?.let { listOf(it.schemaId) }
+        // Bundled or imported letter languages and Japanese bring their own schemas; only enable if the schema file exists.
+        val importableSchema = LetterLanguage.of(language)?.schemaId
+            ?: if (language == InputLanguage.JAPANESE) JapaneseSchemas.ROMAJI_ID else null
+        val bundled = importableSchema?.takeIf {
+            !enabled || java.io.File(SchemaManager.getRimeDir(context), "$it.schema.yaml").isFile
+        }?.let { listOf(it) }
         if (bundled != null) {
             val schemas = SchemaManager.getEnabledSchemas(context)
             SchemaManager.setEnabledSchemas(context, if (enabled) (schemas + bundled).distinct()

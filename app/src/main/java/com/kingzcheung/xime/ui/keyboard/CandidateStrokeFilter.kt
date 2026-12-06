@@ -25,29 +25,161 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-/** The packaged Rime stroke table may give a character more than one valid spelling. */
-internal class CandidateStrokeTable(private val codes: Map<String, List<String>>) {
+/**
+ * The packaged Rime stroke table may give a character more than one valid spelling.
+ *
+ * 扁平原始数组表示（排序 Unicode 码点 + 笔顺起止偏移 + 连续 ASCII 字节），
+ * 相比旧版 HashMap<String, List<String>> 节省 ~4–6 MiB 常驻 Java 堆且匹配零分配。
+ */
+internal class CandidateStrokeTable private constructor(
+    private val codepoints: IntArray,
+    private val charStrokeStart: IntArray,
+    private val strokeByteStart: IntArray,
+    private val strokeBytes: ByteArray,
+) {
+    constructor(codes: Map<String, List<String>>) : this(fromMap(codes))
+
+    private constructor(packed: CandidateStrokeTable) : this(
+        packed.codepoints,
+        packed.charStrokeStart,
+        packed.strokeByteStart,
+        packed.strokeBytes,
+    )
+
+    val characterCount: Int get() = codepoints.size
+    val strokeSequenceCount: Int get() = strokeByteStart.size - 1
+    val totalStrokeBytes: Int get() = strokeBytes.size
+
     fun matches(text: String, prefix: String): Boolean {
         if (prefix.isEmpty()) return true
         if (text.isEmpty()) return false
-        val first = text.substring(0, Character.charCount(text.codePointAt(0)))
-        return codes[first]?.any { code ->
-            code.length >= prefix.length && prefix.indices.all { i ->
-                code[i] == prefix[i] || prefix[i] == 'N' && (code[i] == 'n' || code[i] == 'p')
+        val idx = java.util.Arrays.binarySearch(codepoints, text.codePointAt(0))
+        if (idx < 0) return false
+        val pLen = prefix.length
+        val sStart = charStrokeStart[idx]
+        val sEnd = charStrokeStart[idx + 1]
+        for (s in sStart until sEnd) {
+            val bStart = strokeByteStart[s]
+            val bLen = strokeByteStart[s + 1] - bStart
+            if (bLen < pLen) continue
+            var ok = true
+            for (i in 0 until pLen) {
+                val p = prefix[i]
+                val b = strokeBytes[bStart + i].toInt().toChar()
+                if (b != p && !(p == 'N' && (b == 'n' || b == 'p'))) {
+                    ok = false
+                    break
+                }
             }
-        } == true
+            if (ok) return true
+        }
+        return false
     }
+
+    fun writeBinary(output: java.io.OutputStream) {
+        java.io.DataOutputStream(java.io.BufferedOutputStream(output)).use { dos ->
+            dos.writeInt(BINARY_MAGIC)
+            dos.writeInt(codepoints.size)
+            dos.writeInt(strokeByteStart.size - 1)
+            dos.writeInt(strokeBytes.size)
+            for (cp in codepoints) dos.writeInt(cp)
+            for (v in charStrokeStart) dos.writeInt(v)
+            for (v in strokeByteStart) dos.writeInt(v)
+            dos.write(strokeBytes)
+        }
+    }
+
     companion object {
-        fun load(context: Context): CandidateStrokeTable {
-            val rows = HashMap<String, MutableList<String>>()
-            context.assets.open("rime_chinese/stroke.dict.yaml").bufferedReader().useLines { lines ->
+        const val BINARY_ASSET = "stroke/candidate_stroke_v1.bin"
+        private const val BINARY_MAGIC = 0x43535431 // "CST1"
+
+        private val loadLock = Any()
+        @Volatile private var cachedInstance: CandidateStrokeTable? = null
+
+        private fun fromMap(codes: Map<String, List<String>>): CandidateStrokeTable {
+            val sorted = java.util.TreeMap<Int, MutableList<String>>()
+            for ((ch, list) in codes) {
+                if (ch.isEmpty() || list.isEmpty()) continue
+                val cp = ch.codePointAt(0)
+                if (Character.charCount(cp) != ch.length) continue
+                val target = sorted.getOrPut(cp) { mutableListOf() }
+                for (code in list) {
+                    if (code.isNotEmpty()) target.add(code)
+                }
+            }
+            val charCount = sorted.size
+            var strokeCount = 0
+            var byteCount = 0
+            for (list in sorted.values) {
+                strokeCount += list.size
+                for (s in list) byteCount += s.length
+            }
+            val codepoints = IntArray(charCount)
+            val charStrokeStart = IntArray(charCount + 1)
+            val strokeByteStart = IntArray(strokeCount + 1)
+            val strokeBytes = ByteArray(byteCount)
+            var cIdx = 0
+            var sIdx = 0
+            var bIdx = 0
+            for ((cp, list) in sorted) {
+                codepoints[cIdx] = cp
+                charStrokeStart[cIdx] = sIdx
+                for (s in list) {
+                    strokeByteStart[sIdx] = bIdx
+                    for (i in s.indices) strokeBytes[bIdx++] = s[i].code.toByte()
+                    sIdx++
+                }
+                cIdx++
+            }
+            charStrokeStart[charCount] = sIdx
+            strokeByteStart[strokeCount] = bIdx
+            return CandidateStrokeTable(codepoints, charStrokeStart, strokeByteStart, strokeBytes)
+        }
+
+        fun readBinary(input: java.io.InputStream): CandidateStrokeTable {
+            val dis = java.io.DataInputStream(java.io.BufferedInputStream(input, 65536))
+            val magic = dis.readInt()
+            require(magic == BINARY_MAGIC) { "Invalid candidate stroke binary magic: $magic" }
+            val charCount = dis.readInt()
+            val strokeCount = dis.readInt()
+            val byteCount = dis.readInt()
+            require(charCount in 0..500_000 && strokeCount in 0..2_000_000 && byteCount in 0..32_000_000) {
+                "Invalid candidate stroke binary header: chars=$charCount strokes=$strokeCount bytes=$byteCount"
+            }
+            val codepoints = IntArray(charCount) { dis.readInt() }
+            val charStrokeStart = IntArray(charCount + 1) { dis.readInt() }
+            val strokeByteStart = IntArray(strokeCount + 1) { dis.readInt() }
+            val strokeBytes = ByteArray(byteCount)
+            dis.readFully(strokeBytes)
+            return CandidateStrokeTable(codepoints, charStrokeStart, strokeByteStart, strokeBytes)
+        }
+
+        fun readYaml(reader: java.io.Reader): CandidateStrokeTable {
+            val rows = HashMap<String, MutableList<String>>(32768)
+            reader.buffered().useLines { lines ->
                 lines.forEach { line ->
                     val fields = line.split('\t', limit = 3)
                     if (fields.size >= 2 && fields[0].isNotEmpty() && fields[1].isNotEmpty() &&
-                        fields[1].all { it in "hspnz" }) rows.getOrPut(fields[0]) { mutableListOf() }.add(fields[1])
+                        fields[1].all { it in "hspnz" }) {
+                        rows.getOrPut(fields[0]) { mutableListOf() }.add(fields[1])
+                    }
                 }
             }
-            return CandidateStrokeTable(rows)
+            return fromMap(rows)
+        }
+
+        fun load(context: Context): CandidateStrokeTable {
+            cachedInstance?.let { return it }
+            return synchronized(loadLock) {
+                cachedInstance?.let { return it }
+                val loaded = runCatching {
+                    context.assets.open(BINARY_ASSET).use(::readBinary)
+                }.getOrElse {
+                    context.assets.open("rime_chinese/stroke.dict.yaml").bufferedReader().use(::readYaml)
+                }
+                cachedInstance = loaded
+                loaded
+            }
         }
     }
 }

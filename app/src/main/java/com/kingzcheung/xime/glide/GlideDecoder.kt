@@ -161,6 +161,12 @@ class GlideDecoder(
         val syllableBudget = if (isFixedTwoKey && !isPreview) max(limit * 2 + 4, 24) else max(limit * 2, 12)
         val latticeCtx = syllableGlide?.buildLatticeContext(xs, ys, ts)
         val jointBeam = if (latticeCtx != null && wordTrie != null) {
+            val beamBudgetMs = when {
+                isPreview -> 12L
+                latticeCtx.n >= 220 -> 95L
+                latticeCtx.n >= 100 -> 45L
+                else -> 28L
+            }
             ChineseLatticeBeam.decodeFromContext(
                 ctx = latticeCtx,
                 wordTrie = wordTrie,
@@ -168,7 +174,7 @@ class GlideDecoder(
                 leftContext = leftContext,
                 limit = syllableBudget,
                 beamWidth = if (isPreview) ChineseLatticeBeam.PREVIEW_BEAM_WIDTH else ChineseLatticeBeam.RELEASE_BEAM_WIDTH,
-                budgetMs = if (isPreview) 10L else 18L,
+                budgetMs = beamBudgetMs,
             )
         } else emptyList()
         val scoredSyllables = if (jointBeam.size >= syllableBudget || latticeCtx == null) {
@@ -188,10 +194,13 @@ class GlideDecoder(
         val strokePathLen = pathLength(qx, qy)
         val leadShapeLen = scoredSyllables.firstOrNull()?.code?.let { collapseRepeats(it).length } ?: 0
         val hasLongTwoKey = isFixedTwoKey && scoredSyllables.any { it.code.length >= 12 }
-        val veryLongSentence = leadShapeLen > 24
-        // 整笔统一采样尺度与词表外先验（不再在同一笔内混用 32/64 点和 1.5/0.8 先验），
-        // 既避免错误短码领跑把长句拖进 32 点短档（由轨迹弧长或存在长码共同触发 64 点），又避免 6 字噪声码靠先验差反压 4–5 字正解。
-        val longSentence = !veryLongSentence && (leadShapeLen > 10 || (hasLongTwoKey && strokePathLen >= 6.5f))
+        // 整笔统一采样尺度与词表外先验：双拼 4 字及以上（>=8 键）与全拼长句稳定进入 64/128 点高精度 DTW，短 1-2 字词保持 32 点与严格先验。
+        val veryLongSentence = leadShapeLen > 20 || strokePathLen >= 42f
+        val longSentence = !veryLongSentence && (
+            leadShapeLen > 10 ||
+                (isFixedTwoKey && leadShapeLen >= 8 && strokePathLen >= 9f) ||
+                (hasLongTwoKey && strokePathLen >= 6.5f)
+            )
         val sampleCount = when {
             veryLongSentence -> VERY_LONG_SAMPLES
             longSentence -> LONG_SAMPLES
@@ -228,8 +237,18 @@ class GlideDecoder(
             val code = scored.code
             if (code.length > MAX_SENTENCE_KEYS) return@forEachIndexed
             val spreadCost = if (scored.fromJointBeam && bestJointGeom.isFinite() && bestJointLm.isFinite()) {
-                val geomSpread = ((scored.geomCost - bestJointGeom) * JOINT_GEOM_SPREAD_WEIGHT).coerceIn(0f, 0.8f)
-                val lmSpread = ((scored.lmCost - bestJointLm) * JOINT_LM_SPREAD_WEIGHT).coerceIn(0f, 0.9f)
+                val geomSpread = ((scored.geomCost - bestJointGeom) * JOINT_GEOM_SPREAD_WEIGHT).coerceIn(0f, 0.85f)
+                val lmWeight = when {
+                    code.length >= 9 -> JOINT_LM_SPREAD_WEIGHT
+                    code.length >= 5 -> 0.36f
+                    else -> 0.28f
+                }
+                val lmCap = when {
+                    code.length >= 9 -> 1.75f
+                    code.length >= 5 -> 1.05f
+                    else -> 0.75f
+                }
+                val lmSpread = ((scored.lmCost - bestJointLm) * lmWeight).coerceIn(0f, lmCap)
                 geomSpread + lmSpread
             } else {
                 ((scored.cost - bestSyllableCost) * SYLLABLE_SPREAD_WEIGHT).coerceIn(0f, 1.2f)
@@ -248,10 +267,13 @@ class GlideDecoder(
             }
 
             val shape = collapseRepeats(code)
+            val isKnown = code in known
             val currentShapeCount = shapeCounts[shape] ?: 0
+            // 无语言模型回退路径下，词表外同形编码仅保留 1 条（防止末键重复变体重复占槽）；
             // 联合束前 2 名允许突破一次模板路占满的同形配额，避免被单模板词挤出候选池。
+            val maxSameShape = if (!isKnown && !scored.fromJointBeam) 1 else MAX_SAME_SHAPE_CANDIDATES
             val allowExtraJoint = scored.fromJointBeam && rank < 2 && jointSameShapeReserved < 2
-            if (currentShapeCount >= MAX_SAME_SHAPE_CANDIDATES && !allowExtraJoint) return@forEachIndexed
+            if (currentShapeCount >= maxSameShape && !allowExtraJoint) return@forEachIndexed
 
             val isLongTwoKey = isFixedTwoKey && code.length >= 12
             val px = FloatArray(shape.length) { keyboard.centers.getValue(shape[it]).first / unit }
@@ -259,15 +281,17 @@ class GlideDecoder(
             val (tx, ty) = resampleTo(px, py, sampleCount)
             val start = hypot(rx[0] - tx[0], ry[0] - ty[0])
             val end = hypot(rx[sampleCount - 1] - tx[sampleCount - 1], ry[sampleCount - 1] - ty[sampleCount - 1])
-            if (start > maxEndpoint || end > maxEndpoint) return@forEachIndexed
+            val effMaxEndpoint = max(maxEndpoint, SYLLABLE_MAX_ENDPOINT)
+            if (start > effMaxEndpoint || end > effMaxEndpoint) return@forEachIndexed
+            val effMaxShape = if (scored.fromJointBeam) maxShape + JOINT_BEAM_SHAPE_GRACE else maxShape
             val dtwScore = if (sampleCount != SAMPLES) {
-                shapesN.getOrPut(shape) { dtwN(rx, ry, tx, ty, sampleCount, maxShape) }
+                shapesN.getOrPut(shape) { dtwN(rx, ry, tx, ty, sampleCount, effMaxShape) }
             } else {
                 shapes.getOrPut(shape) { dtw(sx, sy, tx, ty) }
             }
-            if (dtwScore > maxShape) return@forEachIndexed
-            val geometry = dtwScore + (start + end) / 2f * ENDPOINT_WEIGHT
-            val isKnown = code in known
+            if (dtwScore > effMaxShape) return@forEachIndexed
+            val endpointExcess = (start - maxEndpoint).coerceAtLeast(0f) + (end - maxEndpoint).coerceAtLeast(0f)
+            val geometry = dtwScore + (start + end) / 2f * ENDPOINT_WEIGHT + endpointExcess * 0.45f
             val priorPenalty = if (isKnown) PRIOR_WEIGHT * 0.5f else unlistedPrior * PRIOR_WEIGHT
             resultIdxByWord[code] = results.size
             results += GlideCandidate(
@@ -316,14 +340,17 @@ class GlideDecoder(
     companion object {
         const val SAMPLES = 32
         const val LONG_SAMPLES = 64
-        const val VERY_LONG_SAMPLES = 96
+        const val VERY_LONG_SAMPLES = 128
         const val MAX_WORD = 20
         const val MAX_SENTENCE_KEYS = 72
         const val MIN_PATH_KEYS = 0.75f
         const val MAX_ENDPOINT = 1.0f
+        /** 音节晶格幸存候选放宽至与软外圈一致的端点容差，超 1.0 部分附加额外代价而非直接截断。 */
+        const val SYLLABLE_MAX_ENDPOINT = 1.35f
         const val MAX_SHAPE = 1.0f
-        const val LONG_MAX_SHAPE = 1.2f
-        const val VERY_LONG_MAX_SHAPE = 1.35f
+        const val LONG_MAX_SHAPE = 1.35f
+        const val VERY_LONG_MAX_SHAPE = 1.55f
+        const val JOINT_BEAM_SHAPE_GRACE = 0.22f
         const val ENDPOINT_WEIGHT = 0.35f
         /** 下界与 DTW 求和顺序不同，浮点误差留一点余量，保证筛掉的词 DTW 算完也一定超过 bound。 */
         private const val BOUND_SLACK = 1e-4f
@@ -336,8 +363,8 @@ class GlideDecoder(
         const val SYLLABLE_RANK_COST = 0.05f
         const val SYLLABLE_SPREAD_WEIGHT = 0.08f
         const val JOINT_GEOM_SPREAD_WEIGHT = 0.04f
-        /** 保留联合束中 Trigram LM 的相对分差（约 0.028/nat），避免被二次 0.08 缩放稀释。 */
-        const val JOINT_LM_SPREAD_WEIGHT = 0.35f
+        /** 保留联合束中 Trigram LM 的相对分差，避免强语言模型长句被理想折线 DTW 微小波动翻盘。 */
+        const val JOINT_LM_SPREAD_WEIGHT = 0.50f
         const val SYLLABLE_TIE_COST = 0.005f
         const val MAX_SAME_SHAPE_CANDIDATES = 2
         private const val LONG_RESERVE_SLOTS = 2

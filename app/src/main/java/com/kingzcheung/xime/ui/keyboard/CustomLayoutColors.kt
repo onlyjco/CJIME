@@ -52,10 +52,24 @@ internal fun customLayoutKeyColors(layout: CustomKeyboardLayout?, text: String, 
     val fg = if (key.all { layout.isRed(it) }) vowelColor(surface, accent, foreground) else readable(foreground, surface)
     return bg to fg
 }
-internal fun customLayoutLabel(layout: CustomKeyboardLayout?, text: String, background: Color, accent: Color, foreground: Color): AnnotatedString = buildAnnotatedString {
-    text.forEach { letter ->
-        if (layout != null && text.lowercase() in layout.rows.flatten() && layout.isRed(letter))
-            withStyle(SpanStyle(color = vowelColor(background, accent, foreground))) { append(letter) }
-        else append(letter)
+internal fun customLayoutLabel(
+    layout: CustomKeyboardLayout?,
+    text: String,
+    background: Color,
+    accent: Color,
+    foreground: Color,
+    letterColors: Pair<Color?, Color?>? = null,
+    overrideVowelTint: Boolean = false,
+): AnnotatedString = buildAnnotatedString {
+    text.forEachIndexed { index, letter ->
+        val explicit = if (text.length == 2) {
+            if (index == 0) letterColors?.first else letterColors?.second
+        } else null
+        when {
+            explicit != null -> withStyle(SpanStyle(color = explicit)) { append(letter) }
+            !overrideVowelTint && layout != null && text.lowercase() in layout.rows.flatten() && layout.isRed(letter) ->
+                withStyle(SpanStyle(color = vowelColor(background, accent, foreground))) { append(letter) }
+            else -> append(letter)
+        }
     }
 }

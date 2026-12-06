@@ -15,20 +15,61 @@ object CtrlShortcuts {
         'r' to "刷新", 'p' to "打印", 'b' to "加粗", 'i' to "斜体",
     )
 
+    /** 设置页展示与九键映射选择用的常用 Ctrl 快捷键顺序。 */
+    val commonShortcuts: List<Pair<Char, String>> = listOf(
+        'a' to "全选", 'c' to "复制", 'x' to "剪切", 'v' to "粘贴",
+        'z' to "撤销", 'y' to "重做", 'f' to "查找", 's' to "保存",
+        'w' to "关闭", 'r' to "刷新", 't' to "新页", 'n' to "新建",
+        'o' to "打开", 'p' to "打印", 'b' to "加粗", 'i' to "斜体",
+    )
+
     fun label(letter: Char): String? = labels[letter.lowercaseChar()]
+
+    /** SharedPreferences 键名：保存九键 1-9 的自定义 Ctrl 映射覆盖（格式如 "1=a,4=w"）。 */
+    const val T9_OVERRIDES_PREF_KEY = "t9_ctrl_shortcuts"
+
+    val t9Digits: List<Char> = listOf('1', '2', '3', '4', '5', '6', '7', '8', '9')
 
     /**
      * 九键按住 !@# 当 Ctrl（用户 11-03）：数字键按这张表发 Ctrl+字母，键面写这个字母的用途。
      * 1 关闭 2 刷新 3 重做 / 4 全选 5 剪切 6 查找 / 7 撤销 8 复制 9 粘贴；0 键不算。
      * 用户 11-14：剪切挪到 5（复制 8 正上方、挨着全选 4），6 改成查找；手机上很少用保存。
      */
-    private val t9Letters = mapOf(
+    val defaultT9Letters: Map<Char, Char> = mapOf(
         '1' to 'w', '2' to 'r', '3' to 'y',
         '4' to 'a', '5' to 'x', '6' to 'f',
         '7' to 'z', '8' to 'c', '9' to 'v',
     )
 
-    fun t9Letter(digit: Char): Char? = t9Letters[digit]
+    fun t9Letter(digit: Char): Char? = defaultT9Letters[digit]
+
+    fun resolveT9Letter(digit: Char, overrides: Map<Char, Char>): Char? {
+        if (digit !in defaultT9Letters) return null
+        val custom = overrides[digit]?.lowercaseChar()?.takeIf { it in 'a'..'z' }
+        return custom ?: defaultT9Letters[digit]
+    }
+
+    fun parseT9Overrides(raw: String?): Map<Char, Char> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val result = linkedMapOf<Char, Char>()
+        raw.split(',').forEach { entry ->
+            val parts = entry.trim().split('=')
+            if (parts.size == 2) {
+                val d = parts[0].trim().singleOrNull()
+                val l = parts[1].trim().singleOrNull()?.lowercaseChar()
+                if (d != null && d in defaultT9Letters && l != null && l in 'a'..'z' && defaultT9Letters[d] != l) {
+                    result[d] = l
+                }
+            }
+        }
+        return result
+    }
+
+    fun encodeT9Overrides(overrides: Map<Char, Char>): String =
+        t9Digits.mapNotNull { d ->
+            val l = overrides[d]?.lowercaseChar()?.takeIf { it in 'a'..'z' && defaultT9Letters[d] != it }
+            l?.let { "$d=$it" }
+        }.joinToString(",")
 
     /**
      * 全选、复制、剪切、粘贴不发模拟按键，走编辑面板同一条输入框自带动作（返回编辑面板的动作名）。

@@ -156,16 +156,17 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
             var text = session.text
             var caret = (selection ?: session.caret).coerceIn(0, text.length)
             if (selection != null && key == null && replacement == null) caret = snapDoublePinyin(session, caret, 0)
-            // 14 键：与编辑缓冲逐字对齐的按键（合并键大写），删改时跟着改，送进引擎的是它而不是显示的读音。
-            val merged14 = !session.isT9 && com.kingzcheung.xime.settings.InputProfiles.describe(session.schemaId).layout ==
-                com.kingzcheung.xime.settings.InputLayout.MERGED14
+            // 14 键与自建合并键：与编辑缓冲逐字对齐的按键（合并键大写），删改时跟着改，送进引擎的是它而不是显示的读音。
+            val layoutOfSchema = com.kingzcheung.xime.settings.InputProfiles.describe(session.schemaId).layout
+            val activeMergedGroups = com.kingzcheung.xime.rime.MergedLetterInput.activeGroupsFor(layoutOfSchema, session.schemaId)
+            val merged14 = !session.isT9 && activeMergedGroups.isNotEmpty()
             var keys = if (merged14) com.kingzcheung.xime.rime.merged14KeysOf(text,
                 session.expectedInput.drop(session.protectedInput.length)) ?: text else null
-            // 编码中间点了 14 键的合并键（qw）：插在光标处，仍是合并键，不关掉编辑。
-            val mergedTap = merged14 && key != null && com.kingzcheung.xime.rime.MergedLetterInput.isGroup(key, true)
+            // 编码中间点了合并键（qw）：插在光标处，仍是合并键，不关掉编辑。
+            val mergedTap = merged14 && key != null && com.kingzcheung.xime.rime.MergedLetterInput.isGroup(key, true, activeMergedGroups)
             val letters = when {
-                com.kingzcheung.xime.settings.InputProfiles.describe(session.schemaId).layout == com.kingzcheung.xime.settings.InputLayout.MERGED14 && key?.length == 1 ->
-                    com.kingzcheung.xime.rime.merged14Groups.firstOrNull { it.first().toString() == key }
+                merged14 && key?.length == 1 ->
+                    activeMergedGroups.firstOrNull { it.first().toString() == key }
                 else -> null
             }
             // A nine-key digit typed at the code caret is the same ambiguous key as one typed

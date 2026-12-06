@@ -21,23 +21,13 @@ object SettingsPreferences {
     fun setRoundedKeyboardBottom(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_ROUNDED_KEYBOARD_BOTTOM, enabled).apply()
     }
-    /** 固定键盘顶部两角是否圆角；默认开（原样）。悬浮键盘是卡片，四角始终圆。 */
+    /** 固定键盘顶部统一为直角（0dp），不再提供顶部圆角与柔化顶部边缘调整；悬浮键盘卡片圆角不受影响。 */
     const val KEY_ROUNDED_KEYBOARD_TOP = "rounded_keyboard_top"
-    fun roundedKeyboardTop(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_ROUNDED_KEYBOARD_TOP, true)
-    fun setRoundedKeyboardTop(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_ROUNDED_KEYBOARD_TOP, enabled).apply()
-    }
-    /**
-     * 玻璃「柔化顶部边缘」：固定键盘上沿一小段里模糊和底色渐变出来，不再一刀切；默认关（原样）。
-     * 和顶部圆角互斥（圆角缺口里没法渐变），两个开关在设置页互锁。
-     */
+    fun roundedKeyboardTop(context: Context): Boolean = false
+    fun setRoundedKeyboardTop(context: Context, enabled: Boolean) {}
     const val KEY_GLASS_SOFT_TOP_EDGE = "glass_soft_top_edge"
-    fun glassSoftTopEdge(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_GLASS_SOFT_TOP_EDGE, false)
-    fun setGlassSoftTopEdge(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_GLASS_SOFT_TOP_EDGE, enabled).apply()
-    }
+    fun glassSoftTopEdge(context: Context): Boolean = false
+    fun setGlassSoftTopEdge(context: Context, enabled: Boolean) {}
     /** 玻璃「液态玻璃」：按键边缘一道细亮线，按住变亮；默认关（原样）。见 ui/theme/LiquidGlass.kt。 */
     const val KEY_GLASS_LIQUID = "glass_liquid"
     fun glassLiquid(context: Context): Boolean =
@@ -152,6 +142,8 @@ object SettingsPreferences {
     const val KEY_STT_CORRECTIONS = "stt_corrections"
     const val KEY_STT_CORRECTIONS_TEXT = "stt_corrections_text"
     const val KEY_STT_PILL_RESUME = "stt_pill_resume"
+    const val KEY_STT_PILL_RESUME_UNLIMITED = "stt_pill_resume_unlimited"
+    private const val KEY_STT_PILL_RESUME_PERSISTED_ARMED = "stt_pill_resume_persisted_armed"
     const val KEY_STT_REMOTE_TYPING = "stt_remote_typing"
     const val KEY_STT_OTHER_AUDIO = "stt_other_audio"
     private const val KEY_STT_MUSIC_MUTED_BY_VOICE = "stt_music_muted_by_voice"
@@ -334,6 +326,13 @@ object SettingsPreferences {
         com.kingzcheung.xime.keyboard.ToolbarButton.LAYOUT_GESTURES.forEach {
             insertMenuItemOnce(context, toolbar, it.id, "quick_actions_${it.id}_inserted")
         }
+        insertMenuItemOnce(
+            context,
+            toolbar,
+            com.kingzcheung.xime.keyboard.ToolbarButton.DARK_MODE.id,
+            "quick_actions_dark_mode_inserted",
+            after = com.kingzcheung.xime.keyboard.ToolbarButton.GLASS.id,
+        )
         val raw = getPrefs(context).getString(KEY_MENU_BUTTONS, null)
         val menu = raw?.split(",")?.filter { it.isNotEmpty() }
             ?: com.kingzcheung.xime.keyboard.QuickActionLayout.defaultMenu(toolbar)
@@ -520,25 +519,34 @@ object SettingsPreferences {
     const val KEY_CANDIDATE_PRESS_HIGHLIGHT = "candidate_press_highlight"
     const val KEY_INPUT_TEXT_LOCATION = "input_text_location"
     const val KEY_SHOW_PREEDIT_PREVIEW = "show_preedit_preview"
+    const val KEY_SHOW_PREEDIT_ON_EXPANDED_CANDIDATES = "show_preedit_on_expanded_candidates"
     const val KEY_INLINE_PREEDIT_PREVIEW = "inline_preedit_preview"
     const val KEY_PREEDIT_BUBBLE_OPACITY = "preedit_bubble_opacity"
 
     fun showPreeditPreview(context: Context) = getPrefs(context).getBoolean(KEY_SHOW_PREEDIT_PREVIEW, true)
     fun setShowPreeditPreview(context: Context, show: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_SHOW_PREEDIT_PREVIEW, show).apply()
+    fun showPreeditOnExpandedCandidates(context: Context) =
+        getPrefs(context).getBoolean(KEY_SHOW_PREEDIT_ON_EXPANDED_CANDIDATES, false)
+    fun setShowPreeditOnExpandedCandidates(context: Context, show: Boolean) =
+        getPrefs(context).edit().putBoolean(KEY_SHOW_PREEDIT_ON_EXPANDED_CANDIDATES, show).apply()
     /**
-     * 「显示在候选栏」时拼音放哪：默认跟原来一样是浮在应用上的气泡（用户 11-19：「默认和原来一致」）；
-     * [PREEDIT_STYLE_LINE] 键盘内紧贴候选上方一行小字（参照微信），纠错读音也在这一行；候选栏左侧照样可选。
-     * 新键；没存过时看旧开关「拼音放在键盘内」：亲手开过的算候选栏左侧，别的都是气泡。
+     * 「显示在候选栏」时的编码显示形态：
+     * - [PREEDIT_STYLE_DOCKED] 贴边一体（候选上方）：无圆角紧贴候选栏上沿、宽度随编码长度自适应伸缩，默认继承键盘皮肤，可独立定制外观；
+     * - [PREEDIT_STYLE_BUBBLE] 悬浮编码区：悬浮在键盘上方，可独立定制外观，未锁定时长按 1 秒（震动提醒）后可自由拖动，支持锁定；
+     * - [PREEDIT_STYLE_LINE] 候选栏内极简小行：藏在 44dp 候选栏顶部的一行极简小字，不额外占高，纠错读音也在这一行。
+     * 旧的「候选栏左侧」已移除，历史存档自动平滑迁移为 [PREEDIT_STYLE_DOCKED]。
      */
     const val KEY_PREEDIT_STYLE = "preedit_style"
+    const val PREEDIT_STYLE_DOCKED = "docked"
     const val PREEDIT_STYLE_LINE = "line"
     const val PREEDIT_STYLE_BUBBLE = "bubble"
     const val PREEDIT_STYLE_LEFT = "left"
-    private val PREEDIT_STYLES = setOf(PREEDIT_STYLE_LINE, PREEDIT_STYLE_BUBBLE, PREEDIT_STYLE_LEFT)
+    private val PREEDIT_STYLES = setOf(PREEDIT_STYLE_DOCKED, PREEDIT_STYLE_LINE, PREEDIT_STYLE_BUBBLE)
     fun resolvePreeditStyle(saved: String?, legacyInline: Boolean?): String = when {
         saved in PREEDIT_STYLES -> saved!!
-        legacyInline == true -> PREEDIT_STYLE_LEFT
+        saved == PREEDIT_STYLE_LEFT -> PREEDIT_STYLE_DOCKED
+        legacyInline == true -> PREEDIT_STYLE_LINE
         else -> PREEDIT_STYLE_BUBBLE
     }
     fun preeditStyle(context: Context): String {
@@ -547,11 +555,54 @@ object SettingsPreferences {
             if (prefs.contains(KEY_INLINE_PREEDIT_PREVIEW)) prefs.getBoolean(KEY_INLINE_PREEDIT_PREVIEW, false) else null)
     }
     fun setPreeditStyle(context: Context, style: String) {
-        if (style in PREEDIT_STYLES) getPrefs(context).edit().putString(KEY_PREEDIT_STYLE, style).apply()
+        val target = if (style == PREEDIT_STYLE_LEFT) PREEDIT_STYLE_DOCKED else style
+        if (target in PREEDIT_STYLES) getPrefs(context).edit().putString(KEY_PREEDIT_STYLE, target).apply()
     }
-    fun inlinePreeditPreview(context: Context) = preeditStyle(context) == PREEDIT_STYLE_LEFT
+    fun inlinePreeditPreview(context: Context) = false
     fun setInlinePreeditPreview(context: Context, inline: Boolean) =
-        setPreeditStyle(context, if (inline) PREEDIT_STYLE_LEFT else PREEDIT_STYLE_BUBBLE)
+        setPreeditStyle(context, if (inline) PREEDIT_STYLE_LINE else PREEDIT_STYLE_BUBBLE)
+
+    /** 悬浮编码区是否锁定位置（默认不锁定，未锁定时按住可自由拖动，短按仍打开拼音编辑）。 */
+    const val KEY_PREEDIT_FLOATING_LOCKED = "preedit_floating_locked"
+    const val KEY_PREEDIT_FLOATING_OFFSET_X_PORTRAIT = "preedit_floating_offset_x_portrait"
+    const val KEY_PREEDIT_FLOATING_OFFSET_Y_PORTRAIT = "preedit_floating_offset_y_portrait"
+    const val KEY_PREEDIT_FLOATING_OFFSET_X_LANDSCAPE = "preedit_floating_offset_x_landscape"
+    const val KEY_PREEDIT_FLOATING_OFFSET_Y_LANDSCAPE = "preedit_floating_offset_y_landscape"
+
+    fun preeditFloatingLocked(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_PREEDIT_FLOATING_LOCKED, false)
+
+    fun setPreeditFloatingLocked(context: Context, locked: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_PREEDIT_FLOATING_LOCKED, locked).apply()
+    }
+
+    fun preeditFloatingOffset(context: Context, isLandscape: Boolean): Pair<Float, Float> {
+        val prefs = getPrefs(context)
+        val xKey = if (isLandscape) KEY_PREEDIT_FLOATING_OFFSET_X_LANDSCAPE else KEY_PREEDIT_FLOATING_OFFSET_X_PORTRAIT
+        val yKey = if (isLandscape) KEY_PREEDIT_FLOATING_OFFSET_Y_LANDSCAPE else KEY_PREEDIT_FLOATING_OFFSET_Y_PORTRAIT
+        val x = prefs.getFloat(xKey, 0f).takeIf { it.isFinite() } ?: 0f
+        val y = prefs.getFloat(yKey, 0f).takeIf { it.isFinite() } ?: 0f
+        return x to y
+    }
+
+    fun setPreeditFloatingOffset(context: Context, xDp: Float, yDp: Float, isLandscape: Boolean) {
+        val xKey = if (isLandscape) KEY_PREEDIT_FLOATING_OFFSET_X_LANDSCAPE else KEY_PREEDIT_FLOATING_OFFSET_X_PORTRAIT
+        val yKey = if (isLandscape) KEY_PREEDIT_FLOATING_OFFSET_Y_LANDSCAPE else KEY_PREEDIT_FLOATING_OFFSET_Y_PORTRAIT
+        val cleanX = if (xDp.isFinite()) xDp else 0f
+        val cleanY = if (yDp.isFinite()) yDp else 0f
+        getPrefs(context).edit().putFloat(xKey, cleanX).putFloat(yKey, cleanY).apply()
+    }
+
+    fun resetPreeditFloatingOffset(context: Context, isLandscape: Boolean? = null) {
+        val edit = getPrefs(context).edit()
+        if (isLandscape == null || !isLandscape) {
+            edit.remove(KEY_PREEDIT_FLOATING_OFFSET_X_PORTRAIT).remove(KEY_PREEDIT_FLOATING_OFFSET_Y_PORTRAIT)
+        }
+        if (isLandscape == null || isLandscape) {
+            edit.remove(KEY_PREEDIT_FLOATING_OFFSET_X_LANDSCAPE).remove(KEY_PREEDIT_FLOATING_OFFSET_Y_LANDSCAPE)
+        }
+        edit.apply()
+    }
     /**
      * 浮在应用上面的拼音气泡和点开后的拼音编辑条共用这一个底色不透明度：20%~100%，按 5% 一档。
      * 默认 80%：能隐约看到下面的应用，拼音照样清楚（用户 11-16：实底挡住下面，点拼音编辑又变透明，两样不统一）。
@@ -1217,7 +1268,29 @@ object SettingsPreferences {
     }
 
     fun setSttPillResume(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_STT_PILL_RESUME, enabled).apply()
+        val editor = getPrefs(context).edit().putBoolean(KEY_STT_PILL_RESUME, enabled)
+        if (!enabled) editor.putBoolean(KEY_STT_PILL_RESUME_PERSISTED_ARMED, false)
+        editor.apply()
+    }
+
+    /** 连续语音不限时长/锁屏/跨应用持续保持（直到手动点停麦）。默认关。 */
+    fun isSttPillResumeUnlimited(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_STT_PILL_RESUME_UNLIMITED, false)
+    }
+
+    fun setSttPillResumeUnlimited(context: Context, enabled: Boolean) {
+        val editor = getPrefs(context).edit().putBoolean(KEY_STT_PILL_RESUME_UNLIMITED, enabled)
+        if (!enabled) editor.putBoolean(KEY_STT_PILL_RESUME_PERSISTED_ARMED, false)
+        editor.apply()
+    }
+
+    /** 持久化记录连续语音是否处于待续听状态，防止长时间息屏后系统杀后台重启输入法导致状态丢失。 */
+    fun isSttPillResumePersistedArmed(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_STT_PILL_RESUME_PERSISTED_ARMED, false)
+    }
+
+    fun setSttPillResumePersistedArmed(context: Context, armed: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_STT_PILL_RESUME_PERSISTED_ARMED, armed).apply()
     }
 
     /**

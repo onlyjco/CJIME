@@ -36,7 +36,7 @@ object LetterLayouts {
      * 字母语言自带的另一套键盘（xime.yaml 里不绑方案的 section）：法语可以换成 AZERTY。
      * 选了才用，存的键和上面的排列一样（letter_layout_<语言>），没选时照旧用语言自己的键盘。
      */
-    private val SECTION_LAYOUTS: Map<InputLanguage, List<String>> = emptyMap()
+    private val SECTION_LAYOUTS: Map<InputLanguage, List<String>> = mapOf(InputLanguage.FRENCH to listOf(AZERTY_FRENCH))
     val sectionLayoutIds: Set<String> get() = SECTION_LAYOUTS.values.flatten().toSet()
 
     fun sectionChoices(language: InputLanguage): List<String> = SECTION_LAYOUTS[language].orEmpty()

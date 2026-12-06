@@ -224,7 +224,28 @@ class TrieAssociationEngine {
         val idx = findNode(word.lowercase())
         return idx >= 0 && trie[idx].word != null
     }
-    
+
+    internal suspend fun spellCorrect(
+        typed: String,
+        topK: Int = 5,
+        neighborMapEncoded: String? = null,
+        previousWord: String? = null,
+        bigrams: com.kingzcheung.xime.glide.EnglishBigrams? = null,
+        displayFormatter: ((String) -> String)? = null,
+    ): List<SpellCorrectionCandidate> = withContext(Dispatchers.Default) {
+        val trie = nodes ?: return@withContext emptyList()
+        if (!isInitialized || typed.isEmpty()) return@withContext emptyList()
+        EnglishSpellCorrector.correct(
+            nodes = trie,
+            typed = typed,
+            limit = topK,
+            neighborMapEncoded = neighborMapEncoded,
+            previousWord = previousWord,
+            bigrams = bigrams,
+            displayFormatter = displayFormatter,
+        )
+    }
+
     fun release() {
         nodes = null
         isInitialized = false

@@ -141,13 +141,27 @@ internal fun rememberImeKeyboardCallbacks(
             onRequestPinyinSyllables = syllableSelector::request,
             onSelectPinyinSyllable = syllableSelector::select,
             onUndoPinyinSyllable = syllableSelector::undo,
+            onJapaneseKanaAction = kana@{ action ->
+                if (service.inputReadiness.ticket() == null) {
+                    service.noteInputDropped("key_not_ready")
+                    return@kana
+                }
+                val input = (action as? com.kingzcheung.xime.ui.keyboard.JapaneseKanaAction.Input)?.romaji
+                if (input in listOf(",", ".", "?", "!", "/", "(", ")")) {
+                    val punctuation = when (input) { "," -> "、"; "." -> "。"; "/" -> "・"; else -> input!! }
+                    service.textCommit.commitLiteralText(punctuation)
+                } else {
+                    service.schemaController.handleJapaneseKanaAction(action)
+                }
+            },
             onKeyPress = keyPress@{ key, isShifted ->
                 if (service.inputReadiness.ticket() == null) {
                     service.noteInputDropped("key_not_ready")
                     return@keyPress
                 }
+                val touchShiftMode = service.keyboardViewModel.shiftMode.value
                 if (service.keyRouter.usesDirectFieldInput) {
-                    service.keyRouter.handleKeyPress(key, isShifted)
+                    service.keyRouter.handleKeyPress(key, isShifted, touchShiftMode = touchShiftMode)
                     return@keyPress
                 }
                 val preeditKey = if (isShifted && key.length == 1 && key[0] in 'a'..'z') key.uppercase() else key
@@ -165,18 +179,24 @@ internal fun rememberImeKeyboardCallbacks(
                     val strokeWildcard = !numberPanel && key == "*" && !service.uiState.value.isAsciiMode &&
                         service.uiState.value.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.STROKE
                     if (schemeCode != null) {
-                        service.keyRouter.handleKeyPress(schemeCode, false)
+                        service.keyRouter.handleKeyPress(schemeCode, false, touchShiftMode = touchShiftMode)
                     } else if (zhuyinKey) {
-                        service.keyRouter.handleKeyPress(key, false)
+                        service.keyRouter.handleKeyPress(key, false, touchShiftMode = touchShiftMode)
                     } else if (!numberPanel && !separator && !semicolonCode && !strokeWildcard &&
                         key.isNotEmpty() && key.all { isLiteralPunctuation(it.toString()) }) {
                         service.textCommit.commitLiteralText(key)
                     } else {
-                        val mergedKey = com.kingzcheung.xime.rime.MergedLetterInput.isGroup(key,
-                            !service.uiState.value.isAsciiMode &&
-                            service.uiState.value.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14)
+                        val activeMergedGroups = com.kingzcheung.xime.rime.MergedLetterInput.activeGroupsFor(
+                            service.uiState.value.inputProfile.layout,
+                            service.uiState.value.currentSchemaId,
+                        )
+                        val mergedKey = com.kingzcheung.xime.rime.MergedLetterInput.isGroup(
+                            key,
+                            !service.uiState.value.isAsciiMode && activeMergedGroups.isNotEmpty(),
+                            activeMergedGroups,
+                        )
                         service.keyRouter.handleKeyPress(if (mergedKey) key.take(1) else key, isShifted,
-                            mergedKey = mergedKey)
+                            mergedKey = mergedKey, touchShiftMode = touchShiftMode)
                     }
                 }
             },
@@ -453,6 +473,7 @@ internal fun rememberImeKeyboardCallbacks(
                 } else if (!state.isVoiceMode && !service.editorInputPolicy.field.blocksVoice) {
                     // 工具栏独立语音组件，不占用空格或改变键盘页面。
                     service.resetVoiceContinuousSessionOverride()
+                    service.beginVoiceSessionTracking()
                     service.feedbackManager.playKeySound("voice_start")
                     TerminalEditor.voiceActive = true
                     service.endComposingInputBox()
@@ -473,6 +494,7 @@ internal fun rememberImeKeyboardCallbacks(
                     android.widget.Toast.makeText(service, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
                 } else if (!state.isVoiceMode && !service.editorInputPolicy.field.blocksVoice) {
                     service.beginSpaceVoiceHold()
+                    service.beginVoiceSessionTracking()
                     service.feedbackManager.playKeySound("voice_start")
                     TerminalEditor.voiceActive = true
                     service.endComposingInputBox()

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.twotone.Reorder
 import androidx.compose.material.icons.twotone.VerticalAlignBottom
 import androidx.compose.material.icons.twotone.Keyboard
 import androidx.compose.material.icons.twotone.Lightbulb
+import androidx.compose.material.icons.twotone.Lock
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -555,7 +556,7 @@ private fun LayoutDisplayPage(
                             Text("候选注释内容", style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp))
                             // 九键「去掉 0 键，回车加高」开着时没有「下一项」，不写九键那半句（用户 11-15）。
-                            Text("释义：中文候选显示英文，英文候选显示中文",
+                            Text("释义：拼音显示英文释义（英文候选显示中文），手写与拆字自动显示读音，笔画保持原样",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 16.dp))
                             var glossDownloadRequest by remember { mutableStateOf(0) }
@@ -650,20 +651,38 @@ private fun LayoutDisplayPage(
                     }
 
                     DoublePinyinRawPreeditToggle()
-                    if (inputTextLocation == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR) {
-                        var showPreview by remember { mutableStateOf(SettingsPreferences.showPreeditPreview(context)) }
-                        SettingsToggleItem(Icons.TwoTone.DataObject, "显示拼音编辑栏", "打字时显示编码，支持编辑的方案可点按修改。",
-                            showPreview, { showPreview = it; SettingsPreferences.setShowPreeditPreview(context, it) })
-                        if (showPreview) {
-                            // 拼音位置三选一（11-19）：默认照旧浮在键盘上方；紧贴候选的一行小字（微信那样）可选；原「拼音放在键盘内」开关并进来，开过的算「候选栏左侧」。
+                    var showPreview by remember { mutableStateOf(SettingsPreferences.showPreeditPreview(context)) }
+                    var showPreviewOnExpanded by remember {
+                        mutableStateOf(SettingsPreferences.showPreeditOnExpandedCandidates(context))
+                    }
+                    SettingsToggleItem(
+                        Icons.TwoTone.DataObject,
+                        "显示编码预览",
+                        "打字时显示拼音或编码；关闭后输入框与候选栏均不显示编码。",
+                        showPreview,
+                        { showPreview = it; SettingsPreferences.setShowPreeditPreview(context, it) },
+                    )
+                    if (!showPreview) {
+                        SettingsToggleItem(
+                            Icons.TwoTone.DataObject,
+                            "展开候选时显示编码",
+                            "平时隐藏编码，展开更多候选时在左上角显示编码并支持点按修改读音。",
+                            showPreviewOnExpanded,
+                            {
+                                showPreviewOnExpanded = it
+                                SettingsPreferences.setShowPreeditOnExpandedCandidates(context, it)
+                            },
+                        )
+                    }
+                    if (showPreview && inputTextLocation == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR) {
                             var preeditStyle by remember { mutableStateOf(SettingsPreferences.preeditStyle(context)) }
                             Column(Modifier.fillMaxWidth().settingsSearchAnchor("拼音位置", bleed = 16.dp, bleedVertical = 6.dp)
                                 .padding(horizontal = 16.dp, vertical = 8.dp)) {
                                 Text("拼音位置", style = MaterialTheme.typography.titleSmall)
                                 listOf(
-                                    Triple(SettingsPreferences.PREEDIT_STYLE_BUBBLE, "浮在键盘上方", "气泡浮在应用上，拼音长时也显示得全。"),
-                                    Triple(SettingsPreferences.PREEDIT_STYLE_LINE, "紧贴候选上方", "键盘内紧贴候选的一行小字，纠错的读音也在这一行。"),
-                                    Triple(SettingsPreferences.PREEDIT_STYLE_LEFT, "候选栏左侧", "和候选同一行，放在最左边。"),
+                                    Triple(SettingsPreferences.PREEDIT_STYLE_DOCKED, "贴边一体（候选上方）", "无圆角紧贴候选栏上沿、宽度随编码长度自适应，默认继承键盘皮肤；可在工作台独立定制外观。"),
+                                    Triple(SettingsPreferences.PREEDIT_STYLE_BUBBLE, "悬浮编码区", "悬浮在键盘上方，未锁定时长按 1 秒（震动提醒）后可自由拖动，支持锁定与独立外观定制。"),
+                                    Triple(SettingsPreferences.PREEDIT_STYLE_LINE, "候选栏内极简小行", "藏在候选栏顶部的一行极简小字，不额外占高，纠错读音也在这一行。"),
                                 ).forEach { (style, label, description) ->
                                     Row(Modifier.fillMaxWidth().clickable { preeditStyle = style; SettingsPreferences.setPreeditStyle(context, style) }
                                         .testTag("preedit-style:$style").padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -677,7 +696,27 @@ private fun LayoutDisplayPage(
                                     }
                                 }
                             }
-                        }
+                            if (preeditStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE) {
+                                var floatingLocked by remember { mutableStateOf(SettingsPreferences.preeditFloatingLocked(context)) }
+                                SettingsToggleItem(
+                                    icon = Icons.TwoTone.Lock,
+                                    title = "锁定悬浮编码位置",
+                                    subtitle = if (floatingLocked) "已锁定，防止打字或点击编辑时误拖动" else "未锁定，长按悬浮编码区 1 秒（伴随震动提醒）后即可拖动位置",
+                                    checked = floatingLocked,
+                                    onCheckedChange = {
+                                        floatingLocked = it
+                                        SettingsPreferences.setPreeditFloatingLocked(context, it)
+                                    },
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    TextButton(onClick = { SettingsPreferences.resetPreeditFloatingOffset(context) }) {
+                                        Text("重置悬浮编码位置")
+                                    }
+                                }
+                            }
                     }
                     // 拼音气泡底色可调透明（用户 11-01「我就喜欢透明度」）；点开的编辑条用同一个值（11-16）。只在键盘上方会浮出气泡时显示。
                     val bubblePrefs = com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences()
@@ -1071,7 +1110,7 @@ internal fun KeyboardAppearanceSettings() {
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "用双拼时，按键上显示声母和韵母",
+                                text = "用双拼时，26 键、14 键与自定义布局按键上显示声母和韵母",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1172,36 +1211,6 @@ internal fun KeyboardAppearanceSettings() {
                             PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.PRESS_BUBBLE)
                         }
                         Switch(checked = showPressBubble, onCheckedChange = null)
-                    }
-                })
-                SettingsSection(title = "键盘顶部样式", content = {
-                    // 11-01：主题页「柔化顶部边缘」并进来成三选一；存的还是「顶部圆角」「柔化顶部边缘」两个值，见 KeyboardTopStyle。
-                    val roundedTop = com.kingzcheung.xime.ui.keyboard.rememberRoundedKeyboardTop()
-                    val softTopEdge = com.kingzcheung.xime.ui.keyboard.rememberGlassSoftTopEdge()
-                    val glassOn = com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences().frostedGlass.enabled
-                    val topStyle = com.kingzcheung.xime.ui.keyboard.KeyboardTopStyle.of(roundedTop, softTopEdge, glassOn)
-                    Column(Modifier.settingsSearchAnchor("键盘顶部样式").fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth().choiceCardRowHeight(110.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            com.kingzcheung.xime.ui.keyboard.KeyboardTopStyle.entries.forEach { style ->
-                                val enabled = style != com.kingzcheung.xime.ui.keyboard.KeyboardTopStyle.SOFT || glassOn
-                                IllustratedChoiceCard(style.label, topStyle == style, enabled = enabled,
-                                    onClick = {
-                                        SettingsPreferences.setRoundedKeyboardTop(context, style.roundedTop)
-                                        SettingsPreferences.setGlassSoftTopEdge(context, style.softTopEdge)
-                                    },
-                                    modifier = Modifier.weight(1f), tag = "keyboard-top-style:${style.name}") {
-                                    KeyboardTopStyleIllustration(style)
-                                }
-                            }
-                        }
-                        Text(when (topStyle) {
-                            com.kingzcheung.xime.ui.keyboard.KeyboardTopStyle.ROUNDED -> "固定键盘顶部两角是圆角。"
-                            com.kingzcheung.xime.ui.keyboard.KeyboardTopStyle.SQUARE -> "固定键盘顶部是直角。"
-                            com.kingzcheung.xime.ui.keyboard.KeyboardTopStyle.SOFT -> "固定键盘上沿渐变过渡。"
-                        } + "悬浮键盘不受影响。", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (!glassOn) SettingsNote("「柔化」要先打开「材质效果 › 玻璃效果」", jumps = listOf("材质效果 › 玻璃效果"))
                     }
                 })
                 SettingsSection(title = "键盘底部样式", content = {

@@ -59,6 +59,7 @@ import com.kingzcheung.xime.settings.LayoutKind
 
 /** A keypad's number page inherits the text page's geometry settings. */
 internal fun numberKeyboardSpacingSection(profile: InputProfile, ascii: Boolean): String = when {
+    !ascii && profile.layout.kind == LayoutKind.KANA_KEYPAD -> "japanese_kana"
     !ascii && profile.layout.kind == LayoutKind.T9 -> "t9"
     else -> "number"
 }
@@ -82,9 +83,35 @@ fun NumberKeyboardLayout(
     onKeyPressDown: ((String) -> Unit)? = null,
     isFloatingMode: Boolean = false,
     specialKeyTextColor: Color = Color.White,
+    isJapaneseKana: Boolean = false,
     /** 回车键动作名（换行、发送、搜索等），与主键盘同一来源，决定回车键图标。 */
     enterKeyText: String = "确定",
 ) {
+    if (isJapaneseKana) {
+        CompositionLocalProvider(LocalKeyboardPunctuation provides LocalKeyboardPunctuation.current?.copy(numberPanel = true)) {
+            JapaneseKanaKeyboardLayout(
+                onKanaAction = { if (it is JapaneseKanaAction.Input) onKeyPress(it.romaji) },
+                onKeyPress = onKeyPress,
+                keyBackgroundColor = keyBackgroundColor,
+                keyTextColor = keyTextColor,
+                specialKeyBackgroundColor = specialKeyBackgroundColor,
+                specialKeyTextColor = specialKeyTextColor,
+                keyboardBackgroundColor = keyboardBackgroundColor,
+                modifier = modifier,
+                onKeyPressDown = onKeyPressDown,
+                shadowEnabled = shadowEnabled,
+                shadowElevation = shadowElevation,
+                shadowShapeRadius = shadowShapeRadius,
+                keyCornerRadius = keyCornerRadius,
+                keySpacingX = keySpacingX,
+                keySpacingY = keySpacingY,
+                isFloatingMode = isFloatingMode,
+                numberMode = true,
+                enterKeyText = enterKeyText,
+            )
+        }
+        return
+    }
     // 与符号键盘、普通键盘使用同一套 Qwerty 间距与边距策略，保证两侧按键与键缝完全一致。
     KeyboardKeySpacingScope(modifier,
         policy = KeyVisualPolicy.Qwerty, allowShrink = isFloatingMode, applyGutter = true,
@@ -119,7 +146,11 @@ fun NumberKeyboardLayout(
     // 键缝动效的光层（默认关，关着时是 null）。
     val gapLight = rememberKeyGapLight()
 
-    CompositionLocalProvider(LocalKeyCornerRadius provides keyCornerRadius, LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
+    val numberScopedCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        .withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_NUMBER)
+    CompositionLocalProvider(
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides numberScopedCustomStyle,
+        LocalKeyCornerRadius provides keyCornerRadius, LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
         LocalKeyGapLight provides gapLight,
         LocalKeyboardPunctuation provides LocalKeyboardPunctuation.current?.copy(numberPanel = true)) {
     Box(
@@ -191,6 +222,7 @@ private fun NumberRows(
     val ctrlFontSize = if (compactMode) 12.sp else androidx.compose.ui.unit.TextUnit.Unspecified
     // 左栏符号可在「按键符号 → 数字侧栏」改（用户 11-09）；没改过仍是 + - * /。四格一屏，多出的上下滑，末尾一格「编辑」。
     val symbols = SideSymbolTarget.NUMBER.resolve(LocalKeyboardInputPreferences.current.symbolsFor(SideSymbolTarget.NUMBER))
+    val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // 两侧按键（左栏、右栏及底栏「中文」「!@#」「确定」）与符号键盘按同一列宽（1 / symbolCols）对齐。
         val symbolCols = symbolGridGeometry(maxWidth.value, (maxHeight.value * 0.75f).coerceAtLeast(1f)).columns.toFloat()
@@ -214,7 +246,7 @@ private fun NumberRows(
                         row.forEach { key ->
                             KeyButton(text = key, onClick = { onKeyPress(key) },
                                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                                onPress = { onKeyPressDown?.invoke(key) }, modifier = Modifier.weight(1f),
+                                onPress = { onKeyPressDown?.invoke(key) }, modifier = Modifier.weight(1f * customKeyStyle.widthScaleFor(key)),
                                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                                 shadowShapeRadius = shadowShapeRadius, fontSize = keyFontSize)
                         }
@@ -258,12 +290,12 @@ private fun NumberRows(
             }
             for (slot in modeSlots) KeyboardModeKey(slot = slot, page = KeyboardInputPage.NUMBERS,
                 onKeyPress = onKeyPress, backgroundColor = specialKeyBackgroundColor,
-                textColor = specialKeyTextColor, modifier = Modifier.weight(1f),
+                textColor = specialKeyTextColor, modifier = Modifier.weight(1f * customKeyStyle.widthScaleFor(if (slot == 1) "symbol" else "back")),
                 onKeyPressDown = onKeyPressDown, shadowEnabled = shadowEnabled,
                 shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
             KeyButton(text = "0", onClick = { onKeyPress("0") },
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                modifier = Modifier.weight(zeroWeight).testTag("number-zero"), onPress = { onKeyPressDown?.invoke("0") },
+                modifier = Modifier.weight(zeroWeight * customKeyStyle.widthScaleFor("0")).testTag("number-zero"), onPress = { onKeyPressDown?.invoke("0") },
                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                 shadowShapeRadius = shadowShapeRadius, fontSize = keyFontSize)
             // 点键上角标「:」（用户 11-09：IP 后面接端口 192.168.1.1:8080）。和空格两侧标点键同一个「底排标点固定上滑」：
@@ -271,7 +303,7 @@ private fun NumberRows(
             val bottomSwipeUp = LocalKeyboardInputPreferences.current.bottomPunctuationSwipeUp
             SwipeableKeyButton(text = ".", onClick = { onKeyPress(".") },
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                modifier = Modifier.weight(dotWeight).testTag("number-dot-key"), onPress = { onKeyPressDown?.invoke(".") },
+                modifier = Modifier.weight(dotWeight * customKeyStyle.widthScaleFor("period")).testTag("number-dot-key"), onPress = { onKeyPressDown?.invoke(".") },
                 swipeText = NUMBER_DOT_ALTERNATE, symbolInputText = NUMBER_DOT_ALTERNATE,
                 onSwipe = { onKeyPress(NUMBER_DOT_ALTERNATE) }, onSwipeStateChange = onSwipeStateChange,
                 followSymbolSwipeDirection = !bottomSwipeUp, keepSymbolSwipeOnLongPress = bottomSwipeUp,
@@ -279,7 +311,7 @@ private fun NumberRows(
                 shadowShapeRadius = shadowShapeRadius, fontSize = keyFontSize)
             ActionKeyButton(text = enterKeyText, onClick = { onKeyPress("enter") },
                 backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
-                modifier = Modifier.weight(1f), onPress = { onKeyPressDown?.invoke("enter") },
+                modifier = Modifier.weight(1f * customKeyStyle.widthScaleFor("enter")), onPress = { onKeyPressDown?.invoke("enter") },
                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                 shadowShapeRadius = shadowShapeRadius, fontSize = ctrlFontSize)
         }
@@ -320,11 +352,15 @@ private fun NumberSymbolRail(
             }
         } else Modifier
     }
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, backgroundColor, textColor)
+    val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
     BoxWithConstraints(modifier
-        .then(shadowModifier)
+        .then(if (railBorderless) Modifier else shadowModifier)
         .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-        .background(frostedKeyColor(backgroundColor, textColor, frostedGlass))
-        .then(if (shapes.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(textColor)) else Modifier)) {
+        .background(railSkinBg ?: frostedKeyColor(backgroundColor, textColor, frostedGlass))
+        .then(if (!railBorderless && shapes.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(textColor)) else Modifier)) {
         val rowHeight = maxHeight / NineGridFrame.SIDE_VISIBLE_SLOTS
         val railState = rememberLazyListState()
         LazyColumn(state = railState, modifier = Modifier.fillMaxSize().testTag("number-symbol-rail")
@@ -362,10 +398,17 @@ private fun NumberSymbolKey(
     val currentOnRelease by rememberUpdatedState(keyReleaseOrShared(null, onPress != null))
     val density = LocalDensity.current
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, backgroundColor, textColor)
+    val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
     BoxWithConstraints(
         modifier = modifier
-            .background(if (isPressed) frostedKeyColor(backgroundColor, textColor, frostedGlass,
-                legacyStateColor = backgroundColor.copy(alpha = 0.7f), pressed = true) else Color.Transparent)
+            .background(if (isPressed) {
+                if (railBorderless) textColor.copy(alpha = 0.14f)
+                else frostedKeyColor(backgroundColor, textColor, frostedGlass,
+                    legacyStateColor = backgroundColor.copy(alpha = 0.7f), pressed = true)
+            } else Color.Transparent)
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     isPressed = true

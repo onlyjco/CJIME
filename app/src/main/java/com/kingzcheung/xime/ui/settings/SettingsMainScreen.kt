@@ -279,6 +279,20 @@ fun SettingsMainContent(
             item {
                 SettingsSection(title = stringResource(R.string.section_look), searchKey = "外观", content = {
                     SettingsItem(
+                        icon = Icons.TwoTone.Tune,
+                        title = "键盘可视化自定义", searchKey = "键盘可视化自定义",
+                        subtitle = "独立测试页：点哪里改哪里（皮肤、候选、各形态布局与按键）",
+                        status = "测试",
+                        statusTone = SettingsStatusTone.OK,
+                        onClick = { onNavigateToRoute(SettingsRoutes.KeyboardVisualStudio) },
+                        showArrow = true
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 56.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                    SettingsItem(
                         icon = Icons.TwoTone.Palette,
                         title = stringResource(R.string.item_theme_title), searchKey = "主题与外观",
                         subtitle = stringResource(R.string.item_theme_summary),

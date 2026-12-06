@@ -6,8 +6,11 @@ internal object LetterSwipeBindings {
     const val CHINESE = "letter_swipes_zh"
     const val ENGLISH = "letter_swipes_en"
     val directions = mapOf("left" to "左滑", "right" to "右滑", "up" to "上滑", "down" to "下滑")
-    val actions = mapOf("undo" to "撤销", "select_all" to "全选", "copy" to "复制", "cut" to "剪切", "paste" to "粘贴",
-        "clipboard" to "剪贴板历史", "home" to "段首", "end" to "段尾")
+    val actions = mapOf(
+        "undo" to "撤销", "select_all" to "全选", "copy" to "复制", "cut" to "剪切", "paste" to "粘贴",
+        "clipboard" to "剪贴板历史", "home" to "段首", "end" to "段尾",
+        "hide_keyboard" to "收起键盘", "expand_candidates" to "展开候选",
+    )
 
     /**
      * 原「按键与手势 › Z X C V 角标做撤销、剪切、复制、粘贴」开关（10-31 加，默认关）。11-02 用户：和 Ctrl 的逻辑不搭，
@@ -59,6 +62,15 @@ internal object LetterSwipeBindings {
     fun withEditPreset(current: Map<String, String>, reverse: Boolean): Map<String, String> =
         current + editPresetActions.map { (letter, action) -> "$letter.${upperDirection(reverse)}" to action }
 
+    /** 移除 Z X C V 预设绑定的四个方向动作（只删仍等于预设动作的槽位，保留用户自定义）。 */
+    fun withoutEditPreset(current: Map<String, String>, reverse: Boolean): Map<String, String> {
+        val dir = upperDirection(reverse)
+        return current.filterNot { (slot, action) ->
+            val letter = slot.substringBefore('.')
+            slot == "$letter.$dir" && editPresetActions[letter] == action
+        }
+    }
+
     fun hasEditPreset(current: Map<String, String>, reverse: Boolean): Boolean =
         editPresetActions.all { (letter, action) -> current["$letter.${upperDirection(reverse)}"] == action }
 
@@ -68,11 +80,21 @@ internal object LetterSwipeBindings {
         return parse(prefs.getStringSet(key(english), null).orEmpty())
     }
 
-    private fun parse(entries: Set<String>): Map<String, String> = buildMap {
+    fun save(context: Context, english: Boolean, bindings: Map<String, String>) {
+        SettingsPreferences.getPrefsPublic(context).edit()
+            .putStringSet(key(english), encode(bindings.filterValues { it.isNotEmpty() }))
+            .apply()
+    }
+
+    internal fun parse(entries: Set<String>): Map<String, String> = buildMap {
         for (entry in entries) {
             val slot = entry.substringBefore('\t')
             val value = entry.substringAfter('\t', "")
-            if (slot.length > 2 && slot[0] in 'a'..'z' && slot[1] == '.' && slot.substring(2) in directions &&
+            val keyPart = slot.substringBefore('.')
+            val dirPart = slot.substringAfter('.', "")
+            val validKey = keyPart.length in 1..2 && keyPart.all { it in 'a'..'z' }
+            val validDir = if (keyPart.length == 2) (dirPart == "up" || dirPart == "down") else dirPart in directions
+            if (validKey && validDir &&
                 (value in actions || value.startsWith("text:") && value.length > 5)) put(slot, value)
         }
     }

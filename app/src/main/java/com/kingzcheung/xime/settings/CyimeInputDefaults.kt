@@ -27,10 +27,9 @@ object CyimeInputDefaults {
         "cyime_digit_edit", "cyime_digit_tap", "melt_eng", "radical_pinyin", "numbers", "handwriting", "stroke_phrase",
         "stroke_cells", "cyime_aux_zrm", "cyime_aux_flypy", "flypydz", "flypyok")
 
-    /** 已从安装包移除的旧版内置方案，升级时自动清理并忽略。 */
+    /** 已从安装包移除的旧版 jaroomaji 方案，升级时自动清理并忽略；日语 26 键、12 键假名与 8 种小语种均为可导入方案，不再清理。 */
     val retiredForeignSchemas = setOf(
-        "french", "german", "italian", "japanese", "japanese_kana", "jaroomaji",
-        "korean", "malay", "russian", "spanish", "vietnamese",
+        "jaroomaji",
     )
 
     /** 只给别的方案当索引或词表、自己不是输入方式的方案：上面固定的几个，加每个双拼方案停顿纠错用的索引。 */

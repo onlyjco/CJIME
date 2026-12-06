@@ -3,14 +3,21 @@ package com.kingzcheung.xime.settings
 /** Product language, never a keyboard shape or a recognizer. */
 enum class InputLanguage(val id: String, val displayName: String) {
     CHINESE("zh", "中文"), CANTONESE("yue", "粤语"), ENGLISH("en", "英文"),
+    JAPANESE("ja", "日语"),
+    SPANISH("es", "西班牙语"), GERMAN("de", "德语"), FRENCH("fr", "法语"),
+    ITALIAN("it", "意大利语"), RUSSIAN("ru", "俄语"), KOREAN("ko", "韩语"),
+    VIETNAMESE("vi", "越南语"), MALAY("ms", "马来语"),
     UNSPECIFIED("und", "未标注语言");
 
     /** Languages typed letter by letter straight into the editor (see [LetterLanguage]), with word completions above. */
     val typesLettersDirectly: Boolean get() = this == ENGLISH || LetterLanguage.of(this) != null
 
     companion object {
-        val supported = listOf(CHINESE, CANTONESE, ENGLISH)
-        val speech: List<InputLanguage> get() = supported.filter { LetterLanguage.of(it) == null }
+        val supported = listOf(
+            CHINESE, CANTONESE, ENGLISH, JAPANESE,
+            SPANISH, GERMAN, FRENCH, ITALIAN, RUSSIAN, KOREAN, VIETNAMESE, MALAY,
+        )
+        val speech: List<InputLanguage> get() = supported.filter { LetterLanguage.of(it) == null && it != JAPANESE }
         fun fromId(id: String): InputLanguage? = entries.firstOrNull { it.id == id }
         /** Compatibility boundary for stored Rime IDs. New business code uses InputProfile. */
         fun forSchema(id: String): InputLanguage = InputProfiles.describe(id).language
@@ -21,7 +28,7 @@ enum class InputLanguage(val id: String, val displayName: String) {
 enum class InputScheme(val id: String, val displayName: String) {
     PINYIN("pinyin", "拼音"), DOUBLE_PINYIN("double_pinyin", "双拼"),
     WUBI("wubi", "五笔"), WUBI_PINYIN("wubi_pinyin", "五笔拼音混输"), STROKE("stroke", "笔画"),
-    DIRECT("direct", "直接输入"), WORDS("words", "英文单词"),
+    ROMAJI("romaji", "罗马字"), KANA("kana", "假名"), DIRECT("direct", "直接输入"), WORDS("words", "英文单词"),
     EXTERNAL("external", "自定义编码"), ZHUYIN("zhuyin", "注音"), CANGJIE("cangjie", "仓颉");
 
     companion object { fun fromId(id: String): InputScheme? = entries.firstOrNull { it.id == id } }
@@ -29,13 +36,14 @@ enum class InputScheme(val id: String, val displayName: String) {
 
 enum class InputMode { KEYBOARD, HANDWRITING, VOICE }
 /** ZHUYIN：大千式注音键盘，键帽是注音符号（11 列 4 行），不是字母键。 */
-enum class LayoutKind { ALPHABETIC, T9, MERGED, STROKE_KEYPAD, HANDWRITING, NUMBER, ZHUYIN }
+enum class LayoutKind { ALPHABETIC, T9, MERGED, KANA_KEYPAD, STROKE_KEYPAD, HANDWRITING, NUMBER, ZHUYIN }
 
 data class InputLayout(val id: String, val displayName: String, val kind: LayoutKind) {
     companion object {
         val QWERTY = InputLayout("qwerty", "26键", LayoutKind.ALPHABETIC)
         val T9 = InputLayout("t9", "九键", LayoutKind.T9)
         val MERGED14 = InputLayout("qwerty_14", "14键", LayoutKind.MERGED)
+        val KANA = InputLayout("japanese_kana", "假名九键", LayoutKind.KANA_KEYPAD)
         val STROKE = InputLayout("stroke", "笔画键盘", LayoutKind.STROKE_KEYPAD)
         val HANDWRITING = InputLayout("handwriting", "手写板", LayoutKind.HANDWRITING)
         val NUMBER = InputLayout("number", "数字键盘", LayoutKind.NUMBER)
@@ -89,6 +97,8 @@ object InputProfiles {
                 ?.preview() ?: "双拼编码"
         }
         InputScheme.DIRECT -> "abc"
+        InputScheme.ROMAJI -> "romaji"
+        InputScheme.KANA -> "かな"
         InputScheme.WORDS -> "hello"
         InputScheme.STROKE -> "一丨丿丶乛"
         InputScheme.WUBI, InputScheme.WUBI_PINYIN -> "字根编码"
@@ -157,6 +167,8 @@ object InputProfiles {
         editablePinyin = scheme == InputScheme.PINYIN || scheme == InputScheme.DOUBLE_PINYIN || scheme == InputScheme.WORDS ||
             (scheme == InputScheme.EXTERNAL && (id in editableExternalIds || id in glideConfiguredExternalIds)),
         caseSensitiveCode = scheme == InputScheme.WORDS,
+        kanaCase = scheme == InputScheme.ROMAJI,
+        japaneseConversion = scheme == InputScheme.ROMAJI || scheme == InputScheme.KANA,
     )
 
     private fun describeBackend(id: String): InputProfile {
@@ -168,6 +180,8 @@ object InputProfiles {
             id in wubiIds -> InputScheme.WUBI
             id in wubiPinyinIds -> InputScheme.WUBI_PINYIN
             id == "stroke" -> InputScheme.STROKE
+            id == JapaneseSchemas.ROMAJI_ID -> InputScheme.ROMAJI
+            id == JapaneseSchemas.KANA_ID -> InputScheme.KANA
             id == "cyime_zhuyin" -> InputScheme.ZHUYIN
             id == "cyime_cangjie" || id == "cyime_quick" -> InputScheme.CANGJIE
             else -> InputScheme.EXTERNAL
@@ -175,6 +189,7 @@ object InputProfiles {
         val inputLanguage = when {
             id == InputModes.ENGLISH || id == InputModes.ENGLISH_WORDS -> InputLanguage.ENGLISH
             LetterLanguage.ofSchema(id) != null -> LetterLanguage.ofSchema(id)!!.language
+            inputScheme in setOf(InputScheme.ROMAJI, InputScheme.KANA) -> InputLanguage.JAPANESE
             inputScheme in setOf(InputScheme.PINYIN, InputScheme.DOUBLE_PINYIN, InputScheme.WUBI,
                 InputScheme.WUBI_PINYIN, InputScheme.STROKE, InputScheme.ZHUYIN, InputScheme.CANGJIE) || id == "handwriting" ||
                 id in shapeCodeIds -> InputLanguage.CHINESE
@@ -185,6 +200,7 @@ object InputProfiles {
             id == "pinyin_14jian" || DoublePinyinSchemes.isK14(id) -> InputLayout.MERGED14
             id == "pinyin_17jian" -> InputLayout("qwerty_17", "17键", LayoutKind.MERGED)
             id == "pinyin_18jian" -> InputLayout("qwerty_18", "18键", LayoutKind.MERGED)
+            id == JapaneseSchemas.KANA_ID -> InputLayout.KANA
             id == "stroke" -> InputLayout.STROKE
             id == "handwriting" -> InputLayout.HANDWRITING
             id == "numbers" -> InputLayout.NUMBER
@@ -211,12 +227,13 @@ object InputProfiles {
 
     /** Actual layout bindings win over built-in defaults, including an explicitly unbound schema. */
     fun resolveLayout(section: String?, custom: CustomKeyboardLayout? = null): InputLayout = when (section) {
-        "qwerty" -> InputLayout(section, "26键", LayoutKind.ALPHABETIC)
+        "qwerty", "qwerty_japanese" -> InputLayout(section, "26键", LayoutKind.ALPHABETIC)
         // 英文单词方案用英文键盘的键帽和角标，和英文直接输入是同一个 26 键：布局栏里不出两个「26键」。
         "qwerty_en" -> InputLayout.QWERTY
         // 仓颉只是键帽换成字根，仍是中文的 26 键：同一个布局，方案行里与拼音、双拼、五笔并列。
         "qwerty_cangjie" -> InputLayout.QWERTY
         "t9" -> InputLayout.T9
+        "japanese_kana" -> InputLayout.KANA
         "stroke" -> InputLayout.STROKE
         "handwriting" -> InputLayout.HANDWRITING
         "zhuyin" -> InputLayout.ZHUYIN
@@ -236,7 +253,13 @@ object InputProfiles {
         scheme: InputScheme? = null, arranged: Boolean = true): InputProfile {
         if (asciiMode || id == InputModes.ENGLISH) return describe(InputModes.ENGLISH).let { if (arranged) arranged(it) else it }
         val profile = describe(id, language, scheme)
-        val layout = resolveLayout(KeysConfigHelper.boundSectionForSchema(id), CustomKeyboardLayouts.forSchema(id))
+        val boundSection = KeysConfigHelper.boundSectionForSchema(id)
+        val custom = CustomKeyboardLayouts.forSchema(id)
+        val layout = if (boundSection == null && custom == null && profile.layout == InputLayout.KANA) {
+            InputLayout.KANA
+        } else {
+            resolveLayout(boundSection, custom)
+        }
         val bound = if (layout.kind == LayoutKind.HANDWRITING) profile.handwriting()
             else if (profile.mode == InputMode.HANDWRITING) profile.copy(layout = layout,
                 mode = InputMode.KEYBOARD, engineProfile = EngineProfile.Rime(id))

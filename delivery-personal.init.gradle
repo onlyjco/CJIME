@@ -1,0 +1,15 @@
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.afterEvaluate {
+            def android = project.extensions.getByName('android')
+            android.signingConfigs.debug.storeFile = new File('D:/GitHub/CyIME/.codex-artifacts/phone-base/test-debug.keystore')
+            android.signingConfigs.debug.storePassword = 'android'
+            android.signingConfigs.debug.keyAlias = 'androiddebugkey'
+            android.signingConfigs.debug.keyPassword = 'android'
+            android.defaultConfig.ndk.abiFilters.clear()
+            android.splits.abi.reset()
+            android.splits.abi.include('arm64-v8a')
+            android.splits.abi.universalApk = false
+        }
+    }
+}

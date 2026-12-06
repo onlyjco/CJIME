@@ -136,6 +136,18 @@ object CandidateGlossary {
     /** 词典已加载（释义模式且注释未隐藏）。 */
     val isLoaded: Boolean get() = table != null
 
+    /** 是否把中文候选注释替换为英文释义：排除英文态、笔画方案、拆字模式与反查拆字（〔拆字〕）。 */
+    fun shouldUseChineseGloss(
+        isAsciiMode: Boolean,
+        isRadicalLookupMode: Boolean,
+        profile: com.kingzcheung.xime.settings.InputProfile,
+        preeditText: String,
+    ): Boolean = !isAsciiMode &&
+        !isRadicalLookupMode &&
+        profile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+        profile.scheme != com.kingzcheung.xime.settings.InputScheme.STROKE &&
+        !preeditText.contains("〔拆字〕")
+
     /** 与词典生成器共用的精确词条；已下载的 v12 也在查表时应用。 */
     internal fun readCorrections(source: InputStream): Map<String, String> =
         source.bufferedReader().useLines { lines ->

@@ -188,20 +188,41 @@ internal class ChineseWordTrie private constructor(
  * 返回分别记录 geomCost 与 lmCost 的 [ScoredCode] 供 [GlideDecoder] 精确融合。
  */
 internal object ChineseLatticeBeam {
-    const val LM_COST_SCALE = 0.08f
+    const val LM_COST_SCALE = 0.16f
+    private const val SHORT_LM_COST_SCALE = 0.09f
     private const val MIN_NEG_LOGP = 2.0
     private const val MAX_NEG_LOGP = 14.5
     private const val OOV_NEG_LOGP = 13.5
     private const val NO_LM_WORD_BASE = 0.28f
     private const val NO_LM_WORD_PRIOR = 0.52f
-    const val RELEASE_BEAM_WIDTH = 28
-    const val PREVIEW_BEAM_WIDTH = 14
-    private const val MAX_PER_SLOT_LM = 3
+    const val RELEASE_BEAM_WIDTH = 36
+    const val PREVIEW_BEAM_WIDTH = 16
+    private const val MAX_PER_SLOT_LM = 4
     private const val MAX_PER_SLOT_NO_LM = 8
-    private const val MAX_WORD_SPANS_PER_ORIGIN = 40
+    private const val MAX_WORD_SPANS_PER_ORIGIN = 44
     private const val GLOBAL_PRUNE_SLACK = 5.5f
     private const val LONG_STROKE_PRUNE_FRAME_THRESHOLD = 40
-    private const val LONG_STROKE_MAX_EXTRA_SLACK = 1.5f
+    private const val LONG_STROKE_MAX_EXTRA_SLACK = 12.5f
+    /** 词跨度按深度分层限宽，消除 4 层递归 DFS 指数爆炸（将 15 字长句从 200-800ms 压入 25-45ms 内）。 */
+    private val MAX_TRANSITIONS_BY_DEPTH = intArrayOf(0, 14, 7, 5, 4)
+    private val MAX_CONTINUE_BY_DEPTH = intArrayOf(0, 8, 4, 2, 0)
+    private val MAX_SPANS_BY_DEPTH = intArrayOf(0, 28, 12, 10, 8)
+
+    private class BoundaryStep(
+        val frame: Int,
+        val key: Int,
+        val transCost: Float,
+        val rankEst: Float,
+    )
+
+    private class PendingBranch(
+        val endFrame: Int,
+        val lastKey: Int,
+        val trieNode: Int,
+        val geomCost: Float,
+        val rankEst: Float,
+        val code: String,
+    )
 
     private class WordSpan(
         val endFrame: Int,
@@ -267,18 +288,64 @@ internal object ChineseLatticeBeam {
 
         val beam = Array<ArrayList<BeamState>?>(n) { null }
         val completed = ArrayList<BeamState>(beamWidth * 2)
-        // 多圆角长句（>=40 帧）按轨迹长度温和放宽全局几何剪枝余量（5.5 -> 最多 7.0），短中句维持原 5.5。
+        // 长句按帧数线性放宽全局几何余量（5.5 -> 最多 18.0），避免 10-15 字长句因每键累计 0.4 几何偏差在 LM 打分前就被硬剪死。
         val dynamicSlack = if (n >= LONG_STROKE_PRUNE_FRAME_THRESHOLD) {
-            GLOBAL_PRUNE_SLACK + ((n - LONG_STROKE_PRUNE_FRAME_THRESHOLD) / 40f).coerceAtMost(LONG_STROKE_MAX_EXTRA_SLACK)
+            GLOBAL_PRUNE_SLACK + ((n - LONG_STROKE_PRUNE_FRAME_THRESHOLD) * 0.055f).coerceAtMost(LONG_STROKE_MAX_EXTRA_SLACK)
         } else GLOBAL_PRUNE_SLACK
         val geomPruneLimit = ctx.bestGlobalCost + dynamicSlack
-        val maxPerSlot = if (lm != null) MAX_PER_SLOT_LM else MAX_PER_SLOT_NO_LM
+        // 超长句（>=180 帧，约 8-15 字）收缩单帧束宽以把 380 帧总耗时压进抬手预算内。
+        val effBeamWidth = if (n >= 180) minOf(beamWidth, 24) else beamWidth
+        val maxPerSlot = if (lm != null) {
+            if (n >= 180) 3 else MAX_PER_SLOT_LM
+        } else MAX_PER_SLOT_NO_LM
 
-        // 按深度复用的起点转移原始数组缓冲，消除 Triple 装箱分配。
-        val maxDepth = ChineseWordTrie.MAX_WORD_SYLLABLES + 1
-        val bufFrames = Array(maxDepth) { IntArray(64) }
-        val bufKeys = Array(maxDepth) { IntArray(64) }
-        val bufCosts = Array(maxDepth) { FloatArray(64) }
+        // 按 (frame, prevKey) 缓存排序剪枝后的边界转移，避免 depth 1..4 反复重算 segmentCost。
+        val keyCount = ctx.keyCount
+        val boundaryCache = arrayOfNulls<List<BoundaryStep>>(n * keyCount)
+        val initialSteps: List<BoundaryStep> = run {
+            val near0 = ctx.nearKeys[0]
+            val list = ArrayList<BoundaryStep>(near0.size)
+            for (idx in near0.indices) {
+                val k = near0[idx]
+                val rem0 = ctx.minStartRem(0, k)
+                if (!rem0.isFinite()) continue
+                val tc = ctx.startHitCost(0, k)
+                if (tc + rem0 <= geomPruneLimit) {
+                    list.add(BoundaryStep(0, k, tc, tc + rem0))
+                }
+            }
+            list.sortBy { it.rankEst }
+            list
+        }
+
+        fun boundaryStepsFrom(prevFrame: Int, prevKey: Int): List<BoundaryStep> {
+            if (prevKey < 0) return initialSteps
+            val slot = prevFrame * keyCount + prevKey
+            boundaryCache[slot]?.let { return it }
+            val list = ArrayList<BoundaryStep>(24)
+            val repRem = ctx.minStartRem(prevFrame, prevKey)
+            if (repRem.isFinite()) {
+                list.add(BoundaryStep(prevFrame, prevKey, ctx.repeatEdgeCost, ctx.repeatEdgeCost + repRem))
+            }
+            val maxJ = ctx.relaxedStraightUntil[prevFrame]
+            for (j in prevFrame + 1..maxJ) {
+                val cands = ctx.nearKeys[j]
+                for (idx in cands.indices) {
+                    val nk = cands[idx]
+                    if (nk == prevKey) continue
+                    val remJ = ctx.minStartRem(j, nk)
+                    if (!remJ.isFinite()) continue
+                    val tc = ctx.moveTransitionCost(prevFrame, j, prevKey, nk)
+                    list.add(BoundaryStep(j, nk, tc, tc + remJ))
+                }
+            }
+            list.sortBy { it.rankEst }
+            val trimmed = if (list.size > MAX_TRANSITIONS_BY_DEPTH[1]) list.subList(0, MAX_TRANSITIONS_BY_DEPTH[1]) else list
+            boundaryCache[slot] = trimmed
+            return trimmed
+        }
+
+        val effLmScale = if (n >= 70) LM_COST_SCALE else SHORT_LM_COST_SCALE
 
         fun selectBestWordLm(h2: Int, h1: Int, wid: Int, altWid: Int, rankPrior: Float): Pair<Int, Float> {
             if (lm == null) {
@@ -297,7 +364,7 @@ internal object ChineseLatticeBeam {
                     chosenWid = altWid
                 }
             }
-            return chosenWid to (negLogP * LM_COST_SCALE).toFloat()
+            return chosenWid to (negLogP * effLmScale).toFloat()
         }
 
         fun wordPriorEstimate(wid: Int, altWid: Int, rankPrior: Float): Float {
@@ -311,112 +378,96 @@ internal object ChineseLatticeBeam {
                 val altNeg = (-lm.unigram(altWid)).coerceIn(MIN_NEG_LOGP, MAX_NEG_LOGP)
                 if (altNeg < negLogP) negLogP = altNeg
             }
-            return (negLogP * LM_COST_SCALE).toFloat()
+            return (negLogP * effLmScale).toFloat()
         }
 
         var expandTicks = 0
 
         fun expandWordsFrom(originFrame: Int, originKey: Int, baseGeom: Float): List<WordSpan> {
             val bestByEndCode = HashMap<Int, HashMap<String, WordSpan>>(16)
-            val codeBuf = StringBuilder(24)
 
-            fun emitNextSyllable(
-                prevFrame: Int,
-                prevKey: Int,
-                trieNode: Int,
-                accGeom: Float,
-                depth: Int,
-            ) {
-                if (depth > ChineseWordTrie.MAX_WORD_SYLLABLES) return
-                if ((++expandTicks and 127) == 0 && System.nanoTime() >= deadlineNs) return
+            // 广度分层扩展（depth = 1..MAX_WORD_SYLLABLES）：每层按几何总估排前 K 分支再进入下一层，
+            // 彻底消除 4 层无界 DFS 爆炸，同时保留高频 2-4 字多音节整词候选。
+            var frontier = ArrayList<PendingBranch>(1)
+            frontier.add(PendingBranch(originFrame, originKey, 0, 0f, baseGeom, ""))
 
-                var fArr = bufFrames[depth]
-                var kArr = bufKeys[depth]
-                var cArr = bufCosts[depth]
-                var count = 0
+            for (depth in 1..ChineseWordTrie.MAX_WORD_SYLLABLES) {
+                if (frontier.isEmpty() || System.nanoTime() >= deadlineNs) break
+                val transCap = MAX_TRANSITIONS_BY_DEPTH[depth]
+                val nextContCap = MAX_CONTINUE_BY_DEPTH[depth]
+                val spanCap = MAX_SPANS_BY_DEPTH[depth]
+                val nextFrontier = if (nextContCap > 0) ArrayList<PendingBranch>(nextContCap * 2) else null
 
-                fun addStep(sf: Int, sk: Int, sc: Float) {
-                    if (count >= fArr.size) {
-                        val nextCap = fArr.size * 2
-                        fArr = fArr.copyOf(nextCap); bufFrames[depth] = fArr
-                        kArr = kArr.copyOf(nextCap); bufKeys[depth] = kArr
-                        cArr = cArr.copyOf(nextCap); bufCosts[depth] = cArr
-                    }
-                    fArr[count] = sf
-                    kArr[count] = sk
-                    cArr[count] = sc
-                    count++
-                }
+                for (bIdx in frontier.indices) {
+                    if ((++expandTicks and 63) == 0 && System.nanoTime() >= deadlineNs) break
+                    val branch = frontier[bIdx]
+                    val steps = boundaryStepsFrom(branch.endFrame, branch.lastKey)
+                    val stepLimit = minOf(steps.size, transCap)
+                    for (eIdx in 0 until stepLimit) {
+                        val st = steps[eIdx]
+                        if (baseGeom + branch.geomCost + st.rankEst > geomPruneLimit) break
+                        val spans = ctx.syllablesFrom(st.frame, st.key)
+                        val spanLimit = minOf(spans.size, spanCap)
+                        for (sIdx in 0 until spanLimit) {
+                            val sp = spans[sIdx]
+                            val nextNode = wordTrie.child(branch.trieNode, sp.sylId)
+                            if (nextNode < 0) continue
+                            val emitWord = wordTrie.hasWord(nextNode) && (originKey < 0 || sp.endFrame > originFrame)
+                            val canContinue = nextFrontier != null && sp.endFrame < last && wordTrie.hasChildren(nextNode)
+                            if (!emitWord && !canContinue) continue
+                            val newGeom = branch.geomCost + st.transCost + sp.cost
+                            val remAfter = ctx.minRemainingAfterBoundary(sp.endFrame, sp.lastKey)
+                            val totalGeomEst = baseGeom + newGeom + remAfter
+                            if (totalGeomEst > geomPruneLimit) continue
 
-                if (prevKey < 0) {
-                    val near0 = ctx.nearKeys[0]
-                    for (idx in near0.indices) {
-                        val k = near0[idx]
-                        addStep(0, k, ctx.startHitCost(0, k))
-                    }
-                } else {
-                    // 跨音节同键重复（如 xin·nian 双 n）
-                    addStep(prevFrame, prevKey, ctx.repeatEdgeCost)
-                    val maxJ = ctx.relaxedStraightUntil[prevFrame]
-                    for (j in prevFrame + 1..maxJ) {
-                        val cands = ctx.nearKeys[j]
-                        for (idx in cands.indices) {
-                            val nk = cands[idx]
-                            if (nk == prevKey) continue
-                            addStep(j, nk, ctx.moveTransitionCost(prevFrame, j, prevKey, nk))
-                        }
-                    }
-                }
-
-                for (eIdx in 0 until count) {
-                    val startF = fArr[eIdx]
-                    val startK = kArr[eIdx]
-                    val transCost = cArr[eIdx]
-                    val spans = ctx.syllablesFrom(startF, startK)
-                    for (sIdx in spans.indices) {
-                        val sp = spans[sIdx]
-                        val nextNode = wordTrie.child(trieNode, sp.sylId)
-                        if (nextNode < 0) continue
-                        val newGeom = accGeom + transCost + sp.cost
-                        val remAfter = ctx.minRemainingAfterBoundary(sp.endFrame, sp.lastKey)
-                        val totalGeomEst = baseGeom + newGeom + remAfter
-                        if (totalGeomEst > geomPruneLimit) continue
-
-                        val sylStr = wordTrie.syllableStrings[sp.sylId]
-                        val oldLen = codeBuf.length
-                        codeBuf.append(sylStr)
-                        if (wordTrie.hasWord(nextNode) && (originKey < 0 || sp.endFrame > originFrame)) {
-                            val spanCode = codeBuf.toString()
-                            val wid = wordTrie.resolveLmId(nextNode, lmCache)
-                            val altWid = wordTrie.resolveAltLmId(nextNode, lmCache)
-                            val rPrior = wordTrie.rankPrior(nextNode)
-                            // 按「累计几何 + 剩余下界 + 词先验」排名，避免短跨度挤掉完整多音节词。
-                            val rankCost = newGeom + remAfter + wordPriorEstimate(wid, altWid, rPrior)
-                            val bucket = bestByEndCode.getOrPut(sp.endFrame) { HashMap(8) }
-                            val old = bucket[spanCode]
-                            if (old == null || newGeom < old.geomCost) {
-                                bucket[spanCode] = WordSpan(
-                                    endFrame = sp.endFrame,
-                                    lastKey = sp.lastKey,
-                                    wordLmId = wid,
-                                    altWordLmId = altWid,
-                                    wordRankPrior = rPrior,
-                                    syllableCount = depth,
-                                    geomCost = newGeom,
-                                    code = spanCode,
-                                    rankCost = rankCost,
+                            val spanCode = branch.code + wordTrie.syllableStrings[sp.sylId]
+                            if (emitWord) {
+                                val wid = wordTrie.resolveLmId(nextNode, lmCache)
+                                val altWid = wordTrie.resolveAltLmId(nextNode, lmCache)
+                                val rPrior = wordTrie.rankPrior(nextNode)
+                                val rankCost = newGeom + remAfter + wordPriorEstimate(wid, altWid, rPrior)
+                                val bucket = bestByEndCode.getOrPut(sp.endFrame) { HashMap(8) }
+                                val old = bucket[spanCode]
+                                if (old == null || newGeom < old.geomCost) {
+                                    bucket[spanCode] = WordSpan(
+                                        endFrame = sp.endFrame,
+                                        lastKey = sp.lastKey,
+                                        wordLmId = wid,
+                                        altWordLmId = altWid,
+                                        wordRankPrior = rPrior,
+                                        syllableCount = depth,
+                                        geomCost = newGeom,
+                                        code = spanCode,
+                                        rankCost = rankCost,
+                                    )
+                                }
+                            }
+                            if (canContinue) {
+                                nextFrontier!!.add(
+                                    PendingBranch(
+                                        endFrame = sp.endFrame,
+                                        lastKey = sp.lastKey,
+                                        trieNode = nextNode,
+                                        geomCost = newGeom,
+                                        rankEst = totalGeomEst,
+                                        code = spanCode,
+                                    ),
                                 )
                             }
                         }
-                        if (sp.endFrame < last && depth < ChineseWordTrie.MAX_WORD_SYLLABLES && wordTrie.hasChildren(nextNode)) {
-                            emitNextSyllable(sp.endFrame, sp.lastKey, nextNode, newGeom, depth + 1)
-                        }
-                        codeBuf.setLength(oldLen)
                     }
+                }
+                if (nextFrontier == null || nextFrontier.isEmpty()) break
+                if (nextFrontier.size > nextContCap) {
+                    nextFrontier.sortBy { it.rankEst }
+                    val trimmed = ArrayList<PendingBranch>(nextContCap)
+                    for (i in 0 until nextContCap) trimmed.add(nextFrontier[i])
+                    frontier = trimmed
+                } else {
+                    frontier = nextFrontier
                 }
             }
 
-            emitNextSyllable(originFrame, originKey, 0, 0f, 1)
             if (bestByEndCode.isEmpty()) return emptyList()
             val all = ArrayList<WordSpan>(64)
             for (map in bestByEndCode.values) all.addAll(map.values)
@@ -437,19 +488,19 @@ internal object ChineseLatticeBeam {
         fun pruneFrame(list: ArrayList<BeamState>): List<BeamState> {
             if (list.size <= 1) return list
             list.sortBy { it.totalCost }
-            val out = ArrayList<BeamState>(beamWidth)
-            // 先查槽位配额再去重（含 h1 区分词历史），避免不同词历史误合并或被拒项占用去重键。
-            val seen = HashSet<String>(beamWidth * 2)
-            val slotCounts = HashMap<Long, Int>(beamWidth * 2)
+            val out = ArrayList<BeamState>(effBeamWidth)
+            // 先查槽位配额再去重（含 h2/h1 区分词历史），避免不同词历史误合并或被拒项占用去重键。
+            val seen = HashSet<String>(effBeamWidth * 2)
+            val slotCounts = HashMap<Long, Int>(effBeamWidth * 2)
             for (st in list) {
                 val slotKey = (st.lastKey.toLong() shl 32) or (st.h1.toLong() and 0xFFFFFFFFL)
                 val cnt = slotCounts[slotKey] ?: 0
                 if (cnt >= maxPerSlot) continue
-                val dedupKey = "${st.lastKey}:${st.h1}:${st.code}"
+                val dedupKey = "${st.lastKey}:${st.h2}:${st.h1}:${st.code}"
                 if (!seen.add(dedupKey)) continue
                 slotCounts[slotKey] = cnt + 1
                 out += st
-                if (out.size >= beamWidth) break
+                if (out.size >= effBeamWidth) break
             }
             return out
         }

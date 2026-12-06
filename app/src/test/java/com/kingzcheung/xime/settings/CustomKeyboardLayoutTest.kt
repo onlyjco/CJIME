@@ -50,15 +50,22 @@ class CustomKeyboardLayoutTest {
         fun entry(map: YamlMap, key: String) = map.entries.entries.first { it.key.content == key }.value
         val shortcuts = entry(node, "cyime_particle_shortcuts") as YamlMap
         val keys = (entry(shortcuts, "alphabet") as YamlScalar).content
-        // On this layout w shares q: the tail-initial shortcut for 我呢 must be qon.
-        assertEquals("qon", "won".map { keys[it - 'a'] }.joinToString(""))
+        // On this layout w shares q (merged group qw -> uppercase Q): the tail-initial shortcut for 我呢 must be Qon.
+        assertEquals("Qon", "won".map { keys[it - 'a'] }.joinToString(""))
         val translator = entry(node, "translator") as YamlMap
         assertEquals(layout.id, (entry(translator, "prism") as YamlScalar).content)
         assertEquals("rime_ice", (entry(translator, "dictionary") as YamlScalar).content)
-        val algebra = entry(entry(node, "speller") as YamlMap, "algebra") as YamlList
+        val preedit = (entry(translator, "preedit_format") as YamlList).items.map { (it as YamlScalar).content }
+        assertEquals("xlit/QE/qe/", preedit.first())
+        val speller = entry(node, "speller") as YamlMap
+        assertTrue((entry(speller, "alphabet") as YamlScalar).content.contains("QE"))
+        val algebra = entry(speller, "algebra") as YamlList
         val rules = algebra.items.map { (it as YamlScalar).content }
-        // qw、er 两组：点按的代表字母和长按选的另一个字母都能打（不用整表 xlit，xlit 会把 wen 解成“额”）。
-        assertEquals(listOf("derive/[w]/q/", "derive/[r]/e/"), rules.takeLast(2))
+        // qw、er 两组：点按送大写歧义代表字母（Q/E），左右滑/长按送小写精确字母（q/w/e/r）。
+        assertEquals("erase/^[A-Z]$/", rules.first())
+        assertTrue(rules.contains("derive/^(.{0})[qw](.*)$/\$1Q\$2/"))
+        assertTrue(rules.contains("derive/^(.{0})[er](.*)$/\$1E\$2/"))
+        assertEquals(listOf("derive/^(.{6})[qw](.*)$/\$1Q\$2/", "derive/^(.{6})[er](.*)$/\$1E\$2/"), rules.takeLast(2))
         assertFalse(rules.any { it.startsWith("xlit/abcdefghijklmnopqrstuvwxyz/") })
         // 拼错的写法降成 fuzz（as 合并时 hso 撞上 hao，haole 出瘦了）；它前面的 v/u 写法仍是 derive。
         assertTrue(rules.contains("fuzz/([zcs])h([aeiu])\$/\$1\$2h/"))
@@ -72,7 +79,8 @@ class CustomKeyboardLayoutTest {
         val legacy = "speller:\n  algebra:\n    - erase/^xx$/\n" + CustomKeyboardLayout.legacyRule(layout) + "\ntranslator:\n  dictionary: rime_ice\n"
         assertEquals("    - xlit/abcdefghijklmnopqrstuvwxyz/abcdefghijklmnopqestuvqxyz/\n", CustomKeyboardLayout.legacyRule(layout))
         val migrated = legacy.replace(CustomKeyboardLayout.legacyRule(layout), layout.mergedRules())
-        assertTrue(migrated.contains("    - erase/^xx$/\n    - derive/[w]/q/\n    - derive/[r]/e/\n\ntranslator:"))
+        assertTrue(migrated.contains("    - erase/^xx$/\n    - derive/^(.{0})[qw](.*)$/\$1Q\$2/\n    - derive/^(.{0})[er](.*)$/\$1E\$2/\n"))
+        assertEquals("    - derive/[w]/q/\n    - derive/[r]/e/\n", layout.legacyLowerMergedRules())
         // 没有合并键的布局没有这条规则，也不加派生。
         assertEquals("", CustomKeyboardLayout.fresh().mergedRules())
     }

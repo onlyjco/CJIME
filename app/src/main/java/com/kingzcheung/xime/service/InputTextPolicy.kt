@@ -57,6 +57,10 @@ internal fun shouldCommitCandidateBeforeLiteral(
         (isSentencePunctuation && punctuationCommitsCandidate)
     )
 
+/** 日语罗马音模式下 `-` 作为长音符号 `ー` 编码，交给 Rime 引擎。 */
+internal fun japaneseChoonpuIsCode(key: String, ascii: Boolean, profile: com.kingzcheung.xime.settings.InputProfile): Boolean =
+    key == "-" && !ascii && profile.capabilities.japaneseConversion
+
 /**
  * 注音键盘的注音键：轻声 ˙（U+02D9）在 Unicode 里是修饰符号，会被 [isLiteralPunctuation] 当成标点，
  * 把打着的 ㄉㄜ 原样连 ˙ 一起上屏（用户 11-18：轻声键是摆设，打不出「的」）。ˊˇˋ 是修饰字母，本来就不受影响。

@@ -1799,6 +1799,18 @@ public:
         return session && cyime::pins::SetPinnedAt(session->context(), text, place);
     }
 
+    bool demoteZhCandidate(const std::string& text) {
+        if (text.empty() || !cyime::DemoteZhCandidate(text)) return false;
+        if (rime && session_id_) {
+            auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+            if (session && session->context()) {
+                cyime::pins::SetPinned(session->context(), text, false);
+                session->context()->RefreshNonConfirmedComposition();
+            }
+        }
+        return true;
+    }
+
     // Erases the user dictionary records of the words `candidate` is made of (its own entry, or a
     // sentence's components), including the credit records a committed phrase leaves for its words.
     static bool forgetWords(rime::UserDictionary* userDictionary, const rime::an<rime::Candidate>& candidate) {
@@ -3380,6 +3392,18 @@ JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeRestoreHiddenCandidate(JNIEnv* env, jobject, jstring text) {
     if (!text) return JNI_FALSE;
     return cyime::RestoreCandidate(CandidateUtf8(env, text)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeDemoteZhCandidate(JNIEnv* env, jobject, jstring text) {
+    if (!text) return JNI_FALSE;
+    return Rime::Instance().demoteZhCandidate(CandidateUtf8(env, text)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeUndemoteZhCandidate(JNIEnv* env, jobject, jstring text) {
+    if (!text) return JNI_FALSE;
+    return cyime::UndemoteZhCandidate(CandidateUtf8(env, text)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL

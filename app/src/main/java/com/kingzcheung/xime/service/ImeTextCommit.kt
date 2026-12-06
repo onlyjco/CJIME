@@ -160,7 +160,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
      * 先结束当前候选，再提交字面内容；手势预览不走此入口。
      */
     internal fun isFullWidthPunctuation(): Boolean {
-        if (service.uiState.value.isAsciiMode) return false
+        if (service.uiState.value.isAsciiMode && !isJapaneseProfile()) return false
         // 英文单词方案（cyime_english）不是 ascii 模式，也是英文，同样只出半角（11-12 反馈：英文键盘被自动转成全角）。
         if (service.uiState.value.inputProfile.language.typesLettersDirectly) return false
         return punctuationWidthChoice()
@@ -171,7 +171,8 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         com.kingzcheung.xime.settings.SettingsPreferences.punctuationFullWidth(service,
             !service.rimeEngine.getOption("ascii_punct"))
 
-    internal fun isJapaneseProfile(): Boolean = false
+    internal fun isJapaneseProfile(): Boolean =
+        service.uiState.value.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.JAPANESE
 
     /** [hardware] 实体键盘符号保持完整的全角/半角转换；屏幕中文键盘的符号原样上屏。 */
     internal fun keyboardLiteral(text: String, numberPanel: Boolean = false, preserveWidth: Boolean = false,
@@ -181,7 +182,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         val chineseKeyboard = !hardware && !state.isAsciiMode &&
             state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE
         return keyboardLiteralWidth(text, isFullWidthPunctuation(),
-            false,
+            state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.JAPANESE,
             numberPanel, preserveWidth, chineseKeyboard)
     }
 
@@ -316,6 +317,20 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                 service.keyRouter.rememberEnglishDigits()
                 service.keyRouter.offerDigitPhrases()
             }
+            // 中文/主键盘直接输入数字或运算符（数字行、角标滑动、符号面板）同样同步计算器，实时给出算术候选。
+            if (committed && !hardware && !emailDomain) {
+                if (com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(effectiveOutput)) {
+                    withContext(Dispatchers.Main) {
+                        service.keyRouter.syncCalculatorWithEditor(effectiveOutput)
+                        service.keyRouter.updateCalculatorCandidates()
+                    }
+                } else if (service.calculatorEngine.isActive() || service.calculatorEngine.getCandidate() != null) {
+                    withContext(Dispatchers.Main) {
+                        service.calculatorEngine.clear()
+                        service.keyRouter.updateCalculatorCandidates()
+                    }
+                }
+            }
         }
         return submit
     }
@@ -348,7 +363,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         val prefix = compositionCommitPrefix(asTyped, input, candidates.shownPreedit(state.inputProfile), t9,
             usesMergedLetterKeys(state.inputProfile.layout), partial,
             englishDelivered = candidates.pendingEnglishText.isNotEmpty(),
-            japanesePreview = null) {
+            japanesePreview = service.japaneseInputController.conversionPreview()) {
             if (action?.isPluginCandidate == true && !t9) action.commitText
             else engine.conversionPreview().ifEmpty { input }
         }

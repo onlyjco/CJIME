@@ -11,8 +11,8 @@ import java.io.ByteArrayOutputStream
  * 语音插件 → 宿主语音后端。按插件的能力声明（manifest capabilities.speech）多做三件事：
  * - `languages: any`：录音语言（zh/en/ja）交给插件，不再只限中文；
  * - `keepsPunctuation: true`：插件给的最终结果自带标点（跟随「自动加标点」和逐项开关）；
- * - `inputMode: batch`（录完整段上传）：收尾等 30 秒；停止时插件报错，就把这段录音交给本地模型
- *   识别，并用 [onNotice] 在键盘上说明，不会无声无息地结束。本地也不行才报错。
+ * - 收尾阶段（含 `batch` 整段上传与 `streaming` 流式收尾）插件报错或未返回结果时，把这段录音交给本地模型
+ *   补识别，并用 [onNotice] 在键盘上说明；本地也不可用时才报错。
  */
 class PluginAsrBackendAdapter(
     private val pluginName: String,
@@ -36,14 +36,24 @@ class PluginAsrBackendAdapter(
     private var stateCallback: ((RecognitionState) -> Unit)? = null
     private var errorCallback: ((String) -> Unit)? = null
 
-    /** batch 插件这段的录音，留给失败时本地补识别。 */
+    /** 当前这一句的录音缓存，供收尾失败（batch 与 streaming）时本地补识别。 */
     private val audio = ByteArrayOutputStream()
+    private val fallbackLock = Any()
     private var language = InputLanguage.CHINESE
     @Volatile private var stopping = false
     @Volatile private var stopFailure: String? = null
+    @Volatile private var finalDelivered = false
+    @Volatile private var awaitingAsyncFinal = false
+    @Volatile private var suppressNextErrorState = false
 
     private val listener = object : AsrPluginListener {
         override fun onFinal(text: String) {
+            synchronized(fallbackLock) {
+                finalDelivered = true
+                awaitingAsyncFinal = false
+                suppressNextErrorState = false
+                resetAudioLocked()
+            }
             keepsPunctuation = capabilities.keepsPunctuation
             resultCallback?.invoke(text)
         }
@@ -53,15 +63,34 @@ class PluginAsrBackendAdapter(
         }
 
         override fun onError(message: String) {
-            // 整段上传在停止时失败：先记下，stop() 里改用本地模型。
-            if (capabilities.isBatch && stopping) {
-                stopFailure = message
+            val asyncFallbackPcm: ByteArray? = synchronized(fallbackLock) {
+                if (stopping) {
+                    stopFailure = message
+                    suppressNextErrorState = true
+                    return
+                }
+                if (awaitingAsyncFinal) {
+                    awaitingAsyncFinal = false
+                    suppressNextErrorState = true
+                    takeAudioLocked()
+                } else {
+                    null
+                }
+            }
+            if (asyncFallbackPcm != null) {
+                fallbackOrReportError(message, asyncFallbackPcm)
                 return
             }
             errorCallback?.invoke(message)
         }
 
         override fun onStateChanged(state: AsrPluginState) {
+            if (state == AsrPluginState.ERROR) {
+                val suppress = synchronized(fallbackLock) {
+                    stopping || suppressNextErrorState.also { suppressNextErrorState = false }
+                }
+                if (suppress) return
+            }
             stateCallback?.invoke(state.toRecognitionState())
         }
     }
@@ -83,34 +112,56 @@ class PluginAsrBackendAdapter(
 
     override fun start(): Boolean {
         language = InputLanguage.CHINESE
-        resetAudio()
+        resetSessionState()
         return pluginBackend.start()
     }
 
     override fun start(language: InputLanguage): Boolean {
         if (!capabilities.anyLanguage) return super.start(language)
         this.language = language
-        resetAudio()
+        resetSessionState()
         return pluginBackend.start(language.id)
     }
 
     override fun processAudioChunk(buffer: ByteArray) {
-        if (capabilities.isBatch) synchronized(audio) { audio.write(buffer) }
+        synchronized(fallbackLock) {
+            val remaining = MAX_FALLBACK_AUDIO_BYTES - audio.size()
+            if (remaining > 0) {
+                audio.write(buffer, 0, minOf(buffer.size, remaining))
+            }
+        }
         pluginBackend.processAudioChunk(buffer)
     }
 
     override fun stop() {
-        stopFailure = null
-        stopping = true
+        synchronized(fallbackLock) {
+            stopFailure = null
+            stopping = true
+            awaitingAsyncFinal = false
+        }
         try {
             pluginBackend.stop()
         } finally {
-            stopping = false
+            synchronized(fallbackLock) { stopping = false }
         }
-        val failure = stopFailure
-        stopFailure = null
-        val pcm = synchronized(audio) { audio.toByteArray().also { audio.reset() } }
+        val (failure, pcm) = synchronized(fallbackLock) {
+            val fail = stopFailure
+            stopFailure = null
+            when {
+                fail != null -> fail to takeAudioLocked()
+                capabilities.isBatch || finalDelivered -> null to takeAudioLocked()
+                else -> {
+                    // 流式插件的 stop() 非阻塞返回，真正结果或断连错误会异步到达：保留本段音频等待收尾。
+                    awaitingAsyncFinal = true
+                    null to ByteArray(0)
+                }
+            }
+        }
         if (failure == null) return
+        fallbackOrReportError(failure, pcm)
+    }
+
+    private fun fallbackOrReportError(failure: String, pcm: ByteArray) {
         if (recognizeLocally(pcm)) {
             onNotice("$pluginName 没识别出来（$failure），这次已改用本地模型")
         } else {
@@ -142,20 +193,33 @@ class PluginAsrBackendAdapter(
     }
 
     override fun cancel() {
-        resetAudio()
+        resetSessionState()
         pluginBackend.cancel()
     }
 
     override fun release() {
-        resetAudio()
+        resetSessionState()
         pluginBackend.release()
     }
 
     override fun isAvailable(): Boolean = true
 
-    private fun resetAudio() {
-        synchronized(audio) { audio.reset() }
+    private fun resetSessionState() {
+        synchronized(fallbackLock) {
+            stopFailure = null
+            stopping = false
+            finalDelivered = false
+            awaitingAsyncFinal = false
+            suppressNextErrorState = false
+            resetAudioLocked()
+        }
     }
+
+    private fun resetAudioLocked() {
+        audio.reset()
+    }
+
+    private fun takeAudioLocked(): ByteArray = audio.toByteArray().also { audio.reset() }
 
     private fun AsrPluginState.toRecognitionState(): RecognitionState = when (this) {
         AsrPluginState.IDLE -> RecognitionState.IDLE
@@ -166,5 +230,7 @@ class PluginAsrBackendAdapter(
 
     private companion object {
         const val BATCH_FINISH_TIMEOUT_MS = 30_000L
+        /** 兜底录音缓冲上限（16 kHz / 16-bit / mono 约 60 秒），避免超长单句无限涨内存。 */
+        const val MAX_FALLBACK_AUDIO_BYTES = 16000 * 2 * 60
     }
 }

@@ -137,8 +137,13 @@ translator:
   sentence_position_penalty: -2.0
   sentence_position_final_only: [吧, 呗, 呢, 吗, 啊, 嘛, 啦, 呀, 哦, 咯, 哟, 哇, 嘞, 喽, 个, 只, 条, 张, 件, 位, 块]
   sentence_position_initial_only: [把, 被]
-  max_sentences: 4
+  max_sentences: 24
   sentence_cutoff_threshold: 100
+  sentence_word_homophones: 2
+  sentence_word_max_syllables: 5
+  sentence_other_prefixes: 4
+  sentence_near_homophone_margin: 3.5
+  sentence_short_max_sentences: 32
   dictionary: rime_ice
   prism: double_pinyin_flypy_14jian
   # 邻键纠错（2026-11-22「太大了打成太大可，纠错没有纠错能力」）：按偏到旁边的键（l 打成 jk）和 26 键一样当场纠，
@@ -202,15 +207,40 @@ traditionalize_user:
   tips: none
   excluded_types: [simplified]
 
-# 四条整句里由词组模型挑最自然的一条放第一，同 26 键小鹤（双拼两个键一个字，按键数算音节）。没有 t9_ngram.lm 时照原样。
+full_pinyin:
+  offer_homophone_tails: true
+
+# 整句重排、停顿造句与前缀拆句对齐 26 键小鹤与 14 键全拼（双拼两个键一个字，按键数算音节）。没有 t9_ngram.lm 时照原样。
 t9:
   # 按偏一个键（太大了 打成 TAUDAJE 太大可、太低了 打成 TAUDUJE 态度可，后者差一点）：纠出的整词和整句也拿来和原样的整句一起
   # 让词组模型比，词组模型认为纠出的常见 e^7 倍以上（每纠一个音节算一次）才排第一，原样的退第二。打的键本身拼得
   # 出词时不造句，不纠；英文和专名照样第一（CTUmE 仍是 CyIME）。2026-11-22 门槛扫过 5～9，回归数字见 k14-correct-1122。
   slip_correction_margin: 7.0
   slip_whole_words: true
+  extra_corrections_pay_margin: true
+  correction_lead_bias: 2.3
+  near_homophone_penalty: 3.0
+  menu_sentences: 2
+  menu_sentence_margin: 1.8
+  menu_prefixes: 3
   sentence_rescore: true
   rescore_keys_per_syllable: 2
   ngram_model: t9_ngram
   ngram_sentence_start: false
   rescore_rime_weight: 0
+  model_sentences: 4
+  model_sentences_on_pause: true
+  model_sentences_rime_weight: 0.15
+  joint_requires_ngram: true
+  source_budget: 16
+  pool_budget: 16
+  dictionary_beam: 64
+  sentence_beam: 8
+  result_budget: 12
+  spelling_penalty: 0
+  word_penalty: 8.0
+  whole_input_phrases: 16
+  prefer_user_entries: true
+  ngram_user_weight: 0.3
+  ngram_dictionary_prior: 0.02
+  reading_table: cyime_readings

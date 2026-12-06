@@ -3,6 +3,8 @@ package com.kingzcheung.xime.ui.keyboard
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Quickreply
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Visibility
@@ -23,6 +25,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.kingzcheung.xime.keyboard.ToolbarButtonItem
 
+/** 工具栏与菜单深浅色按钮当前模式：0 浅色，1 深色，2 自动（跟随系统）。 */
+val LocalToolbarDarkMode = androidx.compose.runtime.compositionLocalOf { 2 }
+
 /**
  * 工具栏按钮图标统一渲染：内置按钮用 ImageVector 图标（简繁是画成矢量图标的「简」「繁」字）；
  * 自家 AI 回复、AI 改写、翻译插件用宿主的图标（[ownPluginButtonIcon]）；
@@ -41,12 +46,13 @@ fun ToolbarButtonIcon(
     inToolbar: Boolean = true,
 ) {
     val ownPluginIcon = (item as? ToolbarButtonItem.Plugin)?.let { ownPluginButtonIcon(it.id) }
+    val toolbarDarkMode = LocalToolbarDarkMode.current
     when {
         // 简繁：图标是当前输出的字「简」或「繁」，画成矢量图标，和旁边图标一样高。
         item is ToolbarButtonItem.Builtin && item.button == com.kingzcheung.xime.keyboard.ToolbarButton.TRADITIONAL -> Icon(
             imageVector = if (active) com.kingzcheung.xime.keyboard.TraditionalGlyphIcon
                 else com.kingzcheung.xime.keyboard.SimplifiedGlyphIcon,
-            contentDescription = contentDescription ?: item.stateLabel(active),
+            contentDescription = contentDescription ?: item.stateLabel(active, toolbarDarkMode),
             tint = tint,
             modifier = modifier,
         )
@@ -65,11 +71,16 @@ fun ToolbarButtonIcon(
                     if (active) item.button.icon else com.kingzcheung.xime.keyboard.GlideOffIcon
                 com.kingzcheung.xime.keyboard.ToolbarButton.GLASS ->
                     if (active) item.button.icon else com.kingzcheung.xime.keyboard.GlassOffIcon
+                com.kingzcheung.xime.keyboard.ToolbarButton.DARK_MODE -> when (toolbarDarkMode) {
+                    0 -> Icons.Outlined.LightMode
+                    1 -> Icons.Outlined.DarkMode
+                    else -> com.kingzcheung.xime.keyboard.ThemeAutoIcon
+                }
                 else -> item.button.icon
             }
             Icon(
                 imageVector = vector,
-                contentDescription = contentDescription ?: item.stateLabel(active),
+                contentDescription = contentDescription ?: item.stateLabel(active, toolbarDarkMode),
                 tint = tint,
                 modifier = modifier,
             )
@@ -119,13 +130,19 @@ internal fun ownPluginButtonIcon(buttonId: String): ImageVector? = when (buttonI
     else -> null
 }
 
-/** 键盘上显示的名称：全角/半角、简繁、无痕开关按当前状态显示，其余按钮用原名称。 */
-internal fun ToolbarButtonItem.stateLabel(active: Boolean): String = when {
+/** 键盘上显示的名称：全角/半角、简繁、无痕、深浅色开关按当前状态显示，其余按钮用原名称。 */
+internal fun ToolbarButtonItem.stateLabel(active: Boolean, darkMode: Int = 2): String = when {
     this is ToolbarButtonItem.Builtin && button == com.kingzcheung.xime.keyboard.ToolbarButton.FULL_SHAPE ->
         if (active) "全角" else "半角"
     this is ToolbarButtonItem.Builtin && button == com.kingzcheung.xime.keyboard.ToolbarButton.TRADITIONAL ->
         if (active) "繁体" else "简体"
     this is ToolbarButtonItem.Builtin && button == com.kingzcheung.xime.keyboard.ToolbarButton.INCOGNITO ->
         if (active) "无痕(开)" else "无痕(关)"
+    this is ToolbarButtonItem.Builtin && button == com.kingzcheung.xime.keyboard.ToolbarButton.DARK_MODE ->
+        when (darkMode) {
+            0 -> "浅色"
+            1 -> "深色"
+            else -> "深浅自动"
+        }
     else -> label
 }

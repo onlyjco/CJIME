@@ -14,8 +14,13 @@ internal fun symbolGridGeometry(widthDp: Float, heightDp: Float): SymbolGridGeom
 }
 
 /** Emoji fills the viewport with more cells, rather than inflating three rows.
- * Include inter-row gaps so a short panel still shows whole rows. */
-internal fun emojiGridGeometry(widthDp: Float, heightDp: Float): SymbolGridGeometry {
+ * Include inter-row gaps so a short panel still shows whole rows.
+ * Keep grid density and spacing invariant across icon sizeScale so scaling only resizes emoji glyphs. */
+internal fun emojiGridGeometry(
+    widthDp: Float,
+    heightDp: Float,
+    @Suppress("UNUSED_PARAMETER") sizeScale: Float = 1f,
+): SymbolGridGeometry {
     val width = widthDp.coerceAtLeast(1f)
     val height = heightDp.coerceAtLeast(1f)
     val rows = ((height + 2f) / 42f).toInt().coerceAtLeast(1)

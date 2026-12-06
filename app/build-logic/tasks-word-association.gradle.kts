@@ -21,9 +21,11 @@ val prepareWordAssociations by tasks.registering {
     dependsOn("prepareChineseDictionaries")
     val dictionaries = layout.buildDirectory.dir("generated/chinese-assets/rime_ice/cn_dicts")
     val baseTable = file("src/main/assets/association/lccc-base-v1.bin")
+    val baseCompletions = file("src/main/assets/association/lccc-base-v1.completions.gz")
     inputs.dir(dictionaries)
     inputs.file(baseTable)
-    inputs.property("wordContinuations", 1)
+    inputs.file(baseCompletions)
+    inputs.property("wordContinuations", 2)
     inputs.property("minWeight", wordAssociationMinWeight)
     inputs.property("top", wordAssociationTop)
     outputs.dir(wordAssociationRoot)
@@ -75,6 +77,84 @@ val prepareWordAssociations by tasks.registering {
         check(text.contains("\n厄尔尼诺\t现象\t")) { "Word continuations: 厄尔尼诺 -> 现象 is missing" }
         val output = File(wordAssociationRoot.get().asFile.apply { mkdirs() }, "dict-words-v1.gz")
         GZIPOutputStream(output.outputStream()).use { it.write(text.toString().toByteArray(Charsets.UTF_8)) }
+
+        // 构建期预打包 lccc-base-v1.bin + lccc-base-v1.completions.gz 为定长二进制，
+        // 与 BaseAssociationModel.build 逻辑逐比特一致，消除启动时 39 万个临时候选对象与分组 HashMap 峰值。
+        val compMasks = HashMap<String, Int>()
+        GZIPInputStream(baseCompletions.inputStream()).bufferedReader(Charsets.UTF_8).useLines { lines ->
+            val it = lines.iterator()
+            check(it.hasNext() && it.next().startsWith("# cyime-base-word-completions-v1")) { "Bad completions header" }
+            it.forEach { line ->
+                if (line.isBlank()) return@forEach
+                val fields = line.split('\t')
+                check(fields.size == 2)
+                compMasks[fields[0]] = fields[1].toInt(16)
+            }
+        }
+        val baseGroups = HashMap<String, MutableList<Pair<String, Float>>>(45_000)
+        GZIPInputStream(baseTable.inputStream()).bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.filterNot { it.startsWith("#") || it.isBlank() }.forEach { line ->
+                val fields = line.split('\t')
+                check(fields.size == 4)
+                val count = fields[2].toInt()
+                val total = fields[3].toInt()
+                baseGroups.getOrPut(fields[0]) { mutableListOf() }.add(fields[1] to (count.toFloat() / total))
+            }
+        }
+        val sortedContexts = baseGroups.keys.toTypedArray().also { it.sort() }
+        val totalCands = sortedContexts.sumOf { baseGroups.getValue(it).size }
+        val ctxStart = IntArray(sortedContexts.size + 1)
+        val ctxSb = StringBuilder(sortedContexts.size * 2)
+        val rStart = IntArray(sortedContexts.size + 1)
+        val rMask = IntArray(sortedContexts.size)
+        val rNextShare = FloatArray(sortedContexts.size)
+        val tStart = IntArray(totalCands + 1)
+        val candScores = FloatArray(totalCands)
+        val candSb = StringBuilder(totalCands * 2)
+        var nextCand = 0
+        sortedContexts.forEachIndexed { row, ctx ->
+            ctxStart[row] = ctxSb.length
+            ctxSb.append(ctx)
+            val list = baseGroups.getValue(ctx)
+            val fileMask = compMasks[ctx] ?: 0
+            check(fileMask ushr list.size == 0)
+            val order = list.indices.sortedByDescending { list[it].second }
+            var mask = 0
+            order.forEachIndexed { rank, fileIdx -> if (fileMask and (1 shl fileIdx) != 0) mask = mask or (1 shl rank) }
+            rStart[row] = nextCand
+            rMask[row] = mask
+            var totalScore = 0.0
+            var nextWordScore = 0.0
+            order.forEachIndexed { rank, fileIdx ->
+                val (candText, score) = list[fileIdx]
+                tStart[nextCand] = candSb.length
+                candSb.append(candText)
+                candScores[nextCand] = score
+                nextCand++
+                totalScore += score.toDouble()
+                if (mask and (1 shl rank) == 0) nextWordScore += score.toDouble()
+            }
+            rNextShare[row] = if (totalScore <= 0.0) 1f else (nextWordScore / totalScore).toFloat()
+        }
+        ctxStart[sortedContexts.size] = ctxSb.length
+        rStart[sortedContexts.size] = nextCand
+        tStart[totalCands] = candSb.length
+        val packedOut = File(wordAssociationRoot.get().asFile, "lccc-base-v1.packed")
+        java.io.DataOutputStream(java.io.BufferedOutputStream(packedOut.outputStream(), 65536)).use { dos ->
+            dos.writeInt(0x43414D31) // "CAM1"
+            dos.writeInt(sortedContexts.size)
+            dos.writeInt(ctxSb.length)
+            dos.writeInt(totalCands)
+            dos.writeInt(candSb.length)
+            for (i in 0 until ctxSb.length) dos.writeChar(ctxSb[i].code)
+            for (v in ctxStart) dos.writeInt(v)
+            for (v in rStart) dos.writeInt(v)
+            for (v in rMask) dos.writeInt(v)
+            for (v in rNextShare) dos.writeInt(java.lang.Float.floatToRawIntBits(v))
+            for (i in 0 until candSb.length) dos.writeChar(candSb[i].code)
+            for (v in tStart) dos.writeInt(v)
+            for (v in candScores) dos.writeInt(java.lang.Float.floatToRawIntBits(v))
+        }
     }
 }
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(prepareWordAssociations) }

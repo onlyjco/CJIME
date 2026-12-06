@@ -358,6 +358,16 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
             val result = if (current(owner)) service.rimeEngine.applySentenceEdit(owner.snapshot,
                 owner.start, owner.end, segments) else null
             if (result != null) {
+                if (!commit && result.inputText.isNotEmpty() && result.candidates.isNotEmpty()) {
+                    service.keyRouter.markSentenceEditConfirmed(
+                        sessionId = owner.inputSessionId,
+                        schemaId = owner.schema,
+                        revision = result.engineRevision,
+                        inputCode = result.inputText,
+                    )
+                } else {
+                    service.keyRouter.clearSentenceEditConfirmed()
+                }
                 val goodWord = segments.joinToString("") { it.text }
                 val goodCode = segments.joinToString("") { it.code }
                 val sentenceAfter = owner.sentence(goodWord)

@@ -330,18 +330,60 @@ class PredictionManager(
         else serviceScope.launch(learningLane) { AssociationManager.recordInput(bridge.toSimplified(text)) }
     }
     
-    suspend fun getEnglishAssociations(text: String, limit: Int = MAX_ASSOCIATION_COUNT): List<String> {
+    suspend fun getEnglishAssociations(text: String, limit: Int = MAX_ASSOCIATION_COUNT): List<String> =
+        getEnglishSuggestions(text = text, limit = limit).words
+
+    suspend fun getEnglishSuggestions(
+        text: String,
+        limit: Int = MAX_ASSOCIATION_COUNT,
+        neighborMapEncoded: String? = null,
+        previousWord: String? = null,
+    ): com.kingzcheung.xime.association.EnglishSuggestionResult {
         return try {
-            val words = if (!SettingsPreferences.isSmartPredictionEnabled(context)) emptyList()
-            else AssociationService.getAssociations(context, text, true, limit)
+            val letters = com.kingzcheung.xime.settings.LetterLanguage.of(completionLanguage())
+            val result = if (!SettingsPreferences.isSmartPredictionEnabled(context)) {
+                com.kingzcheung.xime.association.EnglishSuggestionResult(emptyList())
+            } else if (letters != null) {
+                val words = when {
+                    letters == com.kingzcheung.xime.settings.LetterLanguage.MALAY && '\'' !in text ->
+                        com.kingzcheung.xime.association.MalayCompletion.complete(
+                            text,
+                            limit,
+                            { com.kingzcheung.xime.association.WordCompletion.complete(context, letters, it, limit) },
+                            { prefix, count -> AssociationService.getAssociations(context, prefix, true, count) },
+                        )
+                    else -> com.kingzcheung.xime.association.ApostropheCompletion.complete(text, letters.language) {
+                        com.kingzcheung.xime.association.WordCompletion.complete(context, letters, it, limit)
+                    }
+                }
+                com.kingzcheung.xime.association.EnglishSuggestionResult(words)
+            } else {
+                val spellEnabled = EnglishAutoCorrect.isSpellCorrectionEnabled(context)
+                AssociationService.getEnglishSuggestions(
+                    context = context,
+                    prefix = text,
+                    topK = limit,
+                    spellCorrectionEnabled = spellEnabled,
+                    neighborMapEncoded = neighborMapEncoded,
+                    previousWord = previousWord,
+                )
+            }
             // 英文出短语（默认关）：编码正好是这串字母的「我的短语」排在补全词前面，见 EnglishPhrases。
-            if (!EnglishPhrases.isEnabled(context)) words
-            else EnglishPhrases.merge(withContext(Dispatchers.IO) {
-                EnglishPhrases.matching(text, EnglishPhrases.phrases(context))
-            }, words, limit)
+            if (!EnglishPhrases.isEnabled(context)) result
+            else {
+                val phrases = withContext(Dispatchers.IO) {
+                    EnglishPhrases.matching(text, EnglishPhrases.phrases(context))
+                }
+                val merged = EnglishPhrases.merge(phrases, result.words, limit)
+                // 如果正好命中了用户自定义英文短语编码，不做自动纠正以免误改短语触发词
+                result.copy(
+                    words = merged,
+                    autoCorrection = if (phrases.isNotEmpty()) null else result.autoCorrection,
+                )
+            }
         } catch (e: Exception) {
             Log.e(TAG, "English association failed", e)
-            emptyList()
+            com.kingzcheung.xime.association.EnglishSuggestionResult(emptyList())
         }
     }
     

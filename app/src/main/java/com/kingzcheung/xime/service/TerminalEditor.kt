@@ -25,11 +25,18 @@ internal object TerminalEditor {
     @Volatile var voiceActive: Boolean = false
         internal set
 
-    /** 「编码显示在输入框」在终端或语音听写期间改到候选栏/键盘编码区显示；只影响本次会话，用户的设置不变。 */
-    fun inputTextLocation(context: Context): String = inputTextLocation { SettingsPreferences.getInputTextLocation(context) }
+    /** 「编码显示在输入框」在关闭编码预览、终端或语音听写期间改到候选栏/键盘编码区语义；只影响本次会话，用户的设置不变。 */
+    fun inputTextLocation(context: Context): String =
+        if (active || voiceActive) SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR
+        else inputTextLocation(showPreeditPreview = SettingsPreferences.showPreeditPreview(context)) {
+            SettingsPreferences.getInputTextLocation(context)
+        }
 
-    inline fun inputTextLocation(preferred: () -> String): String =
-        if (active || voiceActive) SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR else preferred()
+    inline fun inputTextLocation(
+        showPreeditPreview: Boolean = true,
+        preferred: () -> String,
+    ): String =
+        if (!showPreeditPreview || active || voiceActive) SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR else preferred()
 
     /** 发 [times] 次按下/抬起；每次都发出去才算一步。 */
     fun sendKeys(ic: InputConnection, keyCode: Int, times: Int = 1, onStep: () -> Unit = {}) {

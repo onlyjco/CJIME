@@ -183,6 +183,19 @@ object SpellingPatches {
         runCatching { CustomKeyboardLayouts.load(context).map { it.id } }.getOrDefault(emptyList())).distinct()
 
     /**
+     * 别的中文全拼方案（导入的、扩展里装的，如 18 键 pinyin_18jian、朙月拼音）：以前只给上面自带的全拼写模糊音，
+     * 认得出是中文全拼、不是九键的，也把模糊音写在原有拼写规则最前面，26 键方案同时补上邻键纠错和强度。
+     * 九键另外处理；只给别的方案查表用的方案不写。
+     */
+    internal fun otherFullPinyinSchemas(rimeDir: File, known: Set<String>): List<String> = rimeDir.listFiles().orEmpty()
+        .mapNotNull { file -> file.name.removeSuffix(".schema.yaml").takeIf { file.isFile && file.name.endsWith(".schema.yaml") } }
+        .filter { id ->
+            id !in known && id !in CyimeInputDefaults.dependencies && InputProfiles.describe(id).let {
+                it.language == InputLanguage.CHINESE && it.scheme == InputScheme.PINYIN && it.layout.kind != LayoutKind.T9
+            }
+        }.sorted()
+
+    /**
      * 双拼 26 键：小鹤和其他内置、自定义双拼。九键另外写模糊音，不打开邻键纠错。
      * 小鹤方案构建时已带 enable_correction 和 cyime_neighbor_correction，其他双拼由它生成，同样带着；开关关着时键盘
      * 只交出带 "~;" 的键位表（只纠拼不成音节的两个键），开着才整串纠错（KeyboardLayout）。
@@ -236,12 +249,24 @@ object SpellingPatches {
         val lead = TypoStrength.lead(context)
         val digit = TypoStrength.digit(context)
         var changed = false
-        for (id in fullPinyinSchemas(context)) {
+        val fullPinyin = fullPinyinSchemas(context)
+        for (id in fullPinyin) {
             changed = write(rimeDir, id) { schema ->
                 // 三种都开着（默认）时不读方案文件：什么都不写，同以前。
                 listOf(fuzzyPart(schema, fuzzy) ?: return@write null) +
                     (if (typos.size == Typo.entries.size) emptyList<Part>() else typoParts(schema(), typos)) +
                     Part(LEAD_BIAS, leadLines(schema, lead))
+            } || changed
+        }
+        // 导入、扩展里装的全拼方案（朙月拼音、18 键等）：设置页把它们当 26 键全拼，「邻键纠错」开关和强度滑条都能动，
+        // 但方案里没有纠错的键，引擎从来不纠（「按到旁边的键时也能出想打的词」做不到）。现在和模糊音一起补上纠错和强度；
+        // 开关关着时键盘不交键位表，引擎照样不纠。只给 26 键的（设置页也只对 26 键开这两个设置），17、18 键这类合并键方案不动。
+        // 打反、漏键这些错字开关是按自带方案调的，不动。
+        for (id in otherFullPinyinSchemas(rimeDir, fullPinyin.toSet())) {
+            val correctionParts = if (InputProfiles.describe(id).layout.kind == LayoutKind.ALPHABETIC) importedCorrectionParts(lead) else emptyList()
+            changed = write(rimeDir, id) { schema ->
+                if (correctionParts.isEmpty()) listOf(fuzzyPart(schema, fuzzy) ?: return@write null)
+                else listOfNotNull(fuzzyPart(schema, fuzzy)) + correctionParts
             } || changed
         }
         // 双拼：拼写规则先按全拼派生模糊音，再换成双拼编码（同雾凇双拼方案注释里的位置），所以两段写在同一个文件里。
@@ -389,6 +414,17 @@ object SpellingPatches {
     /** 原来的编码显示规则抄在这里：希腊字母（cyime_greek_letters.lua）按它把双拼键换回全拼再比对名字。 */
     internal const val DOUBLE_PINYIN_READING = "cyime_double_pinyin_reading"
     private const val CORRECTION = "translator/enable_correction"
+    private const val NEIGHBOR_CORRECTION = "translator/cyime_neighbor_correction"
+
+    /**
+     * 导入的全拼方案的邻键纠错：打开纠错、用键盘量出来的键位（引擎建 NearSearchCorrector），强度按滑条写，
+     * 默认档和雾凇同一个值（纠正的词要比打出来的常见很多倍才排前面，打对的不被挤下去）。
+     */
+    internal fun importedCorrectionParts(lead: TypoStrength.Lead): List<Part> = listOf(
+        Part(CORRECTION, listOf("\"$CORRECTION\": true")),
+        Part(NEIGHBOR_CORRECTION, listOf("\"$NEIGHBOR_CORRECTION\": true")),
+        Part(LEAD_BIAS, listOf("\"$LEAD_BIAS\": ${lead.bias}")),
+    )
 
     /** 补丁里的一个键：[lines] 为空表示不写这个键。 */
     internal class Part(val key: String, val lines: List<String>)

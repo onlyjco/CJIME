@@ -52,4 +52,13 @@ class VersionUtilTest {
         assertTrue(VersionUtil.isHostSupported("2.7.0", "2.6.0", "2.9.0"))
         assertFalse(VersionUtil.isHostSupported("3.0.0", "2.6.0", "2.9.0"))
     }
+
+    @Test
+    fun `v-prefixed versions should parse major segment accurately`() {
+        assertEquals(0, VersionUtil.compare("V1.7", "1.7.0"))
+        assertEquals(0, VersionUtil.compare("v1.15.105", "1.15.105"))
+        assertTrue(VersionUtil.compare("V1.7", "1.15.105") < 0)
+        assertFalse(VersionUtil.isHostSupported("V1.7", "1.15.105", null))
+        assertTrue(VersionUtil.isHostSupported("1.15.105", "1.15.105", null))
+    }
 }

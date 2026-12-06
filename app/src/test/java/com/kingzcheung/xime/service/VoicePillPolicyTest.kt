@@ -37,4 +37,15 @@ class VoicePillPolicyTest {
         assertFalse("was empty from the start", voiceFieldCleared(hadText = false, textNow = ""))
         assertFalse("could not read the field", voiceFieldCleared(hadText = true, textNow = null))
     }
+
+    @Test fun `keyboard clear or delete emptying the field does not interrupt continuous voice`() {
+        assertFalse(
+            "keyboard-initiated clear/delete should not trigger FIELD_CLEARED stop",
+            voiceFieldCleared(hadText = true, textNow = "", suppressedByKeyboardDeletion = true),
+        )
+        assertTrue(
+            "app send outside keyboard deletion window still stops voice",
+            voiceFieldCleared(hadText = true, textNow = "", suppressedByKeyboardDeletion = false),
+        )
+    }
 }

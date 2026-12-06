@@ -155,7 +155,7 @@ class SyllableGlide(
             if (target < 0) continue
             val h = rem[0][target]
             if (!h.isFinite()) continue
-            val g = params.hitWeight * dist(px[0], py[0], keyX[k], keyY[k])
+            val g = hitPenalty(dist(px[0], py[0], keyX[k], keyY[k]))
             pq.add(AStarState(i = 0, node = target, repeatUsed = false, g = g, f = g + h, code = keys[k].toString()))
         }
 
@@ -215,7 +215,7 @@ class SyllableGlide(
                 for (j in i + 1..maxJ) {
                     val candidatesAtJ = nearKeys[j]
                     val remJ = rem[j]
-                    val secondaryPenalty = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                    val secondaryPenalty = secondaryBendPenalty(i, j, strictMaxJ, maxJ)
                     val arcSmooth = ctx.edgeArcSmoothness(i, j)
                     val transitPen = ctx.transitKeyPenalty(j)
                     for (idx in candidatesAtJ.indices) {
@@ -228,7 +228,7 @@ class SyllableGlide(
                         val h0 = if (target0 >= 0) remJ[target0] else Float.POSITIVE_INFINITY
                         if (!h1.isFinite() && !h0.isFinite()) continue
                         val stepEdge = segmentCostWithArc(px, py, i, j, k, next, step, arcSmooth) + params.keyCost +
-                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secondaryPenalty + transitPen
+                            hitPenalty(dist(px[j], py[j], keyX[next], keyY[next])) + secondaryPenalty + transitPen
                         val c = keys[next]
                         if (h1.isFinite()) {
                             val g = cur.g + stepEdge
@@ -291,13 +291,18 @@ class SyllableGlide(
             if (hasTrustedTs && frame in 1 until last) TRANSIT_KEY_PENALTY * transitStrength[frame] else 0f
 
         fun startHitCost(frame: Int, keyIdx: Int): Float =
-            params.hitWeight * dist(px[frame], py[frame], keyX[keyIdx], keyY[keyIdx])
+            hitPenalty(dist(px[frame], py[frame], keyX[keyIdx], keyY[keyIdx]))
+
+        fun minStartRem(frame: Int, keyIdx: Int): Float {
+            val target = rootChild[keyIdx]
+            return if (target >= 0) rem[frame][target] else Float.POSITIVE_INFINITY
+        }
 
         fun moveTransitionCost(fromFrame: Int, toFrame: Int, fromKey: Int, toKey: Int): Float {
-            val secondaryPenalty = if (toFrame > straightUntil[fromFrame]) SECONDARY_STRAIGHT_PENALTY else 0f
+            val secondaryPenalty = secondaryBendPenalty(fromFrame, toFrame, straightUntil[fromFrame], relaxedStraightUntil[fromFrame])
             val arcSmooth = edgeArcSmoothness(fromFrame, toFrame)
             return segmentCostWithArc(px, py, fromFrame, toFrame, fromKey, toKey, step, arcSmooth) + params.keyCost +
-                params.hitWeight * dist(px[toFrame], py[toFrame], keyX[toKey], keyY[toKey]) +
+                hitPenalty(dist(px[toFrame], py[toFrame], keyX[toKey], keyY[toKey])) +
                 secondaryPenalty + transitKeyPenalty(toFrame)
         }
 
@@ -312,7 +317,7 @@ class SyllableGlide(
             for (j in frame + 1..maxJ) {
                 val cands = nearKeys[j]
                 val remJ = rem[j]
-                val secPen = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                val secPen = secondaryBendPenalty(frame, j, strictMaxJ, maxJ)
                 val transitPen = transitKeyPenalty(j)
                 for (idx in cands.indices) {
                     val next = cands[idx]
@@ -401,26 +406,161 @@ class SyllableGlide(
                         if (target < 0) continue
                         val r = remJ[target]
                         if (!r.isFinite()) continue
-                        val nextCost = accCost + segmentCostWithArc(px, py, frame, j, k, next, step, arcSmooth) + params.keyCost +
-                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen + transitPen
-                        if (nextCost + r <= cutoff) {
-                            dfs(j, target, nextCost, false)
-                        }
+                    val nextCost = accCost + segmentCostWithArc(px, py, frame, j, k, next, step, arcSmooth) + params.keyCost +
+                        hitPenalty(dist(px[j], py[j], keyX[next], keyY[next])) +
+                        secondaryBendPenalty(frame, j, strictMaxJ, maxJ) + transitPen
+                    if (nextCost + r <= cutoff) {
+                        dfs(j, target, nextCost, false)
                     }
                 }
             }
-
-            dfs(startFrame, startNode, 0f, false)
-            val result = if (bestByEndSyl.isEmpty()) {
-                emptyList()
-            } else {
-                bestByEndSyl.values
-                    .sortedBy { sp -> sp.cost + minRemainingAfterBoundary(sp.endFrame, sp.lastKey) }
-                    .take(28)
-            }
-            spanCache[slot] = result
-            return result
         }
+
+        dfs(startFrame, startNode, 0f, false)
+        val result = if (bestByEndSyl.isEmpty()) {
+            emptyList()
+        } else {
+            // 按音节去重结束帧：同一音节最多保留 2 个相隔 >=2 帧的优质结束点，
+            // 既防止单音节霸占 28 个槽位挤出竞争音节，也消除联合束词跨度 DFS 的指数级重复展开。
+            val sorted = bestByEndSyl.values
+                .sortedBy { sp -> sp.cost + minRemainingAfterBoundary(sp.endFrame, sp.lastKey) }
+            val dedup = ArrayList<SyllableSpan>(min(sorted.size, 28))
+            val firstFrameBySyl = HashMap<Int, Int>(28)
+            val countBySyl = HashMap<Int, Int>(28)
+            for (sp in sorted) {
+                val cnt = countBySyl[sp.sylId] ?: 0
+                if (cnt >= 2) continue
+                if (cnt == 1) {
+                    val firstF = firstFrameBySyl[sp.sylId] ?: sp.endFrame
+                    if (kotlin.math.abs(sp.endFrame - firstF) < 2) continue
+                } else {
+                    firstFrameBySyl[sp.sylId] = sp.endFrame
+                }
+                countBySyl[sp.sylId] = cnt + 1
+                dedup.add(sp)
+                if (dedup.size >= 28) break
+            }
+            dedup
+        }
+        spanCache[slot] = result
+        return result
+        }
+    }
+
+    internal data class TargetReachabilityReport(
+        val frameCount: Int,
+        val startDist: Float,
+        val endDist: Float,
+        val maxKeyMinDist: Float,
+        val worstKey: Char,
+        val missingKeyCount: Int,
+        val reachableStrict: Boolean,
+        val reachableRelaxedEdge: Boolean,
+        val reachableRelaxedAll: Boolean,
+    )
+
+    /**
+     * 离线受限目标可达性诊断（仅测试/诊断调用，不进入生产热路径）：
+     * 逐层判定 targetCode 在当前重采样帧与图边规则下是否可达，区分端点超界、缺键、弯边断路与后级剪枝。
+     */
+    internal fun diagnoseTargetReachability(
+        xs: FloatArray,
+        ys: FloatArray,
+        ts: LongArray?,
+        targetCode: String,
+    ): TargetReachabilityReport {
+        val clean = targetCode.lowercase().filter { it in 'a'..'z' }
+        if (xs.size < 2 || xs.size != ys.size || clean.isEmpty()) {
+            return TargetReachabilityReport(0, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, '?', clean.length, false, false, false)
+        }
+        val unit = keyboard.keyUnit
+        val kin = resampleWithKinematics(
+            FloatArray(xs.size) { xs[it] / unit },
+            FloatArray(ys.size) { ys[it] / unit },
+            ts,
+        )
+        val px = kin.px
+        val py = kin.py
+        val n = px.size
+        val step = pathLength(px, py) / (n - 1)
+        val targetIndices = IntArray(clean.length) { pos -> keyIndexMap[clean[pos]] ?: -1 }
+        if (targetIndices.any { it < 0 }) {
+            return TargetReachabilityReport(n, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, '?', clean.length, false, false, false)
+        }
+        val startDist = dist(px[0], py[0], keyX[targetIndices[0]], keyY[targetIndices[0]])
+        val endDist = dist(px[n - 1], py[n - 1], keyX[targetIndices.last()], keyY[targetIndices.last()])
+        var maxMinDist = 0f
+        var worstKey = clean[0]
+        var missingKeys = 0
+        for (p in targetIndices.indices) {
+            val k = targetIndices[p]
+            var best = Float.POSITIVE_INFINITY
+            for (i in 0 until n) {
+                val d = dist(px[i], py[i], keyX[k], keyY[k])
+                if (d < best) best = d
+            }
+            if (best > maxMinDist) {
+                maxMinDist = best
+                worstKey = clean[p]
+            }
+            if (best > params.hitRadius) missingKeys++
+        }
+
+        fun checkReachable(radius: Float, straightTol: Float, allowFastArc: Boolean): Boolean {
+            if (startDist > radius || endDist > radius) return false
+            val until = IntArray(n) { i ->
+                var j = i + 1
+                while (j < n) {
+                    val dev = maxDeviation(px, py, i, j)
+                    val det = (j - i) * step - dist(px[i], py[i], px[j], py[j])
+                    val okStrict = dev <= straightTol && det <= straightTol
+                    val okFast = !okStrict && allowFastArc && kin.hasTrustedTs && j - i >= 2 &&
+                        computeEdgeArcSmoothness(i, j, kin.transitPrefix, kin.arcBreakPrefix, kin.hasTrustedTs) >= FAST_ARC_MIN_SMOOTH &&
+                        dev <= FAST_ARC_TOLERANCE && det <= FAST_ARC_TOLERANCE
+                    if (!okStrict && !okFast) break
+                    j++
+                }
+                j - 1
+            }
+            val m = targetIndices.size
+            // dp[pos] = 可抵达的帧位图
+            var cur = BooleanArray(n)
+            cur[0] = true
+            for (pos in 1 until m) {
+                val next = BooleanArray(n)
+                val sameKey = targetIndices[pos] == targetIndices[pos - 1]
+                val k = targetIndices[pos]
+                for (i in 0 until n) {
+                    if (!cur[i]) continue
+                    if (sameKey) {
+                        next[i] = true
+                    }
+                    val limit = until[i]
+                    for (j in (i + 1)..limit) {
+                        if (dist(px[j], py[j], keyX[k], keyY[k]) <= radius) {
+                            next[j] = true
+                        }
+                    }
+                }
+                cur = next
+            }
+            return cur[n - 1]
+        }
+
+        val strict = checkReachable(params.hitRadius, params.straightTolerance, allowFastArc = true)
+        val relaxedEdge = strict || checkReachable(params.hitRadius, max(params.straightTolerance, SECONDARY_STRAIGHT_TOLERANCE), allowFastArc = true)
+        val relaxedAll = relaxedEdge || checkReachable(1.35f, 0.75f, allowFastArc = true)
+        return TargetReachabilityReport(
+            frameCount = n,
+            startDist = startDist,
+            endDist = endDist,
+            maxKeyMinDist = maxMinDist,
+            worstKey = worstKey,
+            missingKeyCount = missingKeys,
+            reachableStrict = strict,
+            reachableRelaxedEdge = relaxedEdge,
+            reachableRelaxedAll = relaxedAll,
+        )
     }
 
     /**
@@ -446,8 +586,28 @@ class SyllableGlide(
         val n = px.size
         if (n < 2) return null
         val step = pathLength(px, py) / (n - 1)
+        val softRadius = max(params.hitRadius, SOFT_HIT_RADIUS)
+        // 先算每帧到各键距离表，用于构建主键距(<=hitRadius) + 局部极小值软外圈(hitRadius..SOFT_HIT_RADIUS)，
+        // 仅在轨迹离某键最近的那 1 帧纳入软近键，避免快滑切角(如 1.17 键宽)整句断边，同时几乎不增加图分支。
+        val distTable = Array(n) { i ->
+            FloatArray(keyCount) { k -> dist(px[i], py[i], keyX[k], keyY[k]) }
+        }
         val nearKeys = Array(n) { i ->
-            keys.indices.filter { k -> dist(px[i], py[i], keyX[k], keyY[k]) <= params.hitRadius }.toIntArray()
+            val di = distTable[i]
+            val out = ArrayList<Int>(8)
+            for (k in 0 until keyCount) {
+                val d = di[k]
+                if (d <= params.hitRadius) {
+                    out.add(k)
+                } else if (d <= softRadius) {
+                    val isEndpoint = i == 0 || i == n - 1
+                    val isLocalMin = !isEndpoint && d <= distTable[i - 1][k] && d <= distTable[i + 1][k]
+                    if (isEndpoint || isLocalMin) {
+                        out.add(k)
+                    }
+                }
+            }
+            out.toIntArray()
         }
         val straightUntil = IntArray(n) { i ->
             var j = i + 1
@@ -463,16 +623,29 @@ class SyllableGlide(
             }
             j - 1
         }
+        val relaxedTolerance = max(params.straightTolerance, SECONDARY_STRAIGHT_TOLERANCE)
+        // 中长句(>=55 帧，约 3 字及以上，覆盖全拼与双拼)直接在单次反向 DP 中启用带递增罚分的弯边容差，
+        // 避免弯弧断路因为“多认过境键的错误路径代价 < 0.42/帧”而永远触发不了回退。
+        if (n >= LONG_RELAXED_EDGE_FRAMES && relaxedTolerance > params.straightTolerance) {
+            val relaxedStraightUntil = IntArray(n) { i ->
+                var j = straightUntil[i] + 1
+                while (j < n && maxDeviation(px, py, i, j) <= relaxedTolerance &&
+                    (j - i) * step - dist(px[i], py[i], px[j], py[j]) <= relaxedTolerance) j++
+                j - 1
+            }
+            return runBackwardDp(
+                px, py, pause, kin.transitStrength, kin.transitPrefix, kin.arcBreakPrefix, kin.hasTrustedTs,
+                step, nearKeys, straightUntil, relaxedStraightUntil, deadlineNs,
+            )
+        }
         val strictCtx = runBackwardDp(
             px, py, pause, kin.transitStrength, kin.transitPrefix, kin.arcBreakPrefix, kin.hasTrustedTs,
             step, nearKeys, straightUntil, straightUntil, deadlineNs,
         )
-        val relaxedTolerance = max(params.straightTolerance, SECONDARY_STRAIGHT_TOLERANCE)
         if (!isFixedTwoKey || relaxedTolerance <= params.straightTolerance) {
             return strictCtx
         }
-        // 严格 0.50 路径已连通且代价健康时直接返回，零额外分支开销、绝不拖累短句 Top-1；
-        // 仅在严格图断路（或整笔几何代价明显偏高）时，启用 0.50..0.65 带罚次级弯边救回圆角断路轨迹。
+        // 短词保持严格优先：仅在严格图断路（或整笔几何代价明显偏高）时回退启用次级弯边，保护短词 Top-1。
         val needRelaxedFallback = strictCtx == null || strictCtx.bestGlobalCost > (n - 1) * RELAXED_TRIGGER_COST_PER_FRAME
         if (!needRelaxedFallback) return strictCtx
         val relaxedStraightUntil = IntArray(n) { i ->
@@ -538,14 +711,14 @@ class SyllableGlide(
                 for (j in i + 1..maxJ) {
                     val candidatesAtJ = nearKeys[j]
                     val remJ = rem[j]
-                    val secPen = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                    val secPen = secondaryBendPenalty(i, j, strictMaxJ, maxJ)
                     val arcSmooth = computeEdgeArcSmoothness(i, j, transitPrefix, arcBreakPrefix, hasTrustedTs)
                     val transitPen = if (hasTrustedTs && j in 1 until last) TRANSIT_KEY_PENALTY * transitStrength[j] else 0f
                     for (idx in candidatesAtJ.indices) {
                         val next = candidatesAtJ[idx]
                         if (next == k) continue
                         val stepEdge = segmentCostWithArc(px, py, i, j, k, next, step, arcSmooth) + params.keyCost +
-                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen + transitPen
+                            hitPenalty(dist(px[j], py[j], keyX[next], keyY[next])) + secPen + transitPen
                         val rootTarget = rootChild[next]
                         val rootRem = if (rootTarget >= 0) remJ[rootTarget] else Float.POSITIVE_INFINITY
                         val rootHasRem = rootRem.isFinite()
@@ -605,7 +778,7 @@ class SyllableGlide(
             if (target < 0) continue
             val h = rem[0][target]
             if (h.isFinite()) {
-                val total = params.hitWeight * dist(px[0], py[0], keyX[k], keyY[k]) + h
+                val total = hitPenalty(dist(px[0], py[0], keyX[k], keyY[k])) + h
                 if (total < bestGlobal) bestGlobal = total
             }
         }
@@ -632,6 +805,20 @@ class SyllableGlide(
         val code: String,
     )
 
+    /** 软外圈命键代价：键距 <= hitRadius 保持原线性权重；超过 hitRadius 的切角/漂移键叠加递增加罚。 */
+    private fun hitPenalty(d: Float): Float {
+        val excess = (d - params.hitRadius).coerceAtLeast(0f)
+        return params.hitWeight * d + SOFT_HIT_EXCESS_WEIGHT * excess
+    }
+
+    /** 次级弯边分级罚分：按越出严格直线容差的帧比例从 0.55x 平滑递增至 1.25x，避免弯边廉价取代真实拐角。 */
+    private fun secondaryBendPenalty(fromFrame: Int, toFrame: Int, strictMaxJ: Int, relaxedMaxJ: Int): Float {
+        if (toFrame <= strictMaxJ) return 0f
+        val extraSpan = (relaxedMaxJ - strictMaxJ).coerceAtLeast(1)
+        val ratio = ((toFrame - strictMaxJ).toFloat() / extraSpan).coerceIn(0f, 1f)
+        return SECONDARY_STRAIGHT_PENALTY * (0.60f + 0.65f * ratio)
+    }
+
     private fun segmentCost(px: FloatArray, py: FloatArray, i: Int, j: Int, a: Int, b: Int, step: Float): Float =
         segmentCostWithArc(px, py, i, j, a, b, step, arcSmooth = 0f)
 
@@ -649,16 +836,20 @@ class SyllableGlide(
         for (m in i + 1 until j) sum += pointToSegment(px[m], py[m], keyX[a], keyY[a], keyX[b], keyY[b])
         val arcLen = (j - i) * step
         val detour = (arcLen - dist(px[i], py[i], px[j], py[j])).coerceAtLeast(0f)
+        val rawArea = sum * step
+        // 跨盘长跨度（>2.8 键宽，如右下 m 到左上 w）做温和的通用长度阻尼，避免面积按弧长二次膨胀迫使解码器中途硬插假键。
+        val baseArea = if (arcLen > ARC_REF_SPAN && rawArea > 0f) {
+            val universalDampedLen = ARC_REF_SPAN + (arcLen - ARC_REF_SPAN) * LONG_ARC_BASE_SLOPE
+            rawArea * (universalDampedLen / arcLen)
+        } else rawArea
         if (arcSmooth <= 0f) {
-            return params.segmentWeight * sum * step + params.detourWeight * detour
+            return params.segmentWeight * baseArea + params.detourWeight * detour
         }
         val segMult = 1f - ARC_SEG_RELIEF * arcSmooth
         val detourMult = 1f - ARC_DETOUR_RELIEF * arcSmooth
-        val rawArea = sum * step
-        val effectiveArea = if (arcLen > ARC_REF_SPAN && rawArea > 0f) {
-            val dampedLen = ARC_REF_SPAN + (arcLen - ARC_REF_SPAN) * (1f - ARC_SPAN_DAMPING * arcSmooth)
-            rawArea * (dampedLen / arcLen)
-        } else rawArea
+        val effectiveArea = if (arcLen > ARC_REF_SPAN && baseArea > 0f) {
+            baseArea * (1f - ARC_SPAN_DAMPING * arcSmooth * 0.5f)
+        } else baseArea
         return params.segmentWeight * segMult * effectiveArea + params.detourWeight * detourMult * detour
     }
 
@@ -674,8 +865,12 @@ class SyllableGlide(
 
     companion object {
         const val STEP = 0.25f
-        const val MAX_POINTS = 260
+        /** 超长句（12-15 字、弧长 70-115 键宽）保持 <=0.35 键宽采样步长，兼顾拐点分辨率与联合束帧数开销。 */
+        const val MAX_POINTS = 320
         const val HIT_RADIUS = 1.0f
+        /** 局部极小值软外圈半径：仅在轨迹离某键最近的那一帧纳入，救回单键轻度切角与起终点漂移。 */
+        const val SOFT_HIT_RADIUS = 1.32f
+        const val SOFT_HIT_EXCESS_WEIGHT = 2.0f
         const val HIT_WEIGHT = 1.5f
         const val SEGMENT_WEIGHT = 1.5f
         const val KEY_COST = 0.45f
@@ -685,9 +880,11 @@ class SyllableGlide(
         const val SYLLABLE_PRIOR = 0.6f
         const val PAUSE_BONUS = 0.22f
         const val STRAIGHT_TOLERANCE = 0.5f
-        /** 双拼弯段次级直线容差上限（仅针对固定两键方案），次级边额外叠加 [SECONDARY_STRAIGHT_PENALTY]。 */
-        const val SECONDARY_STRAIGHT_TOLERANCE = 0.65f
+        /** 弯段次级直线容差上限，中长句(>=55 帧)单次 DP 直接启用，短词仅断路回退启用。 */
+        const val SECONDARY_STRAIGHT_TOLERANCE = 0.78f
         const val SECONDARY_STRAIGHT_PENALTY = 0.48f
+        private const val LONG_RELAXED_EDGE_FRAMES = 55
+        private const val LONG_ARC_BASE_SLOPE = 0.62f
         /** 仅当严格 0.50 路径断路或均帧代价超过该阈值时才回退启用 0.65 次级弯边。 */
         private const val RELAXED_TRIGGER_COST_PER_FRAME = 0.42f
         /** 双拼同键音节（如 ee/ii/vv）局部减速停留时的 repeatCost 最大抵扣量。 */

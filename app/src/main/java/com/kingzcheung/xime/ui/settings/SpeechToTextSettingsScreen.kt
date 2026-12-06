@@ -231,9 +231,22 @@ fun SpeechToTextSettingsContent(
                 // 屏蔽外放音：用户 11-04 要的，选项照他的截图，默认不屏蔽（VoiceAudioFocus）。
                 VoiceOtherAudioItem()
                 var pillResume by remember { mutableStateOf(SettingsPreferences.isSttPillResume(context)) }
+                var pillResumeUnlimited by remember { mutableStateOf(SettingsPreferences.isSttPillResumeUnlimited(context)) }
                 SettingsToggleItem(icon = Icons.TwoTone.RecordVoiceOver, title = "连续语音",
                     subtitle = "保持键盘展开，发完消息或短暂切出再回到同一应用时自动接着听",
                     checked = pillResume, onCheckedChange = { pillResume = it; SettingsPreferences.setSttPillResume(context, it) })
+                if (pillResume) {
+                    SettingsToggleItem(
+                        icon = Icons.TwoTone.RecordVoiceOver,
+                        title = "锁屏与长时间后保持连续语音",
+                        subtitle = "不限制 10 分钟与同一应用，锁屏解锁或后台重启后唤起键盘即自动续听，直到手动点停麦（密码框与通话中仍保护不开麦）",
+                        checked = pillResumeUnlimited,
+                        onCheckedChange = {
+                            pillResumeUnlimited = it
+                            SettingsPreferences.setSttPillResumeUnlimited(context, it)
+                        },
+                    )
+                }
                 if (OfflineAsrSettings.isSupported()) {
                     VoiceModelIdleReleaseItem()
                 }

@@ -49,7 +49,8 @@ const TailRow* FindTails(const vector<TailRow>& rows, uint64_t key) {
 
 void OfferFullPinyinTails(Dictionary* dict, const string& input,
                          const an<PhraseSyllabifier>& syllabifier,
-                         deque<an<Sentence>>* sentences) {
+                         deque<an<Sentence>>* sentences,
+                         int keys_per_syllable) {
   if (sentences->empty() || sentences->size() >= 3) return;
   const auto lead = sentences->front();
   const auto& words = lead->components();
@@ -63,13 +64,19 @@ void OfferFullPinyinTails(Dictionary* dict, const string& input,
 
   vector<string> readings;
   if (!dict->Decode(lead->code(), &readings) || readings.empty()) return;
-  size_t pos = 0;
-  for (const auto& spelling : readings) {
-    if (pos && pos < input.size() && input[pos] == '\'') ++pos;
-    if (input.compare(pos, spelling.size(), spelling) != 0) return;
-    pos += spelling.size();
+  if (keys_per_syllable > 0) {
+    if (readings.size() != lead->code().size() || readings.back().size() > 6) return;
+    if (lead->word_lengths().empty() ||
+        lead->word_lengths().back() < static_cast<size_t>(keys_per_syllable)) return;
+  } else {
+    size_t pos = 0;
+    for (const auto& spelling : readings) {
+      if (pos && pos < input.size() && input[pos] == '\'') ++pos;
+      if (input.compare(pos, spelling.size(), spelling) != 0) return;
+      pos += spelling.size();
+    }
+    if (pos != input.size() || readings.back().size() > 6) return;
   }
-  if (pos != input.size() || readings.back().size() > 6) return;
   uint64_t key = 0;
   for (char c : readings.back()) {
     if (c < 'a' || c > 'z') return;

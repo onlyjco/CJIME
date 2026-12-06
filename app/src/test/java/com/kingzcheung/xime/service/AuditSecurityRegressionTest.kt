@@ -1,0 +1,228 @@
+package com.kingzcheung.xime.service
+
+import android.content.Context
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.ExtractedText
+import android.view.inputmethod.ExtractedTextRequest
+import android.widget.EditText
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.kingzcheung.xime.clipboard.ClipboardCard
+import com.kingzcheung.xime.clipboard.ClipboardFavoriteStore
+import com.kingzcheung.xime.clipboard.ClipboardItem
+import com.kingzcheung.xime.speech.SpeechRecognitionManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/**
+ * 针对审计 P0-1（语音撤销防跨输入框误删与超 1000 字/Emoji 撤销）、
+ * P0-2（敏感密码记录禁止加入常用语）、P1-1（ACTION_CANCEL 不得触发挂起语音按钮）的回归测试。
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class AuditSecurityRegressionTest {
+
+    private class FakeEditableConnection(context: Context, initialText: String) :
+        BaseInputConnection(EditText(context), true) {
+        val text = StringBuilder(initialText)
+        var cursor = initialText.length
+        var deleteCalls = 0
+        var keyEvents = 0
+
+        override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence {
+            val start = (cursor - n).coerceAtLeast(0)
+            return text.substring(start, cursor)
+        }
+
+        override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText =
+            ExtractedText().apply {
+                text = this@FakeEditableConnection.text.toString()
+                startOffset = 0
+                selectionStart = cursor
+                selectionEnd = cursor
+            }
+
+        override fun commitText(committed: CharSequence?, newCursorPosition: Int): Boolean {
+            val s = committed?.toString().orEmpty()
+            text.insert(cursor, s)
+            cursor += s.length
+            return true
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            deleteCalls++
+            val delBefore = beforeLength.coerceAtMost(cursor).coerceAtLeast(0)
+            if (delBefore > 0) {
+                text.delete(cursor - delBefore, cursor)
+                cursor -= delBefore
+            }
+            return true
+        }
+
+        override fun sendKeyEvent(event: KeyEvent?): Boolean {
+            keyEvents++
+            return true
+        }
+    }
+
+    @Test
+    fun `voice undo only deletes from bound target and never touches host box`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val hostIc = FakeEditableConnection(context, "宿主输入框原有二十个字不要误删千万别动！")
+        val searchIc = FakeEditableConnection(context, "")
+        var state = InputUIState(inputSessionId = 42L, isVoiceMode = true, voiceSticky = true)
+
+        val handler = VoiceRecognitionHandler(
+            context = context,
+            onStateChanged = { state = it },
+            getState = { state },
+            getInputConnection = { searchIc },
+            managerFactory = { SpeechRecognitionManager(it) },
+        )
+        handler.initialize()
+        handler.startRecognition()
+
+        // 模拟在剪贴板搜索框里听写写入内容，然后触发撤销
+        searchIc.commitText("搜索词", 1)
+        handler.undoLastDictation()
+
+        assertEquals("", searchIc.text.toString())
+        assertEquals("宿主输入框原有二十个字不要误删千万别动！", hostIc.text.toString())
+        assertEquals(0, hostIc.deleteCalls)
+        assertEquals(0, hostIc.keyEvents)
+    }
+
+    @Test
+    fun `voice undo handles more than 1000 chars before cursor with emoji and rejects stale session`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefix = "甲".repeat(1100)
+        val hostIc = FakeEditableConnection(context, prefix)
+        var state = InputUIState(inputSessionId = 100L, isVoiceMode = true, voiceSticky = true)
+
+        val handler = VoiceRecognitionHandler(
+            context = context,
+            onStateChanged = { state = it },
+            getState = { state },
+            getInputConnection = { hostIc },
+            managerFactory = { SpeechRecognitionManager(it) },
+        )
+        handler.initialize()
+        handler.startRecognition()
+
+        // 写入含代理对 Emoji 的听写正文，校验整段精确撤回且保留 1100 字前文
+        hostIc.commitText("你好😊世界", 1)
+        handler.undoLastDictation()
+        assertEquals(prefix, hostIc.text.toString())
+
+        // 切换会话编号后再次撤销不得删除任何宿主字符
+        handler.startRecognition()
+        hostIc.commitText("旧会话内容", 1)
+        state = state.copy(inputSessionId = 101L)
+        val callsBefore = hostIc.deleteCalls
+        handler.undoLastDictation()
+        assertEquals(callsBefore, hostIc.deleteCalls)
+        assertEquals(prefix + "旧会话内容", hostIc.text.toString())
+    }
+
+    @Test
+    fun `sensitive clipboard text card cannot be added to favorites`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("clipboard_favorites", Context.MODE_PRIVATE).edit().clear().commit()
+        val store = ClipboardFavoriteStore.getInstance(context)
+        store.reload()
+        store.removeCards(store.items.value)
+
+        val secretCard = ClipboardCard.Text(
+            ClipboardItem(id = 1L, text = "MySecretPassword!99", sensitive = true, timestamp = 1000L)
+        )
+        val normalCard = ClipboardCard.Text(
+            ClipboardItem(id = 2L, text = "普通常用地址", sensitive = false, timestamp = 2000L)
+        )
+
+        assertFalse(store.addCard(secretCard))
+        assertTrue(store.items.value.none { (it as? ClipboardCard.Text)?.item?.text == "MySecretPassword!99" })
+        val rawJson = context.getSharedPreferences("clipboard_favorites", Context.MODE_PRIVATE)
+            .getString("items_json", "").orEmpty()
+        assertFalse(rawJson.contains("MySecretPassword!99"))
+
+        assertTrue(store.addCard(normalCard))
+        assertTrue(store.items.value.any { (it as? ClipboardCard.Text)?.item?.text == "普通常用地址" })
+    }
+
+    @Test
+    fun `favorites reorder persists custom display order across reloads`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("clipboard_favorites", Context.MODE_PRIVATE).edit().clear().commit()
+        val store = ClipboardFavoriteStore.getInstance(context)
+        store.reload()
+        store.removeCards(store.items.value)
+
+        assertTrue(store.addText("第一条"))
+        assertTrue(store.addText("第二条"))
+        assertTrue(store.addText("第三条"))
+        // 最新添加的在最前：第三条, 第二条, 第一条
+        val initial = store.items.value
+        assertEquals(listOf("第三条", "第二条", "第一条"), initial.map { (it as ClipboardCard.Text).item.text })
+
+        val reorderedKeys = listOf(initial[2].key, initial[0].key, initial[1].key)
+        store.reorder(reorderedKeys)
+        assertEquals(listOf("第一条", "第三条", "第二条"), store.items.value.map { (it as ClipboardCard.Text).item.text })
+
+        store.reload()
+        assertEquals(listOf("第一条", "第三条", "第二条"), store.items.value.map { (it as ClipboardCard.Text).item.text })
+    }
+
+    @Test
+    fun `voice container ACTION_CANCEL clears pending action without firing undo or search`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var state = InputUIState(isVoiceMode = true, voiceSticky = false)
+        var recording = true
+        var undoCount = 0
+        var searchCount = 0
+        var cancelCount = 0
+        var dismissCount = 0
+
+        val container = VoiceKeyboardContainer(
+            context = context,
+            uiStateProvider = { state },
+            onUiStateChanged = { state = it },
+            onPerformVibration = {},
+            onPerformUndo = { undoCount++ },
+            onPerformSearch = { searchCount++ },
+            onStopRecognition = {},
+            isRecording = { recording },
+            setRecording = { recording = it },
+            onVoiceDismiss = { dismissCount++ },
+            onTouchCancel = { cancelCount++ },
+        )
+        container.layout(0, 0, 900, 600)
+        container.enableVoiceButtonTracking()
+
+        val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 450f, 300f, 0)
+        val moveLeft = MotionEvent.obtain(0L, 20L, MotionEvent.ACTION_MOVE, 60f, 300f, 0)
+        val cancel = MotionEvent.obtain(0L, 40L, MotionEvent.ACTION_CANCEL, 60f, 300f, 0)
+        try {
+            container.dispatchTouchEvent(down)
+            container.dispatchTouchEvent(moveLeft)
+            assertTrue("sliding left should highlight undo button", state.voiceButtonState.leftActive)
+            container.dispatchTouchEvent(cancel)
+        } finally {
+            down.recycle()
+            moveLeft.recycle()
+            cancel.recycle()
+        }
+
+        assertEquals(1, cancelCount)
+        assertEquals(0, undoCount)
+        assertEquals(0, searchCount)
+        assertFalse(state.voiceButtonState.leftActive)
+        assertFalse(state.voiceButtonState.rightActive)
+        assertTrue(dismissCount >= 1)
+    }
+}
