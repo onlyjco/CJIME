@@ -202,20 +202,29 @@ internal fun SpatialHomeKeyboardCanvas(
     val candFont = AppFonts.candidateFontFamily
     val keyWeight = typo.keyWeightOr(FontWeight.Normal)
 
+    val homeZoneBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+    val homeSampleTextStyle = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 11.sp,
+        lineHeight = 13.sp,
+        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+    )
+
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // 1. 编码显示区热块
+        // 1. 编码显示区热块（高度与文字规格统一对齐底栏留白标准）
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                modifier = Modifier.clickable { onOpenZone(SettingsZone.PREEDIT) },
-                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .height(32.dp)
+                    .clickable { onOpenZone(SettingsZone.PREEDIT) },
+                shape = RoundedCornerShape(8.dp),
                 color = colors.preeditBg,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                border = homeZoneBorder,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -225,11 +234,12 @@ internal fun SpatialHomeKeyboardCanvas(
                             inputSettings.inputTextLocation == SettingsPreferences.INPUT_TEXT_INPUT_BOX -> "ming'tian（输入框）"
                             else -> "ming'tian"
                         },
-                        style = MaterialTheme.typography.labelMedium.copy(
+                        style = homeSampleTextStyle.copy(
                             fontFamily = candFont,
                             fontWeight = typo.preeditWeightOr(FontWeight.Medium),
                         ),
                         color = colors.preeditText,
+                        maxLines = 1,
                     )
                     ZoneMiniHintBadge("编码")
                 }
@@ -270,18 +280,19 @@ internal fun SpatialHomeKeyboardCanvas(
                     modifier = Modifier.padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // 2. 候选栏与工具栏热块
+                    // 2. 候选栏与工具栏热块（高度与文字规格统一对齐底栏留白标准）
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(32.dp)
                             .clickable { onOpenZone(SettingsZone.CANDIDATE) },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = colors.candBg,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        border = homeZoneBorder,
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -289,21 +300,24 @@ internal fun SpatialHomeKeyboardCanvas(
                                 color = colors.candSelectedText,
                                 fontWeight = typo.candidateWeightOr(FontWeight.SemiBold, isSelected = true),
                                 fontFamily = candFont,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = homeSampleTextStyle,
+                                maxLines = 1,
                             )
                             Text(
                                 "明天下午",
                                 color = colors.candText,
                                 fontWeight = typo.candidateWeightOr(FontWeight.Normal, isSelected = false),
                                 fontFamily = candFont,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = homeSampleTextStyle,
+                                maxLines = 1,
                             )
                             Text(
                                 "明天见",
                                 color = colors.candText,
                                 fontWeight = typo.candidateWeightOr(FontWeight.Normal, isSelected = false),
                                 fontFamily = candFont,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = homeSampleTextStyle,
+                                maxLines = 1,
                             )
                             Spacer(Modifier.weight(1f))
                             ZoneMiniHintBadge("候选/工具栏")
@@ -320,7 +334,7 @@ internal fun SpatialHomeKeyboardCanvas(
                                 .clickable { onOpenZone(SettingsZone.KEYBOARD) },
                             shape = RoundedCornerShape(12.dp),
                             color = Color.Transparent,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            border = homeZoneBorder,
                         ) {
                             Box(
                                 modifier = Modifier
@@ -351,23 +365,25 @@ internal fun SpatialHomeKeyboardCanvas(
                         }
                     }
 
-                    // 4. 底部留白与快捷栏热块
+                    // 4. 底部留白与快捷栏热块（标准基准：32dp 高度 + 11sp 文字 + 20dp 统一内嵌胶囊）
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(32.dp)
                             .clickable { onOpenZone(SettingsZone.BOTTOM_LIFT) },
                         shape = RoundedCornerShape(8.dp),
                         color = colors.bottomBg,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        border = homeZoneBorder,
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 if (inputSettings.bottomLiftActions) inputSettings.bottomLiftLeftAction.label else " ",
                                 color = colors.keyText.copy(alpha = 0.8f),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = homeSampleTextStyle,
+                                maxLines = 1,
                             )
                             Spacer(Modifier.weight(1f))
                             ZoneMiniHintBadge("底栏留白")
@@ -375,7 +391,8 @@ internal fun SpatialHomeKeyboardCanvas(
                             Text(
                                 if (inputSettings.bottomLiftActions) inputSettings.bottomLiftRightAction.label else " ",
                                 color = colors.keyText.copy(alpha = 0.8f),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = homeSampleTextStyle,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -388,19 +405,26 @@ internal fun SpatialHomeKeyboardCanvas(
 @Composable
 private fun ZoneMiniHintBadge(label: String) {
     Surface(
+        modifier = Modifier.height(20.dp),
         shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f),
-        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
     ) {
         Row(
-            modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 1.dp, bottom = 1.dp),
+            modifier = Modifier.padding(start = 7.dp, end = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
+                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                ),
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
+                softWrap = false,
                 maxLines = 1,
             )
             Icon(
