@@ -2116,7 +2116,18 @@ private fun PreviewKeyRowsForForm(
                         if (fnImg != null) {
                             Image(bitmap = fnImg, contentDescription = null, contentScale = ContentScale.Crop, alpha = keyImgAlpha, modifier = Modifier.matchParentSize())
                         }
-                        Text("⌫", color = colors.specialText, fontSize = 11.sp, fontWeight = keyWeight, fontFamily = keyFont, maxLines = 1)
+                        val delAlpha = (customStyle.deleteLabelAlpha ?: 1f).coerceIn(0f, 1f)
+                        if (delAlpha > 0.001f) {
+                            val delLabel = customStyle.customDeleteLabel?.takeIf { it.isNotBlank() } ?: "⌫"
+                            Text(
+                                delLabel,
+                                color = colors.specialText.copy(alpha = (colors.specialText.alpha * delAlpha).coerceIn(0f, 1f)),
+                                fontSize = 11.sp,
+                                fontWeight = keyWeight,
+                                fontFamily = keyFont,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
                 if (isQwertyRow2) Spacer(Modifier.weight(0.5f))
@@ -2246,12 +2257,18 @@ private fun PreviewRealBottomRow(
     val defaultSpaceW = (bottom.space + bottom.punctuation * (1 - punctCount) + hiddenModeW + hiddenLangW)
         .coerceAtLeast(1f) * customStyle.widthScaleFor("space")
 
-    val spaceLabel = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: if (customStyle.showSpaceIcon) "␣" else " "
+    val spaceAlpha = (customStyle.spaceLabelAlpha ?: 1f).coerceIn(0f, 1f)
+    val spaceLabel = if (spaceAlpha <= 0.001f) {
+        if (customStyle.showSpaceIcon) "␣" else " "
+    } else {
+        customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: if (customStyle.showSpaceIcon) "␣" else " "
+    }
+    val spaceFg = if (spaceAlpha <= 0.001f) colors.keyText else colors.keyText.copy(alpha = (colors.keyText.alpha * spaceAlpha).coerceIn(0f, 1f))
     val items = buildList {
         if (symbolVisible) add(PreviewBottomKeyItem("symbol", "!@#", aligned?.symbol ?: (bottom.mode * customStyle.widthScaleFor("symbol")), colors.specialBg, colors.specialText, fnImg))
         if (numberVisible) add(PreviewBottomKeyItem("number", "123", aligned?.number ?: (bottom.mode * customStyle.widthScaleFor("number")), colors.specialBg, colors.specialText, fnImg))
         if (commaVisible) add(PreviewBottomKeyItem("comma", "，", aligned?.comma ?: (bottom.punctuation * customStyle.widthScaleFor("comma")), colors.keyBg, colors.keyText, null))
-        add(PreviewBottomKeyItem("space", spaceLabel, aligned?.space ?: defaultSpaceW, colors.keyBg, colors.keyText, spaceImg))
+        add(PreviewBottomKeyItem("space", spaceLabel, aligned?.space ?: defaultSpaceW, colors.keyBg, spaceFg, spaceImg))
         if (periodVisible) add(PreviewBottomKeyItem("period", "。", aligned?.period ?: (bottom.punctuation * customStyle.widthScaleFor("period")), colors.keyBg, colors.keyText, null))
         if (languageVisible) add(PreviewBottomKeyItem("language", "🌐", aligned?.language ?: (bottom.language * customStyle.widthScaleFor("language")), colors.specialBg, colors.specialText, fnImg))
         add(PreviewBottomKeyItem("enter", "↵", aligned?.enter ?: (bottom.enter * customStyle.widthScaleFor("enter")), colors.enterBg, colors.specialText, enterImg))

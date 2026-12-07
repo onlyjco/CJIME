@@ -251,7 +251,10 @@ data class SkinImportPreview(
         get() = !style.lightPalette.isEmpty || !style.darkPalette.isEmpty ||
             style.lightSkins.isNotEmpty() || style.darkSkins.isNotEmpty() ||
             !style.skinImages.isEmpty || style.transparentKeys ||
-            !style.dockedPreedit.isEmpty || !style.floatingPreedit.isEmpty
+            !style.dockedPreedit.isEmpty || !style.floatingPreedit.isEmpty ||
+            !style.customSpaceLabel.isNullOrEmpty() || style.spaceLabelColorArgb != null ||
+            style.spaceLabelAlpha != null || !style.showSpaceIcon ||
+            !style.customDeleteLabel.isNullOrEmpty() || style.deleteLabelAlpha != null
     val hasTypography: Boolean
         get() = !style.typography.isEmpty
     val hasStyle: Boolean
@@ -267,6 +270,8 @@ data class SkinImportOptions(
     val applyGeometry: Boolean = true,
     val applyFonts: Boolean = true,
     val applyCustomLayouts: Boolean = true,
+    /** 为 true 时保留本机空格/删除文字习惯（导入他人皮肤包）；为 false 时完整还原槽位自身设定。 */
+    val preserveLocalKeyHabits: Boolean = true,
     /** 为 null 时导入包内全部自定义布局；非空时按索引勾选子集。 */
     val selectedLayoutIndices: Set<Int>? = null,
 )
@@ -811,12 +816,19 @@ object StudioSkinPackageManager {
                         darkSkins = remapKeySkins(incoming.darkSkins) { skinMap[it] },
                         dockedPreedit = remapPreedit(incoming.dockedPreedit, shouldApplyFonts, { skinMap[it] }, { fontMap[it] }, current.dockedPreedit.fontFile),
                         floatingPreedit = remapPreedit(incoming.floatingPreedit, shouldApplyFonts, { skinMap[it] }, { fontMap[it] }, current.floatingPreedit.fontFile),
-                        // 个人输入习惯（底排隐藏键、空格自定义文字、上下角标对齐）：底排隐藏键始终保留本机设置，避免导入他人皮肤后误隐藏底部功能键。
+                        // 个人输入习惯（底排隐藏键、空格/删除自定义文字与透明度、上下角标对齐）：
+                        // 底排隐藏键始终保留本机设置；切换本地槽位时还原槽位自身的空格与删除键样式。
                         hiddenKeys = current.hiddenKeys,
-                        customSpaceLabel = incoming.customSpaceLabel ?: current.customSpaceLabel,
-                        spaceLabelColorArgb = incoming.spaceLabelColorArgb ?: current.spaceLabelColorArgb,
-                        spaceLabelAlpha = incoming.spaceLabelAlpha ?: current.spaceLabelAlpha,
-                        showSpaceIcon = if (incoming.customSpaceLabel != null || !incoming.showSpaceIcon) incoming.showSpaceIcon else current.showSpaceIcon,
+                        customSpaceLabel = if (options.preserveLocalKeyHabits) (incoming.customSpaceLabel ?: current.customSpaceLabel) else incoming.customSpaceLabel,
+                        spaceLabelColorArgb = if (options.preserveLocalKeyHabits) (incoming.spaceLabelColorArgb ?: current.spaceLabelColorArgb) else incoming.spaceLabelColorArgb,
+                        spaceLabelAlpha = if (options.preserveLocalKeyHabits) (incoming.spaceLabelAlpha ?: current.spaceLabelAlpha) else incoming.spaceLabelAlpha,
+                        showSpaceIcon = if (options.preserveLocalKeyHabits) {
+                            if (incoming.customSpaceLabel != null || !incoming.showSpaceIcon) incoming.showSpaceIcon else current.showSpaceIcon
+                        } else {
+                            incoming.showSpaceIcon
+                        },
+                        customDeleteLabel = if (options.preserveLocalKeyHabits) (incoming.customDeleteLabel ?: current.customDeleteLabel) else incoming.customDeleteLabel,
+                        deleteLabelAlpha = if (options.preserveLocalKeyHabits) (incoming.deleteLabelAlpha ?: current.deleteLabelAlpha) else incoming.deleteLabelAlpha,
                         upCornerAlign = if (shouldApplyGeometry) (incoming.upCornerAlign ?: current.upCornerAlign) else current.upCornerAlign,
                         downCornerAlign = if (shouldApplyGeometry) (incoming.downCornerAlign ?: current.downCornerAlign) else current.downCornerAlign,
                     )
@@ -1054,7 +1066,45 @@ object StudioSkinPackageManager {
             darkAccentArgb = darkPal.accentArgb ?: baseScheme.accentDark.toArgbCompat(),
         )
         slotMetaFile(context, id).writeText(slot.toMetaJson().toString(2), Charsets.UTF_8)
+        setActiveSavedSlotId(context, id)
         slot
+    }
+
+    private const val KEY_ACTIVE_SAVED_SLOT_ID = "studio_active_saved_skin_slot_id"
+
+    fun getActiveSavedSlotId(context: Context): String? =
+        SettingsPreferences.getPrefsPublic(context).getString(KEY_ACTIVE_SAVED_SLOT_ID, null)
+            ?.takeIf { it.isNotBlank() }
+
+    fun setActiveSavedSlotId(context: Context, slotId: String?) {
+        val editor = SettingsPreferences.getPrefsPublic(context).edit()
+        if (slotId.isNullOrBlank()) editor.remove(KEY_ACTIVE_SAVED_SLOT_ID)
+        else editor.putString(KEY_ACTIVE_SAVED_SLOT_ID, slotId)
+        editor.apply()
+    }
+
+    /** 直接套用本地保存的皮肤槽位（供键盘内快速切换面板调用，无需先打开设置页）。 */
+    fun applySavedSlot(context: Context, slotId: String): Result<SkinApplyResult> {
+        val inspected = inspectSavedSlot(context, slotId).getOrElse { return Result.failure(it) }
+        return try {
+            applyImportedPackageDetailed(
+                context = context,
+                preview = inspected,
+                options = SkinImportOptions(
+                    applyStyle = inspected.hasStyle,
+                    applyAppearance = inspected.appearance != null,
+                    applyBottomLift = false,
+                    applyGeometry = inspected.hasGeometry,
+                    applyFonts = inspected.fontFiles.isNotEmpty(),
+                    applyCustomLayouts = false,
+                    preserveLocalKeyHabits = false,
+                ),
+            ).onSuccess {
+                setActiveSavedSlotId(context, slotId)
+            }
+        } finally {
+            discardPreview(inspected)
+        }
     }
 
     private fun androidx.compose.ui.graphics.Color.toArgbCompat(): Int {
@@ -1115,6 +1165,9 @@ object StudioSkinPackageManager {
     fun deleteSavedSlot(context: Context, slotId: String): Boolean {
         val a = slotZipFile(context, slotId).delete()
         val b = slotMetaFile(context, slotId).delete()
+        if (getActiveSavedSlotId(context) == slotId) {
+            setActiveSavedSlotId(context, null)
+        }
         return a || b
     }
 

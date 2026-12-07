@@ -893,4 +893,31 @@ class KeyCustomStyleStoreTest {
         assertFalse(decoded.withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN).isAlignedToPanelColumn("enter"))
         assertFalse(decoded.copy(enabled = false).isAlignedToPanelColumn("enter"))
     }
+
+    @Test
+    fun spaceZeroAlphaAndDeleteLabelAlphaRoundTrip() {
+        val cfg = KeyCustomStyleConfig.EMPTY
+            .withSpaceStyle(label = "我的空格", alpha = 0f, showIcon = false)
+            .withDeleteStyle(label = "退格", alpha = 0f)
+
+        assertTrue(cfg.hasAnyOverride)
+        assertEquals(0f, cfg.spaceLabelAlpha!!, 0.0001f)
+        assertEquals("退格", cfg.customDeleteLabel)
+        assertEquals(0f, cfg.deleteLabelAlpha!!, 0.0001f)
+
+        val decoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(cfg))
+        assertEquals("我的空格", decoded.customSpaceLabel)
+        assertEquals(0f, decoded.spaceLabelAlpha!!, 0.0001f)
+        assertFalse(decoded.showSpaceIcon)
+        assertEquals("退格", decoded.customDeleteLabel)
+        assertEquals(0f, decoded.deleteLabelAlpha!!, 0.0001f)
+
+        val restored = decoded
+            .withSpaceStyle(alpha = 1f)
+            .withDeleteStyle(label = "", alpha = 0.45f)
+        val decodedRestored = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(restored))
+        assertNull(decodedRestored.spaceLabelAlpha)
+        assertNull(decodedRestored.customDeleteLabel)
+        assertEquals(0.45f, decodedRestored.deleteLabelAlpha!!, 0.0001f)
+    }
 }

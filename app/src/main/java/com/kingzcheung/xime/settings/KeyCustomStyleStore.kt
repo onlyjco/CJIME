@@ -407,10 +407,14 @@ data class KeyCustomStyleConfig(
     val customSpaceLabel: String? = null,
     /** 自定义空格键文字颜色（ARGB，可覆盖默认文字色）。 */
     val spaceLabelColorArgb: Int? = null,
-    /** 自定义空格键文字透明度（0.1..1.0）。 */
+    /** 自定义空格键文字透明度（0.0..1.0，0 表示隐藏）。 */
     val spaceLabelAlpha: Float? = null,
     /** 是否显示空格键上的空格小符号图标（默认 true）。 */
     val showSpaceIcon: Boolean = true,
+    /** 自定义删除键显示文字（非空时替代默认退格图标）。 */
+    val customDeleteLabel: String? = null,
+    /** 删除键文字或默认图标不透明度（0.0..1.0，0 表示隐藏）。 */
+    val deleteLabelAlpha: Float? = null,
     /** 按键上方角标水平对齐："start" / "center" / "end"（null 默认靠右 end）。 */
     val upCornerAlign: String? = null,
     /** 按键下方角标水平对齐："start" / "center" / "end"（null 默认靠左 start）。 */
@@ -436,6 +440,8 @@ data class KeyCustomStyleConfig(
             spaceLabelColorArgb != null ||
             spaceLabelAlpha != null ||
             !showSpaceIcon ||
+            !customDeleteLabel.isNullOrEmpty() ||
+            deleteLabelAlpha != null ||
             upCornerAlign != null ||
             downCornerAlign != null
 
@@ -458,8 +464,17 @@ data class KeyCustomStyleConfig(
         enabled = true,
         customSpaceLabel = label?.take(24)?.takeIf { it.isNotEmpty() },
         spaceLabelColorArgb = colorArgb,
-        spaceLabelAlpha = alpha?.coerceIn(0.1f, 1f)?.takeIf { it < 0.999f },
+        spaceLabelAlpha = alpha?.coerceIn(0f, 1f)?.takeIf { it < 0.999f },
         showSpaceIcon = showIcon,
+    )
+
+    fun withDeleteStyle(
+        label: String? = customDeleteLabel,
+        alpha: Float? = deleteLabelAlpha,
+    ): KeyCustomStyleConfig = copy(
+        enabled = true,
+        customDeleteLabel = label?.take(12)?.takeIf { it.isNotEmpty() },
+        deleteLabelAlpha = alpha?.coerceIn(0f, 1f)?.takeIf { it < 0.999f },
     )
 
     fun withCornerAlign(
@@ -961,6 +976,8 @@ object KeyCustomStyleStore {
         config.spaceLabelColorArgb?.let { root.put("spaceLabelFg", it) }
         config.spaceLabelAlpha?.let { root.put("spaceLabelAlpha", it.toDouble()) }
         if (!config.showSpaceIcon) root.put("showSpaceIcon", false)
+        config.customDeleteLabel?.takeIf { it.isNotEmpty() }?.let { root.put("deleteLabel", it) }
+        config.deleteLabelAlpha?.let { root.put("deleteLabelAlpha", it.toDouble()) }
         config.upCornerAlign?.let { root.put("upCornerAlign", it) }
         config.downCornerAlign?.let { root.put("downCornerAlign", it) }
         config.globalCornerRadiusDp?.let { root.put("globalCorner", it.toDouble()) }
@@ -1238,9 +1255,15 @@ object KeyCustomStyleStore {
             } else null
             val spaceLabelColorArgb = if (root.has("spaceLabelFg")) root.optInt("spaceLabelFg") else null
             val spaceLabelAlpha = if (root.has("spaceLabelAlpha")) {
-                root.optDouble("spaceLabelAlpha").toFloat().takeIf { it.isFinite() }?.coerceIn(0.1f, 1f)
+                root.optDouble("spaceLabelAlpha").toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
             } else null
             val showSpaceIcon = root.optBoolean("showSpaceIcon", true)
+            val customDeleteLabel = if (root.has("deleteLabel")) {
+                root.optString("deleteLabel").take(12).takeIf { it.isNotEmpty() }
+            } else null
+            val deleteLabelAlpha = if (root.has("deleteLabelAlpha")) {
+                root.optDouble("deleteLabelAlpha").toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+            } else null
             val upCornerAlign = if (root.has("upCornerAlign")) {
                 root.optString("upCornerAlign").takeIf { it in setOf("start", "center", "end") && it != "end" }
             } else null
@@ -1266,6 +1289,8 @@ object KeyCustomStyleStore {
                 spaceLabelColorArgb = spaceLabelColorArgb,
                 spaceLabelAlpha = spaceLabelAlpha,
                 showSpaceIcon = showSpaceIcon,
+                customDeleteLabel = customDeleteLabel,
+                deleteLabelAlpha = deleteLabelAlpha,
                 upCornerAlign = upCornerAlign,
                 downCornerAlign = downCornerAlign,
             )

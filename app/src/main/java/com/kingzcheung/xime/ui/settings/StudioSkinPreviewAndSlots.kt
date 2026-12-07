@@ -217,10 +217,12 @@ internal fun SkinPackageVisualPreviewCard(
                             }
                             if (rIdx == 1) Spacer(Modifier.weight(0.5f))
                             if (rIdx == 2) {
+                                val delAlpha = (preview.style.deleteLabelAlpha ?: 1f).coerceIn(0f, 1f)
+                                val delLabel = if (delAlpha <= 0.001f) "" else preview.style.customDeleteLabel?.takeIf { it.isNotBlank() } ?: "⌫"
                                 MiniPreviewKey(
-                                    label = "⌫",
+                                    label = delLabel,
                                     bg = if (transparentKeys) Color.Transparent else specialBgColor,
-                                    fg = specialTextColor,
+                                    fg = specialTextColor.copy(alpha = (specialTextColor.alpha * delAlpha).coerceIn(0f, 1f)),
                                     img = fnImg,
                                     imgAlpha = keyImgAlpha,
                                     corner = keyCorner,
@@ -235,10 +237,15 @@ internal fun SkinPackageVisualPreviewCard(
                         modifier = Modifier.fillMaxWidth().height(26.dp),
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        val spaceLabel = preview.style.customSpaceLabel?.takeIf { it.isNotBlank() } ?: "空格"
+                        val spaceAlpha = (preview.style.spaceLabelAlpha ?: 1f).coerceIn(0f, 1f)
+                        val spaceLabel = if (spaceAlpha <= 0.001f) {
+                            if (preview.style.showSpaceIcon) "␣" else ""
+                        } else {
+                            preview.style.customSpaceLabel?.takeIf { it.isNotBlank() } ?: "空格"
+                        }
                         MiniPreviewKey("!@#", if (transparentKeys) Color.Transparent else specialBgColor, specialTextColor, fnImg, keyImgAlpha, keyCorner, Modifier.weight(1.3f).fillMaxHeight())
                         MiniPreviewKey("123", if (transparentKeys) Color.Transparent else specialBgColor, specialTextColor, fnImg, keyImgAlpha, keyCorner, Modifier.weight(1.2f).fillMaxHeight())
-                        MiniPreviewKey(spaceLabel, if (transparentKeys) Color.Transparent else keyBgColor, keyTextColor, spaceImg, keyImgAlpha, keyCorner, Modifier.weight(4.5f).fillMaxHeight())
+                        MiniPreviewKey(spaceLabel, if (transparentKeys) Color.Transparent else keyBgColor, keyTextColor.copy(alpha = (keyTextColor.alpha * if (spaceAlpha <= 0.001f) 1f else spaceAlpha).coerceIn(0f, 1f)), spaceImg, keyImgAlpha, keyCorner, Modifier.weight(4.5f).fillMaxHeight())
                         MiniPreviewKey("，", if (transparentKeys) Color.Transparent else specialBgColor, specialTextColor, fnImg, keyImgAlpha, keyCorner, Modifier.weight(1.1f).fillMaxHeight())
                         MiniPreviewKey("↵", if (transparentKeys) Color.Transparent else enterBgColor, Color.White, enterImg, keyImgAlpha, keyCorner, Modifier.weight(1.9f).fillMaxHeight())
                     }
@@ -599,6 +606,7 @@ internal fun SavedSkinSlotsCard(
                                         applyGeometry = activePreview.hasGeometry,
                                         applyFonts = activePreview.fontFiles.isNotEmpty(),
                                         applyCustomLayouts = false,
+                                        preserveLocalKeyHabits = false,
                                     ),
                                 )
                             }
@@ -606,6 +614,7 @@ internal fun SavedSkinSlotsCard(
                             slotPreview = null
                             previewingSlot = null
                             res.onSuccess {
+                                StudioSkinPackageManager.setActiveSavedSlotId(context, activeSlot.id)
                                 onAppliedSlot()
                                 Toast.makeText(context, "已切换到「${activeSlot.name}」", Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
@@ -690,7 +699,7 @@ internal fun SavedSkinSlotsCard(
 }
 
 @Composable
-private fun SkinSlotSwatchBadge(slot: SavedSkinSlot) {
+internal fun SkinSlotSwatchBadge(slot: SavedSkinSlot) {
     val lightBg = slot.lightBgArgb?.let(::Color) ?: Color(0xFFECEFF3)
     val lightKey = slot.lightKeyBgArgb?.let(::Color) ?: Color.White
     val darkBg = slot.darkBgArgb?.let(::Color) ?: Color(0xFF1C1C1E)

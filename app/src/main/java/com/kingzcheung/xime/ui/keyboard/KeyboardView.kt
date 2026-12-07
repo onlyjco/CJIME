@@ -1758,6 +1758,7 @@ fun KeyboardView(
                     ToolbarButton.DARK_MODE -> ({
                         SettingsPreferences.setDarkMode(quickContext, if (state.isDarkTheme) 0 else 1)
                     })
+                    ToolbarButton.SKIN -> ({ viewModel.toggleOverlay(OverlayRoute.SkinPicker) })
                     ToolbarButton.LANGUAGE -> ({
                         viewModel.closeOverlay()
                         callbacks.onKeyPress("language", false)
@@ -1841,6 +1842,7 @@ fun KeyboardView(
                 item.action == "open_panel" && toolPanelOpenFor(state.toolPanelVisible, state.toolPanelPluginId, item.pluginId)
                 else item is ToolbarButtonItem.Builtin && when (item.button) {
                 ToolbarButton.EDIT -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Edit
+                ToolbarButton.SKIN -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.SkinPicker
                 ToolbarButton.EMOJI -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji
                 ToolbarButton.CLIPBOARD -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
                 ToolbarButton.SYMBOL -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Symbol
@@ -3642,6 +3644,26 @@ fun KeyboardView(
                             viewModel.closeOverlay()
                         },
                         modifier = panelMaterial.fillMaxSize()
+                    )
+                    is OverlayRoute.SkinPicker -> com.kingzcheung.xime.ui.menubar.SkinPickerView(
+                        backgroundColor = keyboardBgColor,
+                        accentColor = accentColor,
+                        keyTextColor = keyTextColor,
+                        keyBgColor = keyBgColor,
+                        onApplied = { viewModel.closeOverlay() },
+                        onOpenSettings = {
+                            viewModel.closeOverlay()
+                            val entry = com.kingzcheung.xime.ui.settings.SettingsSearchIndex
+                                .firstOrNull { it.title == "本地皮肤保存位" }
+                            if (entry != null) {
+                                com.kingzcheung.xime.ui.settings.SettingsSearchFocus.open(entry)
+                                callbacks.onSettingsPage?.invoke(entry.target)
+                            } else {
+                                callbacks.onSettings?.invoke()
+                            }
+                        },
+                        onHapticFeedback = onHapticFeedback,
+                        modifier = panelMaterial.fillMaxSize(),
                     )
                     is OverlayRoute.Clipboard -> {
                         val steadyCollapsedBoardHeightDp = ((LocalClipboardPanelExpansion.current?.collapsedHeight ?: state.keyboardHeightDp)

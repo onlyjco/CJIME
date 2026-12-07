@@ -503,14 +503,14 @@ fun SpaceKeyButton(
         } else {
             val effectiveIconColor = customSkin?.second ?: textColor
             val spaceLabelBaseColor = customStyle.spaceLabelColorArgb?.let(::Color) ?: effectiveIconColor
-            val spaceLabelColor = customStyle.spaceLabelAlpha?.let { a ->
-                spaceLabelBaseColor.copy(alpha = (spaceLabelBaseColor.alpha * a).coerceIn(0f, 1f))
-            } ?: spaceLabelBaseColor
+            val spaceAlpha = (customStyle.spaceLabelAlpha ?: 1f).coerceIn(0f, 1f)
+            val hideSpaceLabel = spaceAlpha <= 0.001f
+            val spaceLabelColor = spaceLabelBaseColor.copy(alpha = (spaceLabelBaseColor.alpha * spaceAlpha).coerceIn(0f, 1f))
             val customLabel = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() }
             val effectiveLabelText = customLabel ?: displayName
             val showSpaceIcon = customStyle.showSpaceIcon
             val studioTypo = customStyle.activeTypography()
-            val showStationaryLabel = if (customLabel != null) {
+            val showStationaryLabel = !hideSpaceLabel && if (customLabel != null) {
                 labelSize >= 7f || !showSpaceIcon
             } else {
                 !settings.hideFunctionKeyHints && SpaceLanguageFlash.isLanguageName(displayName) && labelSize >= 8f
@@ -540,12 +540,12 @@ fun SpaceKeyButton(
                     }
                 }
             } else Box(Modifier.semantics { contentDescription = "空格" }, contentAlignment = Alignment.Center) {
-                // 键太矮时方案名会被压成看不清的小点，这时只留空格图标；用户关闭空格图标时仅保留无障碍语义与切换闪示。
+                // 键太矮时方案名会被压成看不清的小点，这时只留空格图标；用户关闭空格图标或将文字透明度设为 0% 时不渲染文字。
                 if (showSpaceIcon) {
                     Icon(Icons.Default.SpaceBar, contentDescription = "空格", tint = effectiveIconColor,
-                        modifier = Modifier.size(iconSize.dp).graphicsLayer { alpha = 1f - flashAlpha.value })
+                        modifier = Modifier.size(iconSize.dp).graphicsLayer { alpha = if (hideSpaceLabel) 1f else 1f - flashAlpha.value })
                 }
-                if (flashVisible) {
+                if (flashVisible && !hideSpaceLabel) {
                     val scaledFlash = flashSize * (studioTypo.keyTextScale ?: 1f)
                     Text(displayName, color = spaceLabelColor,
                         fontSize = scaledFlash.sp, lineHeight = (scaledFlash * 1.2f).sp, maxLines = 1, softWrap = false,

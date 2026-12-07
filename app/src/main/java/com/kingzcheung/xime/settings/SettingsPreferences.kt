@@ -324,6 +324,13 @@ object SettingsPreferences {
             "quick_actions_dark_mode_inserted",
             after = com.kingzcheung.xime.keyboard.ToolbarButton.GLASS.id,
         )
+        insertMenuItemOnce(
+            context,
+            toolbar,
+            com.kingzcheung.xime.keyboard.ToolbarButton.SKIN.id,
+            "quick_actions_skin_inserted",
+            after = com.kingzcheung.xime.keyboard.ToolbarButton.DARK_MODE.id,
+        )
         val raw = getPrefs(context).getString(KEY_MENU_BUTTONS, null)
         val menu = raw?.split(",")?.filter { it.isNotEmpty() }
             ?: com.kingzcheung.xime.keyboard.QuickActionLayout.defaultMenu(toolbar)

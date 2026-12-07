@@ -1522,7 +1522,7 @@ internal fun QwertyStudioTab(
                 PerKeySkinPanel(context, activeStyleKeyId, activeFnTitle, customStyle, isDark, skinBrush) { skinBrush = it }
             } else when (activeFn) {
                 KeyFunctionTarget.SHIFT -> ShiftKeyPanel(context, inputSettings)
-                KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings)
+                KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings, customStyle)
                 KeyFunctionTarget.SYMBOL -> SymbolKeyPanel(context, inputSettings, "symbol", customStyle)
                 KeyFunctionTarget.NUMBER -> SymbolKeyPanel(context, inputSettings, "number", customStyle)
                 KeyFunctionTarget.LANGUAGE -> LanguageKeyPanel(context, inputSettings, customStyle)
@@ -2255,7 +2255,7 @@ internal fun T9StudioTab(
                     steps = 17,
                 ) { inputSettings.copy(symbolLongPressSeconds = (it * 20f).roundToInt() / 20f).save(context) }
             }
-            KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings)
+            KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings, t9CustomStyle)
             KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings, t9CustomStyle, isDark)
             KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
             KeyFunctionTarget.SYMBOL -> SymbolKeyPanel(context, inputSettings, "symbol", t9CustomStyle)
@@ -2618,7 +2618,7 @@ internal fun FourteenStudioTab(
                 PerKeySkinPanel(context, activeStyleKeyId, activeFnTitle14, customStyle, isDark, skinBrush) { skinBrush = it }
             } else when (activeFn) {
                 KeyFunctionTarget.SHIFT -> ShiftKeyPanel(context, inputSettings)
-                KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings)
+                KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings, customStyle)
                 KeyFunctionTarget.SYMBOL -> SymbolKeyPanel(context, inputSettings, "symbol", customStyle)
                 KeyFunctionTarget.NUMBER -> SymbolKeyPanel(context, inputSettings, "number", customStyle)
                 KeyFunctionTarget.LANGUAGE -> LanguageKeyPanel(context, inputSettings, customStyle)
@@ -3196,7 +3196,7 @@ internal fun CustomLayoutStudioTab(
                 PerKeySkinPanel(context, activeFnStyleId, activeFnTitleCustom, customStyle, isDark, skinBrush) { skinBrush = it }
             } else when (activeFn) {
                 KeyFunctionTarget.SHIFT -> ShiftKeyPanel(context, inputSettings)
-                KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings)
+                KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings, customStyle)
                 KeyFunctionTarget.SYMBOL -> SymbolKeyPanel(context, inputSettings, "symbol", customStyle)
                 KeyFunctionTarget.NUMBER -> SymbolKeyPanel(context, inputSettings, "number", customStyle)
                 KeyFunctionTarget.LANGUAGE -> LanguageKeyPanel(context, inputSettings, customStyle)
@@ -3595,7 +3595,7 @@ internal fun NumberKeyboardStudioSection(
                 1 -> PerKeyGeometryPanel(context, selectedTarget, targetTitle, customStyle)
                 2 -> PerKeySkinPanel(context, selectedTarget, targetTitle, customStyle, isDark, skinBrush) { skinBrush = it }
                 else -> when (selectedTarget) {
-                    "delete" -> DeleteKeyPanel(context, tick, inputSettings)
+                    "delete" -> DeleteKeyPanel(context, tick, inputSettings, customStyle)
                     "space" -> SpaceKeyPanel(context, inputSettings, customStyle, isDark)
                     "enter" -> EnterKeyPanel(context, tick)
                     "back", "symbol" -> {
@@ -3917,7 +3917,7 @@ internal fun StrokeKeyboardStudioSection(
                 1 -> PerKeyGeometryPanel(context, selectedTarget, targetTitle, customStyle)
                 2 -> PerKeySkinPanel(context, selectedTarget, targetTitle, customStyle, isDark, skinBrush) { skinBrush = it }
                 else -> when (selectedTarget) {
-                    "delete" -> DeleteKeyPanel(context, tick, inputSettings)
+                    "delete" -> DeleteKeyPanel(context, tick, inputSettings, customStyle)
                     "symbol" -> SymbolKeyPanel(context, inputSettings, "symbol", customStyle)
                     "number" -> SymbolKeyPanel(context, inputSettings, "number", customStyle)
                     "space" -> SpaceKeyPanel(context, inputSettings, customStyle, isDark)
@@ -4021,10 +4021,10 @@ private fun SpaceKeyPanel(
     val currentSpaceAlpha = customStyle.spaceLabelAlpha ?: 1.0f
     StudioSliderRow(
         title = "空格文字不透明度",
-        valueLabel = "${(currentSpaceAlpha * 100f).roundToInt()}%",
-        value = currentSpaceAlpha.coerceIn(0.1f, 1.0f),
-        valueRange = 0.1f..1.0f,
-        steps = 17,
+        valueLabel = if (currentSpaceAlpha <= 0.001f) "0%（隐藏）" else "${(currentSpaceAlpha * 100f).roundToInt()}%",
+        value = currentSpaceAlpha.coerceIn(0f, 1.0f),
+        valueRange = 0f..1.0f,
+        steps = 19,
     ) { v ->
         val snapped = (v * 20f).roundToInt() / 20f
         KeyCustomStyleStore.save(context, customStyle.withSpaceStyle(alpha = snapped))
@@ -4066,10 +4066,56 @@ private fun SpaceKeyPanel(
 }
 
 @Composable
-private fun DeleteKeyPanel(context: Context, tick: Int, inputSettings: KeyboardInputPreferences) {
+private fun DeleteKeyPanel(
+    context: Context,
+    tick: Int,
+    inputSettings: KeyboardInputPreferences,
+    customStyle: KeyCustomStyleConfig,
+) {
     val navigate = LocalWorkshopNavigate.current
     val switchTab = LocalZoneSwitchTab.current
     val skipAssoc = remember(tick) { SettingsPreferences.isDeleteSkipsAssociation(context) }
+
+    Text("删除键文字与不透明度", style = MaterialTheme.typography.labelLarge)
+    var deleteLabelDraft by remember(customStyle.customDeleteLabel) {
+        mutableStateOf(customStyle.customDeleteLabel.orEmpty())
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = deleteLabelDraft,
+            onValueChange = { deleteLabelDraft = it.take(12) },
+            label = { Text("自定义删除键文字（留空显示默认图标）") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
+        Button(onClick = {
+            KeyCustomStyleStore.save(context, customStyle.withDeleteStyle(label = deleteLabelDraft))
+        }) { Text("保存") }
+    }
+    if (!customStyle.customDeleteLabel.isNullOrBlank()) {
+        TextButton(onClick = {
+            deleteLabelDraft = ""
+            KeyCustomStyleStore.save(context, customStyle.withDeleteStyle(label = ""))
+        }) { Text("恢复默认退格图标") }
+    }
+
+    val currentDeleteAlpha = customStyle.deleteLabelAlpha ?: 1.0f
+    StudioSliderRow(
+        title = "删除键文字/图标不透明度",
+        valueLabel = if (currentDeleteAlpha <= 0.001f) "0%（隐藏）" else "${(currentDeleteAlpha * 100f).roundToInt()}%",
+        value = currentDeleteAlpha.coerceIn(0f, 1.0f),
+        valueRange = 0f..1.0f,
+        steps = 19,
+    ) { v ->
+        val snapped = (v * 20f).roundToInt() / 20f
+        KeyCustomStyleStore.save(context, customStyle.withDeleteStyle(alpha = snapped))
+    }
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     val summary = buildList {
         if (inputSettings.swipeDistanceDelete) add("横滑连删已开")
         if (skipAssoc) add("退格直接删字")

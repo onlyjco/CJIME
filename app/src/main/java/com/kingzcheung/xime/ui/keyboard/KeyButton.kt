@@ -36,6 +36,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import com.kingzcheung.xime.settings.ButtonLayout
 import com.kingzcheung.xime.util.CharInfo
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.draw.clip
@@ -1276,12 +1277,54 @@ fun IconKeyButton(
                 gapLightTrigger = gapLightTrigger),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            painter = icon,
-            contentDescription = contentDescription,
-            tint = effectiveIconTint,
-            modifier = Modifier.size(keyIconSizeDp(maxWidth.value, maxHeight.value, iconSize.value).dp)
-        )
+        val isDeleteStyle = styleKeyId == "delete"
+        val deleteAlpha = if (isDeleteStyle) (customStyle.deleteLabelAlpha ?: 1f).coerceIn(0f, 1f) else 1f
+        val deleteCustomLabel = if (isDeleteStyle) customStyle.customDeleteLabel?.takeIf { it.isNotBlank() } else null
+        if (!isDeleteStyle || deleteAlpha > 0.001f) {
+            val fgColor = if (isDeleteStyle && deleteAlpha < 0.999f) {
+                effectiveIconTint.copy(alpha = (effectiveIconTint.alpha * deleteAlpha).coerceIn(0f, 1f))
+            } else {
+                effectiveIconTint
+            }
+            if (deleteCustomLabel != null) {
+                val inputPrefs = LocalKeyboardInputPreferences.current
+                val studioTypo = customStyle.activeTypography()
+                val labelSp = minOf(
+                    keyLabelSizeSp(
+                        deleteCustomLabel,
+                        14f,
+                        this@BoxWithConstraints.maxWidth.value,
+                        this@BoxWithConstraints.maxHeight.value,
+                        density.fontScale,
+                        inputPrefs.keyTextScale,
+                    ),
+                    this@BoxWithConstraints.maxHeight.value / (density.fontScale * 1.4f),
+                ).coerceAtLeast(1f) * (studioTypo.keyTextScale ?: 1f)
+                Text(
+                    text = deleteCustomLabel,
+                    color = fgColor,
+                    fontSize = labelSp.sp,
+                    lineHeight = (labelSp * 1.2f).sp,
+                    fontWeight = studioTypo.keyWeightOr(FontWeight.Medium),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    fontFamily = AppFonts.keyFontFamily,
+                    modifier = Modifier.semantics {
+                        if (contentDescription != null) this.contentDescription = contentDescription
+                    },
+                )
+            } else {
+                Icon(
+                    painter = icon,
+                    contentDescription = contentDescription,
+                    tint = fgColor,
+                    modifier = Modifier.size(keyIconSizeDp(maxWidth.value, maxHeight.value, iconSize.value).dp)
+                )
+            }
+        } else if (contentDescription != null) {
+            Box(Modifier.semantics { this.contentDescription = contentDescription })
+        }
 
         // 右上角小圆点指示 — 仅在 isHighlighted 时显示
         if (isHighlighted) {
@@ -1487,12 +1530,49 @@ fun SwipeableIconKeyButton(
         Box(Modifier.fillMaxSize().graphicsLayer {
             alpha = 1f - (flickPreview?.progress ?: 0f)
         }, contentAlignment = Alignment.Center) {
-        Icon(
-            painter = icon,
-            contentDescription = null,
-            tint = feedbackColors.foreground,
-            modifier = Modifier.size(renderedIconSize)
-        )
+        val isDeleteStyle = styleKeyId == "delete"
+        val deleteAlpha = if (isDeleteStyle) (customStyle.deleteLabelAlpha ?: 1f).coerceIn(0f, 1f) else 1f
+        val deleteCustomLabel = if (isDeleteStyle) customStyle.customDeleteLabel?.takeIf { it.isNotBlank() } else null
+        if (!isDeleteStyle || deleteAlpha > 0.001f) {
+            val fgColor = if (isDeleteStyle && deleteAlpha < 0.999f) {
+                feedbackColors.foreground.copy(alpha = (feedbackColors.foreground.alpha * deleteAlpha).coerceIn(0f, 1f))
+            } else {
+                feedbackColors.foreground
+            }
+            if (deleteCustomLabel != null) {
+                val inputPrefs = LocalKeyboardInputPreferences.current
+                val studioTypo = customStyle.activeTypography()
+                val labelSp = minOf(
+                    keyLabelSizeSp(
+                        deleteCustomLabel,
+                        14f,
+                        this@BoxWithConstraints.maxWidth.value,
+                        this@BoxWithConstraints.maxHeight.value,
+                        density.fontScale,
+                        inputPrefs.keyTextScale,
+                    ),
+                    this@BoxWithConstraints.maxHeight.value / (density.fontScale * 1.4f),
+                ).coerceAtLeast(1f) * (studioTypo.keyTextScale ?: 1f)
+                Text(
+                    text = deleteCustomLabel,
+                    color = fgColor,
+                    fontSize = labelSp.sp,
+                    lineHeight = (labelSp * 1.2f).sp,
+                    fontWeight = studioTypo.keyWeightOr(FontWeight.Medium),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    fontFamily = AppFonts.keyFontFamily,
+                )
+            } else {
+                Icon(
+                    painter = icon,
+                    contentDescription = null,
+                    tint = fgColor,
+                    modifier = Modifier.size(renderedIconSize)
+                )
+            }
+        }
         
         // Like a character key's corner hint: the hint itself becomes the moving label.
         // A half-hexagon edge key has no corner left for it, and a short key has no room above

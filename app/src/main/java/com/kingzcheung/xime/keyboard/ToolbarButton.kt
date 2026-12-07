@@ -45,6 +45,7 @@ enum class ToolbarButton(
     FLOATING("floating", "悬浮", Icons.Outlined.PictureInPictureAlt),
     GLASS("glass", "玻璃", Icons.Outlined.BlurOn),
     DARK_MODE("dark_mode", "深浅色", ThemeAutoIcon),
+    SKIN("skin", "皮肤", SkinShirtIcon),
     INCOGNITO("incognito", "无痕", Icons.Outlined.VisibilityOff),
     // 图标随状态切换（半角月牙 / 全角满圆），见 WidthShapeIcons.kt。
     // 名称用于自定义列表；键盘上按当前状态显示“全角”或“半角”（见 [stateLabel]）。
@@ -64,7 +65,7 @@ enum class ToolbarButton(
 
         /** 菜单默认入口：只放打字时会临时调整的入口，其余可在菜单内拖拽加入。 */
         // 字幕不在这份清单里：它是「字幕」插件的按钮，插件装上并启用时才放进菜单（CaptionPlugin）。
-        val DEFAULT_MENU = listOf(SETTINGS, FLOAT, LANGUAGE, SOUND, GLASS, DARK_MODE, INCOGNITO, FULL_SHAPE)
+        val DEFAULT_MENU = listOf(SETTINGS, FLOAT, LANGUAGE, SOUND, GLASS, DARK_MODE, SKIN, INCOGNITO, FULL_SHAPE)
         /** 布局手势开关：每个布局只显示适用的一两个。 */
         val LAYOUT_GESTURES = listOf(GLIDE, T9_FLICK, FOURTEEN_SWIPE, FLICK_DISC)
         /** 开关类入口：菜单中显示开/关状态，工具栏中开启时高亮。 */
