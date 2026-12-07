@@ -307,7 +307,7 @@ private fun CandidatePageContent(
                 ) {
                     var railListHeightPx by remember { mutableIntStateOf(0) }
                     val lockedChip = if (isPinyinRail && !state.choosingMergedLetter &&
-                        !state.railLockedPinyin.isNullOrEmpty() && state.railSelectedPinyinIndex < 0 &&
+                        !state.railLockedPinyin.isNullOrEmpty() &&
                         callbacks.onRailPinyinUndo != null) "‹ ${state.railLockedPinyin}" else null
                     val uniformPinyinSize = if (isPinyinRail) rememberUniformRailFontSize(
                         if (lockedChip != null) listOf(lockedChip) + railItems else railItems, 13.sp, leftRailWidth - 6.dp
@@ -1014,7 +1014,7 @@ private fun SizedExpandedLeftRail(state: CandidatePageState, callbacks: Candidat
             // 读音整列共用统一字号（按常见 4 字母音节封顶，不因个别 6 字母音节拖小整列）。
             val pinyin = state.railPinyinOptions.isNotEmpty() && !state.choosingMergedLetter
             val lockedChip = if (pinyin && !state.railLockedPinyin.isNullOrEmpty() &&
-                state.railSelectedPinyinIndex < 0 && callbacks.onRailPinyinUndo != null) "‹ ${state.railLockedPinyin}" else null
+                callbacks.onRailPinyinUndo != null) "‹ ${state.railLockedPinyin}" else null
             val pinyinFont = if (pinyin) rememberUniformRailFontSize(
                 if (lockedChip != null) listOf(lockedChip) + items else items, metrics.pinyinFontSizeSp.sp, maxWidth - 6.dp
             ) else font

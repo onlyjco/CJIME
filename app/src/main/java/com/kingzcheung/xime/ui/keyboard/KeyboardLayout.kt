@@ -1208,37 +1208,84 @@ fun KeyboardLayout(
                         punctuationFull, english = isAsciiMode || uiState.inputProfile.language.typesLettersDirectly,
                         japanese = LocalKeyboardPunctuation.current?.japanese == true)
                     val punctuationCount = (if (commaOnLeft) 1 else 0) + (if (periodOnRight) 1 else 0)
-                    val symbolCols = symbolGridGeometry(
-                        keyboardWidth.value,
-                        ((keyboardHeight.value - KeyboardGridBottomMargin.value).coerceAtLeast(1f) * 0.75f).coerceAtLeast(1f),
-                    ).columns.toFloat()
-                    val alignedSideWeight = bottom.total / symbolCols
                     val symbolAligned = !splitKeyboard && !symbolHidden && customKeyStyle.isAlignedToPanelColumn("symbol")
                     val numberAligned = !splitKeyboard && !numberHidden && customKeyStyle.isAlignedToPanelColumn("number")
                     val enterAligned = !splitKeyboard && customKeyStyle.isAlignedToPanelColumn("enter")
                     val anyAligned = symbolAligned || numberAligned || enterAligned
-                    val symbolKeyWeight = when {
-                        symbolHidden -> 0f
-                        symbolAligned -> alignedSideWeight
-                        else -> bottom.mode * customKeyStyle.widthScaleFor("symbol")
-                    }
-                    val numberKeyWeight = when {
-                        numberHidden -> 0f
-                        numberAligned -> alignedSideWeight
-                        else -> bottom.mode * customKeyStyle.widthScaleFor("number")
-                    }
-                    val enterKeyWeight = if (enterAligned) alignedSideWeight else bottom.enter * customKeyStyle.widthScaleFor("enter")
                     val defaultBottomSpaceWeight = (bottom.space + bottom.punctuation * (1 - punctuationCount) +
                         hiddenModeWeight + hiddenLanguageWeight).coerceAtLeast(1f)
-                    val bottomSpaceWeight = if (anyAligned) {
-                        val commaKeyWeight = if (commaOnLeft) bottom.punctuation * customKeyStyle.widthScaleFor("comma") else 0f
-                        val periodKeyWeight = if (rightPunctuation != null) bottom.punctuation * customKeyStyle.widthScaleFor("period") else 0f
-                        val langKeyWeight = if (!languageHidden) bottom.language * customKeyStyle.widthScaleFor("language") else 0f
-                        val nonSpaceSum = symbolKeyWeight + numberKeyWeight + commaKeyWeight + periodKeyWeight + langKeyWeight + enterKeyWeight
-                        (bottom.total - nonSpaceSum).coerceAtLeast(bottom.total * 0.20f)
-                    } else {
-                        defaultBottomSpaceWeight
-                    }
+                    val alignedBottom = if (anyAligned) {
+                        val qwertyMetrics = LocalKeyboardKeyVisualMetrics.current
+                        val seamless = com.kingzcheung.xime.ui.theme.KeyShapes.current.isSeamless
+                        val widenedPanel = LocalKeyboardInputPreferences.current.wideKeys
+                        val basePanelPolicy = if (widenedPanel) KeyVisualPolicy.Qwerty.widened() else KeyVisualPolicy.Qwerty
+                        val effectivePanelPolicy = when {
+                            LocalKeyboardExplicitWidth.current -> basePanelPolicy.copy(
+                                maxKeyWidth = Float.MAX_VALUE,
+                                minGutter = if (seamless) 0f else basePanelPolicy.minGutter,
+                            )
+                            seamless -> basePanelPolicy.copy(minGutter = 0f)
+                            else -> basePanelPolicy
+                        }
+                        val panelInsetFloor = when {
+                            seamless -> 0f
+                            widenedPanel -> minOf(8f, KeyVisualPolicy.WideKeysGutter)
+                            else -> 8f
+                        }
+                        val panelMetrics = keyboardGridMetrics(
+                            policy = effectivePanelPolicy,
+                            availableWidthDp = keyboardWidth.value,
+                            availableHeightDp = keyboardHeight.value,
+                            columns = 10f,
+                            rows = 4f,
+                            verticalInsetDp = if (seamless) 0f else 8f,
+                            allowShrink = uiState.isFloatingMode,
+                            horizontalInsetDp = panelInsetFloor,
+                            applyGutter = true,
+                            widthFraction = 1f,
+                            growthSpacing = if (seamless) (0f to 0f) else KeysConfigHelper.getKeyboardKeyConfig().spacingFor("number"),
+                        )
+                        val panelTopSpace = if (seamless) 0f else panelMetrics.topSpaceDp
+                        val panelBottomSpace = if (seamless) 0f else panelMetrics.bottomSpaceDp
+                        val panelInnerW = (keyboardWidth.value - 2f * panelMetrics.gutterX).coerceAtLeast(1f)
+                        val panelInnerH = (keyboardHeight.value - panelTopSpace - panelBottomSpace - KeyboardGridBottomMargin.value).coerceAtLeast(1f)
+                        val qwertyInnerW = (keyboardWidth.value - 2f * qwertyMetrics.gutterX).coerceAtLeast(1f)
+                        resolveAlignedBottomRowWeights(
+                            bottom = bottom,
+                            panelInnerWidthDp = panelInnerW,
+                            panelInnerHeightDp = panelInnerH,
+                            panelGutterDp = panelMetrics.gutterX,
+                            qwertyInnerWidthDp = qwertyInnerW,
+                            qwertyGutterDp = qwertyMetrics.gutterX,
+                            symbolVisible = !symbolHidden,
+                            numberVisible = !numberHidden,
+                            commaVisible = commaOnLeft,
+                            periodVisible = rightPunctuation != null,
+                            languageVisible = !languageHidden,
+                            symbolAligned = symbolAligned,
+                            numberAligned = numberAligned,
+                            enterAligned = enterAligned,
+                            symbolScale = customKeyStyle.widthScaleFor("symbol"),
+                            numberScale = customKeyStyle.widthScaleFor("number"),
+                            commaScale = customKeyStyle.widthScaleFor("comma"),
+                            periodScale = customKeyStyle.widthScaleFor("period"),
+                            languageScale = customKeyStyle.widthScaleFor("language"),
+                            enterScale = customKeyStyle.widthScaleFor("enter"),
+                        )
+                    } else null
+                    val symbolKeyWeight = alignedBottom?.symbol
+                        ?: if (symbolHidden) 0f else bottom.mode * customKeyStyle.widthScaleFor("symbol")
+                    val numberKeyWeight = alignedBottom?.number
+                        ?: if (numberHidden) 0f else bottom.mode * customKeyStyle.widthScaleFor("number")
+                    val commaKeyWeight = alignedBottom?.comma
+                        ?: bottom.punctuation * customKeyStyle.widthScaleFor("comma")
+                    val periodKeyWeight = alignedBottom?.period
+                        ?: bottom.punctuation * customKeyStyle.widthScaleFor("period")
+                    val languageKeyWeight = alignedBottom?.language
+                        ?: bottom.language * customKeyStyle.widthScaleFor("language")
+                    val enterKeyWeight = alignedBottom?.enter
+                        ?: bottom.enter * customKeyStyle.widthScaleFor("enter")
+                    val bottomSpaceWeight = alignedBottom?.space ?: defaultBottomSpaceWeight
                     // 键面写什么就上屏什么：只有与当前宽度一致的全角标点走普通按键；
                     // 半角模式下滑的全角标点、中文状态的半角标点都原样上屏，避免被宽度设置转回去。
                     val commitPunctuation: (String) -> Unit = { text ->
@@ -1273,9 +1320,9 @@ fun KeyboardLayout(
                             onClick = { commitPunctuation(primaryText) },
                             backgroundColor = keyBackgroundColor,
                             textColor = keyTextColor,
-                            modifier = Modifier.weight(bottom.punctuation * customKeyStyle.widthScaleFor(
-                                if (punctId == com.kingzcheung.xime.settings.QwertySwipeSymbols.COMMA_KEY) "comma" else "period"
-                            )).testTag(tag),
+                            modifier = Modifier.weight(
+                                if (punctId == com.kingzcheung.xime.settings.QwertySwipeSymbols.COMMA_KEY) commaKeyWeight else periodKeyWeight
+                            ).testTag(tag),
                             swipeText = upText,
                             symbolInputText = upText,
                             onSwipe = upText?.let { text -> { _ -> commitPunctuation(text) } },
@@ -1315,7 +1362,7 @@ fun KeyboardLayout(
                             )
                             if (commaOnLeft) DummyKeyButton(
                                 backgroundColor = specialKeyBackgroundColor.copy(alpha = 0.5f),
-                                modifier = Modifier.weight(bottom.punctuation)
+                                modifier = Modifier.weight(commaKeyWeight.coerceAtLeast(0.1f))
                             )
                         } else {
                             val mergedCtrlOnNumber = symbolHidden && !numberHidden
@@ -1408,7 +1455,7 @@ fun KeyboardLayout(
                                     onClick = k2OnClick,
                                     backgroundColor = specialKeyBackgroundColor,
                                     iconColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(bottom.punctuation).testTag("qwerty-punctuation-key"),
+                                    modifier = Modifier.weight(commaKeyWeight).testTag("qwerty-punctuation-key"),
                                     onPress = { onKeyPressDown?.invoke(k2TapValue) },
                                     onRelease = { onKeyRelease?.invoke(k2TapValue) },
                                     swipeText = k2SwipeUpLabel,
@@ -1429,7 +1476,7 @@ fun KeyboardLayout(
                                     onClick = k2OnClick,
                                     backgroundColor = keyBackgroundColor,
                                     textColor = keyTextColor,
-                                    modifier = Modifier.weight(bottom.punctuation).testTag("qwerty-punctuation-key"),
+                                    modifier = Modifier.weight(commaKeyWeight).testTag("qwerty-punctuation-key"),
                                     swipeText = k2SwipeUpLabel,
                                     symbolInputText = symbolInputValue(k2SwipeUpCommitValue, k2SwipeUpRaw?.action),
                                     swipeDownText = k2SwipeDownBubbleText,
@@ -1481,7 +1528,7 @@ fun KeyboardLayout(
                         if (rightPunctuation != null) {
                             if (isVoiceMode && !isVoiceSticky) DummyKeyButton(
                                 backgroundColor = keyBackgroundColor.copy(alpha = 0.5f),
-                                modifier = Modifier.weight(bottom.punctuation)
+                                modifier = Modifier.weight(periodKeyWeight.coerceAtLeast(0.1f))
                             ) else PunctuationKey(rightPunctuation, com.kingzcheung.xime.settings.QwertySwipeSymbols.PERIOD_KEY, "qwerty-period-key", rightSplit)
                         }
 
@@ -1489,7 +1536,7 @@ fun KeyboardLayout(
                         if (isVoiceMode && !isVoiceSticky) {
                             if (!languageHidden) DummyKeyButton(
                                 backgroundColor = keyBackgroundColor.copy(alpha = 0.5f),
-                                modifier = Modifier.weight(bottom.language)
+                                modifier = Modifier.weight(languageKeyWeight.coerceAtLeast(0.1f))
                             )
                             DummyKeyButton(
                                 backgroundColor = specialKeyBackgroundColor.copy(alpha = 0.5f),
@@ -1577,7 +1624,7 @@ fun KeyboardLayout(
                                     onClick = k4OnClick,
                                     backgroundColor = specialKeyBackgroundColor,
                                     iconColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(bottom.language * customKeyStyle.widthScaleFor("language")),
+                                    modifier = Modifier.weight(languageKeyWeight),
                                     onPress = { onKeyPressDown?.invoke(k4TapValue) },
                                     onRelease = { onKeyRelease?.invoke(k4TapValue) },
                                     swipeText = k4SwipeUpLabel.takeIf { it.isNotEmpty() },
@@ -1597,7 +1644,7 @@ fun KeyboardLayout(
                                     onClick = k4OnClick,
                                     backgroundColor = specialKeyBackgroundColor,
                                     textColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(bottom.language * customKeyStyle.widthScaleFor("language")),
+                                    modifier = Modifier.weight(languageKeyWeight),
                                     icon = k4Icon,
                                     swipeText = k4SwipeUpLabel.takeIf { it.isNotEmpty() },
                                     swipeDownText = k4SwipeDownBubbleText,

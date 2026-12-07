@@ -59,6 +59,39 @@ class LetterKeyboardFrameTest {
         }
     }
 
+    @Test fun alignedBottomRowMatchesPanelEdgesExactlyAndSumsToOne() {
+        val innerW = 384f
+        val innerH = 226f // 400dp 手机、250dp 键盘高：panelCols = 6，每列宽 64dp
+        val res = resolveAlignedBottomRowWeights(
+            bottom = QwertyBottomRowWeights.Standard,
+            panelInnerWidthDp = innerW,
+            panelInnerHeightDp = innerH,
+            panelGutterDp = 8f,
+            qwertyInnerWidthDp = innerW,
+            qwertyGutterDp = 8f,
+            symbolVisible = true,
+            numberVisible = true,
+            commaVisible = true,
+            periodVisible = true,
+            languageVisible = true,
+            symbolAligned = true,
+            numberAligned = true,
+            enterAligned = true,
+            symbolScale = 1f,
+            numberScale = 1f,
+            commaScale = 1f,
+            periodScale = 1f,
+            languageScale = 1f,
+            enterScale = 1f,
+        )
+        val total = res.symbol + res.number + res.comma + res.space + res.period + res.language + res.enter
+        assertEquals(1f, total, 0.0001f)
+        assertEquals(1f / 6f, res.symbol, 0.0001f)
+        assertEquals(1f / 6f, res.number, 0.0001f)
+        assertEquals(1f / 6f, res.enter, 0.0001f)
+        assertTrue(res.space >= 0.16f - 0.0001f)
+    }
+
     @Test fun fourteenMMatchesQwertyWithoutStagger() {
         val phone = standardLetterRowGeometry(fourteen, 40f, false, false)!!
         assertEquals(0f, fourteenMBorrowedWeight(phone.outerKeyWeight, phone.deleteKeyWeight), 0f)

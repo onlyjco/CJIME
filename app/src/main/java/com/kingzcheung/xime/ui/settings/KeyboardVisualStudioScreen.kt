@@ -1381,15 +1381,14 @@ internal fun QwertyStudioTab(
         val periodOn = inputSettings.qwertyPeriodKey
         val (defComma, defPeriod) = spacePunctuationKeys(true, true, fullWidth = true, english = english)
         val bottomWeights = QwertyBottomRowWeights.Standard
-        val previewBottom = remember(bottomWeights, customStyle, defComma != null, defPeriod != null, inputSettings.splitKeyboardEnabled) {
-            resolvePreviewBottomRowWeights(
-                bottomWeights = bottomWeights,
-                customStyle = customStyle,
-                hasComma = defComma != null,
-                hasPeriod = defPeriod != null,
-                splitEnabled = inputSettings.splitKeyboardEnabled,
-            )
-        }
+        val previewBottom = rememberPreviewBottomRowWeights(
+            context = context,
+            bottomWeights = bottomWeights,
+            customStyle = customStyle,
+            hasComma = defComma != null,
+            hasPeriod = defPeriod != null,
+            inputSettings = inputSettings,
+        )
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             StudioKeyCap(
@@ -2423,15 +2422,14 @@ internal fun FourteenStudioTab(
         val periodOn = inputSettings.qwertyPeriodKey
         val (defComma, defPeriod) = spacePunctuationKeys(true, true, fullWidth = true, english = false)
         val bottomWeights = QwertyBottomRowWeights.Standard
-        val previewBottom14 = remember(bottomWeights, customStyle, defComma != null, defPeriod != null, inputSettings.splitKeyboardEnabled) {
-            resolvePreviewBottomRowWeights(
-                bottomWeights = bottomWeights,
-                customStyle = customStyle,
-                hasComma = defComma != null,
-                hasPeriod = defPeriod != null,
-                splitEnabled = inputSettings.splitKeyboardEnabled,
-            )
-        }
+        val previewBottom14 = rememberPreviewBottomRowWeights(
+            context = context,
+            bottomWeights = bottomWeights,
+            customStyle = customStyle,
+            hasComma = defComma != null,
+            hasPeriod = defPeriod != null,
+            inputSettings = inputSettings,
+        )
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             StudioKeyCap(
@@ -3005,15 +3003,14 @@ internal fun CustomLayoutStudioTab(
         val periodOn = inputSettings.qwertyPeriodKey
         val (defComma, defPeriod) = spacePunctuationKeys(true, true, fullWidth = true, english = false)
         val bottomWeights = QwertyBottomRowWeights.Standard
-        val previewBottomCustom = remember(bottomWeights, customStyle, defComma != null, defPeriod != null, inputSettings.splitKeyboardEnabled) {
-            resolvePreviewBottomRowWeights(
-                bottomWeights = bottomWeights,
-                customStyle = customStyle,
-                hasComma = defComma != null,
-                hasPeriod = defPeriod != null,
-                splitEnabled = inputSettings.splitKeyboardEnabled,
-            )
-        }
+        val previewBottomCustom = rememberPreviewBottomRowWeights(
+            context = context,
+            bottomWeights = bottomWeights,
+            customStyle = customStyle,
+            hasComma = defComma != null,
+            hasPeriod = defPeriod != null,
+            inputSettings = inputSettings,
+        )
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             StudioKeyCap(
@@ -4640,40 +4637,97 @@ private data class PreviewBottomRowWeights(
     val enter: Float,
 )
 
-private fun resolvePreviewBottomRowWeights(
+@Composable
+private fun rememberPreviewBottomRowWeights(
+    context: Context,
     bottomWeights: QwertyBottomRowWeights,
     customStyle: KeyCustomStyleConfig,
     hasComma: Boolean,
     hasPeriod: Boolean,
-    splitEnabled: Boolean,
-    symbolCols: Float = 5f,
+    inputSettings: KeyboardInputPreferences,
 ): PreviewBottomRowWeights {
-    val alignedSideWeight = bottomWeights.total / symbolCols
-    val symbolAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("symbol")
-    val numberAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("number")
-    val enterAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("enter")
-    val anyAligned = symbolAligned || numberAligned || enterAligned
-    val symW = if (symbolAligned) alignedSideWeight else bottomWeights.mode * customStyle.widthScaleFor("symbol")
-    val numW = if (numberAligned) alignedSideWeight else bottomWeights.mode * customStyle.widthScaleFor("number")
-    val commaW = if (hasComma) bottomWeights.punctuation * customStyle.widthScaleFor("comma") else 0f
-    val periodW = if (hasPeriod) bottomWeights.punctuation * customStyle.widthScaleFor("period") else 0f
-    val langW = if (bottomWeights.language > 0f) bottomWeights.language * customStyle.widthScaleFor("language") else 0f
-    val enterW = if (enterAligned) alignedSideWeight else bottomWeights.enter * customStyle.widthScaleFor("enter")
-    val defaultSpaceW = (bottomWeights.space - bottomWeights.punctuation).coerceAtLeast(1f) * customStyle.widthScaleFor("space")
-    val spaceW = if (anyAligned) {
-        (bottomWeights.total - (symW + numW + commaW + periodW + langW + enterW)).coerceAtLeast(bottomWeights.total * 0.20f)
-    } else {
-        defaultSpaceW
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val screenWidthDp = configuration.screenWidthDp.toFloat().coerceAtLeast(300f)
+    val portraitHeightDp = remember(context) {
+        SettingsPreferences.getKeyboardHeightDp(context, isLandscape = false).takeIf { it > 0 }?.toFloat() ?: 260f
     }
-    return PreviewBottomRowWeights(
-        symbol = symW,
-        number = numW,
-        comma = commaW,
-        space = spaceW,
-        period = periodW,
-        language = langW,
-        enter = enterW,
-    )
+    return remember(bottomWeights, customStyle, hasComma, hasPeriod, inputSettings.splitKeyboardEnabled, inputSettings.wideKeys, screenWidthDp, portraitHeightDp) {
+        val splitEnabled = inputSettings.splitKeyboardEnabled
+        val symbolAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("symbol")
+        val numberAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("number")
+        val enterAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("enter")
+        val anyAligned = symbolAligned || numberAligned || enterAligned
+        if (!anyAligned) {
+            val defaultSpaceW = (bottomWeights.space - bottomWeights.punctuation).coerceAtLeast(1f) * customStyle.widthScaleFor("space")
+            PreviewBottomRowWeights(
+                symbol = bottomWeights.mode * customStyle.widthScaleFor("symbol"),
+                number = bottomWeights.mode * customStyle.widthScaleFor("number"),
+                comma = if (hasComma) bottomWeights.punctuation * customStyle.widthScaleFor("comma") else 0f,
+                space = defaultSpaceW,
+                period = if (hasPeriod) bottomWeights.punctuation * customStyle.widthScaleFor("period") else 0f,
+                language = if (bottomWeights.language > 0f) bottomWeights.language * customStyle.widthScaleFor("language") else 0f,
+                enter = bottomWeights.enter * customStyle.widthScaleFor("enter"),
+            )
+        } else {
+            val seamless = com.kingzcheung.xime.ui.theme.KeyShapes.current.isSeamless
+            val basePolicy = if (inputSettings.wideKeys) com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.Qwerty.widened()
+            else com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.Qwerty
+            val effectivePolicy = if (seamless) basePolicy.copy(minGutter = 0f) else basePolicy
+            val insetFloor = when {
+                seamless -> 0f
+                inputSettings.wideKeys -> minOf(8f, com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.WideKeysGutter)
+                else -> 8f
+            }
+            val panelMetrics = com.kingzcheung.xime.ui.keyboard.keyboardGridMetrics(
+                policy = effectivePolicy,
+                availableWidthDp = screenWidthDp,
+                availableHeightDp = portraitHeightDp,
+                columns = 10f,
+                rows = 4f,
+                verticalInsetDp = if (seamless) 0f else 8f,
+                allowShrink = false,
+                horizontalInsetDp = insetFloor,
+                applyGutter = true,
+                widthFraction = 1f,
+                growthSpacing = if (seamless) (0f to 0f) else com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardKeyConfig().spacingFor("number"),
+            )
+            val topSpace = if (seamless) 0f else panelMetrics.topSpaceDp
+            val bottomSpace = if (seamless) 0f else panelMetrics.bottomSpaceDp
+            val panelInnerW = (screenWidthDp - 2f * panelMetrics.gutterX).coerceAtLeast(1f)
+            val panelInnerH = (portraitHeightDp - topSpace - bottomSpace - com.kingzcheung.xime.ui.keyboard.KeyboardGridBottomMargin.value).coerceAtLeast(1f)
+            val resolved = com.kingzcheung.xime.ui.keyboard.resolveAlignedBottomRowWeights(
+                bottom = bottomWeights,
+                panelInnerWidthDp = panelInnerW,
+                panelInnerHeightDp = panelInnerH,
+                panelGutterDp = panelMetrics.gutterX,
+                qwertyInnerWidthDp = panelInnerW,
+                qwertyGutterDp = panelMetrics.gutterX,
+                symbolVisible = true,
+                numberVisible = true,
+                commaVisible = hasComma,
+                periodVisible = hasPeriod,
+                languageVisible = bottomWeights.language > 0f,
+                symbolAligned = symbolAligned,
+                numberAligned = numberAligned,
+                enterAligned = enterAligned,
+                symbolScale = customStyle.widthScaleFor("symbol"),
+                numberScale = customStyle.widthScaleFor("number"),
+                commaScale = customStyle.widthScaleFor("comma"),
+                periodScale = customStyle.widthScaleFor("period"),
+                languageScale = customStyle.widthScaleFor("language"),
+                enterScale = customStyle.widthScaleFor("enter"),
+            )
+            PreviewBottomRowWeights(
+                symbol = resolved.symbol,
+                number = resolved.number,
+                comma = resolved.comma,
+                space = resolved.space,
+                period = resolved.period,
+                language = resolved.language,
+                enter = resolved.enter,
+            )
+        }
+    }
 }
 
 @Composable

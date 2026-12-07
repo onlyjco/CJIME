@@ -1091,6 +1091,15 @@ public:
                                                *dictionary->prism(), &lock)) return {};
         const size_t active = cyime::pinyin_selection::ActiveSpans(lock, session->context()->caret_pos());
         if (active == 0) return {};
+        const auto options = cyime::pinyin_selection::Options(
+            session->context(), session->schema(), session->engine(), dictionary.get());
+        const bool showing_last_chosen = std::any_of(
+            options.begin(), options.end(),
+            [](const cyime::pinyin_selection::Option& o) { return o.selected; });
+        if (showing_last_chosen) {
+            if (active < 2) return {};
+            return dictionary->primary_table()->GetSyllableById(lock.spans[active - 2].syllable);
+        }
         return dictionary->primary_table()->GetSyllableById(lock.spans[active - 1].syllable);
     }
 

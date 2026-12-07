@@ -167,6 +167,14 @@ class CalculatorModeIntegrationTest {
         routeCalculatorKey("—", false, true, engine)
         assertFalse(engine.isActive())
         assertNull(engine.getCandidate())
+
+        // Unicode 短连字符 U+2010（‐）可作为减号参与计算
+        routeCalculatorKey("6", false, true, engine)
+        routeCalculatorKey("‐", false, true, engine)
+        routeCalculatorKey("5", false, true, engine)
+        assertTrue(engine.isActive())
+        assertEquals("6‐5 = 1", engine.getCandidate())
+        assertEquals("1", engine.getResult())
     }
 
     @Test

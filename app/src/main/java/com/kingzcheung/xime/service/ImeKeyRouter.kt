@@ -2696,12 +2696,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             if (!replaced) {
                                 // 直接上屏模式：pendingEnglish 对应字符已逐字落盘，只提交增量键值。
                                 service.commitText(finalKey)
+                                if (com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(finalKey)) {
+                                    syncCalculatorWithEditor(finalKey)
+                                }
                             }
                             service.candidateState.value = service.candidateState.value.copy(
                                 pendingEnglishText = "",
                                 glidedWord = "",
                                 associationCandidates = emptyList()
                             )
+                            if (!replaced && service.calculatorEngine.isActive()) {
+                                updateCalculatorCandidates()
+                            }
                             replaced
                         }
                         if (autoReplaced && autoFix != null) {

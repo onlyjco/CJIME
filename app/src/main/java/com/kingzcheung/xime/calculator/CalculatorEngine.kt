@@ -20,7 +20,7 @@ class CalculatorEngine {
          */
         fun operatorOf(c: Char): Char? = when (c) {
             '+', '＋' -> '+'
-            '-', '－', '−' -> '-'
+            '-', '－', '−', '‐', '‑', '﹣' -> '-'
             '*', '＊', '×', '✕', '✖' -> '*'
             '/', '／', '÷' -> '/'
             else -> null

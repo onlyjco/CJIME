@@ -2906,13 +2906,25 @@ fun KeyboardView(
                                 val undo = callbacks.onUndoPinyinSyllable
                                 if (snapshot != null && snapshot.chosen > 0 && undo != null &&
                                     snapshot.inputText == candidateState.value.inputText) {
-                                    undo(snapshot, {}) { updated ->
+                                    val applyChoices: (com.kingzcheung.xime.rime.PinyinSyllableChoices?) -> Unit = { updated ->
                                         if (updated != null &&
                                             updated.inputSessionId == state.inputSessionId &&
                                             updated.schemaId == state.currentSchemaId &&
                                             updated.inputText == candidateState.value.inputText) {
                                             syllableChoices = updated
                                         }
+                                    }
+                                    if (snapshot.selectedIndex >= 0 && snapshot.chosen >= 2) {
+                                        // 最后音节已高亮时顶部显示的是「‹ 上一个音节」：点击它回退到上一个音节。
+                                        undo(snapshot, {}) { mid ->
+                                            if (mid != null && mid.chosen > 0 && mid.inputText == candidateState.value.inputText) {
+                                                undo(mid, { applyChoices(mid) }, applyChoices)
+                                            } else {
+                                                applyChoices(mid)
+                                            }
+                                        }
+                                    } else {
+                                        undo(snapshot, {}, applyChoices)
                                     }
                                 }
                             }
