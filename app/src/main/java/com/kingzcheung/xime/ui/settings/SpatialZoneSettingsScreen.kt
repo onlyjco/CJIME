@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -1948,20 +1949,23 @@ private fun ZoneLocalPreviewStrip(
                 border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
             ) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("!@#" to 1.1f, "123" to 1.1f, (customStyle.customSpaceLabel ?: "␣") to 4.0f, "。" to 1.0f, "↵" to 1.4f).forEach { (l, w) ->
-                            Box(
-                                modifier = Modifier
-                                    .weight(w)
-                                    .height(26.dp)
-                                    .clip(RoundedCornerShape(keyCorner))
-                                    .background(if (l == "↵") colors.enterBg else if (l in setOf("!@#", "123", "。")) colors.specialBg else colors.keyBg),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(l, color = if (l in setOf("!@#", "123", "。", "↵")) colors.specialText else colors.keyText, fontSize = 11.sp, fontFamily = keyFont, maxLines = 1)
-                            }
-                        }
-                    }
+                    PreviewRealBottomRow(
+                        context = context,
+                        colors = colors,
+                        inputSettings = inputSettings,
+                        customStyle = customStyle,
+                        effectiveCorner = keyCorner,
+                        effectiveGap = 4.dp,
+                        keyWeight = typo.keyWeightOr(FontWeight.Normal),
+                        keyFont = keyFont,
+                        fnImg = previewFnImg,
+                        spaceImg = previewSpaceImg,
+                        enterImg = previewEnterImg,
+                        keyImgAlpha = activeSkins.keyImageAlpha,
+                        showActionTag = false,
+                        rowModifier = Modifier.fillMaxWidth().height(26.dp),
+                        keySurfaceModifier = { Modifier },
+                    )
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
@@ -2010,6 +2014,7 @@ private fun PreviewKeyRowsForForm(
     keyImgAlpha: Float,
     showActionTag: Boolean,
 ) {
+    val context = LocalContext.current
     val effectiveCorner = if (keyShape.isSeamless) 0.dp else keyCorner
     val effectiveGap = if (keyShape.isSeamless) 0.dp else 3.dp
     val dividerColor = keyDividerColor(colors.keyText)
@@ -2032,11 +2037,12 @@ private fun PreviewKeyRowsForForm(
         else -> listOf(
             listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"),
             listOf("A", "S", "D", "F", "G", "H", "J", "K", "L"),
+            listOf("Z", "X", "C", "V", "B", "N", "M"),
         )
     }
     val totalRows = rows.size + 1
-    // 锁死固定总高度：无框/分割框行距归零时由每排 weight(1f) 平分，绝不产生高度抽动。
-    val fixedPreviewHeight = 30.dp * totalRows + 3.dp * (totalRows - 1)
+    // 锁死固定总高度：3 排主按键 + 1 排底栏共 4 排；无框/分割框行距归零时由每排 weight(1f) 平分，绝不产生高度抽动。
+    val fixedPreviewHeight = 26.dp * totalRows + 3.dp * (totalRows - 1)
     fun keySurfaceModifier(): Modifier = when {
         keyShape.isBorderless -> Modifier
         keyShape.hasDividerFrame -> Modifier.keyDividerFrame(dividerColor)
@@ -2050,9 +2056,28 @@ private fun PreviewKeyRowsForForm(
             .clip(RoundedCornerShape(if (keyShape.isSeamless) 8.dp else 0.dp)),
         verticalArrangement = Arrangement.spacedBy(effectiveGap),
     ) {
-        rows.forEach { row ->
+        rows.forEachIndexed { rowIdx, row ->
+            val isQwertyRow2 = form == KeyboardFormChip.QWERTY && rowIdx == 1 && row.size == 9
+            val isAlphabeticRow3 = (form == KeyboardFormChip.QWERTY || form == KeyboardFormChip.FOURTEEN) && rowIdx == 2
             Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {
-                if (form == KeyboardFormChip.QWERTY && row.size == 9) Spacer(Modifier.weight(0.5f))
+                if (isQwertyRow2) Spacer(Modifier.weight(0.5f))
+                if (isAlphabeticRow3) {
+                    val shiftW = if (form == KeyboardFormChip.FOURTEEN) 1.3f else 1.4f
+                    Box(
+                        modifier = Modifier
+                            .weight(shiftW * customStyle.widthScaleFor("shift"))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(effectiveCorner))
+                            .background(if (customStyle.isTransparentKeysActive) Color.Transparent else colors.specialBg)
+                            .then(keySurfaceModifier()),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (fnImg != null) {
+                            Image(bitmap = fnImg, contentDescription = null, contentScale = ContentScale.Crop, alpha = keyImgAlpha, modifier = Modifier.matchParentSize())
+                        }
+                        Text("⇧", color = colors.specialText, fontSize = 11.sp, fontWeight = keyWeight, fontFamily = keyFont, maxLines = 1)
+                    }
+                }
                 row.forEach { ch ->
                     Box(
                         modifier = Modifier
@@ -2070,52 +2095,199 @@ private fun PreviewKeyRowsForForm(
                         Text(
                             label,
                             color = colors.keyText,
-                            fontSize = (12f * keyTextScale).coerceIn(9f, 16f).sp,
+                            fontSize = (11.5f * keyTextScale).coerceIn(9f, 15f).sp,
                             fontWeight = keyWeight,
                             fontFamily = keyFont,
                             maxLines = 1,
                         )
                     }
                 }
-                if (form == KeyboardFormChip.QWERTY && row.size == 9) Spacer(Modifier.weight(0.5f))
+                if (isAlphabeticRow3) {
+                    val delW = if (form == KeyboardFormChip.FOURTEEN) 1.3f else 1.4f
+                    Box(
+                        modifier = Modifier
+                            .weight(delW * customStyle.widthScaleFor("delete"))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(effectiveCorner))
+                            .background(if (customStyle.isTransparentKeysActive) Color.Transparent else colors.specialBg)
+                            .then(keySurfaceModifier()),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (fnImg != null) {
+                            Image(bitmap = fnImg, contentDescription = null, contentScale = ContentScale.Crop, alpha = keyImgAlpha, modifier = Modifier.matchParentSize())
+                        }
+                        Text("⌫", color = colors.specialText, fontSize = 11.sp, fontWeight = keyWeight, fontFamily = keyFont, maxLines = 1)
+                    }
+                }
+                if (isQwertyRow2) Spacer(Modifier.weight(0.5f))
             }
         }
 
-        Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {
-            val spaceLabel = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: if (customStyle.showSpaceIcon) "␣" else " "
-            listOf(
-                Triple("!@#", 1.1f, colors.specialBg to colors.specialText to fnImg),
-                Triple("123", 1.1f, colors.specialBg to colors.specialText to fnImg),
-                Triple(spaceLabel, 4.4f, colors.keyBg to colors.keyText to spaceImg),
-                Triple("。", 1.0f, colors.specialBg to colors.specialText to fnImg),
-                Triple("↵", 1.4f, colors.enterBg to colors.specialText to enterImg),
-            ).forEachIndexed { idx, (label, w, meta) ->
-                val (pair, img) = meta
-                Box(
-                    modifier = Modifier
-                        .weight(w)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(effectiveCorner))
-                        .background(if (customStyle.isTransparentKeysActive) Color.Transparent else pair.first)
-                        .then(keySurfaceModifier()),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (img != null) {
-                        Image(bitmap = img, contentDescription = null, contentScale = ContentScale.Crop, alpha = keyImgAlpha, modifier = Modifier.matchParentSize())
-                    }
-                    if (showActionTag && idx == 2) {
-                        ZoneMiniHintBadge("主键盘设置")
-                    } else {
-                        Text(
-                            label,
-                            color = pair.second,
-                            fontSize = 10.5.sp,
-                            fontWeight = keyWeight,
-                            fontFamily = keyFont,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+        PreviewRealBottomRow(
+            context = context,
+            colors = colors,
+            inputSettings = inputSettings,
+            customStyle = customStyle,
+            effectiveCorner = effectiveCorner,
+            effectiveGap = effectiveGap,
+            keyWeight = keyWeight,
+            keyFont = keyFont,
+            fnImg = fnImg,
+            spaceImg = spaceImg,
+            enterImg = enterImg,
+            keyImgAlpha = keyImgAlpha,
+            showActionTag = showActionTag,
+            rowModifier = Modifier.fillMaxWidth().weight(1f),
+            keySurfaceModifier = ::keySurfaceModifier,
+        )
+    }
+}
+
+private data class PreviewBottomKeyItem(
+    val id: String,
+    val label: String,
+    val weight: Float,
+    val bg: Color,
+    val fg: Color,
+    val img: androidx.compose.ui.graphics.ImageBitmap?,
+)
+
+@Composable
+private fun PreviewRealBottomRow(
+    context: Context,
+    colors: CanvasPalette,
+    inputSettings: KeyboardInputPreferences,
+    customStyle: KeyCustomStyleConfig,
+    effectiveCorner: androidx.compose.ui.unit.Dp,
+    effectiveGap: androidx.compose.ui.unit.Dp,
+    keyWeight: FontWeight,
+    keyFont: androidx.compose.ui.text.font.FontFamily?,
+    fnImg: androidx.compose.ui.graphics.ImageBitmap?,
+    spaceImg: androidx.compose.ui.graphics.ImageBitmap?,
+    enterImg: androidx.compose.ui.graphics.ImageBitmap?,
+    keyImgAlpha: Float,
+    showActionTag: Boolean,
+    rowModifier: Modifier,
+    keySurfaceModifier: () -> Modifier,
+) {
+    val bottom = com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights.Standard
+    val symbolVisible = !customStyle.isKeyHidden("symbol")
+    val numberVisible = !customStyle.isKeyHidden("number")
+    val commaVisible = inputSettings.qwertyCommaKey && !customStyle.isKeyHidden("comma")
+    val periodVisible = inputSettings.qwertyPeriodKey && !customStyle.isKeyHidden("period")
+    val languageVisible = !customStyle.isKeyHidden("language")
+    val splitEnabled = inputSettings.splitKeyboardEnabled
+    val symbolAligned = !splitEnabled && symbolVisible && customStyle.isAlignedToPanelColumn("symbol")
+    val numberAligned = !splitEnabled && numberVisible && customStyle.isAlignedToPanelColumn("number")
+    val enterAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("enter")
+    val anyAligned = symbolAligned || numberAligned || enterAligned
+
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val screenWidthDp = configuration.screenWidthDp.toFloat().coerceAtLeast(300f)
+    val portraitHeightDp = remember(context) {
+        SettingsPreferences.getKeyboardHeightDp(context, isLandscape = false).takeIf { it > 0 }?.toFloat() ?: 260f
+    }
+
+    val aligned = if (anyAligned) {
+        val seamless = com.kingzcheung.xime.ui.theme.KeyShapes.current.isSeamless
+        val basePolicy = if (inputSettings.wideKeys) com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.Qwerty.widened()
+        else com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.Qwerty
+        val effectivePolicy = if (seamless) basePolicy.copy(minGutter = 0f) else basePolicy
+        val insetFloor = when {
+            seamless -> 0f
+            inputSettings.wideKeys -> minOf(8f, com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.WideKeysGutter)
+            else -> 8f
+        }
+        val panelMetrics = com.kingzcheung.xime.ui.keyboard.keyboardGridMetrics(
+            policy = effectivePolicy,
+            availableWidthDp = screenWidthDp,
+            availableHeightDp = portraitHeightDp,
+            columns = 10f,
+            rows = 4f,
+            verticalInsetDp = if (seamless) 0f else 8f,
+            allowShrink = false,
+            horizontalInsetDp = insetFloor,
+            applyGutter = true,
+            widthFraction = 1f,
+            growthSpacing = if (seamless) (0f to 0f) else com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardKeyConfig().spacingFor("number"),
+        )
+        val topSpace = if (seamless) 0f else panelMetrics.topSpaceDp
+        val bottomSpace = if (seamless) 0f else panelMetrics.bottomSpaceDp
+        val panelInnerW = (screenWidthDp - 2f * panelMetrics.gutterX).coerceAtLeast(1f)
+        val panelInnerH = (portraitHeightDp - topSpace - bottomSpace - com.kingzcheung.xime.ui.keyboard.KeyboardGridBottomMargin.value).coerceAtLeast(1f)
+        com.kingzcheung.xime.ui.keyboard.resolveAlignedBottomRowWeights(
+            bottom = bottom,
+            panelInnerWidthDp = panelInnerW,
+            panelInnerHeightDp = panelInnerH,
+            panelGutterDp = panelMetrics.gutterX,
+            qwertyInnerWidthDp = panelInnerW,
+            qwertyGutterDp = panelMetrics.gutterX,
+            symbolVisible = symbolVisible,
+            numberVisible = numberVisible,
+            commaVisible = commaVisible,
+            periodVisible = periodVisible,
+            languageVisible = languageVisible,
+            symbolAligned = symbolAligned,
+            numberAligned = numberAligned,
+            enterAligned = enterAligned,
+            symbolScale = customStyle.widthScaleFor("symbol"),
+            numberScale = customStyle.widthScaleFor("number"),
+            commaScale = customStyle.widthScaleFor("comma"),
+            periodScale = customStyle.widthScaleFor("period"),
+            languageScale = customStyle.widthScaleFor("language"),
+            enterScale = customStyle.widthScaleFor("enter"),
+        )
+    } else null
+
+    val modeCount = (if (symbolVisible) 1 else 0) + (if (numberVisible) 1 else 0)
+    val punctCount = (if (commaVisible) 1 else 0) + (if (periodVisible) 1 else 0)
+    val hiddenModeW = bottom.mode * (2 - modeCount).coerceAtLeast(0)
+    val hiddenLangW = if (!languageVisible) bottom.language else 0f
+    val defaultSpaceW = (bottom.space + bottom.punctuation * (1 - punctCount) + hiddenModeW + hiddenLangW)
+        .coerceAtLeast(1f) * customStyle.widthScaleFor("space")
+
+    val spaceLabel = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: if (customStyle.showSpaceIcon) "␣" else " "
+    val items = buildList {
+        if (symbolVisible) add(PreviewBottomKeyItem("symbol", "!@#", aligned?.symbol ?: (bottom.mode * customStyle.widthScaleFor("symbol")), colors.specialBg, colors.specialText, fnImg))
+        if (numberVisible) add(PreviewBottomKeyItem("number", "123", aligned?.number ?: (bottom.mode * customStyle.widthScaleFor("number")), colors.specialBg, colors.specialText, fnImg))
+        if (commaVisible) add(PreviewBottomKeyItem("comma", "，", aligned?.comma ?: (bottom.punctuation * customStyle.widthScaleFor("comma")), colors.keyBg, colors.keyText, null))
+        add(PreviewBottomKeyItem("space", spaceLabel, aligned?.space ?: defaultSpaceW, colors.keyBg, colors.keyText, spaceImg))
+        if (periodVisible) add(PreviewBottomKeyItem("period", "。", aligned?.period ?: (bottom.punctuation * customStyle.widthScaleFor("period")), colors.keyBg, colors.keyText, null))
+        if (languageVisible) add(PreviewBottomKeyItem("language", "🌐", aligned?.language ?: (bottom.language * customStyle.widthScaleFor("language")), colors.specialBg, colors.specialText, fnImg))
+        add(PreviewBottomKeyItem("enter", "↵", aligned?.enter ?: (bottom.enter * customStyle.widthScaleFor("enter")), colors.enterBg, colors.specialText, enterImg))
+    }
+
+    Row(modifier = rowModifier, horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {
+        items.forEach { item ->
+            Box(
+                modifier = Modifier
+                    .weight(item.weight.coerceAtLeast(0.05f))
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(effectiveCorner))
+                    .background(if (customStyle.isTransparentKeysActive) Color.Transparent else item.bg)
+                    .then(keySurfaceModifier()),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (item.img != null) {
+                    Image(bitmap = item.img, contentDescription = null, contentScale = ContentScale.Crop, alpha = keyImgAlpha, modifier = Modifier.matchParentSize())
+                }
+                when {
+                    showActionTag && item.id == "space" -> ZoneMiniHintBadge("主键盘设置")
+                    item.id == "language" -> Icon(
+                        imageVector = Icons.Default.Language,
+                        contentDescription = "切换语言",
+                        tint = item.fg,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    else -> Text(
+                        item.label,
+                        color = item.fg,
+                        fontSize = 10.5.sp,
+                        fontWeight = keyWeight,
+                        fontFamily = keyFont,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

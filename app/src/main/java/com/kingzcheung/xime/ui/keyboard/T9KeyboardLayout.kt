@@ -1154,6 +1154,7 @@ internal fun T9CandidateItem(
     modifier: Modifier = Modifier,
     fontSize: androidx.compose.ui.unit.TextUnit = 13.sp,
     isSelected: Boolean = false,
+    usePillHighlight: Boolean = true,
     preserveWidth: Boolean = false,
     /** 相近读音（模糊音、纠错）：下划线、颜色浅一些，不再在前面加 ≈（用户 11-13）。 */
     approximate: Boolean = false,
@@ -1169,10 +1170,11 @@ internal fun T9CandidateItem(
     val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
     val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, backgroundColor, textColor)
     val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
+    val showPressFill = isPressed || (isSelected && !usePillHighlight)
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .background(if (isPressed) {
+            .background(if (showPressFill) {
                 if (railBorderless) textColor.copy(alpha = 0.14f)
                 else frostedKeyColor(
                     backgroundColor, textColor, LocalKeyboardInputPreferences.current.frostedGlass,
@@ -1191,9 +1193,9 @@ internal fun T9CandidateItem(
         contentAlignment = Alignment.Center
     ) {
         val shown = if (preserveWidth) text else punctuationKeyLabel(text)
-        val available = maxWidth - if (isSelected) 12.dp else 6.dp
+        val available = maxWidth - if (isSelected && usePillHighlight) 12.dp else 6.dp
         val modifierWithMeaning = if (approximate) Modifier.semantics { contentDescription = "相近读音 $text" } else Modifier
-        if (isSelected) {
+        if (isSelected && usePillHighlight) {
             Box(
                 modifier = modifierWithMeaning
                     .clip(RoundedCornerShape(5.dp))
@@ -1204,8 +1206,14 @@ internal fun T9CandidateItem(
                     if (fitWidth) available else null)
             }
         } else {
-            FittedRailText(shown, if (approximate) approximateRailColor(textColor) else textColor, fontSize,
-                FontWeight.Normal, approximate, if (fitWidth) available else null, modifierWithMeaning)
+            val labelColor = when {
+                isSelected -> accentColor
+                approximate -> approximateRailColor(textColor)
+                else -> textColor
+            }
+            FittedRailText(shown, labelColor, fontSize,
+                if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                approximate, if (fitWidth) available else null, modifierWithMeaning)
         }
     }
 }

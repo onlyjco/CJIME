@@ -1173,8 +1173,13 @@ internal fun QwertyStudioTab(
     var bottomPunctOverrides by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var loaded by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf("") }
+    var syncRev by remember { mutableIntStateOf(0) }
+    var englishFollowZh by remember(tick, syncRev) {
+        mutableStateOf(QwertySwipeSymbols.isEnglishFollowChinese(context))
+    }
+    var showSyncDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(english, variant) {
+    LaunchedEffect(english, variant, syncRev) {
         loaded = false
         swipes = LetterSwipeBindings.load(context, english)
         val loadedValues = withContext(Dispatchers.IO) {
@@ -1695,6 +1700,75 @@ internal fun QwertyStudioTab(
                 )
             }
         }
+    }
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("中英文 26 键角标同步", style = MaterialTheme.typography.labelLarge)
+        StudioSwitchRow(
+            title = "英文跟随中文角标（自动转半角）",
+            subtitle = "开启后英文 26 键实时复用中文角标并自动转为半角符号，无需两边分别维护",
+            checked = englishFollowZh,
+        ) { enabled ->
+            englishFollowZh = enabled
+            scope.launch {
+                withContext(Dispatchers.IO) { QwertySwipeSymbols.setEnglishFollowChinese(context, enabled) }
+                syncRev++
+                statusMsg = if (enabled) "已开启：英文 26 键实时跟随中文角标（自动转半角）" else "已关闭实时跟随，英文 26 键独立维护"
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedButton(onClick = { showSyncDialog = true }) {
+                Text("一键同步中文角标到英文")
+            }
+        }
+    }
+
+    if (showSyncDialog) {
+        AlertDialog(
+            onDismissRequest = { showSyncDialog = false },
+            title = { Text("同步中文角标到英文") },
+            text = {
+                Text("将当前「${variant.label}」下的中文 26 键 52 个上下角标、滑动动作与底排标点复制到英文 26 键，请选择同步方式：")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showSyncDialog = false
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                QwertySwipeSymbols.syncChineseToEnglish(context, variant, convertToHalfWidth = true)
+                            }
+                        }.onSuccess {
+                            syncRev++
+                            statusMsg = "已将中文角标同步到英文（自动转半角）"
+                        }.onFailure { statusMsg = "同步失败：${it.message}" }
+                    }
+                }) { Text("自动转半角（推荐）") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        showSyncDialog = false
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    QwertySwipeSymbols.syncChineseToEnglish(context, variant, convertToHalfWidth = false)
+                                }
+                            }.onSuccess {
+                                syncRev++
+                                statusMsg = "已将中文角标原样同步到英文"
+                            }.onFailure { statusMsg = "同步失败：${it.message}" }
+                        }
+                    }) { Text("原样复制") }
+                    TextButton(onClick = { showSyncDialog = false }) { Text("取消") }
+                }
+            },
+        )
     }
 }
 

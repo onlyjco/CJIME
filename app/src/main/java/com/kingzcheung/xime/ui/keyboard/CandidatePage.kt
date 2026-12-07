@@ -351,6 +351,7 @@ private fun CandidatePageContent(
                                     isFirst = lockedChip == null && index == 0,
                                     isLast = index == railItems.lastIndex,
                                     isSelected = isPinyinRail && index == state.railSelectedPinyinIndex,
+                                    usePillHighlight = false,
                                     accentColor = state.railAccentColor,
                                     isPinyin = isPinyinRail,
                                     approximate = isPinyinRail && state.railPinyinNear.getOrNull(index) == true,
@@ -395,6 +396,7 @@ private fun CandidatePageContent(
                                         isFirst = lockedChip == null && index == 0,
                                         isLast = index == railItems.lastIndex,
                                         isSelected = isPinyinRail && index == state.railSelectedPinyinIndex,
+                                        usePillHighlight = false,
                                         accentColor = state.railAccentColor,
                                         isPinyin = isPinyinRail,
                                         approximate = isPinyinRail && state.railPinyinNear.getOrNull(index) == true,
@@ -861,6 +863,7 @@ private fun CandidateRailSymbolKey(
     isFirst: Boolean = false,
     isLast: Boolean = false,
     isSelected: Boolean = false,
+    usePillHighlight: Boolean = true,
     accentColor: Color = Color.Unspecified,
     isPinyin: Boolean = false,
     approximate: Boolean = false,
@@ -876,6 +879,7 @@ private fun CandidateRailSymbolKey(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pillColor = if (accentColor == Color.Unspecified) textColor else accentColor
+    val pressedVisual = isPressed || (isSelected && !usePillHighlight)
 
     Box(
         modifier = modifier
@@ -887,8 +891,8 @@ private fun CandidateRailSymbolKey(
             .clip(shape)
             .background(frostedKeyColor(
                 keyBg, textColor, LocalKeyboardInputPreferences.current.frostedGlass,
-                legacyStateColor = if (isPressed) keyBg.copy(alpha = 0.7f) else keyBg,
-                pressed = isPressed,
+                legacyStateColor = if (pressedVisual) keyBg.copy(alpha = 0.7f) else keyBg,
+                pressed = pressedVisual,
             ))
             .tolerantClick(
                 showRipple = false,
@@ -903,8 +907,8 @@ private fun CandidateRailSymbolKey(
             val meaning = if (approximate) Modifier.semantics { contentDescription = "相近读音 $text" } else Modifier
             val railWidth = maxWidth
             val targetSize = uniformFontSize ?: if (isPinyin) 13.sp else 16.sp
-            val fitCap = if (isPinyin) railWidth - (if (isSelected) 12.dp else 6.dp) else null
-            if (isSelected) {
+            val fitCap = if (isPinyin) railWidth - (if (isSelected && usePillHighlight) 12.dp else 6.dp) else null
+            if (isSelected && usePillHighlight) {
                 Box(
                     modifier = meaning
                         .clip(RoundedCornerShape(5.dp))
@@ -914,8 +918,13 @@ private fun CandidateRailSymbolKey(
                     FittedRailText(text, pillColor, targetSize, FontWeight.Medium, approximate, fitCap)
                 }
             } else {
-                FittedRailText(text, if (approximate) approximateRailColor(textColor) else textColor,
-                    targetSize, FontWeight.Normal, approximate, fitCap, meaning)
+                val labelColor = when {
+                    isSelected -> pillColor
+                    approximate -> approximateRailColor(textColor)
+                    else -> textColor
+                }
+                FittedRailText(text, labelColor,
+                    targetSize, if (isSelected) FontWeight.Medium else FontWeight.Normal, approximate, fitCap, meaning)
             }
         }
     }
@@ -1037,6 +1046,7 @@ private fun SizedExpandedLeftRail(state: CandidatePageState, callbacks: Candidat
                         backgroundColor = keyBg, accentColor = state.railAccentColor,
                         fontSize = if (pinyin) pinyinFont else font,
                         isSelected = index == state.railSelectedPinyinIndex,
+                        usePillHighlight = false,
                         approximate = state.railPinyinNear.getOrNull(index) == true, fitWidth = pinyin,
                         modifier = Modifier.fillMaxWidth().height(rowHeight))
                 }

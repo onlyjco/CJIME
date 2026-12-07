@@ -11,15 +11,15 @@ internal object QwertySwipeSymbols {
     val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
     val keys = rows.joinToString("")
     private fun preset(vararg values: String) = keys.map(Char::toString).zip(values.toList()).toMap()
-    // 用户 11-10 定：用他手机上存的「new」这一套作中文默认。
+    // 中文默认 26 键角标预设（仅作未自定义键位的回退预设，不改动老用户已保存的个人覆盖）。
     val up = preset(
         "1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
-        "｀", "～", "…", "—", "（", "）", "【", "】", "｜",
-        "！", "？", "：", "；", "《", "》", "、")
+        "｀", "～", "×", "—", "：", "“", "【", "】", "｜",
+        "‐", "+", "：", "！", "《", "》", "？")
     val down = preset(
-        "!", "@", "#", "$", "%", "^", "&", "*", "(", ")",
-        "`", "~", ".", "_", "'", "\"", "[", "]", "|",
-        "-", "=", ":", ";", "<", ">", "/")
+        "！", "@", "#", "$", "%", "^", "&", "*", "（", "）",
+        "～", "~", "÷", "_", "；", "‘", "[", "]", "\\",
+        "—", "=", "；", "＆", "<", ">", "/")
     // 英文上角标和中文同一位置，换成对应的半角（没有半角的 … · ¥ 照旧）：中文上滑哪个，英文同一个键就是它的半角。
     val englishUp = preset(
         "1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
@@ -271,6 +271,75 @@ internal object QwertySwipeSymbols {
                 val id = "$direction.$key"
                 if (prefs.contains(prefix + id)) put(id, prefs.getString(prefix + id, "").orEmpty())
             }
+        }
+    }
+
+    const val ENGLISH_FOLLOW_ZH_KEY = "qwerty_en_follow_zh_corners"
+
+    fun isEnglishFollowChinese(context: Context): Boolean =
+        SettingsPreferences.getPrefsPublic(context).getBoolean(ENGLISH_FOLLOW_ZH_KEY, false)
+
+    fun setEnglishFollowChinese(context: Context, enabled: Boolean) {
+        SettingsPreferences.getPrefsPublic(context).edit().putBoolean(ENGLISH_FOLLOW_ZH_KEY, enabled).apply()
+        KeysConfigHelper.loadConfig(context)
+    }
+
+    /** 将中文角标符号转换为英文半角对应字符（保留无半角对应项与长横杠区别）。 */
+    fun toEnglishHalfWidth(text: String): String {
+        if (text.isEmpty()) return text
+        return buildString(text.length) {
+            for (c in text) {
+                when (c) {
+                    '，' -> append(',')
+                    '。' -> append('.')
+                    '！' -> append('!')
+                    '？' -> append('?')
+                    '：' -> append(':')
+                    '；' -> append(';')
+                    '（' -> append('(')
+                    '）' -> append(')')
+                    '【', '〔' -> append('[')
+                    '】', '〕' -> append(']')
+                    '《', '〈' -> append('<')
+                    '》', '〉' -> append('>')
+                    '、' -> append('/')
+                    '～' -> append('~')
+                    '｀' -> append('`')
+                    '｜' -> append('|')
+                    '“', '”' -> append('"')
+                    '‘', '’' -> append('\'')
+                    '＆' -> append('&')
+                    '￥' -> append('$')
+                    '「' -> append('{')
+                    '」' -> append('}')
+                    '‐', '－' -> append('-')
+                    else -> append(c)
+                }
+            }
+        }
+    }
+
+    /**
+     * 一键将当前中文 26 键角标、滑动功能动作与底排标点同步到英文 26 键。
+     * [convertToHalfWidth] 为 true 时自动将中文全角符号转为半角对应写法。
+     */
+    fun syncChineseToEnglish(context: Context, variant: CornerVariant, convertToHalfWidth: Boolean) {
+        val zhValues = KeysConfigHelper.qwertySymbolEditorValues(context, english = false, variant = variant)
+        val mappedValues = if (convertToHalfWidth) {
+            zhValues.mapValues { (_, v) -> toEnglishHalfWidth(v) }
+        } else {
+            zhValues
+        }
+        val zhSwipes = LetterSwipeBindings.load(context, english = false)
+        save(context, english = true, values = mappedValues, swipes = zhSwipes, variant = variant)
+        val zhBottom = loadBottomPunctuation(context, english = false)
+        if (zhBottom.isNotEmpty()) {
+            val mappedBottom = if (convertToHalfWidth) {
+                zhBottom.mapValues { (_, v) -> toEnglishHalfWidth(v) }
+            } else {
+                zhBottom
+            }
+            saveBottomPunctuation(context, english = true, values = mappedBottom)
         }
     }
 
