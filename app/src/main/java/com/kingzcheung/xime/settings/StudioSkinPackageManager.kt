@@ -250,7 +250,7 @@ data class SkinImportPreview(
     val hasPaletteOrSkins: Boolean
         get() = !style.lightPalette.isEmpty || !style.darkPalette.isEmpty ||
             style.lightSkins.isNotEmpty() || style.darkSkins.isNotEmpty() ||
-            !style.skinImages.isEmpty || style.transparentKeys ||
+            !style.skinImages.isEmpty || style.stickers.isNotEmpty() || style.transparentKeys ||
             !style.dockedPreedit.isEmpty || !style.floatingPreedit.isEmpty ||
             !style.customSpaceLabel.isNullOrEmpty() || style.spaceLabelColorArgb != null ||
             style.spaceLabelAlpha != null || !style.showSpaceIcon ||
@@ -510,6 +510,7 @@ object StudioSkinPackageManager {
                 StudioTypographyConfig.EMPTY
             },
             skinImages = if (options.includeStyle) remapSkinImages(style.skinImages) { skinRenameMap[it] } else StudioSkinImagesConfig.EMPTY,
+            stickers = if (options.includeStyle) remapStickers(style.stickers) { skinRenameMap[it] } else emptyList(),
             lightSkins = if (options.includeStyle) remapKeySkins(style.lightSkins) { skinRenameMap[it] } else emptyMap(),
             darkSkins = if (options.includeStyle) remapKeySkins(style.darkSkins) { skinRenameMap[it] } else emptyMap(),
             dockedPreedit = if (options.includeStyle) remapPreedit(style.dockedPreedit, options.includeFonts, { skinRenameMap[it] }, { fontRenameMap[it] }) else StudioPreeditStyleConfig.EMPTY,
@@ -812,6 +813,7 @@ object StudioSkinPackageManager {
                         geometry = mergedGeometry,
                         typography = mergedTypography,
                         skinImages = remapSkinImages(incoming.skinImages) { skinMap[it] },
+                        stickers = remapStickers(incoming.stickers) { skinMap[it] },
                         lightSkins = remapKeySkins(incoming.lightSkins) { skinMap[it] },
                         darkSkins = remapKeySkins(incoming.darkSkins) { skinMap[it] },
                         dockedPreedit = remapPreedit(incoming.dockedPreedit, shouldApplyFonts, { skinMap[it] }, { fontMap[it] }, current.dockedPreedit.fontFile),
@@ -1205,6 +1207,7 @@ object StudioSkinPackageManager {
             style.floatingPreedit.bgImageLightFile,
             style.floatingPreedit.bgImageDarkFile,
         ).forEach { name -> name?.trim()?.takeIf { it.isNotEmpty() }?.let(::add) }
+        style.stickers.forEach { st -> st.imageFile.trim().takeIf { it.isNotEmpty() }?.let(::add) }
     }
 
     internal fun referencedFontNames(style: KeyCustomStyleConfig): Set<String> = linkedSetOf<String>().apply {
@@ -1231,6 +1234,14 @@ object StudioSkinPackageManager {
         bgImageDarkFile = p.bgImageDarkFile?.let(mapSkin),
         fontFile = if (includeFonts) p.fontFile?.let(mapFont) else fallbackFont,
     )
+
+    private fun remapStickers(
+        stickers: List<StudioStickerItem>,
+        map: (String) -> String?,
+    ): List<StudioStickerItem> = stickers.mapNotNull { st ->
+        val mapped = map(st.imageFile) ?: return@mapNotNull null
+        st.copy(imageFile = mapped).normalized()
+    }
 
     private fun remapSkinImages(s: StudioSkinImagesConfig, map: (String) -> String?): StudioSkinImagesConfig = s.copy(
         keyboardBgLightFile = s.keyboardBgLightFile?.let(map),

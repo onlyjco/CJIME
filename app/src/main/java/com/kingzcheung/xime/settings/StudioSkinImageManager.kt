@@ -35,7 +35,7 @@ import kotlin.math.roundToInt
 object StudioSkinImageManager {
     const val DIR_NAME = "studio_skins"
 
-    private val cache = object : LruCache<String, ImageBitmap>(12) {}
+    private val cache = object : LruCache<String, ImageBitmap>(24) {}
 
     fun skinsDir(context: Context): File = File(context.filesDir, DIR_NAME).apply { mkdirs() }
 
@@ -173,6 +173,53 @@ object StudioSkinImageManager {
             if (temp.exists()) temp.delete()
         }
         // 立刻刷新缓存，确保返回页面时首帧可见
+        loadImageBitmap(context, fileName)
+        fileName
+    }
+
+    /**
+     * 导入键盘装饰贴纸：按原宽高比等比缩放至 maxSide 以内并以无损透明 WebP 保存，完整保留 PNG/WebP 透明通道。
+     */
+    fun importStickerImage(
+        context: Context,
+        uri: Uri,
+        maxSide: Int = 512,
+    ): Result<String> = runCatching {
+        val decoded = decodePreviewBitmap(context, uri, maxSide = maxSide).getOrThrow()
+        val srcW = decoded.width.coerceAtLeast(1)
+        val srcH = decoded.height.coerceAtLeast(1)
+        val largest = max(srcW, srcH)
+        val ratio = minOf(1f, maxSide.toFloat() / largest.toFloat())
+        val outW = (srcW * ratio).roundToInt().coerceAtLeast(1)
+        val outH = (srcH * ratio).roundToInt().coerceAtLeast(1)
+        val output = if (outW != srcW || outH != srcH) {
+            Bitmap.createScaledBitmap(decoded, outW, outH, true).also {
+                if (it !== decoded) decoded.recycle()
+            }
+        } else {
+            decoded
+        }
+        val fileName = "sticker_${System.currentTimeMillis()}.webp"
+        val dir = skinsDir(context)
+        val temp = File(dir, ".tmp_$fileName")
+        val dest = File(dir, fileName)
+        try {
+            temp.outputStream().use { out ->
+                val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSLESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    Bitmap.CompressFormat.WEBP
+                }
+                check(output.compress(format, 94, out)) { "保存贴纸图片失败" }
+                out.fd.sync()
+            }
+            if (dest.exists()) dest.delete()
+            check(temp.renameTo(dest)) { "写入贴纸图片失败" }
+        } finally {
+            output.recycle()
+            if (temp.exists()) temp.delete()
+        }
         loadImageBitmap(context, fileName)
         fileName
     }

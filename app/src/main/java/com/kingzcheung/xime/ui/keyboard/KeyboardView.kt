@@ -213,6 +213,8 @@ fun KeyboardView(
     previewLetterLayout: Boolean = false,
     // Older hosts can discard the separate window touch region when the lock moves into the footer.
     onFloatingLockPositioned: ((android.graphics.Rect?) -> Unit)? = null,
+    /** 为上边沿超界贴纸在卡片顶部预留的透明高度（dp）。 */
+    topOverhangDp: Int = 0,
 ) {
     if (onFloatingLockPositioned != null) {
         LaunchedEffect(onFloatingLockPositioned) { onFloatingLockPositioned(null) }
@@ -1013,6 +1015,33 @@ fun KeyboardView(
         onCornerTap = callbacks.onKeyboardResize,
         onCornerHandlesPositioned = onCornerHandlesPositioned,
         sidesFilled = inputPreferences.fillBlankAreas && !state.handwritingExpanded,
+        topOverhangDp = if (state.handwritingExpanded || resizeActive || inSettingsPreview) 0 else topOverhangDp,
+        behindOverhangOverlay = if (!state.handwritingExpanded && !resizeActive && !inSettingsPreview &&
+            customKeyStyle.activeStickers().any { it.behindKeys && it.allowTopOverhang }
+        ) {
+            { cardW, cardH, overhangPx ->
+                StudioStickerLayer(
+                    stickers = customKeyStyle.activeStickers().filter { it.behindKeys && it.allowTopOverhang },
+                    cardWidthPx = cardW,
+                    cardHeightPx = cardH,
+                    topOverhangPx = overhangPx,
+                    clipTopBandOnly = true,
+                )
+            }
+        } else null,
+        frontOverhangOverlay = if (!state.handwritingExpanded && !resizeActive && !inSettingsPreview &&
+            customKeyStyle.activeStickers().any { !it.behindKeys && it.allowTopOverhang }
+        ) {
+            { cardW, cardH, overhangPx ->
+                StudioStickerLayer(
+                    stickers = customKeyStyle.activeStickers().filter { !it.behindKeys && it.allowTopOverhang },
+                    cardWidthPx = cardW,
+                    cardHeightPx = cardH,
+                    topOverhangPx = overhangPx,
+                    clipTopBandOnly = false,
+                )
+            }
+        } else null,
     ) {
         // 候选栏随键盘半速放大：按卡片实际尺寸算，调节尺寸时跟着预览走；剪贴板上拉和搜索时卡片临时变高，不跟。
         val barScaleFrozen = LocalClipboardPanelExpansion.current != null || state.clipboardSearchVisible
@@ -1057,6 +1086,11 @@ fun KeyboardView(
         if (backgroundMotion != null && backgroundImageSlot != null) {
             KeyboardBackgroundMotionLayer(backgroundImageSlot, backgroundMotion, splitKeyboardGap,
                 glass = inputPreferences.frostedGlass.enabled, bleedPx = bleedPx)
+        }
+        val activeStickers = customKeyStyle.activeStickers()
+        val behindStickers = if (!state.handwritingExpanded) activeStickers.filter { it.behindKeys } else emptyList()
+        if (behindStickers.isNotEmpty()) {
+            StudioStickerLayer(stickers = behindStickers)
         }
         // 长按候选删除自造词：确认覆盖层状态（键盘视图内渲染，不弹独立
         // 窗口——焦点型弹窗会抢焦点导致 IME 被系统收起）
@@ -3945,6 +3979,14 @@ fun KeyboardView(
                     incognitoConfirm = false
                     SettingsPreferences.setIncognito(quickContext, true)
                 })
+        }
+        val useExternalFrontOverhang = !state.handwritingExpanded && !resizeActive && !inSettingsPreview && topOverhangDp > 0
+        val frontInCardStickers = if (!state.handwritingExpanded) {
+            if (useExternalFrontOverhang) activeStickers.filter { !it.behindKeys && !it.allowTopOverhang }
+            else activeStickers.filter { !it.behindKeys }
+        } else emptyList()
+        if (frontInCardStickers.isNotEmpty()) {
+            StudioStickerLayer(stickers = frontInCardStickers)
         }
     }
     } // FloatingKeyboardContainer: resize overlay must stay outside the floating card.

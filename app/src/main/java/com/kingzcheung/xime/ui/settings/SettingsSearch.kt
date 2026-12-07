@@ -311,6 +311,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("动态背景", theme, themeImage, "动图 动态壁纸 背景动 会动 缓动 放大 缩小 推远 拉近 平移 左右移动 轮换 组合 速度 ken burns 背景动画", section = "背景图片"),
         SettingsSearchEntry("轮播图片", theme, themeImage, "轮播 多张图片 多图 幻灯片 图片切换 换图 相册 背景图 加图片 清空轮播 删除轮播 删掉一张", section = "背景图片"),
         SettingsSearchEntry("本地皮肤保存位", theme, themeImage, "皮肤包 保存位 槽位 皮肤预览 切换皮肤 收藏皮肤 导出 导入", section = "背景图片"),
+        SettingsSearchEntry("键盘装饰贴纸", theme, themeImage, "贴纸 装饰 键盘前 键盘后 上边沿 超出 PNG 透明贴图 挂件", section = "背景图片"),
         SettingsSearchEntry("视觉样式", theme, themeMaterial, "样式 圆角 扁平 立体 材质"),
         SettingsSearchEntry("按键形状", theme, themeMaterial, "形状 圆角 弧度 方形 方角 直角 方块 键帽 按键外形 iOS 无框 无间距 分割框 网格 边框"),
         SettingsSearchEntry("按键字号", theme, themeFont, "字号 字体 文字大小 按键文字 字体大小"),

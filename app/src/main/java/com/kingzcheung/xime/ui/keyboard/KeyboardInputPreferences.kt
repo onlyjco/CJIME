@@ -290,8 +290,8 @@ data class KeyboardInputPreferences(
     val bottomLiftCursor: Boolean = false,
     /** 固定键盘底部留白移动光标增强：在留白空白区长按满 1 秒触发拖选模式，默认开。 */
     val bottomLiftCursorLongPressSelect: Boolean = true,
-    /** 有候选时从空格键滑动起笔触发笔画筛选；默认开。 */
-    val spaceStrokeFilter: Boolean = true,
+    /** 有候选时从空格键滑动起笔触发笔画筛选；默认关（仅新用户预设，不覆盖老用户已保存开关）。 */
+    val spaceStrokeFilter: Boolean = false,
     /** 有候选时直接在按键区画笔画筛选候选；默认关，与中文/九键滑行、键盘面板滑动光标、九键拂动互锁。 */
     val keyboardStrokeFilter: Boolean = false,
     /** 固定键盘底部留白达到一定高度时显示左右快捷按钮；默认开。 */
@@ -551,7 +551,7 @@ data class KeyboardInputPreferences(
                 cursorStepSound = prefs.getBoolean("cursor_step_sound", false),
                 bottomLiftCursor = prefs.getBoolean(BOTTOM_LIFT_CURSOR_KEY, false),
                 bottomLiftCursorLongPressSelect = prefs.getBoolean(BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, true),
-                spaceStrokeFilter = prefs.getBoolean(SPACE_STROKE_FILTER_KEY, true),
+                spaceStrokeFilter = prefs.getBoolean(SPACE_STROKE_FILTER_KEY, false),
                 keyboardStrokeFilter = prefs.getBoolean(KEYBOARD_STROKE_FILTER_KEY, false),
                 bottomLiftActions = prefs.getBoolean(BOTTOM_LIFT_ACTIONS_KEY, true),
                 bottomLiftLeftAction = BottomLiftAction.fromId(

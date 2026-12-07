@@ -948,6 +948,12 @@ internal fun StudioSkinImagesPanel(
         onThemeChanged = onAppliedSlot,
     )
 
+    StudioStickerEditorCard(
+        context = context,
+        customStyle = customStyle,
+        isDark = isDark,
+    )
+
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
     Text("自定义键盘背景图（内置裁剪编辑器）", style = MaterialTheme.typography.labelLarge)

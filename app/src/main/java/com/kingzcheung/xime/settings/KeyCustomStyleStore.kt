@@ -370,6 +370,52 @@ data class StudioPreeditStyleConfig(
 }
 
 /**
+ * 键盘装饰贴纸项：支持单张独立控制键盘前/后层级，以及上边沿超出候选栏/键盘顶边（最多 48dp）显示。
+ */
+data class StudioStickerItem(
+    val id: String,
+    val imageFile: String,
+    /** 贴纸中心 X 相对键盘卡片宽度的比例（0.5 为居中）。 */
+    val xFraction: Float = 0.84f,
+    /** 贴纸中心 Y 相对键盘卡片高度的比例（0 为候选栏/键盘顶边，负值向上超出）。 */
+    val yFraction: Float = 0.02f,
+    /** 贴纸宽度相对键盘卡片宽度的比例（0.06..0.90）。 */
+    val widthFraction: Float = 0.24f,
+    /** 顺时针旋转角度（-180..180）。 */
+    val rotationDeg: Float = 0f,
+    /** 不透明度（0.1..1.0）。 */
+    val alpha: Float = 1f,
+    /** true=键盘后（背景之上、按键之下，不遮字）；false=键盘前（按键上方，触控完全穿透）。 */
+    val behindKeys: Boolean = false,
+    /** true=允许上边沿超出键盘/候选栏顶部（最多 48dp，不顶高宿主应用且触控穿透）。 */
+    val allowTopOverhang: Boolean = true,
+    /** 水平镜像翻转。 */
+    val flipX: Boolean = false,
+    /** 快捷显隐开关。 */
+    val enabled: Boolean = true,
+) {
+    fun normalized(): StudioStickerItem = copy(
+        xFraction = xFraction.coerceIn(MIN_X, MAX_X),
+        yFraction = yFraction.coerceIn(MIN_Y, MAX_Y),
+        widthFraction = widthFraction.coerceIn(MIN_WIDTH_FRACTION, MAX_WIDTH_FRACTION),
+        rotationDeg = rotationDeg.coerceIn(-180f, 180f),
+        alpha = alpha.coerceIn(MIN_ALPHA, 1f),
+    )
+
+    companion object {
+        const val MAX_COUNT = 8
+        const val MAX_TOP_OVERHANG_DP = 48
+        const val MIN_X = -0.25f
+        const val MAX_X = 1.25f
+        const val MIN_Y = -0.45f
+        const val MAX_Y = 1.15f
+        const val MIN_WIDTH_FRACTION = 0.06f
+        const val MAX_WIDTH_FRACTION = 0.90f
+        const val MIN_ALPHA = 0.1f
+    }
+}
+
+/**
  * 独立隔离的单键样式与几何自定义配置。
  *
  * - 默认 [EMPTY]（`enabled = false` 且无任何覆盖），主线键盘渲染走 O(1) 空判断快路径，零开销、零行为变更。
@@ -395,6 +441,8 @@ data class KeyCustomStyleConfig(
     val typography: StudioTypographyConfig = StudioTypographyConfig.EMPTY,
     /** 键盘背景图与按键贴图皮肤配置。 */
     val skinImages: StudioSkinImagesConfig = StudioSkinImagesConfig.EMPTY,
+    /** 键盘装饰贴纸列表（按列表顺序从底到顶绘制）。 */
+    val stickers: List<StudioStickerItem> = emptyList(),
     /** 一键无按键边框（全键透明键帽）：所有按键底色与框线设为全透明，仍允许单键单独设色/贴图覆盖。 */
     val transparentKeys: Boolean = false,
     /** 贴边一体编码显示区独立外观配置。 */
@@ -434,6 +482,7 @@ data class KeyCustomStyleConfig(
             !darkPalette.isEmpty ||
             !typography.isEmpty ||
             !skinImages.isEmpty ||
+            stickers.isNotEmpty() ||
             transparentKeys ||
             !dockedPreedit.isEmpty ||
             !floatingPreedit.isEmpty ||
@@ -514,6 +563,23 @@ data class KeyCustomStyleConfig(
         copy(enabled = if (transparent) true else enabled, transparentKeys = transparent)
 
     fun activeSkinImages(): StudioSkinImagesConfig = if (isActive) skinImages else StudioSkinImagesConfig.EMPTY
+
+    /** 当前生效的可见装饰贴纸列表。 */
+    fun activeStickers(): List<StudioStickerItem> =
+        if (isActive) stickers.filter { it.enabled && it.imageFile.isNotBlank() } else emptyList()
+
+    /** 存在允许上边沿超出的启用贴纸时，为键盘顶部预留透明超界区高度（dp，不计入宿主避让与触摸区）。 */
+    fun requiredStickerTopOverhangDp(): Int =
+        if (activeStickers().any { it.allowTopOverhang }) StudioStickerItem.MAX_TOP_OVERHANG_DP else 0
+
+    fun withStickers(update: (List<StudioStickerItem>) -> List<StudioStickerItem>): KeyCustomStyleConfig =
+        copy(
+            enabled = true,
+            stickers = update(stickers)
+                .filter { it.imageFile.isNotBlank() }
+                .take(StudioStickerItem.MAX_COUNT)
+                .map { it.normalized() },
+        )
 
     fun resolveKeyImageFile(keyId: String?, isDark: Boolean): String? {
         if (!isActive || keyId == null) return null
@@ -1098,6 +1164,29 @@ object KeyCustomStyleStore {
         }
         if (!config.dockedPreedit.isEmpty) root.put("dockedPreedit", encodePreedit(config.dockedPreedit))
         if (!config.floatingPreedit.isEmpty) root.put("floatingPreedit", encodePreedit(config.floatingPreedit))
+        if (config.stickers.isNotEmpty()) {
+            val arr = org.json.JSONArray()
+            config.stickers.take(StudioStickerItem.MAX_COUNT).forEach { st ->
+                val cleanImg = st.imageFile.trim()
+                if (cleanImg.isNotEmpty()) {
+                    val item = st.normalized()
+                    arr.put(JSONObject().apply {
+                        put("id", item.id)
+                        put("img", cleanImg)
+                        put("x", item.xFraction.toDouble())
+                        put("y", item.yFraction.toDouble())
+                        put("w", item.widthFraction.toDouble())
+                        if (item.rotationDeg != 0f) put("rot", item.rotationDeg.toDouble())
+                        if (item.alpha < 0.999f) put("a", item.alpha.toDouble())
+                        if (item.behindKeys) put("behind", true)
+                        if (!item.allowTopOverhang) put("overhang", false)
+                        if (item.flipX) put("flipX", true)
+                        if (!item.enabled) put("en", false)
+                    })
+                }
+            }
+            if (arr.length() > 0) root.put("stickers", arr)
+        }
         return root.toString()
     }
 
@@ -1277,6 +1366,36 @@ object KeyCustomStyleStore {
             val downCornerAlign = if (root.has("downCornerAlign")) {
                 root.optString("downCornerAlign").takeIf { it in setOf("start", "center", "end") && it != "start" }
             } else null
+            val stickers = buildList {
+                val arr = root.optJSONArray("stickers")
+                if (arr != null) {
+                    for (i in 0 until arr.length().coerceAtMost(StudioStickerItem.MAX_COUNT)) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val img = obj.optString("img").trim().takeIf { it.isNotEmpty() } ?: continue
+                        val id = obj.optString("id").trim().ifEmpty { "st_$i" }
+                        val x = obj.optDouble("x", 0.84).toFloat().takeIf { it.isFinite() } ?: 0.84f
+                        val y = obj.optDouble("y", 0.02).toFloat().takeIf { it.isFinite() } ?: 0.02f
+                        val w = obj.optDouble("w", 0.24).toFloat().takeIf { it.isFinite() } ?: 0.24f
+                        val rot = obj.optDouble("rot", 0.0).toFloat().takeIf { it.isFinite() } ?: 0f
+                        val alpha = obj.optDouble("a", 1.0).toFloat().takeIf { it.isFinite() } ?: 1f
+                        add(
+                            StudioStickerItem(
+                                id = id,
+                                imageFile = img,
+                                xFraction = x,
+                                yFraction = y,
+                                widthFraction = w,
+                                rotationDeg = rot,
+                                alpha = alpha,
+                                behindKeys = obj.optBoolean("behind", false),
+                                allowTopOverhang = obj.optBoolean("overhang", true),
+                                flipX = obj.optBoolean("flipX", false),
+                                enabled = obj.optBoolean("en", true),
+                            ).normalized()
+                        )
+                    }
+                }
+            }
             KeyCustomStyleConfig(
                 enabled = enabled,
                 globalCornerRadiusDp = globalCorner,
@@ -1288,6 +1407,7 @@ object KeyCustomStyleStore {
                 darkPalette = decodePalette(root.optJSONObject("darkPalette")),
                 typography = decodeTypography(root.optJSONObject("typography")),
                 skinImages = decodeSkinImages(root.optJSONObject("skinImages")),
+                stickers = stickers,
                 transparentKeys = transparentKeys,
                 dockedPreedit = decodePreedit(root.optJSONObject("dockedPreedit")),
                 floatingPreedit = decodePreedit(root.optJSONObject("floatingPreedit")),

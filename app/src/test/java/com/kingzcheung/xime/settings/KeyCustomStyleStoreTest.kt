@@ -923,4 +923,48 @@ class KeyCustomStyleStoreTest {
         assertEquals(0.45f, decodedRestored.deleteLabelAlpha!!, 0.0001f)
         assertTrue(decodedRestored.showDeleteIcon)
     }
+
+    @Test
+    fun stickersRoundTripAndOverhangCalculation() {
+        val frontOverhang = StudioStickerItem(
+            id = "s1",
+            imageFile = "sticker_cat.webp",
+            xFraction = 0.85f,
+            yFraction = -0.08f,
+            widthFraction = 0.26f,
+            rotationDeg = -12f,
+            alpha = 0.9f,
+            behindKeys = false,
+            allowTopOverhang = true,
+            flipX = true,
+            enabled = true,
+        )
+        val behindClipped = StudioStickerItem(
+            id = "s2",
+            imageFile = "sticker_flower.webp",
+            xFraction = 0.2f,
+            yFraction = 0.7f,
+            widthFraction = 0.35f,
+            behindKeys = true,
+            allowTopOverhang = false,
+            enabled = false,
+        )
+        val cfg = KeyCustomStyleConfig.EMPTY.withStickers { listOf(frontOverhang, behindClipped) }
+
+        assertTrue(cfg.hasAnyOverride)
+        assertEquals(1, cfg.activeStickers().size)
+        assertEquals(StudioStickerItem.MAX_TOP_OVERHANG_DP, cfg.requiredStickerTopOverhangDp())
+        assertTrue("sticker_cat.webp" in StudioSkinPackageManager.referencedSkinImageNames(cfg))
+        assertTrue("sticker_flower.webp" in StudioSkinPackageManager.referencedSkinImageNames(cfg))
+
+        val decoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(cfg))
+        assertEquals(2, decoded.stickers.size)
+        assertEquals(frontOverhang, decoded.stickers[0])
+        assertEquals(behindClipped, decoded.stickers[1])
+        assertEquals(StudioStickerItem.MAX_TOP_OVERHANG_DP, decoded.requiredStickerTopOverhangDp())
+
+        val noOverhang = decoded.withStickers { list -> list.map { it.copy(allowTopOverhang = false) } }
+        assertEquals(0, noOverhang.requiredStickerTopOverhangDp())
+        assertFalse(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences().spaceStrokeFilter)
+    }
 }

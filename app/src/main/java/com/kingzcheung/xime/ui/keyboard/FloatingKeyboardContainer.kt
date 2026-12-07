@@ -191,6 +191,12 @@ internal fun FloatingKeyboardContainer(
     onCornerHandlesPositioned: (List<android.graphics.Rect>) -> Unit = {},
     /** 「填满留空处」：固定卡片两侧铺了键盘背景，卡片和两侧拼成一整条（全屏手写时两侧不铺）。 */
     sidesFilled: Boolean = false,
+    /** 为上边沿超界贴纸在卡片顶部预留的透明高度（dp，固定模式下不计入宿主避让与触摸区）。 */
+    topOverhangDp: Int = 0,
+    /** 画在键盘卡片之后的超界贴纸层（仅绘制顶边以上的探出部分）。 */
+    behindOverhangOverlay: (@Composable (cardWidthPx: Float, cardHeightPx: Float, overhangPx: Float) -> Unit)? = null,
+    /** 画在键盘卡片之前的超界贴纸层（纯视觉穿透，可跨过候选栏顶边向上超出）。 */
+    frontOverhangOverlay: (@Composable (cardWidthPx: Float, cardHeightPx: Float, overhangPx: Float) -> Unit)? = null,
     keyboardContent: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -264,6 +270,7 @@ internal fun FloatingKeyboardContainer(
                     if (!sidesFilled) FixedKeyboardBottomRoundedShape
                     else filledSidesCardShape(touchesLeft, touchesRight, roundedTop = false, roundedBottom = true)
                 } else RectangleShape
+                val overhangPx = with(density) { topOverhangDp.coerceAtLeast(0).dp.toPx() }
                 // 保持与未展开剪贴板完全一致的组合树深度，避免 clipboardExpansion 从 null 切换时重建 KeyboardView 导致工具栏闪烁。
                 Box(Modifier.align(Alignment.TopCenter)
                     .absoluteOffset(x = shift.dp)
@@ -274,11 +281,22 @@ internal fun FloatingKeyboardContainer(
                             val pos = coords.positionInWindow()
                             val drop = clipboardDropPx().roundToInt()
                             val bottom = (pos.y + coords.size.height).roundToInt()
-                            onCardPositioned(pos.x.roundToInt(), (pos.y + drop).roundToInt().coerceAtMost(bottom),
+                            onCardPositioned(pos.x.roundToInt(), (pos.y + overhangPx.roundToInt() + drop).roundToInt().coerceAtMost(bottom),
                                 (pos.x + coords.size.width).roundToInt(), bottom)
                         }
                     }) {
+                    val fixedCardW = with(density) { width.toPx() }
+                    val fixedCardH = (with(density) { this@BoxWithConstraints.maxHeight.toPx() } - overhangPx).coerceAtLeast(1f)
+                    if (topOverhangDp > 0 && behindOverhangOverlay != null) {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .offset { IntOffset(0, clipboardDropPx().roundToInt()) },
+                        ) {
+                            behindOverhangOverlay(fixedCardW, fixedCardH, overhangPx)
+                        }
+                    }
                     Box(Modifier.fillMaxSize()
+                        .padding(top = topOverhangDp.coerceAtLeast(0).dp)
                         .offset { IntOffset(0, clipboardDropPx().roundToInt()) }
                         .clip(cardShape(touchesLeft, touchesRight)).testTag("fixed-keyboard-card")
                         .then(if (onUndock != null) Modifier.undockPull(undockPull, onUndock) else Modifier)
@@ -298,6 +316,14 @@ internal fun FloatingKeyboardContainer(
                         }
                         if (onUndock != null) UndockHandle(Modifier.align(Alignment.TopCenter), undockPull,
                             dragIndicatorColor, highlightColor)
+                    }
+                    if (topOverhangDp > 0 && frontOverhangOverlay != null) {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .offset { IntOffset(0, clipboardDropPx().roundToInt()) },
+                        ) {
+                            frontOverhangOverlay(fixedCardW, fixedCardH, overhangPx)
+                        }
                     }
                 }
             }
@@ -609,6 +635,32 @@ internal fun FloatingKeyboardContainer(
                 .testTag("floating-position-corners")
                 .semantics { stateDescription = if (cornersLit) "lit" else "off" },
         )
+        val floatingOverhangPx = with(density) { topOverhangDp.coerceAtLeast(0).dp.toPx() }
+        val floatingVisualRect = visualCardRect()
+        val floatingContentH = (floatingVisualRect.height - with(density) { footerDp.dp.toPx() }).coerceAtLeast(1f)
+        if (previewRect == null && topOverhangDp > 0 && behindOverhangOverlay != null) {
+            Box(
+                Modifier.align(Alignment.TopStart)
+                    .absoluteOffset {
+                        val shift = liveShiftPx()
+                        val visual = visualCardRect()
+                        val drop = clipboardDropPx()
+                        IntOffset((visual.left + shift.x).roundToInt(), (visual.top + drop + shift.y - floatingOverhangPx).roundToInt())
+                    }
+                    .size(
+                        with(density) { floatingVisualRect.width.toDp() },
+                        with(density) { (floatingOverhangPx + floatingContentH).toDp() },
+                    )
+                    .graphicsLayer {
+                        val totalH = (floatingOverhangPx + floatingContentH).coerceAtLeast(1f)
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, (floatingOverhangPx + floatingVisualRect.height / 2f) / totalH)
+                        rotationZ = previewRotationState?.value ?: restingRotation
+                        alpha = opacity.coerceIn(0.3f, 1f)
+                    },
+            ) {
+                behindOverhangOverlay(floatingVisualRect.width, floatingContentH, floatingOverhangPx)
+            }
+        }
         Box(
             modifier = cardPlacement
                 // 按未旋转的矩形上报；触摸区由后台按角度转过去。
@@ -733,6 +785,29 @@ internal fun FloatingKeyboardContainer(
                     if (onCornerResize != null && rotatedRect == null) highlight.trigger()
                 },
             )
+        }
+        if (previewRect == null && topOverhangDp > 0 && frontOverhangOverlay != null) {
+            Box(
+                Modifier.align(Alignment.TopStart)
+                    .absoluteOffset {
+                        val shift = liveShiftPx()
+                        val visual = visualCardRect()
+                        val drop = clipboardDropPx()
+                        IntOffset((visual.left + shift.x).roundToInt(), (visual.top + drop + shift.y - floatingOverhangPx).roundToInt())
+                    }
+                    .size(
+                        with(density) { floatingVisualRect.width.toDp() },
+                        with(density) { (floatingOverhangPx + floatingContentH).toDp() },
+                    )
+                    .graphicsLayer {
+                        val totalH = (floatingOverhangPx + floatingContentH).coerceAtLeast(1f)
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, (floatingOverhangPx + floatingVisualRect.height / 2f) / totalH)
+                        rotationZ = previewRotationState?.value ?: restingRotation
+                        alpha = opacity.coerceIn(0.3f, 1f)
+                    },
+            ) {
+                frontOverhangOverlay(floatingVisualRect.width, floatingContentH, floatingOverhangPx)
+            }
         }
 
         // 四角角标把手：只在角标亮着（或正拖着角）时存在，转着的卡片不调大小。
