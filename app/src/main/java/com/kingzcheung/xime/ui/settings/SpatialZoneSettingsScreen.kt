@@ -70,6 +70,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -98,7 +99,6 @@ import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.CursorGestureMode
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
-import com.kingzcheung.xime.ui.keyboard.QwertyStaggerMode
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
 import com.kingzcheung.xime.ui.keyboard.SpaceHoldAction
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
@@ -489,10 +489,10 @@ internal fun SpatialZoneSettingsScreen(
             SettingsZone.PREEDIT -> listOf("display" to "显示与位置", "style" to "外观与纠错")
             SettingsZone.CANDIDATE -> listOf("display" to "候选显示", "smart" to "联想与纠错", "toolbar" to "工具栏")
             SettingsZone.KEYBOARD -> listOf(
-                "function" to "功能",
-                "size" to "尺寸",
                 "skin" to "外观",
                 "keys" to "按键",
+                "size" to "尺寸",
+                "function" to "功能",
                 "sound" to "音震光效",
             )
             SettingsZone.BOTTOM_LIFT -> listOf("lift" to "留白与快捷按钮", "gesture" to "留白手势")
@@ -1071,23 +1071,24 @@ private fun KeyboardZoneBody(
         }
         "skin" -> {
             val defaultSkinSub = when (subTabKey) {
-                "image" -> 1
-                "color" -> 2
+                "theme" -> 1
+                "image" -> 2
                 "font" -> 3
+                "color" -> 0
                 else -> 0
             }
             var skinSub by rememberSaveable(subTabKey) { mutableIntStateOf(defaultSkinSub) }
             ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
-                listOf(0 to "主题材质", 1 to "贴图配置", 2 to "自由调色", 3 to "文字字体").forEach { (idx, label) ->
+                listOf(0 to "自由调色", 1 to "主题材质", 2 to "贴图配置", 3 to "文字字体").forEach { (idx, label) ->
                     SettingsChoiceChip(selected = skinSub == idx, onClick = { skinSub = idx; onResetScroll() }, label = label)
                 }
             }
             when (skinSub) {
-                1 -> StudioPanelCard(title = "背景图、键帽贴图与配置包", scope = "支持主题皮肤与自定义布局一键导出/导入", searchKeys = listOf("背景图片", "用自己的图片", "浅色遮罩", "深色遮罩", "动态背景", "轮播图片")) {
-                    StudioSkinImagesPanel(context, isDark, customStyle, onExportSkin, onImportSkin)
-                }
-                2 -> StudioPanelCard(title = "全自由调色板", scope = "逐区域调节背景、键帽、候选与强调色") {
+                0 -> StudioPanelCard(title = "全自由调色板", scope = "逐区域调节背景、键帽、候选与强调色") {
                     StudioFullColorPalettePanel(context, scheme, isDark, customStyle)
+                }
+                2 -> StudioPanelCard(title = "背景图、键帽贴图与配置包", scope = "支持主题皮肤保存位、可视化预览与自定义布局一键导出/导入", searchKeys = listOf("背景图片", "用自己的图片", "浅色遮罩", "深色遮罩", "动态背景", "轮播图片")) {
+                    StudioSkinImagesPanel(context, isDark, customStyle, onExportSkin, onImportSkin, onAppliedSlot = onThemeChanged)
                 }
                 3 -> StudioPanelCard(title = "字体库、键帽文字与 Emoji 大小", scope = "自定义字体导入分配、键帽主副字、角标与 Emoji 大小", searchKeys = listOf("角标与气泡")) {
                     StudioTypographyAndFontPanel(context, customStyle, inputSettings)
@@ -1277,48 +1278,101 @@ private fun KeyboardFunctionTabBody(
                     }
                 }
             }
-            StudioPanelCard(title = "角标符号与边缘防误触", scope = "角标输入方式、滑动方向与屏幕边缘手势拦截", searchKeys = listOf("屏幕边缘")) {
+            StudioPanelCard(title = "角标、长按与气泡", scope = "点按气泡、角标上下滑与长按菜单设置", searchKeys = listOf("屏幕边缘")) {
                 StudioSwitchRow(
-                    "启用角标符号输入",
-                    "关闭后只保留键面提示，不触发角标输入",
-                    inputSettings.cornerSymbolInput,
-                    searchAliases = listOf("按键角标的符号和数字", "上下滑输入符号"),
+                    "点按弹出气泡",
+                    "点按字母或数字键时在上方弹出放大预览气泡",
+                    inputSettings.showPressBubble,
                 ) {
-                    inputSettings.copy(cornerSymbolInput = it).save(context)
+                    SettingsPreferences.setShowPressBubble(context, it)
                 }
-                if (inputSettings.cornerSymbolInput) {
-                    Text("角标输入方式", style = MaterialTheme.typography.labelLarge)
-                    ScrollableRowWithHint {
-                        SettingsChoiceChip(
-                            selected = inputSettings.symbolInputMode == SymbolInputMode.SWIPE_UP,
-                            onClick = { inputSettings.copy(symbolInputMode = SymbolInputMode.SWIPE_UP).save(context) },
-                            label = { Text("上下滑输入", maxLines = 1) },
-                        )
-                        SettingsChoiceChip(
-                            selected = inputSettings.symbolInputMode == SymbolInputMode.LONG_PRESS,
-                            onClick = { inputSettings.copy(symbolInputMode = SymbolInputMode.LONG_PRESS).save(context) },
-                            label = { Text("长按输入", maxLines = 1) },
-                        )
-                    }
-                    if (inputSettings.symbolInputMode == SymbolInputMode.SWIPE_UP) {
-                        StudioSwitchRow("反转上下滑方向", "互换上滑和下滑对应的角标", inputSettings.reverseSymbolSwipe) {
-                            inputSettings.copy(reverseSymbolSwipe = it).save(context)
-                        }
-                        StudioSliderRow(
-                            title = "上下滑输入符号的距离",
-                            valueLabel = "${inputSettings.symbolSwipeDp.roundToInt()} dp",
-                            value = inputSettings.symbolSwipeDp.coerceIn(12f, 60f),
-                            valueRange = 12f..60f,
-                            steps = 23,
-                        ) { inputSettings.copy(symbolSwipeDp = (it / 2f).roundToInt() * 2f).save(context) }
-                    }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                StudioSwitchRow(
+                    "启用角标上下滑输入",
+                    "关闭后上下滑不触发角标输入，仍可通过下方长按气泡菜单选上下角标",
+                    inputSettings.cornerSymbolInput,
+                    searchAliases = listOf("启用角标符号输入", "按键角标的符号和数字", "上下滑输入符号"),
+                ) {
+                    inputSettings.copy(cornerSymbolInput = it, symbolInputMode = SymbolInputMode.SWIPE_UP).save(context)
                 }
-                StudioSwitchRow("长按弹出字母气泡", "长按字母键弹出大小写或音调气泡菜单", inputSettings.letterLongPressMenu) {
-                    inputSettings.copy(letterLongPressMenu = it).save(context)
+                StudioSwitchRow(
+                    "反转上下滑方向",
+                    "互换上滑和下滑对应的角标",
+                    inputSettings.reverseSymbolSwipe,
+                    enabled = inputSettings.cornerSymbolInput,
+                ) {
+                    inputSettings.copy(reverseSymbolSwipe = it).save(context)
                 }
-                StudioSwitchRow("底排标点固定上滑", "数字键盘点键总是上滑输入冒号", inputSettings.bottomPunctuationSwipeUp) {
+                StudioSliderRow(
+                    title = "上下滑输入符号的距离",
+                    valueLabel = "${inputSettings.symbolSwipeDp.roundToInt()} dp",
+                    value = inputSettings.symbolSwipeDp.coerceIn(12f, 60f),
+                    valueRange = 12f..60f,
+                    steps = 23,
+                    enabled = inputSettings.cornerSymbolInput,
+                ) { inputSettings.copy(symbolSwipeDp = (it / 2f).roundToInt() * 2f).save(context) }
+                StudioSwitchRow(
+                    "底排标点固定上滑",
+                    "逗号、句号与数字键盘点键固定上滑输入副符号",
+                    inputSettings.bottomPunctuationSwipeUp,
+                    enabled = inputSettings.cornerSymbolInput,
+                ) {
                     inputSettings.copy(bottomPunctuationSwipeUp = it).save(context)
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                StudioSwitchRow(
+                    "长按字母键弹出气泡菜单",
+                    "长按始终在上方弹出含上下角标与大写的悬浮菜单，松手输入默认首选、左右滑可切换",
+                    inputSettings.letterLongPressMenu,
+                    searchAliases = listOf("长按弹出字母气泡"),
+                ) {
+                    inputSettings.copy(letterLongPressMenu = it, symbolInputMode = SymbolInputMode.SWIPE_UP).save(context)
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (inputSettings.letterLongPressMenu) 1f else 0.45f)
+                        .settingsSearchAnchor("长按默认首选", bleed = 6.dp, bleedVertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("长按默认首选", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "决定长按菜单弹出时默认高亮哪一项，直接松手即输入",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ScrollableRowWithHint {
+                        com.kingzcheung.xime.ui.keyboard.LetterLongPressDefault.entries.forEach { choice ->
+                            SettingsChoiceChip(
+                                selected = inputSettings.letterLongPressDefault == choice,
+                                enabled = inputSettings.letterLongPressMenu,
+                                onClick = {
+                                    inputSettings.copy(
+                                        letterLongPressDefault = choice,
+                                        symbolInputMode = SymbolInputMode.SWIPE_UP,
+                                    ).save(context)
+                                },
+                                label = choice.label,
+                            )
+                        }
+                    }
+                }
+                StudioSwitchRow(
+                    "长按菜单隐藏元音变音字母",
+                    "仅对单字母键（a e i o u v）生效，隐藏拼音声调后左右滑动必中上下角标",
+                    inputSettings.letterLongPressHideVowelAccents,
+                    enabled = inputSettings.letterLongPressMenu,
+                ) {
+                    inputSettings.copy(letterLongPressHideVowelAccents = it).save(context)
+                }
+                StudioSliderRow(
+                    title = "长按触发时长",
+                    valueLabel = "${"%.2f".format(inputSettings.symbolLongPressSeconds)} 秒",
+                    value = inputSettings.symbolLongPressSeconds.coerceIn(0.2f, 0.8f),
+                    valueRange = 0.2f..0.8f,
+                    steps = 11,
+                    enabled = inputSettings.letterLongPressMenu,
+                ) { inputSettings.copy(symbolLongPressSeconds = (it * 20f).roundToInt() / 20f).save(context) }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 StudioSwitchRow(
                     title = "按键区防边缘返回误触",
@@ -1537,16 +1591,6 @@ private fun KeyboardFunctionTabBody(
                     searchAliases = listOf("首字母大写"),
                 ) {
                     inputSettings.copy(englishSentenceCaps = it).save(context)
-                }
-                Text("三排错位风格", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("三行字母错位", bleed = 6.dp, bleedVertical = 4.dp))
-                ScrollableRowWithHint {
-                    QwertyStaggerMode.entries.forEach { mode ->
-                        SettingsChoiceChip(
-                            selected = inputSettings.qwertyStagger == mode,
-                            onClick = { inputSettings.copy(qwertyStagger = mode).save(context) },
-                            label = { Text(mode.label, maxLines = 1) },
-                        )
-                    }
                 }
             }
         }
@@ -2193,6 +2237,9 @@ internal fun ZonePackageImportDialog(
         title = { Text("导入配置包「${preview.skinName}」") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (preview.hasStyle || preview.appearance != null) {
+                    SkinPackageVisualPreviewCard(preview = preview)
+                }
                 if (preview.hasStyle) StudioSwitchRow("套用配色、贴图与编码区样式", "关闭则保留当前配色与贴图", applyStyle) { applyStyle = it }
                 if (preview.appearance != null) StudioSwitchRow("套用基础主题与玻璃/圆角预设", "关闭则保留当前主题", applyAppearance) { applyAppearance = it }
                 if (preview.appearance?.hasBottomLiftSettings == true) StudioSwitchRow("套用底部留白与底栏快捷按钮", "含高度与左右快捷按钮", applyBottomLift) { applyBottomLift = it }

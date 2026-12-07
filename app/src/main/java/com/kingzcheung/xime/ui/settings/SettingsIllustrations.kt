@@ -275,30 +275,6 @@ internal fun HapticModeIllustration(mode: String) {
 /** [HapticModeIllustration] 两行文字的行高之和，随系统字号缩放。 */
 internal val HAPTIC_CARD_TEXT_HEIGHT = 40.sp
 
-/** 三行字母错位示意：按真实单位画出 10/9/7 键，突出 s 与 z 看是否对齐。 */
-@Composable
-internal fun QwertyStaggerIllustration(stagger: Float) {
-    val geometry = com.kingzcheung.xime.ui.keyboard.LetterKeyboardFrame(listOf(10, 9, 7)).geometry(1f, stagger)
-    val key = MaterialTheme.colorScheme.surface
-    val mark = MaterialTheme.colorScheme.primary
-    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(44.dp)) {
-        val unit = size.width / 10f
-        val rowHeight = size.height / 3f
-        val gap = unit * 0.12f
-        fun row(index: Int, start: Float, count: Int, highlight: Int) {
-            repeat(count) { i ->
-                drawRoundRect(if (i == highlight) mark else key,
-                    androidx.compose.ui.geometry.Offset((start + i) * unit + gap / 2f, index * rowHeight + gap / 2f),
-                    androidx.compose.ui.geometry.Size(unit - gap, rowHeight - gap),
-                    androidx.compose.ui.geometry.CornerRadius(unit * 0.15f))
-            }
-        }
-        row(0, 0f, 10, -1)
-        row(1, geometry.middleRowInsetDp, 9, 1)   // s
-        row(2, geometry.outerKeyWeight, 7, 0)     // z
-    }
-}
-
 /** 底排预览：模式键、空格两侧标点、语言键与回车，按设置实时变化。 */
 @Composable
 internal fun SpacePunctuationIllustration(comma: Boolean, period: Boolean) = LegendKeyboardColors {

@@ -500,12 +500,12 @@ fun SwipeableKeyButton(
     val cornerSymbols = inputPreferences.cornerSymbolInput
     val upSymbol = symbolInputText?.takeIf { it.isNotBlank() }
     val downSymbol = symbolInputDownText?.takeIf { it.isNotBlank() }
-    // 滑不出来的角标也不画（用户 11-16：功能关了还显示上下角标）。用户给这个字母设了动作的那一角照画动作名。
-    // 只是不画，「上方/下方角标提示」存的值不动，功能打开后照原来的显示。
+    // 上下滑角标关闭但长按菜单仍开着时，键帽角标仍需保留显示（用于提示长按菜单里的上下角标）。
+    val cornerReachableByLongPress = !cornerSymbols && !longPressItems.isNullOrEmpty() && inputPreferences.letterLongPressMenu
     val boundCorners = if (cornerSymbols || letterGroup == null || letterGroup.length !in 1..2) null to null
         else letterSwipeCornerLabels(letterGroup.lowercase())
-    val upCornerOff = !cornerSymbols && upSymbol != null && boundCorners.first == null
-    val downCornerOff = !cornerSymbols && downSymbol != null && boundCorners.second == null
+    val upCornerOff = !cornerSymbols && !cornerReachableByLongPress && upSymbol != null && boundCorners.first == null
+    val downCornerOff = !cornerSymbols && !cornerReachableByLongPress && downSymbol != null && boundCorners.second == null
     val upCornerLabel = (swipeUpKeyLabel ?: swipeText).takeUnless { upCornerOff }
     val downCornerLabel = swipeDownKeyLabel.takeUnless { reserveDragForGlide && !letterGlideOwnsDrag || downCornerOff }
     val keyOnSwipe = onSwipe.takeUnless { !cornerSymbols && upSymbol != null }
@@ -590,18 +590,18 @@ fun SwipeableKeyButton(
         keyWidth = keyWidthPx,
         longPressMenuCells = longPressMenuCells,
         onLongPressSelect = onLongPressSelect,
-        longPressTimeoutMillis = longPressTimeoutMillis,
+        longPressTimeoutMillis = longPressTimeoutMillis ?: inputPreferences.symbolLongPressMs.takeIf { !longPressItems.isNullOrEmpty() },
         onLongPressFeedback = { view.performKeyboardHaptic(android.view.HapticFeedbackConstants.LONG_PRESS) },
     ).let { actions ->
-        // 「上下滑输入符号」关着：长按也不出角标（「长按输入」、滑行时的两格角标、底排标点长按都不加）。
-        if (!cornerSymbols) actions
+        // 只要已有长按菜单（如字母键长按气泡、注音逗号标点菜单），一律保持松手确认的悬浮菜单，不再被旧长按立刻上屏覆盖。
+        if (!longPressItems.isNullOrEmpty()) actions
+        else if (!cornerSymbols) actions
         else if (longPressMenuFirst && !longPressItems.isNullOrEmpty()) actions
-        // 26 键滑行开着时字母键若处于长按模式：长按弹出上下两个角标，挪过去松手选；
-        // 若处于滑动模式：保留上下滑动作供快速拂动触发（不与滑词冲突），长按出字母气泡或无。
+        // 26 键滑行开着时字母键若未开字母菜单且处于旧长按模式：长按弹出上下两个角标，挪过去松手选。
         else if (letterGlideOwnsDrag && symbolInputMode == SymbolInputMode.LONG_PRESS)
             actions.withGlideCornerMenu(symbolInputText, symbolInputDownText,
                 inputPreferences.symbolLongPressMs, topRowDigitSwipe = glideTopRow && symbolInputText?.singleOrNull()?.isDigit() == true)
-        // 底排标点固定上滑（空格两侧标点、数字键盘点键）：上滑和长按都输入角标（用户 11-09：键在底边，长按更顺手）。
+        // 底排标点固定上滑（空格两侧标点、数字键盘点键）：仅角标上下滑开着时生效。
         else actions.withSymbolInput(if (keepSymbolSwipeOnLongPress) SymbolInputMode.LONG_PRESS else symbolInputMode,
             symbolInputText, keepSymbolSwipeOnLongPress, inputPreferences.symbolLongPressMs)
     }.let {

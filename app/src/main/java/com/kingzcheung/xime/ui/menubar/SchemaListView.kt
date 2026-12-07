@@ -40,16 +40,6 @@ fun SchemaListView(
     val schemes = entries.filter { entry -> layoutId?.let { InputProfileSelection.offers(entry, it, all) } == true }
     BoxWithConstraints(modifier.fillMaxWidth().keyboardPanelBackground(backgroundColor).testTag("input-profile-panel")) {
     val density = LocalDensity.current
-    val display = LocalView.current.display
-    val configuration = LocalConfiguration.current
-    val targetCellDp = remember(context, display, configuration, density.density) {
-        keyboardPhysicalMetrics(context, display, density.density)?.dpFromMillimeters(CALIBRATED_QWERTY_PITCH_MM)
-    }
-    // 分体键盘与正常 26 键错位一致；预览随「三行错位」设置。
-    val qwertyStagger = com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences.current.let {
-        com.kingzcheung.xime.ui.keyboard.resolvedQwertyStagger(it.qwertyStagger, it.qwertyStaggerCustom,
-            ((maxWidth.value - 16f) / 10f).coerceAtLeast(0f), targetCellDp)
-    }
     val typography = MaterialTheme.typography
     // Both rows share the actual content height; no independent preview/text caps
     // that leave the scheme row tiny and most of a tall panel unused.
@@ -75,7 +65,6 @@ fun SchemaListView(
                 "profile-layout-list", itemTagPrefix = "panel-layout:",
                 unavailableIds = switches.filterValues { it?.keepsScheme == false }.keys,
                 rowHeight = layoutHeight,
-                qwertyPreviewStagger = qwertyStagger,
                 onManage = {
                     context.startActivity(Intent(context, com.kingzcheung.xime.CustomLayoutActivity::class.java)
                         .putExtra(com.kingzcheung.xime.CustomLayoutActivity.EXTRA_LANGUAGE, current.profile.language.id)

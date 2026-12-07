@@ -662,7 +662,7 @@ class RimeEngine {
      * 「笔画编码显示成 一丨丿丶乛」打开时由输入法服务写入。对上候选的那段由方案补丁换成笔画，
      * 没对上候选的那段 Rime 照原样给字母，这里一起换，整串不会一半字母一半笔画（11-18）。
      */
-    @Volatile var strokeGlyphPreedit = false
+    @Volatile var strokeGlyphPreedit = true
 
     /** 已选定的中文原样留着，后面的数字按首选读音换成双拼键；换不了时照原来显示。 */
     private fun t9DoublePinyinPreedit(input: String, preedit: String, spelling: String, schema: String): String {

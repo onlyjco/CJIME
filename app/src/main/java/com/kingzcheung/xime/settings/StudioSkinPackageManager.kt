@@ -276,6 +276,63 @@ data class SkinApplyResult(
     val importedLayoutNames: List<String> = emptyList(),
 )
 
+/** 应用内本地保存的皮肤槽位元数据（对应 files/studio_saved_skins/slot_<id>.zip）。 */
+data class SavedSkinSlot(
+    val id: String,
+    val name: String,
+    val updatedAtMs: Long,
+    val sizeBytes: Long,
+    val imageCount: Int = 0,
+    val fontCount: Int = 0,
+    val themeId: String? = null,
+    val lightBgArgb: Int? = null,
+    val lightKeyBgArgb: Int? = null,
+    val lightAccentArgb: Int? = null,
+    val darkBgArgb: Int? = null,
+    val darkKeyBgArgb: Int? = null,
+    val darkAccentArgb: Int? = null,
+) {
+    fun toMetaJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("updatedAtMs", updatedAtMs)
+        put("sizeBytes", sizeBytes)
+        put("imageCount", imageCount)
+        put("fontCount", fontCount)
+        themeId?.let { put("themeId", it) }
+        lightBgArgb?.let { put("lightBgArgb", it) }
+        lightKeyBgArgb?.let { put("lightKeyBgArgb", it) }
+        lightAccentArgb?.let { put("lightAccentArgb", it) }
+        darkBgArgb?.let { put("darkBgArgb", it) }
+        darkKeyBgArgb?.let { put("darkKeyBgArgb", it) }
+        darkAccentArgb?.let { put("darkAccentArgb", it) }
+    }
+
+    companion object {
+        fun fromMetaJson(obj: JSONObject?): SavedSkinSlot? {
+            if (obj == null) return null
+            val id = obj.optString("id").trim().takeIf { it.isNotEmpty() } ?: return null
+            val name = obj.optString("name").trim().ifEmpty { "未命名皮肤" }
+            fun optIntOrNull(k: String) = if (obj.has(k) && !obj.isNull(k)) obj.optInt(k) else null
+            return SavedSkinSlot(
+                id = id,
+                name = name,
+                updatedAtMs = obj.optLong("updatedAtMs", 0L),
+                sizeBytes = obj.optLong("sizeBytes", 0L),
+                imageCount = obj.optInt("imageCount", 0),
+                fontCount = obj.optInt("fontCount", 0),
+                themeId = if (obj.has("themeId") && !obj.isNull("themeId")) obj.optString("themeId").takeIf { it.isNotBlank() } else null,
+                lightBgArgb = optIntOrNull("lightBgArgb"),
+                lightKeyBgArgb = optIntOrNull("lightKeyBgArgb"),
+                lightAccentArgb = optIntOrNull("lightAccentArgb"),
+                darkBgArgb = optIntOrNull("darkBgArgb"),
+                darkKeyBgArgb = optIntOrNull("darkKeyBgArgb"),
+                darkAccentArgb = optIntOrNull("darkAccentArgb"),
+            )
+        }
+    }
+}
+
 /**
  * 视觉工坊自定义皮肤包 (.zip) 导出与导入管理器。
  *
@@ -910,6 +967,166 @@ object StudioSkinPackageManager {
 
     fun discardPreview(preview: SkinImportPreview?) {
         preview?.stagingDir?.deleteRecursively()
+    }
+
+    private fun savedSlotsDir(context: Context): File =
+        File(context.filesDir, "studio_saved_skins").apply { mkdirs() }
+
+    private fun slotZipFile(context: Context, slotId: String): File =
+        File(savedSlotsDir(context), "slot_${sanitizeSlotId(slotId)}.zip")
+
+    private fun slotMetaFile(context: Context, slotId: String): File =
+        File(savedSlotsDir(context), "slot_${sanitizeSlotId(slotId)}.meta.json")
+
+    private fun sanitizeSlotId(raw: String): String =
+        raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "").take(40).ifEmpty { "s${System.currentTimeMillis()}" }
+
+    /** 列出所有应用内本地皮肤保存位（按最近保存倒序）。 */
+    fun listSavedSlots(context: Context): List<SavedSkinSlot> {
+        val dir = savedSlotsDir(context)
+        val metas = dir.listFiles { f -> f.isFile && f.name.startsWith("slot_") && f.name.endsWith(".meta.json") }
+            .orEmpty()
+        return metas.mapNotNull { metaFile ->
+            runCatching {
+                val parsed = SavedSkinSlot.fromMetaJson(JSONObject(metaFile.readText(Charsets.UTF_8))) ?: return@mapNotNull null
+                val zip = slotZipFile(context, parsed.id)
+                if (!zip.isFile) null else parsed.copy(sizeBytes = zip.length())
+            }.getOrNull()
+        }.sortedByDescending { it.updatedAtMs }
+    }
+
+    /** 将当前键盘外观、配色、贴图、圆角与字体保存到本地皮肤槽位（支持新建或覆盖）。 */
+    fun saveCurrentToSlot(
+        context: Context,
+        style: KeyCustomStyleConfig,
+        slotName: String,
+        overwriteSlotId: String? = null,
+    ): Result<SavedSkinSlot> = runCatching {
+        val cleanName = slotName.trim().ifEmpty { "我的皮肤" }.take(32)
+        val id = overwriteSlotId?.let(::sanitizeSlotId) ?: "skin_${System.currentTimeMillis()}"
+        val zipFile = slotZipFile(context, id)
+        val tmpZip = File(zipFile.parentFile, "${zipFile.name}.tmp")
+        val appearance = SkinPackageAppearance.captureCurrent(context)
+        val options = SkinExportOptions(
+            skinName = cleanName,
+            includeStyle = true,
+            includeAppearance = true,
+            includeGeometry = true,
+            includeFonts = referencedFontNames(style).isNotEmpty(),
+        )
+        val stats = try {
+            tmpZip.outputStream().use { stream ->
+                writePackageZip(
+                    output = stream,
+                    style = style,
+                    appearance = appearance,
+                    options = options,
+                    resolveSkinFile = { StudioSkinImageManager.resolveFile(context, it) },
+                    resolveFontFile = { StudioFontManager.resolveFile(context, it) },
+                )
+            }
+            if (zipFile.exists()) zipFile.delete()
+            if (!tmpZip.renameTo(zipFile)) {
+                tmpZip.copyTo(zipFile, overwrite = true)
+                tmpZip.delete()
+            }
+            statsFromCounts(style, zipFile.length())
+        } catch (t: Throwable) {
+            tmpZip.delete()
+            throw t
+        }
+        val baseScheme = appearance.themeId?.let { KeyboardThemes.getThemeById(it) } ?: KeyboardThemes.getThemeById(SettingsPreferences.getKeyboardTheme(context))
+        val lightPal = style.lightPalette
+        val darkPal = style.darkPalette
+        val slot = SavedSkinSlot(
+            id = id,
+            name = cleanName,
+            updatedAtMs = System.currentTimeMillis(),
+            sizeBytes = zipFile.length(),
+            imageCount = stats.first,
+            fontCount = stats.second,
+            themeId = appearance.themeId,
+            lightBgArgb = lightPal.keyboardBgArgb ?: baseScheme.keyboardBgLight.toArgbCompat(),
+            lightKeyBgArgb = lightPal.keyBgArgb ?: baseScheme.keyBgLight.toArgbCompat(),
+            lightAccentArgb = lightPal.accentArgb ?: baseScheme.accentLight.toArgbCompat(),
+            darkBgArgb = darkPal.keyboardBgArgb ?: baseScheme.keyboardBgDark.toArgbCompat(),
+            darkKeyBgArgb = darkPal.keyBgArgb ?: baseScheme.keyBgDark.toArgbCompat(),
+            darkAccentArgb = darkPal.accentArgb ?: baseScheme.accentDark.toArgbCompat(),
+        )
+        slotMetaFile(context, id).writeText(slot.toMetaJson().toString(2), Charsets.UTF_8)
+        slot
+    }
+
+    private fun androidx.compose.ui.graphics.Color.toArgbCompat(): Int {
+        val a = (alpha * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val r = (red * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val g = (green * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val b = (blue * 255f + 0.5f).toInt().coerceIn(0, 255)
+        return (a shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    private fun statsFromCounts(style: KeyCustomStyleConfig, @Suppress("UNUSED_PARAMETER") bytes: Long): Pair<Int, Int> =
+        referencedSkinImageNames(style).size to referencedFontNames(style).size
+
+    /** 解包本地保存槽位，供可视化预览界面展示或套用。 */
+    fun inspectSavedSlot(context: Context, slotId: String): Result<SkinImportPreview> = runCatching {
+        val zipFile = slotZipFile(context, slotId)
+        require(zipFile.isFile) { "该本地皮肤槽位不存在或已被删除" }
+        val stagingRoot = File(context.cacheDir, "studio_skin_import").apply { mkdirs() }
+        stagingRoot.listFiles()?.filter { it.isDirectory && System.currentTimeMillis() - it.lastModified() > 30 * 60_000L }
+            ?.forEach { it.deleteRecursively() }
+        val staging = File(stagingRoot, "slot_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val preview = zipFile.inputStream().use { input ->
+                inspectPackageZip(
+                    input = input,
+                    stagingDir = staging,
+                    verifyImage = { f ->
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(f.absolutePath, opts)
+                        opts.outWidth > 0 && opts.outHeight > 0
+                    },
+                    verifyFont = { f ->
+                        runCatching { Typeface.createFromFile(f) != null }.getOrDefault(false)
+                    },
+                )
+            }
+            val metaName = runCatching {
+                SavedSkinSlot.fromMetaJson(JSONObject(slotMetaFile(context, slotId).readText(Charsets.UTF_8)))?.name
+            }.getOrNull()
+            if (!metaName.isNullOrBlank()) preview.copy(skinName = metaName) else preview
+        } catch (e: Throwable) {
+            staging.deleteRecursively()
+            throw e
+        }
+    }
+
+    fun renameSavedSlot(context: Context, slotId: String, newName: String): Result<SavedSkinSlot> = runCatching {
+        val clean = newName.trim().take(32)
+        require(clean.isNotEmpty()) { "皮肤名称不能为空" }
+        val metaFile = slotMetaFile(context, slotId)
+        require(metaFile.isFile) { "槽位不存在" }
+        val old = SavedSkinSlot.fromMetaJson(JSONObject(metaFile.readText(Charsets.UTF_8))) ?: error("槽位数据损坏")
+        val updated = old.copy(name = clean, updatedAtMs = System.currentTimeMillis())
+        metaFile.writeText(updated.toMetaJson().toString(2), Charsets.UTF_8)
+        updated
+    }
+
+    fun deleteSavedSlot(context: Context, slotId: String): Boolean {
+        val a = slotZipFile(context, slotId).delete()
+        val b = slotMetaFile(context, slotId).delete()
+        return a || b
+    }
+
+    fun shareSavedSlot(context: Context, slot: SavedSkinSlot): Result<Uri> = runCatching {
+        val src = slotZipFile(context, slot.id)
+        require(src.isFile) { "该本地皮肤文件不存在" }
+        val shareDir = File(context.cacheDir, "stats_share").apply { mkdirs() }
+        shareDir.listFiles { f -> f.isFile && f.name.startsWith("cjime-skin-") && f.name.endsWith(".zip") }
+            ?.forEach { it.delete() }
+        val dst = File(shareDir, suggestedFileName(slot.name))
+        src.copyTo(dst, overwrite = true)
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", dst)
     }
 
     internal fun referencedSkinImageNames(style: KeyCustomStyleConfig): Set<String> = linkedSetOf<String>().apply {

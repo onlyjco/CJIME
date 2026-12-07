@@ -255,10 +255,6 @@ fun KeyboardLayout(
         cellWidthDp = splitCellDp,
         hasCustomLayout = letterLayout != null,
         isSplit = false,
-        physicalTargetCellDp = physicalTargetCellDp,
-        stagger = LocalKeyboardInputPreferences.current.let {
-            resolvedQwertyStagger(it.qwertyStagger, it.qwertyStaggerCustom, splitCellDp, physicalTargetCellDp)
-        },
     )
     // xime.custom.yaml keyboard.<section>.geometry：第二行缩进、删除键份数、Shift 开关和份数，写了哪项换哪项。
     // 方案换用应用内自定义布局时同样生效。
@@ -1071,6 +1067,8 @@ fun KeyboardLayout(
                                         onCommitText = onCommitText,
                                         onKeyPress = onKeyPress,
                                         onGestureAction = onGestureAction,
+                                        letterLongPressDefault = inputPrefs.letterLongPressDefault,
+                                        hideVowelAccents = inputPrefs.letterLongPressHideVowelAccents,
                                     )
                                     val longPressLabels = longPressMenu?.items
 
@@ -1885,6 +1883,8 @@ fun KeyboardRowWithConfig(
                 onCommitText = onCommitText,
                 onKeyPress = onKeyPress,
                 onGestureAction = onGestureAction,
+                letterLongPressDefault = inputPrefs.letterLongPressDefault,
+                hideVowelAccents = inputPrefs.letterLongPressHideVowelAccents,
             )
             val longPressLabels = longPressMenu?.items
 
@@ -2308,6 +2308,8 @@ fun CompactKeyboardRowWithConfig(
                 onCommitText = onCommitText,
                 onKeyPress = onKeyPress,
                 onGestureAction = onGestureAction,
+                letterLongPressDefault = inputPrefs.letterLongPressDefault,
+                hideVowelAccents = inputPrefs.letterLongPressHideVowelAccents,
             )
             val longPressLabels = longPressMenu?.items
 
@@ -2451,6 +2453,8 @@ internal fun resolveLetterKeyLongPressMenu(
     onCommitText: ((String) -> Unit)?,
     onKeyPress: (String) -> Unit,
     onGestureAction: ((GestureAction, String) -> Unit)?,
+    letterLongPressDefault: LetterLongPressDefault = LetterLongPressDefault.UPPERCASE,
+    hideVowelAccents: Boolean = false,
 ): LetterLongPressMenu? {
     val accentLetters = KeysConfigHelper.longPressLetters(isAsciiMode)
     if (!letterLongPressMenuAllowed(key, letterLongPressMenuEnabled || accentLetters.isNotEmpty())) return null
@@ -2495,17 +2499,23 @@ internal fun resolveLetterKeyLongPressMenu(
 
         val upper = lowerChar.uppercaseChar().toString()
         actions[upper] = { commitLongPressChoice(upper, onCommitText, onKeyPress) }
-        val leftTones = leftPinyinTones(lowerChar)
-        val rightTones = rightPinyinTones(lowerChar)
+        val leftTones = if (hideVowelAccents) emptyList() else leftPinyinTones(lowerChar)
+        val rightTones = if (hideVowelAccents) emptyList() else rightPinyinTones(lowerChar)
         (leftTones + rightTones).forEach { tone ->
             actions[tone] = { commitLongPressChoice(tone, onCommitText, onKeyPress) }
         }
         val leftItems = leftTones.reversed() + listOfNotNull(bottomLabel)
         val rightItems = listOfNotNull(topLabel) + rightTones
         val items = leftItems + upper + rightItems
+        val preferredLabel = when (letterLongPressDefault) {
+            LetterLongPressDefault.UPPERCASE -> upper
+            LetterLongPressDefault.TOP_CORNER -> topLabel ?: upper
+            LetterLongPressDefault.BOTTOM_CORNER -> bottomLabel ?: upper
+        }
+        val defaultIdx = items.indexOf(preferredLabel).takeIf { it >= 0 } ?: leftItems.size
         return LetterLongPressMenu(
             items = items,
-            defaultIndex = leftItems.size,
+            defaultIndex = defaultIdx,
             onSelect = { selected -> actions[selected]?.invoke() },
         )
     }

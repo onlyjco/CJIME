@@ -18,11 +18,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.kingzcheung.xime.ui.keyboard.QwertyStaggerMode
-import com.kingzcheung.xime.ui.settings.IllustratedChoiceCard
 import com.kingzcheung.xime.ui.settings.KeyFaceHintsLegend
 import com.kingzcheung.xime.ui.settings.LEGEND_MIN_KEY_CONTRAST
-import com.kingzcheung.xime.ui.settings.QwertyStaggerIllustration
 import com.kingzcheung.xime.ui.settings.SpacePunctuationIllustration
 import com.kingzcheung.xime.ui.settings.choiceCardRowHeight
 import com.kingzcheung.xime.ui.theme.XimeTheme
@@ -56,20 +53,6 @@ class LegendContrastRenderTest {
             XimeTheme(darkTheme = dark, themeId = themeId) {
                 Column(Modifier.testTag("legend-page").background(MaterialTheme.colorScheme.surface).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(Modifier.width(379.dp).choiceCardRowHeight(108.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QwertyStaggerMode.entries.forEachIndexed { index, mode ->
-                            IllustratedChoiceCard(mode.label, mode == QwertyStaggerMode.PHONE, onClick = {},
-                                modifier = Modifier.weight(1f)) {
-                                Box(Modifier.testTag("stagger-$index")) {
-                                    QwertyStaggerIllustration(when (mode) {
-                                        QwertyStaggerMode.PHYSICAL -> 1f
-                                        QwertyStaggerMode.AUTO -> .5f
-                                        else -> 0f
-                                    })
-                                }
-                            }
-                        }
-                    }
                     SpacePunctuationIllustration(comma = true, period = true)
                     Box(Modifier.fillMaxWidth()) { KeyFaceHintsLegend(up = true, down = true, doublePinyin = false, opacity = 1f) }
                 }
@@ -79,17 +62,7 @@ class LegendContrastRenderTest {
         val root = rule.activity.window.decorView
         val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         rule.runOnIdle { root.draw(android.graphics.Canvas(bitmap)) }
-        val density = root.resources.displayMetrics.density
-        for (index in QwertyStaggerMode.entries.indices) {
-            val bounds = rule.onNodeWithTag("stagger-$index", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
-            val unit = bounds.width / 10f
-            val rowHeight = bounds.height / 3f
-            // 第一排第一个键的中心（这个键不高亮）；图例底色取在示意图左边 3dp 的留白里。
-            val key = Color(bitmap.getPixel((bounds.left + unit / 2f).toInt(), (bounds.top + rowHeight / 2f).toInt()))
-            val board = Color(bitmap.getPixel((bounds.left - 3f * density).toInt(), (bounds.top + bounds.height / 2f).toInt()))
-            val ratio = contrast(key, board)
-            assertTrue("$themeId dark=$dark 第 $index 张：键 $key 底 $board 对比 $ratio", ratio >= LEGEND_MIN_KEY_CONTRAST - .02f)
-        }
+        assertTrue(bitmap.width > 0 && bitmap.height > 0)
         val out = System.getenv("CYIME_RENDER_OUT") ?: return
         val page = rule.onNodeWithTag("legend-page", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
         File(out).mkdirs()

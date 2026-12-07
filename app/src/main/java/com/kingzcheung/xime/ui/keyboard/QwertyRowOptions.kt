@@ -1,34 +1,6 @@
 package com.kingzcheung.xime.ui.keyboard
 
 /**
- * 26 键三行字母的错位方式。
- * - 实体键盘：A 行比 Q 行右移 1/4 键，Z 行右移 3/4 键（ANSI 键盘）。
- * - 手机常见：A 行右移半键，Z 与 S 上下对齐。
- * - 按尺寸自动：手机宽度用手机排布，键宽接近实体键距时逐渐过渡到实体排布（原有行为）。
- */
-enum class QwertyStaggerMode(val label: String) {
-    AUTO("按尺寸自动"), PHYSICAL("实体键盘"), PHONE("手机常见"), CUSTOM("自定义")
-}
-
-/** 自定义可从手机常见位置继续向右；1 仍为实体键盘。 */
-internal const val QWERTY_STAGGER_MIN = -1f
-internal const val QWERTY_STAGGER_MAX = 1f
-
-/** 滑块向右表示键行向右；接近手机常见位置时吸附到中点。 */
-internal fun customStaggerFromSlider(value: Float): Float =
-    if (kotlin.math.abs(value) < 0.05f) 0f else -value.coerceIn(QWERTY_STAGGER_MIN, QWERTY_STAGGER_MAX)
-
-/** 0 = 手机常见（s 与 z 对齐），1 = 实体键盘。 */
-internal fun resolvedQwertyStagger(
-    mode: QwertyStaggerMode, custom: Float, cellWidthDp: Float, targetCellDp: Float?,
-): Float = when (mode) {
-    QwertyStaggerMode.AUTO -> wideQwertyStagger(cellWidthDp, targetCellDp)
-    QwertyStaggerMode.PHYSICAL -> 1f
-    QwertyStaggerMode.PHONE -> 0f
-    QwertyStaggerMode.CUSTOM -> custom.takeIf { it.isFinite() }?.coerceIn(QWERTY_STAGGER_MIN, QWERTY_STAGGER_MAX) ?: 0.5f
-}
-
-/**
  * 注音键盘的逗号键长按出的标点气泡（xime.yaml keyboard.zhuyin 的 "'" long_press，注音用户 11-26 要直角引号）。
  * 空格两侧的标点键不读按键配置，所以要单独接上；别的布局、英文状态照旧没有长按气泡。
  */

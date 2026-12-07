@@ -1341,7 +1341,8 @@ local function render_parts(env, parts, seg)
       -- cap the mixed candidate at #2 so it never hijacks the natural Chinese sentence (#1).
       local _, kind = convert_cached(env, part.check, seg)
       if kind ~= "sentence" and kind ~= "completion" and kind ~= false then
-        if part.from_mem or env.double_pinyin or (#part.check >= 6 and kind == "user_phrase") then
+        local dp_mid_short_phrase = env.double_pinyin and not part.from_mem and #part.check <= 4 and #parts >= 3
+        if not dp_mid_short_phrase and (part.from_mem or env.double_pinyin or (#part.check >= 6 and kind == "user_phrase")) then
           demote = true
         else
           return nil

@@ -225,15 +225,25 @@ internal fun FuzzyPinyinSection() {
     var enabled by remember { mutableStateOf(SpellingPatches.fuzzy(context)) }
     var doublePinyin by remember { mutableStateOf(SpellingPatches.fuzzyDoublePinyin(context)) }
     var t9Digits by remember { mutableStateOf(SpellingPatches.fuzzyT9Digits(context)) }
+    var equalWeight by remember { mutableStateOf(SpellingPatches.fuzzyEqualWeight(context)) }
     // 现在打的是双拼而开关关着：下面各组对双拼不起作用（10-31 反馈小鹤 bkgr 出不来宾馆）。
     val usingDoublePinyin = remember { runCatching { SpellingPatches.usingDoublePinyin(context) }.getOrDefault(false) }
     // 「模糊音也用于双拼」默认开；11-01 起只给关掉过它的人显示，好让他们开回来（用户 11-01 批准）。
     val showDoublePinyinSwitch = remember { !doublePinyin }
     Column(Modifier.settingsSearchAnchor("模糊音")) {
         SettingsSection(title = "模糊音", content = {
-            Text("九键点左侧读音时，颜色浅的是相近读音。14 键双拼不适用。",
+            Text("同时作用于全拼与双拼；九键点左侧读音时，颜色浅的是相近读音。14 键双拼不适用。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            SettingsToggleItem(Icons.TwoTone.Hearing, "模糊音与精确音同权",
+                "开启后由词频和上下文决定首位（如 yin gai 优先出「应该」）；关闭时精确读音优先",
+                checked = equalWeight, onCheckedChange = { on ->
+                    SpellingPatches.setFuzzyEqualWeight(context, on)
+                    equalWeight = on
+                    scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
+                },
+                lockMessage = if (enabled.isEmpty()) "下面至少开一组才起作用" else null)
+            HorizontalDivider()
             // 用户 11-02：九键按数字也模糊很耗性能，做成开关、默认关，开关和每组下面写实测代价，卡了自己关。
             SettingsToggleItem(Icons.TwoTone.Hearing, "九键按数字也模糊",
                 "九键按数字时也用下面开着的模糊音，开得越多越慢",
@@ -275,82 +285,6 @@ internal fun FuzzyPinyinSection() {
                     })
             }
         })
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun QwertyStaggerSettings(
-    settings: com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences,
-    onChange: (com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences) -> Unit,
-) {
-    val modes = com.kingzcheung.xime.ui.keyboard.QwertyStaggerMode.entries
-    Column(Modifier.settingsSearchAnchor("三行字母错位").padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("三行字母错位", style = MaterialTheme.typography.titleSmall)
-        Text("三行字母左右错开的方式", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.fillMaxWidth().choiceCardRowHeight(108.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            modes.forEach { mode ->
-                IllustratedChoiceCard(mode.label, settings.qwertyStagger == mode,
-                    onClick = { onChange(settings.copy(qwertyStagger = mode)) },
-                    modifier = Modifier.weight(1f), tag = "qwerty-stagger:${mode.name}") {
-                    QwertyStaggerIllustration(when (mode) {
-                        com.kingzcheung.xime.ui.keyboard.QwertyStaggerMode.PHYSICAL -> 1f
-                        com.kingzcheung.xime.ui.keyboard.QwertyStaggerMode.PHONE -> 0f
-                        com.kingzcheung.xime.ui.keyboard.QwertyStaggerMode.CUSTOM -> settings.qwertyStaggerCustom
-                        com.kingzcheung.xime.ui.keyboard.QwertyStaggerMode.AUTO -> 0.5f
-                    })
-                }
-            }
-        }
-        if (settings.qwertyStagger == com.kingzcheung.xime.ui.keyboard.QwertyStaggerMode.CUSTOM) {
-            var custom by remember(settings.qwertyStaggerCustom) { mutableStateOf(settings.qwertyStaggerCustom) }
-            var sliderWidth by remember { mutableIntStateOf(0) }
-            var draggingEdge by remember { mutableStateOf<Float?>(null) }
-            val currentSettings by rememberUpdatedState(settings)
-            val currentOnChange by rememberUpdatedState(onChange)
-            fun Modifier.edgeDrag(endpoint: Float): Modifier {
-                if (draggingEdge != endpoint && kotlin.math.abs(-custom - endpoint) > 0.0001f) return this
-                return pointerInput(sliderWidth, endpoint) {
-                    var sliderValue = endpoint
-                    detectHorizontalDragGestures(
-                        onDragStart = { draggingEdge = endpoint; sliderValue = -custom },
-                        onHorizontalDrag = { change, distance ->
-                            if (sliderWidth > 0) {
-                                sliderValue = (sliderValue + 2f * distance / sliderWidth).coerceIn(-1f, 1f)
-                                custom = com.kingzcheung.xime.ui.keyboard.customStaggerFromSlider(sliderValue)
-                                change.consume()
-                            }
-                        },
-                        onDragEnd = {
-                            currentOnChange(currentSettings.copy(qwertyStaggerCustom = custom))
-                            draggingEdge = null
-                        },
-                        onDragCancel = { draggingEdge = null },
-                    )
-                }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Box(Modifier.height(48.dp).edgeDrag(-1f), contentAlignment = Alignment.Center) {
-                    Text("向左", style = MaterialTheme.typography.bodySmall)
-                }
-                Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Slider(value = -custom, onValueChange = { custom = com.kingzcheung.xime.ui.keyboard.customStaggerFromSlider(it) },
-                            onValueChangeFinished = { onChange(settings.copy(qwertyStaggerCustom = custom)) },
-                            valueRange = com.kingzcheung.xime.ui.keyboard.QWERTY_STAGGER_MIN..com.kingzcheung.xime.ui.keyboard.QWERTY_STAGGER_MAX,
-                            track = { sliderState -> SliderDefaults.Track(sliderState = sliderState, drawStopIndicator = {}) },
-                            modifier = Modifier.fillMaxWidth().onSizeChanged { sliderWidth = it.width }.testTag("qwerty-stagger-custom"))
-                        Box(Modifier.size(4.dp).background(MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
-                    }
-                    Text("S 与 Z 对齐", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Box(Modifier.height(48.dp).edgeDrag(1f), contentAlignment = Alignment.Center) {
-                    Text("向右", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
     }
 }
 

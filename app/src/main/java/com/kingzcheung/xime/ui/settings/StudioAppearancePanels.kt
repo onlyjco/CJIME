@@ -825,6 +825,7 @@ internal fun StudioSkinImagesPanel(
     customStyle: KeyCustomStyleConfig,
     onExportSkin: (() -> Unit)? = null,
     onImportSkin: (() -> Unit)? = null,
+    onAppliedSlot: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val skins = customStyle.skinImages
@@ -926,47 +927,14 @@ internal fun StudioSkinImagesPanel(
     }
 
     if (onExportSkin != null || onImportSkin != null) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("自定义皮肤包（.zip）", style = MaterialTheme.typography.labelLarge)
-                Text(
-                    "可将配色、贴图、圆角与自定义字体打包分享给他人，或直接导入他人分享的皮肤包。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (onImportSkin != null) {
-                        OutlinedButton(
-                            onClick = onImportSkin,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        ) {
-                            Text("导入皮肤包", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    if (onExportSkin != null) {
-                        FilledTonalButton(
-                            onClick = onExportSkin,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        ) {
-                            Text("导出 / 分享", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-        }
+        SavedSkinSlotsCard(
+            context = context,
+            isDark = isDark,
+            customStyle = customStyle,
+            onExportSkin = onExportSkin,
+            onImportSkin = onImportSkin,
+            onAppliedSlot = onAppliedSlot,
+        )
     }
 
     Text("自定义键盘背景图（内置裁剪编辑器）", style = MaterialTheme.typography.labelLarge)

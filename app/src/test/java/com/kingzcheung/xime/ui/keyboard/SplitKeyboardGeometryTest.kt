@@ -14,16 +14,14 @@ class SplitKeyboardGeometryTest {
     private val bottom = "zxcvbnm".map { it.toString() }
 
     @Test fun everyKeyAppearsOnceAndRowsSplitAtTheMidline() {
-        for (stagger in listOf(0f, 0.5f, 1f)) {
-            val g = LetterKeyboardFrame(listOf(10, 9, 7)).geometry(1f, stagger)
-            val counts = listOf(
-                SplitKeyboardGeometry.leftCount(top, 0f, false),
-                SplitKeyboardGeometry.leftCount(middle, g.middleRowInsetDp, false),
-                SplitKeyboardGeometry.leftCount(bottom, g.outerKeyWeight, false),
-            )
-            // qwert|yuiop, asdfg|hjkl, zxcv|bnm：没有重复的 g / v。
-            assertEquals("stagger=$stagger", listOf(5, 5, 4), counts)
-        }
+        val g = LetterKeyboardFrame(listOf(10, 9, 7)).geometry(1f)
+        val counts = listOf(
+            SplitKeyboardGeometry.leftCount(top, 0f, false),
+            SplitKeyboardGeometry.leftCount(middle, g.middleRowInsetDp, false),
+            SplitKeyboardGeometry.leftCount(bottom, g.outerKeyWeight, false),
+        )
+        // qwert|yuiop, asdfg|hjkl, zxcv|bnm：没有重复的 g / v。
+        assertEquals(listOf(5, 5, 4), counts)
     }
 
     /** 屏幕太窄（手机竖屏）时分体自动用完整键盘；手机横屏、平板竖屏和横屏照旧分体（用户 11-05）。 */
@@ -53,7 +51,7 @@ class SplitKeyboardGeometryTest {
     }
 
     @Test fun gapKeepsEachHalfIdenticalToTheNormalKeyboard() {
-        val g = LetterKeyboardFrame(listOf(10, 9, 7)).geometry(1f, 1f)
+        val g = LetterKeyboardFrame(listOf(10, 9, 7)).geometry(1f)
         val gap = 3.2f
         fun centers(keys: List<String>, start: Float, split: Int) = keys.indices.map { i ->
             start + i + 0.5f + if (split in 0..i) gap else 0f
@@ -140,33 +138,31 @@ class SplitKeyboardGeometryTest {
     /** 「右半边也放 G 键」：右半 g h j k l 与 y u i o p 上下对齐，左半和中缝不动，总宽不变。 */
     @Test fun rightGLinesUpUnderYuiopAndKeepsTheGap() {
         val width = 600f
-        for (stagger in listOf(0f, 0.5f, 1f)) {
-            val g = LetterKeyboardFrame(listOf(10, 9, 7)).geometry(1f, stagger)
-            val gap = 120f
-            val unit = (width - gap) / 10f
-            val start = g.middleRowInsetDp * unit
-            val end = g.middleRowEndInsetDp * unit
-            val split = SplitKeyboardGeometry.leftCount(middle, g.middleRowInsetDp, false)
-            val row = SplitKeyboardGeometry.homeRowWithRightG(middle, split, true, gap, end, unit)
-            assertEquals("asdfgghjkl".map { it.toString() }, row.keys)
-            assertEquals(5, row.mirrorIndex)
-            assertEquals(0f, row.endInset, 0.0001f)
-            val (topKeys, topGap) = layoutRow(top, 0f, unit, 5, gap, 0f)
-            val (plainKeys, plainGap) = layoutRow(middle, start, unit, split, gap, end)
-            val (keys, rowGap) = layoutRow(row.keys, start, unit, split, row.gap, row.endInset)
-            // 左半 a s d f g 位置不变。
-            (0 until 5).forEach { i -> assertEquals(plainKeys[i], keys[i]) }
-            // 右半五键正好在 y u i o p 下面，l 的右边就是行尾。
-            (5 until 10).forEach { i ->
-                assertEquals("stagger=$stagger ${keys[i].first}", topKeys[i].second, keys[i].second, 0.001f)
-                assertEquals(topKeys[i].third, keys[i].third, 0.001f)
-            }
-            assertEquals(width, keys.last().third + row.endInset, 0.001f)
-            // 缝的左边不变，右边与上一排一致：中缝矩形（各行缝的公共部分）不变。
-            assertEquals(plainGap!!.first, rowGap!!.first, 0.001f)
-            assertEquals(topGap!!.second, rowGap.second, 0.001f)
-            assertTrue(rowGap.second <= plainGap.second + 0.001f)
+        val g = LetterKeyboardFrame(listOf(10, 9, 7)).geometry(1f)
+        val gap = 120f
+        val unit = (width - gap) / 10f
+        val start = g.middleRowInsetDp * unit
+        val end = g.middleRowEndInsetDp * unit
+        val split = SplitKeyboardGeometry.leftCount(middle, g.middleRowInsetDp, false)
+        val row = SplitKeyboardGeometry.homeRowWithRightG(middle, split, true, gap, end, unit)
+        assertEquals("asdfgghjkl".map { it.toString() }, row.keys)
+        assertEquals(5, row.mirrorIndex)
+        assertEquals(0f, row.endInset, 0.0001f)
+        val (topKeys, topGap) = layoutRow(top, 0f, unit, 5, gap, 0f)
+        val (plainKeys, plainGap) = layoutRow(middle, start, unit, split, gap, end)
+        val (keys, rowGap) = layoutRow(row.keys, start, unit, split, row.gap, row.endInset)
+        // 左半 a s d f g 位置不变。
+        (0 until 5).forEach { i -> assertEquals(plainKeys[i], keys[i]) }
+        // 右半五键正好在 y u i o p 下面，l 的右边就是行尾。
+        (5 until 10).forEach { i ->
+            assertEquals(keys[i].first, topKeys[i].second, keys[i].second, 0.001f)
+            assertEquals(topKeys[i].third, keys[i].third, 0.001f)
         }
+        assertEquals(width, keys.last().third + row.endInset, 0.001f)
+        // 缝的左边不变，右边与上一排一致：中缝矩形（各行缝的公共部分）不变。
+        assertEquals(plainGap!!.first, rowGap!!.first, 0.001f)
+        assertEquals(topGap!!.second, rowGap.second, 0.001f)
+        assertTrue(rowGap.second <= plainGap.second + 0.001f)
     }
 
     /** 选项关着、不分体、14 键、十键中排、缝太窄：原样返回，键、缝宽、行尾留白一个都不变。 */

@@ -25,6 +25,11 @@ object SpellingPatches {
      */
     const val FUZZY_T9_DIGITS_KEY = "fuzzy_pinyin_t9_digits"
     /**
+     * 模糊音与精确音同权（默认关）：关闭时用 fuzz/ 降权以保证精确读音优先；
+     * 开启后改用 derive/，让词频和长句上下文决定首位（如双拼 yin gai 优先出「应该」）。
+     */
+    const val FUZZY_EQUAL_WEIGHT_KEY = "fuzzy_pinyin_equal_weight"
+    /**
      * 打双拼时编码显示打的键（ul pb），不换回全拼（shuang pin）。默认显示双拼键，保留已保存的选择。
      * 26 键写方案补丁清空编码显示规则；九键在 [com.kingzcheung.xime.rime.RimeEngine] 显示层把读音换成双拼键。
      * 14 键和自建合并键布局上的双拼本来就显示双拼键，不受影响。
@@ -125,6 +130,13 @@ object SpellingPatches {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(FUZZY_T9_DIGITS_KEY, enabled).apply()
     }
 
+    fun fuzzyEqualWeight(context: Context): Boolean =
+        SettingsPreferences.getPrefsPublic(context).getBoolean(FUZZY_EQUAL_WEIGHT_KEY, false)
+
+    fun setFuzzyEqualWeight(context: Context, enabled: Boolean) {
+        SettingsPreferences.getPrefsPublic(context).edit().putBoolean(FUZZY_EQUAL_WEIGHT_KEY, enabled).apply()
+    }
+
     fun doublePinyinRawPreedit(context: Context): Boolean =
         SettingsPreferences.getPrefsPublic(context).getBoolean(DOUBLE_PINYIN_RAW_PREEDIT_KEY, true)
 
@@ -133,7 +145,7 @@ object SpellingPatches {
     }
 
     fun strokeGlyphPreedit(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(STROKE_GLYPH_PREEDIT_KEY, false)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(STROKE_GLYPH_PREEDIT_KEY, true)
     fun setStrokeGlyphPreedit(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(STROKE_GLYPH_PREEDIT_KEY, enabled).apply()
     }
@@ -242,6 +254,7 @@ object SpellingPatches {
         val correction = doublePinyinCorrection(context)
         val doublePinyinFuzzy = if (fuzzyDoublePinyin(context)) fuzzy else emptySet()
         val t9Digits = fuzzyT9Digits(context)
+        val fuzzyEqual = fuzzyEqualWeight(context)
         val rawPreedit = doublePinyinRawPreedit(context)
         val strokeGlyphs = strokeGlyphPreedit(context)
         val typos = enabledTypos(context)
@@ -253,7 +266,7 @@ object SpellingPatches {
         for (id in fullPinyin) {
             changed = write(rimeDir, id) { schema ->
                 // 三种都开着（默认）时不读方案文件：什么都不写，同以前。
-                listOf(fuzzyPart(schema, fuzzy) ?: return@write null) +
+                listOf(fuzzyPart(schema, fuzzy, fuzzyEqual) ?: return@write null) +
                     (if (typos.size == Typo.entries.size) emptyList<Part>() else typoParts(schema(), typos)) +
                     Part(LEAD_BIAS, leadLines(schema, lead))
             } || changed
@@ -265,14 +278,14 @@ object SpellingPatches {
         for (id in otherFullPinyinSchemas(rimeDir, fullPinyin.toSet())) {
             val correctionParts = if (InputProfiles.describe(id).layout.kind == LayoutKind.ALPHABETIC) importedCorrectionParts(lead) else emptyList()
             changed = write(rimeDir, id) { schema ->
-                if (correctionParts.isEmpty()) listOf(fuzzyPart(schema, fuzzy) ?: return@write null)
-                else listOfNotNull(fuzzyPart(schema, fuzzy)) + correctionParts
+                if (correctionParts.isEmpty()) listOf(fuzzyPart(schema, fuzzy, fuzzyEqual) ?: return@write null)
+                else listOfNotNull(fuzzyPart(schema, fuzzy, fuzzyEqual)) + correctionParts
             } || changed
         }
         // 双拼：拼写规则先按全拼派生模糊音，再换成双拼编码（同雾凇双拼方案注释里的位置），所以两段写在同一个文件里。
         for (id in doublePinyinSchemas(context)) {
             changed = write(rimeDir, id) { schema ->
-                listOf(fuzzyPart(schema, doublePinyinFuzzy) ?: return@write null,
+                listOf(fuzzyPart(schema, doublePinyinFuzzy, fuzzyEqual) ?: return@write null,
                     Part(CORRECTION, if (correction) listOf("\"$CORRECTION\": true") else emptyList()),
                     Part(LEAD_BIAS, leadLines(schema, lead)),
                     Part(PREEDIT_FORMAT, if (rawPreedit) rawPreeditLines(preeditFormatOf(schema()).orEmpty()) else emptyList())) +
@@ -281,10 +294,10 @@ object SpellingPatches {
         }
         for (id in doublePinyinK14Schemas(context) + doublePinyinLayoutVariants(rimeDir)) {
             changed = write(rimeDir, id) { schema ->
-                listOf(fuzzyPart(schema, doublePinyinFuzzy) ?: return@write null)
+                listOf(fuzzyPart(schema, doublePinyinFuzzy, fuzzyEqual) ?: return@write null)
             } || changed
         }
-        // 笔画：关着（默认）时什么都不写，方案自己显示 h s p n z。
+        // 笔画：默认显示一丨丿丶乛；关闭时恢复方案默认的 h s p n z。
         changed = write(rimeDir, STROKE_SCHEMA) { _ -> strokeGlyphParts(strokeGlyphs) } || changed
         for (file in rimeDir.listFiles().orEmpty()) {
             if (!file.isFile || !file.name.endsWith(".schema.yaml")) continue
@@ -300,9 +313,9 @@ object SpellingPatches {
             changed = write(rimeDir, id) { schema ->
                 val lines = if (groups.isEmpty()) emptyList() else {
                     val algebra = algebraOf(schema()) ?: return@write null
-                    val near = if (doubleScheme == null) groups.flatMap { g -> g.rules.map { it.replaceFirst("derive/", "fuzz/") } }
+                    val near = if (doubleScheme == null) groups.flatMap { g -> if (fuzzyEqual) g.rules else g.penalized }
                         else NineKeyFuzzyReadings.doubleRules(doubleScheme, groups)
-                    algebraLines(nineKeyRules(algebra, groups, near, t9Digits))
+                    algebraLines(nineKeyRules(algebra, groups, near, t9Digits, fuzzyEqual))
                 }
                 listOf(Part(ALGEBRA, lines), Part("t9/left_panel_mode",
                     if (doubleScheme != null && groups.isNotEmpty()) listOf("\"t9/left_panel_mode\": pinyin") else emptyList()),
@@ -317,8 +330,8 @@ object SpellingPatches {
      * [digits] 开着时再把各组派生排在最前（同 26 键全拼、双拼的位置），先派生出近音拼音再换成数字，按数字就模糊。
      * 这一段也降权（fuzz，同 26 键）：原来写 derive，近音和打准的同权，只比词频。
      */
-    internal fun nineKeyRules(algebra: List<String>, groups: Set<Fuzzy>, near: List<String>, digits: Boolean): List<String> =
-        (if (digits) erasedFirst(algebra, groups.flatMap { it.penalized }) else emptyList()) + algebra + near
+    internal fun nineKeyRules(algebra: List<String>, groups: Set<Fuzzy>, near: List<String>, digits: Boolean, equalWeight: Boolean = false): List<String> =
+        (if (digits) erasedFirst(algebra, groups.flatMap { if (equalWeight) it.rules else it.penalized }) else emptyList()) + algebra + near
 
     /**
      * 关掉的纠错写成补丁：只写方案里本来开着的键（雾凇和由它生成的字母排列、自建布局），14 键等没有这些键的方案不写，
@@ -430,12 +443,12 @@ object SpellingPatches {
     internal class Part(val key: String, val lines: List<String>)
 
     /** 读不出方案的拼写规则时为 null（整个文件保持原样）。 */
-    private fun fuzzyPart(schema: () -> String, fuzzy: Set<Fuzzy>): Part? =
-        if (fuzzy.isEmpty()) Part(ALGEBRA, emptyList()) else algebraOf(schema())?.let { Part(ALGEBRA, fuzzyLines(it, fuzzy)) }
+    private fun fuzzyPart(schema: () -> String, fuzzy: Set<Fuzzy>, equalWeight: Boolean = false): Part? =
+        if (fuzzy.isEmpty()) Part(ALGEBRA, emptyList()) else algebraOf(schema())?.let { Part(ALGEBRA, fuzzyLines(it, fuzzy, equalWeight)) }
 
     /** 补丁内容：模糊音派生排在原有拼写规则前面（同雾凇注释的位置），整张规则表一起写。 */
-    internal fun fuzzyLines(algebra: List<String>, items: Set<Fuzzy>): List<String> =
-        algebraLines(erasedFirst(algebra, items.flatMap { it.penalized }) + algebra)
+    internal fun fuzzyLines(algebra: List<String>, items: Set<Fuzzy>, equalWeight: Boolean = false): List<String> =
+        algebraLines(erasedFirst(algebra, items.flatMap { if (equalWeight) it.rules else it.penalized }) + algebra)
 
     /**
      * 模糊音前面先跑一遍方案自己删音节的规则（还是拼音时的那些 erase，即第一条 xform/xlit 之前的），原处照留。

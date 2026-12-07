@@ -143,31 +143,16 @@ internal data class LetterRowGeometry(
     val bottomLetterWeight: Float = 7f,
 )
 
-/** Keep the existing compact range. Its 2x phone spacing endpoint (68.8dp) is
- * calibrated against the user's rounded tablet default pitch (98.4dp), not a new device category. */
-internal fun wideQwertyStagger(cellWidthDp: Float, targetCellWidthDp: Float?): Float {
-    if (!cellWidthDp.isFinite() || targetCellWidthDp == null ||
-        !targetCellWidthDp.isFinite() || targetCellWidthDp <= 0f) return 0f
-    val start = targetCellWidthDp *
-        (KeyVisualPolicy.Qwerty.referenceCellWidth * KeyVisualPolicy.ScaleMax / CALIBRATED_QWERTY_REFERENCE_CELL_DP)
-    val fraction = ((cellWidthDp - start) / (targetCellWidthDp - start)).coerceIn(0f, 1f)
-    return fraction * fraction * (3f - 2f * fraction)
-}
-
-/** Every complete alphabetic derivative uses the same frame; split retains its two-panel geometry. */
+/** Every complete alphabetic derivative uses the same symmetric frame; split retains its two-panel geometry. */
 internal fun standardLetterRowGeometry(
     keyRows: List<List<String>>,
     cellWidthDp: Float,
     @Suppress("UNUSED_PARAMETER") hasCustomLayout: Boolean,
     isSplit: Boolean,
-    physicalTargetCellDp: Float? = null,
-    /** 用户选定的错位（见 [QwertyStaggerMode]）；null 时按尺寸自动。 */
-    stagger: Float? = null,
 ): LetterRowGeometry? {
     if (isSplit || !cellWidthDp.isFinite() || cellWidthDp <= 0f) return null
     if (isHoneycomb(keyRows)) return HoneycombRowGeometry
-    return letterKeyboardFrame(keyRows)?.geometry(cellWidthDp,
-        stagger ?: wideQwertyStagger(cellWidthDp, physicalTargetCellDp))
+    return letterKeyboardFrame(keyRows)?.geometry(cellWidthDp)
 }
 
 /**

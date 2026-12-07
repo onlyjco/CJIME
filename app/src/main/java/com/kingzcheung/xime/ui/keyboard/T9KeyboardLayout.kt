@@ -1098,9 +1098,9 @@ internal fun T9DigitKey(
             glideKeys[digit.single()] = dragSpace.bounds(it)
         },
         onPress = { currentOnPress?.invoke() },
-        // 九键长按跟设置卡走：「滑动＋字母气泡」弹「大写 数字 小写」一排、数字默认对准按键；拂动模式长按出数字。
-        longPressItems = if (flick) shownItems else if (inputPreferences.letterLongPressMenu) menuItems else emptyList(),
-        longPressDefaultIndex = if (flick || !inputPreferences.letterLongPressMenu) -1 else menuItems.indexOf(digit),
+        // 九键长按：拂动模式走拂动字母，滑行模式保留数字长按，普通九键跟随字母长按菜单设置（默认选中数字，松手即输入数字、左右滑选字母）。
+        longPressItems = if (flick) shownItems else if (inputPreferences.letterLongPressMenu && glideKeys == null) menuItems else emptyList(),
+        longPressDefaultIndex = if (flick || !inputPreferences.letterLongPressMenu || glideKeys != null) -1 else menuItems.indexOf(digit),
         onLongPressSelect = { item -> if (flick) currentOnLongPressSelect?.invoke(itemValue(item)) else pickMenuItem(item) },
         // Four-letter keys: P/S on the left/right, Q/R up/down (user layout, 2026-10-18); three letters go left/up/right.
         flickLetters = if (!flick) null else if (shownItems.size == 4)

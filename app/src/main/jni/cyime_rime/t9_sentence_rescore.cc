@@ -1313,16 +1313,48 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     };
     auto effective_near_penalty = [&](const Sentence& sentence) -> double {
       double penalty = 0.0;
-      for (const DictEntry& word : sentence.components()) {
-        if (!word.near_homophone) continue;
-        uint32_t eff = word.commit_count > 0 ? static_cast<uint32_t>(word.commit_count) : 0;
-        const auto found = personal_counts.find(word.text);
-        if (found != personal_counts.end() && found->second > eff) eff = found->second;
-        if (eff == 0) {
-          penalty += near_penalty;
-        } else {
-          penalty += std::max(0.0, near_penalty - 1.5 * std::log1p(static_cast<double>(eff)));
+      const auto& words = sentence.components();
+      const auto& lengths = sentence.word_lengths();
+      const bool has_spans = sentence_graph && lengths.size() == words.size();
+      size_t span_from = 0;
+      for (size_t i = 0; i < words.size(); ++i) {
+        const DictEntry& word = words[i];
+        const size_t span_to = has_spans ? span_from + lengths[i] : 0;
+        if (word.near_homophone) {
+          double base_penalty = near_penalty;
+          if (has_spans) {
+            const auto row = sentence_graph->find(static_cast<int>(span_from));
+            if (row != sentence_graph->end()) {
+              const auto bucket = row->second.find(static_cast<int>(span_to));
+              if (bucket != row->second.end()) {
+                double top_weight = -std::numeric_limits<double>::infinity();
+                for (const auto& entry : bucket->second) {
+                  if (entry->near_homophone) continue;
+                  if (q.enable_correction && q.IsCorrection(entry->code, span_to, span_from)) continue;
+                  if (entry->weight > top_weight) top_weight = entry->weight;
+                }
+                if (std::isfinite(top_weight)) {
+                  const double span_gap = std::max(0.0, top_weight - word.weight);
+                  // Nearly tied high-frequency homophones (e.g. 只管 47832 vs 直观 33059, gap ~0.37)
+                  // get a scaled-down penalty so the LM can choose by context, while rarer 2nd words
+                  // (gap >= 1.5, ~4.5x rarer) keep the full near_penalty guard.
+                  if (span_gap < 1.5) {
+                    base_penalty = near_penalty * (0.20 + 0.80 * (span_gap / 1.5));
+                  }
+                }
+              }
+            }
+          }
+          uint32_t eff = word.commit_count > 0 ? static_cast<uint32_t>(word.commit_count) : 0;
+          const auto found = personal_counts.find(word.text);
+          if (found != personal_counts.end() && found->second > eff) eff = found->second;
+          if (eff == 0) {
+            penalty += base_penalty;
+          } else {
+            penalty += std::max(0.0, base_penalty - 1.5 * std::log1p(static_cast<double>(eff)));
+          }
         }
+        if (has_spans) span_from = span_to;
       }
       return penalty;
     };

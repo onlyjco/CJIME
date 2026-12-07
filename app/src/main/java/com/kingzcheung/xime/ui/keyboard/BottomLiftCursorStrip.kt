@@ -465,15 +465,6 @@ private fun BottomLiftCursorSliderOverlay(
             }
         }
     }
-    val pulseAnim = remember { Animatable(0f) }
-    LaunchedEffect(state.edgeDir, state.edgePulseTick) {
-        if (state.edgeDir == 0) {
-            pulseAnim.snapTo(0f)
-        } else {
-            pulseAnim.snapTo(1f)
-            pulseAnim.animateTo(0.35f, tween(140))
-        }
-    }
     val currentAlpha = alphaAnim.value
     if (currentAlpha <= 0.005f) return
 
@@ -481,7 +472,6 @@ private fun BottomLiftCursorSliderOverlay(
     val anchor = state.anchorFraction?.coerceIn(0f, 1f)
     val selecting = state.holdSelecting
     val edgeDir = state.edgeDir
-    val pulse = pulseAnim.value
 
     Canvas(
         modifier = Modifier
@@ -525,12 +515,11 @@ private fun BottomLiftCursorSliderOverlay(
             }
         }
 
-        // 触边持续移动 / 拖选外圈微光
-        if (selecting || edgeDir != 0) {
-            val haloExpand = (if (edgeDir != 0) 3.5.dp + 2.dp * pulse else 3.dp).toPx()
-            val haloAlpha = if (edgeDir != 0) 0.18f + 0.18f * pulse else 0.22f
+        // 长按拖选外圈微光（触边时不绘制脉冲背景框，避免闪烁）
+        if (selecting) {
+            val haloExpand = 3.dp.toPx()
             drawRoundRect(
-                color = accentColor.copy(alpha = haloAlpha),
+                color = accentColor.copy(alpha = 0.22f),
                 topLeft = Offset(thumbCx - halfThumb - haloExpand, cy - thumbH / 2f - haloExpand),
                 size = Size(thumbW + haloExpand * 2f, thumbH + haloExpand * 2f),
                 cornerRadius = CornerRadius((thumbH + haloExpand * 2f) / 2f, (thumbH + haloExpand * 2f) / 2f),
@@ -550,8 +539,7 @@ private fun BottomLiftCursorSliderOverlay(
             val chevronH = 3.2.dp.toPx()
             val chevronW = 2.6.dp.toPx()
             val strokeW = 1.5.dp.toPx()
-            val cueAlpha = 0.55f + 0.45f * pulse
-            val cueColor = accentColor.copy(alpha = cueAlpha)
+            val cueColor = accentColor.copy(alpha = 0.72f)
             val stroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
             fun drawChevron(tipX: Float, dir: Int) {
                 val tailX = tipX - dir * chevronW
@@ -629,7 +617,6 @@ private fun rememberBottomLiftCursorModifier(
                             while (true) {
                                 currentMove(desiredDir)
                                 SpaceAfterCursorGuard.mark(android.os.SystemClock.uptimeMillis())
-                                sliderState.edgePulseTick++
                                 stepCount++
                                 delay(if (stepCount >= 8) BOTTOM_LIFT_EDGE_FAST_INTERVAL_MS else BOTTOM_LIFT_EDGE_INTERVAL_MS)
                             }

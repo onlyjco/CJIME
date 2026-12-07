@@ -3,6 +3,7 @@ package com.kingzcheung.xime.ui.settings
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,6 +77,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -889,9 +891,6 @@ internal fun VisualEffectsOnlyPanel(context: Context, tick: Int, inputSettings: 
         StudioSwitchRow("键内炫光", "点按时按键表面闪过半秒渐变光效", glowOn) { KeyEffectPreferences.setGlowEnabled(prefs, it) }
         PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.KEY_GLOW)
     }
-    StudioSwitchRow("点按弹出气泡", "点按字母或数字键时在上方弹出放大预览气泡", inputSettings.showPressBubble) {
-        SettingsPreferences.setShowPressBubble(context, it)
-    }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         StudioSwitchRow("键缝动效", "打字、删除、上屏或说话时沿键帽缝隙扩散光效", gapLight.enabled) { enabled ->
             com.kingzcheung.xime.settings.KeyGapLightPreferences.setEnabled(prefs, enabled)
@@ -1438,13 +1437,13 @@ internal fun QwertyStudioTab(
                     var downText by remember(id, english, bottomPunctOverrides) { mutableStateOf(bottomPunctOverrides["down.$id"] ?: defDown) }
 
                     StudioSwitchRow(
-                        if (isComma) "显示底排逗号键" else "显示底排句号键",
-                        "隐藏后空格键会自动加宽",
-                        if (isComma) commaEnabled else periodEnabled,
+                        if (isComma) "隐藏「，」逗号键" else "隐藏「。」句号键",
+                        "隐藏后由空格键自动补宽；仍可在上方预览中点击恢复显示",
+                        if (isComma) !commaEnabled else !periodEnabled,
                         searchAliases = if (isComma) listOf("空格两侧的标点", "空格左侧逗号键") else listOf("空格右侧句号键"),
-                    ) {
-                        if (isComma) inputSettings.copy(qwertyCommaKey = it).save(context)
-                        else inputSettings.copy(qwertyPeriodKey = it).save(context)
+                    ) { hidden ->
+                        if (isComma) inputSettings.copy(qwertyCommaKey = !hidden).save(context)
+                        else inputSettings.copy(qwertyPeriodKey = !hidden).save(context)
                     }
                     OutlinedTextField(
                         value = tapText,
@@ -1763,11 +1762,13 @@ internal fun T9StudioTab(
             selected = inputSettings.t9FlickLetters,
             onClick = { inputSettings.copy(t9FlickLetters = !inputSettings.t9FlickLetters).save(context) },
             label = { Text("九键拂动选字母") },
+            modifier = Modifier.settingsSearchAnchor("拂动选字母", bleed = 4.dp, bleedVertical = 4.dp),
         )
         SettingsChoiceChip(
             selected = inputSettings.flickDirectionDisc,
             onClick = { inputSettings.copy(flickDirectionDisc = !inputSettings.flickDirectionDisc).save(context) },
             label = { Text("拂动方向圆盘") },
+            modifier = Modifier.settingsSearchAnchor("拂动时显示方向圆盘", bleed = 4.dp, bleedVertical = 4.dp),
         )
         SettingsChoiceChip(
             selected = inputSettings.t9GlideTyping,
@@ -1785,26 +1786,21 @@ internal fun T9StudioTab(
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
 
     // 九键交互示意图
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(
+        Modifier.fillMaxWidth().settingsSearchAnchor("九键滑动动作", bleed = 4.dp, bleedVertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         // 左侧符号栏
         val sideSel = active == KeyFunctionTarget.SIDE_T9
-        Surface(
-            modifier = Modifier
-                .weight(1.1f)
-                .height(180.dp)
-                .clickable { selectedFn = KeyFunctionTarget.SIDE_T9.name; selectedT9StyleId = null },
-            shape = RoundedCornerShape(8.dp),
-            color = if (sideSel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-            border = if (sideSel) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceEvenly,
-                modifier = Modifier.padding(vertical = 4.dp),
-            ) {
-                listOf("，", "。", "？", "！").forEach { s -> Text(s, style = MaterialTheme.typography.labelLarge) }
-            }
-        }
+        StudioSideBarPreview(
+            symbols = SideSymbolTarget.T9.resolve(inputSettings.symbolsFor(SideSymbolTarget.T9)).take(4),
+            selected = sideSel,
+            heightDp = 180,
+            customStyle = t9CustomStyle,
+            styleKeyId = "side_t9",
+            isDark = isDark,
+            modifier = Modifier.weight(1.1f),
+        ) { paintOrSelectT9("side_t9") { selectedFn = KeyFunctionTarget.SIDE_T9.name; selectedT9StyleId = null } }
 
         // 中间 3x3 数字键
         Column(Modifier.weight(3.6f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2144,6 +2140,7 @@ internal fun FourteenStudioTab(
             selected = inputSettings.fourteenLetterSwipe,
             onClick = { inputSettings.copy(fourteenLetterSwipe = !inputSettings.fourteenLetterSwipe).save(context) },
             label = { Text("双字母左右滑") },
+            modifier = Modifier.settingsSearchAnchor("左右滑动选字母", bleed = 4.dp, bleedVertical = 4.dp),
         )
     }
 
@@ -2460,13 +2457,13 @@ internal fun FourteenStudioTab(
                     var downText by remember(id, bottomPunctOverrides) { mutableStateOf(bottomPunctOverrides["down.$id"] ?: defDown) }
 
                     StudioSwitchRow(
-                        if (isComma) "显示底排逗号键" else "显示底排句号键",
-                        "隐藏后空格键会自动加宽",
-                        if (isComma) commaEnabled else periodEnabled,
+                        if (isComma) "隐藏「，」逗号键" else "隐藏「。」句号键",
+                        "隐藏后由空格键自动补宽；仍可在上方预览中点击恢复显示",
+                        if (isComma) !commaEnabled else !periodEnabled,
                         searchAliases = if (isComma) listOf("空格两侧的标点", "空格左侧逗号键") else listOf("空格右侧句号键"),
-                    ) {
-                        if (isComma) inputSettings.copy(qwertyCommaKey = it).save(context)
-                        else inputSettings.copy(qwertyPeriodKey = it).save(context)
+                    ) { hidden ->
+                        if (isComma) inputSettings.copy(qwertyCommaKey = !hidden).save(context)
+                        else inputSettings.copy(qwertyPeriodKey = !hidden).save(context)
                     }
                     OutlinedTextField(
                         value = tapText,
@@ -2673,6 +2670,7 @@ internal fun CustomLayoutStudioTab(
             selected = inputSettings.fourteenLetterSwipe,
             onClick = { inputSettings.copy(fourteenLetterSwipe = !inputSettings.fourteenLetterSwipe).save(context) },
             label = { Text("双字母左右滑") },
+            modifier = Modifier.settingsSearchAnchor("左右滑动选字母", bleed = 4.dp, bleedVertical = 4.dp),
         )
     }
 
@@ -3269,25 +3267,15 @@ internal fun NumberKeyboardStudioSection(
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         val sideSel = selectedTarget == "side_number"
-        Surface(
-            modifier = Modifier
-                .weight(1f)
-                .height(178.dp)
-                .clickable { selectedTarget = "side_number" },
-            shape = RoundedCornerShape(8.dp),
-            color = if (sideSel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-            border = if (sideSel) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceEvenly,
-                modifier = Modifier.padding(vertical = 4.dp),
-            ) {
-                SideSymbolTarget.NUMBER.resolve(inputSettings.symbolsFor(SideSymbolTarget.NUMBER)).take(4).forEach { s ->
-                    Text(s, style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
+        StudioSideBarPreview(
+            symbols = SideSymbolTarget.NUMBER.resolve(inputSettings.symbolsFor(SideSymbolTarget.NUMBER)).take(4),
+            selected = sideSel,
+            heightDp = 178,
+            customStyle = customStyle,
+            styleKeyId = "side_number",
+            isDark = isDark,
+            modifier = Modifier.weight(1f),
+        ) { paintOrSelectNumber("side_number") { selectedTarget = "side_number" } }
 
         Column(Modifier.weight(3f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9")).forEach { row ->
@@ -3452,12 +3440,25 @@ internal fun StrokeKeyboardStudioSection(
         )
     }
 
+    val strokeScope = rememberCoroutineScope()
+    var strokeGlyphPreedit by remember(tick) { mutableStateOf(com.kingzcheung.xime.settings.SpellingPatches.strokeGlyphPreedit(context)) }
     ScrollableRowWithHint {
         SettingsChoiceChip(
             selected = inputSettings.strokeMergeZeroIntoEnter,
             onClick = { inputSettings.copy(strokeMergeZeroIntoEnter = !inputSettings.strokeMergeZeroIntoEnter).save(context) },
             label = { Text("去掉 0 键并加高回车") },
             modifier = Modifier.settingsSearchAnchor("笔画去掉 0 键，回车加高", bleed = 4.dp, bleedVertical = 4.dp),
+        )
+        SettingsChoiceChip(
+            selected = strokeGlyphPreedit,
+            onClick = {
+                val next = !strokeGlyphPreedit
+                strokeGlyphPreedit = next
+                com.kingzcheung.xime.settings.SpellingPatches.setStrokeGlyphPreedit(context, next)
+                strokeScope.launch(Dispatchers.IO) { runCatching { com.kingzcheung.xime.settings.SpellingPatches.apply(context) } }
+            },
+            label = { Text("笔画编码显示成 一丨丿丶乛") },
+            modifier = Modifier.settingsSearchAnchor("笔画编码显示成 一丨丿丶乛", bleed = 4.dp, bleedVertical = 4.dp),
         )
     }
 
@@ -3489,25 +3490,25 @@ internal fun StrokeKeyboardStudioSection(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         // 左侧符号栏 + !@#
         Column(Modifier.weight(1.05f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(178.dp)
-                    .clickable { selectedTarget = "side" },
-                shape = RoundedCornerShape(customStyle.resolveCornerRadius(null, 8.dp)),
-                color = if (selectedTarget == "side") MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                border = if (selectedTarget == "side") BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+            StudioSideBarPreview(
+                symbols = SideSymbolTarget.STROKE.resolve(inputSettings.symbolsFor(SideSymbolTarget.STROKE)).take(4),
+                selected = selectedTarget == "side",
+                heightDp = 178,
+                customStyle = customStyle,
+                styleKeyId = "side_stroke",
+                isDark = isDark,
+                footerLabel = "侧栏",
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    Text("，", style = MaterialTheme.typography.titleSmall)
-                    Text("。", style = MaterialTheme.typography.titleSmall)
-                    Text("？", style = MaterialTheme.typography.titleSmall)
-                    Text("！", style = MaterialTheme.typography.titleSmall)
-                    Text("侧栏", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                val brush = skinBrush
+                if (brush != null) {
+                    KeyCustomStyleStore.save(
+                        context,
+                        customStyle.applySkinToKeys(listOf("side_stroke"), brush.isDark, brush.skin),
+                    )
+                    skinBrush = brush.copy(paintedCount = brush.paintedCount + 1)
+                } else {
+                    selectedTarget = "side"
                 }
             }
             StudioBoxKeyCap(
@@ -3761,6 +3762,7 @@ private fun HideKeySwitchRow(
     keyId: String,
     label: String,
     customStyle: KeyCustomStyleConfig,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
     val subtitle = if (keyId == "symbol") {
         "隐藏后由空格键补宽，且长按/拖动 123 会自动接管 Ctrl 快捷键与符号入口；点预览键可随时恢复"
@@ -3771,6 +3773,7 @@ private fun HideKeySwitchRow(
         title = "隐藏「$label」键",
         subtitle = subtitle,
         checked = customStyle.isKeyHidden(keyId),
+        leadingIcon = leadingIcon,
     ) { hidden ->
         KeyCustomStyleStore.save(context, customStyle.withKeyHidden(keyId, hidden))
     }
@@ -4095,7 +4098,7 @@ private fun LanguageKeyPanel(
 ) {
     val navigate = LocalWorkshopNavigate.current
     val switchTab = LocalZoneSwitchTab.current
-    HideKeySwitchRow(context, "language", "🌐 语言切换", customStyle)
+    HideKeySwitchRow(context, "language", "语言切换", customStyle, leadingIcon = Icons.Default.Language)
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     StudioJumpLinkRow(
         title = "长按语言键行为与触发时长",
@@ -4203,11 +4206,70 @@ internal fun StudioPanelCard(
 }
 
 @Composable
+private fun StudioSideBarPreview(
+    symbols: List<String>,
+    selected: Boolean,
+    heightDp: Int,
+    customStyle: KeyCustomStyleConfig,
+    styleKeyId: String,
+    isDark: Boolean,
+    footerLabel: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val defaultBg = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant
+    val defaultText = MaterialTheme.colorScheme.onSurface
+    val customSkin = customStyle.resolveSkinColors(styleKeyId, isDark, defaultBg, defaultText)
+    val keyImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(customStyle.resolveKeyImageFile(styleKeyId, isDark))
+    val keyImgAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, isDark)
+    val radius = customStyle.resolveCornerRadius(styleKeyId, 8.dp)
+    val resolvedBg = customSkin?.first ?: defaultBg
+    val resolvedText = customSkin?.second ?: defaultText
+    Surface(
+        modifier = modifier
+            .height(heightDp.dp)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(radius),
+        color = resolvedBg,
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            if (keyImg != null) {
+                Image(
+                    bitmap = keyImg,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().alpha(keyImgAlpha),
+                )
+            }
+            Column(
+                modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                symbols.forEach { s ->
+                    Text(s, style = MaterialTheme.typography.labelLarge, color = resolvedText)
+                }
+                if (footerLabel != null) {
+                    Text(
+                        footerLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (customSkin != null) resolvedText.copy(alpha = 0.72f) else MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun StudioSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
     searchAliases: List<String> = emptyList(),
+    enabled: Boolean = true,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val anchorMod = (listOf(title) + searchAliases).distinct().fold(Modifier.fillMaxWidth()) { acc, key ->
@@ -4215,18 +4277,27 @@ internal fun StudioSwitchRow(
     }
     Row(
         modifier = anchorMod
-            .clickable { onCheckedChange(!checked) }
+            .alpha(if (enabled) 1f else 0.45f)
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
             if (subtitle.isNotBlank()) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = settingsSwitchColors())
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled, colors = settingsSwitchColors())
     }
 }
 
@@ -4238,12 +4309,13 @@ internal fun StudioSliderRow(
     valueRange: ClosedFloatingPointRange<Float>,
     steps: Int,
     searchAliases: List<String> = emptyList(),
+    enabled: Boolean = true,
     onValueChange: (Float) -> Unit,
 ) {
     val anchorMod = (listOf(title) + searchAliases).distinct().fold(Modifier.fillMaxWidth()) { acc, key ->
         acc.settingsSearchAnchor(key, bleed = 6.dp, bleedVertical = 4.dp)
     }
-    Column(anchorMod) {
+    Column(anchorMod.alpha(if (enabled) 1f else 0.45f)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
             Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -4253,6 +4325,7 @@ internal fun StudioSliderRow(
             onValueChange = onValueChange,
             valueRange = valueRange,
             steps = steps,
+            enabled = enabled,
             modifier = Modifier.fillMaxWidth(),
         )
     }

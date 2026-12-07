@@ -72,6 +72,10 @@ class SpellingPatchesTest {
         val lines = SpellingPatches.fuzzyLines(flypy, setOf(SpellingPatches.Fuzzy.IN)) + "\"translator/enable_correction\": true"
         val patched = SpellingPatches.patch("", lines)!!
         assertEquals(listOf("erase/^xx$/") + SpellingPatches.Fuzzy.IN.penalized + flypy, algebraIn(patched))
+        // 模糊音与精确音同权开启后，规则从 fuzz/ 切为 derive/（不降权，按词频与上下文决定首位）。
+        val equalLines = SpellingPatches.fuzzyLines(flypy, setOf(SpellingPatches.Fuzzy.IN), equalWeight = true)
+        val equalPatched = SpellingPatches.patch("", equalLines)!!
+        assertEquals(listOf("erase/^xx$/") + SpellingPatches.Fuzzy.IN.rules + flypy, algebraIn(equalPatched))
         val root = SchemaManager.yaml.parseToYamlNode(patched) as YamlMap
         val patch = root.entries.entries.single { it.key.content == "patch" }.value as YamlMap
         assertEquals("true", (patch.entries.entries.single { it.key.content == "translator/enable_correction" }.value as YamlScalar).content)

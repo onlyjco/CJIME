@@ -117,7 +117,11 @@ internal fun defaultLetterKeyboardSize(
         // Derive the budget from the available viewport, not a previously resolved
         // preferred width: resolving that returned width again must not shrink it.
         val targetWidth = minOf(available.toFloat(), 16f + 10f * calibratedPitch)
-        val progress = wideQwertyStagger((targetWidth - 16f) / 10f, calibratedPitch)
+        val cellW = (targetWidth - 16f) / 10f
+        val start = calibratedPitch *
+            (KeyVisualPolicy.Qwerty.referenceCellWidth * KeyVisualPolicy.ScaleMax / CALIBRATED_QWERTY_REFERENCE_CELL_DP)
+        val frac = ((cellW - start) / (calibratedPitch - start)).coerceIn(0f, 1f)
+        val progress = frac * frac * (3f - 2f * frac)
         val expandedHeightLimit = maxOf(heightBudget, availableHeight * 0.50f).coerceAtMost(maximumHeight)
         // Keep this continuous. Rounding before interpolation made 832->833dp of
         // available width jump four dp. The half dp only allows final integer-dp
