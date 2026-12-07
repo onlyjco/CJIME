@@ -922,13 +922,17 @@ class RimeEngine {
             lastChosenPinyin = if (chosenCount > 0) nativeLastChosenPinyinSyllable()?.takeIf { it.isNotEmpty() } else null)
     }
 
+    internal fun hasLockedPinyinSyllables(): Boolean = locked {
+        isInitialized && nativeHasSession() && nativePinyinSyllablesChosen() > 0
+    }
+
     /** Takes back the last chosen syllable; null when none is chosen or the choices are stale. */
     internal fun undoPinyinSyllable(owner: PinyinSyllableChoices,
         isStillCurrent: () -> Boolean = { true }): RimeProcessResult? = locked {
         if (!isInitialized || !nativeHasSession() || !isStillCurrent() || nativeIsAsciiMode() ||
             owner.letterGroup != null) return@locked null
         val before = nativePinyinEditSnapshot()
-        if (!owner.matches(nativeGetCurrentSchema().orEmpty(), candidateRevision.get(),
+        if (!owner.matchesContext(nativeGetCurrentSchema().orEmpty(),
                 before.getOrNull(0).orEmpty(), before.getOrNull(2)?.toIntOrNull() ?: -1,
                 before.getOrNull(3).orEmpty())) return@locked null
         editPinyinAndReadState {
@@ -943,7 +947,7 @@ class RimeEngine {
         isStillCurrent: () -> Boolean = { true }): RimeProcessResult? = locked {
         if (!isInitialized || !nativeHasSession() || !isStillCurrent() || nativeIsAsciiMode()) return@locked null
         val before = nativePinyinEditSnapshot()
-        if (!owner.matches(nativeGetCurrentSchema().orEmpty(), candidateRevision.get(),
+        if (!owner.matchesContext(nativeGetCurrentSchema().orEmpty(),
                 before.getOrNull(0).orEmpty(), before.getOrNull(2)?.toIntOrNull() ?: -1,
                 before.getOrNull(3).orEmpty())) return@locked null
         val group = owner.letterGroup

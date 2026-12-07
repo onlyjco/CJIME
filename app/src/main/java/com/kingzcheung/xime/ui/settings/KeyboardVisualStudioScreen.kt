@@ -82,6 +82,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -433,6 +436,19 @@ internal fun CandidateSettingsPanel(
         }
     }
     if (commentMode != CandidateCommentMode.HIDE) {
+        val wubiPrefs = remember(context) { SettingsPreferences.getPrefsPublic(context) }
+        var wubiHints by remember(tick) {
+            mutableStateOf(wubiPrefs.getBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, false))
+        }
+        var glossDownloadRequest by remember { mutableIntStateOf(0) }
+        StudioSwitchRow(
+            "手写候选显示五笔编码",
+            "用五笔方案时，手写候选显示五笔编码",
+            wubiHints,
+        ) {
+            wubiHints = it
+            wubiPrefs.edit().putBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, it).apply()
+        }
         ScrollableRowWithHint(modifier = Modifier.settingsSearchAnchor("候选注释内容", bleed = 6.dp, bleedVertical = 4.dp)) {
             SettingsChoiceChip(
                 selected = commentContent == CandidateCommentContent.PINYIN,
@@ -445,11 +461,20 @@ internal fun CandidateSettingsPanel(
             SettingsChoiceChip(
                 selected = commentContent == CandidateCommentContent.GLOSS,
                 onClick = {
+                    if (commentContent != CandidateCommentContent.GLOSS) {
+                        glossDownloadRequest++
+                    }
+                    if (commentMode == CandidateCommentMode.AUTO) {
+                        SettingsPreferences.setCandidateCommentMode(context, CandidateCommentMode.SHOW)
+                    }
                     SettingsPreferences.setCandidateCommentContent(context, CandidateCommentContent.GLOSS)
                     com.kingzcheung.xime.gloss.CandidateGlossary.prepare(context)
                 },
                 label = { Text("显示中英释义", maxLines = 1) },
             )
+        }
+        if (commentContent == CandidateCommentContent.GLOSS) {
+            GlossDictionaryStatus(glossDownloadRequest)
         }
         StudioSliderRow(
             title = "候选注释大小",
@@ -531,6 +556,7 @@ internal fun SkinAndKeyLookPanel(
                 customStyle = customStyle,
                 onExportSkin = onExportSkin,
                 onImportSkin = onImportSkin,
+                onAppliedSlot = onThemeChanged,
             )
             return
         }
@@ -751,6 +777,13 @@ internal fun SkinAndKeyLookPanel(
             SettingsPreferences.setGlassLiquid(context, enabled)
             onThemeChanged()
         }
+        if (liquid) {
+            val strength = remember(tick) { com.kingzcheung.xime.ui.theme.LiquidGlass.strength(context) }
+            LiquidGlassStrengthChoice(strength) { level ->
+                SettingsPreferences.setGlassLiquidStrength(context, level.id)
+                onThemeChanged()
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -959,41 +992,106 @@ internal fun BottomLiftSettingsPanel(
     isDark: Boolean,
     customStyle: KeyCustomStyleConfig,
 ) {
+    val bottomPosition = remember(tick) { SettingsPreferences.keyboardBottomPosition(context) }
     val adjustDp = remember(tick) { SettingsPreferences.getKeyboardBottomAdjustmentDp(context) }
-    val padDp = remember(tick) { SettingsPreferences.getKeyboardBottomPaddingDp(context) }
+    val systemHeightDp = remember(tick) {
+        SettingsPreferences.getKeyboardBottomSystemHeightDp(context)
+            ?: SettingsPreferences.DEFAULT_SYSTEM_LIFT_HEIGHT_DP
+    }
+    val lowest = -80
+    val value = adjustDp.coerceAtLeast(lowest)
+    val reference = "「${bottomPosition.label}」的位置"
+    val positionText = when {
+        value == 0 -> "底部留白 0 dp"
+        value > 0 -> "从${reference}抬高 ${value} dp"
+        else -> "从${reference}调低 ${-value} dp"
+    }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .settingsSearchAnchor("底部位置", bleed = 6.dp, bleedVertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text("底部抬升位置校准", style = MaterialTheme.typography.bodyMedium)
-            Text(
-                "当前微调 ${adjustDp} dp，额外留白 ${padDp} dp",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        OutlinedButton(onClick = { SettingsPreferences.setKeyboardBottomAdjustmentDp(context, (adjustDp - 2).coerceAtLeast(-24)) }) {
-            Text("调低")
-        }
-        OutlinedButton(onClick = { SettingsPreferences.setKeyboardBottomAdjustmentDp(context, (adjustDp + 2).coerceAtMost(48)) }) {
-            Text("抬高")
+        Text("底部位置", style = MaterialTheme.typography.titleSmall)
+        SettingsPreferences.KeyboardBottomPosition.entries.forEach { option ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { SettingsPreferences.setKeyboardBottomPosition(context, option) }
+                    .padding(vertical = 6.dp, horizontal = 4.dp)
+                    .let { mod ->
+                        mod.then(
+                            Modifier.semantics {
+                                contentDescription = option.label
+                            },
+                        )
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.RadioButton(
+                    selected = bottomPosition == option,
+                    onClick = null,
+                    modifier = Modifier.testTag("bottom-position:${option.name}"),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(option.label, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        option.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
-    if (adjustDp != 0 || padDp != 0) {
-        TextButton(onClick = {
-            SettingsPreferences.setKeyboardBottomAdjustmentDp(context, 0)
-            SettingsPreferences.setKeyboardBottomPaddingDp(context, 0)
-        }) { Text("恢复默认（自动、留白 0）") }
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .settingsSearchAnchor("底部留白校准", bleed = 6.dp, bleedVertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(positionText, style = MaterialTheme.typography.titleSmall)
+        Text(
+            "底下空太多就调低，底排被挡住就抬高",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { SettingsPreferences.setKeyboardBottomAdjustmentDp(context, (value - 2).coerceAtLeast(lowest)) },
+                enabled = value > lowest,
+            ) { Text("调低") }
+            OutlinedButton(
+                onClick = { SettingsPreferences.setKeyboardBottomAdjustmentDp(context, (value + 2).coerceAtMost(80)) },
+                enabled = value < 80,
+            ) { Text("抬高") }
+            OutlinedButton(
+                onClick = { SettingsPreferences.setKeyboardBottomAdjustmentDp(context, systemHeightDp) },
+                enabled = value != systemHeightDp,
+                modifier = Modifier.testTag("bottom-calibration-system-height"),
+            ) { Text("系统高度") }
+        }
+        TextButton(
+            onClick = { SettingsPreferences.resetKeyboardBottomCalibration(context) },
+            enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustDp != 0,
+        ) { Text("恢复默认（自动、留白 0）") }
     }
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
     StudioSwitchRow(
         "底部留白快捷按钮",
         "留白足够高时在左右两侧显示快捷按钮（支持工具栏常用功能）",
         inputSettings.bottomLiftActions,
-        searchAliases = listOf("底部位置", "底部留白校准"),
     ) {
         inputSettings.copy(bottomLiftActions = it).save(context)
     }
@@ -1283,12 +1381,20 @@ internal fun QwertyStudioTab(
         val periodOn = inputSettings.qwertyPeriodKey
         val (defComma, defPeriod) = spacePunctuationKeys(true, true, fullWidth = true, english = english)
         val bottomWeights = QwertyBottomRowWeights.Standard
-        val spaceWeight = bottomWeights.space - bottomWeights.punctuation
+        val previewBottom = remember(bottomWeights, customStyle, defComma != null, defPeriod != null, inputSettings.splitKeyboardEnabled) {
+            resolvePreviewBottomRowWeights(
+                bottomWeights = bottomWeights,
+                customStyle = customStyle,
+                hasComma = defComma != null,
+                hasPeriod = defPeriod != null,
+                splitEnabled = inputSettings.splitKeyboardEnabled,
+            )
+        }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             StudioKeyCap(
                 label = "!@#",
-                weight = bottomWeights.mode * customStyle.widthScaleFor("symbol"),
+                weight = previewBottom.symbol,
                 selected = activeFn == KeyFunctionTarget.SYMBOL,
                 special = true,
                 customStyle = customStyle,
@@ -1300,7 +1406,7 @@ internal fun QwertyStudioTab(
             }
             StudioKeyCap(
                 label = "123",
-                weight = bottomWeights.mode * customStyle.widthScaleFor("number"),
+                weight = previewBottom.number,
                 selected = activeFn == KeyFunctionTarget.NUMBER,
                 special = true,
                 customStyle = customStyle,
@@ -1314,7 +1420,7 @@ internal fun QwertyStudioTab(
                 val tapLabel = bottomPunctOverrides["tap.${QwertySwipeSymbols.COMMA_KEY}"]?.ifEmpty { null } ?: defComma.primary
                 StudioKeyCap(
                     label = tapLabel,
-                    weight = bottomWeights.punctuation * customStyle.widthScaleFor("comma"),
+                    weight = previewBottom.comma,
                     selected = activeFn == KeyFunctionTarget.COMMA,
                     special = false,
                     customStyle = customStyle,
@@ -1327,7 +1433,7 @@ internal fun QwertyStudioTab(
             }
             StudioKeyCap(
                 label = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: if (english) "English" else "空格",
-                weight = spaceWeight * customStyle.widthScaleFor("space"),
+                weight = previewBottom.space,
                 selected = activeFn == KeyFunctionTarget.SPACE,
                 special = false,
                 customStyle = customStyle,
@@ -1338,7 +1444,7 @@ internal fun QwertyStudioTab(
                 val tapLabel = bottomPunctOverrides["tap.${QwertySwipeSymbols.PERIOD_KEY}"]?.ifEmpty { null } ?: defPeriod.primary
                 StudioKeyCap(
                     label = tapLabel,
-                    weight = bottomWeights.punctuation * customStyle.widthScaleFor("period"),
+                    weight = previewBottom.period,
                     selected = activeFn == KeyFunctionTarget.PERIOD,
                     special = false,
                     customStyle = customStyle,
@@ -1352,7 +1458,7 @@ internal fun QwertyStudioTab(
             if (bottomWeights.language > 0f) {
                 StudioKeyCap(
                     label = "🌐",
-                    weight = bottomWeights.language * customStyle.widthScaleFor("language"),
+                    weight = previewBottom.language,
                     selected = activeFn == KeyFunctionTarget.LANGUAGE,
                     special = true,
                     customStyle = customStyle,
@@ -1365,7 +1471,7 @@ internal fun QwertyStudioTab(
             }
             StudioKeyCap(
                 label = "↵",
-                weight = bottomWeights.enter * customStyle.widthScaleFor("enter"),
+                weight = previewBottom.enter,
                 selected = activeFn == KeyFunctionTarget.ENTER,
                 special = true,
                 customStyle = customStyle,
@@ -2317,12 +2423,20 @@ internal fun FourteenStudioTab(
         val periodOn = inputSettings.qwertyPeriodKey
         val (defComma, defPeriod) = spacePunctuationKeys(true, true, fullWidth = true, english = false)
         val bottomWeights = QwertyBottomRowWeights.Standard
-        val spaceWeight = bottomWeights.space - bottomWeights.punctuation
+        val previewBottom14 = remember(bottomWeights, customStyle, defComma != null, defPeriod != null, inputSettings.splitKeyboardEnabled) {
+            resolvePreviewBottomRowWeights(
+                bottomWeights = bottomWeights,
+                customStyle = customStyle,
+                hasComma = defComma != null,
+                hasPeriod = defPeriod != null,
+                splitEnabled = inputSettings.splitKeyboardEnabled,
+            )
+        }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             StudioKeyCap(
                 label = "!@#",
-                weight = bottomWeights.mode * customStyle.widthScaleFor("symbol"),
+                weight = previewBottom14.symbol,
                 selected = activeFn == KeyFunctionTarget.SYMBOL,
                 special = true,
                 customStyle = customStyle,
@@ -2332,7 +2446,7 @@ internal fun FourteenStudioTab(
             ) { paintOrSelect14("symbol") { selectedKey = null; selectedFn = KeyFunctionTarget.SYMBOL.name; statusMsg = "" } }
             StudioKeyCap(
                 label = "123",
-                weight = bottomWeights.mode * customStyle.widthScaleFor("number"),
+                weight = previewBottom14.number,
                 selected = activeFn == KeyFunctionTarget.NUMBER,
                 special = true,
                 customStyle = customStyle,
@@ -2344,7 +2458,7 @@ internal fun FourteenStudioTab(
                 val tapLabel = bottomPunctOverrides["tap.${QwertySwipeSymbols.COMMA_KEY}"]?.ifEmpty { null } ?: defComma.primary
                 StudioKeyCap(
                     label = tapLabel,
-                    weight = bottomWeights.punctuation * customStyle.widthScaleFor("comma"),
+                    weight = previewBottom14.comma,
                     selected = activeFn == KeyFunctionTarget.COMMA,
                     special = false,
                     customStyle = customStyle,
@@ -2355,7 +2469,7 @@ internal fun FourteenStudioTab(
             }
             StudioKeyCap(
                 label = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: "空格",
-                weight = spaceWeight * customStyle.widthScaleFor("space"),
+                weight = previewBottom14.space,
                 selected = activeFn == KeyFunctionTarget.SPACE,
                 special = false,
                 customStyle = customStyle,
@@ -2366,7 +2480,7 @@ internal fun FourteenStudioTab(
                 val tapLabel = bottomPunctOverrides["tap.${QwertySwipeSymbols.PERIOD_KEY}"]?.ifEmpty { null } ?: defPeriod.primary
                 StudioKeyCap(
                     label = tapLabel,
-                    weight = bottomWeights.punctuation * customStyle.widthScaleFor("period"),
+                    weight = previewBottom14.period,
                     selected = activeFn == KeyFunctionTarget.PERIOD,
                     special = false,
                     customStyle = customStyle,
@@ -2378,7 +2492,7 @@ internal fun FourteenStudioTab(
             if (bottomWeights.language > 0f) {
                 StudioKeyCap(
                     label = "🌐",
-                    weight = bottomWeights.language * customStyle.widthScaleFor("language"),
+                    weight = previewBottom14.language,
                     selected = activeFn == KeyFunctionTarget.LANGUAGE,
                     special = true,
                     customStyle = customStyle,
@@ -2389,7 +2503,7 @@ internal fun FourteenStudioTab(
             }
             StudioKeyCap(
                 label = "↵",
-                weight = bottomWeights.enter * customStyle.widthScaleFor("enter"),
+                weight = previewBottom14.enter,
                 selected = activeFn == KeyFunctionTarget.ENTER,
                 special = true,
                 customStyle = customStyle,
@@ -2891,12 +3005,20 @@ internal fun CustomLayoutStudioTab(
         val periodOn = inputSettings.qwertyPeriodKey
         val (defComma, defPeriod) = spacePunctuationKeys(true, true, fullWidth = true, english = false)
         val bottomWeights = QwertyBottomRowWeights.Standard
-        val spaceWeight = bottomWeights.space - bottomWeights.punctuation
+        val previewBottomCustom = remember(bottomWeights, customStyle, defComma != null, defPeriod != null, inputSettings.splitKeyboardEnabled) {
+            resolvePreviewBottomRowWeights(
+                bottomWeights = bottomWeights,
+                customStyle = customStyle,
+                hasComma = defComma != null,
+                hasPeriod = defPeriod != null,
+                splitEnabled = inputSettings.splitKeyboardEnabled,
+            )
+        }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             StudioKeyCap(
                 label = "!@#",
-                weight = bottomWeights.mode * customStyle.widthScaleFor("symbol"),
+                weight = previewBottomCustom.symbol,
                 selected = activeFn == KeyFunctionTarget.SYMBOL,
                 special = true,
                 customStyle = customStyle,
@@ -2906,7 +3028,7 @@ internal fun CustomLayoutStudioTab(
             ) { paintOrSelectCustom("symbol") { selectedKey = null; selectedFn = KeyFunctionTarget.SYMBOL.name; swapSourceKey = null; msg = "" } }
             StudioKeyCap(
                 label = "123",
-                weight = bottomWeights.mode * customStyle.widthScaleFor("number"),
+                weight = previewBottomCustom.number,
                 selected = activeFn == KeyFunctionTarget.NUMBER,
                 special = true,
                 customStyle = customStyle,
@@ -2918,7 +3040,7 @@ internal fun CustomLayoutStudioTab(
                 val tapLabel = bottomPunctOverrides["tap.${QwertySwipeSymbols.COMMA_KEY}"]?.ifEmpty { null } ?: defComma.primary
                 StudioKeyCap(
                     label = tapLabel,
-                    weight = bottomWeights.punctuation * customStyle.widthScaleFor("comma"),
+                    weight = previewBottomCustom.comma,
                     selected = activeFn == KeyFunctionTarget.COMMA,
                     special = false,
                     customStyle = customStyle,
@@ -2929,7 +3051,7 @@ internal fun CustomLayoutStudioTab(
             }
             StudioKeyCap(
                 label = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: "空格",
-                weight = spaceWeight * customStyle.widthScaleFor("space"),
+                weight = previewBottomCustom.space,
                 selected = activeFn == KeyFunctionTarget.SPACE,
                 special = false,
                 customStyle = customStyle,
@@ -2940,7 +3062,7 @@ internal fun CustomLayoutStudioTab(
                 val tapLabel = bottomPunctOverrides["tap.${QwertySwipeSymbols.PERIOD_KEY}"]?.ifEmpty { null } ?: defPeriod.primary
                 StudioKeyCap(
                     label = tapLabel,
-                    weight = bottomWeights.punctuation * customStyle.widthScaleFor("period"),
+                    weight = previewBottomCustom.period,
                     selected = activeFn == KeyFunctionTarget.PERIOD,
                     special = false,
                     customStyle = customStyle,
@@ -2952,7 +3074,7 @@ internal fun CustomLayoutStudioTab(
             if (bottomWeights.language > 0f) {
                 StudioKeyCap(
                     label = "🌐",
-                    weight = bottomWeights.language * customStyle.widthScaleFor("language"),
+                    weight = previewBottomCustom.language,
                     selected = activeFn == KeyFunctionTarget.LANGUAGE,
                     special = true,
                     customStyle = customStyle,
@@ -2963,7 +3085,7 @@ internal fun CustomLayoutStudioTab(
             }
             StudioKeyCap(
                 label = "↵",
-                weight = bottomWeights.enter * customStyle.widthScaleFor("enter"),
+                weight = previewBottomCustom.enter,
                 selected = activeFn == KeyFunctionTarget.ENTER,
                 special = true,
                 customStyle = customStyle,
@@ -4508,6 +4630,52 @@ private fun RowScope.StudioKeyCap(
 /* 单键尺寸/圆角 & 单键皮肤（带透明度滑块）子面板                              */
 /* ========================================================================== */
 
+private data class PreviewBottomRowWeights(
+    val symbol: Float,
+    val number: Float,
+    val comma: Float,
+    val space: Float,
+    val period: Float,
+    val language: Float,
+    val enter: Float,
+)
+
+private fun resolvePreviewBottomRowWeights(
+    bottomWeights: QwertyBottomRowWeights,
+    customStyle: KeyCustomStyleConfig,
+    hasComma: Boolean,
+    hasPeriod: Boolean,
+    splitEnabled: Boolean,
+    symbolCols: Float = 5f,
+): PreviewBottomRowWeights {
+    val alignedSideWeight = bottomWeights.total / symbolCols
+    val symbolAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("symbol")
+    val numberAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("number")
+    val enterAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("enter")
+    val anyAligned = symbolAligned || numberAligned || enterAligned
+    val symW = if (symbolAligned) alignedSideWeight else bottomWeights.mode * customStyle.widthScaleFor("symbol")
+    val numW = if (numberAligned) alignedSideWeight else bottomWeights.mode * customStyle.widthScaleFor("number")
+    val commaW = if (hasComma) bottomWeights.punctuation * customStyle.widthScaleFor("comma") else 0f
+    val periodW = if (hasPeriod) bottomWeights.punctuation * customStyle.widthScaleFor("period") else 0f
+    val langW = if (bottomWeights.language > 0f) bottomWeights.language * customStyle.widthScaleFor("language") else 0f
+    val enterW = if (enterAligned) alignedSideWeight else bottomWeights.enter * customStyle.widthScaleFor("enter")
+    val defaultSpaceW = (bottomWeights.space - bottomWeights.punctuation).coerceAtLeast(1f) * customStyle.widthScaleFor("space")
+    val spaceW = if (anyAligned) {
+        (bottomWeights.total - (symW + numW + commaW + periodW + langW + enterW)).coerceAtLeast(bottomWeights.total * 0.20f)
+    } else {
+        defaultSpaceW
+    }
+    return PreviewBottomRowWeights(
+        symbol = symW,
+        number = numW,
+        comma = commaW,
+        space = spaceW,
+        period = periodW,
+        language = langW,
+        enter = enterW,
+    )
+}
+
 @Composable
 private fun PerKeyGeometryPanel(
     context: Context,
@@ -4519,13 +4687,40 @@ private fun PerKeyGeometryPanel(
     val widthScale = geo?.widthScale ?: 1.0f
     val insetDp = geo?.visualInsetDp ?: 0f
     val cornerDp = geo?.cornerRadiusDp
+    val canAlignToPanel = keyId in setOf("enter", "symbol", "number") &&
+        customStyle.geometryScope in setOf(null, KeyCustomStyleConfig.SCOPE_FOURTEEN, KeyCustomStyleConfig.SCOPE_CUSTOM)
+    val splitEnabled = remember(context) { KeyboardInputPreferences.read(context).splitKeyboardEnabled }
+    val aligned = geo?.alignToPanelColumn == true
 
+    if (canAlignToPanel) {
+        val alignSubtitle = when {
+            splitEnabled -> "分体键盘模式下暂不启用，保持分体对称比例"
+            keyId == "number" && !customStyle.isKeyHidden("symbol") ->
+                "与数字/符号键盘底部键位宽度对齐（开启后将同时对齐 !@#，由空格自动让宽）"
+            else -> "与数字/符号键盘底部对应键位宽度对齐（由空格自动让宽）"
+        }
+        StudioSwitchRow(
+            title = "切换键盘保持对齐",
+            subtitle = alignSubtitle,
+            checked = aligned,
+            enabled = !splitEnabled,
+        ) { enabled ->
+            var next = customStyle.withGeometry(keyId) { it.copy(alignToPanelColumn = enabled) }
+            if (enabled && keyId == "number" && !customStyle.isKeyHidden("symbol")) {
+                next = next.withGeometry("symbol") { it.copy(alignToPanelColumn = true) }
+            }
+            KeyCustomStyleStore.save(context, next)
+        }
+    }
+
+    val widthSliderEnabled = !(canAlignToPanel && aligned && !splitEnabled)
     StudioSliderRow(
         title = "宽窄比例（同排其他键自动让宽）",
-        valueLabel = "${"%.1f".format(widthScale)}x",
+        valueLabel = if (!widthSliderEnabled) "已对齐" else "${"%.1f".format(widthScale)}x",
         value = widthScale.coerceIn(KeyCustomStyleConfig.MIN_WIDTH_SCALE, KeyCustomStyleConfig.MAX_WIDTH_SCALE),
         valueRange = KeyCustomStyleConfig.MIN_WIDTH_SCALE..KeyCustomStyleConfig.MAX_WIDTH_SCALE,
         steps = 13,
+        enabled = widthSliderEnabled,
     ) { v ->
         KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = v) })
     }

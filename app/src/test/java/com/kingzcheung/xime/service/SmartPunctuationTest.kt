@@ -30,6 +30,8 @@ class SmartPunctuationTest {
         assertEquals("'", SmartPunctuation.toHalfWidth("’"))
         assertEquals("...", SmartPunctuation.toHalfWidth("……"))
         assertEquals("--", SmartPunctuation.toHalfWidth("——"))
+        assertEquals("—", SmartPunctuation.toHalfWidth("—"))
+        assertEquals("-", SmartPunctuation.toHalfWidth("－"))
         assertEquals("()", SmartPunctuation.toHalfWidth("（）"))
         assertEquals("中文", SmartPunctuation.toHalfWidth("中文"))
         assertEquals("a", SmartPunctuation.toHalfWidth("a"))

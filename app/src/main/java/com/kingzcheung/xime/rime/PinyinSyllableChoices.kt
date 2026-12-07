@@ -30,7 +30,11 @@ data class PinyinSyllableChoices(
 
     internal fun matches(schema: String, revision: Long, input: String,
         confirmedLength: Int, confirmedText: String): Boolean =
-        schemaId == schema && engineRevision == revision && inputText == input &&
+        engineRevision == revision && matchesContext(schema, input, confirmedLength, confirmedText)
+
+    internal fun matchesContext(schema: String, input: String,
+        confirmedLength: Int, confirmedText: String): Boolean =
+        schemaId == schema && inputText == input &&
             protectedLength == confirmedLength && protectedText == confirmedText
 }
 

@@ -164,8 +164,10 @@ data class KeyGeometryOverride(
     val visualInsetDp: Float? = null,
     /** 单键圆角半径（dp，0f..24f）。 */
     val cornerRadiusDp: Float? = null,
+    /** 26 键 / 14 键底排的符号、数字、回车键：与数字/符号键盘底部列宽保持对齐。 */
+    val alignToPanelColumn: Boolean = false,
 ) {
-    val isEmpty: Boolean get() = widthScale == null && visualInsetDp == null && cornerRadiusDp == null
+    val isEmpty: Boolean get() = widthScale == null && visualInsetDp == null && cornerRadiusDp == null && !alignToPanelColumn
 }
 
 /**
@@ -655,6 +657,12 @@ data class KeyCustomStyleConfig(
         return (geometry[scoped]?.widthScale ?: 1f).coerceIn(MIN_WIDTH_SCALE, MAX_WIDTH_SCALE)
     }
 
+    fun isAlignedToPanelColumn(keyId: String?, scope: String? = geometryScope): Boolean {
+        if (!isActive || keyId == null) return false
+        val scoped = scopedGeometryKey(keyId, scope)
+        return geometry[scoped]?.alignToPanelColumn == true
+    }
+
     /** 是否对任意字母键（单字母、分号或合并字母键，排除 shift/space/delete/enter/tab 等功能键）启用了非 1.0 的自定义宽度缩放。 */
     val hasCustomLetterWidth: Boolean
         get() = isActive && geometry.any { (id, g) ->
@@ -804,6 +812,7 @@ data class KeyCustomStyleConfig(
             visualInsetDp = raw.visualInsetDp?.let { (it.coerceIn(MIN_INSET_DP, MAX_INSET_DP) * 2f).roundToInt() / 2f }
                 ?.takeUnless { it == 0f },
             cornerRadiusDp = raw.cornerRadiusDp?.coerceIn(MIN_CORNER_DP, MAX_CORNER_DP)?.roundToInt()?.toFloat(),
+            alignToPanelColumn = raw.alignToPanelColumn,
         )
         val next = if (normalized.isEmpty) geometry - targetKey else geometry + (targetKey to normalized)
         return copy(enabled = true, geometry = next)
@@ -968,6 +977,7 @@ object KeyCustomStyleStore {
                     g.widthScale?.let { obj.put("w", it.toDouble()) }
                     g.visualInsetDp?.let { obj.put("i", it.toDouble()) }
                     g.cornerRadiusDp?.let { obj.put("r", it.toDouble()) }
+                    if (g.alignToPanelColumn) obj.put("alignPanel", true)
                     geo.put(k, obj)
                 }
             }
@@ -1099,6 +1109,7 @@ object KeyCustomStyleStore {
                                 ?.coerceIn(KeyCustomStyleConfig.MIN_INSET_DP, KeyCustomStyleConfig.MAX_INSET_DP) else null,
                             cornerRadiusDp = if (item.has("r")) item.optDouble("r").toFloat().takeIf { f -> f.isFinite() }
                                 ?.coerceIn(KeyCustomStyleConfig.MIN_CORNER_DP, KeyCustomStyleConfig.MAX_CORNER_DP) else null,
+                            alignToPanelColumn = item.optBoolean("alignPanel", false),
                         )
                         if (!g.isEmpty) put(k, g)
                     }

@@ -58,7 +58,7 @@ internal object SmartPunctuation {
                 '》', '〉' -> out.append('>')
                 '～' -> out.append('~')
                 '￥' -> out.append('$')
-                '—', '－' -> out.append('-')
+                '－' -> out.append('-')
                 '…' -> out.append("...")
                 in '！'..'～' -> out.append((c.code - 0xFEE0).toChar())
                 else -> out.append(c)

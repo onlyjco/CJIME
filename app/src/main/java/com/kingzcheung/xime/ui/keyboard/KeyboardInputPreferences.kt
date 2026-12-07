@@ -303,7 +303,7 @@ data class KeyboardInputPreferences(
     /** 数字键盘左下角互换「主键盘/返回」和「!@#」符号按钮位置；默认关。 */
     val numberKeyboardSwapSymbolReturn: Boolean = false,
     /** 按住空格说话时上滑取消：手指往上滑出空格约一个键高再松手，这次说的话不上屏（默认关，别人提的需求，11-02）。 */
-    val voiceSwipeCancel: Boolean = false,
+    val voiceSwipeCancel: Boolean = true,
     /** 固定键盘按键区左右两边不触发系统边缘手势（返回、侧边栏），默认关（11-20 荣耀用户：边缘手势吞掉贴边按键）。 */
     val edgeGestureExclusion: Boolean = false,
     /** 候选栏首候选支持左右拖选部分字进行句内局部修改；默认开。 */
@@ -559,7 +559,7 @@ data class KeyboardInputPreferences(
                 bottomLiftRightAction = BottomLiftAction.fromId(
                     prefs.getString(BOTTOM_LIFT_RIGHT_ACTION_KEY, null), BottomLiftAction.CLIPBOARD),
                 numberKeyboardSwapSymbolReturn = prefs.getBoolean(NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, false),
-                voiceSwipeCancel = prefs.getBoolean(VOICE_SWIPE_CANCEL_KEY, false),
+                voiceSwipeCancel = true,
                 edgeGestureExclusion = prefs.getBoolean(EDGE_GESTURE_EXCLUSION_KEY, false),
                 sentencePartialEditEnabled = prefs.getBoolean(SENTENCE_PARTIAL_EDIT_KEY, true),
                 languageMenuHoldSeconds = normalizeLanguageMenuHoldSeconds(languageHold),
@@ -737,7 +737,7 @@ data class KeyboardInputPreferences(
             .putString(BOTTOM_LIFT_LEFT_ACTION_KEY, bottomLiftLeftAction.id)
             .putString(BOTTOM_LIFT_RIGHT_ACTION_KEY, bottomLiftRightAction.id)
             .putBoolean(NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, numberKeyboardSwapSymbolReturn)
-            .putBoolean(VOICE_SWIPE_CANCEL_KEY, voiceSwipeCancel)
+            .putBoolean(VOICE_SWIPE_CANCEL_KEY, true)
             .putBoolean(EDGE_GESTURE_EXCLUSION_KEY, edgeGestureExclusion)
             .putBoolean(SENTENCE_PARTIAL_EDIT_KEY, sentencePartialEditEnabled)
             .putFloat("key_text_scale", keyTextScale.coerceIn(0.8f, 1.6f))

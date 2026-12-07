@@ -208,8 +208,7 @@ fun SpaceKeyButton(
                 it.positionInRoot().let { p -> spaceOrigin[0] = p.x; spaceOrigin[1] = p.y }
                 spaceBounds = it.boundsInRoot()
             }
-            .pointerInput(holdAction, settings.cursorStepDp, settings.cursorSwipeLines, cursorUnitPx, settings.spaceHoldDelayMs,
-                settings.voiceSwipeCancel) {
+            .pointerInput(holdAction, settings.cursorStepDp, settings.cursorSwipeLines, cursorUnitPx, settings.spaceHoldDelayMs) {
                 val step = settings.cursorStepDp * cursorUnitPx
                 val tapTolerance = maxOf(viewConfiguration.touchSlop, 24.dp.toPx())
                 val verticalStrokeSlop = maxOf(viewConfiguration.touchSlop, 8.dp.toPx())
@@ -261,7 +260,7 @@ fun SpaceKeyButton(
                                 startedVoice = !voiceOn
                                 if (startedVoice) (onVoiceHoldStart ?: onVoiceToggle)?.invoke()
                                 else onVoiceToggle?.invoke()
-                                voiceHolding = startedVoice && settings.voiceSwipeCancel
+                                voiceHolding = startedVoice
                                 if (startedVoice) { voiceHoldX = lastX; voiceHoldStarted = true; voiceLock?.space = spaceBounds }
                             }
                         }

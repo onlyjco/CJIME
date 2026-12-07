@@ -74,15 +74,15 @@ class SpaceVoiceHoldHintTest {
         rule.mainClock.autoAdvance = false
         rule.onNodeWithTag("space").performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy(100L)
-        rule.onNodeWithTag("space-voice-hold-hint").assertDoesNotExist()
+        rule.onNodeWithTag("space-voice-cancel-hint").assertDoesNotExist()
         rule.mainClock.advanceTimeBy(500L)
-        rule.onNodeWithTag("space-voice-hold-hint").assertTextEquals("正在听…")
+        rule.onNodeWithTag("space-voice-cancel-hint").assertTextEquals("上滑取消")
         rule.onNodeWithTag("space-voice-hold-mic").assertExists()
         rule.onNodeWithTag("space").performTouchInput { up() }
         settle()
         // 松手就结束这次听写（onVoiceHoldEnd），键面回到空格。
         assertFalse("松手后还在听\n${tree()}", listening)
-        assertEquals(tree(), emptyList<String>(), texts("space-voice-hold-hint"))
+        assertEquals(tree(), emptyList<String>(), texts("space-voice-cancel-hint"))
         assertEquals(tree(), 0, rule.onAllNodesWithTag("space-voice-hold-mic", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
@@ -257,14 +257,15 @@ class SpaceVoiceHoldHintTest {
         assertEquals(state(), 0, rule.onAllNodesWithTag("space-voice-cancel-button", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
-    @Test fun `without swipe-up cancel there are only the two locks`() {
+    @Test fun `swipe-up cancel is always active even when legacy pref is false`() {
         setKeyWithBar(swipeCancel = false)
         holdAndSlide { androidx.compose.ui.geometry.Offset(centerX, -height * 1.3f) }
-        assertEquals(state(), 0, rule.onAllNodesWithTag("space-voice-cancel-button", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(state(), 1, rule.onAllNodesWithTag("space-voice-cancel-button", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(state(), 1, rule.onAllNodesWithTag("space-voice-lock-button", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(state(), listOf("松手取消"), hint())
         rule.onNodeWithTag("space").performTouchInput { up() }
         settle()
-        assertTrue("the middle without cancel just ends\n${state()}", !listening && !cancelled && !lock.locked)
+        assertTrue("straight up past the line always cancels\n${state()}", cancelled && !listening && !lock.locked)
     }
 
     @Test fun `no lock button and no lock when the microphone did not start`() {

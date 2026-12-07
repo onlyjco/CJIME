@@ -36,18 +36,25 @@ internal class ImePinyinSyllableSelector(private val service: XimeInputMethodSer
         val layout = service.uiState.value.inputProfile.layout
         val isCurrent = { current(snapshot.inputSessionId, snapshot.schemaId, layout) }
         val activeMergedGroups = com.kingzcheung.xime.rime.MergedLetterInput.activeGroupsFor(layout, snapshot.schemaId)
-        if (!isCurrent() || (snapshot.letterGroup != null && activeMergedGroups.isEmpty())) { reply(null); return }
+        if (!isCurrent() || (snapshot.letterGroup != null && activeMergedGroups.isEmpty())) return
         service.keyRouter.postRimeJob {
             if (!isCurrent()) return@postRimeJob
             val result = service.rimeEngine.selectPinyinSyllable(snapshot, index, isCurrent)
-            val next = result?.let {
-                service.rimeEngine.readPinyinSyllableChoices(it.engineRevision, layout == InputLayout.MERGED14, isCurrent)
-            }?.copy(inputSessionId = snapshot.inputSessionId)
+            val targetRevision = result?.engineRevision ?: service.rimeEngine.currentCandidateRevision()
+            val next = service.rimeEngine.readPinyinSyllableChoices(
+                targetRevision,
+                layout == InputLayout.MERGED14,
+                isCurrent,
+            )?.copy(inputSessionId = snapshot.inputSessionId)
             withContext(Dispatchers.Main) {
                 if (!isCurrent()) return@withContext
-                if (result != null) service.sessionController.updateUIWithResult(result,
-                    updateInputBoxComposition = result.inputText != snapshot.inputText)
-                reply(next)
+                if (result != null) {
+                    service.sessionController.updateUIWithResult(
+                        result,
+                        updateInputBoxComposition = result.inputText != snapshot.inputText,
+                    )
+                }
+                if (next != null) reply(next)
             }
         }
     }
@@ -60,14 +67,21 @@ internal class ImePinyinSyllableSelector(private val service: XimeInputMethodSer
         service.keyRouter.postRimeJob {
             if (!isCurrent()) return@postRimeJob
             val result = service.rimeEngine.undoPinyinSyllable(snapshot, isCurrent)
-            val next = result?.let {
-                service.rimeEngine.readPinyinSyllableChoices(it.engineRevision, layout == InputLayout.MERGED14, isCurrent)
-            }?.copy(inputSessionId = snapshot.inputSessionId)
+            val targetRevision = result?.engineRevision ?: service.rimeEngine.currentCandidateRevision()
+            val next = service.rimeEngine.readPinyinSyllableChoices(
+                targetRevision,
+                layout == InputLayout.MERGED14,
+                isCurrent,
+            )?.copy(inputSessionId = snapshot.inputSessionId)
             withContext(Dispatchers.Main) {
                 if (!isCurrent()) return@withContext
-                if (result == null) { notConsumed(); return@withContext }
+                if (result == null) {
+                    if (next != null) reply(next)
+                    notConsumed()
+                    return@withContext
+                }
                 service.sessionController.updateUIWithResult(result, updateInputBoxComposition = false)
-                reply(next)
+                if (next != null) reply(next)
             }
         }
     }

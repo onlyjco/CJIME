@@ -40,10 +40,12 @@ fun Modifier.tolerantClick(
     interactionSource: MutableInteractionSource? = null,
     longPressTimeoutMillis: Long? = null,
     onLongClick: (() -> Unit)? = null,
+    onPress: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val currentOnPress by rememberUpdatedState(onPress)
     val currentEnabled by rememberUpdatedState(enabled)
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val resolvedIndication = if (showRipple) LocalIndication.current.takeUnless { it === NoKeyboardIndication } else null
@@ -63,6 +65,7 @@ fun Modifier.tolerantClick(
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val press = PressInteraction.Press(down.position)
                 source.tryEmit(press)
+                currentOnPress?.invoke()
                 var travelled = 0f
                 var travelExceeded = false
                 var longPressFired = false

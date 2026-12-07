@@ -2709,8 +2709,10 @@ fun KeyboardView(
                     val request = ++syllableRequest
                     if (!canChooseSyllable) syllableChoices = null
                     else callbacks.onRequestPinyinSyllables?.invoke(syllableRevision) { choices ->
-                        if (request == syllableRequest && candidateState.value.engineRevision == syllableRevision)
+                        if (request == syllableRequest && candidateState.value.engineRevision == syllableRevision &&
+                            (choices != null || !candidateState.value.isComposing)) {
                             syllableChoices = choices
+                        }
                     }
                     try { kotlinx.coroutines.awaitCancellation() }
                     finally { if (request == syllableRequest) syllableRequest++ }
@@ -2857,7 +2859,6 @@ fun KeyboardView(
                             viewModel.setCandidatePageExpanded(false)
                         },
                         onRailPinyinSelect = { index ->
-                            onHapticFeedback?.invoke()
                             if (sentenceEdit != null) {
                                 val owner = sentenceEdit
                                 val option = sentenceOptions.getOrNull(index).takeIf { sentenceWordsCode == sentenceCode }
@@ -2874,23 +2875,25 @@ fun KeyboardView(
                                 }
                             } else {
                                 val snapshot = syllableChoices
-                                if (snapshot != null && snapshot.engineRevision == candidateState.value.engineRevision) {
-                                    val request = syllableRequest
+                                if (snapshot != null && snapshot.inputText == candidateState.value.inputText) {
                                     val undo = callbacks.onUndoPinyinSyllable
+                                    val applyChoices: (com.kingzcheung.xime.rime.PinyinSyllableChoices?) -> Unit = { updated ->
+                                        if (updated != null &&
+                                            updated.inputSessionId == state.inputSessionId &&
+                                            updated.schemaId == state.currentSchemaId &&
+                                            updated.inputText == candidateState.value.inputText) {
+                                            syllableChoices = updated
+                                        }
+                                    }
                                     if (index == snapshot.selectedIndex && snapshot.chosen > 0 && undo != null) {
-                                        undo(snapshot, {}) { updated ->
-                                            if (request == syllableRequest) syllableChoices = updated
-                                        }
+                                        undo(snapshot, {}, applyChoices)
                                     } else {
-                                        callbacks.onSelectPinyinSyllable?.invoke(snapshot, index) { updated ->
-                                            if (request == syllableRequest) syllableChoices = updated
-                                        }
+                                        callbacks.onSelectPinyinSyllable?.invoke(snapshot, index, applyChoices)
                                     }
                                 }
                             }
                         },
                         onRailPinyinUndo = {
-                            onHapticFeedback?.invoke()
                             if (sentenceEdit != null) {
                                 val owner = sentenceEdit
                                 if (owner != null && sentenceSelected.isNotEmpty()) {
@@ -2902,16 +2905,19 @@ fun KeyboardView(
                                 val snapshot = syllableChoices
                                 val undo = callbacks.onUndoPinyinSyllable
                                 if (snapshot != null && snapshot.chosen > 0 && undo != null &&
-                                    snapshot.engineRevision == candidateState.value.engineRevision) {
-                                    val request = syllableRequest
+                                    snapshot.inputText == candidateState.value.inputText) {
                                     undo(snapshot, {}) { updated ->
-                                        if (request == syllableRequest) syllableChoices = updated
+                                        if (updated != null &&
+                                            updated.inputSessionId == state.inputSessionId &&
+                                            updated.schemaId == state.currentSchemaId &&
+                                            updated.inputText == candidateState.value.inputText) {
+                                            syllableChoices = updated
+                                        }
                                     }
                                 }
                             }
                         },
                         onCommitText = { text ->
-                            onHapticFeedback?.invoke()
                             if (customRailSymbols != null) {
                                 // 九键/笔画左栏符号：与键盘本体左栏同路径（onKeyPress，
                                 // 由 rime punctuator 决定顶屏/上屏行为）
@@ -2945,10 +2951,14 @@ fun KeyboardView(
                                 val snapshot = syllableChoices
                                 val undo = callbacks.onUndoPinyinSyllable
                                 if (snapshot != null && snapshot.chosen > 0 && undo != null &&
-                                    snapshot.engineRevision == candidateState.value.engineRevision) {
-                                    val request = syllableRequest
+                                    snapshot.inputText == candidateState.value.inputText) {
                                     undo(snapshot, { callbacks.onKeyPress("delete", false) }) { updated ->
-                                        if (request == syllableRequest) syllableChoices = updated
+                                        if (updated != null &&
+                                            updated.inputSessionId == state.inputSessionId &&
+                                            updated.schemaId == state.currentSchemaId &&
+                                            updated.inputText == candidateState.value.inputText) {
+                                            syllableChoices = updated
+                                        }
                                     }
                                 } else {
                                     callbacks.onKeyPress("delete", false)

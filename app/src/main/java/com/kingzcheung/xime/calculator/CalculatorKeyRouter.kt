@@ -30,6 +30,15 @@ fun routeCalculatorKey(
     calculatorEngine: CalculatorEngine,
 ): CalculatorRouteResult {
     if (key.length == 1 && isCommonSymbolKeyboard) {
+        if (CalculatorEngine.isCalculatorKey(key)) {
+            if (CalculatorEngine.digitOf(key[0]) != null) {
+                calculatorEngine.handleDigit(key)
+            } else {
+                calculatorEngine.handleOperator(key)
+            }
+        } else {
+            calculatorEngine.clear()
+        }
         return CalculatorRouteResult.Handled(key)
     }
 

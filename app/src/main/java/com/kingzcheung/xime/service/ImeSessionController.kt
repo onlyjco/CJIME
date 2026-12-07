@@ -249,6 +249,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 return@launch
             var elapsedMs = -1L
             val changed = withContext(service.keyProcessingDispatcher) {
+                if (service.rimeEngine.hasLockedPinyinSyllables()) return@withContext false
                 val started = android.os.SystemClock.uptimeMillis()
                 service.rimeEngine.refineOmission(state.engineRevision).also {
                     elapsedMs = android.os.SystemClock.uptimeMillis() - started

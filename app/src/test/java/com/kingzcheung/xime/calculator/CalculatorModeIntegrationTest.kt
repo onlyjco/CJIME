@@ -152,6 +152,24 @@ class CalculatorModeIntegrationTest {
     }
 
     @Test
+    fun `CommonSymbol键盘_全角减号与运算符可触发计算器`() {
+        val engine = CalculatorEngine()
+
+        routeCalculatorKey("5", false, true, engine)
+        routeCalculatorKey("－", false, true, engine)
+        routeCalculatorKey("2", false, true, engine)
+
+        assertTrue(engine.isActive())
+        assertEquals("5－2 = 3", engine.getCandidate())
+        assertEquals("3", engine.getResult())
+
+        // 长横杠不是运算符，直接清除算式，不激活计算器
+        routeCalculatorKey("—", false, true, engine)
+        assertFalse(engine.isActive())
+        assertNull(engine.getCandidate())
+    }
+
+    @Test
     fun `全键盘_计算器键返回NotHandled交下游管线`() {
         val engine = CalculatorEngine()
 

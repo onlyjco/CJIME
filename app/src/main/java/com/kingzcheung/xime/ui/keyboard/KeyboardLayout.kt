@@ -225,6 +225,7 @@ fun KeyboardLayout(
     BoxWithConstraints(modifier.then(if (splitKeyboard && splitGap != null)
         Modifier.onGloballyPositioned { splitGap.reportAreaTop(it.boundsInWindow().top) } else Modifier)) {
     val splitGutterDp = SplitKeyboardGeometry.gutterDp(uiState.isFloatingMode)
+    val keyboardWidth = maxWidth
     val keyboardHeight = maxHeight
     val splitGapFraction = if (splitKeyboard) SplitKeyboardGeometry.resolvedGap(
         splitGapSetting, maxWidth.value, splitGutterDp, physicalTargetCellDp) else 0f
@@ -1207,8 +1208,37 @@ fun KeyboardLayout(
                         punctuationFull, english = isAsciiMode || uiState.inputProfile.language.typesLettersDirectly,
                         japanese = LocalKeyboardPunctuation.current?.japanese == true)
                     val punctuationCount = (if (commaOnLeft) 1 else 0) + (if (periodOnRight) 1 else 0)
-                    val bottomSpaceWeight = (bottom.space + bottom.punctuation * (1 - punctuationCount) +
+                    val symbolCols = symbolGridGeometry(
+                        keyboardWidth.value,
+                        ((keyboardHeight.value - KeyboardGridBottomMargin.value).coerceAtLeast(1f) * 0.75f).coerceAtLeast(1f),
+                    ).columns.toFloat()
+                    val alignedSideWeight = bottom.total / symbolCols
+                    val symbolAligned = !splitKeyboard && !symbolHidden && customKeyStyle.isAlignedToPanelColumn("symbol")
+                    val numberAligned = !splitKeyboard && !numberHidden && customKeyStyle.isAlignedToPanelColumn("number")
+                    val enterAligned = !splitKeyboard && customKeyStyle.isAlignedToPanelColumn("enter")
+                    val anyAligned = symbolAligned || numberAligned || enterAligned
+                    val symbolKeyWeight = when {
+                        symbolHidden -> 0f
+                        symbolAligned -> alignedSideWeight
+                        else -> bottom.mode * customKeyStyle.widthScaleFor("symbol")
+                    }
+                    val numberKeyWeight = when {
+                        numberHidden -> 0f
+                        numberAligned -> alignedSideWeight
+                        else -> bottom.mode * customKeyStyle.widthScaleFor("number")
+                    }
+                    val enterKeyWeight = if (enterAligned) alignedSideWeight else bottom.enter * customKeyStyle.widthScaleFor("enter")
+                    val defaultBottomSpaceWeight = (bottom.space + bottom.punctuation * (1 - punctuationCount) +
                         hiddenModeWeight + hiddenLanguageWeight).coerceAtLeast(1f)
+                    val bottomSpaceWeight = if (anyAligned) {
+                        val commaKeyWeight = if (commaOnLeft) bottom.punctuation * customKeyStyle.widthScaleFor("comma") else 0f
+                        val periodKeyWeight = if (rightPunctuation != null) bottom.punctuation * customKeyStyle.widthScaleFor("period") else 0f
+                        val langKeyWeight = if (!languageHidden) bottom.language * customKeyStyle.widthScaleFor("language") else 0f
+                        val nonSpaceSum = symbolKeyWeight + numberKeyWeight + commaKeyWeight + periodKeyWeight + langKeyWeight + enterKeyWeight
+                        (bottom.total - nonSpaceSum).coerceAtLeast(bottom.total * 0.20f)
+                    } else {
+                        defaultBottomSpaceWeight
+                    }
                     // 键面写什么就上屏什么：只有与当前宽度一致的全角标点走普通按键；
                     // 半角模式下滑的全角标点、中文状态的半角标点都原样上屏，避免被宽度设置转回去。
                     val commitPunctuation: (String) -> Unit = { text ->
@@ -1281,7 +1311,7 @@ fun KeyboardLayout(
                         if (isVoiceMode && !isVoiceSticky) {
                             if (modeSlots.isNotEmpty()) DummyKeyButton(
                                 backgroundColor = specialKeyBackgroundColor.copy(alpha = 0.5f),
-                                modifier = Modifier.weight(bottom.mode * modeSlots.size)
+                                modifier = Modifier.weight((symbolKeyWeight + numberKeyWeight).coerceAtLeast(0.5f))
                             )
                             if (commaOnLeft) DummyKeyButton(
                                 backgroundColor = specialKeyBackgroundColor.copy(alpha = 0.5f),
@@ -1294,7 +1324,7 @@ fun KeyboardLayout(
                                     slot = slot, onKeyPress = onKeyPress,
                                     backgroundColor = specialKeyBackgroundColor,
                                     textColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(bottom.mode * customKeyStyle.widthScaleFor(if (slot == 2) "number" else "symbol")),
+                                    modifier = Modifier.weight(if (slot == 2) numberKeyWeight else symbolKeyWeight),
                                     onKeyPressDown = onKeyPressDown,
                                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                                     shadowShapeRadius = shadowShapeRadius,
@@ -1440,7 +1470,7 @@ fun KeyboardLayout(
                                 shadowEnabled = shadowEnabled,
                                 shadowElevation = shadowElevation,
                                 shadowShapeRadius = shadowShapeRadius,
-                                modifier = Modifier.weight(spaceWeight * customKeyStyle.widthScaleFor("space")),
+                                modifier = Modifier.weight(if (anyAligned) spaceWeight else spaceWeight * customKeyStyle.widthScaleFor("space")),
                                 onKeyPress = onKeyPress,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
@@ -1463,7 +1493,7 @@ fun KeyboardLayout(
                             )
                             DummyKeyButton(
                                 backgroundColor = specialKeyBackgroundColor.copy(alpha = 0.5f),
-                                modifier = Modifier.weight(bottom.enter)
+                                modifier = Modifier.weight(enterKeyWeight)
                             )
                         } else {
                             // earth — 从配置读取（精简底排开关开启或用户隐藏语言键时不显示）
@@ -1626,7 +1656,7 @@ fun KeyboardLayout(
                                 },
                                 backgroundColor = specialKeyBackgroundColor,
                                 textColor = specialKeyTextColor,
-                                modifier = Modifier.weight(bottom.enter * customKeyStyle.widthScaleFor("enter")).testTag("qwerty-enter-key")
+                                modifier = Modifier.weight(enterKeyWeight).testTag("qwerty-enter-key")
                                     .onGloballyPositioned { enterBounds = dragSpace.bounds(it) },
                                 onPress = { onKeyPressDown?.invoke("enter") },
                                 onRelease = { onKeyRelease?.invoke("enter") },

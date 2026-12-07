@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.twotone.CloudQueue
 import androidx.compose.material.icons.twotone.GraphicEq
 import androidx.compose.material.icons.twotone.Memory
 import androidx.compose.material.icons.twotone.Tune
@@ -22,9 +24,13 @@ import androidx.compose.material.icons.twotone.RecordVoiceOver
 import androidx.compose.material.icons.twotone.Computer
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.twotone.VolumeOff
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.heightIn
 import com.kingzcheung.xime.speech.VoiceOtherAudio
@@ -41,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -181,6 +188,117 @@ private fun VoiceModelIdleReleaseItem() {
     )
 }
 
+@Composable
+private fun SpeechModeOptionCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    else MaterialTheme.colorScheme.surfaceContainerLow
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag(tag),
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = "已选中",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleSpeechEngineHeader(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    tag: String,
+    onToggle: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onToggle)
+            .testTag(tag),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = if (expanded) "收起" else "展开",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SpeechToTextSettingsContent(
@@ -189,10 +307,62 @@ fun SpeechToTextSettingsContent(
     onNavigateToSetupGuide: () -> Unit = {},
 ) {
     val context = LocalContext.current
-
+    val api = com.kingzcheung.xime.speech.OnlineSpeechApi
+    var stateTick by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { stateTick++ }
 
     var saveTuningAudio by remember {
         mutableStateOf(SettingsPreferences.isSttDebugRecord(context))
+    }
+
+    val offlineSupported = remember { OfflineAsrSettings.isSupported() }
+    val plugins = remember(stateTick) { runCatching { ExtensionManager.getEnabledAsrPlugins(context) }.getOrDefault(emptyList()) }
+    val pluginNames = remember(stateTick) {
+        runCatching { ExtensionManager.getAllInstalledPlugins().associate { it.id to it.name } }.getOrDefault(emptyMap())
+    }
+    val apiConfig = remember(stateTick) { api.migrateFromPlugin(context); api.config(context) }
+    val builtinConfigured = remember(stateTick) { api.isConfigured(context) }
+    val activeRoute = remember(stateTick) {
+        SettingsPreferences.getSttOnlinePluginId(context).takeIf { id -> plugins.any { it.first == id } }
+            ?: api.BUILTIN_ID
+    }
+    val onlineReady = remember(stateTick, activeRoute, builtinConfigured, plugins) {
+        plugins.firstOrNull { it.first == activeRoute }?.second
+            ?.let { plugin -> runCatching { plugin.isConfigured() }.getOrDefault(false) }
+            ?: builtinConfigured
+    }
+    val onlineProviderLabel = remember(stateTick, activeRoute, apiConfig, pluginNames) {
+        if (activeRoute == api.BUILTIN_ID) {
+            api.presets.firstOrNull { it.url == apiConfig.baseUrl }?.name ?: "自定义接口"
+        } else {
+            pluginNames[activeRoute] ?: activeRoute
+        }
+    }
+    val preferOnline = remember(stateTick, activeRoute, onlineReady) {
+        if (activeRoute == api.BUILTIN_ID) api.isActive(context)
+        else !SettingsPreferences.isSttUseLocal(context) && onlineReady
+    }
+
+    var expandOnlineBackup by remember { mutableStateOf(false) }
+    var expandLocalBackup by remember { mutableStateOf(false) }
+    var needOnlineKeyHint by remember { mutableStateOf(false) }
+    var pendingEnableOnline by remember { mutableStateOf(false) }
+
+    fun refreshSpeechEngineState() {
+        val nextPlugins = runCatching { ExtensionManager.getEnabledAsrPlugins(context) }.getOrDefault(emptyList())
+        val nextRoute = SettingsPreferences.getSttOnlinePluginId(context)
+            .takeIf { id -> nextPlugins.any { it.first == id } }
+            ?: api.BUILTIN_ID
+        val nextReady = nextPlugins.firstOrNull { it.first == nextRoute }?.second
+            ?.let { plugin -> runCatching { plugin.isConfigured() }.getOrDefault(false) }
+            ?: api.isConfigured(context)
+        if (pendingEnableOnline && nextReady) {
+            SettingsPreferences.setSttOnlinePluginId(context, nextRoute)
+            SettingsPreferences.setSttUseLocal(context, false)
+            pendingEnableOnline = false
+            needOnlineKeyHint = false
+        }
+        stateTick++
     }
 
     Scaffold(
@@ -227,6 +397,135 @@ fun SpeechToTextSettingsContent(
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
+            SettingsSection(title = "识别方式", searchKey = "识别方式") {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (offlineSupported) {
+                            SpeechModeOptionCard(
+                                icon = Icons.TwoTone.Memory,
+                                title = "本地离线",
+                                subtitle = "本机模型直接识别，无需联网",
+                                selected = !preferOnline,
+                                tag = "speech-mode-offline",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    pendingEnableOnline = false
+                                    needOnlineKeyHint = false
+                                    SettingsPreferences.setSttUseLocal(context, true)
+                                    stateTick++
+                                },
+                            )
+                        }
+                        SpeechModeOptionCard(
+                            icon = Icons.TwoTone.CloudQueue,
+                            title = "在线优先",
+                            subtitle = if (onlineReady) "$onlineProviderLabel，失败回退本地" else "需先填写 API 密钥",
+                            selected = preferOnline,
+                            tag = "speech-mode-online",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                if (onlineReady) {
+                                    pendingEnableOnline = false
+                                    needOnlineKeyHint = false
+                                    SettingsPreferences.setSttOnlinePluginId(context, activeRoute)
+                                    SettingsPreferences.setSttUseLocal(context, false)
+                                    stateTick++
+                                } else {
+                                    pendingEnableOnline = true
+                                    needOnlineKeyHint = true
+                                    expandOnlineBackup = true
+                                }
+                            },
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().testTag("speech-mode-summary"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (preferOnline) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (preferOnline) {
+                                    "当前使用：在线语音（$onlineProviderLabel），识别失败时自动回退本地模型"
+                                } else {
+                                    "当前使用：本地离线识别（无需联网）"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (needOnlineKeyHint && !onlineReady) {
+                                Text(
+                                    text = "请先在下方填写 API 密钥或完成语音插件配置，填好后自动切到「在线优先」。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (preferOnline) {
+                OnlineSpeechApiSection(
+                    preferOnlineOverride = true,
+                    showPreferToggle = false,
+                    sectionTitle = "在线语音（当前使用）",
+                    onStateChanged = ::refreshSpeechEngineState,
+                )
+                if (offlineSupported) {
+                    CollapsibleSpeechEngineHeader(
+                        icon = Icons.TwoTone.Memory,
+                        title = "兜底本地模型（仅在线失败时启用）",
+                        subtitle = if (expandLocalBackup) "点击收起本地模型管理" else "在线失败时自动接管，点击展开管理模型与空闲释放",
+                        expanded = expandLocalBackup,
+                        tag = "speech-local-backup-toggle",
+                        onToggle = { expandLocalBackup = !expandLocalBackup },
+                    )
+                    if (expandLocalBackup) {
+                        OfflineAsrSettings.ModelSection()
+                        SettingsSection(title = "本地模型内存管理") {
+                            VoiceModelIdleReleaseItem()
+                        }
+                    }
+                }
+            } else {
+                if (offlineSupported) {
+                    OfflineAsrSettings.ModelSection()
+                    SettingsSection(title = "本地模型内存管理") {
+                        VoiceModelIdleReleaseItem()
+                    }
+                }
+                CollapsibleSpeechEngineHeader(
+                    icon = Icons.TwoTone.CloudQueue,
+                    title = "在线语音配置（当前未启用）",
+                    subtitle = if (onlineReady) "已配置（$onlineProviderLabel），切到上方「在线优先」即可使用"
+                    else "未配置，展开填写 API 密钥后可切到「在线优先」",
+                    expanded = expandOnlineBackup,
+                    tag = "speech-online-backup-toggle",
+                    onToggle = { expandOnlineBackup = !expandOnlineBackup },
+                )
+                if (expandOnlineBackup) {
+                    OnlineSpeechApiSection(
+                        preferOnlineOverride = false,
+                        showPreferToggle = false,
+                        sectionTitle = "在线语音接口配置",
+                        showNeedKeyHint = needOnlineKeyHint && !onlineReady,
+                        onStateChanged = ::refreshSpeechEngineState,
+                    )
+                }
+            }
+
             SettingsSection(title = "语音输入") {
                 // 屏蔽外放音：用户 11-04 要的，选项照他的截图，默认不屏蔽（VoiceAudioFocus）。
                 VoiceOtherAudioItem()
@@ -246,9 +545,6 @@ fun SpeechToTextSettingsContent(
                             SettingsPreferences.setSttPillResumeUnlimited(context, it)
                         },
                     )
-                }
-                if (OfflineAsrSettings.isSupported()) {
-                    VoiceModelIdleReleaseItem()
                 }
                 // #309：骑车等手不方便时戴蓝牙耳机说话。默认关，用手机麦克风。
                 var bluetoothMic by remember { mutableStateOf(SettingsPreferences.isSttBluetoothMic(context)) }
@@ -270,45 +566,32 @@ fun SpeechToTextSettingsContent(
 
             SettingsSection(title = "纠错") { SpeechCorrectionSettings() }
 
-            val scope = rememberCoroutineScope()
-
-            if (OfflineAsrSettings.isSupported()) {
-                // 不再有「使用本地模型」开关：一律先用本地模型；在线接口测试通过后才可选「优先使用在线接口」。
-                run {
-                    // 「本地识别」一组公开版里只剩一句「常驻、释放在性能与省电里设置」的提示，什么也改不了，排版还上松下紧
-                    // （用户 11-12「不明所以」）：去掉。常驻与释放照旧只在「性能与省电」设置，那页搜「语音」能找到。
-                    // 调优录音是开发者工具：只在自用测试包和调试包里显示，这组也只在那时出现。
-                    if (com.kingzcheung.xime.BuildConfig.DEV_TOOLS || com.kingzcheung.xime.BuildConfig.DEBUG) SettingsSection(title = "本地识别") {
-                        Column(Modifier.settingsSearchAnchor("保存语音调优录音").fillMaxWidth().padding(16.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "保存语音调优录音",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Switch(
-                                    checked = saveTuningAudio,
-                                    onCheckedChange = {
-                                        saveTuningAudio = it
-                                        SettingsPreferences.setSttDebugRecord(context, it)
-                                    },
-                                )
-                            }
+            if (offlineSupported && (com.kingzcheung.xime.BuildConfig.DEV_TOOLS || com.kingzcheung.xime.BuildConfig.DEBUG)) {
+                SettingsSection(title = "本地识别") {
+                    Column(Modifier.settingsSearchAnchor("保存语音调优录音").fillMaxWidth().padding(16.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "录音只存在本机，用来改进断句和模型；最多留 300 段或 500 MB，不会上传。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "保存语音调优录音",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = saveTuningAudio,
+                                onCheckedChange = {
+                                    saveTuningAudio = it
+                                    SettingsPreferences.setSttDebugRecord(context, it)
+                                },
                             )
                         }
+                        Text(
+                            text = "录音只存在本机，用来改进断句和模型；最多留 300 段或 500 MB，不会上传。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-
-                    // 本地模型下载与管理
-                    OfflineAsrSettings.ModelSection()
                 }
             }
-
-            OnlineSpeechApiSection()
             Spacer(modifier = Modifier.height(8.dp))
         }
     }
@@ -316,10 +599,16 @@ fun SpeechToTextSettingsContent(
 
 /**
  * 内置在线语音：接口地址、密钥、模型直接填在这里，一个测试按钮和接口状态，不用装插件。
- * 密钥只存本机、不进备份。打开「优先使用在线语音」后说话先走在线，失败时这段改用本地模型。
+ * 密钥只存本机、不进备份。切到「在线优先」后说话先走在线，失败时这段改用本地模型。
  */
 @Composable
-internal fun OnlineSpeechApiSection() {
+internal fun OnlineSpeechApiSection(
+    preferOnlineOverride: Boolean? = null,
+    showPreferToggle: Boolean = true,
+    sectionTitle: String = "在线语音",
+    showNeedKeyHint: Boolean = false,
+    onStateChanged: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val api = com.kingzcheung.xime.speech.OnlineSpeechApi
@@ -339,23 +628,24 @@ internal fun OnlineSpeechApiSection() {
     var status by remember { mutableStateOf(api.status(context)) }
     var testing by remember { mutableStateOf(false) }
     var configured by remember { mutableStateOf(api.isConfigured(context)) }
-    // 自己装的语音插件（市场以外导入的也算）走哪一路：11-03 在线语音改回内置（1.15.51）时，选插件的那几行跟着删了，
-    // 装了语音插件也选不上，一直用本地模型（11-24 群友「插件的语音接口被封死了」）。识别那边一直认选中的插件，这里补回选择。
+    // 自己装的语音插件（市场以外导入的也算）走哪一路。
     var tick by remember { mutableStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
-    val plugins = remember(tick) { ExtensionManager.getEnabledAsrPlugins(context) }
-    val pluginNames = remember(tick) { ExtensionManager.getAllInstalledPlugins().associate { it.id to it.name } }
+    val plugins = remember(tick) { runCatching { ExtensionManager.getEnabledAsrPlugins(context) }.getOrDefault(emptyList()) }
+    val pluginNames = remember(tick) {
+        runCatching { ExtensionManager.getAllInstalledPlugins().associate { it.id to it.name } }.getOrDefault(emptyMap())
+    }
     var route by remember(tick) {
         mutableStateOf(SettingsPreferences.getSttOnlinePluginId(context).takeIf { id -> plugins.any { it.first == id } }
             ?: api.BUILTIN_ID)
     }
     fun routeReady(id: String): Boolean = plugins.firstOrNull { it.first == id }?.second
         ?.let { plugin -> runCatching { plugin.isConfigured() }.getOrDefault(false) } ?: configured
-    // 内置接口：同原来的 api.isActive；选的是插件：选了它且没在用本地。
-    var preferOnline by remember(tick) {
+    var preferOnlineState by remember(tick) {
         mutableStateOf(if (route == api.BUILTIN_ID) api.isActive(context)
             else !SettingsPreferences.isSttUseLocal(context) && routeReady(route))
     }
+    val effectivePreferOnline = preferOnlineOverride ?: preferOnlineState
     fun save() {
         api.save(
             context,
@@ -373,24 +663,33 @@ internal fun OnlineSpeechApiSection() {
         )
         status = api.status(context)
         configured = api.isConfigured(context)
-        if (route == api.BUILTIN_ID && !configured && preferOnline) {
-            preferOnline = false
+        if (route == api.BUILTIN_ID && !configured && effectivePreferOnline) {
+            preferOnlineState = false
             SettingsPreferences.setSttUseLocal(context, true)
         }
+        onStateChanged?.invoke()
     }
     fun choose(id: String) {
         route = id
         SettingsPreferences.setSttOnlinePluginId(context, id)
         // 换到还没填好的那一路：先关掉优先在线，免得说话时落到别的插件上。
-        if (!routeReady(id) && preferOnline) {
-            preferOnline = false
+        if (!routeReady(id) && effectivePreferOnline) {
+            preferOnlineState = false
             SettingsPreferences.setSttUseLocal(context, true)
         }
+        onStateChanged?.invoke()
     }
     // 火山引擎(豆包)：密钥一栏是 API Key 或 Access Token，模型一栏是资源 ID，旧版鉴权多一栏 App ID。
     val volcengine = com.kingzcheung.xime.speech.VolcengineSpeechApi.isVolcengine(baseUrl)
-    SettingsSection(title = "在线语音") {
+    SettingsSection(title = sectionTitle, searchKey = "在线语音") {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showNeedKeyHint) {
+                Text(
+                    text = "请先填写 API 密钥（填好后将自动启用在线优先）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             Box {
                 androidx.compose.material3.OutlinedButton(onClick = { menu = true }, enabled = !testing) {
                     Text(if (custom) "自定义接口" else api.presets.firstOrNull { it.url == baseUrl }?.name ?: "自定义接口")
@@ -444,9 +743,14 @@ internal fun OnlineSpeechApiSection() {
         }
         // 装了语音插件才出现：上面的内置接口和每个插件各一行，点哪行用哪一路；插件的接口在它自己的插件页里填。
         if (plugins.isNotEmpty()) {
+            val builtinChosen = route == api.BUILTIN_ID
             SettingsItem(icon = Icons.TwoTone.GraphicEq, title = "上面填的接口",
-                subtitle = if (route == api.BUILTIN_ID) "在线语音用这一路" else "点一下改用这一路",
-                status = if (route == api.BUILTIN_ID) "正在用" else null,
+                subtitle = if (builtinChosen) "在线语音用这一路" else "点一下改用这一路",
+                status = when {
+                    builtinChosen && effectivePreferOnline -> "正在用"
+                    builtinChosen -> "已选线路（当前离线）"
+                    else -> null
+                },
                 onClick = { choose(api.BUILTIN_ID) })
             plugins.forEach { (id, _) ->
                 val chosen = id == route
@@ -454,7 +758,11 @@ internal fun OnlineSpeechApiSection() {
                     subtitle = if (!chosen) "点一下改用这个插件"
                         else if (routeReady(id)) "在线语音用这个插件"
                         else "先在「扩展 › 插件」里这个插件的页面填好接口",
-                    status = if (chosen) "正在用" else null,
+                    status = when {
+                        chosen && effectivePreferOnline -> "正在用"
+                        chosen -> "已选线路（当前离线）"
+                        else -> null
+                    },
                     onClick = { choose(id) })
             }
         }
@@ -481,12 +789,13 @@ internal fun OnlineSpeechApiSection() {
                 onCheckedChange = { useDialogContext = it; save() },
             )
         }
-        if (routeReady(route)) SettingsToggleItem(icon = Icons.TwoTone.GraphicEq, title = "优先使用在线语音",
+        if (showPreferToggle && routeReady(route)) SettingsToggleItem(icon = Icons.TwoTone.GraphicEq, title = "优先使用在线语音",
             subtitle = "在线识别失败时改用本地模型",
-            checked = preferOnline, onCheckedChange = {
-                preferOnline = it
+            checked = effectivePreferOnline, onCheckedChange = {
+                preferOnlineState = it
                 if (it) SettingsPreferences.setSttOnlinePluginId(context, route)
                 SettingsPreferences.setSttUseLocal(context, !it)
+                onStateChanged?.invoke()
             })
     }
 }

@@ -1272,11 +1272,6 @@ private fun KeyboardFunctionTabBody(
                 StudioSwitchRow("按键区笔画筛选", "有候选时在按键区直接画笔画筛选候选", inputSettings.keyboardStrokeFilter) {
                     inputSettings.copy(keyboardStrokeFilter = it).save(context)
                 }
-                if (activeSpace == SpaceHoldAction.VOICE_TOGGLE) {
-                    StudioSwitchRow("长按说话上滑取消", "说话时手指上滑松手不上屏", inputSettings.voiceSwipeCancel) {
-                        inputSettings.copy(voiceSwipeCancel = it).save(context)
-                    }
-                }
             }
             StudioPanelCard(title = "角标、长按与气泡", scope = "点按气泡、角标上下滑与长按菜单设置", searchKeys = listOf("屏幕边缘")) {
                 StudioSwitchRow(

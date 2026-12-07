@@ -22,6 +22,10 @@ class PinyinSyllableChoicesTest {
         assertFalse(choice.matches(choice.schemaId, 41, "nibUGJ", 2, "你"))
         assertFalse(choice.matches(choice.schemaId, 41, "niBUGJ", 0, ""))
         assertFalse(choice.matches(choice.schemaId, 41, "niBUGJ", 2, "尼"))
+        // Context matching tolerates background revision reranks while still binding schema/input/confirmed prefix.
+        assertTrue(choice.matchesContext("double_pinyin_flypy_14jian", "niBUGJ", 2, "你"))
+        assertFalse(choice.matchesContext("pinyin_14jian", "niBUGJ", 2, "你"))
+        assertFalse(choice.matchesContext("double_pinyin_flypy_14jian", "nibUGJ", 2, "你"))
     }
 
     @Test fun rejectsAnOptionThatCouldRewriteConfirmedTextOrUseInvalidOffsets() {

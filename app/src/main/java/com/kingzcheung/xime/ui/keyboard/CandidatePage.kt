@@ -325,6 +325,7 @@ private fun CandidatePageContent(
                                 CandidateRailSymbolKey(
                                     text = lockedChip,
                                     onClick = { callbacks.onRailPinyinUndo?.invoke() },
+                                    onPress = { callbacks.onKeyPressDown?.invoke(lockedChip) },
                                     keyBg = keyBg,
                                     textColor = state.textColor,
                                     modifier = Modifier.weight(1f),
@@ -343,6 +344,7 @@ private fun CandidatePageContent(
                                         if (isPinyinRail) callbacks.onRailPinyinSelect?.invoke(index)
                                         else callbacks.onCommitText?.invoke(item)
                                     },
+                                    onPress = { callbacks.onKeyPressDown?.invoke(item) },
                                     keyBg = keyBg,
                                     textColor = state.textColor,
                                     modifier = Modifier.weight(1f),
@@ -366,6 +368,7 @@ private fun CandidatePageContent(
                                         CandidateRailSymbolKey(
                                             text = lockedChip,
                                             onClick = { callbacks.onRailPinyinUndo?.invoke() },
+                                            onPress = { callbacks.onKeyPressDown?.invoke(lockedChip) },
                                             keyBg = keyBg,
                                             textColor = state.textColor,
                                             modifier = Modifier.height(itemHeightDp),
@@ -385,6 +388,7 @@ private fun CandidatePageContent(
                                             if (isPinyinRail) callbacks.onRailPinyinSelect?.invoke(index)
                                             else callbacks.onCommitText?.invoke(item)
                                         },
+                                        onPress = { callbacks.onKeyPressDown?.invoke(item) },
                                         keyBg = keyBg,
                                         textColor = state.textColor,
                                         modifier = Modifier.height(itemHeightDp),
@@ -853,6 +857,7 @@ private fun CandidateRailSymbolKey(
     keyBg: Color,
     textColor: Color,
     modifier: Modifier = Modifier,
+    onPress: (() -> Unit)? = null,
     isFirst: Boolean = false,
     isLast: Boolean = false,
     isSelected: Boolean = false,
@@ -888,6 +893,7 @@ private fun CandidateRailSymbolKey(
             .tolerantClick(
                 showRipple = false,
                 interactionSource = interactionSource,
+                onPress = onPress,
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center

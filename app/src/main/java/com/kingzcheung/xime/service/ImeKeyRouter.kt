@@ -2619,14 +2619,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             service.textCommit.keyboardLiteral(routeResult.commitText, numberPanel = isNumberKeyboard)
                                 .also {
                                     service.commitText(it)
-                                    if (isNumberKeyboard && com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(key))
+                                    if ((isNumberKeyboard || isCommonSymbolKeyboard) &&
+                                        com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(key)
+                                    ) {
                                         syncCalculatorWithEditor(it)
+                                    }
                                 }
                         }
                         // 数字键盘上打了字：收起候选栏里刚复制的内容（截图后才冒出来的图片也一样），和主键盘一打字就换成候选一样。
                         // 以前只有切到数字键盘那一下清，图片晚到或在数字键盘里截图时一直占着候选栏，数字进不去（#542）。
                         if (isNumberKeyboard && literal.isNotEmpty()) hideClipboardSuggestionsForTyping()
-                        if (isNumberKeyboard) updateCalculatorCandidates()
+                        if (isNumberKeyboard || isCommonSymbolKeyboard) updateCalculatorCandidates()
                         // 数字键盘、常用符号面板打的 @：和主键盘一样给邮箱后缀（默认开），接着打的数字、点重新筛。
                         if (literal == "@" || literal == "＠" ||
                             emailDomain && literal.isNotEmpty() && literal.all { it == '.' || it == '-' || it in '0'..'9' })
@@ -2873,7 +2876,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                             if (activeCandState.inputText.isNotEmpty()) {
                                                 recordPersonalChineseGlideCommit(activeCandState.inputText, committed)
                                             }
-                                            withEditor { service.commitText(committed) }
+                                            withEditor {
+                                                service.commitText(committed)
+                                                if (com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(committed)) {
+                                                    syncCalculatorWithEditor(committed)
+                                                }
+                                            }
                                         }
                                         if (candState.isComposing && key.length == 1 && key[0].lowercaseChar() in 'a'..'z' &&
                                             !submittingGlide && personalChineseGlideLearningActive()) {
@@ -2926,7 +2934,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 val textToCommit = committedText
                 if (result != null) {
                     if (textToCommit != null) {
-                        withEditor { service.commitText(textToCommit) }
+                        withEditor {
+                            service.commitText(textToCommit)
+                            if (com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(textToCommit)) {
+                                syncCalculatorWithEditor(textToCommit)
+                            }
+                        }
                     }
                     sendTransformedResult(result) {
                         if (service.calculatorEngine.isActive()) {
@@ -2951,7 +2964,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     val displayCandidates: List<com.kingzcheung.xime.rime.RimeCandidate> =
                         transformed?.candidates ?: capturedCandidates.toList()
                     if (textToCommit != null) {
-                        withEditor { service.commitText(textToCommit) }
+                        withEditor {
+                            service.commitText(textToCommit)
+                            if (com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(textToCommit)) {
+                                syncCalculatorWithEditor(textToCommit)
+                            }
+                        }
                     }
                     publishUi {
                         val pendingEnglish = service.candidateState.value.pendingEnglishText
@@ -4147,11 +4165,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             return
         }
 
-        // 计算器模式（仅在数字/常用符号键盘下生效，防止状态残留导致其他键盘候选词点击异常）
+        // 计算器模式（数字/常用符号键盘或候选栏正展示计算器结果时生效）
         val layoutState = service.keyboardViewModel.keyboardState.value
         val isCalculatorKeyboard = layoutState is com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState.Number
                 || layoutState is com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState.CommonSymbol
-        if (service.calculatorEngine.isActive() && isCalculatorKeyboard) {
+        if (service.calculatorEngine.isActive() && (isCalculatorKeyboard || service.candidateState.value.showsCalculator)) {
             val result = service.calculatorEngine.getResult()
             val expression = service.calculatorEngine.getExpression()
             val formulaResult = service.calculatorEngine.getFormulaResult()

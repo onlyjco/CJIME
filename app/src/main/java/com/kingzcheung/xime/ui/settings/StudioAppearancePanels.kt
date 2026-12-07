@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.twotone.Image
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,7 +23,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -937,6 +943,13 @@ internal fun StudioSkinImagesPanel(
         )
     }
 
+    StudioCustomBackgroundAndMotionCard(
+        context = context,
+        onThemeChanged = onAppliedSlot,
+    )
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
     Text("自定义键盘背景图（内置裁剪编辑器）", style = MaterialTheme.typography.labelLarge)
     Text(
         "选图后可直接拖动缩放并对照 26 键轮廓构图，自动裁剪并压缩为适配键盘的 WebP 文件。深色图留空时自动复用浅色图。",
@@ -1553,5 +1566,320 @@ internal fun StudioPreeditCustomizationPanel(
         ) { v -> updateCfg { it.copy(bgImageAlpha = v) } }
     }
 }
+
+@Composable
+private fun StudioCustomImageVeilSlider(dark: Boolean, onChanged: () -> Unit) {
+    val context = LocalContext.current
+    val title = if (dark) "深色遮罩" else "浅色遮罩"
+    var veil by remember { mutableStateOf(com.kingzcheung.xime.ui.theme.CustomImageTheme.veil(context, dark)) }
+    Row(
+        modifier = Modifier
+            .settingsSearchAnchor(title)
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (dark) "深色" else "浅色",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.width(40.dp),
+        )
+        Slider(
+            value = veil,
+            onValueChange = { veil = kotlin.math.round(it * 20f) / 20f },
+            onValueChangeFinished = {
+                com.kingzcheung.xime.ui.theme.CustomImageTheme.setVeil(context, dark, veil)
+                com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                onChanged()
+            },
+            valueRange = 0f..com.kingzcheung.xime.ui.theme.CustomImageTheme.MAX_VEIL,
+            modifier = Modifier
+                .weight(1f)
+                .semantics { contentDescription = title }
+                .testTag(if (dark) "custom-image-veil-dark" else "custom-image-veil-light"),
+        )
+        Text(
+            "${kotlin.math.round(veil * 100).toInt()}%",
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(44.dp),
+        )
+    }
+}
+
+/**
+ * 恢复原版「用自己的图片 + 多图轮播 + 浅/深色遮罩 + 动态背景（放大/缩小/平移/组合 + 慢/中/快速度 + 选区裁切）」。
+ */
+@Composable
+private fun StudioCustomBackgroundAndMotionCard(
+    context: Context,
+    onThemeChanged: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var themeTick by remember { mutableIntStateOf(0) }
+    var hasImage by remember { mutableStateOf(com.kingzcheung.xime.ui.theme.CustomImageTheme.hasImage(context)) }
+    var editing by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var editingSlide by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    val currentThemeId = remember(themeTick) { SettingsPreferences.getKeyboardTheme(context) }
+    val imageOn = currentThemeId == com.kingzcheung.xime.ui.theme.CustomImageTheme.ID
+    val imageTheme = remember(currentThemeId, themeTick) {
+        com.kingzcheung.xime.ui.theme.KeyboardThemes.getThemeById(currentThemeId).keyboardBackground?.type == "image"
+    }
+    val motion = com.kingzcheung.xime.ui.theme.rememberBackgroundMotionSettings()
+    val slides = remember(motion.slides) {
+        com.kingzcheung.xime.ui.theme.CustomImageTheme.slides(context, motion.slides)
+    }
+
+    fun notifyThemeUpdated() {
+        themeTick++
+        onThemeChanged()
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val base = com.kingzcheung.xime.ui.theme.CustomImageTheme.baseFor(context, currentThemeId)
+        scope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                runCatching { com.kingzcheung.xime.ui.theme.CustomImageTheme.importImage(context, uri) }
+            }
+            imported.onSuccess { editing = it to base }.onFailure {
+                com.kingzcheung.xime.util.FileLogger.e("Appearance", "Custom background failed", it)
+                com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "这张图片读不出来，换一张试试", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val slidePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(com.kingzcheung.xime.settings.BackgroundMotionPreferences.MAX_SLIDES),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val added = withContext(Dispatchers.IO) {
+                com.kingzcheung.xime.ui.theme.CustomImageTheme.addSlides(context, uris)
+            }
+            if (added < uris.size) {
+                com.kingzcheung.xime.ui.i18n.UiToast.makeText(
+                    context,
+                    if (added == 0 && slides.size >= com.kingzcheung.xime.settings.BackgroundMotionPreferences.MAX_SLIDES) {
+                        "最多 ${com.kingzcheung.xime.settings.BackgroundMotionPreferences.MAX_SLIDES + 1} 张"
+                    } else {
+                        "有 ${uris.size - added} 张没有加上"
+                    },
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+    fun pickOne() = picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .settingsSearchAnchor("背景图片", bleed = 6.dp, bleedVertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                "背景图片与动态轮播",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+            )
+            val main = if (hasImage) com.kingzcheung.xime.ui.theme.CustomImageTheme.imageSource(context) else null
+            if (main == null) {
+                SettingsItem(
+                    icon = Icons.TwoTone.Image,
+                    title = "用自己的图片",
+                    subtitle = "用相册里的图片做键盘背景，支持多图轮播与动态背景",
+                    onClick = { pickOne() },
+                    showArrow = true,
+                )
+            } else {
+                SettingsToggleItem(
+                    icon = Icons.TwoTone.Image,
+                    title = "用自己的图片",
+                    subtitle = if (imageOn) "换配色时保留背景图片" else "关着时用配色的底色",
+                    checked = imageOn,
+                    onCheckedChange = { on ->
+                        if (on) {
+                            com.kingzcheung.xime.ui.theme.KeyboardThemes.themes
+                                .firstOrNull { it.id == currentThemeId }
+                                ?.takeIf(com.kingzcheung.xime.ui.theme.CustomImageTheme::canUnderlay)
+                                ?.let { com.kingzcheung.xime.ui.theme.CustomImageTheme.setBase(context, it.id) }
+                            com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                            SettingsPreferences.setKeyboardTheme(context, com.kingzcheung.xime.ui.theme.CustomImageTheme.ID)
+                        } else {
+                            val baseId = com.kingzcheung.xime.ui.theme.CustomImageTheme.baseFor(
+                                context,
+                                com.kingzcheung.xime.ui.theme.CustomImageTheme.ID,
+                            )
+                            SettingsPreferences.setKeyboardTheme(context, baseId)
+                        }
+                        notifyThemeUpdated()
+                    },
+                )
+                BackgroundImageStrip(
+                    main = main,
+                    slides = slides,
+                    imageOn = imageOn,
+                    motionOn = motion.enabled,
+                    onAdjust = {
+                        editing = main to com.kingzcheung.xime.ui.theme.CustomImageTheme.baseFor(
+                            context,
+                            com.kingzcheung.xime.ui.theme.CustomImageTheme.ID,
+                        )
+                    },
+                    onReplace = { pickOne() },
+                    onRemoveMain = {
+                        if (slides.isEmpty()) {
+                            confirmDelete = true
+                        } else {
+                            scope.launch {
+                                val promoted = withContext(Dispatchers.IO) {
+                                    runCatching { com.kingzcheung.xime.ui.theme.CustomImageTheme.promoteNextSlide(context) }
+                                }
+                                promoted.onSuccess { moved ->
+                                    if (!moved) {
+                                        confirmDelete = true
+                                        return@onSuccess
+                                    }
+                                    com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                                    notifyThemeUpdated()
+                                }.onFailure {
+                                    com.kingzcheung.xime.util.FileLogger.e("Appearance", "Custom background promote failed", it)
+                                    com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "没有删除成功，请重试", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    },
+                    onAdd = { slidePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onRemoveSlide = { src ->
+                        scope.launch(Dispatchers.IO) {
+                            com.kingzcheung.xime.ui.theme.CustomImageTheme.removeSlide(context, src)
+                        }
+                    },
+                    onAdjustSlide = { src -> editingSlide = src },
+                    onApplySlideToOthers = { src ->
+                        scope.launch(Dispatchers.IO) {
+                            val placement = com.kingzcheung.xime.ui.theme.CustomImageTheme.slidePlacement(context, src)
+                            runCatching {
+                                slides.filter { it != src }.forEach {
+                                    com.kingzcheung.xime.settings.BackgroundMotionPreferences.setSlidePlacement(context, it, placement)
+                                }
+                            }.onFailure { com.kingzcheung.xime.util.FileLogger.e("Appearance", "Slide placement save failed", it) }
+                        }
+                    },
+                )
+                if (imageOn) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                        Text("遮罩", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            "越高图片越淡、字越清楚",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        StudioCustomImageVeilSlider(dark = false, onChanged = ::notifyThemeUpdated)
+                        StudioCustomImageVeilSlider(dark = true, onChanged = ::notifyThemeUpdated)
+                    }
+                }
+            }
+            if (imageTheme) {
+                BackgroundMotionSettingsItems()
+            }
+        }
+    }
+
+    editing?.let { (src, base) ->
+        val existing = src == com.kingzcheung.xime.ui.theme.CustomImageTheme.imageSource(context)
+        CustomImageEditorSheet(
+            src = src,
+            baseThemeId = base,
+            initial = if (existing) com.kingzcheung.xime.ui.theme.CustomImageTheme.placement(context)
+            else com.kingzcheung.xime.ui.theme.ThemeImagePlacement.DEFAULT,
+            onConfirm = { placement ->
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching { com.kingzcheung.xime.ui.theme.CustomImageTheme.commit(context, src, base, placement) }
+                    }
+                    saved.onSuccess {
+                        com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                        hasImage = true
+                        editing = null
+                        SettingsPreferences.setKeyboardTheme(context, com.kingzcheung.xime.ui.theme.CustomImageTheme.ID)
+                        notifyThemeUpdated()
+                    }.onFailure {
+                        com.kingzcheung.xime.util.FileLogger.e("Appearance", "Custom background save failed", it)
+                        com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "图片没有保存成功，请重试", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onDismiss = {
+                editing = null
+                scope.launch(Dispatchers.IO) { com.kingzcheung.xime.ui.theme.CustomImageTheme.discard(context, src) }
+            },
+        )
+    }
+
+    editingSlide?.let { src ->
+        CustomImageEditorSheet(
+            src = src,
+            baseThemeId = com.kingzcheung.xime.ui.theme.CustomImageTheme.baseFor(
+                context,
+                com.kingzcheung.xime.ui.theme.CustomImageTheme.ID,
+            ),
+            initial = remember(src) { com.kingzcheung.xime.ui.theme.CustomImageTheme.slidePlacement(context, src) },
+            onConfirm = { placement ->
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching {
+                            com.kingzcheung.xime.settings.BackgroundMotionPreferences.setSlidePlacement(context, src, placement)
+                        }
+                    }
+                    saved.onSuccess { editingSlide = null }.onFailure {
+                        com.kingzcheung.xime.util.FileLogger.e("Appearance", "Slide placement save failed", it)
+                        com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "没有保存成功，请重试", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onDismiss = { editingSlide = null },
+        )
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除图片") },
+            text = { Text("这是最后一张，删掉后就没有背景图片了。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        val deleted = withContext(Dispatchers.IO) {
+                            runCatching { com.kingzcheung.xime.ui.theme.CustomImageTheme.delete(context) }
+                        }
+                        deleted.onSuccess { base ->
+                            com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                            hasImage = false
+                            if (currentThemeId == com.kingzcheung.xime.ui.theme.CustomImageTheme.ID) {
+                                SettingsPreferences.setKeyboardTheme(context, base)
+                            }
+                            notifyThemeUpdated()
+                        }.onFailure {
+                            com.kingzcheung.xime.util.FileLogger.e("Appearance", "Custom background delete failed", it)
+                            com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "没有删除成功，请重试", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }) { Text("删除") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
+        )
+    }
+}
+
 
 

@@ -877,4 +877,20 @@ class KeyCustomStyleStoreTest {
         assertEquals("星尘合并键 2", StudioSkinPackageManager.uniqueImportedLayoutName("星尘合并键", setOf("星尘合并键")))
         assertEquals("星尘合并键 3", StudioSkinPackageManager.uniqueImportedLayoutName("星尘合并键", setOf("星尘合并键", "星尘合并键 2")))
     }
+
+    @Test
+    fun alignToPanelColumnPersistsAcrossScopesAndMasterToggle() {
+        val cfg = KeyCustomStyleConfig.EMPTY
+            .withGeometry("enter") { it.copy(alignToPanelColumn = true) }
+            .withGeometry("symbol", scope = KeyCustomStyleConfig.SCOPE_FOURTEEN) { it.copy(alignToPanelColumn = true) }
+            .withGeometry("number", scope = KeyCustomStyleConfig.SCOPE_FOURTEEN) { it.copy(alignToPanelColumn = true) }
+
+        val decoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(cfg))
+        assertTrue(decoded.isAlignedToPanelColumn("enter"))
+        assertFalse(decoded.isAlignedToPanelColumn("symbol"))
+        assertTrue(decoded.withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN).isAlignedToPanelColumn("symbol"))
+        assertTrue(decoded.withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN).isAlignedToPanelColumn("number"))
+        assertFalse(decoded.withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN).isAlignedToPanelColumn("enter"))
+        assertFalse(decoded.copy(enabled = false).isAlignedToPanelColumn("enter"))
+    }
 }
