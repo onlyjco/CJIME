@@ -411,10 +411,12 @@ data class KeyCustomStyleConfig(
     val spaceLabelAlpha: Float? = null,
     /** 是否显示空格键上的空格小符号图标（默认 true）。 */
     val showSpaceIcon: Boolean = true,
-    /** 自定义删除键显示文字（非空时替代默认退格图标）。 */
+    /** 自定义删除键上方文字（非空时替代默认「清空」提示字）。 */
     val customDeleteLabel: String? = null,
-    /** 删除键文字或默认图标不透明度（0.0..1.0，0 表示隐藏）。 */
+    /** 删除键上方文字不透明度（0.0..1.0，0 表示隐藏；不影响删除图标）。 */
     val deleteLabelAlpha: Float? = null,
+    /** 是否显示删除键上的退格图标（默认 true）。 */
+    val showDeleteIcon: Boolean = true,
     /** 按键上方角标水平对齐："start" / "center" / "end"（null 默认靠右 end）。 */
     val upCornerAlign: String? = null,
     /** 按键下方角标水平对齐："start" / "center" / "end"（null 默认靠左 start）。 */
@@ -442,6 +444,7 @@ data class KeyCustomStyleConfig(
             !showSpaceIcon ||
             !customDeleteLabel.isNullOrEmpty() ||
             deleteLabelAlpha != null ||
+            !showDeleteIcon ||
             upCornerAlign != null ||
             downCornerAlign != null
 
@@ -471,10 +474,12 @@ data class KeyCustomStyleConfig(
     fun withDeleteStyle(
         label: String? = customDeleteLabel,
         alpha: Float? = deleteLabelAlpha,
+        showIcon: Boolean = showDeleteIcon,
     ): KeyCustomStyleConfig = copy(
         enabled = true,
         customDeleteLabel = label?.take(12)?.takeIf { it.isNotEmpty() },
         deleteLabelAlpha = alpha?.coerceIn(0f, 1f)?.takeIf { it < 0.999f },
+        showDeleteIcon = showIcon,
     )
 
     fun withCornerAlign(
@@ -978,6 +983,7 @@ object KeyCustomStyleStore {
         if (!config.showSpaceIcon) root.put("showSpaceIcon", false)
         config.customDeleteLabel?.takeIf { it.isNotEmpty() }?.let { root.put("deleteLabel", it) }
         config.deleteLabelAlpha?.let { root.put("deleteLabelAlpha", it.toDouble()) }
+        if (!config.showDeleteIcon) root.put("showDeleteIcon", false)
         config.upCornerAlign?.let { root.put("upCornerAlign", it) }
         config.downCornerAlign?.let { root.put("downCornerAlign", it) }
         config.globalCornerRadiusDp?.let { root.put("globalCorner", it.toDouble()) }
@@ -1264,6 +1270,7 @@ object KeyCustomStyleStore {
             val deleteLabelAlpha = if (root.has("deleteLabelAlpha")) {
                 root.optDouble("deleteLabelAlpha").toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
             } else null
+            val showDeleteIcon = root.optBoolean("showDeleteIcon", true)
             val upCornerAlign = if (root.has("upCornerAlign")) {
                 root.optString("upCornerAlign").takeIf { it in setOf("start", "center", "end") && it != "end" }
             } else null
@@ -1291,6 +1298,7 @@ object KeyCustomStyleStore {
                 showSpaceIcon = showSpaceIcon,
                 customDeleteLabel = customDeleteLabel,
                 deleteLabelAlpha = deleteLabelAlpha,
+                showDeleteIcon = showDeleteIcon,
                 upCornerAlign = upCornerAlign,
                 downCornerAlign = downCornerAlign,
             )

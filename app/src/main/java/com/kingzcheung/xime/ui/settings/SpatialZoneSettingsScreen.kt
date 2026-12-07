@@ -2117,12 +2117,21 @@ private fun PreviewKeyRowsForForm(
                             Image(bitmap = fnImg, contentDescription = null, contentScale = ContentScale.Crop, alpha = keyImgAlpha, modifier = Modifier.matchParentSize())
                         }
                         val delAlpha = (customStyle.deleteLabelAlpha ?: 1f).coerceIn(0f, 1f)
-                        if (delAlpha > 0.001f) {
-                            val delLabel = customStyle.customDeleteLabel?.takeIf { it.isNotBlank() } ?: "⌫"
+                        if (customStyle.showDeleteIcon) {
+                            Text(
+                                "⌫",
+                                color = colors.specialText,
+                                fontSize = 11.sp,
+                                fontWeight = keyWeight,
+                                fontFamily = keyFont,
+                                maxLines = 1,
+                            )
+                        } else if (delAlpha > 0.001f) {
+                            val delLabel = customStyle.customDeleteLabel?.takeIf { it.isNotBlank() } ?: "清空"
                             Text(
                                 delLabel,
                                 color = colors.specialText.copy(alpha = (colors.specialText.alpha * delAlpha).coerceIn(0f, 1f)),
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = keyWeight,
                                 fontFamily = keyFont,
                                 maxLines = 1,

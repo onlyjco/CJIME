@@ -1278,50 +1278,45 @@ fun IconKeyButton(
         contentAlignment = Alignment.Center
     ) {
         val isDeleteStyle = styleKeyId == "delete"
+        val showIcon = !isDeleteStyle || customStyle.showDeleteIcon
         val deleteAlpha = if (isDeleteStyle) (customStyle.deleteLabelAlpha ?: 1f).coerceIn(0f, 1f) else 1f
         val deleteCustomLabel = if (isDeleteStyle) customStyle.customDeleteLabel?.takeIf { it.isNotBlank() } else null
-        if (!isDeleteStyle || deleteAlpha > 0.001f) {
-            val fgColor = if (isDeleteStyle && deleteAlpha < 0.999f) {
-                effectiveIconTint.copy(alpha = (effectiveIconTint.alpha * deleteAlpha).coerceIn(0f, 1f))
-            } else {
-                effectiveIconTint
-            }
-            if (deleteCustomLabel != null) {
-                val inputPrefs = LocalKeyboardInputPreferences.current
-                val studioTypo = customStyle.activeTypography()
-                val labelSp = minOf(
-                    keyLabelSizeSp(
-                        deleteCustomLabel,
-                        14f,
-                        this@BoxWithConstraints.maxWidth.value,
-                        this@BoxWithConstraints.maxHeight.value,
-                        density.fontScale,
-                        inputPrefs.keyTextScale,
-                    ),
-                    this@BoxWithConstraints.maxHeight.value / (density.fontScale * 1.4f),
-                ).coerceAtLeast(1f) * (studioTypo.keyTextScale ?: 1f)
-                Text(
-                    text = deleteCustomLabel,
-                    color = fgColor,
-                    fontSize = labelSp.sp,
-                    lineHeight = (labelSp * 1.2f).sp,
-                    fontWeight = studioTypo.keyWeightOr(FontWeight.Medium),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    softWrap = false,
-                    fontFamily = AppFonts.keyFontFamily,
-                    modifier = Modifier.semantics {
-                        if (contentDescription != null) this.contentDescription = contentDescription
-                    },
-                )
-            } else {
-                Icon(
-                    painter = icon,
-                    contentDescription = contentDescription,
-                    tint = fgColor,
-                    modifier = Modifier.size(keyIconSizeDp(maxWidth.value, maxHeight.value, iconSize.value).dp)
-                )
-            }
+        if (showIcon) {
+            Icon(
+                painter = icon,
+                contentDescription = contentDescription,
+                tint = effectiveIconTint,
+                modifier = Modifier.size(keyIconSizeDp(maxWidth.value, maxHeight.value, iconSize.value).dp)
+            )
+        } else if (deleteCustomLabel != null && deleteAlpha > 0.001f) {
+            val fgColor = effectiveIconTint.copy(alpha = (effectiveIconTint.alpha * deleteAlpha).coerceIn(0f, 1f))
+            val inputPrefs = LocalKeyboardInputPreferences.current
+            val studioTypo = customStyle.activeTypography()
+            val labelSp = minOf(
+                keyLabelSizeSp(
+                    deleteCustomLabel,
+                    14f,
+                    this@BoxWithConstraints.maxWidth.value,
+                    this@BoxWithConstraints.maxHeight.value,
+                    density.fontScale,
+                    inputPrefs.keyTextScale,
+                ),
+                this@BoxWithConstraints.maxHeight.value / (density.fontScale * 1.4f),
+            ).coerceAtLeast(1f) * (studioTypo.keyTextScale ?: 1f)
+            Text(
+                text = deleteCustomLabel,
+                color = fgColor,
+                fontSize = labelSp.sp,
+                lineHeight = (labelSp * 1.2f).sp,
+                fontWeight = studioTypo.keyWeightOr(FontWeight.Medium),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                fontFamily = AppFonts.keyFontFamily,
+                modifier = Modifier.semantics {
+                    if (contentDescription != null) this.contentDescription = contentDescription
+                },
+            )
         } else if (contentDescription != null) {
             Box(Modifier.semantics { this.contentDescription = contentDescription })
         }
@@ -1531,20 +1526,27 @@ fun SwipeableIconKeyButton(
             alpha = 1f - (flickPreview?.progress ?: 0f)
         }, contentAlignment = Alignment.Center) {
         val isDeleteStyle = styleKeyId == "delete"
+        val showIcon = !isDeleteStyle || customStyle.showDeleteIcon
         val deleteAlpha = if (isDeleteStyle) (customStyle.deleteLabelAlpha ?: 1f).coerceIn(0f, 1f) else 1f
+        val hideDeleteLabel = isDeleteStyle && deleteAlpha <= 0.001f
         val deleteCustomLabel = if (isDeleteStyle) customStyle.customDeleteLabel?.takeIf { it.isNotBlank() } else null
-        if (!isDeleteStyle || deleteAlpha > 0.001f) {
-            val fgColor = if (isDeleteStyle && deleteAlpha < 0.999f) {
-                feedbackColors.foreground.copy(alpha = (feedbackColors.foreground.alpha * deleteAlpha).coerceIn(0f, 1f))
-            } else {
-                feedbackColors.foreground
-            }
-            if (deleteCustomLabel != null) {
+        if (showIcon) {
+            Icon(
+                painter = icon,
+                contentDescription = null,
+                tint = feedbackColors.foreground,
+                modifier = Modifier.size(renderedIconSize)
+            )
+        } else if (!hideDeleteLabel) {
+            // 关闭删除图标时，若有自定义文字或默认提示字则居中展示，不透明度由删除文字滑条控制。
+            val soloText = deleteCustomLabel
+                ?: swipeText?.takeIf { !LocalKeyboardInputPreferences.current.hideFunctionKeyHints }
+            if (!soloText.isNullOrEmpty() && flickPreview?.text != swipeText) {
                 val inputPrefs = LocalKeyboardInputPreferences.current
                 val studioTypo = customStyle.activeTypography()
                 val labelSp = minOf(
                     keyLabelSizeSp(
-                        deleteCustomLabel,
+                        soloText,
                         14f,
                         this@BoxWithConstraints.maxWidth.value,
                         this@BoxWithConstraints.maxHeight.value,
@@ -1554,8 +1556,8 @@ fun SwipeableIconKeyButton(
                     this@BoxWithConstraints.maxHeight.value / (density.fontScale * 1.4f),
                 ).coerceAtLeast(1f) * (studioTypo.keyTextScale ?: 1f)
                 Text(
-                    text = deleteCustomLabel,
-                    color = fgColor,
+                    text = if (deleteCustomLabel != null) deleteCustomLabel else punctuationKeyLabel(soloText),
+                    color = feedbackColors.foreground.copy(alpha = (feedbackColors.foreground.alpha * deleteAlpha).coerceIn(0f, 1f)),
                     fontSize = labelSp.sp,
                     lineHeight = (labelSp * 1.2f).sp,
                     fontWeight = studioTypo.keyWeightOr(FontWeight.Medium),
@@ -1564,13 +1566,6 @@ fun SwipeableIconKeyButton(
                     softWrap = false,
                     fontFamily = AppFonts.keyFontFamily,
                 )
-            } else {
-                Icon(
-                    painter = icon,
-                    contentDescription = null,
-                    tint = fgColor,
-                    modifier = Modifier.size(renderedIconSize)
-                )
             }
         }
         
@@ -1578,16 +1573,28 @@ fun SwipeableIconKeyButton(
         // A half-hexagon edge key has no corner left for it, and a short key has no room above
         // the icon; the swipe still works.
         // 「功能键不显示提示字」只藏这行字，滑动和滑动时的预览照旧（GitHub #60）。
-        if (!swipeText.isNullOrEmpty() && flickPreview?.text != swipeText && honeycombEdge == null && hintFits &&
-            !LocalKeyboardInputPreferences.current.hideFunctionKeyHints) {
+        // 删除键启用图标时，上方「清空」提示字支持自定义文字与不透明度（0% 直接隐藏不渲染）。
+        val topHintText = if (isDeleteStyle) {
+            if (!showIcon || hideDeleteLabel) null
+            else deleteCustomLabel ?: swipeText?.takeIf { !LocalKeyboardInputPreferences.current.hideFunctionKeyHints }
+        } else {
+            swipeText?.takeIf { !LocalKeyboardInputPreferences.current.hideFunctionKeyHints }
+        }
+        if (!topHintText.isNullOrEmpty() && flickPreview?.text != swipeText && honeycombEdge == null && hintFits) {
             val iconCornerOpacity = LocalKeyboardInputPreferences.current.cornerHintOpacity
             val iconSubColor = customStyle.paletteFor(customStyleDark).keySubTextArgb?.let {
                 val c = Color(it)
                 c.copy(alpha = (c.alpha * iconCornerOpacity).coerceIn(0f, 1f))
             }
+            val baseHintColor = iconSubColor ?: keyHintColor(effectiveIconColor, frostedGlass, 0.5f, iconCornerOpacity)
+            val finalHintColor = if (isDeleteStyle && customStyle.deleteLabelAlpha != null) {
+                baseHintColor.copy(alpha = (baseHintColor.alpha * deleteAlpha).coerceIn(0f, 1f))
+            } else {
+                baseHintColor
+            }
             Text(
-                text = punctuationKeyLabel(swipeText),
-                color = iconSubColor ?: keyHintColor(effectiveIconColor, frostedGlass, 0.5f, iconCornerOpacity),
+                text = if (isDeleteStyle && deleteCustomLabel != null) deleteCustomLabel else punctuationKeyLabel(topHintText),
+                color = finalHintColor,
                 fontSize = hintSize.sp,
                 lineHeight = (hintSize * 1.2f).sp,
                 fontWeight = customStyle.activeTypography().keySubWeightOr(FontWeight.Normal),

@@ -4076,7 +4076,15 @@ private fun DeleteKeyPanel(
     val switchTab = LocalZoneSwitchTab.current
     val skipAssoc = remember(tick) { SettingsPreferences.isDeleteSkipsAssociation(context) }
 
-    Text("删除键文字与不透明度", style = MaterialTheme.typography.labelLarge)
+    Text("删除键文字与图标样式", style = MaterialTheme.typography.labelLarge)
+    StudioSwitchRow(
+        title = "显示删除图标 (⌫)",
+        subtitle = "关闭后隐藏删除键上的退格图标",
+        checked = customStyle.showDeleteIcon,
+    ) { show ->
+        KeyCustomStyleStore.save(context, customStyle.withDeleteStyle(showIcon = show))
+    }
+
     var deleteLabelDraft by remember(customStyle.customDeleteLabel) {
         mutableStateOf(customStyle.customDeleteLabel.orEmpty())
     }
@@ -4088,7 +4096,7 @@ private fun DeleteKeyPanel(
         OutlinedTextField(
             value = deleteLabelDraft,
             onValueChange = { deleteLabelDraft = it.take(12) },
-            label = { Text("自定义删除键文字（留空显示默认图标）") },
+            label = { Text("自定义删除键文字（留空显示默认「清空」）") },
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
@@ -4100,12 +4108,12 @@ private fun DeleteKeyPanel(
         TextButton(onClick = {
             deleteLabelDraft = ""
             KeyCustomStyleStore.save(context, customStyle.withDeleteStyle(label = ""))
-        }) { Text("恢复默认退格图标") }
+        }) { Text("恢复默认「清空」") }
     }
 
     val currentDeleteAlpha = customStyle.deleteLabelAlpha ?: 1.0f
     StudioSliderRow(
-        title = "删除键文字/图标不透明度",
+        title = "删除键文字不透明度",
         valueLabel = if (currentDeleteAlpha <= 0.001f) "0%（隐藏）" else "${(currentDeleteAlpha * 100f).roundToInt()}%",
         value = currentDeleteAlpha.coerceIn(0f, 1.0f),
         valueRange = 0f..1.0f,

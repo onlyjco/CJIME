@@ -254,7 +254,7 @@ data class SkinImportPreview(
             !style.dockedPreedit.isEmpty || !style.floatingPreedit.isEmpty ||
             !style.customSpaceLabel.isNullOrEmpty() || style.spaceLabelColorArgb != null ||
             style.spaceLabelAlpha != null || !style.showSpaceIcon ||
-            !style.customDeleteLabel.isNullOrEmpty() || style.deleteLabelAlpha != null
+            !style.customDeleteLabel.isNullOrEmpty() || style.deleteLabelAlpha != null || !style.showDeleteIcon
     val hasTypography: Boolean
         get() = !style.typography.isEmpty
     val hasStyle: Boolean
@@ -829,6 +829,11 @@ object StudioSkinPackageManager {
                         },
                         customDeleteLabel = if (options.preserveLocalKeyHabits) (incoming.customDeleteLabel ?: current.customDeleteLabel) else incoming.customDeleteLabel,
                         deleteLabelAlpha = if (options.preserveLocalKeyHabits) (incoming.deleteLabelAlpha ?: current.deleteLabelAlpha) else incoming.deleteLabelAlpha,
+                        showDeleteIcon = if (options.preserveLocalKeyHabits) {
+                            if (incoming.customDeleteLabel != null || !incoming.showDeleteIcon) incoming.showDeleteIcon else current.showDeleteIcon
+                        } else {
+                            incoming.showDeleteIcon
+                        },
                         upCornerAlign = if (shouldApplyGeometry) (incoming.upCornerAlign ?: current.upCornerAlign) else current.upCornerAlign,
                         downCornerAlign = if (shouldApplyGeometry) (incoming.downCornerAlign ?: current.downCornerAlign) else current.downCornerAlign,
                     )

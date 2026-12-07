@@ -218,11 +218,20 @@ internal fun SkinPackageVisualPreviewCard(
                             if (rIdx == 1) Spacer(Modifier.weight(0.5f))
                             if (rIdx == 2) {
                                 val delAlpha = (preview.style.deleteLabelAlpha ?: 1f).coerceIn(0f, 1f)
-                                val delLabel = if (delAlpha <= 0.001f) "" else preview.style.customDeleteLabel?.takeIf { it.isNotBlank() } ?: "⌫"
+                                val delLabel = when {
+                                    preview.style.showDeleteIcon -> "⌫"
+                                    delAlpha <= 0.001f -> ""
+                                    else -> preview.style.customDeleteLabel?.takeIf { it.isNotBlank() } ?: "清空"
+                                }
+                                val delFg = if (preview.style.showDeleteIcon) {
+                                    specialTextColor
+                                } else {
+                                    specialTextColor.copy(alpha = (specialTextColor.alpha * delAlpha).coerceIn(0f, 1f))
+                                }
                                 MiniPreviewKey(
                                     label = delLabel,
                                     bg = if (transparentKeys) Color.Transparent else specialBgColor,
-                                    fg = specialTextColor.copy(alpha = (specialTextColor.alpha * delAlpha).coerceIn(0f, 1f)),
+                                    fg = delFg,
                                     img = fnImg,
                                     imgAlpha = keyImgAlpha,
                                     corner = keyCorner,
