@@ -1301,9 +1301,9 @@ internal fun QwertyStudioTab(
                     val leftMode = customStyle.effectiveRow2LeftGapMode()
                     val leftSel = activeFn == KeyFunctionTarget.ROW2_LEFT_GAP
                     val leftLabel = when (leftMode) {
-                        KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> "←A"
-                        KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW -> "整排"
-                        else -> "留白"
+                        KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> "←\nA"
+                        KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW -> "整\n排"
+                        else -> "留\n白"
                     }
                     Surface(
                         modifier = Modifier
@@ -1329,14 +1329,14 @@ internal fun QwertyStudioTab(
                         Box(contentAlignment = Alignment.Center) {
                             Text(
                                 text = leftLabel,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 color = if (leftSel || leftMode != KeyCustomStyleConfig.ROW2_GAP_KEEP) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                                 },
-                                maxLines = 1,
-                                softWrap = false,
+                                maxLines = 2,
                             )
                         }
                     }
@@ -1418,9 +1418,9 @@ internal fun QwertyStudioTab(
                     val rightMode = customStyle.effectiveRow2RightGapMode()
                     val rightSel = activeFn == KeyFunctionTarget.ROW2_RIGHT_GAP
                     val rightLabel = when (rightMode) {
-                        KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> "L→"
-                        KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW -> "整排"
-                        else -> "留白"
+                        KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> "L\n→"
+                        KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW -> "整\n排"
+                        else -> "留\n白"
                     }
                     Surface(
                         modifier = Modifier
@@ -1446,14 +1446,14 @@ internal fun QwertyStudioTab(
                         Box(contentAlignment = Alignment.Center) {
                             Text(
                                 text = rightLabel,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 color = if (rightSel || rightMode != KeyCustomStyleConfig.ROW2_GAP_KEEP) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                                 },
-                                maxLines = 1,
-                                softWrap = false,
+                                maxLines = 2,
                             )
                         }
                     }
@@ -1756,6 +1756,9 @@ internal fun QwertyStudioTab(
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+                        if (showUpEditor xor showDownEditor) {
+                            Spacer(Modifier.weight(1f))
                         }
                     }
                     if (!english) {

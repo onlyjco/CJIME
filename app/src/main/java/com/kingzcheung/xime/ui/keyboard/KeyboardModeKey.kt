@@ -32,7 +32,7 @@ internal fun KeyboardModeKey(
     /** 26 键传入：符号键按住当 Ctrl，拖到字母上发 Ctrl+字母（用户 10-24）。 */
     ctrlTargets: ShiftSlideTargets? = null,
     onCtrlShortcut: ((Char) -> Unit)? = null,
-    /** 合并 !@# 和 123 为 123 按钮时保留按住/拖动当 Ctrl 的手势。 */
+    /** 隐藏 !@# 仅保留 123 按钮时，保留长按 123 打开符号面板的手势。 */
     allowMergedCtrlDrag: Boolean = false,
 ) {
     val target = modeSlotTarget(page, slot, LocalTextModeLabel.current)
@@ -40,7 +40,7 @@ internal fun KeyboardModeKey(
     val inputPrefs = LocalKeyboardInputPreferences.current
     val useCtrlDrag = ctrlTargets != null && onCtrlShortcut != null && (
         (target.action == "symbol" && inputPrefs.symbolKeyCtrlEnabled) ||
-        (target.action == "number" && (inputPrefs.numberKeyCtrlEnabled || (allowMergedCtrlDrag && inputPrefs.symbolKeyCtrlEnabled)))
+        (target.action == "number" && inputPrefs.numberKeyCtrlEnabled)
     )
     val mergedLongPressSymbol: (() -> Unit)? = if (allowMergedCtrlDrag && target.action == "number") {
         { onKeyPress("symbol") }
