@@ -6,8 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -407,7 +409,7 @@ fun SpeechToTextSettingsContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         if (offlineSupported) {
@@ -417,7 +419,7 @@ fun SpeechToTextSettingsContent(
                                 subtitle = "本机模型直接识别，无需联网",
                                 selected = !preferOnline,
                                 tag = "speech-mode-offline",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
                                 onClick = {
                                     pendingEnableOnline = false
                                     needOnlineKeyHint = false
@@ -432,7 +434,7 @@ fun SpeechToTextSettingsContent(
                             subtitle = if (onlineReady) "$onlineProviderLabel，失败回退本地" else "需先填写 API 密钥",
                             selected = preferOnline,
                             tag = "speech-mode-online",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                             onClick = {
                                 if (onlineReady) {
                                     pendingEnableOnline = false
@@ -787,8 +789,8 @@ internal fun OnlineSpeechApiSection(
             )
             SettingsToggleItem(
                 icon = Icons.TwoTone.GraphicEq,
-                title = "在线语音使用输入框前文",
-                subtitle = "附带光标前最近一句（最多 64 字）辅助识别同音词（无痕与密码框自动关闭）",
+                title = "结合已输入内容优化识别",
+                subtitle = "说话时把光标前最近一句话（最多 64 字）发给在线语音作语境参考，提高同音词准确度；密码框与无痕模式自动停用",
                 checked = useDialogContext,
                 onCheckedChange = { useDialogContext = it; save() },
             )

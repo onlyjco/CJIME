@@ -285,12 +285,12 @@ class CtrlSymbolKeyTest {
 
     @Test fun secondFingerTapSendsEveryShortcut() {
         show()
-        tapEachLetterWhileHolding(shortcutLetters + listOf('q', 'k'))
+        tapEachLetterWhileHolding(shortcutLetters)
     }
 
     @Test fun fourteenKeySecondFingerTapSendsEveryShortcut() {
         show("pinyin_14jian")
-        tapEachLetterWhileHolding(shortcutLetters + listOf('q', 'k', 'm', 'l'))
+        tapEachLetterWhileHolding(shortcutLetters)
     }
 
     @Test fun fourteenKeyDragSendsEveryShortcut() {

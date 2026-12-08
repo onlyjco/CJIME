@@ -24,14 +24,14 @@ object CtrlShortcuts {
     /** 切换中英文（默认绑定给 Ctrl + 空格）。 */
     const val ACTION_TOGGLE_ASCII = "toggle_ascii"
 
-    /** 设置页「Ctrl 触发」可选的常用内置快捷动作列表。 */
+    /** 设置页「Ctrl 触发」可选的常用内置快捷动作列表（A/C/X/V/Z/Y 直接用 ctrl: 编码避免重复选项）。 */
     val quickActions: List<Pair<String, String>> = listOf(
         ACTION_TOGGLE_ASCII to "切换中英文",
-        "select_all" to "全选",
-        "copy" to "复制",
-        "cut" to "剪切",
-        "paste" to "粘贴",
-        "undo" to "撤销",
+        "ctrl:a" to "全选",
+        "ctrl:c" to "复制",
+        "ctrl:x" to "剪切",
+        "ctrl:v" to "粘贴",
+        "ctrl:z" to "撤销",
         "ctrl:y" to "重做",
         "clipboard" to "剪贴板历史",
         "home" to "段首",
@@ -42,13 +42,24 @@ object CtrlShortcuts {
         "expand_candidates" to "展开候选",
     )
 
-    /** 常用发送标准 Ctrl+字母 的候选（适合终端、浏览器或九键映射）。 */
-    val standardLetterActions: List<Pair<Char, String>> = listOf(
-        'a' to "全选", 'c' to "复制", 'x' to "剪切", 'v' to "粘贴",
-        'z' to "撤销", 'y' to "重做", 'f' to "查找", 's' to "保存",
-        'w' to "关闭", 'r' to "刷新", 't' to "新页", 'n' to "新建",
-        'o' to "打开", 'p' to "打印", 'b' to "加粗", 'i' to "斜体",
+    /** 除常用 6 键（A/C/X/V/Z/Y）外的其余 20 个标准 Ctrl+字母，按常用优先排列。 */
+    val extraLetterActions: List<Pair<Char, String?>> = listOf(
+        'f' to "查找", 's' to "保存", 'w' to "关闭", 'r' to "刷新",
+        't' to "新页", 'n' to "新建", 'o' to "打开", 'p' to "打印",
+        'b' to "加粗", 'i' to "斜体",
+        'd' to null, 'e' to null, 'g' to null, 'h' to null, 'j' to null,
+        'k' to null, 'l' to null, 'm' to null, 'q' to null, 'u' to null,
     )
+
+    /** 将旧版编辑面板动作名归一化为对应标准 Ctrl 编码，确保芯片高亮唯一不重复。 */
+    fun canonicalBinding(binding: String): String = when (binding) {
+        "select_all" -> "ctrl:a"
+        "copy" -> "ctrl:c"
+        "cut" -> "ctrl:x"
+        "paste" -> "ctrl:v"
+        "undo" -> "ctrl:z"
+        else -> binding
+    }
 
     /** SharedPreferences 键名：旧版九键 1-9 的自定义 Ctrl 映射覆盖（向后兼容读取）。 */
     const val T9_OVERRIDES_PREF_KEY = "t9_ctrl_shortcuts"
@@ -186,7 +197,7 @@ object CtrlShortcuts {
     /** 按住 Shift 点回车、从 Shift 拖到回车上松手：Shift+回车，换行（用户 11-04）。 */
     const val SHIFT_ENTER_COMMAND = "shift:enter"
 
-    /** 某按键默认的 Ctrl 触发动作。 */
+    /** 某按键默认的 Ctrl 触发动作（做法 B：仅保留常用快捷键默认，其余无常用用途字母默认不触发）。 */
     fun defaultBindingFor(keyId: String): String = when {
         keyId == "space" -> ACTION_TOGGLE_ASCII
         keyId == "enter" -> ENTER_COMMAND
@@ -195,7 +206,7 @@ object CtrlShortcuts {
             val letter = defaultT9Letters[keyId[3]] ?: 'a'
             "ctrl:$letter"
         }
-        keyId.length == 1 && keyId[0].lowercaseChar() in 'a'..'z' -> "ctrl:${keyId[0].lowercaseChar()}"
+        keyId.length == 1 && keyId[0].lowercaseChar() in labels -> "ctrl:${keyId[0].lowercaseChar()}"
         else -> ACTION_NONE
     }
 

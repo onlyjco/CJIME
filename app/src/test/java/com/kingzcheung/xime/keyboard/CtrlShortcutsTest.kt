@@ -71,6 +71,10 @@ class CtrlShortcutsTest {
     @Test
     fun unifiedBindingsSupportSpaceToggleCustomActionsAndLegacyT9Fallback() {
         assertEquals(CtrlShortcuts.ACTION_TOGGLE_ASCII, CtrlShortcuts.defaultBindingFor("space"))
+        assertEquals("ctrl:a", CtrlShortcuts.defaultBindingFor("a"))
+        assertEquals(CtrlShortcuts.ACTION_NONE, CtrlShortcuts.defaultBindingFor("q"))
+        assertEquals(CtrlShortcuts.ACTION_NONE, CtrlShortcuts.defaultBindingFor("d"))
+        assertEquals("ctrl:a", CtrlShortcuts.canonicalBinding("select_all"))
         assertEquals("中/英", CtrlShortcuts.faceLabel(CtrlShortcuts.ACTION_TOGGLE_ASCII))
         assertEquals(CtrlShortcuts.SPACE_COMMAND, CtrlShortcuts.command(CtrlShortcuts.SPACE))
 

@@ -1622,7 +1622,7 @@ internal fun QwertyStudioTab(
                 KeyFunctionTarget.SYMBOL -> SymbolKeyPanel(context, inputSettings, "symbol", customStyle)
                 KeyFunctionTarget.NUMBER -> SymbolKeyPanel(context, inputSettings, "number", customStyle)
                 KeyFunctionTarget.LANGUAGE -> LanguageKeyPanel(context, inputSettings, customStyle)
-                KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings, customStyle, isDark)
+                KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings, customStyle, isDark, englishMode = english)
                 KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
                 KeyFunctionTarget.NUMBER_ROW -> {
                     SideSymbolEditor(SideSymbolTarget.NUMBER_ROW)
@@ -2077,24 +2077,26 @@ private fun KeyCtrlActionPicker(
     showHeader: Boolean = true,
 ) {
     val defaultBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.defaultBindingFor(keyId)
-    val defaultDesc = com.kingzcheung.xime.keyboard.CtrlShortcuts.bindingLabel(defaultBinding)
     val explicit = inputSettings.ctrlBindings[keyId]
-    val resolved = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+    val resolvedRaw = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
         keyId, inputSettings.ctrlBindings, inputSettings.t9CtrlShortcuts
     )
+    val resolved = com.kingzcheung.xime.keyboard.CtrlShortcuts.canonicalBinding(resolvedRaw)
     val isDefaultSelected = explicit == null && !(keyId.startsWith("t9_") && keyId.length == 4 && keyId[3] in inputSettings.t9CtrlShortcuts)
     val isDisabled = resolved == com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
     val isCustomText = resolved.startsWith("text:")
+    val isExtraLetterSelected = com.kingzcheung.xime.keyboard.CtrlShortcuts.extraLetterActions.any { (ch, _) -> resolved == "ctrl:$ch" }
     var wantCustomText by remember(keyId) { mutableStateOf(isCustomText) }
     var customTextDraft by remember(keyId, resolved) {
         mutableStateOf(if (isCustomText) resolved.removePrefix("text:") else "")
     }
-    var showStandardLetters by rememberSaveable(keyId) { mutableStateOf(false) }
+    var showStandardLetters by rememberSaveable(keyId) { mutableStateOf(isExtraLetterSelected) }
     val showCustomText = isCustomText || wantCustomText
 
     fun saveBinding(action: String?) {
+        val normalized = action?.let { com.kingzcheung.xime.keyboard.CtrlShortcuts.canonicalBinding(it) }
         val next = inputSettings.ctrlBindings.toMutableMap()
-        if (action.isNullOrEmpty() || action == defaultBinding) next.remove(keyId) else next[keyId] = action
+        if (normalized.isNullOrEmpty() || normalized == defaultBinding) next.remove(keyId) else next[keyId] = normalized
         val nextLegacyT9 = if (keyId.startsWith("t9_") && keyId.length == 4) {
             inputSettings.t9CtrlShortcuts - keyId[3]
         } else inputSettings.t9CtrlShortcuts
@@ -2105,23 +2107,31 @@ private fun KeyCtrlActionPicker(
         if (showHeader) {
             Text("按键快捷动作（Ctrl 触发）", style = MaterialTheme.typography.labelLarge)
         }
-        Text(
-            text = "按住已开启 Ctrl 的 !@# 或 123 键并滑到或另指点按$keyTitle 时触发；当前：${com.kingzcheung.xime.keyboard.CtrlShortcuts.bindingLabel(resolved)}。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "按住已开启 Ctrl 的 !@# 或 123 键并滑到或另指点按$keyTitle 时触发；当前：${com.kingzcheung.xime.keyboard.CtrlShortcuts.bindingLabel(resolved)}。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (!isDefaultSelected) {
+                TextButton(
+                    onClick = {
+                        wantCustomText = false
+                        saveBinding(null)
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) { Text("恢复默认") }
+            }
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            SettingsChoiceChip(
-                selected = isDefaultSelected && !wantCustomText,
-                onClick = {
-                    wantCustomText = false
-                    saveBinding(null)
-                },
-                label = { Text("默认（$defaultDesc）") },
-            )
             SettingsChoiceChip(
                 selected = isDisabled && !wantCustomText,
                 onClick = {
@@ -2132,7 +2142,7 @@ private fun KeyCtrlActionPicker(
             )
             com.kingzcheung.xime.keyboard.CtrlShortcuts.quickActions.forEach { (id, title) ->
                 SettingsChoiceChip(
-                    selected = !isDefaultSelected && resolved == id && !wantCustomText,
+                    selected = resolved == id && !wantCustomText,
                     onClick = {
                         wantCustomText = false
                         saveBinding(id)
@@ -2146,9 +2156,9 @@ private fun KeyCtrlActionPicker(
                 label = { Text("输入自定义文字") },
             )
             SettingsChoiceChip(
-                selected = showStandardLetters,
+                selected = showStandardLetters || isExtraLetterSelected,
                 onClick = { showStandardLetters = !showStandardLetters },
-                label = { Text(if (showStandardLetters) "收起 Ctrl+字母" else "发送 Ctrl+字母") },
+                label = { Text(if (showStandardLetters) "收起其他 Ctrl+字母" else "其他 Ctrl+字母") },
             )
         }
         if (showStandardLetters) {
@@ -2156,15 +2166,15 @@ private fun KeyCtrlActionPicker(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                com.kingzcheung.xime.keyboard.CtrlShortcuts.standardLetterActions.forEach { (ch, name) ->
+                com.kingzcheung.xime.keyboard.CtrlShortcuts.extraLetterActions.forEach { (ch, name) ->
                     val cmd = "ctrl:$ch"
                     SettingsChoiceChip(
-                        selected = !isDefaultSelected && resolved == cmd && !wantCustomText,
+                        selected = resolved == cmd && !wantCustomText,
                         onClick = {
                             wantCustomText = false
                             saveBinding(cmd)
                         },
-                        label = { Text("$name ${ch.uppercase()}") },
+                        label = { Text(if (name != null) "$name ${ch.uppercase()}" else "Ctrl+${ch.uppercase()}") },
                     )
                 }
             }
@@ -4407,6 +4417,7 @@ private fun SpaceKeyPanel(
     inputSettings: KeyboardInputPreferences,
     customStyle: KeyCustomStyleConfig,
     isDark: Boolean,
+    englishMode: Boolean = false,
 ) {
     val navigate = LocalWorkshopNavigate.current
     val active = inputSettings.effectiveSpaceHold
@@ -4420,11 +4431,9 @@ private fun SpaceKeyPanel(
         KeyCustomStyleStore.save(context, customStyle.withSpaceStyle(showIcon = show))
     }
 
-    var spaceLabelDraft by remember(customStyle.customSpaceLabel) {
-        mutableStateOf(customStyle.customSpaceLabel.orEmpty())
-    }
-    var englishSpaceLabelDraft by remember(customStyle.customEnglishSpaceLabel) {
-        mutableStateOf(customStyle.customEnglishSpaceLabel.orEmpty())
+    val currentCustomLabel = if (englishMode) customStyle.customEnglishSpaceLabel else customStyle.customSpaceLabel
+    var spaceLabelDraft by remember(englishMode, currentCustomLabel) {
+        mutableStateOf(currentCustomLabel.orEmpty())
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -4434,45 +4443,37 @@ private fun SpaceKeyPanel(
         OutlinedTextField(
             value = spaceLabelDraft,
             onValueChange = { spaceLabelDraft = it.take(16) },
-            label = { Text("自定义中文空格文字（留空跟随方案名）") },
+            label = {
+                Text(
+                    if (englishMode) "自定义英文空格文字（留空显示「英文」）"
+                    else "自定义中文空格文字（留空跟随方案名）"
+                )
+            },
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
         Button(onClick = {
-            KeyCustomStyleStore.save(context, customStyle.withSpaceStyle(label = spaceLabelDraft))
+            val updated = if (englishMode) {
+                customStyle.withSpaceStyle(englishLabel = spaceLabelDraft)
+            } else {
+                customStyle.withSpaceStyle(label = spaceLabelDraft)
+            }
+            KeyCustomStyleStore.save(context, updated)
         }) { Text("保存") }
     }
-    if (!customStyle.customSpaceLabel.isNullOrBlank()) {
+    if (!currentCustomLabel.isNullOrBlank()) {
         TextButton(onClick = {
             spaceLabelDraft = ""
-            KeyCustomStyleStore.save(context, customStyle.withSpaceStyle(label = ""))
-        }) { Text("恢复中文默认方案名") }
+            val updated = if (englishMode) {
+                customStyle.withSpaceStyle(englishLabel = "")
+            } else {
+                customStyle.withSpaceStyle(label = "")
+            }
+            KeyCustomStyleStore.save(context, updated)
+        }) { Text(if (englishMode) "恢复英文默认文字" else "恢复中文默认方案名") }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedTextField(
-            value = englishSpaceLabelDraft,
-            onValueChange = { englishSpaceLabelDraft = it.take(16) },
-            label = { Text("自定义英文空格文字（留空显示「英文」）") },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-        )
-        Button(onClick = {
-            KeyCustomStyleStore.save(context, customStyle.withSpaceStyle(englishLabel = englishSpaceLabelDraft))
-        }) { Text("保存") }
-    }
-    if (!customStyle.customEnglishSpaceLabel.isNullOrBlank()) {
-        TextButton(onClick = {
-            englishSpaceLabelDraft = ""
-            KeyCustomStyleStore.save(context, customStyle.withSpaceStyle(englishLabel = ""))
-        }) { Text("恢复英文默认文字") }
-    }
-
-    if (inputSettings.hideFunctionKeyHints && customStyle.customSpaceLabel.isNullOrBlank() && customStyle.customEnglishSpaceLabel.isNullOrBlank()) {
+    if (inputSettings.hideFunctionKeyHints && currentCustomLabel.isNullOrBlank()) {
         Text(
             "提示：当前已开启「功能键不显示提示字」，空格默认方案名会被隐藏；可填写上方自定义文字或关闭该开关。",
             style = MaterialTheme.typography.bodySmall,
