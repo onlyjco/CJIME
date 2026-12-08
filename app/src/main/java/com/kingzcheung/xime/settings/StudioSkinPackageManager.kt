@@ -250,7 +250,8 @@ data class SkinImportPreview(
     val customLayouts: List<ExportedCustomLayout> = emptyList(),
 ) {
     val hasGeometry: Boolean
-        get() = style.globalCornerRadiusDp != null || style.rowHeightWeights.isNotEmpty() || style.geometry.isNotEmpty()
+        get() = style.globalCornerRadiusDp != null || style.rowHeightWeights.isNotEmpty() || style.geometry.isNotEmpty() ||
+            style.row2LeftGapMode != null || style.row2RightGapMode != null
     val hasPaletteOrSkins: Boolean
         get() = !style.lightPalette.isEmpty || !style.darkPalette.isEmpty ||
             style.lightSkins.isNotEmpty() || style.darkSkins.isNotEmpty() ||
@@ -834,6 +835,8 @@ object StudioSkinPackageManager {
                         showDeleteIcon = incoming.showDeleteIcon,
                         upCornerAlign = if (shouldApplyGeometry) (incoming.upCornerAlign ?: current.upCornerAlign) else current.upCornerAlign,
                         downCornerAlign = if (shouldApplyGeometry) (incoming.downCornerAlign ?: current.downCornerAlign) else current.downCornerAlign,
+                        row2LeftGapMode = if (shouldApplyGeometry) incoming.row2LeftGapMode else current.row2LeftGapMode,
+                        row2RightGapMode = if (shouldApplyGeometry) incoming.row2RightGapMode else current.row2RightGapMode,
                     )
                 } else {
                     current.copy(
@@ -842,6 +845,8 @@ object StudioSkinPackageManager {
                         rowHeightWeights = mergedRowHeights,
                         geometry = mergedGeometry,
                         typography = mergedTypography,
+                        row2LeftGapMode = if (shouldApplyGeometry) incoming.row2LeftGapMode else current.row2LeftGapMode,
+                        row2RightGapMode = if (shouldApplyGeometry) incoming.row2RightGapMode else current.row2RightGapMode,
                     )
                 }
 

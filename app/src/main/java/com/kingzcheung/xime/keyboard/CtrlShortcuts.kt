@@ -15,17 +15,42 @@ object CtrlShortcuts {
         'r' to "刷新", 'p' to "打印", 'b' to "加粗", 'i' to "斜体",
     )
 
-    /** 设置页展示与九键映射选择用的常用 Ctrl 快捷键顺序。 */
-    val commonShortcuts: List<Pair<Char, String>> = listOf(
+    fun label(letter: Char): String? = labels[letter.lowercaseChar()]
+
+    /** SharedPreferences 键名：保存所有按键的统一 Ctrl 快捷动作覆盖（每行 "keyId\taction"）。 */
+    const val CUSTOM_BINDINGS_PREF_KEY = "ctrl_key_bindings"
+    /** 显式禁用某键的 Ctrl 触发。 */
+    const val ACTION_NONE = "none"
+    /** 切换中英文（默认绑定给 Ctrl + 空格）。 */
+    const val ACTION_TOGGLE_ASCII = "toggle_ascii"
+
+    /** 设置页「Ctrl 触发」可选的常用内置快捷动作列表。 */
+    val quickActions: List<Pair<String, String>> = listOf(
+        ACTION_TOGGLE_ASCII to "切换中英文",
+        "select_all" to "全选",
+        "copy" to "复制",
+        "cut" to "剪切",
+        "paste" to "粘贴",
+        "undo" to "撤销",
+        "ctrl:y" to "重做",
+        "clipboard" to "剪贴板历史",
+        "home" to "段首",
+        "end" to "段尾",
+        ENTER_COMMAND to "发送",
+        BACKSPACE_COMMAND to "按词删除",
+        "hide_keyboard" to "收起键盘",
+        "expand_candidates" to "展开候选",
+    )
+
+    /** 常用发送标准 Ctrl+字母 的候选（适合终端、浏览器或九键映射）。 */
+    val standardLetterActions: List<Pair<Char, String>> = listOf(
         'a' to "全选", 'c' to "复制", 'x' to "剪切", 'v' to "粘贴",
         'z' to "撤销", 'y' to "重做", 'f' to "查找", 's' to "保存",
         'w' to "关闭", 'r' to "刷新", 't' to "新页", 'n' to "新建",
         'o' to "打开", 'p' to "打印", 'b' to "加粗", 'i' to "斜体",
     )
 
-    fun label(letter: Char): String? = labels[letter.lowercaseChar()]
-
-    /** SharedPreferences 键名：保存九键 1-9 的自定义 Ctrl 映射覆盖（格式如 "1=a,4=w"）。 */
+    /** SharedPreferences 键名：旧版九键 1-9 的自定义 Ctrl 映射覆盖（向后兼容读取）。 */
     const val T9_OVERRIDES_PREF_KEY = "t9_ctrl_shortcuts"
 
     val t9Digits: List<Char> = listOf('1', '2', '3', '4', '5', '6', '7', '8', '9')
@@ -155,13 +180,107 @@ object CtrlShortcuts {
     /** 按住符号键点删除键：Ctrl+删除（用户 11-13）。 */
     const val BACKSPACE = '\b'
     const val BACKSPACE_COMMAND = "ctrl:backspace"
+    /** 按住符号/数字键当 Ctrl 触发空格：默认切换中英文。 */
+    const val SPACE = ' '
+    const val SPACE_COMMAND = "ctrl:space"
     /** 按住 Shift 点回车、从 Shift 拖到回车上松手：Shift+回车，换行（用户 11-04）。 */
     const val SHIFT_ENTER_COMMAND = "shift:enter"
+
+    /** 某按键默认的 Ctrl 触发动作。 */
+    fun defaultBindingFor(keyId: String): String = when {
+        keyId == "space" -> ACTION_TOGGLE_ASCII
+        keyId == "enter" -> ENTER_COMMAND
+        keyId == "delete" -> BACKSPACE_COMMAND
+        keyId.startsWith("t9_") && keyId.length == 4 -> {
+            val letter = defaultT9Letters[keyId[3]] ?: 'a'
+            "ctrl:$letter"
+        }
+        keyId.length == 1 && keyId[0].lowercaseChar() in 'a'..'z' -> "ctrl:${keyId[0].lowercaseChar()}"
+        else -> ACTION_NONE
+    }
+
+    /** 解析某按键最终生效的 Ctrl 绑定（优先统一绑定表，其次兼容旧版九键覆盖，最后回退默认）。 */
+    fun resolveBinding(
+        keyId: String,
+        bindings: Map<String, String>,
+        legacyT9Overrides: Map<Char, Char> = emptyMap(),
+    ): String {
+        val explicit = bindings[keyId]?.takeIf { it.isNotEmpty() }
+        if (explicit != null) return explicit
+        if (keyId.startsWith("t9_") && keyId.length == 4) {
+            legacyT9Overrides[keyId[3]]?.lowercaseChar()?.takeIf { it in 'a'..'z' }?.let { return "ctrl:$it" }
+        }
+        return defaultBindingFor(keyId)
+    }
+
+    /** 键面亮起 Ctrl 提示时显示的短文字（最多 2-3 字）；null 表示不展示用途文字。 */
+    fun faceLabel(binding: String): String? = when {
+        binding == ACTION_NONE || binding.isEmpty() -> null
+        binding == ACTION_TOGGLE_ASCII -> "中/英"
+        binding == ENTER_COMMAND -> "发送"
+        binding == BACKSPACE_COMMAND -> "删词"
+        binding == "select_all" -> "全选"
+        binding == "copy" -> "复制"
+        binding == "cut" -> "剪切"
+        binding == "paste" -> "粘贴"
+        binding == "undo" -> "撤销"
+        binding == "clipboard" -> "剪贴板"
+        binding == "home" -> "段首"
+        binding == "end" -> "段尾"
+        binding == "hide_keyboard" -> "收起"
+        binding == "expand_candidates" -> "展开"
+        binding.startsWith("text:") -> binding.removePrefix("text:").trim().take(2).takeIf { it.isNotEmpty() }
+        else -> letterOf(binding)?.let(::label)
+    }
+
+    /** 设置页展示用的可读名称。 */
+    fun bindingLabel(binding: String): String = when {
+        binding == ACTION_NONE || binding.isEmpty() -> "不触发"
+        binding == ACTION_TOGGLE_ASCII -> "切换中英文"
+        binding == ENTER_COMMAND -> "发送 (Ctrl+回车)"
+        binding == BACKSPACE_COMMAND -> "按词删除 (Ctrl+删除)"
+        binding == "select_all" -> "全选"
+        binding == "copy" -> "复制"
+        binding == "cut" -> "剪切"
+        binding == "paste" -> "粘贴"
+        binding == "undo" -> "撤销"
+        binding == "clipboard" -> "剪贴板历史"
+        binding == "home" -> "段首"
+        binding == "end" -> "段尾"
+        binding == "hide_keyboard" -> "收起键盘"
+        binding == "expand_candidates" -> "展开候选"
+        binding.startsWith("text:") -> "文字「${binding.removePrefix("text:")}」"
+        else -> letterOf(binding)?.let { ch ->
+            val desc = label(ch)
+            if (desc != null) "Ctrl+${ch.uppercaseChar()} ($desc)" else "Ctrl+${ch.uppercaseChar()}"
+        } ?: binding
+    }
+
+    fun parseBindings(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val out = linkedMapOf<String, String>()
+        raw.lineSequence().forEach { line ->
+            val tab = line.indexOf('\t')
+            if (tab > 0 && tab < line.length - 1) {
+                val k = line.substring(0, tab).trim()
+                val v = line.substring(tab + 1)
+                if (k.isNotEmpty() && v.isNotEmpty()) out[k] = v
+            }
+        }
+        return out
+    }
+
+    fun encodeBindings(bindings: Map<String, String>): String =
+        bindings.entries
+            .filter { (k, v) -> k.isNotBlank() && v.isNotBlank() && '\t' !in k && '\n' !in k && '\n' !in v }
+            .sortedBy { it.key }
+            .joinToString("\n") { (k, v) -> "$k\t$v" }
 
     /** 键盘层经 [GestureAction.COMMAND] 传给服务的命令名。 */
     fun command(letter: Char): String = when (letter) {
         ENTER -> ENTER_COMMAND
         BACKSPACE -> BACKSPACE_COMMAND
+        SPACE -> SPACE_COMMAND
         else -> "ctrl:${letter.lowercaseChar()}"
     }
     fun letterOf(command: String): Char? =

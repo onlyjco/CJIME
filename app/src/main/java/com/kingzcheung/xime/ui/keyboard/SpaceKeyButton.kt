@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -201,6 +202,23 @@ fun SpaceKeyButton(
     val spaceImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(spaceImgFile)
     val spaceImgAlpha = spaceCustomStyle.resolveKeyImageAlpha("space", spaceCustomDark)
     val spaceStroke by rememberUpdatedState(LocalSpaceStrokeController.current)
+    val ctrlTargets = LocalShiftSlideTargets.current
+    val dragSpace = LocalKeyDragSpace.current
+    val spaceCtrlToken = remember { Any() }
+    var spaceDragBounds by remember { mutableStateOf(Rect.Zero) }
+    val spaceCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding("space", settings.ctrlBindings)
+    val spaceCtrlEnabled by rememberUpdatedState(spaceCtrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE)
+    val spaceCtrlFace = if (ctrlTargets?.ctrlFaces == true && spaceCtrlEnabled) {
+        com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(spaceCtrlBinding)
+    } else null
+    DisposableEffect(ctrlTargets) { onDispose { ctrlTargets?.remove(spaceCtrlToken) } }
+    SideEffect {
+        if (spaceCtrlEnabled && spaceDragBounds != Rect.Zero) {
+            ctrlTargets?.putSpace(spaceCtrlToken, spaceDragBounds)
+        } else {
+            ctrlTargets?.remove(spaceCtrlToken)
+        }
+    }
     var spaceCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     BoxWithConstraints(
         modifier.fillMaxSize().testTag("space-key")
@@ -208,6 +226,7 @@ fun SpaceKeyButton(
                 spaceCoords = it
                 it.positionInRoot().let { p -> spaceOrigin[0] = p.x; spaceOrigin[1] = p.y }
                 spaceBounds = it.boundsInRoot()
+                spaceDragBounds = if (dragSpace.card == null) spaceBounds else dragSpace.bounds(it)
             }
             .pointerInput(holdAction, settings.cursorStepDp, settings.cursorSwipeLines, cursorUnitPx, settings.spaceHoldDelayMs) {
                 val step = settings.cursorStepDp * cursorUnitPx
@@ -379,7 +398,9 @@ fun SpaceKeyButton(
                                         onVoiceHoldEnd?.invoke()
                                     } else if (!held && !movedBeforeHold && !guarded) {
                                         gapLightTrigger.tap()
-                                        currentClick()
+                                        if (!(spaceCtrlEnabled && ctrlTargets?.ctrlSpace() == true)) {
+                                            currentClick()
+                                        }
                                     }
                                 }
                                 break
@@ -507,6 +528,23 @@ fun SpaceKeyButton(
             }
         } else if (cursorActive) {
             SpaceCursorHint(customSkin?.second ?: textColor, maxWidth.value, maxHeight.value, density.fontScale, !settings.hideFunctionKeyHints)
+        } else if (spaceCtrlFace != null) {
+            val ctrlSize = minOf(
+                keyLabelSizeSp(spaceCtrlFace, 13f,
+                    maxWidth.value, maxHeight.value, density.fontScale, settings.keyTextScale),
+                maxHeight.value / (density.fontScale * 1.45f),
+            ).coerceAtLeast(10f)
+            Box(Modifier.semantics { contentDescription = "Ctrl 空格：$spaceCtrlFace" }, contentAlignment = Alignment.Center) {
+                Text(
+                    text = spaceCtrlFace,
+                    color = customSkin?.second ?: textColor,
+                    fontSize = ctrlSize.sp,
+                    lineHeight = (ctrlSize * 1.2f).sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         } else {
             val effectiveIconColor = customSkin?.second ?: textColor
             val spaceLabelBaseColor = (if (activeSpaceStyle) customStyle.spaceLabelColorArgb else null)?.let(::Color) ?: effectiveIconColor

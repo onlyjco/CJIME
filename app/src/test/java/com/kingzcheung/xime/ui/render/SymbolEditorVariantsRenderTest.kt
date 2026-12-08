@@ -74,9 +74,11 @@ class SymbolEditorVariantsRenderTest {
         assertTrue(rule.onAllNodesWithText("“", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         shot("symbol-editor-number-row-both")
 
-        // 关掉下方角标：又是另一套。
+        // 关掉下方角标：保留开数字行那一套符号表，仅更新显示说明并隐藏下角标。
         rule.onNodeWithTag("symbol-switch-down").performScrollTo().performClick()
-        waitForVariant(CornerVariant.NR_UP)
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("仅显示上角标", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
         shot("symbol-editor-number-row-up")
 
         // 只换了设置页看的那一套，没有往任何一套里写东西。

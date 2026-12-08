@@ -738,8 +738,18 @@ fun SwipeableKeyButton(
     // 按住符号键当 Ctrl：单字母键换成快捷键键面（用户 10-24）；按满时限才换，渐变出来，松手立刻换回（用户 10-31）。
     // 九键数字键换成它代表的字母的用途，左上角写数字（用户 11-03）。
     // 俄、韩语键盘按位置换成 26 键的字母（ЙЦУКЕН 的 с 是 Ctrl+C）；ñ、х 这类没有对应字母的键不换键面。
-    val ctrlLetter = (ctrlShortcutLetter ?: shiftLetters?.singleOrNull()?.let { shiftTargets?.ctrlLetter(it) })
+    val ctrlRawChar = (ctrlShortcutLetter ?: shiftLetters?.singleOrNull()?.let { shiftTargets?.ctrlLetter(it) })
         ?.takeIf { shiftTargets?.ctrlFaces == true }
+    val ctrlBindingKeyId = ctrlRawChar?.let { ch ->
+        if (ctrlShortcutLetter != null && ch in '1'..'9') "t9_$ch" else ch.lowercaseChar().toString()
+    }
+    val resolvedCtrlBinding = ctrlBindingKeyId?.let { keyId ->
+        com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+            keyId, inputPreferences.ctrlBindings, inputPreferences.t9CtrlShortcuts
+        )
+    }
+    val ctrlLetter = ctrlRawChar?.takeIf { resolvedCtrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE }
+    val ctrlActionLabel = resolvedCtrlBinding?.let { com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(it) }
     // 从 0 起渐变：14 键这时才拆成单字母键，新键也要渐变出来，不能一出现就是快捷键键面。
     val ctrlFade = remember { androidx.compose.animation.core.Animatable(0f) }
     androidx.compose.runtime.LaunchedEffect(ctrlLetter != null) {
@@ -1088,9 +1098,19 @@ fun SwipeableKeyButton(
                 finalsColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.6f, LocalKeyboardInputPreferences.current.cornerHintOpacity), fontFamily = keyLabelFontFamily)
         }
         if (ctrlLetter != null) Box(Modifier.matchParentSize().graphicsLayer { alpha = ctrlFade.value }) {
-            CtrlShortcutFace(ctrlLetter, resolvedText, frostedGlass, labelSize,
-                effectiveSwipeFontSize, hintsVisible, keyWidthDp, keyFontFamily,
-                cornerLabel = badgeText?.takeIf { ctrlShortcutLetter != null } ?: ctrlLetter.uppercase())
+            CtrlShortcutFace(
+                letter = ctrlLetter,
+                textColor = resolvedText,
+                frostedGlass = frostedGlass,
+                labelSp = labelSize,
+                hintSize = effectiveSwipeFontSize,
+                hintsVisible = hintsVisible,
+                keyWidthDp = keyWidthDp,
+                fontFamily = keyFontFamily,
+                cornerLabel = badgeText?.takeIf { ctrlShortcutLetter != null } ?: ctrlLetter.uppercase(),
+                actionOverride = ctrlActionLabel,
+                useOverride = true,
+            )
         }
         else if (showDisc && discLabels != null) {
             KanaDirectionIndicator(discDirection, MaterialTheme.colorScheme.primary.copy(alpha = .6f))

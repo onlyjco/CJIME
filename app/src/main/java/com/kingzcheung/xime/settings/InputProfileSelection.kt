@@ -114,7 +114,7 @@ object InputProfileSelection {
             if (mergedCustom) "\n$MERGED_LAYOUT_NOTE" else ""
 
     /** 合并键布局能用哪些方案。 */
-    const val MERGED_LAYOUT_NOTE = "合并键布局只能用中文26键和双拼方案"
+    const val MERGED_LAYOUT_NOTE = "合并键布局仅支持中文26键、双拼及通过安全体检并关联的导入方案"
 
     /** Changing shape cannot silently change language or encoding. Missing combinations stay unavailable. */
     fun changeLayout(entries: List<SchemaInfo>, current: SchemaInfo, layoutId: String): SchemaInfo? = entries

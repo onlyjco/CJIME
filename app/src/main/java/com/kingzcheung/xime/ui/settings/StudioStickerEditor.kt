@@ -712,19 +712,26 @@ private fun StickerInteractivePreviewCanvas(
                                     modifier = modifier,
                                 )
                             }
+                            val row2LeftGap = customStyle.effectiveRow2LeftGapMode()
+                            val row2RightGap = customStyle.effectiveRow2RightGapMode()
                             rows.forEachIndexed { rIdx, letters ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().weight(1f),
                                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
-                                    if (rIdx == 1) Spacer(Modifier.weight(0.5f))
+                                    if (rIdx == 1 && row2LeftGap == KeyCustomStyleConfig.ROW2_GAP_KEEP) Spacer(Modifier.weight(0.5f))
                                     if (rIdx == 2) {
                                         ResolvedKey("shift", "⇧", fnFill, keyFg, true, Modifier.weight(1.4f).fillMaxHeight())
                                     }
-                                    letters.forEach { ch ->
-                                        ResolvedKey(ch.lowercase(), ch, keyFill, keyFg, false, Modifier.weight(1f).fillMaxHeight())
+                                    letters.forEachIndexed { cIdx, ch ->
+                                        val w = when {
+                                            rIdx == 1 && cIdx == 0 && row2LeftGap == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> 1.5f
+                                            rIdx == 1 && cIdx == letters.lastIndex && row2RightGap == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> 1.5f
+                                            else -> 1f
+                                        }
+                                        ResolvedKey(ch.lowercase(), ch, keyFill, keyFg, false, Modifier.weight(w).fillMaxHeight())
                                     }
-                                    if (rIdx == 1) Spacer(Modifier.weight(0.5f))
+                                    if (rIdx == 1 && row2RightGap == KeyCustomStyleConfig.ROW2_GAP_KEEP) Spacer(Modifier.weight(0.5f))
                                     if (rIdx == 2) {
                                         val delLabel = if (customStyle.showDeleteIcon) "⌫" else customStyle.customDeleteLabel.orEmpty()
                                         ResolvedKey("delete", delLabel, fnFill, keyFg, true, Modifier.weight(1.4f).fillMaxHeight())

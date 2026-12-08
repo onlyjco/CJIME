@@ -43,11 +43,12 @@ object DoublePinyinSchemes {
     /** 导入方案在合并键布局上的版本（#160）：发现方案时、生成时登记，按键路径上只查这个集合，不读文件。 */
     @Volatile private var importedOnLayout: Set<String> = emptySet()
 
-    /** 发现方案时调用：名字是「方案_布局」、写明双拼、原方案不是内置或自建双拼的，就是导入方案的布局版本。 */
+    /** 发现方案时调用：名字是「方案_布局」、写明双拼或全拼、原方案不是内置或自建双拼的，就是导入方案的布局版本。 */
     internal fun noteImportedLayoutVariants(entries: List<SchemaMeta>) {
-        importedOnLayout = entries.filter { entry -> entry.scheme == InputScheme.DOUBLE_PINYIN &&
-            DoublePinyinScheme.splitLayoutVariant(entry.schemaId)?.first?.let { !isBuiltin(it) && !isCustom(it) } == true }
-            .map { it.schemaId }.toSet()
+        importedOnLayout = entries.filter { entry ->
+            (entry.scheme == InputScheme.DOUBLE_PINYIN || entry.scheme == InputScheme.PINYIN) &&
+                DoublePinyinScheme.splitLayoutVariant(entry.schemaId)?.first?.let { !isBuiltin(it) && !isCustom(it) } == true
+        }.map { it.schemaId }.toSet()
     }
     /** 布局版本所在的自建布局 id；不是布局版本时为 null。 */
     fun layoutOf(id: String): String? = DoublePinyinScheme.splitLayoutVariant(id)?.takeIf { isOnLayout(id) }?.second
@@ -164,35 +165,44 @@ object DoublePinyinSchemes {
             DoublePinyinScheme.splitLayoutVariant(id)?.takeIf { it.first == schemeId }?.let { file to it.second }
         }
 
-    /** 写明是双拼的导入方案（#160）：生成它在合并键布局上的版本要用的几项。 */
-    internal class ImportedDoublePinyin(val id: String, val name: String, val semicolon: Boolean)
+    /** 通过安全体检的导入方案（写明双拼，或用户手动关联的安全双拼/全拼）：生成合并键布局版本所需字段。 */
+    internal class ImportedDoublePinyin(val id: String, val name: String, val semicolon: Boolean, val fullPinyin: Boolean = false)
 
     /**
      * 一份方案文本是不是写明双拼的导入方案：方案段 input_scheme 是 double_pinyin、语言是中文或没写。
      * CyIME 生成的文件不算。[id] 和文件里的 schema_id 不一致时也不算。
      */
     internal fun importedDoublePinyin(id: String, text: String): ImportedDoublePinyin? {
-        val body = text.trimStart('\uFEFF')
-        if (body.startsWith(DoublePinyinScheme.GENERATED_MARK)) return null
-        val block = SchemaManager.extractSchemaBlock(body) ?: return null
-        val entry = runCatching { SchemaManager.yaml.decodeFromString(SchemaYaml.serializer(), block).schema }.getOrNull() ?: return null
-        if (entry.schemaId != id || entry.inputScheme?.trim() != InputScheme.DOUBLE_PINYIN.id) return null
-        if (entry.language?.trim()?.lowercase()?.startsWith("zh") == false) return null
-        return ImportedDoublePinyin(id, entry.name.ifBlank { id }, Regex("(?m)^\\s+alphabet:.*;").containsMatchIn(body))
+        val audit = ImportedSchemaLayoutSupport.audit(id, text)
+        if (!audit.safeForMerged || !audit.declaredDoublePinyin) return null
+        return ImportedDoublePinyin(id, audit.name, audit.usesSemicolon, fullPinyin = false)
     }
 
-    /** rime 目录里写明双拼的导入方案；CyIME 自带、生成的方案和各布局版本不算。 */
-    private fun importedDoublePinyin(context: Context, rimeDir: File): List<ImportedDoublePinyin> =
-        rimeDir.listFiles { f -> f.isFile && f.name.endsWith(".schema.yaml") }.orEmpty().sortedBy { it.name }.mapNotNull { file ->
+    /** rime 目录里允许生成合并键布局版本的导入方案（写明双拼的安全方案 + 用户手动关联的安全双拼/全拼方案）。 */
+    private fun importedDoublePinyin(context: Context, rimeDir: File): List<ImportedDoublePinyin> {
+        val userModes = ImportedSchemaLayoutSupport.loadModes(context)
+        return rimeDir.listFiles { f -> f.isFile && f.name.endsWith(".schema.yaml") }.orEmpty().sortedBy { it.name }.mapNotNull { file ->
             val id = file.name.removeSuffix(".schema.yaml")
             if (DoublePinyinScheme.splitLayoutVariant(id) != null ||
                 com.kingzcheung.xime.rime.RimeConfigHelper.isAppSchema(context, id)) return@mapNotNull null
-            runCatching { importedDoublePinyin(id, file.readText()) }.getOrNull()
+            val text = runCatching { file.readText() }.getOrNull() ?: return@mapNotNull null
+            val customText = File(rimeDir, "$id.custom.yaml").takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() }
+            val audit = ImportedSchemaLayoutSupport.audit(id, text, customText)
+            if (!audit.safeForMerged) return@mapNotNull null
+            val mode = userModes[id]
+            when {
+                mode == ImportedSchemaLayoutSupport.MODE_PINYIN ->
+                    ImportedDoublePinyin(id, audit.name, audit.usesSemicolon, fullPinyin = true)
+                mode == ImportedSchemaLayoutSupport.MODE_DOUBLE_PINYIN || audit.declaredDoublePinyin ->
+                    ImportedDoublePinyin(id, audit.name, audit.usesSemicolon, fullPinyin = false)
+                else -> null
+            }
         }
+    }
 
     /**
-     * #160：写明双拼的导入方案在每个有合并键的自建布局上各写一个版本（见 DoublePinyinScheme.importedLayoutSchema）。
-     * 原方案删了或不再写明双拼、布局删了或不再有合并键时，删掉旧版本；只删带 CyIME 生成标记的文件，词库和学习记录不动。
+     * #160：通过安全体检的导入方案在每个有合并键的自建布局上各写一个版本（见 DoublePinyinScheme.importedLayoutSchema）。
+     * 原方案删了或取消关联、布局删了或不再有合并键时，删掉旧版本；只删带 CyIME 生成标记的文件，词库和学习记录不动。
      */
     private fun writeImportedLayoutVariants(context: Context, rimeDir: File, layouts: List<CustomKeyboardLayout>) {
         val wanted = layouts.filter { it.mergedGroups.isNotEmpty() }
@@ -202,7 +212,7 @@ object DoublePinyinSchemes {
             val id = DoublePinyinScheme.layoutVariantId(schema.id, layout.id)
             try {
                 writeIfChanged(File(rimeDir, "$id.schema.yaml"), DoublePinyinScheme.importedLayoutSchema(
-                    schema.id, schema.name, id, layout.name, layout.mergedGroups, schema.semicolon))
+                    schema.id, schema.name, id, layout.name, layout.mergedGroups, schema.semicolon, schema.fullPinyin))
                 keep += id
             } catch (e: Exception) { Log.w(TAG, "Cannot generate $id", e) }
         }

@@ -461,9 +461,30 @@ private fun T9KeyboardContent(
     val hintsActive = !compactMode
     val commitDirect: (String) -> Unit =
         { text -> callbacks.onCommitText?.invoke(text) ?: onKeyPress(text) }
-    // 按住 !@# 当 Ctrl：和 26 键同一条命令（用户 11-03）；没有手势回调时 !@# 照旧只开符号。
+    // 按住 !@# 或 123 当 Ctrl：统一按各按键的 Ctrl 绑定表派发（支持九键 1-9、空格、回车、删除）。
+    val t9InputPrefs = LocalKeyboardInputPreferences.current
+    val t9InputActions = LocalKeyboardInputActions.current
     val onCtrlShortcut: ((Char) -> Unit)? = onGestureAction?.let { action ->
-        { letter: Char -> action(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.command(letter)) }
+        { targetChar: Char ->
+            val keyId = when {
+                targetChar == com.kingzcheung.xime.keyboard.CtrlShortcuts.SPACE -> "space"
+                targetChar == com.kingzcheung.xime.keyboard.CtrlShortcuts.ENTER -> "enter"
+                targetChar == com.kingzcheung.xime.keyboard.CtrlShortcuts.BACKSPACE -> "delete"
+                targetChar in '1'..'9' -> "t9_$targetChar"
+                else -> targetChar.lowercaseChar().toString()
+            }
+            val binding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+                keyId, t9InputPrefs.ctrlBindings, t9InputPrefs.t9CtrlShortcuts
+            )
+            when {
+                binding == com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE -> Unit
+                binding == com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_TOGGLE_ASCII ->
+                    action(GestureAction.TOGGLE_ASCII, "")
+                binding.startsWith("ctrl:") ->
+                    action(GestureAction.COMMAND, binding)
+                else -> t9InputActions.onLetterSwipeAction?.invoke(binding)
+            }
+        }
     }
 
     fun configSwipesFor(id: String): T9KeySwipes {
@@ -678,9 +699,7 @@ private fun T9KeyboardContent(
                     swipes = swipesFor("1"),
 
                     digit = "1", letters = "分词", flickDigitLongPress = true,
-                    ctrlShortcutLetter = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveT9Letter(
-                        '1', LocalKeyboardInputPreferences.current.t9CtrlShortcuts
-                    ),
+                    ctrlShortcutLetter = '1',
                     onSwipeStateChange = onSwipeStateChange,
                     onClick = { if (callbacks.onPreeditKeyInput?.invoke("1") != true) controller.onDigitPressed("1") },
                     backgroundColor = keyBackgroundColor, textColor = keyTextColor,
@@ -931,7 +950,10 @@ private fun T9KeyboardContent(
             androidx.compose.runtime.SideEffect {
                 if (enterBounds != Rect.Zero) ctrlTargets.putEnter(enterTargetId, enterBounds)
             }
-            val enterText = heldEnterText(uiState.enterKeyText, ctrlTargets.ctrlFaces)
+            val t9EnterCtrlLabel = com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(
+                com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding("enter", t9InputPrefs.ctrlBindings)
+            )
+            val enterText = heldEnterText(uiState.enterKeyText, ctrlTargets.ctrlFaces, ctrlLabel = t9EnterCtrlLabel)
             val onEnter = { if (!ctrlTargets.ctrlEnter()) onKeyPress("enter") }
             val enterModifier = Modifier.weight(if (mergeZero) 2f else 1f).testTag("t9-enter-key")
                 .onGloballyPositioned {
@@ -1122,9 +1144,7 @@ internal fun T9DigitKey(
         shadowEnabled = shadowEnabled,
         shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,
-        ctrlShortcutLetter = digit.singleOrNull()?.let {
-            com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveT9Letter(it, inputPreferences.t9CtrlShortcuts)
-        },
+        ctrlShortcutLetter = digit.singleOrNull(),
     )
 }
 

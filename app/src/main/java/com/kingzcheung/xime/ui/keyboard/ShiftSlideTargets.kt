@@ -59,12 +59,23 @@ internal class ShiftSlideTargets(
     /** 这个字母键按住 !@# 时发 Ctrl+几；没有时 null（见 [ctrlLetterOf]）。 */
     fun ctrlLetter(letter: Char): Char? = ctrlLetterOf(letter)
 
-    /** 按住符号键时另一根手指点字母：和按住 Shift 再点一样，发 Ctrl+这个字母（用户 10-24）。 */
+    /** 按住符号/数字键时另一根手指点字母或九键数字：发 Ctrl 快捷动作，不打字。 */
     fun ctrlTap(letters: String): Boolean {
-        val letter = letters.singleOrNull()?.takeIf { ctrl }?.let(ctrlLetterOf) ?: return false
+        if (!ctrl) return false
+        val single = letters.singleOrNull() ?: return false
+        val target = if (single in '1'..'9') single else ctrlLetterOf(single) ?: return false
         val send = ctrlShortcut ?: return false
         ctrlUsed = true
-        send(letter)
+        send(target)
+        return true
+    }
+
+    /** 按住符号/数字键时另一根手指点空格：触发 Ctrl + 空格（默认切换中英文）。 */
+    fun ctrlSpace(): Boolean {
+        if (!ctrl) return false
+        val send = ctrlShortcut ?: return false
+        ctrlUsed = true
+        send(com.kingzcheung.xime.keyboard.CtrlShortcuts.SPACE)
         return true
     }
 
@@ -102,15 +113,23 @@ internal class ShiftSlideTargets(
     }
 
     /**
-     * 九键数字键当 Ctrl 目标（用户 11-03）：按住 !@# 拖到这个键上松手、或另一根手指点它，发 Ctrl+[letter]。
-     * 键名记成这个字母，松手时和 26 键的字母走同一条路。
+     * 空格键位置：按住 Ctrl 源键拖到空格上松手触发 Ctrl + 空格（默认切换中英文）。
+     */
+    fun putSpace(id: Any, bounds: Rect) {
+        targets[id] = listOf(Target("SPACE", bounds, com.kingzcheung.xime.keyboard.CtrlShortcuts.SPACE) {})
+        ctrlOnly += id
+    }
+
+    /**
+     * 九键数字键或指定键当 Ctrl 目标：按住 Ctrl 源键拖到该键上松手、或另一根手指点它，触发对应 Ctrl 动作。
      */
     fun putCtrl(id: Any, letter: Char, bounds: Rect) {
-        if (letter.lowercaseChar() !in 'a'..'z') {
+        val lower = letter.lowercaseChar()
+        if (lower !in 'a'..'z' && lower !in '1'..'9') {
             remove(id)
             return
         }
-        targets[id] = listOf(Target(letter.uppercaseChar().toString(), bounds, letter.lowercaseChar()) {})
+        targets[id] = listOf(Target(lower.uppercaseChar().toString(), bounds, lower) {})
         ctrlOnly += id
     }
 

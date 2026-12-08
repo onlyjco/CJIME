@@ -50,14 +50,14 @@ internal fun keyTipGroups(settings: KeyboardInputPreferences): List<KeyTipGroup>
             KeyTip("从 Shift 拖到候选上松手", "这条候选有英文就上屏英文。"),
             KeyTip("长按空格移光标时按住 Shift", "选中文字。"),
         )),
-        KeyTipGroup("Ctrl(左下角 !@# 键)", buildList {
-            add(KeyTip("按住 !@#", "按满 $hold 秒，这个键变成 Ctrl，字母键上显示快捷键。"))
-            add(KeyTip("按住 !@# 拖到字母上松手", "发送 Ctrl 加这个字母，如 Ctrl+C 复制。"))
-            add(KeyTip("按住 !@# 点回车", "发送消息，同 Ctrl+回车。"))
-            add(KeyTip("按住 !@# 点删除", "删掉前一个词，同 Ctrl+删除。"))
-            add(KeyTip("按住 !@# 长按空格拖动", "选中文字，同按住 Shift。"))
-            add(KeyTip("点一下 !@#", "$hold 秒内、没拖动就松手才打开符号面板；时限在「按键与手势 › 符号键松手打开符号的时限」里调。",
-                listOf("按键与手势 › 符号键松手打开符号的时限")))
+        KeyTipGroup("Ctrl(!@# 或 123 键)", buildList {
+            add(KeyTip("按住 !@# 或 123", "开启对应键的 Ctrl 开关后，按满 $hold 秒键面切换为 Ctrl 快捷提示。"))
+            add(KeyTip("按住 Ctrl 拖到字母上松手", "触发该字母的 Ctrl 快捷动作，默认发 Ctrl+字母（如 Ctrl+C 复制），可在各键「按键快捷动作」里修改。"))
+            add(KeyTip("按住 Ctrl 点空格或拖到空格", "默认切换中英文，和电脑端 Ctrl+空格 一致，也可在空格键「按键快捷动作」里自定义。"))
+            add(KeyTip("按住 Ctrl 点回车", "默认发送消息，同 Ctrl+回车。"))
+            add(KeyTip("按住 Ctrl 点删除", "默认删掉前一个词，同 Ctrl+删除。"))
+            add(KeyTip("长按空格移光标时按住 Ctrl", "扩选文字，同按住 Shift。"))
+            add(KeyTip("短按 !@# / 123", "$hold 秒内、没拖动就松手照常打开符号面板或数字键盘。"))
         }),
         KeyTipGroup("九键", buildList {
             add(KeyTip("按住 !@# 拖到数字键上松手", "1 关闭、2 刷新、3 重做、4 全选、5 剪切、6 查找、7 撤销、8 复制、9 粘贴。"))

@@ -979,4 +979,30 @@ class KeyCustomStyleStoreTest {
         assertEquals("FLAT", roundTripped?.visualStyle)
         assertEquals("ROUNDED", roundTripped?.keyShape)
     }
+
+    @Test
+    fun row2EdgeGapModesRoundTripAndResetCleanly() {
+        val cfg = KeyCustomStyleConfig.EMPTY
+            .withRow2GapMode(
+                left = KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR,
+                right = KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW,
+            )
+        assertTrue(cfg.hasAnyOverride)
+        assertEquals(KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR, cfg.effectiveRow2LeftGapMode())
+        assertEquals(KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW, cfg.effectiveRow2RightGapMode())
+
+        val decoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(cfg))
+        assertEquals(KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR, decoded.effectiveRow2LeftGapMode())
+        assertEquals(KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW, decoded.effectiveRow2RightGapMode())
+
+        val paused = decoded.copy(enabled = false)
+        assertEquals(KeyCustomStyleConfig.ROW2_GAP_KEEP, paused.effectiveRow2LeftGapMode())
+        assertEquals(KeyCustomStyleConfig.ROW2_GAP_KEEP, paused.effectiveRow2RightGapMode())
+
+        val restored = decoded.withRow2GapMode(
+            left = KeyCustomStyleConfig.ROW2_GAP_KEEP,
+            right = KeyCustomStyleConfig.ROW2_GAP_KEEP,
+        )
+        assertFalse(restored.hasAnyOverride)
+    }
 }

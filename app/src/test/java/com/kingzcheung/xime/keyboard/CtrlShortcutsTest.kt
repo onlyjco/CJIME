@@ -67,4 +67,27 @@ class CtrlShortcutsTest {
         assertEquals("1=a,4=w,9=s", CtrlShortcuts.encodeT9Overrides(parsed))
         assertEquals("", CtrlShortcuts.encodeT9Overrides(mapOf('1' to 'w', '8' to 'c')))
     }
+
+    @Test
+    fun unifiedBindingsSupportSpaceToggleCustomActionsAndLegacyT9Fallback() {
+        assertEquals(CtrlShortcuts.ACTION_TOGGLE_ASCII, CtrlShortcuts.defaultBindingFor("space"))
+        assertEquals("中/英", CtrlShortcuts.faceLabel(CtrlShortcuts.ACTION_TOGGLE_ASCII))
+        assertEquals(CtrlShortcuts.SPACE_COMMAND, CtrlShortcuts.command(CtrlShortcuts.SPACE))
+
+        val encoded = CtrlShortcuts.encodeBindings(
+            mapOf(
+                "space" to "clipboard",
+                "a" to CtrlShortcuts.ACTION_NONE,
+                "t9_1" to CtrlShortcuts.ACTION_TOGGLE_ASCII,
+                "enter" to "ctrl:s",
+            )
+        )
+        val bindings = CtrlShortcuts.parseBindings(encoded)
+        assertEquals("clipboard", CtrlShortcuts.resolveBinding("space", bindings))
+        assertEquals(CtrlShortcuts.ACTION_NONE, CtrlShortcuts.resolveBinding("a", bindings))
+        assertEquals(CtrlShortcuts.ACTION_TOGGLE_ASCII, CtrlShortcuts.resolveBinding("t9_1", bindings))
+        assertEquals("ctrl:s", CtrlShortcuts.resolveBinding("enter", bindings))
+        // Fallback to legacy t9 override map when t9_2 has no unified binding
+        assertEquals("ctrl:f", CtrlShortcuts.resolveBinding("t9_2", bindings, mapOf('2' to 'f')))
+    }
 }

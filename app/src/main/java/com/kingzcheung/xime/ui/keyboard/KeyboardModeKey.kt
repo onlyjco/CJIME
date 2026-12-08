@@ -38,8 +38,10 @@ internal fun KeyboardModeKey(
     val target = modeSlotTarget(page, slot, LocalTextModeLabel.current)
     androidx.compose.runtime.CompositionLocalProvider(LocalKeyboardPunctuation provides null) {
     val inputPrefs = LocalKeyboardInputPreferences.current
-    val useCtrlDrag = inputPrefs.symbolKeyCtrlEnabled && ctrlTargets != null && onCtrlShortcut != null &&
-        (target.action == "symbol" || (allowMergedCtrlDrag && target.action == "number"))
+    val useCtrlDrag = ctrlTargets != null && onCtrlShortcut != null && (
+        (target.action == "symbol" && inputPrefs.symbolKeyCtrlEnabled) ||
+        (target.action == "number" && (inputPrefs.numberKeyCtrlEnabled || (allowMergedCtrlDrag && inputPrefs.symbolKeyCtrlEnabled)))
+    )
     val mergedLongPressSymbol: (() -> Unit)? = if (allowMergedCtrlDrag && target.action == "number") {
         { onKeyPress("symbol") }
     } else null

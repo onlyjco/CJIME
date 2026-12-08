@@ -62,8 +62,13 @@ internal fun enterLongPressNewline(enterKeyText: String, newline: (() -> Unit)?)
  * Ctrl 键面亮着（按住 !@# 满时限或拖出）时是 Ctrl+回车，发送；手指按着 Shift 时是 Shift+回车，换行；
  * 其余照输入框的动作名。自动大写、单次大写、大写锁定不算按着 Shift，回车不变。
  */
-internal fun heldEnterText(base: String, ctrl: Boolean, shiftHeld: Boolean = false): String = when {
-    ctrl -> "发送"
+internal fun heldEnterText(
+    base: String,
+    ctrl: Boolean,
+    shiftHeld: Boolean = false,
+    ctrlLabel: String? = "发送",
+): String = when {
+    ctrl && !ctrlLabel.isNullOrBlank() -> ctrlLabel
     shiftHeld -> "换行"
     else -> base
 }

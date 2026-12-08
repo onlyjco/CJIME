@@ -146,8 +146,10 @@ internal fun BoxScope.CtrlShortcutFace(
     keyWidthDp: Float,
     fontFamily: FontFamily?,
     cornerLabel: String = letter.uppercase(),
+    actionOverride: String? = null,
+    useOverride: Boolean = false,
 ) {
-    val action = CtrlShortcuts.label(letter)
+    val action = if (useOverride) actionOverride else CtrlShortcuts.label(letter)
     val fontScale = LocalDensity.current.fontScale
     val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val customDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current

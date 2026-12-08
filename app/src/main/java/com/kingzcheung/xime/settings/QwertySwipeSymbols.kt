@@ -5,7 +5,8 @@ import android.content.Context
 /**
  * 角标默认是固定字符，印什么上屏什么；打开了「跟随全角半角」的格子按全角或半角换成对应写法（见 [width]）。
  * 中文：上角标是数字和常用全角符号，下角标是半角符号；英文上角标同位置换半角，下角标放补充符号。
- * 开没开数字行、显示哪边角标一共六套布局（[CornerVariant]），各自保存、各有预设。
+ * 统一使用上下角标这一套方案，仅区分「不开数字行 / 开数字行」（[CornerVariant]）；
+ * 上角标、下角标开关只控制显示与隐藏，不再切换单边独立符号表。
  */
 internal object QwertySwipeSymbols {
     val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
@@ -38,17 +39,6 @@ internal object QwertySwipeSymbols {
     private val numberRowUp = firstRow("“", "”", "‘", "’", "·", "+", "\\", "{", "}", "?")
     // 英文第二、三排已经有 ? \ + { }，第一排上方放弯引号、圆点、连接号、破折号和货币。
     private val numberRowEnglishUp = firstRow("“", "”", "‘", "’", "•", "–", "—", "€", "£", "¥")
-    // 只显示一边角标时每个键只有一个符号：不开数字行时第一排是数字，第二、三排是 16 个最常用的标点
-    // （中文这 16 个里有全角半角两种写法的默认跟随全角半角，见 followPreset）。
-    private val digits = firstRow("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-    private val singleLower = lowerRows("@", "～", "…", "—", "（", "）", "【", "】", "“", "！", "？", "：", "；", "《", "》", "、")
-    private val singleEnglishLower = lowerRows("@", "~", "…", "-", "(", ")", "[", "]", "\"", "!", "?", ":", ";", "<", ">", "/")
-    // 开数字行又只显示一边（用户 11-15 定稿）：数字在数字行上，第一排放日常常用、第二三排没有的符号，固定不跟随全角半角；
-    // 写代码的符号在看不见的那一边，照样能滑出。中文引号成对放在 Q W、E R，L 原来的 “ 换成 -，免得重复。
-    private val singleNumberRowFirst = firstRow("“", "”", "‘", "’", "·", "￥", "#", "%", "&", "*")
-    private val singleNumberRowLower = mapOf("l" to "-")
-    // 英文：撇号最常用放 Q，接着 # $ % & * + = \ _。
-    private val singleNumberRowEnglishFirst = firstRow("'", "#", "$", "%", "&", "*", "+", "=", "\\", "_")
     // 11-01 到 11-15 的数字行预设：升级时把旧的共用修改分到各套布局里，存着的这些格子算预设，不带过去（见 adoptVariants）。
     private val oldNumberRowUp = listOf(firstRow("「", "」", "『", "』", "℃", "←", "→", "√", "★", "?"),
         firstRow("「", "」", "『", "』", "℃", "←", "→", "√", "★", "※"), firstRow("", "", "", "", "", "", "", "", "", "?"))
@@ -58,19 +48,12 @@ internal object QwertySwipeSymbols {
     private fun oldNumberRow(direction: String, english: Boolean, key: String, saved: String?): Boolean = saved != null &&
         (if (direction == "up") oldNumberRowUp else if (english) oldNumberRowEnglishDown else oldNumberRowDown).any { it[key] == saved }
 
-    /** 只显示一边时，显示的那一边放的一套（每键一个符号）。 */
-    private fun single(english: Boolean, numberRow: Boolean) =
-        (if (!numberRow) digits else if (english) singleNumberRowEnglishFirst else singleNumberRowFirst) +
-            (if (english) singleEnglishLower else singleLower) +
-            (if (numberRow && !english) singleNumberRowLower else emptyMap())
-    /** [variant] 这一套的上方预设。只显示下方的两套里，上方不显示但照样能滑出，沿用上下都显示时的上方。 */
+    /** [variant] 这一套的上方预设。开数字行时第一排上方改用补充符号，其余两排不变。 */
     fun up(english: Boolean, variant: CornerVariant): Map<String, String> =
-        if (variant.showsUp && !variant.showsDown) single(english, variant.numberRow)
-        else (if (english) englishUp else up) + (if (!variant.numberRow) emptyMap() else if (english) numberRowEnglishUp else numberRowUp)
-    /** [variant] 这一套的下方预设；不显示的一边同 [up]。开数字行时第一排下方照旧是 ! @ # …。 */
+        (if (english) englishUp else up) + (if (!variant.numberRow) emptyMap() else if (english) numberRowEnglishUp else numberRowUp)
+    /** [variant] 这一套的下方预设。开数字行时第一排下方照旧是 ! @ # …。 */
     fun down(english: Boolean, variant: CornerVariant): Map<String, String> =
-        if (variant.showsDown && !variant.showsUp) single(english, variant.numberRow)
-        else if (english) englishDown else down
+        if (english) englishDown else down
     fun up(english: Boolean, numberRow: Boolean = false) = up(english, if (numberRow) CornerVariant.NR_BOTH else CornerVariant.BOTH)
     fun down(english: Boolean, numberRow: Boolean = false) = down(english, if (numberRow) CornerVariant.NR_BOTH else CornerVariant.BOTH)
 
@@ -85,13 +68,9 @@ internal object QwertySwipeSymbols {
     fun hasWidthPair(text: String) = text in toHalf || text in toFull
     /** [text] 在全角（[full]）或半角时的写法；没有另一种写法的原样返回。 */
     fun width(text: String, full: Boolean): String = (if (full) toFull[text] else toHalf[text]) ?: text
-    /** 这一套默认跟随全角半角的格子：中文只显示一边时，显示的那一边里有两种写法的标点。英文不分全角半角。 */
-    fun followPreset(english: Boolean, variant: CornerVariant): Set<String> {
-        if (english || variant.showsUp == variant.showsDown) return emptySet()
-        val direction = if (variant.showsUp) "up" else "down"
-        return single(false, variant.numberRow).filterKeys { it !in firstRowKeys }.filterValues(::hasWidthPair)
-            .keys.map { "$direction.$it" }.toSet()
-    }
+    /** 统一双角标方案默认全不自动跟随全半角，完全由用户手动开关。 */
+    @Suppress("UNUSED_PARAMETER")
+    fun followPreset(english: Boolean, variant: CornerVariant): Set<String> = emptySet()
     private fun followKey(english: Boolean, variant: CornerVariant) = "qwerty_symbol_follow_${if (english) "en" else "zh"}_${variant.id}"
     /** 用户改过的「跟随全角半角」：格子 → 开或关；没改过的格子照 [followPreset]。 */
     fun loadFollows(context: Context, english: Boolean, variant: CornerVariant): Map<String, Boolean> =
@@ -251,13 +230,7 @@ internal object QwertySwipeSymbols {
                 key !in firstRowKeys || !(saved == (if (direction == "up") up(english) else down(english))[key] ||
                     oldNumberRow(direction, english, key, saved))
             }
-            for (variant in CornerVariant.entries) {
-                if (variant == CornerVariant.BOTH) continue
-                val source = if (variant.numberRow) numberRow else base
-                val carried = if (variant.showsUp && variant.showsDown) source
-                    else source.filterKeys { it.startsWith(if (variant.showsUp) "down." else "up.") }
-                for ((id, saved) in carried) edit.putString(prefix(english, variant) + id, saved)
-            }
+            for ((id, saved) in numberRow) edit.putString(prefix(english, CornerVariant.NR_BOTH) + id, saved)
         }
         check(edit.putBoolean(VARIANTS_ADOPTED_KEY, true).commit()) { "无法分开保存各套角标" }
     }
@@ -387,19 +360,29 @@ internal object QwertySwipeSymbols {
 }
 
 /**
- * 一套角标对应的键盘情形（用户 11-15）：开没开数字行 × 上下角标显示哪边，一共六套，各自保存、各有预设。
- * 上下角标都不显示时用「上下都显示」那一套（看不见，照样能滑出）。
+ * 26 键角标配置仅按是否开启数字行区分（不开数字行 / 开数字行）；
+ * 上角标、下角标开关只控制显示与隐藏，不再切换单边独立符号表。
  */
-internal enum class CornerVariant(val id: String, val numberRow: Boolean, val showsUp: Boolean, val showsDown: Boolean) {
-    BOTH("", false, true, true), UP("up", false, true, false), DOWN("down", false, false, true),
-    NR_BOTH("nr", true, true, true), NR_UP("nr_up", true, true, false), NR_DOWN("nr_down", true, false, true);
+internal enum class CornerVariant(val id: String, val numberRow: Boolean, val showsUp: Boolean = true, val showsDown: Boolean = true) {
+    BOTH("", false),
+    NR_BOTH("nr", true);
 
-    val label: String get() = (if (numberRow) "开数字行" else "不开数字行") + "，" +
-        (if (showsUp && showsDown) "上下角标都显示" else if (showsUp) "只显示上方角标" else "只显示下方角标")
+    val label: String get() = if (numberRow) "开数字行" else "不开数字行"
 
     companion object {
-        fun of(numberRow: Boolean, up: Boolean, down: Boolean): CornerVariant = entries.first {
-            it.numberRow == numberRow && (if (up == down) it.showsUp && it.showsDown else it.showsUp == up && it.showsDown == down)
+        @Suppress("UNUSED_PARAMETER")
+        fun of(numberRow: Boolean, up: Boolean = true, down: Boolean = true): CornerVariant =
+            if (numberRow) NR_BOTH else BOTH
+
+        fun displayLabel(numberRow: Boolean, showUp: Boolean, showDown: Boolean): String {
+            val rowText = if (numberRow) "开数字行" else "不开数字行"
+            val cornerText = when {
+                showUp && showDown -> "上下角标都显示"
+                showUp -> "仅显示上角标"
+                showDown -> "仅显示下角标"
+                else -> "上下角标均隐藏"
+            }
+            return "$rowText，$cornerText"
         }
     }
 }

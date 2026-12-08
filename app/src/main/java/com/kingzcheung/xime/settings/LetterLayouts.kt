@@ -21,7 +21,8 @@ object LetterLayouts {
 
     fun appliesTo(language: InputLanguage, scheme: InputScheme): Boolean =
         language == InputLanguage.ENGLISH && scheme == InputScheme.DIRECT ||
-            language == InputLanguage.CHINESE && scheme in LETTER_CODED_CHINESE
+            language == InputLanguage.CHINESE && scheme in LETTER_CODED_CHINESE ||
+            language == InputLanguage.UNSPECIFIED && scheme == InputScheme.EXTERNAL
 
     /** Chinese schemes typed letter by letter on 26 keys besides pinyin: double pinyin and code tables (五笔、仓颉、音形等导入的码表). */
     private val LETTER_CODED_CHINESE = setOf(InputScheme.DOUBLE_PINYIN, InputScheme.WUBI, InputScheme.WUBI_PINYIN,

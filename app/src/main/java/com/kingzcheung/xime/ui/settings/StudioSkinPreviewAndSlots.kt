@@ -224,19 +224,26 @@ internal fun SkinPackageVisualPreviewCard(
                         listOf("A", "S", "D", "F", "G", "H", "J", "K", "L"),
                         listOf("Z", "X", "C", "V", "B", "N", "M"),
                     )
+                    val row2LeftGap = preview.style.effectiveRow2LeftGapMode()
+                    val row2RightGap = preview.style.effectiveRow2RightGapMode()
                     rows.forEachIndexed { rIdx, row ->
                         Row(
                             modifier = Modifier.fillMaxWidth().height(26.dp),
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            if (rIdx == 1) Spacer(Modifier.weight(0.5f))
+                            if (rIdx == 1 && row2LeftGap == KeyCustomStyleConfig.ROW2_GAP_KEEP) Spacer(Modifier.weight(0.5f))
                             if (rIdx == 2) {
                                 PreviewKey("shift", "⇧", specialBgColor, specialTextColor, fnImg, true, Modifier.weight(1.5f).fillMaxHeight())
                             }
-                            row.forEach { ch ->
-                                PreviewKey(ch.lowercase(), ch, keyBgColor, keyTextColor, letterImg, false, Modifier.weight(1f).fillMaxHeight())
+                            row.forEachIndexed { cIdx, ch ->
+                                val w = when {
+                                    rIdx == 1 && cIdx == 0 && row2LeftGap == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> 1.5f
+                                    rIdx == 1 && cIdx == row.lastIndex && row2RightGap == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> 1.5f
+                                    else -> 1f
+                                }
+                                PreviewKey(ch.lowercase(), ch, keyBgColor, keyTextColor, letterImg, false, Modifier.weight(w).fillMaxHeight())
                             }
-                            if (rIdx == 1) Spacer(Modifier.weight(0.5f))
+                            if (rIdx == 1 && row2RightGap == KeyCustomStyleConfig.ROW2_GAP_KEEP) Spacer(Modifier.weight(0.5f))
                             if (rIdx == 2) {
                                 val delAlpha = (preview.style.deleteLabelAlpha ?: 1f).coerceIn(0f, 1f)
                                 val delLabel = when {

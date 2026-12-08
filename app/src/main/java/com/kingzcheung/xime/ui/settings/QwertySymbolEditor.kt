@@ -267,7 +267,7 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
                 SettingsPreferences.setSwipeUpHintsEnabled(context, it) }
             SymbolSwitchRow("下方角标提示", "显示按键左下角的小符号", hints.down, "symbol-switch-down") {
                 SettingsPreferences.setSwipeDownHintsEnabled(context, it) }
-            Text("正在编辑「${variant.label}」这一套。", modifier = Modifier.testTag("symbol-variant"),
+            Text("正在编辑「${CornerVariant.displayLabel(inputSettings.numberRow, hints.up, hints.down)}」。", modifier = Modifier.testTag("symbol-variant"),
                 style = MaterialTheme.typography.bodyMedium)
         }
         Text("点按键修改，${topGesture}输入上方，${bottomGesture}输入下方" + (if (merged != null) ""
@@ -310,14 +310,12 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
                                 else MaterialTheme.colorScheme.surfaceVariant) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.SpaceEvenly) {
-                                Text(boundUp ?: values["up.$key"].orEmpty(), style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                    modifier = Modifier.alpha(if (variant.showsUp) 1f else 0.38f),
-                                    textDecoration = TextDecoration.Underline.takeIf { boundUp == null && "up.$key" in follows },
+                                Text(if (hints.up) (boundUp ?: values["up.$key"].orEmpty()) else "", style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                    textDecoration = TextDecoration.Underline.takeIf { hints.up && boundUp == null && "up.$key" in follows },
                                     color = if (boundUp != null) MaterialTheme.colorScheme.primary else Color.Unspecified)
                                 Text(key.uppercase(), style = MaterialTheme.typography.titleMedium)
-                                Text(boundDown ?: values["down.$key"].orEmpty(), style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                    modifier = Modifier.alpha(if (variant.showsDown) 1f else 0.38f),
-                                    textDecoration = TextDecoration.Underline.takeIf { boundDown == null && "down.$key" in follows },
+                                Text(if (hints.down) (boundDown ?: values["down.$key"].orEmpty()) else "", style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                    textDecoration = TextDecoration.Underline.takeIf { hints.down && boundDown == null && "down.$key" in follows },
                                     color = if (boundDown != null) MaterialTheme.colorScheme.primary else Color.Unspecified)
                             }
                         }
@@ -358,11 +356,9 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.SpaceEvenly) {
-                            Text(upShown, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                modifier = Modifier.alpha(if (variant.showsUp) 1f else 0.38f))
+                            Text(if (hints.up) upShown else "", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                             Text(tapShown, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                            Text(downShown, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                modifier = Modifier.alpha(if (variant.showsDown) 1f else 0.38f))
+                            Text(if (hints.down) downShown else "", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                 }
@@ -418,8 +414,8 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
             swipes = null,
             upperSlot = null,
             lowerSlot = "down",
-            upShown = variant.showsUp,
-            downShown = variant.showsDown,
+            upShown = hints.up,
+            downShown = hints.down,
             tap = curTap,
             defaultTap = defPrimary,
             onDismiss = { editingPunct = null },
@@ -441,7 +437,7 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
             upperSlot = LetterSwipeBindings.upperDirection(reverseSwipe)
                 .takeUnless { inputSettings.symbolInputMode == SymbolInputMode.LONG_PRESS },
             lowerSlot = LetterSwipeBindings.lowerDirection(reverseSwipe),
-            upShown = variant.showsUp, downShown = variant.showsDown,
+            upShown = hints.up, downShown = hints.down,
             followUp = ("up.$key" in follows).takeIf { merged == null && !english },
             followDown = ("down.$key" in follows).takeIf { merged == null && !english },
             onDismiss = { editing = null },
@@ -736,10 +732,10 @@ private fun LetterSwipeEditor(key: String, swipes: Map<String, String>, change: 
         }
         Box {
             OutlinedButton(onClick = { chooseAction = true }) {
-                Text(LetterSwipeBindings.actions[binding] ?: if (binding.startsWith("text:")) "输入文字" else "沿用原动作")
+                Text(LetterSwipeBindings.actions[binding] ?: if (binding.startsWith("text:")) "输入文字" else "默认 / 无动作")
             }
             DropdownMenu(chooseAction, onDismissRequest = { chooseAction = false }) {
-                (mapOf("" to "沿用原动作", "text:" to "输入文字") + LetterSwipeBindings.actions).forEach { (id, title) ->
+                (mapOf("" to "默认 / 无动作", "text:" to "输入文字") + LetterSwipeBindings.actions).forEach { (id, title) ->
                     DropdownMenuItem(text = { Text(title) }, onClick = { change(slot, id); chooseAction = false })
                 }
             }

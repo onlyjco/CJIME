@@ -472,24 +472,26 @@ data class DoublePinyinScheme(
         /** 14 键版本，与 14 键小鹤双拼 double_pinyin_flypy_14jian 同样的后缀。 */
         const val K14_SUFFIX = "_14jian"
         fun k14Id(id: String) = id + K14_SUFFIX
-        /** 合并键的派生（与 14 键双拼一致）：点按发大写歧义码，左右滑/长按发小写精确字母。 */
-        internal fun mergedDerives(groups: List<String>): List<String> = (0..1).flatMap { position ->
+        /** 合并键的派生（与 14 键双拼/全拼一致）：点按发大写歧义码，左右滑/长按发小写精确字母。 */
+        internal fun mergedDerives(groups: List<String>, maxPosition: Int = 1): List<String> = (0..maxPosition).flatMap { position ->
             groups.filter { it.length > 1 }.map { group -> "derive/^(.{$position})[$group](.*)$/\$1${group[0].uppercaseChar()}\$2/" }
         }
 
         /**
-         * 导入的双拼方案（#160，方案段写了 input_scheme: double_pinyin）在自建合并键布局上的版本。
+         * 通过安全体检的导入方案（写明双拼的导入方案，或用户在自定义布局中手动关联的安全双拼/全拼方案）在自建合并键布局上的版本。
          * 整份引用原方案（Rime 引用时连它的 .custom.yaml 一起带上），只改方案 id、名字和 prism，
          * 拼写规则最后接合并键派生；和内置双拼的布局版本一样不开纠错、编码显示打的键。原方案文件一字不动，它更新后这里跟着变。
          */
         fun importedLayoutSchema(baseId: String, baseName: String, variantId: String, layoutName: String,
-            groups: List<String>, semicolon: Boolean): String {
+            groups: List<String>, semicolon: Boolean, fullPinyin: Boolean = false): String {
             val name = "\"" + baseName.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
             val upperReps = groups.filter { it.length > 1 }.map { it[0].uppercaseChar() }.distinct().joinToString("")
-            val derives = listOf("erase/^[A-Z]$/") + (if (semicolon) listOf("derive/;/l/") else emptyList()) + mergedDerives(groups)
+            val maxPos = if (fullPinyin) 6 else 1
+            val derives = listOf("erase/^[A-Z]$/") + (if (semicolon && !fullPinyin) listOf("derive/;/l/") else emptyList()) + mergedDerives(groups, maxPos)
+            val schemeTag = if (fullPinyin) InputScheme.PINYIN.id else InputScheme.DOUBLE_PINYIN.id
             return buildString {
                 append("$GENERATED_MARK$variantId\n")
-                append("schema:\n  schema_id: $variantId\n  name: $name\n  language: zh\n  input_scheme: double_pinyin\n")
+                append("schema:\n  schema_id: $variantId\n  name: $name\n  language: zh\n  input_scheme: $schemeTag\n")
                 append("  description: |\n    导入方案在自建布局「${layoutName.replace('\n', ' ')}」上的版本（由 CyIME 生成），词库与原方案相同。\n")
                 append("__include: $baseId.schema:/\n")
                 append("__patch:\n")

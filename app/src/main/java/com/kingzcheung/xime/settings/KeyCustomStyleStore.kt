@@ -471,6 +471,10 @@ data class KeyCustomStyleConfig(
     val upCornerAlign: String? = null,
     /** 按键下方角标水平对齐："start" / "center" / "end"（null 默认靠左 start）。 */
     val downCornerAlign: String? = null,
+    /** 标准 26 键第二排左侧（A 键左）留白填充模式：null=保留留白，"neighbor"=延伸邻键填满，"stretch"=整排均分填满。 */
+    val row2LeftGapMode: String? = null,
+    /** 标准 26 键第二排右侧（L 键右）留白填充模式：null=保留留白，"neighbor"=延伸邻键填满，"stretch"=整排均分填满。 */
+    val row2RightGapMode: String? = null,
     /** 运行时布局几何作用域（不落盘）：null=26 键默认，"custom"/"k14"/"t9"/"number"/"stroke" 各自隔离。 */
     val geometryScope: String? = null,
 ) {
@@ -498,7 +502,9 @@ data class KeyCustomStyleConfig(
             deleteLabelAlpha != null ||
             !showDeleteIcon ||
             upCornerAlign != null ||
-            downCornerAlign != null
+            downCornerAlign != null ||
+            row2LeftGapMode != null ||
+            row2RightGapMode != null
 
     /** 只有总开关开启且确实存在至少一项覆盖时才介入生产渲染。 */
     val isActive: Boolean get() = enabled && hasAnyOverride
@@ -543,6 +549,25 @@ data class KeyCustomStyleConfig(
         val normUp = up?.takeIf { it in setOf("start", "center", "end") && it != "end" }
         val normDown = down?.takeIf { it in setOf("start", "center", "end") && it != "start" }
         return copy(enabled = true, upCornerAlign = normUp, downCornerAlign = normDown)
+    }
+
+    fun effectiveRow2LeftGapMode(): String =
+        if (isActive && (row2LeftGapMode == ROW2_GAP_EXTEND_NEIGHBOR || row2LeftGapMode == ROW2_GAP_STRETCH_ROW)) {
+            row2LeftGapMode
+        } else ROW2_GAP_KEEP
+
+    fun effectiveRow2RightGapMode(): String =
+        if (isActive && (row2RightGapMode == ROW2_GAP_EXTEND_NEIGHBOR || row2RightGapMode == ROW2_GAP_STRETCH_ROW)) {
+            row2RightGapMode
+        } else ROW2_GAP_KEEP
+
+    fun withRow2GapMode(
+        left: String? = row2LeftGapMode,
+        right: String? = row2RightGapMode,
+    ): KeyCustomStyleConfig {
+        fun norm(v: String?): String? =
+            v?.takeIf { it == ROW2_GAP_EXTEND_NEIGHBOR || it == ROW2_GAP_STRETCH_ROW }
+        return copy(enabled = true, row2LeftGapMode = norm(left), row2RightGapMode = norm(right))
     }
 
     /** 贴边一体编码区当前生效的自定义配置。 */
@@ -976,6 +1001,9 @@ data class KeyCustomStyleConfig(
         const val CORNER_ALIGN_START = "start"
         const val CORNER_ALIGN_CENTER = "center"
         const val CORNER_ALIGN_END = "end"
+        const val ROW2_GAP_KEEP = "keep"
+        const val ROW2_GAP_EXTEND_NEIGHBOR = "neighbor"
+        const val ROW2_GAP_STRETCH_ROW = "stretch"
         const val ROW_BOTTOM = "bottom"
 
         val ALL_LETTER_IDS: List<String> = ('a'..'z').map { it.toString() }
@@ -1058,6 +1086,8 @@ object KeyCustomStyleStore {
         if (!config.showDeleteIcon) root.put("showDeleteIcon", false)
         config.upCornerAlign?.let { root.put("upCornerAlign", it) }
         config.downCornerAlign?.let { root.put("downCornerAlign", it) }
+        config.row2LeftGapMode?.let { root.put("row2LeftGap", it) }
+        config.row2RightGapMode?.let { root.put("row2RightGap", it) }
         config.globalCornerRadiusDp?.let { root.put("globalCorner", it.toDouble()) }
         if (config.rowHeightWeights.isNotEmpty()) {
             val rows = JSONObject()
@@ -1375,6 +1405,16 @@ object KeyCustomStyleStore {
             val downCornerAlign = if (root.has("downCornerAlign")) {
                 root.optString("downCornerAlign").takeIf { it in setOf("start", "center", "end") && it != "start" }
             } else null
+            val row2LeftGapMode = if (root.has("row2LeftGap")) {
+                root.optString("row2LeftGap").takeIf {
+                    it == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR || it == KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW
+                }
+            } else null
+            val row2RightGapMode = if (root.has("row2RightGap")) {
+                root.optString("row2RightGap").takeIf {
+                    it == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR || it == KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW
+                }
+            } else null
             val stickers = buildList {
                 val arr = root.optJSONArray("stickers")
                 if (arr != null) {
@@ -1431,6 +1471,8 @@ object KeyCustomStyleStore {
                 showDeleteIcon = showDeleteIcon,
                 upCornerAlign = upCornerAlign,
                 downCornerAlign = downCornerAlign,
+                row2LeftGapMode = row2LeftGapMode,
+                row2RightGapMode = row2RightGapMode,
             )
         }.getOrDefault(KeyCustomStyleConfig.EMPTY)
     }

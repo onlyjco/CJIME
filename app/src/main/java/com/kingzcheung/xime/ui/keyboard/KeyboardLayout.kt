@@ -860,16 +860,41 @@ fun KeyboardLayout(
                     }
 
                     // 第二行
+                    val row1Raw = renderRows.getOrElse(1) { listOf("a", "s", "d", "f", "g", "h", "j", "k", "l") }
+                    val standardRow2GapEligible = !splitKeyboard && !fourteenKey && !zhuyin &&
+                        LocalCustomLayout.current == null && row1Raw.size == 9
+                    val row2LeftGap = if (standardRow2GapEligible) {
+                        customKeyStyle.effectiveRow2LeftGapMode()
+                    } else com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP
+                    val row2RightGap = if (standardRow2GapEligible) {
+                        customKeyStyle.effectiveRow2RightGapMode()
+                    } else com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP
                     if (isVoiceMode && !isVoiceSticky) {
                         // 右半补 G 时行尾留白交给这一行自己算（右半贴到行尾），与正常按键行一致。
+                        val voiceRow1Start = if (row2LeftGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP) {
+                            standardRowInset ?: 16.dp
+                        } else 0.dp
+                        val voiceRow1End = if (splitRightG || row2RightGap != com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP) {
+                            0.dp
+                        } else standardRowEndInset ?: 16.dp
+                        val voiceRow1Spans = if (standardRow2GapEligible &&
+                            (row2LeftGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR ||
+                                row2RightGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR)
+                        ) {
+                            row1Raw.mapIndexed { idx, _ ->
+                                val extraStart = if (idx == 0 && row2LeftGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR) 0.5f else 0f
+                                val extraEnd = if (idx == row1Raw.lastIndex && row2RightGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR) 0.5f else 0f
+                                1f + extraStart + extraEnd
+                            }
+                        } else renderSpans?.getOrNull(1)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(start = standardRowInset ?: 16.dp, end = if (splitRightG) 0.dp else standardRowEndInset ?: 16.dp)
+                                .padding(start = voiceRow1Start, end = voiceRow1End)
                         ) {
                             DummyKeyboardRow(
-                                keys = renderRows.getOrNull(1).orEmpty(),
-                                keySpans = renderSpans?.getOrNull(1),
+                                keys = row1Raw,
+                                keySpans = voiceRow1Spans,
                                 weightedLetters = LocalCustomLayout.current != null || fourteenKey,
                                 keyBackgroundColor = keyBackgroundColor.copy(alpha = 0.5f),
                                 keyboardBackgroundColor = keyboardBackgroundColor,
@@ -879,11 +904,13 @@ fun KeyboardLayout(
                         }
                     } else {
                         Box(modifier = Modifier.weight(customKeyStyle.rowHeightWeight(com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW_1, 1f))) {
-                            val row1 = renderRows.getOrElse(1) { listOf("a", "s", "d", "f", "g", "h", "j", "k", "l") }
+                            val row1 = row1Raw
                             val row1Inset = if (zhuyin) (splitCellDp / 2f).dp else standardRowInset
                                 ?: if ((if (LocalCustomLayout.current != null) row1.sumOf { it.length } else row1.size) > 9) 0.dp else 16.dp
-                            val (row1Start, row1End) = fourteenHomeRowInsets(fourteenKey, evenMergedKeys,
+                            val (rawRow1Start, rawRow1End) = fourteenHomeRowInsets(fourteenKey, evenMergedKeys,
                                 row1Inset.value, (standardRowEndInset ?: row1Inset).value)
+                            val row1Start = if (row2LeftGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW) 0f else rawRow1Start
+                            val row1End = if (row2RightGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW) 0f else rawRow1End
                             KeyboardRowWithConfig(
                                 keys = row1,
                                 keySpans = renderSpans?.getOrNull(1),
@@ -900,7 +927,9 @@ fun KeyboardLayout(
                                 isAsciiMode = isAsciiMode,
                                 edgeInset = row1Start.dp,
                                 edgeEndInset = row1End.dp,
-                                extendLastKeyToEdge = fourteenHomeRowLastKeyToEdge(fourteenKey, row1, evenMergedKeys),
+                                extendFirstKeyToEdge = row2LeftGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR,
+                                extendLastKeyToEdge = fourteenHomeRowLastKeyToEdge(fourteenKey, row1, evenMergedKeys) ||
+                                    row2RightGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR,
                                 onSwipeStateChange = { state, bounds ->
                                     processSwipeState(
                                         state,
@@ -1084,7 +1113,9 @@ fun KeyboardLayout(
                                     val onClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
                                     val onPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
                                     val onRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
-                                    val onSwipeDown = if (swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
+                                    val disableHiddenUpCorner = inputPrefs.hideCornerDisablesSwipe && !swipeUpHintsEnabled
+                                    val disableHiddenDownCorner = inputPrefs.hideCornerDisablesSwipe && !swipeDownHintsEnabled
+                                    val onSwipeDown = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
                                         remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
                                             val label = swipeDownLabel
                                             { _: String ->
@@ -1115,14 +1146,14 @@ fun KeyboardLayout(
                                             (if (key === bottomKeys.last()) fourteenMExtra else 0f) else 1f) * customKeyStyle.widthScaleFor(key.lowercase()))
                                             .testTag("qwerty-key:$key"),
                                         swipeText = swipeUpText,
-                                        symbolInputText = symbolInputValue(swipeUpCommitValue, swipeUpAction)
+                                        symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction)
                     .takeUnless { longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty() },
-                                        symbolInputDownText = symbolInputValue(swipeDownLabel, swipeDownAction),
+                                        symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
                                         swipeDownText = swipeDownBubbleText,
                                         swipeUpKeyLabel = swipeUpKeyLabel,
                                         swipeDownKeyLabel = boundDownLabel?.takeIf { swipeDownHintsEnabled }
                     ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && swipeDownHintsEnabled) swipeDownLabel else null,
-                                        onSwipe = if (swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
+                                        onSwipe = if (!disableHiddenUpCorner && swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
                     if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
                         (onCommitText ?: onKeyPress)(swipeUpCommitValue)
                     } else {
@@ -1366,6 +1397,8 @@ fun KeyboardLayout(
                             )
                         } else {
                             val mergedCtrlOnNumber = symbolHidden && !numberHidden
+                            val modeInputPrefs = LocalKeyboardInputPreferences.current
+                            val modeInputActions = LocalKeyboardInputActions.current
                             for (slot in modeSlots) {
                                 KeyboardModeKey(
                                     slot = slot, onKeyPress = onKeyPress,
@@ -1376,8 +1409,24 @@ fun KeyboardLayout(
                                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                                     shadowShapeRadius = shadowShapeRadius,
                                     ctrlTargets = shiftSlideTargets,
-                                    onCtrlShortcut = { letter ->
-                                        onGestureAction(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.command(letter))
+                                    onCtrlShortcut = { targetChar ->
+                                        val keyId = when (targetChar) {
+                                            com.kingzcheung.xime.keyboard.CtrlShortcuts.SPACE -> "space"
+                                            com.kingzcheung.xime.keyboard.CtrlShortcuts.ENTER -> "enter"
+                                            com.kingzcheung.xime.keyboard.CtrlShortcuts.BACKSPACE -> "delete"
+                                            else -> targetChar.lowercaseChar().toString()
+                                        }
+                                        val binding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+                                            keyId, modeInputPrefs.ctrlBindings, modeInputPrefs.t9CtrlShortcuts
+                                        )
+                                        when {
+                                            binding == com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE -> Unit
+                                            binding == com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_TOGGLE_ASCII ->
+                                                onGestureAction(GestureAction.TOGGLE_ASCII, "")
+                                            binding.startsWith("ctrl:") ->
+                                                onGestureAction(GestureAction.COMMAND, binding)
+                                            else -> modeInputActions.onLetterSwipeAction?.invoke(binding)
+                                        }
                                     },
                                     allowMergedCtrlDrag = mergedCtrlOnNumber,
                                 )
@@ -1690,8 +1739,12 @@ fun KeyboardLayout(
                                     shiftEnterHint = false
                                 }
                             }
+                            val enterCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+                                "enter", LocalKeyboardInputPreferences.current.ctrlBindings
+                            )
+                            val enterCtrlLabel = com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(enterCtrlBinding)
                             ActionKeyButton(
-                                text = heldEnterText(enterKeyText, shiftSlideTargets.ctrlFaces, shiftEnterHint),
+                                text = heldEnterText(enterKeyText, shiftSlideTargets.ctrlFaces, shiftEnterHint, enterCtrlLabel),
                                 onClick = {
                                     if (!shiftSlideTargets.ctrlEnter()) {
                                         if (viewModel.shiftMode.value == ShiftMode.HELD) {
@@ -1885,7 +1938,9 @@ fun KeyboardRowWithConfig(
     edgeInset: Dp = 0.dp,
     edgeStartInset: Dp = edgeInset,
     edgeEndInset: Dp = edgeInset,
-    /** 最后一个键画到行尾（14 键的 l 与 p 右边对齐）。 */
+    /** 第一个键画到行首（标准 26 键第二排左侧延伸 A 键填满留白）。 */
+    extendFirstKeyToEdge: Boolean = false,
+    /** 最后一个键画到行尾（14 键的 l 与 p 右边对齐，或标准 26 键第二排右侧延伸 L 键填满留白）。 */
     extendLastKeyToEdge: Boolean = false,
     /** 分体：在第 [splitAt] 个键之前插入宽 [splitGap] 的中缝；-1 不分体。 */
     splitAt: Int = -1,
@@ -1977,7 +2032,9 @@ fun KeyboardRowWithConfig(
             val onClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
             val onPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
             val onRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
-            val onSwipeDown: ((String) -> Unit)? = if (swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
+            val disableHiddenUpCorner = inputPrefs.hideCornerDisablesSwipe && !swipeUpHintsEnabled
+            val disableHiddenDownCorner = inputPrefs.hideCornerDisablesSwipe && !swipeDownHintsEnabled
+            val onSwipeDown: ((String) -> Unit)? = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
                 remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
                     val label = swipeDownLabel
                     { _: String ->
@@ -2009,19 +2066,19 @@ fun KeyboardRowWithConfig(
                     (if (index == 0) startInset else 0.dp) + (if (index == rowKeys.lastIndex) rowEndInset else 0.dp)).value.coerceAtLeast(1f))
                     .testTag(if (index == homeRow.mirrorIndex) "qwerty-key-right:$key" else "qwerty-key:$key"),
                 edgeContentPadding = PaddingValues(
-                    start = if (index == 0) startInset else 0.dp,
+                    start = if (index == 0 && !extendFirstKeyToEdge) startInset else 0.dp,
                     end = if (index == rowKeys.lastIndex && !extendLastKeyToEdge) rowEndInset else 0.dp,
                 ),
                 swipeText = swipeUpText,
-                symbolInputText = symbolInputValue(swipeUpCommitValue, swipeUpAction)
+                symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction)
                     .takeUnless { longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty() },
-                symbolInputDownText = symbolInputValue(swipeDownLabel, swipeDownAction),
+                symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
                 glideTopRow = glideTopRow,
                 swipeDownText = swipeDownBubbleText,
                 swipeUpKeyLabel = swipeUpKeyLabel,
                 swipeDownKeyLabel = boundDownLabel?.takeIf { swipeDownHintsEnabled }
                     ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && swipeDownHintsEnabled) swipeDownLabel else null,
-                onSwipe = if (swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
+                onSwipe = if (!disableHiddenUpCorner && swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
                     if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
                         (onCommitText ?: onKeyPress)(swipeUpCommitValue)
                     } else {
@@ -2400,7 +2457,9 @@ fun CompactKeyboardRowWithConfig(
             val compactOnClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
             val compactOnPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
             val compactOnRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
-            val compactOnSwipeDown: ((String) -> Unit)? = if (swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
+            val disableHiddenUpCorner = inputPrefs.hideCornerDisablesSwipe && !swipeUpHintsEnabled
+            val disableHiddenDownCorner = inputPrefs.hideCornerDisablesSwipe && !swipeDownHintsEnabled
+            val compactOnSwipeDown: ((String) -> Unit)? = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
                 remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
                     val label = swipeDownLabel
                     { _: String ->
@@ -2427,13 +2486,13 @@ fun CompactKeyboardRowWithConfig(
                 modifier = Modifier.weight(LocalCustomLayout.current?.widths?.get(key)
                     ?: if (LocalCustomLayout.current != null) key.length.toFloat() else 1f),
                 swipeText = swipeUpText,
-                symbolInputText = symbolInputValue(swipeUpCommitValue, swipeUpAction)
+                symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction)
                     .takeUnless { longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty() },
-                symbolInputDownText = symbolInputValue(swipeDownLabel, swipeDownAction),
+                symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
                 swipeDownText = swipeDownBubbleText,
                 swipeUpKeyLabel = swipeUpKeyLabel,
                 swipeDownKeyLabel = swipeDownKeyLabel,
-                onSwipe = if (swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
+                onSwipe = if (!disableHiddenUpCorner && swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
                     if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
                         (onCommitText ?: onKeyPress)(swipeUpCommitValue)
                     } else {
