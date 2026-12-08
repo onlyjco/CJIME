@@ -822,24 +822,15 @@ object StudioSkinPackageManager {
                         darkSkins = remapKeySkins(incoming.darkSkins) { skinMap[it] },
                         dockedPreedit = remapPreedit(incoming.dockedPreedit, shouldApplyFonts, { skinMap[it] }, { fontMap[it] }, current.dockedPreedit.fontFile),
                         floatingPreedit = remapPreedit(incoming.floatingPreedit, shouldApplyFonts, { skinMap[it] }, { fontMap[it] }, current.floatingPreedit.fontFile),
-                        // 个人输入习惯（底排隐藏键、空格/删除自定义文字与透明度、上下角标对齐）：
-                        // 底排隐藏键始终保留本机设置；切换本地槽位时还原槽位自身的空格与删除键样式。
+                        // 底排隐藏键始终保留本机设置；空格与删除键的文字颜色/透明度/图标显隐属于皮肤视觉样式，始终按新皮肤完整替换，避免上一套皮肤的 0% 隐藏残留到新皮肤。
                         hiddenKeys = current.hiddenKeys,
                         customSpaceLabel = if (options.preserveLocalKeyHabits) (incoming.customSpaceLabel ?: current.customSpaceLabel) else incoming.customSpaceLabel,
-                        spaceLabelColorArgb = if (options.preserveLocalKeyHabits) (incoming.spaceLabelColorArgb ?: current.spaceLabelColorArgb) else incoming.spaceLabelColorArgb,
-                        spaceLabelAlpha = if (options.preserveLocalKeyHabits) (incoming.spaceLabelAlpha ?: current.spaceLabelAlpha) else incoming.spaceLabelAlpha,
-                        showSpaceIcon = if (options.preserveLocalKeyHabits) {
-                            if (incoming.customSpaceLabel != null || !incoming.showSpaceIcon) incoming.showSpaceIcon else current.showSpaceIcon
-                        } else {
-                            incoming.showSpaceIcon
-                        },
+                        spaceLabelColorArgb = incoming.spaceLabelColorArgb,
+                        spaceLabelAlpha = incoming.spaceLabelAlpha,
+                        showSpaceIcon = incoming.showSpaceIcon,
                         customDeleteLabel = if (options.preserveLocalKeyHabits) (incoming.customDeleteLabel ?: current.customDeleteLabel) else incoming.customDeleteLabel,
-                        deleteLabelAlpha = if (options.preserveLocalKeyHabits) (incoming.deleteLabelAlpha ?: current.deleteLabelAlpha) else incoming.deleteLabelAlpha,
-                        showDeleteIcon = if (options.preserveLocalKeyHabits) {
-                            if (incoming.customDeleteLabel != null || !incoming.showDeleteIcon) incoming.showDeleteIcon else current.showDeleteIcon
-                        } else {
-                            incoming.showDeleteIcon
-                        },
+                        deleteLabelAlpha = incoming.deleteLabelAlpha,
+                        showDeleteIcon = incoming.showDeleteIcon,
                         upCornerAlign = if (shouldApplyGeometry) (incoming.upCornerAlign ?: current.upCornerAlign) else current.upCornerAlign,
                         downCornerAlign = if (shouldApplyGeometry) (incoming.downCornerAlign ?: current.downCornerAlign) else current.downCornerAlign,
                     )

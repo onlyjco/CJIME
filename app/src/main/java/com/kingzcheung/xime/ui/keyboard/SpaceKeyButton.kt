@@ -460,11 +460,15 @@ fun SpaceKeyButton(
             ),
         contentAlignment = Alignment.Center
     ) {
+        val activeSpaceStyle = customStyle.isActive
+        val customLabel = if (activeSpaceStyle) customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } else null
+        val effectiveLabelText = customLabel ?: displayName
+        val showSpaceIcon = if (activeSpaceStyle) customStyle.showSpaceIcon else true
         val iconSize = keyIconSizeDp(maxWidth.value, maxHeight.value)
-        val labelHeight = (maxHeight.value - iconSize).coerceAtLeast(1f)
-        val labelSize = minOf(keyLabelSizeSp(schemaName, 10f,
+        val labelHeight = if (showSpaceIcon) (maxHeight.value - iconSize).coerceAtLeast(1f) else maxHeight.value.coerceAtLeast(1f)
+        val labelSize = minOf(keyLabelSizeSp(effectiveLabelText, 10f,
             maxWidth.value, maxHeight.value, density.fontScale, settings.keyTextScale),
-            labelHeight / (density.fontScale * 1.4f)).coerceAtLeast(1f)
+            labelHeight / (density.fontScale * 1.35f)).coerceAtLeast(1f)
         // 闪示时语言名独占这块键，不用给图标让高度。
         val flashSize = minOf(keyLabelSizeSp(displayName, 12f,
             maxWidth.value, maxHeight.value, density.fontScale, settings.keyTextScale),
@@ -502,19 +506,15 @@ fun SpaceKeyButton(
             SpaceCursorHint(customSkin?.second ?: textColor, maxWidth.value, maxHeight.value, density.fontScale, !settings.hideFunctionKeyHints)
         } else {
             val effectiveIconColor = customSkin?.second ?: textColor
-            val activeSpaceStyle = customStyle.isActive
             val spaceLabelBaseColor = (if (activeSpaceStyle) customStyle.spaceLabelColorArgb else null)?.let(::Color) ?: effectiveIconColor
             val spaceAlpha = (if (activeSpaceStyle) customStyle.spaceLabelAlpha else null)?.coerceIn(0f, 1f) ?: 1f
             val hideSpaceLabel = spaceAlpha <= 0.001f
             val spaceLabelColor = spaceLabelBaseColor.copy(alpha = (spaceLabelBaseColor.alpha * spaceAlpha).coerceIn(0f, 1f))
-            val customLabel = if (activeSpaceStyle) customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } else null
-            val effectiveLabelText = customLabel ?: displayName
-            val showSpaceIcon = if (activeSpaceStyle) customStyle.showSpaceIcon else true
             val studioTypo = customStyle.activeTypography()
             val showStationaryLabel = !hideSpaceLabel && if (customLabel != null) {
-                labelSize >= 7f || !showSpaceIcon
+                true
             } else {
-                !settings.hideFunctionKeyHints && SpaceLanguageFlash.isLanguageName(displayName) && (labelSize >= 8f || !showSpaceIcon)
+                !settings.hideFunctionKeyHints && SpaceLanguageFlash.isLanguageName(displayName) && (labelSize >= 6f || !showSpaceIcon)
             }
             if (showStationaryLabel) {
                 if (showSpaceIcon) {

@@ -955,10 +955,10 @@ private fun CandidateZoneBody(
                     SettingsPreferences.setDeleteRecovery(context, it)
                 }
                 StudioSwitchRow(
-                    "长句首词划选改错",
-                    "打完长句还没上屏时，在候选栏第一个整句上左右滑动，可选中其中打错的几个字单独重打；如果横滑候选栏时容易误触，可以关闭",
+                    "候选首词划选改错",
+                    "打字还没上屏时，在候选栏第一个词或句上左右划选，可选中其中打错的字单独重打；如果横滑候选栏时容易误触，可以关闭",
                     inputSettings.sentencePartialEditEnabled,
-                    searchAliases = listOf("首候选拖动局部修改"),
+                    searchAliases = listOf("首候选拖动局部修改", "长句首词划选改错"),
                 ) {
                     inputSettings.copy(sentencePartialEditEnabled = it).save(context)
                 }

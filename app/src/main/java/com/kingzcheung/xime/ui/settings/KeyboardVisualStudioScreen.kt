@@ -4018,6 +4018,14 @@ private fun SpaceKeyPanel(
         }) { Text("恢复默认方案名") }
     }
 
+    if (inputSettings.hideFunctionKeyHints && customStyle.customSpaceLabel.isNullOrBlank()) {
+        Text(
+            "提示：当前已开启「功能键不显示提示字」，空格默认方案名会被隐藏；可填写上方自定义文字或关闭该开关。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
     val currentSpaceAlpha = customStyle.spaceLabelAlpha ?: 1.0f
     StudioSliderRow(
         title = "空格文字不透明度",
