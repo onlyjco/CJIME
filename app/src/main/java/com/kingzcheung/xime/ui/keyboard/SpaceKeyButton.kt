@@ -66,6 +66,7 @@ fun SpaceKeyButton(
     shadowElevation: Dp = 1.dp,
     shadowShapeRadius: Dp = 8.dp,
     fontSize: TextUnit = 14.sp,
+    isEnglish: Boolean = schemaName == "英文" || schemaName.equals("English", ignoreCase = true),
 ) {
     val settings = LocalKeyboardInputPreferences.current
     val actions = LocalKeyboardInputActions.current
@@ -461,7 +462,9 @@ fun SpaceKeyButton(
         contentAlignment = Alignment.Center
     ) {
         val activeSpaceStyle = customStyle.isActive
-        val customLabel = if (activeSpaceStyle) customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } else null
+        val customLabel = if (activeSpaceStyle) {
+            (if (isEnglish) customStyle.customEnglishSpaceLabel else customStyle.customSpaceLabel)?.takeIf { it.isNotBlank() }
+        } else null
         val effectiveLabelText = customLabel ?: displayName
         val showSpaceIcon = if (activeSpaceStyle) customStyle.showSpaceIcon else true
         val iconSize = keyIconSizeDp(maxWidth.value, maxHeight.value)

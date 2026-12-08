@@ -256,7 +256,7 @@ data class SkinImportPreview(
             style.lightSkins.isNotEmpty() || style.darkSkins.isNotEmpty() ||
             !style.skinImages.isEmpty || style.stickers.isNotEmpty() || style.transparentKeys ||
             !style.dockedPreedit.isEmpty || !style.floatingPreedit.isEmpty ||
-            !style.customSpaceLabel.isNullOrEmpty() || style.spaceLabelColorArgb != null ||
+            !style.customSpaceLabel.isNullOrEmpty() || !style.customEnglishSpaceLabel.isNullOrEmpty() || style.spaceLabelColorArgb != null ||
             style.spaceLabelAlpha != null || !style.showSpaceIcon ||
             !style.customDeleteLabel.isNullOrEmpty() || style.deleteLabelAlpha != null || !style.showDeleteIcon
     val hasTypography: Boolean
@@ -825,6 +825,7 @@ object StudioSkinPackageManager {
                         // 底排隐藏键始终保留本机设置；空格与删除键的文字颜色/透明度/图标显隐属于皮肤视觉样式，始终按新皮肤完整替换，避免上一套皮肤的 0% 隐藏残留到新皮肤。
                         hiddenKeys = current.hiddenKeys,
                         customSpaceLabel = if (options.preserveLocalKeyHabits) (incoming.customSpaceLabel ?: current.customSpaceLabel) else incoming.customSpaceLabel,
+                        customEnglishSpaceLabel = if (options.preserveLocalKeyHabits) (incoming.customEnglishSpaceLabel ?: current.customEnglishSpaceLabel) else incoming.customEnglishSpaceLabel,
                         spaceLabelColorArgb = incoming.spaceLabelColorArgb,
                         spaceLabelAlpha = incoming.spaceLabelAlpha,
                         showSpaceIcon = incoming.showSpaceIcon,

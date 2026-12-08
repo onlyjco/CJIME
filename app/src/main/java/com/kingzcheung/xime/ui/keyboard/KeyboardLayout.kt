@@ -2483,7 +2483,8 @@ private fun SpaceKey(
         modifier = modifier, onPress = { onKeyPressDown?.invoke("space") },
         onRelease = { onKeyRelease?.invoke("space") }, isVoiceMode = isVoiceMode,
         voiceSticky = voiceSticky, isSttEnabled = isSttEnabled, onVoiceModeChange = onVoiceModeChange,
-        shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
+        shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+        isEnglish = isAsciiMode)
 }
 
 /**

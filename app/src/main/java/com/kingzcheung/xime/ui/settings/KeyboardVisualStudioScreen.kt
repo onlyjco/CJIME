@@ -1436,7 +1436,11 @@ internal fun QwertyStudioTab(
                 }
             }
             StudioKeyCap(
-                label = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: if (english) "English" else "空格",
+                label = if (english) {
+                    customStyle.customEnglishSpaceLabel?.takeIf { it.isNotBlank() } ?: "English"
+                } else {
+                    customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: "空格"
+                },
                 weight = previewBottom.space,
                 selected = activeFn == KeyFunctionTarget.SPACE,
                 special = false,
@@ -3995,6 +3999,9 @@ private fun SpaceKeyPanel(
     var spaceLabelDraft by remember(customStyle.customSpaceLabel) {
         mutableStateOf(customStyle.customSpaceLabel.orEmpty())
     }
+    var englishSpaceLabelDraft by remember(customStyle.customEnglishSpaceLabel) {
+        mutableStateOf(customStyle.customEnglishSpaceLabel.orEmpty())
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -4003,7 +4010,7 @@ private fun SpaceKeyPanel(
         OutlinedTextField(
             value = spaceLabelDraft,
             onValueChange = { spaceLabelDraft = it.take(16) },
-            label = { Text("自定义空格文字（留空跟随方案名）") },
+            label = { Text("自定义中文空格文字（留空跟随方案名）") },
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
@@ -4015,10 +4022,33 @@ private fun SpaceKeyPanel(
         TextButton(onClick = {
             spaceLabelDraft = ""
             KeyCustomStyleStore.save(context, customStyle.withSpaceStyle(label = ""))
-        }) { Text("恢复默认方案名") }
+        }) { Text("恢复中文默认方案名") }
     }
 
-    if (inputSettings.hideFunctionKeyHints && customStyle.customSpaceLabel.isNullOrBlank()) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = englishSpaceLabelDraft,
+            onValueChange = { englishSpaceLabelDraft = it.take(16) },
+            label = { Text("自定义英文空格文字（留空显示「英文」）") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
+        Button(onClick = {
+            KeyCustomStyleStore.save(context, customStyle.withSpaceStyle(englishLabel = englishSpaceLabelDraft))
+        }) { Text("保存") }
+    }
+    if (!customStyle.customEnglishSpaceLabel.isNullOrBlank()) {
+        TextButton(onClick = {
+            englishSpaceLabelDraft = ""
+            KeyCustomStyleStore.save(context, customStyle.withSpaceStyle(englishLabel = ""))
+        }) { Text("恢复英文默认文字") }
+    }
+
+    if (inputSettings.hideFunctionKeyHints && customStyle.customSpaceLabel.isNullOrBlank() && customStyle.customEnglishSpaceLabel.isNullOrBlank()) {
         Text(
             "提示：当前已开启「功能键不显示提示字」，空格默认方案名会被隐藏；可填写上方自定义文字或关闭该开关。",
             style = MaterialTheme.typography.bodySmall,

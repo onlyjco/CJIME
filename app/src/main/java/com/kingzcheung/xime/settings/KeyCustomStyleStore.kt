@@ -451,8 +451,10 @@ data class KeyCustomStyleConfig(
     val floatingPreedit: StudioPreeditStyleConfig = StudioPreeditStyleConfig.EMPTY,
     /** 隐藏的底排可选功能键 ID（如 "symbol" / "number" / "language" / "comma" / "period"）。 */
     val hiddenKeys: Set<String> = emptySet(),
-    /** 自定义空格键显示文字（非空时替代默认方案名）。 */
+    /** 自定义中文空格键显示文字（非空时替代默认方案名）。 */
     val customSpaceLabel: String? = null,
+    /** 自定义英文空格键显示文字（非空时替代默认「英文」，与中文独立控制）。 */
+    val customEnglishSpaceLabel: String? = null,
     /** 自定义空格键文字颜色（ARGB，可覆盖默认文字色）。 */
     val spaceLabelColorArgb: Int? = null,
     /** 自定义空格键文字透明度（0.0..1.0，0 表示隐藏）。 */
@@ -488,6 +490,7 @@ data class KeyCustomStyleConfig(
             !floatingPreedit.isEmpty ||
             hiddenKeys.isNotEmpty() ||
             !customSpaceLabel.isNullOrEmpty() ||
+            !customEnglishSpaceLabel.isNullOrEmpty() ||
             spaceLabelColorArgb != null ||
             spaceLabelAlpha != null ||
             !showSpaceIcon ||
@@ -509,12 +512,14 @@ data class KeyCustomStyleConfig(
 
     fun withSpaceStyle(
         label: String? = customSpaceLabel,
+        englishLabel: String? = customEnglishSpaceLabel,
         colorArgb: Int? = spaceLabelColorArgb,
         alpha: Float? = spaceLabelAlpha,
         showIcon: Boolean = showSpaceIcon,
     ): KeyCustomStyleConfig = copy(
         enabled = true,
         customSpaceLabel = label?.take(24)?.takeIf { it.isNotEmpty() },
+        customEnglishSpaceLabel = englishLabel?.take(24)?.takeIf { it.isNotEmpty() },
         spaceLabelColorArgb = colorArgb,
         spaceLabelAlpha = alpha?.coerceIn(0f, 1f)?.takeIf { it < 0.999f },
         showSpaceIcon = showIcon,
@@ -1044,6 +1049,7 @@ object KeyCustomStyleStore {
             root.put("hiddenKeys", arr)
         }
         config.customSpaceLabel?.takeIf { it.isNotEmpty() }?.let { root.put("spaceLabel", it) }
+        config.customEnglishSpaceLabel?.takeIf { it.isNotEmpty() }?.let { root.put("englishSpaceLabel", it) }
         config.spaceLabelColorArgb?.let { root.put("spaceLabelFg", it) }
         config.spaceLabelAlpha?.let { root.put("spaceLabelAlpha", it.toDouble()) }
         if (!config.showSpaceIcon) root.put("showSpaceIcon", false)
@@ -1348,6 +1354,9 @@ object KeyCustomStyleStore {
             val customSpaceLabel = if (root.has("spaceLabel")) {
                 root.optString("spaceLabel").take(24).takeIf { it.isNotEmpty() }
             } else null
+            val customEnglishSpaceLabel = if (root.has("englishSpaceLabel")) {
+                root.optString("englishSpaceLabel").take(24).takeIf { it.isNotEmpty() }
+            } else null
             val spaceLabelColorArgb = if (root.has("spaceLabelFg")) root.optInt("spaceLabelFg") else null
             val spaceLabelAlpha = if (root.has("spaceLabelAlpha")) {
                 root.optDouble("spaceLabelAlpha").toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
@@ -1413,6 +1422,7 @@ object KeyCustomStyleStore {
                 floatingPreedit = decodePreedit(root.optJSONObject("floatingPreedit")),
                 hiddenKeys = hiddenSet,
                 customSpaceLabel = customSpaceLabel,
+                customEnglishSpaceLabel = customEnglishSpaceLabel,
                 spaceLabelColorArgb = spaceLabelColorArgb,
                 spaceLabelAlpha = spaceLabelAlpha,
                 showSpaceIcon = showSpaceIcon,
