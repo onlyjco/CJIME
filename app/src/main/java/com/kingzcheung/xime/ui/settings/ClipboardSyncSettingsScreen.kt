@@ -56,6 +56,7 @@ import com.kingzcheung.xime.plugin.core.runtime.PluginManager
 fun ClipboardSyncSettingsContent(
     onBack: () -> Unit,
     onNavigateToPlugins: () -> Unit,
+    onOpenWebDav: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -133,6 +134,7 @@ fun ClipboardSyncSettingsContent(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             WindowsDevicesPanel()
+            ClipboardRelayPanel(onOpenWebDav = onOpenWebDav)
             androidx.compose.material3.TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "收起手动连接与其他服务" else "备用：手动连接与其他服务") }
             if (advanced) {
             Text("连电脑请用上面的“扫码连接电脑”，下面用于其他同步服务。",
@@ -182,6 +184,16 @@ fun ClipboardSyncSettingsContent(
                     onBack = {}, embedded = true
                 )
             }
+            SettingsSection(title = "WebDAV", content = {
+                SettingsItem(
+                    icon = Icons.TwoTone.Sync,
+                    title = "WebDAV 同步与备份",
+                    subtitle = "网盘账号填这里，跨网络同步和云端备份共用",
+                    onClick = onOpenWebDav,
+                    showArrow = true,
+                    status = if (com.kingzcheung.xime.webdav.WebDav.isConfigured(context)) "已填" else null,
+                )
+            })
             Button(onClick = onNavigateToPlugins) { Text("管理其他同步服务") }
             if (activePlugin != null && activePlugin?.first != com.kingzcheung.xime.clipboard.sync.WindowsDevices.ID) SettingsSection(title = "同步开关", content = {
                 SettingsToggleItem(
@@ -208,7 +220,7 @@ fun ClipboardSyncSettingsContent(
 
 /** #45：其他同步服务（WebDAV 等）多久拉一次，键盘开着时要不要一直拉。电脑同步靠推送，不用这两项。 */
 @Composable
-private fun ClipboardPullIntervalSetting() {
+internal fun ClipboardPullIntervalSetting() {
     val context = LocalContext.current
     var seconds by remember { mutableStateOf(SettingsPreferences.getClipboardSyncPullIntervalS(context)) }
     var keepPulling by remember { mutableStateOf(SettingsPreferences.isClipboardSyncKeepPulling(context)) }

@@ -202,7 +202,7 @@ object SpellingPatches {
     internal fun otherFullPinyinSchemas(rimeDir: File, known: Set<String>): List<String> = rimeDir.listFiles().orEmpty()
         .mapNotNull { file -> file.name.removeSuffix(".schema.yaml").takeIf { file.isFile && file.name.endsWith(".schema.yaml") } }
         .filter { id ->
-            id !in known && id !in CyimeInputDefaults.dependencies && InputProfiles.describe(id).let {
+            id !in known && !CyimeInputDefaults.isDependency(id) && InputProfiles.describe(id).let {
                 it.language == InputLanguage.CHINESE && it.scheme == InputScheme.PINYIN && it.layout.kind != LayoutKind.T9
             }
         }.sorted()
@@ -224,8 +224,8 @@ object SpellingPatches {
         .filter { DoublePinyinScheme.splitLayoutVariant(it) != null }.sorted()
 
     /**
-     * 双拼的 14 键版本（小鹤随应用内置，其余由键位表生成）：和合并键布局一样只写模糊音和简拼，模糊音排在最前，
-     * 先派生出近音拼音再换成双拼键、合并键。以前只给 26 键双拼写，14 键双拼开了模糊音、简拼也不生效（11-15 实测）。
+     * 双拼的 14 键版本（小鹤随应用内置，其余由键位表生成）：和合并键布局一样只写模糊音，模糊音排在最前，
+     * 先派生出近音拼音再换成双拼键、合并键。
      */
     internal fun doublePinyinK14Schemas(context: Context): List<String> =
         doublePinyinSchemas(context).filter { DoublePinyinSchemes.find(it)?.ownLayout == null }.map { DoublePinyinScheme.k14Id(it) }

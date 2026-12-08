@@ -487,6 +487,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private val backgroundMotionWindowShown = mutableStateOf(false)
     /** Between onWindowShown and onWindowHidden; the stall watchdog runs only then. */
     private var imeWindowShown = false
+    /** onStartInput 留下、等 onStartInputView 再做的引擎准备（键盘收着换应用时不做）。 */
+    private var pendingEditorPreparation: PendingEditorPreparation? = null
     /** 游戏直通生效中：键盘不显示，实体按键不经过 CyIME（见 [HardwareGamePassthrough]）。 */
     private val hardwareGamePassthrough: Boolean get() = HardwareGamePassthrough.active(
         uiState.value.hardwareOptions.gamePassthrough, hasHardwareKeyboard,
@@ -1118,6 +1120,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     
     private var sharedPrefsListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var clipboardCollectorJob: kotlinx.coroutines.Job? = null
+    /**
+     * 候选栏最近一次读到的剪贴板内容（文字、图片、验证码）。同一输入框收起再弹出时，
+     * 内容和这份一样就不再把胶囊放回来（用户已经打过字或收起过它），复制了新的才显示。
+     */
+    private var clipboardBarSeen: Triple<List<com.kingzcheung.xime.clipboard.ClipboardItem>, Any?, String?>? = null
     
     internal val feedbackManager = FeedbackManager(this)
 
@@ -1276,7 +1283,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.JAPANESE_KANJI_KEY,
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.KOREAN_HANJA_KEY,
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CANTONESE_CHARACTERS_KEY,
-                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.MIXED_INPUT_KEY -> inputCommands.submit {
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.MIXED_INPUT_KEY,
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_ENGLISH_CANDIDATES_KEY -> inputCommands.submit {
                     if (sessionController.applyCandidateOptions(persist = true)) withContext(Dispatchers.Main) { updateUI() }
                 }
                 SettingsPreferences.KEY_KEY_SHAPE -> {
@@ -2696,6 +2704,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         topFeather = glassTopFeatherTop,
                         fixedCard = navigationStripCard.takeUnless { state.showKeyboardResize || handwritingExpanded },
                         motion = backgroundMotion,
+                        gifRunning = backgroundMotionWindowShown.value,
                     ) {
                         // Sync FrameLayout height with Compose content height
                         val totalDp = if (handwritingExpanded || state.showKeyboardResize || state.isCompact || state.voiceCollapsed || state.isFloatingMode) effectiveScreenH
@@ -4463,6 +4472,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 candidateComments = emptyList(),
                 isShowingRecentClipboard = recentClipboardItemsState.value.isNotEmpty() || recentImage != null
             )
+            clipboardBarSeen = Triple(recentClipboardItemsState.value, recentImage, clipboardManager.verificationCode.value?.text)
         } catch (e: Exception) {
             FileLogger.e(TAG, "Failed to get recent clipboard items", e)
         }
@@ -4475,8 +4485,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val items = clipboardManager.getRecentItems(30, includeCopied = showCopied)
                 if (!canShowClipboardSuggestions(candidateState.value.isComposing,
                         candidateState.value.pendingEnglishText, inputCommands.hasPendingCommands)) return@collect
-                recentClipboardItemsState.value = items
                 val image = clipboardManager.images.preview.value?.takeIf { showCopied && it.timestamp >= (items.maxOfOrNull { item -> item.timestamp } ?: 0) }
+                val seen = Triple(items, image, clipboardManager.verificationCode.value?.text)
+                if (seen == clipboardBarSeen) return@collect
+                clipboardBarSeen = seen
+                recentClipboardItemsState.value = items
                 if (items.isNotEmpty() || image != null) {
                     // 清空Rime联想词等
                     rimeEngine.clearComposition()
@@ -4504,12 +4517,25 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             }
         }
 
-        EditorInputPreparation(this).schedule(keyboardRestart, EditorInfoClassifier.isNumberEditor(attribute))
+        // 引擎准备（换方案、读方案列表、恢复开关）等键盘真弹出来再做：键盘收着时换应用不再白跑一遍。
+        // 接着实体键盘时不弹软键盘也要打字，照旧马上做。
+        val preparation = PendingEditorPreparation(keyboardRestart, EditorInfoClassifier.isNumberEditor(attribute))
+        if (hasHardwareKeyboard) {
+            pendingEditorPreparation = null
+            EditorInputPreparation(this).schedule(preparation.restarting, preparation.numberEditor)
+        } else {
+            pendingEditorPreparation = preparation
+        }
         attribute?.let { updateEnterKeyText(it) }
     }
     
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        // 进框时留下的引擎准备在这里做，排在下面「退出英文」前面（同一个引擎队列，先后执行）。
+        pendingEditorPreparation?.let {
+            pendingEditorPreparation = null
+            EditorInputPreparation(this).schedule(it.restarting, it.numberEditor)
+        }
         // #404「打开键盘时退出英文」：每次弹出都查（收起再打开、回到应用时系统不一定再调 onStartInput）。
         EditorInputPreparation(this).leaveEnglishOnShow(restarting)
         ensureInputAreaFits()
@@ -5117,6 +5143,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     override fun onFinishInputView(finishingInput: Boolean) {
         gameShowExplicit = false
+        pendingEditorPreparation = null
         suspendCompositionForScreenOff()
         KeyboardPanelLaunch.previewVisible = false
         DictionaryPrefetch.onHide()

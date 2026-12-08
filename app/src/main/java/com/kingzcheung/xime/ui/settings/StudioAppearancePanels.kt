@@ -1701,7 +1701,7 @@ private fun StudioCustomBackgroundAndMotionCard(
                 SettingsItem(
                     icon = Icons.TwoTone.Image,
                     title = "用自己的图片",
-                    subtitle = "用相册里的图片做键盘背景，支持多图轮播与动态背景",
+                    subtitle = "从相册选择照片或 GIF 动图做键盘背景，支持多图轮播与动态背景",
                     onClick = { pickOne() },
                     showArrow = true,
                 )

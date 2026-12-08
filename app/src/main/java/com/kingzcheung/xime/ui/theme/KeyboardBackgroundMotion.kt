@@ -356,9 +356,9 @@ internal fun rememberSystemAllowsBackgroundMotion(listen: Boolean): Boolean {
     return allowed
 }
 
-/** 屏幕亮着没有（ACTION_SCREEN_ON/OFF）。只在动态背景开着时注册。 */
+/** 屏幕亮着没有（ACTION_SCREEN_ON/OFF）。只在动态背景或 GIF 背景开着时注册。 */
 @Composable
-private fun rememberScreenInteractive(): Boolean {
+internal fun rememberScreenInteractive(): Boolean {
     val context = LocalContext.current.applicationContext
     var on by remember(context) { mutableStateOf(screenInteractive(context)) }
     DisposableEffect(context) {

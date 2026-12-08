@@ -70,7 +70,15 @@ object BackupManager {
 
     private const val MAX_ARCHIVE_BYTES = 256L * 1024 * 1024
 
-    private val BACKUP_SUBDIRS = setOf("learning-profiles", "handwriting_templates", "handwriting_training", "clipboard_favorites")
+    private val BACKUP_SUBDIRS = setOf(
+        "learning-profiles",
+        "handwriting_templates",
+        "handwriting_training",
+        "clipboard_favorites",
+        "studio_skins",
+        "studio_fonts",
+        "studio_saved_skins",
+    )
 
     private val HANDWRITING_FILES = setOf(
         "handwriting_templates/latin.json", "handwriting_templates/kana_och.json", "handwriting_training/samples.jsonl")
@@ -81,6 +89,9 @@ object BackupManager {
         relative == DoublePinyinSchemes.FILE -> true
         relative == "typing_stats.txt" -> true
         relative.startsWith("clipboard_favorites/") && relative.count { it == '/' } == 1 -> true
+        relative.startsWith("studio_skins/") && relative.count { it == '/' } == 1 -> true
+        relative.startsWith("studio_fonts/") && relative.count { it == '/' } == 1 -> true
+        relative.startsWith("studio_saved_skins/") && relative.count { it == '/' } == 1 -> true
         relative == "user_ngram_cache.json" -> personal
         relative.startsWith("learning-profiles/") && relative.endsWith(".json") &&
             relative.count { it == '/' } == 1 -> personal
@@ -196,7 +207,8 @@ object BackupManager {
     internal fun isRimeSettingsFile(relative: String): Boolean =
         (!relative.contains('/') && relative.endsWith(".custom.yaml")) ||
             (!relative.contains('/') && relative.startsWith("custom_pinyin_") && relative.endsWith(".schema.yaml")) ||
-            relative.startsWith("themes/")
+            relative.startsWith("themes/") ||
+            relative.startsWith("fonts/")
 
     /** rime 目录中属于个人词库与学习数据的文件。 */
     internal fun isRimePersonalFile(relative: String): Boolean {
@@ -313,6 +325,19 @@ object BackupManager {
         BackupExportReport(fileCount = count, clipboardWarning = clipboardWarning)
     }.onFailure { Log.e(TAG, "exportTo failed", it) }
 
+    /** 备份包字节，内容和「导出备份」一样（WebDAV 上传用）。 */
+    fun archiveBytes(context: Context, includePersonal: Boolean, includeClipboardHistory: Boolean): ByteArray {
+        val (clipboard, _) = clipboardBackupJson(context, includeClipboardHistory)
+        return java.io.ByteArrayOutputStream().also { writeLocalBackup(context, it, includePersonal, clipboard) }.toByteArray()
+    }
+
+    /** 从别处（WebDAV）下载的备份包：太大或不是 CJIME 备份时拒绝，和 [readBackup] 同一条规矩。 */
+    fun checkDownloadedBackup(bytes: ByteArray): ByteArray {
+        require(bytes.size <= MAX_ARCHIVE_BYTES) { "备份文件过大" }
+        require(isCyimeBackup(bytes)) { "这个文件不是 CJIME 备份" }
+        return bytes
+    }
+
     /** 流式暂存用户选择的备份包到私有缓存文件，避免大型备份占满应用堆内存；不是 CJIME 备份时拒绝并清理暂存。 */
     fun stageBackup(context: Context, uri: Uri): Result<File> {
         val staged = File(context.cacheDir, "pending-backup-${java.util.UUID.randomUUID()}.zip")
@@ -423,6 +448,23 @@ object BackupManager {
             .onFailure { Log.w(TAG, "reload clipboard favorites failed", it) }
         runCatching { com.kingzcheung.xime.stats.TypingStats.reload(context) }
             .onFailure { Log.w(TAG, "reload typing stats failed", it) }
+        // 刷新视觉工坊贴图/字体缓存、基础主题与按键配置，确保恢复后立即生效。
+        runCatching { StudioSkinImageManager.clearMemoryCache() }
+            .onFailure { Log.w(TAG, "clear studio skin cache failed", it) }
+        runCatching {
+            val activeTypo = KeyCustomStyleStore.load(context).activeTypography()
+            com.kingzcheung.xime.ui.keyboard.AppFonts.setStudioFontOverride(
+                keyFontFile = activeTypo.resolvedKeyFont(),
+                candidateFontFile = activeTypo.resolvedCandidateFont(),
+                commentFontFile = activeTypo.resolvedCommentFont(),
+                keyLabelFontFile = activeTypo.resolvedKeyLabelFont(),
+                forceReload = true,
+            )
+        }.onFailure { Log.w(TAG, "reload studio fonts failed", it) }
+        runCatching { com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context) }
+            .onFailure { Log.w(TAG, "reload keyboard themes failed", it) }
+        runCatching { KeysConfigHelper.loadConfig(context) }
+            .onFailure { Log.w(TAG, "reload keys config failed", it) }
         // 自定义双拼只备份键位表，方案文件按它重新生成。
         runCatching { DoublePinyinSchemes.install(context, SchemaManager.getRimeDir(context)) }
             .onFailure { Log.w(TAG, "regenerate double pinyin schemes failed", it) }

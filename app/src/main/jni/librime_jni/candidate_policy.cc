@@ -5,11 +5,13 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 #include <utility>
 #include <utf8.h>
 #include <rime/candidate.h>
@@ -48,6 +50,37 @@ thread_local bool omission_inserted = false;
 // The refresh after a pause put a completion of the last syllable first (TailCompletion).
 thread_local bool completion_led = false;
 thread_local an<Candidate> pending_digit_edit;
+// How common English and mixed words are in Chinese text (cyime_english_weights.txt, 95587fddf):
+// lowercase text -> dictionary weight in ln units, plus common median threshold.
+std::unordered_map<std::string, double> english_weights;
+double english_common = 0.0;
+
+const double* EnglishWeight(const std::string& text) {
+  if (english_weights.empty()) return nullptr;
+  std::string key = text;
+  for (auto& ch : key) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+  const auto it = english_weights.find(key);
+  return it == english_weights.end() ? nullptr : &it->second;
+}
+
+void LoadEnglishWeights(const std::string& path) {
+  english_weights.clear();
+  english_common = 0.0;
+  std::ifstream in(path);
+  const double scale = std::log(1e8);
+  double common = 0.0;
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.rfind("#! common\t", 0) == 0) { common = std::atof(line.c_str() + 10); continue; }
+    if (line.empty() || line[0] == '#') continue;
+    const auto tab = line.find('\t');
+    if (tab == std::string::npos) continue;
+    const double count = std::atof(line.c_str() + tab + 1);
+    if (count > 0) english_weights[line.substr(0, tab)] = std::log(count) - scale;
+  }
+  if (common <= 0) { english_weights.clear(); return; }
+  english_common = std::log(common) - scale;
+}
 
 std::vector<std::string> HanCharacters(const std::string& text) {
   std::vector<std::string> chars;
@@ -280,9 +313,12 @@ class PolicyTranslation : public Translation {
                     const rime::tap_spatial::NeighborMap* spatial_neighbors = nullptr,
                     Prism* spatial_prism = nullptr,
                     const std::string& spatial_delimiters = std::string(),
-                    size_t seg_start = 0)
+                    size_t seg_start = 0,
+                    bool common_english_only = false,
+                    bool hide_all_english = false)
       : source_(source), end_(input.size()), numeric_(numeric), drop_corrections_(drop_corrections),
-        merged_corrections_(merged_corrections) {
+        merged_corrections_(merged_corrections),
+        common_english_only_(common_english_only), hide_all_english_(hide_all_english) {
     // Bound the work independently of dictionary size. This is native candidate
     // identity-preserving ordering, not a separate UI list with stale indices.
     for (size_t i = 0; i < 64 && !source_->exhausted(); ++i) {
@@ -445,6 +481,9 @@ class PolicyTranslation : public Translation {
           }
           return true;
         };
+        // 95587fddf: a guessed abbreviation at least as common as the English word in Chinese text keeps its place
+        // (不过 for bug), while a rarer one yields (偶看 for ok).
+        const double* english = EnglishWeight(seg_input);
         auto insertion = exact;
         while (insertion != head_.begin()) {
           auto previous = insertion - 1;
@@ -459,6 +498,7 @@ class PolicyTranslation : public Translation {
               (!has_upper && (SpellingCoverage(phrase) >= 1.0 || phrase->spelt_in_full()) &&
                !Corrected(phrase) && !fragmented_sentence(phrase)))
             break;
+          if (!has_upper && english && !Corrected(phrase) && phrase->weight() >= *english) break;
           insertion = previous;
         }
         std::rotate(insertion, exact, exact + 1);
@@ -1100,12 +1140,17 @@ class PolicyTranslation : public Translation {
       std::rotate(second, first, first + 1);
     }
   }
-  // A word of double pinyin's mixed-word tables (en_dicts/cn_en_<scheme>) with letters and Chinese, spelt by the
+  // Double pinyin's mixed-word tables: compiled dictionaries with a user dictionary
+  // (cyime_cn_en_flypy, cyime_cn_en_<scheme>), so a pick is remembered; also legacy en_dicts/cn_en_<scheme>.
+  static bool DoublePinyinMixedTable(const string& name) {
+    return name.rfind("en_dicts/cn_en_", 0) == 0 || name.rfind("cyime_cn_en_", 0) == 0;
+  }
+  // A word of double pinyin's mixed-word tables (DoublePinyinMixedTable) with letters and Chinese, spelt by the
   // whole input.
   static bool MixedWord(const an<Candidate>& c, size_t end) {
     if (!c || c->start() != 0 || c->end() != end || (c->type() != "table" && c->type() != "user_table")) return false;
     const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
-    if (!p || !p->language() || p->language()->name().rfind("en_dicts/cn_en_", 0) != 0) return false;
+    if (!p || !p->language() || !DoublePinyinMixedTable(p->language()->name())) return false;
     bool latin = false, other = false;
     for (unsigned char ch : p->text()) {
       if (std::isalpha(ch)) latin = true;
@@ -1113,8 +1158,28 @@ class PolicyTranslation : public Translation {
     }
     return latin && other;
   }
+  static bool IsChineseEnglishTable(const std::string& name) {
+    return name == "melt_eng" || name == "cyime_t9_english" || name == "cyime_k14_english" ||
+           name == "cyime_cn_en" || name == "en_dicts/cn_en" || DoublePinyinMixedTable(name);
+  }
+  static bool HiddenByEnglishSetting(const an<Candidate>& c, bool hide_all, bool common_only) {
+    if (!hide_all && !common_only) return false;
+    const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
+    if (!p || As<Sentence>(p) || !p->language()) return false;
+    const auto& name = p->language()->name();
+    if (name.find("custom_phrase") != std::string::npos || name.rfind("user_cyime_cells", 0) == 0) return false;
+    const auto& text = p->text();
+    if (std::none_of(text.begin(), text.end(), [](unsigned char ch) { return std::isalpha(ch); })) return false;
+    const bool english_table = IsChineseEnglishTable(name);
+    if (!english_table && HanCharacters(text).empty()) return false;
+    if (hide_all) return english_table || name == "cyime_mixed";
+    if (p->type() == "user_phrase" || p->entry().commit_count > 0) return false;
+    const double* weight = EnglishWeight(text);
+    return weight && *weight < english_common;
+  }
   an<Candidate> Prepare(an<Candidate> cand) {
     if (!cand || hidden.count(cand->text())) return nullptr;
+    if (HiddenByEnglishSetting(cand, hide_all_english_, common_english_only_)) return nullptr;
     // Two letters or fewer in full pinyin: only a one-key slip on a whole syllable is corrected (wp → 我, ni typed
     // nu). A correction that reads the letters as a longer syllable invents one (2026-11-11: ok gave 空 kong second,
     // and an emoji for it third, only with 邻键纠错 on). Longer input keeps every correction.
@@ -1173,6 +1238,8 @@ class PolicyTranslation : public Translation {
   bool drop_corrections_ = false;
   bool merged_corrections_ = false;
   bool merged_corrected_whole_ = false;
+  bool common_english_only_ = false;
+  bool hide_all_english_ = false;
   CandidateList head_;
   CandidateList tail_;  // read ahead past the first 64 for a mixed word (deep_mixed), not yet prepared
   std::set<std::string> seen_;
@@ -1192,11 +1259,13 @@ class CandidatePolicy : public Filter {
     // Swapped-letter correction is on only in full pinyin (26 keys); double pinyin, 14 keys and nine keys
     // keep their short-input corrections (a two-key slip in double pinyin is a whole syllable).
     engine_->schema()->config()->GetBool("translator/cyime_transposition_correction", &full_pinyin_);
-    // Double pinyin's mixed-word table (cn_en/user_dict: en_dicts/cn_en_<scheme>); see PolicyTranslation.
+    // Double pinyin's mixed-word table (cn_en/dictionary: cyime_cn_en_<scheme>, or legacy en_dicts/cn_en_<scheme>).
     {
-      string mixed_dict;
-      mixed_table_ = engine_->schema()->config()->GetString("cn_en/user_dict", &mixed_dict) &&
-                     mixed_dict.rfind("en_dicts/cn_en_", 0) == 0;
+      string mixed_dict, mixed_user_dict;
+      const auto config = engine_->schema()->config();
+      mixed_table_ = (config->GetString("cn_en/dictionary", &mixed_dict) && mixed_dict.rfind("cyime_cn_en_", 0) == 0) ||
+                     (config->GetString("cn_en/user_dict", &mixed_user_dict) &&
+                      mixed_user_dict.rfind("en_dicts/cn_en_", 0) == 0);
     }
     // Merged keys (14 keys) correct neighbouring keys with a fixed key grid; see PolicyTranslation::Prepare.
     string merged_neighbors;
@@ -1376,6 +1445,9 @@ class CandidatePolicy : public Filter {
       }
     }
     const size_t seg_start = (!comp.empty() && comp.back().end == input.size()) ? comp.back().start : 0;
+    const bool hide_all_english = engine_->context()->get_option("cyime_english_candidates_off");
+    const bool allow_all_english = engine_->context()->get_option("cyime_english_candidates_all");
+    const bool common_english_only = !hide_all_english && !allow_all_english && !english_weights.empty();
     return New<PolicyTranslation>(source, input, numeric, omission,
                                   edits, idle && numeric ? pending_digit_edit : nullptr,
                                   whole || tail ? &particles_ : nullptr, tail ? comp.back().start : 0, short_letters,
@@ -1384,7 +1456,8 @@ class CandidatePolicy : public Filter {
                                   completion_leads, mixed_table_ && whole,
                                   spatial_prism ? &spatial_table : nullptr,
                                   spatial_prism ? &spatial_neighbors : nullptr,
-                                  spatial_prism, spatial_delimiters_, seg_start);
+                                  spatial_prism, spatial_delimiters_, seg_start,
+                                  common_english_only, hide_all_english);
   }
  private:
   Prism* SpatialPrism() {
@@ -1563,6 +1636,7 @@ void InitializeCandidatePolicy(const std::string& user_dir) {
   hidden.clear();
   std::string line;
   hidden_path = user_dir + "/cyime-hidden-candidates.txt";
+  LoadEnglishWeights(user_dir + "/cyime_english_weights.txt");
   std::ifstream preferences(hidden_path);
   while (std::getline(preferences, line)) if (!line.empty()) hidden.insert(line);
   demoted_zh.clear();

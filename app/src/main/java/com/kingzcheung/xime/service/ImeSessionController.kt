@@ -805,8 +805,13 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         if (!RimeEngine.isInitialized()) return false
         val prefs = SettingsPreferences.getPrefsPublic(service)
         val traditional = prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false)
+        val chineseEnglishMode = KeyboardInputPreferences.normalizeChineseEnglishMode(
+            prefs.getString(KeyboardInputPreferences.CHINESE_ENGLISH_CANDIDATES_KEY, KeyboardInputPreferences.CHINESE_ENGLISH_COMMON)
+        )
         val options = buildList {
             add("cyime_mixed_input" to prefs.getBoolean(KeyboardInputPreferences.MIXED_INPUT_KEY, false))
+            add("cyime_english_candidates_off" to (chineseEnglishMode == KeyboardInputPreferences.CHINESE_ENGLISH_OFF))
+            add("cyime_english_candidates_all" to (chineseEnglishMode == KeyboardInputPreferences.CHINESE_ENGLISH_ALL))
             add("traditionalization" to traditional)
             if (scheme == InputScheme.CANGJIE) add("simplification" to !traditional)
             if (scheme == InputScheme.ZHUYIN) {

@@ -25,6 +25,8 @@ object CustomImageTheme {
     private const val KEY_SRC = "custom_theme_image_src"
     private const val KEY_BASE = "custom_theme_image_base"
     private const val KEY_PLACEMENT = "custom_theme_image_placement"
+    // 最多 1 张主图 + 8 张轮播，备份整体上限为 256 MiB。
+    private const val MAX_GIF_BYTES = 24 * 1024 * 1024
     private const val FILE_PREFIX = "custom-keyboard-bg-"
     /** 动态背景的轮播图片：同一前缀（[isCustomImage] 照样认、删除图片时一起删），换主图时留着。 */
     private const val SLIDE_PREFIX = FILE_PREFIX + "slide-"
@@ -145,13 +147,46 @@ object CustomImageTheme {
     fun importImage(context: Context, uri: Uri): String = importAs(context, uri, FILE_PREFIX)
 
     private fun importAs(context: Context, uri: Uri, prefix: String): String {
+        val dir = themesDir(context).apply { mkdirs() }
+        // 相册、文件管理器可能只给 image/*，按文件头识别。GIF 一旦转成 Bitmap 就只剩第一帧。
+        context.contentResolver.openInputStream(uri)?.buffered()?.use { input ->
+            val header = ByteArray(6)
+            val data = java.io.DataInputStream(input)
+            val gotHeader = runCatching { data.readFully(header); true }.getOrDefault(false)
+            if (gotHeader && String(header, Charsets.US_ASCII) in listOf("GIF87a", "GIF89a")) {
+                val file = File.createTempFile(prefix, ".gif", dir)
+                try {
+                    file.outputStream().use { out ->
+                        out.write(header)
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var total = header.size
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            require(total <= MAX_GIF_BYTES) { "GIF 文件过大" }
+                            out.write(buffer, 0, count)
+                        }
+                    }
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+                    require(bounds.outWidth > 0 && bounds.outHeight > 0 &&
+                        bounds.outWidth.toLong() * bounds.outHeight <= 2048L * 2048L) { "GIF 尺寸无效或过大" }
+                    val probe = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 }
+                    requireNotNull(android.graphics.BitmapFactory.decodeFile(file.path, probe)) { "GIF 读取失败" }.recycle()
+                    return "themes/${file.name}"
+                } catch (e: Exception) {
+                    file.delete()
+                    throw e
+                }
+            }
+        }
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
             val maxSide = maxOf(info.size.width, info.size.height)
             val ratio = minOf(1f, 2048f / maxSide)
             decoder.setTargetSize((info.size.width * ratio).toInt().coerceAtLeast(1), (info.size.height * ratio).toInt().coerceAtLeast(1))
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
-        val dir = themesDir(context).apply { mkdirs() }
         // 轮播图片一次选好几张，同一毫秒里也不能重名。
         val name = if (prefix == SLIDE_PREFIX) "$prefix${System.currentTimeMillis()}-${(0..99999).random()}.jpg"
             else "$prefix${System.currentTimeMillis()}.jpg"
@@ -210,7 +245,8 @@ object CustomImageTheme {
         val next = slides(context, stored).firstOrNull() ?: return false
         val dir = themesDir(context)
         // 改成主图的文件名：之后再换主图时 [commit] 会把它当旧主图删掉，不会留成没人管的轮播文件。
-        val name = "$FILE_PREFIX${System.currentTimeMillis()}-${(0..99999).random()}.jpg"
+        val extension = if (next.endsWith(".gif", ignoreCase = true)) "gif" else "jpg"
+        val name = "$FILE_PREFIX${System.currentTimeMillis()}-${(0..99999).random()}.$extension"
         check(File(dir, next.removePrefix("themes/")).renameTo(File(dir, name))) { "无法保存图片" }
         val base = SettingsPreferences.getPrefsPublic(context).getString(KEY_BASE, null) ?: SoftBlueTheme.ID
         // 这张调过摆放就照它调的，没调过铺满居中：顶上来以后和它轮播时看起来一样。

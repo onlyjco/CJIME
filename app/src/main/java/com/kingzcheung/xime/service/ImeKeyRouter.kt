@@ -3742,22 +3742,41 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
     }
 
-    suspend fun selectCandidateAsync(index: Int, expandedCandidate: RimeCandidate? = null, snapshot: CandidateState = service.candidateState.value) {
+    private fun refinedTapIndex(snapshot: CandidateState, index: Int, global: Boolean, revision: Long): Int? =
+        snapshot.refinedTapGlobalIndex(index, global) { offset, count ->
+            service.rimeEngine.readCandidateBatch(revision, offset, count)
+        }
+
+    suspend fun selectCandidateAsync(
+        index: Int,
+        expandedCandidate: RimeCandidate? = null,
+        snapshot: CandidateState = service.candidateState.value,
+        fromTap: Boolean = false,
+    ) {
         InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
         if (usesDirectFieldInput) return
         if (hasPendingCandidateCommit) return
         val displayed = service.candidateState.value
-        if (!snapshot.hasSameSelectionSource(displayed) && !snapshot.stillOffers(displayed, index, expandedCandidate)) {
+        val refined = if (fromTap) service.rimeEngine.refinedRevision(snapshot.engineRevision) else null
+        if (!snapshot.hasSameSelectionSource(displayed) && !snapshot.stillOffers(displayed, index, expandedCandidate) &&
+            (refined == null || snapshot.updatedTapIndex(displayed, index, expandedCandidate != null, refined) == null)) {
             // 只记发生次数，用来统计点击因候选已变化而作废的频率；不记候选内容。
             FileLogger.w("InputLatency", "candidate tap dropped: source changed")
             return
         }
         if (service.japaneseInputController.commit(index)) return
-        if (!service.rimeEngine.isCandidateRevisionCurrent(snapshot.engineRevision)) {
+        val revision = refined ?: snapshot.engineRevision
+        if (!service.rimeEngine.isCandidateRevisionCurrent(revision)) {
             FileLogger.w("InputLatency", "candidate tap dropped: revision changed; syncing UI")
             withEditor { service.updateUI() }
             return
         }
+        val relocated = if (refined != null) {
+            refinedTapIndex(snapshot, index, expandedCandidate != null, refined) ?: run {
+                withEditor { service.updateUI() }
+                return
+            }
+        } else null
         discardPreviousAssociations()
         // 展开页点选（expandedCandidate 非空）：取词/注释以展开页显示的同一份
         // 全量列表为准（所见即所得）。index 是全量索引，不得用于索引引擎当前页的
@@ -3809,7 +3828,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 传入候选文本用于 C++ (comment, text) 双条件精确定位（注释歧义防错码）。
         val candidateTextLength = selectedCandidate?.length ?: 0
         val fullyConsumed = if (isT9) {
-            service.keyboardCallbacks?.onT9RightCandidateWillBeSelected?.invoke(candidatePinyin, selectedCandidate, candidateTextLength, snapshot.engineRevision) ?: return
+            service.keyboardCallbacks?.onT9RightCandidateWillBeSelected?.invoke(candidatePinyin, selectedCandidate, candidateTextLength, revision) ?: return
         } else {
             false
         }
@@ -3821,6 +3840,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 避免 UI 候选被过滤/重排后上屏错词。
         val selection = if (isT9) {
             null
+        } else if (relocated != null) {
+            service.rimeEngine.selectCandidateAtRevision(relocated, revision, global = true) ?: run {
+                FileLogger.w("InputLatency", "candidate select returned null after refinement: index=$index relocated=$relocated; syncing UI")
+                withEditor { service.updateUI() }
+                return
+            }
         } else {
             val rimeIndex = if (pendingAction != null && pendingAction.engineIndex >= 0) {
                 // 变换映射记录的引擎候选索引（比按显示文本回查更准）
@@ -3830,7 +3855,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             } else {
                 index
             }
-            service.rimeEngine.selectCandidateAtRevision(rimeIndex, snapshot.engineRevision) ?: run {
+            service.rimeEngine.selectCandidateAtRevision(rimeIndex, revision) ?: run {
                 FileLogger.w("InputLatency", "candidate select returned null: index=$index rimeIndex=$rimeIndex; syncing UI")
                 withEditor { service.updateUI() }
                 return
@@ -4209,7 +4234,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val snapshot = service.candidateState.value
             if (commitHeldCandidateEnglish(snapshot, index)) return
             postRimeJob("select") {
-                selectCandidateAsync(index, snapshot = snapshot)
+                selectCandidateAsync(index, snapshot = snapshot, fromTap = true)
             }
         }
     }
@@ -4259,39 +4284,46 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         return true
     }
 
-    /**
-     * 长按删除 = 忘掉这条候选的学习记录（所有方案一致）：词库里本来有的词回到原位，
-     * 自造词消失，整句忘掉句里学过的词；没有学习记录时只提示，排序不变。
-     * 显示索引经 resolveRimeCandidateIndex 映射回引擎原始索引（插件候选
-     * 注入会使两者错位，与 selectCandidateAsync 同口径），之后刷新候选。
-     */
-    internal fun deleteCandidate(displayIndex: Int) {
+    internal fun deleteCandidate(displayIndex: Int) = forgetCandidate(displayIndex, global = false)
+
+    private fun forgetCandidate(index: Int, global: Boolean) {
         val snapshot = service.candidateState.value
+        val target = snapshot.forgetTarget(index, global)
+        if (target == null) {
+            showForgetResult("", -1)
+            return
+        }
         postRimeJob {
-            if (!snapshot.hasSameSelectionSource(service.candidateState.value)) return@postRimeJob
-            val text = snapshot.candidates.getOrNull(displayIndex)
-            if (text.isNullOrEmpty()) return@postRimeJob
+            if (!snapshot.hasSameSelectionSource(service.candidateState.value)) {
+                showForgetResult(target.text, 0)
+                return@postRimeJob
+            }
+            val text = target.text
             if (forgetEnglishWord(text)) return@postRimeJob
-            val engineIndex = resolveRimeCandidateIndex(
-                displayIndex, text, service.rimeEngine.getCandidates().toList()
+            val engineIndex = if (global) target.index else resolveRimeCandidateIndex(
+                target.index, text, service.rimeEngine.getCandidates().toList()
             )
-            val result = service.rimeEngine.forgetCandidateAtRevision(engineIndex, snapshot.engineRevision)
+            val result = service.rimeEngine.forgetCandidateAtRevision(
+                engineIndex, snapshot.engineRevision, expectedText = text, global = global
+            )
             FileLogger.i(
                 XimeInputMethodService.TAG,
-                "ForgetCandidate: text='$text' display=$displayIndex engine=$engineIndex result=$result"
+                "ForgetCandidate: len=${text.length} global=$global index=$engineIndex result=$result"
             )
             if (result == 2 && (demoteEnglishWord(text) || demoteMixedCandidateEnglishWord(text))) return@postRimeJob
             val auxForgot = if (result != 0) forgetAuxiliaryLearning(text) else false
             if (result == 2 && !auxForgot && service.rimeEngine.demoteZhCandidate(text)) {
-                withEditor { service.updateUI() }
-                showForgetResult(text, 4)
+                withEditor {
+                    val refreshT9 = service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit
+                    if (isT9Schema(service.uiState.value.currentSchemaId) && refreshT9 != null) refreshT9() else service.updateUI()
+                    showForgetResult(text, 4)
+                }
                 return@postRimeJob
             }
             val effectiveResult = if (result == 2 && auxForgot) 1 else result
-            if (effectiveResult != 0) {
-                withEditor {
-                    service.updateUI()
-                }
+            withEditor {
+                val refreshT9 = service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit
+                if (isT9Schema(service.uiState.value.currentSchemaId) && refreshT9 != null) refreshT9() else service.updateUI()
                 showForgetResult(text, effectiveResult)
             }
         }
@@ -4354,11 +4386,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 return
             }
             if (service.japaneseInputController.commit(globalIndex)) return
-            if (!snapshot.stillOffers(service.candidateState.value, globalIndex, expandedCandidate)) {
+            val displayed = service.candidateState.value
+            val refined = service.rimeEngine.refinedRevision(snapshot.engineRevision)
+            if (!snapshot.stillOffers(displayed, globalIndex, expandedCandidate) &&
+                (refined == null || snapshot.updatedTapIndex(displayed, globalIndex, true, refined) == null)) {
                 FileLogger.w("InputLatency", "global candidate tap dropped: source changed")
                 return
             }
-            if (!service.rimeEngine.isCandidateRevisionCurrent(snapshot.engineRevision)) {
+            val revision = refined ?: snapshot.engineRevision
+            if (!service.rimeEngine.isCandidateRevisionCurrent(revision)) {
                 FileLogger.w("InputLatency", "global candidate tap dropped: revision changed; syncing UI")
                 withEditor { service.updateUI() }
                 return
@@ -4386,11 +4422,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // 降级走候选栏同款路径；取词/注释必须用展开页同一份全量候选——
             // 全局索引与引擎当前页列表错位时会取错词/丢字
             if (isT9Schema(service.uiState.value.currentSchemaId)) {
-                selectCandidateAsync(engineIndex, expandedCandidate, snapshot)
+                selectCandidateAsync(engineIndex, expandedCandidate, snapshot, fromTap = true)
                 return
             }
-            val selection = service.rimeEngine.selectCandidateAtRevision(engineIndex, snapshot.engineRevision, global = true) ?: run {
-                FileLogger.w("InputLatency", "global candidate select returned null: globalIndex=$globalIndex engineIndex=$engineIndex; syncing UI")
+            val resolvedIndex = if (refined == null) engineIndex
+                else refinedTapIndex(snapshot, globalIndex, true, refined) ?: run {
+                    withEditor { service.updateUI() }
+                    return
+                }
+            val selection = service.rimeEngine.selectCandidateAtRevision(resolvedIndex, revision, global = true) ?: run {
+                FileLogger.w("InputLatency", "global candidate select returned null: globalIndex=$globalIndex engineIndex=$resolvedIndex; syncing UI")
                 withEditor { service.updateUI() }
                 return
             }
@@ -4419,36 +4460,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /** 展开页使用同一原生候选版本与全局索引执行反馈，再重读候选。 */
-    internal fun deleteCandidateGlobal(globalIndex: Int) {
-        val snapshot = service.candidateState.value
-        postRimeJob {
-            if (!snapshot.hasSameSelectionSource(service.candidateState.value)) return@postRimeJob
-            val pendingAction = snapshot.expandedCandidateActions.getOrNull(globalIndex)
-            if (pendingAction != null && (pendingAction.isPluginCandidate || pendingAction.glideInput != null)) return@postRimeJob
-            val engineIndex = pendingAction?.engineIndex?.takeIf { it >= 0 } ?: globalIndex
-            val text = snapshot.expandedCandidates.getOrNull(globalIndex)?.text
-            if (text.isNullOrEmpty()) return@postRimeJob
-            if (forgetEnglishWord(text)) return@postRimeJob
-            val result = service.rimeEngine.forgetCandidateAtRevision(engineIndex, snapshot.engineRevision, global = true)
-            FileLogger.i(
-                "ImeKeyRouter",
-                "forgetCandidateGlobal: text='$text' index=$globalIndex result=$result"
-            )
-            if (result == 2 && (demoteEnglishWord(text) || demoteMixedCandidateEnglishWord(text))) return@postRimeJob
-            if (result == 0) return@postRimeJob
-            val auxForgot = forgetAuxiliaryLearning(text)
-            if (result == 2 && !auxForgot && service.rimeEngine.demoteZhCandidate(text)) {
-                withEditor { service.updateUI() }
-                showForgetResult(text, 4)
-                return@postRimeJob
-            }
-            val effectiveResult = if (result == 2 && auxForgot) 1 else result
-            withEditor {
-                service.updateUI()
-            }
-            showForgetResult(text, effectiveResult)
-        }
-    }
+    internal fun deleteCandidateGlobal(globalIndex: Int) = forgetCandidate(globalIndex, global = true)
 
     /** 长按忘词同步清理句内上下文词对、个人联想正负表和滑行短语偏好，防止删后从辅助存储复活。 */
     private fun forgetAuxiliaryLearning(text: String): Boolean {
@@ -4586,6 +4598,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      */
     private fun showForgetResult(text: String, result: Int) {
         val message = when (result) {
+            -1 -> "这条候选不支持忘记"
+            0 -> "未能忘记，请重新长按候选"
             1 -> "已忘掉「$text」的学习记录，回到词库原来的位置"
             3 -> "已删除自造的「$text」，以后再用会重新记住"
             4 -> "「$text」以后排到后面，再选它就回到原位"

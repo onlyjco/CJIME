@@ -1539,12 +1539,46 @@ private fun KeyboardFunctionTabBody(
             }
         }
         else -> {
-            StudioPanelCard(title = "26 键与双拼专属功能", scope = "中英混输、邻键纠错、双拼辅助与错位", searchKeys = listOf("26 键")) {
+            StudioPanelCard(title = "26 键与双拼专属功能", scope = "英文候选、整句混输、邻键纠错、双拼辅助与错位", searchKeys = listOf("26 键")) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().settingsSearchAnchor("中文键盘英文候选"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("中文键盘英文候选", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = when (inputSettings.chineseEnglishCandidates) {
+                            KeyboardInputPreferences.CHINESE_ENGLISH_OFF ->
+                                "已关闭：中文模式下隐藏英文单词与内置中英词候选（仍保留自定义短语）"
+                            KeyboardInputPreferences.CHINESE_ENGLISH_ALL ->
+                                "全部英文词：中文模式下可直打任意英文词，常用中文词仍优先于低频英文词"
+                            else ->
+                                "仅常用词：中文模式下保留 ok、wifi、B站 等常用词，不常用英文词不干扰中文（如 bug 排在不过后）"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf(
+                            KeyboardInputPreferences.CHINESE_ENGLISH_OFF to "关闭",
+                            KeyboardInputPreferences.CHINESE_ENGLISH_COMMON to "仅常用词",
+                            KeyboardInputPreferences.CHINESE_ENGLISH_ALL to "全部英文词",
+                        ).forEach { (mode, label) ->
+                            SettingsChoiceChip(
+                                selected = inputSettings.chineseEnglishCandidates == mode,
+                                onClick = { inputSettings.copy(chineseEnglishCandidates = mode).save(context) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
                 StudioSwitchRow(
-                    "中文全拼中英混输",
-                    "中文 26 键直接连打英文单词（如 nihaohello）",
+                    "整句中英混输",
+                    "支持全拼、双拼与 14 键在中文句子中无缝连打英文单词（如 nihaohello、woxxydvegefeature）",
                     inputSettings.mixedInput,
-                    searchAliases = listOf("中英混输"),
+                    searchAliases = listOf("中英混输", "中文全拼中英混输"),
                 ) {
                     inputSettings.copy(mixedInput = it).save(context)
                 }

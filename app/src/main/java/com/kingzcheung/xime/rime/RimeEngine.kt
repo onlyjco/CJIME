@@ -284,6 +284,11 @@ class RimeEngine {
     }
 
     private val candidateRevision = java.util.concurrent.atomic.AtomicLong(1L)
+    private val candidateRefinements = CandidateRefinements()
+
+    /** Only a tap may use this hint, and it must still verify the candidate in the new menu. */
+    internal fun refinedRevision(revision: Long): Long? =
+        candidateRefinements.resolve(revision, candidateRevision.get())
 
     internal fun currentCandidateRevision(): Long = candidateRevision.get()
 
@@ -1316,8 +1321,24 @@ class RimeEngine {
         return runCatching { nativeOpenccConvert(config, text) }.getOrNull() ?: text
     }
 
+    /**
+     * 上次读到的方案列表和当时的会话代号。librime 的 get_schema_list 每次都把列表里每个方案的配置重新读一遍，
+     * 部署、维护、重建会话都会换会话代号，代号没变列表就没变。
+     */
+    @Volatile private var schemaListCache: Pair<Long, Array<String>>? = null
+
     fun getAvailableSchemas(): Array<String> {
-        return nativeGetAvailableSchemas() ?: emptyArray()
+        if (nativeIsMaintaining()) {
+            schemaListCache = null
+            return nativeGetAvailableSchemas() ?: emptyArray()
+        }
+        val generation = sessionGeneration.get()
+        schemaListCache?.let { (cachedAt, list) -> if (cachedAt == generation) return list.copyOf() }
+        val list = nativeGetAvailableSchemas() ?: emptyArray()
+        if (list.isNotEmpty() && !nativeIsMaintaining() && generation == sessionGeneration.get()) {
+            schemaListCache = generation to list.copyOf()
+        }
+        return list
     }
 
     /** 读取方案配置字符串项（librime 解析，含 custom.yaml patch 合并后的最终值）。 */
@@ -1856,13 +1877,21 @@ class RimeEngine {
 
     /**
      * 长按删除 = 忘掉这条候选的学习记录：词库里本来有的词回到原位，自造词消失，整句忘掉句里学过的词。
-     * 返回 0 失败（含候选已过期）、1 已忘掉、2 没有学习记录（排序不变）。
+     * 原文、序号和版本在同一把锁下核对。返回 0 失败（含候选已过期）、1 已忘掉仍有候选、2 没有学习记录、3 已忘掉不再出现。
      */
     @androidx.annotation.WorkerThread
-    internal fun forgetCandidateAtRevision(index: Int, revision: Long, global: Boolean = false): Int = locked {
-        if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked 0
+    internal fun forgetCandidateAtRevision(
+        index: Int, revision: Long, expectedText: String? = null, global: Boolean = false
+    ): Int = locked {
+        if (index < 0 || !isCandidateRevisionCurrent(revision) || !isInitialized ||
+            !nativeHasSession() || nativeIsMaintaining()) return@locked 0
+        if (!expectedText.isNullOrEmpty()) {
+            val actual = if (global) nativeGetCandidateBatch(index, 1).firstOrNull()?.firstOrNull()
+                else nativeGetCandidates()?.getOrNull(index)
+            if (actual != expectedText) return@locked 0
+        }
         val result = nativeForgetCandidate(index, global)
-        if (result == 1) candidateRevision.incrementAndGet()
+        if (result == 1 || result == 3) candidateRevision.incrementAndGet()
         result
     }
 
@@ -1987,7 +2016,7 @@ class RimeEngine {
         val after = nativeGetProcessResult(true)
         // 重排没有改变候选与编码时不升版本、不重新发布：此前看到的候选仍然有效，点击不会被当作过期丢弃。
         if (before.preeditText == after.preeditText && before.candidates.contentEquals(after.candidates)) return@locked null
-        candidateRevision.incrementAndGet()
+        candidateRefinements.record(revision, candidateRevision.incrementAndGet())
         withDisplayPreedit(after)
     }
     private external fun nativeReloadSessionAfterMaintenance(): Boolean
@@ -1999,7 +2028,7 @@ class RimeEngine {
         if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining())
             return@locked false
         if (!nativeRefineOmission()) return@locked false
-        candidateRevision.incrementAndGet()
+        candidateRefinements.record(revision, candidateRevision.incrementAndGet())
         true
     }
 

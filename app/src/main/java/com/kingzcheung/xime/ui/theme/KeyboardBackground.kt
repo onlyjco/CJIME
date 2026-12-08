@@ -204,8 +204,12 @@ internal object ThemeImageCache {
 private fun themeImageSource(background: BackgroundConfig, isDark: Boolean): String? =
     if (isDark) background.srcDark ?: background.src else background.src
 
+private class ThemeImage(val still: ImageBitmap? = null, val gif: KeyboardGif? = null)
+
 @Composable
-private fun rememberThemeImage(src: String): ImageBitmap? {
+private fun rememberThemeImage(src: String): ThemeImage? {
+    val gif = LocalKeyboardGif.current?.takeIf { it.src == src }
+    if (gif != null) return remember(gif) { ThemeImage(gif = gif) }
     val context = LocalContext.current
     // 命中内存缓存时首帧同步返回，关闭玻璃特效切回原图皮肤时不先闪一帧纯白/浅灰底色。
     var imageBitmap by remember(src) { mutableStateOf(ThemeImageCache.get(src)) }
@@ -230,16 +234,20 @@ private fun rememberThemeImage(src: String): ImageBitmap? {
         if (decoded != null) ThemeImageCache.put(src, decoded)
         imageBitmap = decoded
     }
-    return imageBitmap
+    return remember(imageBitmap) { imageBitmap?.let { ThemeImage(still = it) } }
 }
 
 /** 半透明遮罩（默认黑色）压住图片，提升按键与候选字对比度。 */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawImageOverlay(background: BackgroundConfig, isDark: Boolean) {
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawImageOverlay(
+    background: BackgroundConfig,
+    isDark: Boolean,
+    area: androidx.compose.ui.geometry.Size = size,
+) {
     val overlayAlpha = if (isDark) background.overlayAlphaDark ?: background.overlayAlpha else background.overlayAlpha
     if (overlayAlpha == null || overlayAlpha <= 0f) return
     val overlayColor = (if (isDark) background.overlayColorDark ?: background.overlayColor
         else background.overlayColor)?.let { Color(0xFF000000 or it) } ?: Color.Black
-    drawRect(color = overlayColor.copy(alpha = overlayAlpha.coerceIn(0f, 1f)))
+    drawRect(color = overlayColor.copy(alpha = overlayAlpha.coerceIn(0f, 1f)), size = area)
 }
 
 /**
@@ -491,7 +499,7 @@ internal fun gradientLine(background: BackgroundConfig, frame: Rect): Pair<Offse
 
 /** 镜像出去的那几块：在卡片自己的坐标里按动态背景当前的样子画，裁在卡片那么大。 */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMovingImageBackground(
-    bitmap: ImageBitmap, background: BackgroundConfig, fallbackColor: Color, dstW: Float, dstH: Float,
+    bitmap: ThemeImage, background: BackgroundConfig, fallbackColor: Color, dstW: Float, dstH: Float,
     transform: BackgroundMotionTransform?,
 ) {
     if (transform == null || transform.isIdentity) { drawImageBackground(bitmap, background, fallbackColor, dstW, dstH); return }
@@ -507,12 +515,14 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMovingImageBack
  * （含「我的图片」调整页存下的缩放与对齐）；图片没盖满时空出的地方先铺 [fallbackColor]。
  */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawImageBackground(
-    bitmap: ImageBitmap,
+    picture: ThemeImage,
     background: BackgroundConfig,
     fallbackColor: Color,
     dstW: Float = size.width,
     dstH: Float = size.height,
 ) {
+    picture.gif?.let { return it.draw(this, background, fallbackColor, dstW, dstH) }
+    val bitmap = picture.still ?: return
     val srcW = bitmap.width.toFloat()
     val srcH = bitmap.height.toFloat()
     if (srcW <= 0f || srcH <= 0f || dstW <= 0f || dstH <= 0f) return

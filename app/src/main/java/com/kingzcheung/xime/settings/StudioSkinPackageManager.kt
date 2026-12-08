@@ -133,6 +133,8 @@ data class SkinPackageAppearance(
     val emojiSizeScale: Float? = null,
     val uppercaseKeyLabels: Boolean? = null,
     val chineseUppercaseKeyLabels: Boolean? = null,
+    val preeditStyle: String? = null,
+    val cornerHintOpacity: Float? = null,
     val bottomPosition: String? = null,
     val bottomAdjustmentDp: Int? = null,
     val bottomLiftActions: Boolean? = null,
@@ -163,6 +165,8 @@ data class SkinPackageAppearance(
         emojiSizeScale?.let { put("emojiSizeScale", it.toDouble()) }
         uppercaseKeyLabels?.let { put("uppercaseKeyLabels", it) }
         chineseUppercaseKeyLabels?.let { put("chineseUppercaseKeyLabels", it) }
+        preeditStyle?.let { put("preeditStyle", it) }
+        cornerHintOpacity?.let { put("cornerHintOpacity", it.toDouble()) }
         bottomPosition?.let { put("bottomPosition", it) }
         bottomAdjustmentDp?.let { put("bottomAdjustmentDp", it) }
         bottomLiftActions?.let { put("bottomLiftActions", it) }
@@ -196,6 +200,8 @@ data class SkinPackageAppearance(
                 emojiSizeScale = optFloat("emojiSizeScale"),
                 uppercaseKeyLabels = optBool("uppercaseKeyLabels"),
                 chineseUppercaseKeyLabels = optBool("chineseUppercaseKeyLabels"),
+                preeditStyle = optStr("preeditStyle"),
+                cornerHintOpacity = optFloat("cornerHintOpacity"),
                 bottomPosition = optStr("bottomPosition"),
                 bottomAdjustmentDp = optInt("bottomAdjustmentDp"),
                 bottomLiftActions = optBool("bottomLiftActions"),
@@ -226,6 +232,8 @@ data class SkinPackageAppearance(
                 emojiSizeScale = input.emojiSizeScale,
                 uppercaseKeyLabels = input.uppercaseKeyLabels,
                 chineseUppercaseKeyLabels = input.chineseUppercaseKeyLabels,
+                preeditStyle = SettingsPreferences.preeditStyle(context),
+                cornerHintOpacity = input.cornerHintOpacity,
                 bottomPosition = SettingsPreferences.keyboardBottomPosition(context).name,
                 bottomAdjustmentDp = SettingsPreferences.getKeyboardBottomAdjustmentDp(context),
                 bottomLiftActions = input.bottomLiftActions,
@@ -251,7 +259,8 @@ data class SkinImportPreview(
 ) {
     val hasGeometry: Boolean
         get() = style.globalCornerRadiusDp != null || style.rowHeightWeights.isNotEmpty() || style.geometry.isNotEmpty() ||
-            style.row2LeftGapMode != null || style.row2RightGapMode != null
+            style.row2LeftGapMode != null || style.row2RightGapMode != null ||
+            style.upCornerAlign != null || style.downCornerAlign != null
     val hasPaletteOrSkins: Boolean
         get() = !style.lightPalette.isEmpty || !style.darkPalette.isEmpty ||
             style.lightSkins.isNotEmpty() || style.darkSkins.isNotEmpty() ||
@@ -496,10 +505,15 @@ object StudioSkinPackageManager {
         }
 
         val baseStyle = if (options.includeStyle) style else KeyCustomStyleConfig.EMPTY
+        val includeFullGeometry = options.includeGeometry && !options.customGeometryOnly
         val normalizedStyle = baseStyle.copy(
             enabled = options.includeStyle || options.includeGeometry || options.includeFonts,
-            globalCornerRadiusDp = if (options.includeGeometry && !options.customGeometryOnly) style.globalCornerRadiusDp else null,
-            rowHeightWeights = if (options.includeGeometry && !options.customGeometryOnly) style.rowHeightWeights else emptyMap(),
+            globalCornerRadiusDp = if (includeFullGeometry) style.globalCornerRadiusDp else null,
+            rowHeightWeights = if (includeFullGeometry) style.rowHeightWeights else emptyMap(),
+            row2LeftGapMode = if (includeFullGeometry) style.row2LeftGapMode else null,
+            row2RightGapMode = if (includeFullGeometry) style.row2RightGapMode else null,
+            upCornerAlign = if (includeFullGeometry) style.upCornerAlign else null,
+            downCornerAlign = if (includeFullGeometry) style.downCornerAlign else null,
             geometry = exportedGeometry,
             typography = if (options.includeFonts) {
                 remapTypographyFonts(style.typography) { fontRenameMap[it] }
@@ -845,6 +859,8 @@ object StudioSkinPackageManager {
                         rowHeightWeights = mergedRowHeights,
                         geometry = mergedGeometry,
                         typography = mergedTypography,
+                        upCornerAlign = if (shouldApplyGeometry) (incoming.upCornerAlign ?: current.upCornerAlign) else current.upCornerAlign,
+                        downCornerAlign = if (shouldApplyGeometry) (incoming.downCornerAlign ?: current.downCornerAlign) else current.downCornerAlign,
                         row2LeftGapMode = if (shouldApplyGeometry) incoming.row2LeftGapMode else current.row2LeftGapMode,
                         row2RightGapMode = if (shouldApplyGeometry) incoming.row2RightGapMode else current.row2RightGapMode,
                     )
@@ -903,11 +919,13 @@ object StudioSkinPackageManager {
                         FrostedGlassPreferences.saveProfiles(context, FrostedGlassProfiles(light = light, dark = dark))
                     }
                     app.liquidGlass?.let { SettingsPreferences.setGlassLiquid(context, it) }
+                    app.preeditStyle?.let { SettingsPreferences.setPreeditStyle(context, it) }
                     curInput = curInput.copy(
                         keyTextScale = app.keyTextScale ?: curInput.keyTextScale,
                         emojiSizeScale = app.emojiSizeScale ?: curInput.emojiSizeScale,
                         uppercaseKeyLabels = app.uppercaseKeyLabels ?: curInput.uppercaseKeyLabels,
                         chineseUppercaseKeyLabels = app.chineseUppercaseKeyLabels ?: curInput.chineseUppercaseKeyLabels,
+                        cornerHintOpacity = app.cornerHintOpacity ?: curInput.cornerHintOpacity,
                     )
                     inputDirty = true
                 }

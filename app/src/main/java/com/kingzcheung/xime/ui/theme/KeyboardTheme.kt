@@ -33,20 +33,23 @@ private fun resolveThemeImagePath(context: Context, src: String): File {
     }
 }
 
+/** 解析用户数据目录内的主题背景文件（含路径越界校验）；不存在或越界时返回 null。 */
+internal fun themeImageFile(context: Context, src: String): File? {
+    val userFile = resolveThemeImagePath(context, src)
+    val rimeBase = File(context.filesDir, "rime").canonicalFile
+    val filesBase = context.filesDir.canonicalFile
+    val withinBase = userFile.path.startsWith(rimeBase.path + File.separator) ||
+        userFile.path.startsWith(filesBase.path + File.separator)
+    return userFile.takeIf { it.isFile && withinBase }
+}
+
 /**
  * 打开主题背景图片流。
  * 优先读取用户数据目录（规则见 [resolveThemeImagePath]，用户可自行放入或通过分享导入），
  * 找不到再回退到内置 assets/<src>。
  */
 fun openThemeImageStream(context: Context, src: String): InputStream? {
-    val userFile = resolveThemeImagePath(context, src)
-    val rimeBase = File(context.filesDir, "rime").canonicalFile
-    val filesBase = context.filesDir.canonicalFile
-    val withinBase = userFile.path.startsWith(rimeBase.path + File.separator) ||
-        userFile.path.startsWith(filesBase.path + File.separator)
-    if (userFile.isFile && withinBase) {
-        return FileInputStream(userFile)
-    }
+    themeImageFile(context, src)?.let { return FileInputStream(it) }
     return try {
         context.assets.open(src)
     } catch (e: Exception) {

@@ -25,6 +25,10 @@ object ChineseSchemas {
 
     private const val MAX_MIGRATION_FILE_BYTES = 256 * 1024L
 
+    /** 中文里英文词、中英混合词有多常用（构建时生成，candidate_policy.cc 读），95587fddf。 */
+    internal const val ENGLISH_WEIGHTS = "cyime_english_weights.txt"
+    private val GENERATED_DATA = setOf(ENGLISH_WEIGHTS)
+
     /** 大词库只补缺失文件；启动时不解压、更不读入内存比较已有词库。 */
     internal fun isSmallMigrationCandidate(relative: String, size: Long): Boolean =
         size <= MAX_MIGRATION_FILE_BYTES &&
@@ -67,7 +71,12 @@ object ChineseSchemas {
             if (com.kingzcheung.xime.model.CandidateModelAssets.isDisabledAsset(context, relative)) return
             val destination = File(target, relative)
             var replacement: ByteArray? = null
-            if (destination.exists()) {
+            if (destination.exists() && relative in GENERATED_DATA) {
+                // 构建时算出的数据，不是配置，没人手改：每次跟着安装包走。
+                val bytes = readSmallAsset(context, path) ?: return
+                if (!destination.isFile || destination.readBytes().contentEquals(bytes)) return
+                replacement = bytes
+            } else if (destination.exists()) {
                 if (!destination.isFile || !isSmallMigrationCandidate(relative, destination.length()) || isMarketOwned(relative)) return
                 val bytes = readSmallAsset(context, path) ?: return
                 val current = destination.readBytes()
@@ -75,9 +84,15 @@ object ChineseSchemas {
                 val oldBuiltin = readSmallAsset(context, "rime/$relative")
                 val old14 = if (relative == "pinyin_14jian.schema.yaml")
                     bytes.toString(Charsets.UTF_8).replace("dictionary: rime_ice", "dictionary: pinyin_simp").toByteArray() else null
+                // 已部署的内置小鹤双拼若仍含旧版 symbols_caps_v 或旧只读混合词表（且非市场方案），覆盖安装时自动升级。
+                val oldBuiltinFlypy = relative == "double_pinyin_flypy.schema.yaml" &&
+                    current.toString(Charsets.UTF_8).let {
+                        it.contains("cyime_candidate_policy") &&
+                            (it.contains("symbols_caps_v:/symbols") || it.contains("user_dict: en_dicts/cn_en_flypy"))
+                    }
                 // 仅迁移字节完全匹配的旧内置小配置，不以方案名判断用户文件。
                 if (oldBuiltin?.contentEquals(current) != true && old14?.contentEquals(current) != true &&
-                    !isPreviousMergedBuiltin(relative, current)) return
+                    !isPreviousMergedBuiltin(relative, current) && !oldBuiltinFlypy) return
                 replacement = bytes
             }
             destination.parentFile?.mkdirs()

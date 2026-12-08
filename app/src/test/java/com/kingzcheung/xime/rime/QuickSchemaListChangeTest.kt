@@ -26,12 +26,23 @@ class QuickSchemaListChangeTest {
         val on = before + ("double_pinyin_lxsq17" to "d")
         // 词典、default 里的别的设置变了
         assertNull(RimeConfigHelper.schemaListChange(before, on + (shared to "s2"), none, nothingCompiled))
-        // 留着的方案自己的文件变了（比如模糊音补丁）
-        assertNull(RimeConfigHelper.schemaListChange(before, on + ("t9_pinyin" to "a2"), none, nothingCompiled))
         // 什么都没启停
         assertNull(RimeConfigHelper.schemaListChange(before, before, none, nothingCompiled))
         // 以前没存过
         assertNull(RimeConfigHelper.schemaListChange(emptyMap(), on, none, nothingCompiled))
+    }
+
+    @Test fun patchedSchemesAreRebuiltAlone() {
+        assertEquals(RimeConfigHelper.SchemaListChange(emptyList(), emptyList(), listOf("t9_pinyin")),
+            RimeConfigHelper.schemaListChange(before, before + ("t9_pinyin" to "a2"), none, nothingCompiled))
+        val on = before + ("double_pinyin_lxsq17" to "d") + ("rime_ice" to "b2")
+        assertEquals(RimeConfigHelper.SchemaListChange(listOf("double_pinyin_lxsq17"), emptyList(), listOf("rime_ice")),
+            RimeConfigHelper.schemaListChange(before, on, none, nothingCompiled))
+        assertNull(RimeConfigHelper.schemaListChange(before, before + ("rime_ice" to "b2"), none, nothingCompiled, referenced = { it == "rime_ice" }))
+        val deps: (String) -> List<String> = { if (it == "rime_ice") listOf("cyime_aux_flypy") else emptyList() }
+        assertNull(RimeConfigHelper.schemaListChange(before, before + ("rime_ice" to "b2"), deps, nothingCompiled))
+        assertEquals(listOf("rime_ice"),
+            RimeConfigHelper.schemaListChange(before, before + ("rime_ice" to "b2"), deps, compiled = { it == "cyime_aux_flypy" })?.changed)
     }
 
     @Test fun newSchemeNeedsItsDependenciesCompiled() {
@@ -39,7 +50,7 @@ class QuickSchemaListChangeTest {
         val deps: (String) -> List<String> = { if (it == "double_pinyin_lxsq17") listOf("melt_eng", "radical_pinyin") else emptyList() }
         assertNull(RimeConfigHelper.schemaListChange(before, on, deps, nothingCompiled))
         assertEquals(listOf("double_pinyin_lxsq17"),
-            RimeConfigHelper.schemaListChange(before, on, deps) { it == "radical_pinyin" }?.added)
+            RimeConfigHelper.schemaListChange(before, on, deps, compiled = { it == "radical_pinyin" })?.added)
     }
 
     @Test fun schemaListIsIgnoredButOtherDefaultSettingsCount() {

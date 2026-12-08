@@ -18,6 +18,7 @@
 #include <rime/gear/translator_commons.h>
 #include <opencc/Config.hpp>
 #include <opencc/Converter.hpp>
+#include "candidate_learning.h"
 #include "candidate_policy.h"
 #include "candidate_pins.h"
 #include "jni_text.h"
@@ -1745,16 +1746,20 @@ public:
         if (dictionary && userDictionary && dictionary->Load() && userDictionary->Load() &&
             !userDictionary->readonly()) {
             userDictionary->Attach(dictionary->primary_table(), dictionary->prism());
-            forgotten = forgetWords(userDictionary.get(), genuine);
+            // Fetch/Erase must see the previous commit, including a pending write batch shared with the translator.
+            userDictionary->CommitPendingTransaction();
+            forgotten = cyime::learning::ForgetPhrase(*userDictionary, *dictionary, *phrase);
             // Committing a phrase also credits each of its words (records without commits of their own).
             // Those rank the words up and build the same sentence again in its place, so the forget looked
             // like it did nothing (11-02: 妁双侧 came back after forgetting it). Forget them as well.
-            for (int round = 0; forgotten && round < 2; ++round) {
+            if (forgotten && !sentence && !phrase->code().empty()) {
                 context->RefreshNonConfirmedComposition();
-                const auto& menu = context->composition().empty() ? nullptr : context->composition().back().menu;
+                const auto menu = context->composition().empty() ? nullptr : context->composition().back().menu;
                 const auto again = menu ? menu->GetCandidateAt(nativeIndex) : nullptr;
-                if (!again || again->text() != text ||
-                    !forgetWords(userDictionary.get(), rime::Candidate::GetGenuineCandidate(again))) break;
+                const auto split = again && again->text() == text ?
+                    rime::As<rime::Sentence>(rime::Candidate::GetGenuineCandidate(again)) : nullptr;
+                if (split && split->text() == phrase->text() && split->code() == phrase->code())
+                    cyime::learning::ForgetCredits(*userDictionary, *dictionary, *split);
             }
         }
         if (forgotten) {
@@ -2179,7 +2184,7 @@ public:
         return true;
     }
     
-    // 只启停了方案（其他部署输入都没变，Kotlin 侧 RimeConfigHelper.schemaListChange 判定）：不进维护状态、
+    // 只启停了方案、或只改了留着的方案自己的文件（其他部署输入都没变，Kotlin 侧 RimeConfigHelper.schemaListChange 判定）：不进维护状态、
     // 不把列表里每个方案的词典都读一遍算校验和（11-23 平板实测那样要 19–21 秒），只重编方案列表和新开的方案。
     // 编译会原地改写 build 里的文件（mapped_file.cc Resize），所以照旧先关会话、编完再开。任何一步失败返回 false，
     // 由调用方退回原来的维护部署。
@@ -2203,10 +2208,12 @@ public:
         remove(compiled_list.c_str());
         bool ok = rime->deploy_config_file("default.yaml", "config_version");
         if (!ok) LOGE("deploySchemaListChange: default.yaml failed");
-        for (const auto& source : sources) {
-            if (!ok) break;
-            ok = rime->deploy_schema(source.c_str());
-            if (!ok) LOGE("deploySchemaListChange: %s failed", source.c_str());
+        for (size_t i = 0; i < sources.size() && ok; ++i) {
+            // 改了补丁的方案也走这里：librime 按秒级修改时间判断要不要重编方案，同一秒里改两次会漏，删掉编出的方案保证重编。
+            const std::string compiled = user_data_dir_ + "/build/" + added[i] + ".schema.yaml";
+            remove(compiled.c_str());
+            ok = rime->deploy_schema(sources[i].c_str());
+            if (!ok) LOGE("deploySchemaListChange: %s failed", sources[i].c_str());
         }
         const bool reloaded = reloadSessionAfterMaintenance();
         return ok && reloaded;

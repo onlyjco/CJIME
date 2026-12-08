@@ -1828,7 +1828,7 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     if (isFloatingRotated(rotation)) {
         RotatedPreeditPreview(text, visuals, onEdit.takeUnless { hidden }, rotation,
             with(density) { 2.dp.roundToPx() }, screenWidth, bubbleColor,
-            if (hidden) HiddenPreeditBubble else Modifier, underlineRanges = underlineRanges, floatingEditor = if (hidden) null else floatingEditor,
+            if (hidden) HiddenPreeditBubble else Modifier, hidden = hidden, underlineRanges = underlineRanges, floatingEditor = if (hidden) null else floatingEditor,
             onBubbleTopInWindow = onBubbleTopInWindow)
         return
     }
@@ -2048,9 +2048,7 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
         }
     } else Modifier
 
-    Popup(popupPositionProvider = positionProvider,
-        properties = PopupProperties(focusable = false, dismissOnBackPress = false,
-            dismissOnClickOutside = false, clippingEnabled = true, usePlatformDefaultWidth = false)) {
+    Popup(popupPositionProvider = positionProvider, properties = preeditPopupProperties(hidden)) {
         val popupDensity = LocalDensity.current
         val maxWidth = if (docked) {
             lastAnchorWidthPx.value?.takeIf { it > 0 }?.let { px -> with(popupDensity) { px.toDp() } }
@@ -2099,25 +2097,68 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
 }
 
 /**
- * 拼音气泡是单独的 Popup 小窗口。窗口一拆，系统会拿它最后一帧放退出动画：先往下沉一小段，约半秒才没
- * （用户 11-06 转来的反馈）。编码清空时先把气泡画成全透明，等这几帧画面真正送上屏再拆窗口，
- * 退出动画播的就是空白，看上去当场消失。重新打字时窗口还在就直接接着用。位置、底色、不透明度都不变。
+ * 拼音气泡是单独的 Popup 小窗口。窗口一拆，系统会拿它最后一帧放退出动画：先往下沉一小段，约半秒才没；
+ * 开窗口又要等系统加窗口、建画面。编码清空时先把气泡画成全透明、不接触摸，窗口保留 [PREEDIT_WINDOW_KEEP_MS]
+ * 供连续打字直接复用；真停下来才拆窗口，拆的时候已经是透明的，退出动画播的是空白。
  */
 @Composable
-private fun PreeditBubbleHost(visible: Boolean, bubble: @Composable (hidden: Boolean) -> Unit) {
+internal fun PreeditBubbleHost(visible: Boolean, bubble: @Composable (hidden: Boolean) -> Unit) {
     var windowOpen by remember { mutableStateOf(false) }
-    SideEffect { if (visible) windowOpen = true }
-    LaunchedEffect(visible) {
-        if (!visible && windowOpen) {
-            repeat(PREEDIT_BUBBLE_CLEAR_FRAMES) { androidx.compose.runtime.withFrameNanos { } }
+    if (visible) {
+        SideEffect { windowOpen = true }
+    } else if (windowOpen) {
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(PREEDIT_WINDOW_KEEP_MS)
             windowOpen = false
         }
     }
     if (visible || windowOpen) bubble(!visible)
 }
 
-/** 气泡清空后再画几帧透明的才拆窗口：一帧排版绘制，其余留给合成器把这张空白画面换上屏。 */
-private const val PREEDIT_BUBBLE_CLEAR_FRAMES = 3
+/** 编码清空后透明气泡窗口留多久等下一个词（打字间的停顿一般在这之内）。 */
+internal const val PREEDIT_WINDOW_KEEP_MS = 5_000L
+
+/**
+ * 拼音气泡浮窗属性：不抢焦点、不限平台默认宽；藏起来（透明、留着窗口等下一个词）时也不接触摸，
+ * 点到那块的手指照常落到应用上。改 flags 不换窗口，Compose 只更新窗口参数。
+ */
+private val PreeditPopupShown = PopupProperties(
+    flags = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        android.view.WindowManager.LayoutParams.FLAG_IGNORE_CHEEK_PRESSES,
+    dismissOnBackPress = false,
+    dismissOnClickOutside = false,
+    usePlatformDefaultWidth = false,
+)
+private val PreeditPopupHidden = PopupProperties(
+    flags = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        android.view.WindowManager.LayoutParams.FLAG_IGNORE_CHEEK_PRESSES or
+        android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+    dismissOnBackPress = false,
+    dismissOnClickOutside = false,
+    usePlatformDefaultWidth = false,
+)
+private val PreeditPopupShownUnclipped = PopupProperties(
+    flags = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        android.view.WindowManager.LayoutParams.FLAG_IGNORE_CHEEK_PRESSES or
+        android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+    dismissOnBackPress = false,
+    dismissOnClickOutside = false,
+    usePlatformDefaultWidth = false,
+)
+private val PreeditPopupHiddenUnclipped = PopupProperties(
+    flags = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        android.view.WindowManager.LayoutParams.FLAG_IGNORE_CHEEK_PRESSES or
+        android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+        android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+    dismissOnBackPress = false,
+    dismissOnClickOutside = false,
+    usePlatformDefaultWidth = false,
+)
+
+internal fun preeditPopupProperties(hidden: Boolean, clipped: Boolean = true): PopupProperties = when {
+    clipped -> if (hidden) PreeditPopupHidden else PreeditPopupShown
+    else -> if (hidden) PreeditPopupHiddenUnclipped else PreeditPopupShownUnclipped
+}
 
 /** 透明且没有语义节点：测试和无障碍都当气泡已经没了。 */
 private val HiddenPreeditBubble = Modifier.alpha(0f).clearAndSetSemantics {}
@@ -2194,6 +2235,7 @@ internal fun PreeditBubbleBlur(region: IntRect?, blurRadiusDp: Float, cornerRadi
 private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: ((Int?) -> Unit)?,
     rotation: Float, gap: Int, screenWidth: androidx.compose.ui.unit.Dp, bubbleColor: Color,
     labelModifier: Modifier = Modifier,
+    hidden: Boolean = false,
     underlineRanges: List<IntRange> = emptyList(),
     floatingEditor: (@Composable (androidx.compose.ui.unit.Dp, Color, androidx.compose.ui.graphics.Shadow?) -> Unit)? = null,
     onBubbleTopInWindow: (Float?) -> Unit = {}) {
@@ -2212,9 +2254,7 @@ private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, on
             }
         }
     }
-    Popup(popupPositionProvider = positionProvider,
-        properties = PopupProperties(focusable = false, dismissOnBackPress = false,
-            dismissOnClickOutside = false, clippingEnabled = false)) {
+    Popup(popupPositionProvider = positionProvider, properties = preeditPopupProperties(hidden, clipped = false)) {
         Box(Modifier.layout { measurable, _ ->
             val placeable = measurable.measure(androidx.compose.ui.unit.Constraints())
             labelSize[0] = placeable.width
