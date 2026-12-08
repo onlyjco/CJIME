@@ -1,5 +1,8 @@
 package com.kingzcheung.xime.ui.settings
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,20 +16,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.service.VoiceCorrections
 import com.kingzcheung.xime.settings.SettingsPreferences
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** 语音纠错：别人提的需求，默认关(VoiceCorrections)。打开后下面出词表，每行一条。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SpeechCorrectionSettings() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val bringIntoView = remember { BringIntoViewRequester() }
     var enabled by remember { mutableStateOf(SettingsPreferences.isSttCorrections(context)) }
     var rules by remember { mutableStateOf(SettingsPreferences.getSttCorrectionsText(context)) }
     Column(Modifier.fillMaxWidth().settingsSearchAnchor("语音纠错")) {
@@ -52,7 +62,18 @@ internal fun SpeechCorrectionSettings() {
                 supportingText = { Text("$count 条") },
                 minLines = 3,
                 maxLines = 10,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                    .bringIntoViewRequester(bringIntoView)
+                    .onFocusEvent { focus ->
+                        if (focus.isFocused) {
+                            scope.launch {
+                                delay(220)
+                                bringIntoView.bringIntoView()
+                            }
+                        }
+                    }
                     .testTag("speech-corrections-text"),
             )
         }

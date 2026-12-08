@@ -502,18 +502,19 @@ fun SpaceKeyButton(
             SpaceCursorHint(customSkin?.second ?: textColor, maxWidth.value, maxHeight.value, density.fontScale, !settings.hideFunctionKeyHints)
         } else {
             val effectiveIconColor = customSkin?.second ?: textColor
-            val spaceLabelBaseColor = customStyle.spaceLabelColorArgb?.let(::Color) ?: effectiveIconColor
-            val spaceAlpha = (customStyle.spaceLabelAlpha ?: 1f).coerceIn(0f, 1f)
+            val activeSpaceStyle = customStyle.isActive
+            val spaceLabelBaseColor = (if (activeSpaceStyle) customStyle.spaceLabelColorArgb else null)?.let(::Color) ?: effectiveIconColor
+            val spaceAlpha = (if (activeSpaceStyle) customStyle.spaceLabelAlpha else null)?.coerceIn(0f, 1f) ?: 1f
             val hideSpaceLabel = spaceAlpha <= 0.001f
             val spaceLabelColor = spaceLabelBaseColor.copy(alpha = (spaceLabelBaseColor.alpha * spaceAlpha).coerceIn(0f, 1f))
-            val customLabel = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() }
+            val customLabel = if (activeSpaceStyle) customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } else null
             val effectiveLabelText = customLabel ?: displayName
-            val showSpaceIcon = customStyle.showSpaceIcon
+            val showSpaceIcon = if (activeSpaceStyle) customStyle.showSpaceIcon else true
             val studioTypo = customStyle.activeTypography()
             val showStationaryLabel = !hideSpaceLabel && if (customLabel != null) {
                 labelSize >= 7f || !showSpaceIcon
             } else {
-                !settings.hideFunctionKeyHints && SpaceLanguageFlash.isLanguageName(displayName) && labelSize >= 8f
+                !settings.hideFunctionKeyHints && SpaceLanguageFlash.isLanguageName(displayName) && (labelSize >= 8f || !showSpaceIcon)
             }
             if (showStationaryLabel) {
                 if (showSpaceIcon) {

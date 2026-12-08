@@ -286,7 +286,8 @@ internal fun FloatingKeyboardContainer(
                         }
                     }) {
                     val fixedCardW = with(density) { width.toPx() }
-                    val fixedCardH = (with(density) { this@BoxWithConstraints.maxHeight.toPx() } - overhangPx).coerceAtLeast(1f)
+                    val bottomPadPx = with(density) { bottomContentPaddingDp.coerceAtLeast(0).dp.toPx() }
+                    val fixedCardH = (with(density) { this@BoxWithConstraints.maxHeight.toPx() } - overhangPx - bottomPadPx).coerceAtLeast(1f)
                     if (topOverhangDp > 0 && behindOverhangOverlay != null) {
                         Box(
                             Modifier.fillMaxSize()

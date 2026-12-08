@@ -118,6 +118,7 @@ data class SkinExportStats(
 
 data class SkinPackageAppearance(
     val themeId: String? = null,
+    val visualStyle: String? = null,
     val keyShape: String? = null,
     val frostedEnabled: Boolean? = null,
     val frostedLightBlur: Float? = null,
@@ -147,6 +148,7 @@ data class SkinPackageAppearance(
 
     fun toJson(): JSONObject = JSONObject().apply {
         themeId?.let { put("themeId", it) }
+        visualStyle?.let { put("visualStyle", it) }
         keyShape?.let { put("keyShape", it) }
         frostedEnabled?.let { put("frostedEnabled", it) }
         frostedLightBlur?.let { put("frostedLightBlur", it.toDouble()) }
@@ -179,6 +181,7 @@ data class SkinPackageAppearance(
             fun optInt(k: String) = if (obj.has(k)) obj.optInt(k) else null
             return SkinPackageAppearance(
                 themeId = optStr("themeId"),
+                visualStyle = optStr("visualStyle"),
                 keyShape = optStr("keyShape"),
                 frostedEnabled = optBool("frostedEnabled"),
                 frostedLightBlur = optFloat("frostedLightBlur"),
@@ -208,6 +211,7 @@ data class SkinPackageAppearance(
             val input = KeyboardInputPreferences.read(context)
             return SkinPackageAppearance(
                 themeId = SettingsPreferences.getKeyboardTheme(context),
+                visualStyle = SettingsPreferences.getVisualStyle(context).name,
                 keyShape = SettingsPreferences.getKeyShape(context).name,
                 frostedEnabled = profiles.light.enabled || profiles.dark.enabled,
                 frostedLightBlur = profiles.light.blurRadiusDp,
@@ -714,9 +718,9 @@ object StudioSkinPackageManager {
         try {
             val current = KeyCustomStyleStore.load(context)
             val stamp = System.currentTimeMillis()
-            val shouldApplyStyle = options.applyStyle && preview.hasStyle
-            val shouldApplyGeometry = options.applyGeometry && preview.hasGeometry
-            val shouldApplyFonts = options.applyFonts && preview.fontFiles.isNotEmpty()
+            val shouldApplyStyle = options.applyStyle && (preview.hasStyle || !options.preserveLocalKeyHabits)
+            val shouldApplyGeometry = options.applyGeometry && (preview.hasGeometry || !options.preserveLocalKeyHabits)
+            val shouldApplyFonts = options.applyFonts
             val shouldTouchStyleStore = shouldApplyStyle || shouldApplyGeometry || shouldApplyFonts
 
             var finalConfig = current
@@ -772,8 +776,8 @@ object StudioSkinPackageManager {
                             commentFontFile = incoming.typography.commentFontFile,
                         ),
                     ) { fontMap[it] }
-                    // 若导入包未指定字根/角标字体，保留本机原有的字根/角标字体，避免无意抹掉用户自配字根字体。
-                    if (remapped.keyLabelFontFile == null && current.typography.keyLabelFontFile != null) {
+                    // 导入外部包且对方未指定字根字体时保留本机字根字体；在自己保存的皮肤槽位间切换时完整还原槽位字体（不互相串字）。
+                    if (options.preserveLocalKeyHabits && remapped.keyLabelFontFile == null && current.typography.keyLabelFontFile != null) {
                         remapped.copy(keyLabelFontFile = current.typography.keyLabelFontFile)
                     } else {
                         remapped
@@ -870,6 +874,12 @@ object StudioSkinPackageManager {
                     app.themeId?.let { id ->
                         if (KeyboardThemes.themes.any { it.id == id }) {
                             SettingsPreferences.setKeyboardTheme(context, id)
+                        }
+                    }
+                    app.visualStyle?.let { vsName ->
+                        runCatching { com.kingzcheung.xime.ui.theme.VisualStyle.valueOf(vsName) }.getOrNull()?.let { vs ->
+                            SettingsPreferences.setVisualStyle(context, vs)
+                            com.kingzcheung.xime.ui.theme.VisualStyles.current = vs
                         }
                     }
                     app.keyShape?.let { shapeName ->
@@ -1098,11 +1108,11 @@ object StudioSkinPackageManager {
                 context = context,
                 preview = inspected,
                 options = SkinImportOptions(
-                    applyStyle = inspected.hasStyle,
+                    applyStyle = true,
                     applyAppearance = inspected.appearance != null,
                     applyBottomLift = false,
                     applyGeometry = inspected.hasGeometry,
-                    applyFonts = inspected.fontFiles.isNotEmpty(),
+                    applyFonts = true,
                     applyCustomLayouts = false,
                     preserveLocalKeyHabits = false,
                 ),

@@ -37,7 +37,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.ImageBitmap
+import com.kingzcheung.xime.settings.KeyboardHeightProfiles
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -513,6 +516,15 @@ private fun StickerInteractivePreviewCanvas(
     val bgFile = customStyle.skinImages.keyboardBgFileFor(isDark)
     val bgImg = rememberStudioSkinImage(bgFile)
     val bgVeil = customStyle.skinImages.keyboardBgVeilFor(isDark)
+    val keyImgAlpha = customStyle.skinImages.keyImageAlpha.coerceIn(0.1f, 1f)
+    val cfg = LocalConfiguration.current
+    val realScreenW = cfg.screenWidthDp.coerceAtLeast(320).toFloat()
+    val realScreenH = cfg.screenHeightDp.coerceAtLeast(480)
+    val realKbHeightDp = remember(realScreenW, realScreenH) {
+        KeyboardHeightProfiles.selected(context, floating = false, landscape = false, hostHeightDp = realScreenH).toFloat()
+    }
+    val realBottomPadDp = remember { SettingsPreferences.getKeyboardBottomPaddingDp(context).coerceAtLeast(0).toFloat() }
+    val bottomBarBg = pal.bottomBarBgArgb?.let(::Color) ?: kbBg
 
     val visibleStickers = stickers.filter { it.enabled && it.imageFile.isNotBlank() }
     val behindStickers = visibleStickers.filter { it.behindKeys }
@@ -545,13 +557,15 @@ private fun StickerInteractivePreviewCanvas(
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
         ) {
             val density = LocalDensity.current
-            // 预览严格按 400dp 宽标准键盘等比缩放：260dp 键盘高 + 48dp 上边沿超界区。
-            val previewScale = (maxWidth.value / 400f).coerceIn(0.45f, 1.2f)
+            // 预览严格按用户真实屏幕宽度、真实键盘高度与底部留白等比缩放，贴纸坐标系锚定在主键盘区（不含底部留白）。
+            val previewScale = (maxWidth.value / realScreenW).coerceIn(0.45f, 1.2f)
             val overhangDp = (StudioStickerItem.MAX_TOP_OVERHANG_DP * previewScale).dp
-            val cardHeightDp = (250f * previewScale).dp
-            val totalHeightDp = overhangDp + cardHeightDp
+            val mainCardHeightDp = (realKbHeightDp * previewScale).dp
+            val bottomLiftHeightDp = (realBottomPadDp * previewScale).dp
+            val fullCardHeightDp = mainCardHeightDp + bottomLiftHeightDp
+            val totalHeightDp = overhangDp + fullCardHeightDp
             val cardWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-            val cardHeightPx = with(density) { cardHeightDp.toPx() }.coerceAtLeast(1f)
+            val cardHeightPx = with(density) { mainCardHeightDp.toPx() }.coerceAtLeast(1f)
             val overhangPx = with(density) { overhangDp.toPx() }.coerceAtLeast(1f)
 
             Box(
@@ -613,12 +627,12 @@ private fun StickerInteractivePreviewCanvas(
                     )
                 }
 
-                // 2) 模拟键盘卡片主体（含候选栏 + 3 排按键 + 底排）
+                // 2) 模拟键盘卡片主体（含候选栏 + 3 排按键 + 底排 + 真实底部留白示意）
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = overhangDp)
-                        .height(cardHeightDp)
+                        .height(fullCardHeightDp)
                         .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
                         .background(kbBg),
                 ) {
@@ -638,7 +652,7 @@ private fun StickerInteractivePreviewCanvas(
                         }
                     }
 
-                    // 键盘后层贴纸（卡片内部：位于背景图之上、按键之下）
+                    // 键盘后层贴纸（卡片内部：位于背景图之上、按键之下，坐标系与主键盘区对齐）
                     if (behindStickers.isNotEmpty()) {
                         StudioStickerLayer(
                             stickers = behindStickers,
@@ -648,59 +662,106 @@ private fun StickerInteractivePreviewCanvas(
                         )
                     }
 
-                    // 候选栏 + 模拟按键
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 5.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // 候选栏 + 模拟按键（严格占满 mainCardHeightDp）
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height((30f * previewScale).dp)
-                                .padding(horizontal = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                .height(mainCardHeightDp)
+                                .padding(horizontal = 5.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text("候选词", fontSize = 10.sp, color = accent, fontWeight = FontWeight.SemiBold)
-                            Text("贴纸", fontSize = 10.sp, color = keyFg.copy(alpha = 0.85f))
-                            Text("预览", fontSize = 10.sp, color = keyFg.copy(alpha = 0.75f))
-                        }
-                        val rows = listOf(
-                            listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"),
-                            listOf("A", "S", "D", "F", "G", "H", "J", "K", "L"),
-                            listOf("Z", "X", "C", "V", "B", "N", "M"),
-                        )
-                        val keyFill = if (transparentKeys) Color.Transparent else keyBg
-                        val fnFill = if (transparentKeys) Color.Transparent else fnBg
-                        rows.forEachIndexed { rIdx, letters ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height((34f * previewScale).dp)
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text("候选词", fontSize = 10.sp, color = accent, fontWeight = FontWeight.SemiBold)
+                                Text("贴纸", fontSize = 10.sp, color = keyFg.copy(alpha = 0.85f))
+                                Text("预览", fontSize = 10.sp, color = keyFg.copy(alpha = 0.75f))
+                            }
+                            val rows = listOf(
+                                listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"),
+                                listOf("A", "S", "D", "F", "G", "H", "J", "K", "L"),
+                                listOf("Z", "X", "C", "V", "B", "N", "M"),
+                            )
+                            val keyFill = if (transparentKeys) Color.Transparent else keyBg
+                            val fnFill = if (transparentKeys) Color.Transparent else fnBg
+                            @Composable
+                            fun ResolvedKey(
+                                keyId: String,
+                                label: String,
+                                defaultBg: Color,
+                                defaultFg: Color,
+                                isFn: Boolean,
+                                modifier: Modifier,
+                            ) {
+                                val resolved = customStyle.resolveSkinColors(keyId, isDark, defaultBg, defaultFg, isFunctionKey = isFn)
+                                val imgFile = customStyle.resolveKeyImageFile(keyId, isDark)
+                                val img = rememberStudioSkinImage(imgFile)
+                                val imgAlpha = customStyle.resolveKeyImageAlpha(keyId, isDark)
+                                StickerPreviewMiniKey(
+                                    label = label,
+                                    bg = resolved?.first ?: defaultBg,
+                                    fg = resolved?.second ?: defaultFg,
+                                    img = img,
+                                    imgAlpha = if (imgFile != null) imgAlpha else keyImgAlpha,
+                                    modifier = modifier,
+                                )
+                            }
+                            rows.forEachIndexed { rIdx, letters ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    if (rIdx == 1) Spacer(Modifier.weight(0.5f))
+                                    if (rIdx == 2) {
+                                        ResolvedKey("shift", "⇧", fnFill, keyFg, true, Modifier.weight(1.4f).fillMaxHeight())
+                                    }
+                                    letters.forEach { ch ->
+                                        ResolvedKey(ch.lowercase(), ch, keyFill, keyFg, false, Modifier.weight(1f).fillMaxHeight())
+                                    }
+                                    if (rIdx == 1) Spacer(Modifier.weight(0.5f))
+                                    if (rIdx == 2) {
+                                        val delLabel = if (customStyle.showDeleteIcon) "⌫" else customStyle.customDeleteLabel.orEmpty()
+                                        ResolvedKey("delete", delLabel, fnFill, keyFg, true, Modifier.weight(1.4f).fillMaxHeight())
+                                    }
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth().weight(1f),
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
-                                if (rIdx == 1) Spacer(Modifier.weight(0.5f))
-                                if (rIdx == 2) {
-                                    StickerPreviewMiniKey("⇧", fnFill, keyFg, Modifier.weight(1.4f).fillMaxHeight())
+                                ResolvedKey("symbol", "!@#", fnFill, keyFg, true, Modifier.weight(1.3f).fillMaxHeight())
+                                ResolvedKey("number", "123", fnFill, keyFg, true, Modifier.weight(1.2f).fillMaxHeight())
+                                val spaceAlpha = (customStyle.spaceLabelAlpha ?: 1f).coerceIn(0f, 1f)
+                                val spaceLabel = if (spaceAlpha <= 0.001f) {
+                                    if (customStyle.showSpaceIcon) "␣" else ""
+                                } else {
+                                    customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: "空格"
                                 }
-                                letters.forEach { ch ->
-                                    StickerPreviewMiniKey(ch, keyFill, keyFg, Modifier.weight(1f).fillMaxHeight())
-                                }
-                                if (rIdx == 1) Spacer(Modifier.weight(0.5f))
-                                if (rIdx == 2) {
-                                    StickerPreviewMiniKey("⌫", fnFill, keyFg, Modifier.weight(1.4f).fillMaxHeight())
-                                }
+                                ResolvedKey("space", spaceLabel, keyFill, keyFg, false, Modifier.weight(4.5f).fillMaxHeight())
+                                ResolvedKey("comma", "，", keyFill, keyFg, false, Modifier.weight(1.1f).fillMaxHeight())
+                                ResolvedKey("enter", "↵", accent, Color.White, true, Modifier.weight(1.9f).fillMaxHeight())
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            StickerPreviewMiniKey("!@#", fnFill, keyFg, Modifier.weight(1.3f).fillMaxHeight())
-                            StickerPreviewMiniKey("123", fnFill, keyFg, Modifier.weight(1.2f).fillMaxHeight())
-                            StickerPreviewMiniKey("空格", keyFill, keyFg, Modifier.weight(4.5f).fillMaxHeight())
-                            StickerPreviewMiniKey("，", keyFill, keyFg, Modifier.weight(1.1f).fillMaxHeight())
-                            StickerPreviewMiniKey("↵", accent, Color.White, Modifier.weight(1.9f).fillMaxHeight())
+                        if (bottomLiftHeightDp > 0.5.dp) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(bottomLiftHeightDp)
+                                    .background(bottomBarBg.copy(alpha = 0.6f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "底部留白 ${realBottomPadDp.roundToInt()}dp",
+                                    fontSize = 8.sp,
+                                    color = keyFg.copy(alpha = 0.45f),
+                                )
+                            }
                         }
                     }
 
@@ -771,6 +832,8 @@ private fun StickerPreviewMiniKey(
     label: String,
     bg: Color,
     fg: Color,
+    img: ImageBitmap? = null,
+    imgAlpha: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -779,6 +842,17 @@ private fun StickerPreviewMiniKey(
             .background(bg),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontSize = 9.sp, color = fg, maxLines = 1)
+        if (img != null) {
+            Image(
+                bitmap = img,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = imgAlpha.coerceIn(0.1f, 1f),
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+        if (label.isNotEmpty()) {
+            Text(label, fontSize = 9.sp, color = fg, maxLines = 1)
+        }
     }
 }

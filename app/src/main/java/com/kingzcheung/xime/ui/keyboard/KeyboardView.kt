@@ -1017,6 +1017,7 @@ fun KeyboardView(
         sidesFilled = inputPreferences.fillBlankAreas && !state.handwritingExpanded,
         topOverhangDp = if (state.handwritingExpanded || resizeActive || inSettingsPreview) 0 else topOverhangDp,
         behindOverhangOverlay = if (!state.handwritingExpanded && !resizeActive && !inSettingsPreview &&
+            !candidatePageExpanded && !overlayVisible && page is KeyboardPage.Main &&
             customKeyStyle.activeStickers().any { it.behindKeys && it.allowTopOverhang }
         ) {
             { cardW, cardH, overhangPx ->
@@ -1030,6 +1031,7 @@ fun KeyboardView(
             }
         } else null,
         frontOverhangOverlay = if (!state.handwritingExpanded && !resizeActive && !inSettingsPreview &&
+            !candidatePageExpanded && !overlayVisible && page is KeyboardPage.Main &&
             customKeyStyle.activeStickers().any { !it.behindKeys && it.allowTopOverhang }
         ) {
             { cardW, cardH, overhangPx ->
@@ -1087,10 +1089,13 @@ fun KeyboardView(
             KeyboardBackgroundMotionLayer(backgroundImageSlot, backgroundMotion, splitKeyboardGap,
                 glass = inputPreferences.frostedGlass.enabled, bleedPx = bleedPx)
         }
-        val activeStickers = customKeyStyle.activeStickers()
-        val behindStickers = if (!state.handwritingExpanded) activeStickers.filter { it.behindKeys } else emptyList()
+        val showStickersHere = !state.handwritingExpanded && !resizeActive && !inSettingsPreview &&
+            !candidatePageExpanded && !overlayVisible && page is KeyboardPage.Main
+        val stickerBottomInsetPx = with(LocalDensity.current) { renderedBottomPaddingDp.coerceAtLeast(0).dp.toPx() }
+        val activeStickers = if (showStickersHere) customKeyStyle.activeStickers() else emptyList()
+        val behindStickers = activeStickers.filter { it.behindKeys }
         if (behindStickers.isNotEmpty()) {
-            StudioStickerLayer(stickers = behindStickers)
+            StudioStickerLayer(stickers = behindStickers, bottomInsetPx = stickerBottomInsetPx)
         }
         // 长按候选删除自造词：确认覆盖层状态（键盘视图内渲染，不弹独立
         // 窗口——焦点型弹窗会抢焦点导致 IME 被系统收起）
@@ -3980,13 +3985,13 @@ fun KeyboardView(
                     SettingsPreferences.setIncognito(quickContext, true)
                 })
         }
-        val useExternalFrontOverhang = !state.handwritingExpanded && !resizeActive && !inSettingsPreview && topOverhangDp > 0
-        val frontInCardStickers = if (!state.handwritingExpanded) {
+        val useExternalFrontOverhang = showStickersHere && topOverhangDp > 0
+        val frontInCardStickers = if (showStickersHere) {
             if (useExternalFrontOverhang) activeStickers.filter { !it.behindKeys && !it.allowTopOverhang }
             else activeStickers.filter { !it.behindKeys }
         } else emptyList()
         if (frontInCardStickers.isNotEmpty()) {
-            StudioStickerLayer(stickers = frontInCardStickers)
+            StudioStickerLayer(stickers = frontInCardStickers, bottomInsetPx = stickerBottomInsetPx)
         }
     }
     } // FloatingKeyboardContainer: resize overlay must stay outside the floating card.

@@ -82,6 +82,7 @@ internal fun StudioStickerLayer(
     cardWidthPx: Float = 0f,
     cardHeightPx: Float = 0f,
     topOverhangPx: Float = 0f,
+    bottomInsetPx: Float = 0f,
     clipTopBandOnly: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -89,7 +90,7 @@ internal fun StudioStickerLayer(
     val bitmaps = stickers.map { it to rememberStudioSkinImage(it.imageFile) }
     Canvas(modifier = modifier.fillMaxSize().clipToBounds()) {
         val cw = if (cardWidthPx > 1f) cardWidthPx else size.width
-        val ch = if (cardHeightPx > 1f) cardHeightPx else (size.height - topOverhangPx).coerceAtLeast(1f)
+        val ch = if (cardHeightPx > 1f) cardHeightPx else (size.height - topOverhangPx - bottomInsetPx).coerceAtLeast(1f)
         if (cw <= 1f || ch <= 1f) return@Canvas
         if (clipTopBandOnly) {
             if (topOverhangPx <= 0.5f) return@Canvas

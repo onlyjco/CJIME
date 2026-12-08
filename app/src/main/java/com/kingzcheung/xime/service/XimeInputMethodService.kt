@@ -2965,7 +2965,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             } else {
                                 Modifier
                                     .fillMaxWidth()
-                                    .height((floatingCardContentHeight + contentBottomPaddingDp + overlayPanelExtra).dp)
+                                    .height((dockedStickerOverhangDp + floatingCardContentHeight + contentBottomPaddingDp + overlayPanelExtra).dp)
                                     .align(androidx.compose.ui.Alignment.BottomCenter)
                                     .then(if (state.isFloatingMode) Modifier else Modifier.offset(y = (-activeBottomDp).dp))
                             }

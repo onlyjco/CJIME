@@ -1624,7 +1624,7 @@ internal fun QwertyStudioTab(
             scope = "${if (english) "英文" else "中文"} 26 键 - ${variant.label}",
         ) {
             ScrollableRowWithHint {
-                SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("角标与动作") })
+                SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                 SettingsChoiceChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
                 SettingsChoiceChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
             }
@@ -2156,7 +2156,7 @@ internal fun T9StudioTab(
                 SettingsChoiceChip(
                     selected = t9SubTab == 0 || (isT9SideRail && t9SubTab == 1),
                     onClick = { t9SubTab = 0 },
-                    label = { Text(if (isT9SideRail) "符号编辑" else "按键功能") },
+                    label = { Text("按键功能") },
                 )
                 if (!isT9SideRail) {
                     SettingsChoiceChip(selected = t9SubTab == 1, onClick = { t9SubTab = 1 }, label = { Text("尺寸与圆角") })
@@ -2695,7 +2695,7 @@ internal fun FourteenStudioTab(
 
         StudioPanelCard(title = "14 键「${key.uppercase()}」", scope = "角标符号、上下滑动作、尺寸圆角与单键皮肤") {
             ScrollableRowWithHint {
-                SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("上下符号与动作") })
+                SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                 SettingsChoiceChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸与圆角") })
                 SettingsChoiceChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
             }

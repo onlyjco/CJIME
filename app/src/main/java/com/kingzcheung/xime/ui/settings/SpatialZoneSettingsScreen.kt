@@ -955,9 +955,10 @@ private fun CandidateZoneBody(
                     SettingsPreferences.setDeleteRecovery(context, it)
                 }
                 StudioSwitchRow(
-                    "首候选拖动局部修改",
-                    "在候选栏首词上左右拖选部分字进行句内改错；关闭可防止横滑选词时误触",
+                    "长句首词划选改错",
+                    "打完长句还没上屏时，在候选栏第一个整句上左右滑动，可选中其中打错的几个字单独重打；如果横滑候选栏时容易误触，可以关闭",
                     inputSettings.sentencePartialEditEnabled,
+                    searchAliases = listOf("首候选拖动局部修改"),
                 ) {
                     inputSettings.copy(sentencePartialEditEnabled = it).save(context)
                 }
@@ -2415,7 +2416,7 @@ internal fun ZonePackageImportDialog(
     var applyAppearance by remember(preview) { mutableStateOf(preview.appearance != null) }
     var applyBottomLift by remember(preview) { mutableStateOf(false) }
     var applyGeometry by remember(preview) { mutableStateOf(preview.hasGeometry) }
-    var applyFonts by remember(preview) { mutableStateOf(preview.fontFiles.isNotEmpty()) }
+    var applyFonts by remember(preview) { mutableStateOf(preview.fontFiles.isNotEmpty() || preview.hasStyle || preview.appearance != null) }
     var applyCustomLayouts by remember(preview) { mutableStateOf(preview.hasCustomLayouts) }
     var selectedLayoutIndices by remember(preview) { mutableStateOf(preview.customLayouts.indices.toSet()) }
     val effectiveIndices = if (applyCustomLayouts) selectedLayoutIndices else emptySet()
@@ -2433,11 +2434,15 @@ internal fun ZonePackageImportDialog(
                 if (preview.hasStyle || preview.appearance != null) {
                     SkinPackageVisualPreviewCard(preview = preview)
                 }
-                if (preview.hasStyle) StudioSwitchRow("套用配色、贴图与编码区样式", "关闭则保留当前配色与贴图", applyStyle) { applyStyle = it }
-                if (preview.appearance != null) StudioSwitchRow("套用基础主题与玻璃/圆角预设", "关闭则保留当前主题", applyAppearance) { applyAppearance = it }
+                if (preview.hasStyle) StudioSwitchRow("套用配色、贴图、贴纸与编码区样式", "关闭则保留当前配色与贴图", applyStyle) { applyStyle = it }
+                if (preview.appearance != null) StudioSwitchRow("套用基础主题、视觉样式与玻璃/圆角预设", "关闭则保留当前主题与视觉样式", applyAppearance) { applyAppearance = it }
                 if (preview.appearance?.hasBottomLiftSettings == true) StudioSwitchRow("套用底部留白与底栏快捷按钮", "含高度与左右快捷按钮", applyBottomLift) { applyBottomLift = it }
                 if (preview.hasGeometry) StudioSwitchRow("套用单键宽窄与行高几何", "关闭则保留当前键宽", applyGeometry) { applyGeometry = it }
-                if (preview.fontFiles.isNotEmpty()) StudioSwitchRow("导入并套用包内字体（${preview.fontFiles.size} 个）", "关闭则保留当前字体", applyFonts) { applyFonts = it }
+                if (preview.fontFiles.isNotEmpty()) {
+                    StudioSwitchRow("导入并套用包内字体（${preview.fontFiles.size} 个）", "关闭则保留当前字体", applyFonts) { applyFonts = it }
+                } else if (preview.hasStyle || preview.appearance != null) {
+                    StudioSwitchRow("同步清除原皮肤字体（恢复默认）", "此皮肤包不含自定义字体，开启后不沿用上一套皮肤的字体", applyFonts) { applyFonts = it }
+                }
                 if (preview.hasCustomLayouts) {
                     StudioSwitchRow("导入自定义布局（已选 ${effectiveIndices.size}/${preview.customLayouts.size}）", "自动避开重名，不会覆盖现有布局", applyCustomLayouts) { applyCustomLayouts = it }
                     if (applyCustomLayouts) {

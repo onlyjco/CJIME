@@ -966,5 +966,14 @@ class KeyCustomStyleStoreTest {
         val noOverhang = decoded.withStickers { list -> list.map { it.copy(allowTopOverhang = false) } }
         assertEquals(0, noOverhang.requiredStickerTopOverhangDp())
         assertFalse(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences().spaceStrokeFilter)
+
+        val appearance = SkinPackageAppearance(
+            themeId = "material_light",
+            visualStyle = "FLAT",
+            keyShape = "ROUNDED",
+        )
+        val roundTripped = SkinPackageAppearance.fromJson(appearance.toJson())
+        assertEquals("FLAT", roundTripped?.visualStyle)
+        assertEquals("ROUNDED", roundTripped?.keyShape)
     }
 }

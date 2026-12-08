@@ -69,6 +69,7 @@ import com.kingzcheung.xime.settings.SkinExportStats
 import com.kingzcheung.xime.settings.SkinImportOptions
 import com.kingzcheung.xime.settings.SkinImportPreview
 import com.kingzcheung.xime.settings.StudioSkinPackageManager
+import com.kingzcheung.xime.ui.keyboard.drawStudioSticker
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import kotlinx.coroutines.Dispatchers
@@ -165,6 +166,42 @@ internal fun SkinPackageVisualPreviewCard(
                     modifier = Modifier.fillMaxWidth().padding(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    @Composable
+                    fun PreviewKey(
+                        keyId: String,
+                        label: String,
+                        defaultBg: Color,
+                        defaultFg: Color,
+                        fallbackImg: ImageBitmap?,
+                        isFn: Boolean,
+                        modifier: Modifier,
+                        fgAlphaOverride: Float = 1f,
+                    ) {
+                        val baseBg = if (transparentKeys) Color.Transparent else defaultBg
+                        val resolved = preview.style.resolveSkinColors(keyId, previewDark, baseBg, defaultFg, isFunctionKey = isFn)
+                        val perKeyImgFile = preview.style.skinFor(keyId, previewDark)?.imageFile?.takeIf { it.isNotBlank() }
+                        val perKeyImg = rememberStagedSkinBitmap(preview.stagingDir, perKeyImgFile)
+                        val effectiveImg = perKeyImg ?: fallbackImg
+                        val effectiveImgAlpha = if (perKeyImgFile != null) {
+                            preview.style.resolveKeyImageAlpha(keyId, previewDark)
+                        } else {
+                            keyImgAlpha
+                        }
+                        val fgResolved = resolved?.second ?: defaultFg
+                        val effectiveFg = if (fgAlphaOverride < 0.999f) {
+                            fgResolved.copy(alpha = (fgResolved.alpha * fgAlphaOverride).coerceIn(0f, 1f))
+                        } else fgResolved
+                        MiniPreviewKey(
+                            label = label,
+                            bg = resolved?.first ?: baseBg,
+                            fg = effectiveFg,
+                            img = effectiveImg,
+                            imgAlpha = effectiveImgAlpha,
+                            corner = preview.style.resolveCornerRadius(keyId, keyCorner),
+                            modifier = modifier,
+                        )
+                    }
+
                     // 候选栏预览条
                     Row(
                         modifier = Modifier
@@ -181,7 +218,7 @@ internal fun SkinPackageVisualPreviewCard(
                         Text("配色", color = candTextColor.copy(alpha = 0.72f), fontSize = 11.sp, maxLines = 1)
                     }
 
-                    // 3 排字母预览
+                    // 3 排字母预览（完整还原单键皮肤配色与贴图）
                     val rows = listOf(
                         listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"),
                         listOf("A", "S", "D", "F", "G", "H", "J", "K", "L"),
@@ -194,26 +231,10 @@ internal fun SkinPackageVisualPreviewCard(
                         ) {
                             if (rIdx == 1) Spacer(Modifier.weight(0.5f))
                             if (rIdx == 2) {
-                                MiniPreviewKey(
-                                    label = "⇧",
-                                    bg = if (transparentKeys) Color.Transparent else specialBgColor,
-                                    fg = specialTextColor,
-                                    img = fnImg,
-                                    imgAlpha = keyImgAlpha,
-                                    corner = keyCorner,
-                                    modifier = Modifier.weight(1.5f).fillMaxHeight(),
-                                )
+                                PreviewKey("shift", "⇧", specialBgColor, specialTextColor, fnImg, true, Modifier.weight(1.5f).fillMaxHeight())
                             }
                             row.forEach { ch ->
-                                MiniPreviewKey(
-                                    label = ch,
-                                    bg = if (transparentKeys) Color.Transparent else keyBgColor,
-                                    fg = keyTextColor,
-                                    img = letterImg,
-                                    imgAlpha = keyImgAlpha,
-                                    corner = keyCorner,
-                                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                                )
+                                PreviewKey(ch.lowercase(), ch, keyBgColor, keyTextColor, letterImg, false, Modifier.weight(1f).fillMaxHeight())
                             }
                             if (rIdx == 1) Spacer(Modifier.weight(0.5f))
                             if (rIdx == 2) {
@@ -223,19 +244,15 @@ internal fun SkinPackageVisualPreviewCard(
                                     delAlpha <= 0.001f -> ""
                                     else -> preview.style.customDeleteLabel?.takeIf { it.isNotBlank() } ?: "清空"
                                 }
-                                val delFg = if (preview.style.showDeleteIcon) {
-                                    specialTextColor
-                                } else {
-                                    specialTextColor.copy(alpha = (specialTextColor.alpha * delAlpha).coerceIn(0f, 1f))
-                                }
-                                MiniPreviewKey(
+                                PreviewKey(
+                                    keyId = "delete",
                                     label = delLabel,
-                                    bg = if (transparentKeys) Color.Transparent else specialBgColor,
-                                    fg = delFg,
-                                    img = fnImg,
-                                    imgAlpha = keyImgAlpha,
-                                    corner = keyCorner,
+                                    defaultBg = specialBgColor,
+                                    defaultFg = specialTextColor,
+                                    fallbackImg = fnImg,
+                                    isFn = true,
                                     modifier = Modifier.weight(1.5f).fillMaxHeight(),
+                                    fgAlphaOverride = if (preview.style.showDeleteIcon) 1f else delAlpha,
                                 )
                             }
                         }
@@ -252,11 +269,32 @@ internal fun SkinPackageVisualPreviewCard(
                         } else {
                             preview.style.customSpaceLabel?.takeIf { it.isNotBlank() } ?: "空格"
                         }
-                        MiniPreviewKey("!@#", if (transparentKeys) Color.Transparent else specialBgColor, specialTextColor, fnImg, keyImgAlpha, keyCorner, Modifier.weight(1.3f).fillMaxHeight())
-                        MiniPreviewKey("123", if (transparentKeys) Color.Transparent else specialBgColor, specialTextColor, fnImg, keyImgAlpha, keyCorner, Modifier.weight(1.2f).fillMaxHeight())
-                        MiniPreviewKey(spaceLabel, if (transparentKeys) Color.Transparent else keyBgColor, keyTextColor.copy(alpha = (keyTextColor.alpha * if (spaceAlpha <= 0.001f) 1f else spaceAlpha).coerceIn(0f, 1f)), spaceImg, keyImgAlpha, keyCorner, Modifier.weight(4.5f).fillMaxHeight())
-                        MiniPreviewKey("，", if (transparentKeys) Color.Transparent else specialBgColor, specialTextColor, fnImg, keyImgAlpha, keyCorner, Modifier.weight(1.1f).fillMaxHeight())
-                        MiniPreviewKey("↵", if (transparentKeys) Color.Transparent else enterBgColor, Color.White, enterImg, keyImgAlpha, keyCorner, Modifier.weight(1.9f).fillMaxHeight())
+                        PreviewKey("symbol", "!@#", specialBgColor, specialTextColor, fnImg, true, Modifier.weight(1.3f).fillMaxHeight())
+                        PreviewKey("number", "123", specialBgColor, specialTextColor, fnImg, true, Modifier.weight(1.2f).fillMaxHeight())
+                        PreviewKey(
+                            keyId = "space",
+                            label = spaceLabel,
+                            defaultBg = keyBgColor,
+                            defaultFg = preview.style.spaceLabelColorArgb?.let(::Color) ?: keyTextColor,
+                            fallbackImg = spaceImg,
+                            isFn = false,
+                            modifier = Modifier.weight(4.5f).fillMaxHeight(),
+                            fgAlphaOverride = if (spaceAlpha <= 0.001f) 1f else spaceAlpha,
+                        )
+                        PreviewKey("comma", "，", specialBgColor, specialTextColor, fnImg, true, Modifier.weight(1.1f).fillMaxHeight())
+                        PreviewKey("enter", "↵", enterBgColor, Color.White, enterImg, true, Modifier.weight(1.9f).fillMaxHeight())
+                    }
+                }
+                // 皮肤包内贴纸预览
+                val previewStickers = preview.style.stickers.filter { it.enabled && it.imageFile.isNotBlank() }
+                if (previewStickers.isNotEmpty()) {
+                    val stagedStickers = previewStickers.map { it to rememberStagedSkinBitmap(preview.stagingDir, it.imageFile) }
+                    androidx.compose.foundation.Canvas(modifier = Modifier.matchParentSize()) {
+                        for ((st, bmp) in stagedStickers) {
+                            if (bmp != null) {
+                                drawStudioSticker(st, bmp, size.width, size.height, 0f)
+                            }
+                        }
                     }
                 }
             }
@@ -609,11 +647,11 @@ internal fun SavedSkinSlotsCard(
                                     context,
                                     activePreview,
                                     SkinImportOptions(
-                                        applyStyle = activePreview.hasStyle,
+                                        applyStyle = true,
                                         applyAppearance = activePreview.appearance != null,
                                         applyBottomLift = false,
                                         applyGeometry = activePreview.hasGeometry,
-                                        applyFonts = activePreview.fontFiles.isNotEmpty(),
+                                        applyFonts = true,
                                         applyCustomLayouts = false,
                                         preserveLocalKeyHabits = false,
                                     ),
