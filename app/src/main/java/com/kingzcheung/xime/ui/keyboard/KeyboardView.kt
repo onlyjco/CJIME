@@ -4606,8 +4606,8 @@ private fun ClipboardSearchResults(
     onHapticFeedback: (() -> Unit)? = null,
 ) {
     val field by clipboard.boardQuery.collectAsStateWithLifecycle()
-    val composing = candidateState.value.let { if (it.isComposing) it.shownPreedit(profile) else "" }
-    val query = remember(field, composing, t9) { com.kingzcheung.xime.clipboard.ClipboardLiveQuery(field, composing, t9) }
+    // 仅按已上屏文字搜索，避免组合态（尤其是双拼/形码/外部方案）用未上屏编码乱筛导致列表跳动或不准。
+    val query = remember(field) { com.kingzcheung.xime.clipboard.ClipboardLiveQuery(field) }
     Box(modifier.clipToBounds()) {
     com.kingzcheung.xime.ui.menubar.ConnectedClipboardBoard(
         items, initialImages = false, expanded = false,
