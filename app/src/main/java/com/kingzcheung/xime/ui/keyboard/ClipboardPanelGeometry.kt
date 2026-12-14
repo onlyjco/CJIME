@@ -25,7 +25,25 @@ internal data class ClipboardPanelBounds(val collapsed: Int, val expanded: Int) 
             else -> wasExpanded
         }
     }
+
+    /** 自由停驻目标高度：默认停在松手处，贴近收起/全展开边缘或明显快甩时顺势吸附到两端。 */
+    fun settleHeight(height: Float, velocityY: Float = 0f): Float {
+        if (expanded <= collapsed) return collapsed.toFloat()
+        val clamped = clamp(height)
+        val v = velocityY.takeIf { it.isFinite() } ?: 0f
+        if (v <= -CLIPBOARD_FLICK_VELOCITY_DP_PER_SEC) return expanded.toFloat()
+        if (v >= CLIPBOARD_FLICK_VELOCITY_DP_PER_SEC) return collapsed.toFloat()
+        val snapMargin = minOf(CLIPBOARD_EDGE_SNAP_DP, (expanded - collapsed) * 0.15f)
+        return when {
+            clamped - collapsed <= snapMargin -> collapsed.toFloat()
+            expanded - clamped <= snapMargin -> expanded.toFloat()
+            else -> clamped
+        }
+    }
 }
+
+internal const val CLIPBOARD_EDGE_SNAP_DP = 16f
+internal const val CLIPBOARD_FLICK_VELOCITY_DP_PER_SEC = 900f
 
 /** Reserved space includes system bars, bottom padding and (when floating) the card's bottom offset. */
 internal fun clipboardPanelBounds(normal: Int, screen: Int, reserved: Int): ClipboardPanelBounds {

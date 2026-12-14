@@ -91,6 +91,26 @@ internal object EditorInfoClassifier {
     }
 
     /**
+     * 密码框、网址框、邮箱框与终端：不自动补全成对符号，避免破坏密码、URL 或邮箱输入。
+     */
+    fun shouldSkipPairedSymbols(info: EditorInfo?): Boolean {
+        if (info == null) return false
+        if (isSecretEditor(info)) return true
+        val inputType = info.inputType
+        val cls = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        if (cls == InputType.TYPE_CLASS_TEXT) {
+            if (variation == InputType.TYPE_TEXT_VARIATION_URI ||
+                variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
      * 数字类输入框（包含数字密码、电话、日期时间）：适合自动弹出数字键盘。
      */
     fun isNumberEditor(info: EditorInfo?): Boolean {

@@ -38,8 +38,9 @@ internal object VolcengineSpeechApi {
     const val DEFAULT_STREAM_RESOURCE = "volc.seedasr.sauc.duration"
     const val DEFAULT_FLASH_RESOURCE = "volc.bigasr.auc_turbo"
     private const val SAMPLE_RATE = 16000
-    /** 官方建议一包 100～200 ms；16 kHz 单声道 16 位，200 ms = 6400 字节。 */
+    /** 批量/非流式上传一包 200 ms（6400 字节）；双向流式随麦克风 100 ms（3200 字节）即发即推，不额外压包。 */
     const val PACKET_BYTES = SAMPLE_RATE * 2 / 5
+    const val LIVE_PACKET_BYTES = SAMPLE_RATE * 2 / 10
 
     // 4 字节帧头：协议版本(4 位) 头长(4 位，单位 4 字节) | 消息类型(4 位) 标志(4 位) | 序列化(4 位) 压缩(4 位) | 保留
     private const val PROTOCOL_VERSION = 0b0001
@@ -117,7 +118,8 @@ internal object VolcengineSpeechApi {
             put("X-Api-Connect-Id", requestId)
         }
 
-    const val DEFAULT_END_WINDOW_SIZE_MS = 800
+    /** 键盘听写场景拉满至 5000ms（官方上限）：说话中途卡壳想词不强行判停加错标点，松手发结束包仍立即定稿不拖慢出字。 */
+    const val DEFAULT_END_WINDOW_SIZE_MS = 5000
 
     /**
      * 首帧可选增强参数：按端点和隐私许可组装，避免把仅 `bigmodel_async` 支持的字段误发给 `flash` 或旧端点。
@@ -130,6 +132,7 @@ internal object VolcengineSpeechApi {
         val endWindowSizeMs: Int? = null,
         val hotwords: List<String> = emptyList(),
         val dialogContext: String = "",
+        val userId: String = "cyime",
     )
 
     fun optionsForEndpoint(
@@ -137,6 +140,7 @@ internal object VolcengineSpeechApi {
         enableDdc: Boolean = false,
         hotwords: List<String> = emptyList(),
         dialogContext: String = "",
+        userId: String = "cyime",
     ): RequestOptions {
         val flash = isFlash(url)
         val asyncStream = isAsyncStream(url)
@@ -148,6 +152,7 @@ internal object VolcengineSpeechApi {
             endWindowSizeMs = if (asyncStream) DEFAULT_END_WINDOW_SIZE_MS else null,
             hotwords = if (!flash && trustedHost) hotwords else emptyList(),
             dialogContext = if (!flash && trustedHost) dialogContext else "",
+            userId = userId.ifBlank { "cyime" },
         )
     }
 
@@ -184,7 +189,7 @@ internal object VolcengineSpeechApi {
         }
 
         return JSONObject()
-            .put("user", JSONObject().put("uid", "cyime"))
+            .put("user", JSONObject().put("uid", options.userId.ifBlank { "cyime" }))
             .put("audio", JSONObject().put("format", "pcm").put("codec", "raw").put("rate", SAMPLE_RATE)
                 .put("bits", 16).put("channel", 1))
             .put("request", req)
@@ -197,18 +202,20 @@ internal object VolcengineSpeechApi {
         0,
     )
 
-    /** 帧 = 帧头 + 4 字节大端负载长度 + gzip 后的负载(这里不带序号)。 */
-    private fun frame(type: Int, flags: Int, serialization: Int, payload: ByteArray): ByteArray {
-        val body = gzip(payload)
+    /** 帧 = 帧头 + 4 字节大端负载长度 + 可选 gzip 负载(这里不带序号)。 */
+    private fun frame(type: Int, flags: Int, serialization: Int, payload: ByteArray, compress: Boolean = true): ByteArray {
+        val useGzip = compress && payload.isNotEmpty()
+        val body = if (useGzip) gzip(payload) else payload
         return ByteBuffer.allocate(8 + body.size)
-            .put(header(type, flags, serialization, COMPRESS_GZIP)).putInt(body.size).put(body).array()
+            .put(header(type, flags, serialization, if (useGzip) COMPRESS_GZIP else COMPRESS_NONE))
+            .putInt(body.size).put(body).array()
     }
 
     fun encodeFullClientRequest(json: JSONObject): ByteArray =
-        frame(FULL_CLIENT_REQUEST, 0, SERIAL_JSON, json.toString().toByteArray(Charsets.UTF_8))
+        frame(FULL_CLIENT_REQUEST, 0, SERIAL_JSON, json.toString().toByteArray(Charsets.UTF_8), compress = true)
 
-    fun encodeAudio(pcm: ByteArray, last: Boolean): ByteArray =
-        frame(AUDIO_ONLY_REQUEST, if (last) FLAG_LAST else 0, SERIAL_NONE, pcm)
+    fun encodeAudio(pcm: ByteArray, last: Boolean, compress: Boolean = true): ByteArray =
+        frame(AUDIO_ONLY_REQUEST, if (last) FLAG_LAST else 0, SERIAL_NONE, pcm, compress = compress)
 
     /** 整段录音切成 200 ms 一包，最后一包带结束标记；空录音也发一个空的结束包。 */
     fun encodeAudioPackets(pcm: ByteArray): List<ByteArray> {
@@ -258,6 +265,51 @@ internal object VolcengineSpeechApi {
         result.optString("text").trim().takeIf { it.isNotEmpty() }?.let { return it }
         val utterances = result.optJSONArray("utterances") ?: return ""
         return (0 until utterances.length()).joinToString("") { utterances.optJSONObject(it)?.optString("text").orEmpty().trim() }
+    }
+
+    /**
+     * 双向流式多句合并：在 `bigmodel_async` 长时间停顿续说时，服务端有时会滑动窗口或仅下发当前分句。
+     * 按 `utterances` 的 `start_time` 跨包累计已定稿（`definite=true`）分句，再拼接当前未定稿分句，
+     * 避免前句被服务端窗口裁掉后在输入框里被误删。
+     */
+    internal fun mergeLiveFrameText(
+        json: JSONObject?,
+        definiteByStartMs: MutableMap<Int, String>,
+    ): String? {
+        val result = json?.optJSONObject("result")
+            ?: (json?.opt("result") as? JSONArray)?.optJSONObject(0)
+            ?: return null
+        val utterances = result.optJSONArray("utterances")
+        if (utterances != null && utterances.length() > 0) {
+            var hasTiming = false
+            val liveParts = ArrayList<Pair<Int, String>>()
+            for (i in 0 until utterances.length()) {
+                val u = utterances.optJSONObject(i) ?: continue
+                val uText = u.optString("text").trim()
+                if (uText.isEmpty()) continue
+                val startMs = u.optInt("start_time", -1)
+                val definite = u.optBoolean("definite", false)
+                if (startMs >= 0) {
+                    hasTiming = true
+                    if (definite) {
+                        definiteByStartMs[startMs] = uText
+                    } else {
+                        liveParts.add(startMs to uText)
+                    }
+                }
+            }
+            if (hasTiming) {
+                val merged = java.util.TreeMap<Int, String>(definiteByStartMs)
+                for ((startMs, uText) in liveParts) {
+                    if (!merged.containsKey(startMs)) {
+                        merged[startMs] = uText
+                    }
+                }
+                val combined = merged.values.joinToString("")
+                if (combined.isNotEmpty()) return combined
+            }
+        }
+        return resultText(json)
     }
 
     /** 火山引擎的错误码 → 一句人话，后面跟接口自己给的原因。 */
@@ -355,12 +407,22 @@ internal object VolcengineSpeechApi {
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                finish(null, "服务器断开了连接" + reason.takeIf { it.isNotBlank() }?.let { "：${shorten(it)}" }.orEmpty())
+                val tail = latest
+                if (tail.isNotEmpty()) {
+                    finish(tail, null)
+                } else {
+                    finish(null, "服务器断开了连接" + reason.takeIf { it.isNotBlank() }?.let { "：${shorten(it)}" }.orEmpty())
+                }
                 webSocket.close(1000, null)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                finish(null, connectError(response, httpError))
+                val tail = latest
+                if (tail.isNotEmpty()) {
+                    finish(tail, null)
+                } else {
+                    finish(null, connectError(response, httpError))
+                }
             }
         }
         val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
@@ -415,6 +477,8 @@ internal object VolcengineSpeechApi {
         @Volatile private var text: String? = null
         @Volatile private var failure: String? = null
         @Volatile private var latest = ""
+        /** 已定稿分句按 start_time 累计，防止长停顿后服务端窗口滚动丢失前句。 */
+        private val definiteUtterances = LinkedHashMap<Int, String>()
 
         private fun end(result: String?, error: String?) {
             if (!ended.compareAndSet(false, true)) return
@@ -435,23 +499,37 @@ internal object VolcengineSpeechApi {
             socket = client.newWebSocket(request, listener)
         }
 
+        /** 提前发起 WebSocket 握手，与开麦前缓冲并行以降低首字延迟。 */
+        fun preconnect() {
+            if (ended.get()) return
+            synchronized(lock) {
+                if (!lastSent && !ended.get()) connect()
+            }
+        }
+
+        /** 实时模式下收到 100 ms（3200 字节）即立刻发送，不再在手里多压 200~300 ms 音频；原始 PCM 直发不做无意义 GZIP。 */
         fun feed(pcm: ByteArray) {
             if (pcm.isEmpty() || ended.get()) return
             synchronized(lock) {
                 if (lastSent) return
                 connect()
                 pending.write(pcm)
-                if (pending.size() <= PACKET_BYTES) return
+                if (pending.size() < LIVE_PACKET_BYTES) return
                 val bytes = pending.toByteArray()
                 pending.reset()
                 var from = 0
-                while (bytes.size - from > PACKET_BYTES) {
-                    send(encodeAudio(bytes.copyOfRange(from, from + PACKET_BYTES), last = false))
-                    from += PACKET_BYTES
+                while (bytes.size - from >= LIVE_PACKET_BYTES) {
+                    send(encodeAudio(bytes.copyOfRange(from, from + LIVE_PACKET_BYTES), last = false, compress = false))
+                    from += LIVE_PACKET_BYTES
                 }
-                pending.write(bytes, from, bytes.size - from)
+                if (from < bytes.size) {
+                    pending.write(bytes, from, bytes.size - from)
+                }
             }
         }
+
+        /** 已收到的最新流式文本（供收尾异常断连保底）。 */
+        fun latestText(): String = latest
 
         /** 发最后一包并等结果，最多 [timeoutMs]（比键盘收尾的 30 秒短，超时能显示这里的原因）。 */
         fun finish(timeoutMs: Long = 25_000L): String {
@@ -459,7 +537,7 @@ internal object VolcengineSpeechApi {
                 if (!lastSent) {
                     connect()
                     lastSent = true
-                    send(encodeAudio(pending.toByteArray(), last = true))
+                    send(encodeAudio(pending.toByteArray(), last = true, compress = false))
                     pending.reset()
                 }
                 socket
@@ -497,19 +575,31 @@ internal object VolcengineSpeechApi {
                     webSocket.close(1000, null); return
                 }
                 if (frame.type != FULL_SERVER_RESPONSE) return
-                // 中间结果只在有字时更新，最后一条万一是空的也不丢前面认出的字。
-                val changed = resultText(frame.json)?.takeIf { it.isNotEmpty() && it != latest }?.also { latest = it } != null
+                // 中间结果只在有字时更新，最后一条万一是空的也不丢前面认出的字；
+                // 使用 mergeLiveFrameText 按 start_time 累计 definite 分句，避免停顿续说时前句被冲掉。
+                val merged = synchronized(definiteUtterances) { mergeLiveFrameText(frame.json, definiteUtterances) }
+                val changed = merged?.takeIf { it.isNotEmpty() && it != latest }?.also { latest = it } != null
                 if (frame.last) { end(latest, null); webSocket.close(1000, null) }
                 else if (changed) onPartial(latest)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                end(null, "服务器断开了连接" + reason.takeIf { it.isNotBlank() }?.let { "：${shorten(it)}" }.orEmpty())
+                val tail = latest
+                if (lastSent && tail.isNotEmpty()) {
+                    end(tail, null)
+                } else {
+                    end(null, "服务器断开了连接" + reason.takeIf { it.isNotBlank() }?.let { "：${shorten(it)}" }.orEmpty())
+                }
                 webSocket.close(1000, null)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                end(null, connectError(response, httpError))
+                val tail = latest
+                if (lastSent && tail.isNotEmpty()) {
+                    end(tail, null)
+                } else {
+                    end(null, connectError(response, httpError))
+                }
             }
         }
     }

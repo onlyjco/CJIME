@@ -97,18 +97,33 @@ class ShiftSlideTargetsTest {
         assertFalse(targets.ctrlEnter())
     }
 
-    // 用户 11-13：按住 !@# 点删除是 Ctrl+删除；没按住时删除照常。
+    // 用户 11-13：按住 !@# 点删除或滑到删除键松手均是 Ctrl+删除；Shift 拖到删除不算目标。
     @Test fun ctrlBackspaceOnlyWhileSymbolKeyHeld() {
         val targets = targets()
+        val del = Rect(330f, 150f, 400f, 210f)
+        targets.putBackspace("del", del)
+        assertNull(targets.move(shift, del.center))
+        targets.finish()
         assertFalse(targets.ctrlBackspace())
         val sent = mutableListOf<Char>()
         targets.beginCtrl { sent += it }
+        assertEquals(com.kingzcheung.xime.keyboard.CtrlShortcuts.BACKSPACE, targets.move(shift, del.center)?.ctrl)
         assertTrue(targets.ctrlBackspace())
         assertTrue(targets.ctrlBackspace())
         assertTrue(targets.ctrlUsed)
         assertEquals(listOf(com.kingzcheung.xime.keyboard.CtrlShortcuts.BACKSPACE, com.kingzcheung.xime.keyboard.CtrlShortcuts.BACKSPACE), sent)
         targets.finish()
         assertFalse(targets.ctrlBackspace())
+
+        val enter = Rect(330f, 220f, 400f, 280f)
+        var newlines = 0
+        targets.putEnter("enter", enter, ctrlEnabled = false) { newlines++ }
+        targets.move(shift, enter.center)!!.commit()
+        assertEquals(1, newlines)
+        targets.finish()
+        targets.beginCtrl { sent += it }
+        assertNull(targets.move(shift, enter.center))
+        targets.finish()
     }
 
     // 用户 11-03：九键数字键只在按住 !@# 时是目标，键名是它代表的字母；没按住时拖过去不算。

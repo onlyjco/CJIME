@@ -40,7 +40,7 @@ class SpaceVoiceHoldHintTest {
         rule.setContent {
             CompositionLocalProvider(
                 LocalKeyboardInputPreferences provides KeyboardInputPreferences(spaceHold = SpaceHoldAction.VOICE_TOGGLE,
-                    cursorGesture = CursorGestureMode.KEYBOARD, voiceSwipeCancel = swipeCancel),
+                    cursorGesture = CursorGestureMode.KEYBOARD),
                 LocalKeyboardInputActions provides KeyboardInputActions(
                     onVoiceToggle = { if (micStarts) listening = true },
                     onVoiceHoldEnd = { listening = false },
@@ -135,7 +135,7 @@ class SpaceVoiceHoldHintTest {
         rule.setContent {
             CompositionLocalProvider(
                 LocalKeyboardInputPreferences provides KeyboardInputPreferences(spaceHold = SpaceHoldAction.VOICE_TOGGLE,
-                    cursorGesture = CursorGestureMode.KEYBOARD, voiceSwipeCancel = swipeCancel),
+                    cursorGesture = CursorGestureMode.KEYBOARD),
                 LocalKeyboardInputActions provides KeyboardInputActions(
                     onVoiceToggle = { if (micStarts) listening = !listening },
                     onVoiceHoldEnd = { listening = false },
@@ -276,5 +276,16 @@ class SpaceVoiceHoldHintTest {
         rule.onNodeWithTag("space").performTouchInput { up() }
         settle()
         assertFalse("nothing to lock\n${state()}", lock.locked || listening)
+    }
+
+    @Test fun `immediate release right after long-press voice activates cancels silently`() {
+        setKeyWithBar(swipeCancel = true)
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("space").performTouchInput { down(center) }
+        // 默认长按 200ms 激活语音，仅过 80ms（280ms 内）立刻松手 -> 应静默走取消而非结束提交
+        rule.mainClock.advanceTimeBy(280L)
+        rule.onNodeWithTag("space").performTouchInput { up() }
+        settle()
+        assertTrue("immediate release should cancel silently\n${state()}", cancelled && !listening && !lock.locked)
     }
 }

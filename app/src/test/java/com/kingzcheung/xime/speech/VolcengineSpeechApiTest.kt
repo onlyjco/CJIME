@@ -124,7 +124,7 @@ class VolcengineSpeechApiTest {
         assertTrue(asyncReq.getBoolean("enable_nonstream"))
         assertTrue(asyncReq.getBoolean("enable_ddc"))
         assertTrue(asyncReq.getBoolean("show_utterances"))
-        assertEquals(800, asyncReq.getInt("end_window_size"))
+        assertEquals(5000, asyncReq.getInt("end_window_size"))
         // corpus.context 必须是二次序列化后的 JSON 字符串，内层 hotwords + dialog_ctx。
         val ctxStr = asyncReq.getJSONObject("corpus").getString("context")
         val ctxJson = JSONObject(ctxStr)
@@ -203,5 +203,22 @@ class VolcengineSpeechApiTest {
         } finally {
             tmpDir.deleteRecursively()
         }
+    }
+
+    @Test fun `双向流式 100ms 音频帧直发不经 GZIP 且支持匿名 uid`() {
+        val pcm = ByteArray(api.LIVE_PACKET_BYTES) { (it % 127).toByte() }
+        val rawFrame = api.encodeAudio(pcm, last = false, compress = false)
+        assertEquals(0x20.toByte(), rawFrame[1])
+        assertEquals(0x00.toByte(), rawFrame[2]) // SERIAL_NONE | COMPRESS_NONE
+        assertEquals(8 + pcm.size, rawFrame.size)
+        assertArrayEquals(pcm, rawFrame.copyOfRange(8, rawFrame.size))
+
+        val emptyLast = api.encodeAudio(ByteArray(0), last = true, compress = false)
+        assertEquals(0x22.toByte(), emptyLast[1])
+        assertEquals(0x00.toByte(), emptyLast[2])
+        assertEquals(8, emptyLast.size)
+
+        val req = api.requestJson(api.optionsForEndpoint("wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async", userId = "cyime-anon-123"))
+        assertEquals("cyime-anon-123", req.getJSONObject("user").getString("uid"))
     }
 }

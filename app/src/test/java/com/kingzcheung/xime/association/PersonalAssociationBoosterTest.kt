@@ -160,4 +160,28 @@ class PersonalAssociationBoosterTest {
         assertEquals(0, PersonalAssociationBooster.stats(tempDir).boostCount)
         assertEquals(0, PersonalAssociationBooster.stats(tempDir).penaltyCount)
     }
+
+    @Test
+    fun repeatedIgnoresDecayMaxedBoostSoStaleWinnerYields() {
+        val now = System.currentTimeMillis()
+        // 模拟旧数据里顶满上限的历史热词“个 → 号”（+40），加载后封顶并接受连续忽略反馈。
+        File(tempDir, "personal_assoc_boosts.tsv").writeText("个\t号\t40.0\t28\t$now\n", Charsets.UTF_8)
+        PersonalAssociationBooster.reload(tempDir)
+
+        repeat(20) {
+            PersonalAssociationBooster.onShownAndCommittedOther(
+                dir = tempDir,
+                shownContext = "个",
+                shownWords = listOf("号", "人"),
+                committedWord = "月",
+            )
+        }
+
+        val candidates = mutableMapOf("号" to 0.50f, "月" to 0.50f)
+        PersonalAssociationBooster.applyToCandidates(tempDir, "个", candidates)
+        assertTrue(
+            "Expected ignored stale winner '号' (${candidates["号"]}) to fall well below '月' (${candidates["月"]})",
+            candidates.getValue("月") > candidates.getValue("号") + 0.25f,
+        )
+    }
 }

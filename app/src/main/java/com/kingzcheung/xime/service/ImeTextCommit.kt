@@ -53,9 +53,10 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
     }
     
     internal fun performSearch() {
-        val ic = service.voiceTargetConnection() ?: service.currentInputConnection
-        ic?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-        ic?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+        // 内部框持有语音目标时若连接暂不可用，绝不回落到宿主 currentInputConnection 误发回车。
+        val ic = service.voiceTargetConnection() ?: return
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
     }
 
     internal fun commitImage(imagePath: String, mimeType: String = "image/jpeg"): Boolean {
@@ -180,20 +181,20 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         if (service.keyRouter.usesDirectFieldInput) return service.editorInputPolicy.field.typedLiteral(text)
         val state = service.uiState.value
         val chineseKeyboard = !hardware && !state.isAsciiMode &&
-            state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE
+            supportsChinesePunctuationPolicy(state.inputProfile)
         return keyboardLiteralWidth(text, isFullWidthPunctuation(),
             state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.JAPANESE,
             numberPanel, preserveWidth, chineseKeyboard)
     }
 
     internal fun commitLiteralText(text: String, preserveWidth: Boolean = false, hardware: Boolean = false) {
-        val strokeFiltered = !hardware &&
-            (service.keyboardCallbacks?.onCommitFirstStrokeCandidateForSymbol?.invoke() == true)
+        val strokeFiltered = !hardware && service.compositionEditHost.commitFirstStrokeCandidateForSymbol()
         val submit = literalSubmission(text, preserveWidth, hardware, strokeFiltered = strokeFiltered) ?: return
-        val t9Queue = if (isT9Schema(service.uiState.value.currentSchemaId) && !service.uiState.value.isAsciiMode) {
-            service.keyboardCallbacks?.onT9RunLiteralInput
-        } else null
-        if (t9Queue != null) t9Queue(submit) else service.keyRouter.postRimeJob { submit() }
+        if (isT9Schema(service.uiState.value.currentSchemaId) && !service.uiState.value.isAsciiMode) {
+            service.t9Controller.enqueueLiteralInput(submit)
+        } else {
+            service.keyRouter.postRimeJob { submit() }
+        }
     }
 
     /**
@@ -211,7 +212,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         // 成对符号只管屏幕键盘；实体键盘的符号多数由引擎处理，只配一部分反而不一致。
         // 终端不认光标回退：补上的结尾会留在光标前面。
         // 不认光标位置的编辑框（#489 NotallyX、#436 浏览器）也补结尾，上屏后等它处理完再把光标挪回中间。
-        val (paired, caret) = if (!hardware && !service.isTerminalEditor() &&
+        val (paired, caret) = if (!hardware && !service.shouldSkipPairedSymbols() &&
             com.kingzcheung.xime.settings.SettingsPreferences.isPairedSymbolsEnabled(service))
             PairedSymbols.commitFor(literal) else literal to CommitCaret.NONE
         service.voiceRecognitionHandler.abandonPendingOnManualInput()
@@ -223,7 +224,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             !it.isAsciiMode && it.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.STROKE }
         // 开启「键盘笔画筛选」时，在中文键盘下输入符号同样优先上屏第一候选而不是原始编码。
         val keyboardStrokeFilterOn = !hardware && service.uiState.value.let {
-            !it.isAsciiMode && it.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+            !it.isAsciiMode && supportsChinesePunctuationPolicy(it.inputProfile) &&
                 com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(service)
                     .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.KEYBOARD_STROKE_FILTER_KEY, false)
         }
@@ -235,7 +236,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             keyboardStrokeFilterOn = keyboardStrokeFilterOn,
             strokeFiltered = strokeFiltered,
             isDigit = isComposingDigit(literal),
-            isSentencePunctuation = isSentencePunctuation(literal),
+            isSentencePunctuation = isPunctuationOrSymbol(literal),
             punctuationCommitsCandidate = com.kingzcheung.xime.settings.SettingsPreferences.isPunctuationCommitsCandidateEnabled(service),
         )
         val submit: suspend () -> Unit = literal@ {
@@ -254,7 +255,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             if (!hardware && !emailDomain && (literal == WORD_APOSTROPHE || literal == WORD_HYPHEN) &&
                 service.keyRouter.commitWordApostrophe(literal)) return@literal
             // 英文标点后自动加空格（默认关）：只管屏幕键盘，成对符号不在其中。
-            if (!hardware && !emailDomain && paired == literal && service.keyRouter.commitEnglishPunctuationSpace(literal)) return@literal
+            if (!hardware && !emailDomain && paired == literal && caret == CommitCaret.NONE && service.keyRouter.commitEnglishPunctuationSpace(literal)) return@literal
             val engine = service.rimeEngine
             if (isT9Schema(service.uiState.value.currentSchemaId)) {
                 // 前驱九键已结束，但它的候选刷新在 Main 队列；先让这一帧同步落地。
@@ -271,15 +272,20 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                 commitCandidateAndPunctuation(paired, caret)) {
                 // 打着 Abc 点数字行：首选上屏接数字，这串字母加数字记进英文记忆（下面直接上屏数字的路同样记）。
                 if (!hardware && isComposingDigit(literal)) service.keyRouter.rememberEnglishDigits()
+                if (literal == "@" || literal == "＠") service.keyRouter.offerEmailSuffixesAfterAt(literal)
                 return@literal
             }
             if (owner != service.uiState.value.inputSessionId) return@literal
-            // 智能标点开关：数字或英文字母后输入中文/全角标点符号时，自动全部转为半角（并按半角重新配对成对符号）；
-            // 非成对标点记下待回改项，若紧接着上屏汉字则自动回改为全角（如 OK. -> OK。今天，20, -> 20，今天）。
+            // 智能标点开关：数字或英文字母后输入中文/全角标点符号时，自动转为半角（并按半角重新配对成对符号）；
+            // 非成对标点记下待回改项，若紧接着上屏汉字则自动回改为全角（如 OK. -> OK。今天，20, -> 20，今天）；
+            // 若用户刚刚删掉了本次转换出的半角标点并立刻重输同一个标点，则尊重用户意图跳过转换。
             var effectiveOutput = output
             var effectiveCaret = caret
             var armedRevert: SmartPunctuation.PendingRevert? = null
-            if (!hardware && !emailDomain && SmartPunctuation.isEnabled(service) && digitSeparatorAllowed()) {
+            var smartConvertedLiteral: String? = null
+            val skipThisLiteral = service.skipSmartPunctuationLiteral == literal
+            service.skipSmartPunctuationLiteral = null
+            if (!skipThisLiteral && !hardware && !emailDomain && SmartPunctuation.isEnabled(service) && digitSeparatorAllowed()) {
                 val halfLiteral = SmartPunctuation.toHalfWidth(literal)
                 if (halfLiteral != literal) {
                     val preceding: CharSequence? = if (engine.getInput().isNotEmpty()) {
@@ -292,36 +298,53 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                         }
                     }
                     if (SmartPunctuation.isAfterDigitOrEnglish(preceding)) {
-                        val (halfPaired, halfCaret) = if (!service.isTerminalEditor() &&
+                        val (halfPaired, halfCaret) = if (!service.shouldSkipPairedSymbols() &&
                             com.kingzcheung.xime.settings.SettingsPreferences.isPairedSymbolsEnabled(service))
                             PairedSymbols.commitFor(halfLiteral) else halfLiteral to CommitCaret.NONE
                         effectiveOutput = halfPaired
                         effectiveCaret = halfCaret
+                        smartConvertedLiteral = literal
                         if (halfPaired == halfLiteral && halfCaret == CommitCaret.NONE) {
                             armedRevert = SmartPunctuation.PendingRevert(halfLiteral, literal)
                         }
                     }
                 }
             }
+            if (effectiveOutput.length == 1 && effectiveCaret == CommitCaret.NONE) {
+                withContext(Dispatchers.Main) {
+                    service.keyRouter.captureAssociationsBeforeDirectCommit(effectiveOutput)
+                }
+            }
             val committed = commitCompositionAndLiteral(effectiveOutput, asTyped = true, caret = effectiveCaret)
-            if (committed && armedRevert != null) {
-                service.pendingSmartPunctuation = armedRevert
+            if (committed) {
+                if (armedRevert != null) {
+                    service.pendingSmartPunctuation = armedRevert
+                    service.pendingSmartPunctuationCaret = null
+                }
+                if (smartConvertedLiteral != null) service.lastSmartPunctuationLiteral = smartConvertedLiteral
             }
             // 打 @（中文符号面板是全角 ＠）时给邮箱后缀（默认开），给着后缀时接着打的点、数字重新筛；
             // 邮箱框走上面的直接上屏，在那里给。
             if (committed && (literal == "@" || literal == "＠" ||
                     emailDomain && output.all { it == '.' || it == '-' || it in '0'..'9' }))
-                service.keyRouter.offerEmailSuffixesAfterAt()
+                service.keyRouter.offerEmailSuffixesAfterAt(literal.takeIf { it == "@" || it == "＠" })
             // 数字行、角标打的数字：对得上「我的短语」编码的短语放到候选栏（默认开）。
             if (committed && !hardware && literal.lastOrNull()?.let { it in '0'..'9' || it in '０'..'９' } == true) {
                 service.keyRouter.rememberEnglishDigits()
                 service.keyRouter.offerDigitPhrases()
             }
-            // 中文/主键盘直接输入数字或运算符（数字行、角标滑动、符号面板）同样同步计算器，实时给出算术候选。
+            // 中文/主键盘直接输入数字、运算符或圆括号（数字行、角标滑动、符号面板）同样同步计算器，实时给出算术候选。
+            // 成对符号自动闭合时（如 ( -> () 且光标回退一格），取光标前刚落盘的首字符参与算式同步。
             if (committed && !hardware && !emailDomain) {
-                if (com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(effectiveOutput)) {
+                val calcLiteral = if (effectiveCaret.caretBack > 0 && effectiveOutput.length > effectiveCaret.caretBack) {
+                    effectiveOutput.dropLast(effectiveCaret.caretBack)
+                } else {
+                    effectiveOutput
+                }
+                if (com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(calcLiteral)) {
                     withContext(Dispatchers.Main) {
-                        service.keyRouter.syncCalculatorWithEditor(effectiveOutput)
+                        service.calculatorEngine.handleKey(calcLiteral)
+                        service.keyRouter.syncCalculatorWithEditor(calcLiteral)
                         service.keyRouter.updateCalculatorCandidates()
                     }
                 } else if (service.calculatorEngine.isActive() || service.calculatorEngine.getCandidate() != null) {
@@ -338,7 +361,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
     /** 数字或英文后的标点自动转半角（[SmartPunctuation]）：只在中文、应用的输入框里。 */
     internal fun digitSeparatorAllowed(): Boolean {
         val ui = service.uiState.value
-        return !ui.isAsciiMode && ui.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+        return !ui.isAsciiMode && supportsChinesePunctuationPolicy(ui.inputProfile) &&
             !ui.inputTarget.isInternal && !service.keyRouter.usesDirectFieldInput && !service.isTerminalEditor()
     }
 
@@ -360,10 +383,15 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         val t9 = isT9Schema(engine.getCurrentSchema())
         val partial = if (t9) service.t9PartialSegments.joinToString("") { it.text } else ""
         val action = candidates.candidateActions.firstOrNull()
+        val stripAuxCode = (state.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN ||
+            state.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.PINYIN) &&
+            state.inputProfile.layout.kind != com.kingzcheung.xime.settings.LayoutKind.T9 &&
+            engine.auxCodeActive(state.currentSchemaId)
         val prefix = compositionCommitPrefix(asTyped, input, candidates.shownPreedit(state.inputProfile), t9,
             usesMergedLetterKeys(state.inputProfile.layout), partial,
             englishDelivered = candidates.pendingEnglishText.isNotEmpty(),
-            japanesePreview = service.japaneseInputController.conversionPreview()) {
+            japanesePreview = service.japaneseInputController.conversionPreview(),
+            stripAuxCode = stripAuxCode) {
             if (action?.isPluginCandidate == true && !t9) action.commitText
             else engine.conversionPreview().ifEmpty { input }
         }
@@ -389,7 +417,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
      */
     private suspend fun commitCandidateAndPunctuation(literal: String, caret: CommitCaret): Boolean {
         val state = service.uiState.value
-        if (state.isAsciiMode || state.inputProfile.language != com.kingzcheung.xime.settings.InputLanguage.CHINESE ||
+        if (state.isAsciiMode || !supportsChinesePunctuationPolicy(state.inputProfile) ||
             state.inputProfile.mode != com.kingzcheung.xime.settings.InputMode.KEYBOARD) return false
         val snapshot = service.candidateState.value
         if (!snapshot.isComposing || snapshot.pendingEnglishText.isNotEmpty() || snapshot.isShowingRecentClipboard) return false

@@ -255,6 +255,10 @@ public:
         // rather than letting it compete until the new candidate batch exists.
         if (mask == 0 && ((keycode >= '2' && keycode <= '9') || keycode == 0xff08))
             rime::T9CancelSentenceScores();
+        if (mask == 0 && keycode == 0xff08 && handleConfirmedSentenceEditBackspace()) {
+            LOGD("processKey: handled confirmed sentence edit backspace");
+            return true;
+        }
         bool result = rime->process_key(session_id_, keycode, mask);
         LOGD("processKey result: %d", result);
         return result;
@@ -273,6 +277,11 @@ public:
         }
 
         ensureCandidateComments();
+        if (mask == 0 && keycode == 0xff08 && handleConfirmedSentenceEditBackspace()) {
+            result.processed = true;
+            readCurrentState(result);
+            return result;
+        }
         result.processed = rime->process_key(session_id_, keycode, mask);
         readCurrentState(result);
         return result;
@@ -325,19 +334,33 @@ public:
         result.inputText = input ? input : "";
         result.preeditText = context.composition.preedit ?
             context.composition.preedit : "";
+        if (const auto formattedPreedit = formatConfirmedSentenceEditPreedit(result.preeditText);
+            !formattedPreedit.empty()) {
+            result.preeditText = formattedPreedit;
+        }
         LOGI("readCurrentState: input='%s' preedit='%s' num_candidates=%d", result.inputText.c_str(), result.preeditText.c_str(), context.menu.num_candidates);
         if (context.menu.num_candidates > 0) {
+            const auto continuationPrefix = (context.menu.page_no == 0)
+                ? confirmedSentenceEditContinuationPrefix()
+                : std::string();
             for (int i = 0; i < context.menu.num_candidates; ++i) {
                 const char* text = context.menu.candidates[i].text;
                 const char* comment = context.menu.candidates[i].comment;
                 LOGI("Candidate[%d]: text='%s' comment='%s'", i, text ? text : "", comment ? comment : "");
+                std::string display = text ? text : "";
+                if (i == 0 && !continuationPrefix.empty() && !display.empty()) {
+                    display = continuationPrefix + display;
+                }
                 result.candidates.push_back(std::make_pair(
-                    text ? text : "",
+                    std::move(display),
                     comment ? comment : ""
                 ));
             }
             result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
             result.corrections = correctionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            if (!continuationPrefix.empty() && !result.corrections.empty()) {
+                result.corrections[0].clear();
+            }
         }
         result.hasNextPage = !context.menu.is_last_page;
         result.hasPrevPage = context.menu.page_no > 0;
@@ -496,8 +519,13 @@ public:
         std::vector<size_t> textOffs;
         if (!utf16ByteOffsets(textPiece, &textOffs) || textOffs.size() < 2) return;
         const size_t charCount = textOffs.size() - 1;
+        size_t leadSeps = 0;
+        while (leadSeps < rawPiece.size() && rawPiece[leadSeps] == '\'') ++leadSeps;
+        size_t trimmedEnd = rawPiece.size();
+        while (trimmedEnd > leadSeps && rawPiece[trimmedEnd - 1] == '\'') --trimmedEnd;
+        const std::string trimmed = rawPiece.substr(leadSeps, trimmedEnd - leadSeps);
         bool resolved = false;
-        if (rime && !schema.empty() && !rawPiece.empty()) {
+        if (rime && !schema.empty() && !trimmed.empty()) {
             const auto id = rime->create_session();
             if (id) {
                 struct Guard { RimeApi* api; RimeSessionId id; ~Guard() { api->destroy_session(id); } } guard{rime, id};
@@ -507,7 +535,7 @@ public:
                         auto ictx = isolated->context();
                         for (const auto& option : sourceCtx->options()) ictx->set_option(option.first, option.second);
                         ictx->set_option("cyime_mixed_input", false);
-                        ictx->set_input(rawPiece);
+                        ictx->set_input(trimmed);
                         if (!ictx->composition().empty() && ictx->composition().back().menu) {
                             auto menu = ictx->composition().back().menu;
                             menu->Prepare(16);
@@ -516,9 +544,9 @@ public:
                                 auto cand = menu->GetCandidateAt(i);
                                 if (!cand) continue;
                                 auto p = rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(cand));
-                                if (!p || !p->is_exact_match() || p->start() != 0 || p->end() != rawPiece.size()) continue;
+                                if (!p || !p->is_exact_match() || p->start() != 0 || p->end() != trimmed.size()) continue;
                                 const auto sp = p->spans();
-                                if (sp.Count() != charCount || sp.start() != 0 || sp.end() != rawPiece.size()) continue;
+                                if (sp.Count() != charCount || sp.start() != 0 || sp.end() != trimmed.size()) continue;
                                 if (p->text() == textPiece) { best = p; break; }
                                 if (!best) best = p;
                             }
@@ -530,11 +558,12 @@ public:
                                 bool ok = true;
                                 for (size_t i = 0; i < charCount; ++i) {
                                     const auto nxt = sp.NextStop(off);
-                                    if (nxt <= off || nxt > rawPiece.size()) { ok = false; break; }
-                                    temp.push_back(rawOffset + nxt);
+                                    if (nxt <= off || nxt > trimmed.size()) { ok = false; break; }
+                                    const size_t mapped = (i + 1 == charCount) ? rawPiece.size() : (leadSeps + nxt);
+                                    temp.push_back(rawOffset + mapped);
                                     off = nxt;
                                 }
-                                if (ok && off == rawPiece.size()) {
+                                if (ok && off == trimmed.size()) {
                                     outBounds->insert(outBounds->end(), temp.begin(), temp.end());
                                     resolved = true;
                                 }
@@ -545,8 +574,15 @@ public:
             }
         }
         if (!resolved) {
-            for (size_t i = 1; i <= charCount; ++i) {
-                outBounds->push_back(rawOffset + (i * rawPiece.size()) / charCount);
+            if (!trimmed.empty()) {
+                for (size_t i = 1; i <= charCount; ++i) {
+                    const size_t mapped = (i == charCount) ? rawPiece.size() : (leadSeps + (i * trimmed.size()) / charCount);
+                    outBounds->push_back(rawOffset + mapped);
+                }
+            } else {
+                for (size_t i = 1; i <= charCount; ++i) {
+                    outBounds->push_back(rawOffset + (i * rawPiece.size()) / charCount);
+                }
             }
         }
     }
@@ -557,7 +593,9 @@ public:
         std::vector<size_t> textOffs;
         if (!utf16ByteOffsets(text, &textOffs) || textOffs.size() < 3) return {};
         const size_t totalChars = textOffs.size() - 1;
-        const auto meta = ctx->get_property("cyime_mixed_meta");
+        const auto meta = (candidate->type() == "cyime_mixed_edit")
+            ? ctx->get_property("cyime_mixed_edit_meta")
+            : ctx->get_property("cyime_mixed_meta");
         const auto header = input + "\x1d";
         if (meta.size() <= header.size() || meta.compare(0, header.size(), header) != 0) return {};
         const auto targetPrefix = text + "\x1e";
@@ -625,8 +663,45 @@ public:
                     std::vector<size_t> subOffs;
                     if (!utf16ByteOffsets(textSub, &subOffs) || subOffs.size() < 2) return {};
                     const size_t m = subOffs.size() - 1;
-                    for (size_t i = 1; i <= m; ++i) {
-                        bounds.push_back(rawOff + (i * part.rawLen) / m);
+                    if (m == part.rawLen) {
+                        for (size_t i = 1; i <= m; ++i) bounds.push_back(rawOff + i);
+                    } else {
+                        std::vector<size_t> aligned;
+                        aligned.reserve(m);
+                        size_t r = 0;
+                        bool allMatched = true;
+                        for (size_t i = 0; i < m; ++i) {
+                            const size_t b0 = subOffs[i];
+                            const size_t b1 = subOffs[i + 1];
+                            if (b1 - b0 == 1) {
+                                const unsigned char tc = static_cast<unsigned char>(textSub[b0]);
+                                const unsigned char tl = (tc >= 'A' && tc <= 'Z')
+                                    ? static_cast<unsigned char>(tc - 'A' + 'a') : tc;
+                                if (r < part.rawLen) {
+                                    const unsigned char rc = static_cast<unsigned char>(rawSub[r]);
+                                    const unsigned char rl = (rc >= 'A' && rc <= 'Z')
+                                        ? static_cast<unsigned char>(rc - 'A' + 'a') : rc;
+                                    if (tl == rl) {
+                                        ++r;
+                                        aligned.push_back(rawOff + r);
+                                        continue;
+                                    }
+                                }
+                                if (tc == '\'' || tc == '-' || tc == ' ') {
+                                    aligned.push_back(rawOff + r);
+                                    continue;
+                                }
+                            }
+                            allMatched = false;
+                            break;
+                        }
+                        if (allMatched && r == part.rawLen) {
+                            bounds.insert(bounds.end(), aligned.begin(), aligned.end());
+                        } else {
+                            for (size_t i = 1; i <= m; ++i) {
+                                bounds.push_back(rawOff + (i * part.rawLen) / m);
+                            }
+                        }
                     }
                 }
                 rawOff += part.rawLen;
@@ -643,16 +718,166 @@ public:
         return result;
     }
 
+    // 从局部修改续写产生的多段组合（comp[0] 为 cyime_sentence_edit/cyime_mixed_edit，后面挂续写段）
+    // 中提取整句合并快照，供 sentenceEditSnapshot 与 applySentenceEdit 复用以支持二次整句局部修改。
+    bool extractMultiSegmentSentenceEdit(
+        rime::Context* ctx,
+        std::string* outSentence,
+        std::vector<size_t>* outBounds,
+        rime::DictEntry* outMergedEntry,
+        const rime::Language** outLanguage,
+        bool* outAllPureCjk
+    ) {
+        if (!ctx) return false;
+        const auto& comp = ctx->composition();
+        size_t activeCount = comp.size();
+        if (activeCount >= 2 && comp.back().start == comp.back().end) --activeCount;
+        if (activeCount < 2) return false;
+        if (comp.front().start != 0 || !isConfirmedSentenceEditSegment(comp.front())) return false;
+        const std::string& input = ctx->input();
+        if (comp[activeCount - 1].end != input.size()) return false;
+
+        std::string fullSentence;
+        std::vector<size_t> allBounds{0};
+        rime::DictEntry mergedEntry;
+        const rime::Language* mergedLanguage = nullptr;
+        bool allPureCjk = true;
+        size_t expectedStart = 0;
+
+        for (size_t i = 0; i < activeCount; ++i) {
+            const auto& seg = comp[i];
+            if (seg.start != expectedStart || seg.end <= seg.start) return false;
+            expectedStart = seg.end;
+            rime::an<rime::Candidate> cand;
+            if (i + 1 < activeCount) {
+                if (seg.status < rime::Segment::kSelected) return false;
+                cand = seg.GetSelectedCandidate();
+            } else {
+                if (!seg.menu) return false;
+                cand = seg.menu->GetCandidateAt(0);
+            }
+            if (!cand || cand->text().empty()) return false;
+
+            const bool isMixedCand = cand->type() == "mixed" || cand->type() == "cyime_mixed_edit";
+            auto phrase = isMixedCand ? nullptr : rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(cand));
+            size_t cjkChars = 0;
+            bool handledAsPhrase = false;
+            if (phrase && phrase->is_exact_match() && phrase->text() == cand->text() &&
+                phrase->language() && isPureCjkUtf8(phrase->text(), &cjkChars) && cjkChars >= 1) {
+                const auto spans = phrase->spans();
+                if (spans.Count() == cjkChars && phrase->code().size() == cjkChars &&
+                    spans.start() == seg.start && spans.end() == seg.end) {
+                    std::vector<size_t> segBounds;
+                    segBounds.reserve(cjkChars);
+                    size_t off = seg.start;
+                    bool ok = true;
+                    for (size_t k = 0; k < cjkChars; ++k) {
+                        const size_t nxt = spans.NextStop(off);
+                        if (nxt <= off || nxt > seg.end) { ok = false; break; }
+                        segBounds.push_back(nxt);
+                        off = nxt;
+                    }
+                    if (ok && off == seg.end) {
+                        fullSentence += phrase->text();
+                        allBounds.insert(allBounds.end(), segBounds.begin(), segBounds.end());
+                        if (!mergedLanguage) mergedLanguage = phrase->language();
+                        mergedEntry.code.insert(mergedEntry.code.end(), phrase->code().begin(), phrase->code().end());
+                        handledAsPhrase = true;
+                    }
+                }
+            }
+            if (!handledAsPhrase) {
+                allPureCjk = false;
+                const std::string segText = cand->text();
+                std::vector<size_t> textOffs;
+                if (!utf16ByteOffsets(segText, &textOffs) || textOffs.size() < 2) return false;
+                const size_t segChars = textOffs.size() - 1;
+                bool resolvedMixed = false;
+                if (i == 0 && cand->type() == "cyime_mixed_edit") {
+                    const std::string segInput = input.substr(0, seg.end);
+                    const auto meta = ctx->get_property("cyime_mixed_edit_meta");
+                    const auto header = segInput + "\x1d";
+                    if (meta.size() > header.size() && meta.compare(0, header.size(), header) == 0) {
+                        const auto targetPrefix = segText + "\x1e";
+                        std::string spec;
+                        size_t pos = header.size();
+                        while (pos <= meta.size()) {
+                            const auto sep = meta.find('\x1c', pos);
+                            const auto entry = (sep == std::string::npos) ? meta.substr(pos) : meta.substr(pos, sep - pos);
+                            if (entry.size() > targetPrefix.size() && entry.compare(0, targetPrefix.size(), targetPrefix) == 0) {
+                                spec = entry.substr(targetPrefix.size());
+                                break;
+                            }
+                            if (sep == std::string::npos) break;
+                            pos = sep + 1;
+                        }
+                        if (spec.size() > 2 && spec[0] == 'b' && spec[1] == ':') {
+                            std::vector<size_t> parsed;
+                            size_t p = 2;
+                            bool ok = true;
+                            while (p <= spec.size()) {
+                                const auto comma = spec.find(',', p);
+                                const auto tok = (comma == std::string::npos) ? spec.substr(p) : spec.substr(p, comma - p);
+                                size_t val = 0;
+                                if (!parseSizeT(tok, &val) || val > seg.end) { ok = false; break; }
+                                parsed.push_back(val);
+                                if (comma == std::string::npos) break;
+                                p = comma + 1;
+                            }
+                            if (ok && parsed.size() == segChars + 1 && parsed.front() == 0 && parsed.back() == seg.end) {
+                                allBounds.insert(allBounds.end(), parsed.begin() + 1, parsed.end());
+                                resolvedMixed = true;
+                            }
+                        }
+                    }
+                }
+                if (!resolvedMixed) {
+                    size_t segCjk = 0;
+                    if (isPureCjkUtf8(segText, &segCjk) && segCjk == segChars) {
+                        resolveChinesePieceBounds(ctx, getCurrentSchema(),
+                            input.substr(seg.start, seg.end - seg.start), segText, seg.start, &allBounds);
+                    } else {
+                        for (size_t k = 1; k <= segChars; ++k) {
+                            allBounds.push_back(seg.start + (k * (seg.end - seg.start)) / segChars);
+                        }
+                    }
+                }
+                fullSentence += segText;
+            }
+        }
+        if (allBounds.size() < 3 || allBounds.back() != input.size()) return false;
+        mergedEntry.text = fullSentence;
+        if (outSentence) *outSentence = std::move(fullSentence);
+        if (outBounds) *outBounds = std::move(allBounds);
+        if (outMergedEntry) *outMergedEntry = std::move(mergedEntry);
+        if (outLanguage) *outLanguage = mergedLanguage;
+        if (outAllPureCjk) *outAllPureCjk = allPureCjk;
+        return true;
+    }
+
     // Editable suffix only: confirmed segments stay owned by Rime and are never replayed.
     // Only expose mappings which Rime can prove: one BMP Chinese character for
-    // each exact syllable of the complete first candidate, or a cyime_mixed candidate
-    // with exact per-piece metadata. Ambiguous mappings leave the live composition untouched.
+    // each exact syllable of the complete first candidate, a cyime_mixed candidate
+    // with exact per-piece metadata, or a multi-segment continuation after a confirmed sentence edit.
     std::vector<std::string> sentenceEditSnapshot() {
         if (!rime || !session_id_ || rime::T9ProcessorRequire()) return {};
         auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
         if (!session || !session->context()) return {};
         auto ctx = session->context();
         const auto& composition = ctx->composition();
+        size_t activeCount = composition.size();
+        if (activeCount >= 2 && composition.back().start == composition.back().end) --activeCount;
+        if (activeCount >= 2 && composition.front().start == 0 && isConfirmedSentenceEditSegment(composition.front())) {
+            std::string fullSentence;
+            std::vector<size_t> allBounds;
+            if (!extractMultiSegmentSentenceEdit(ctx, &fullSentence, &allBounds, nullptr, nullptr, nullptr)) return {};
+            std::vector<std::string> result;
+            result.reserve(allBounds.size() + 2);
+            result.push_back(ctx->input());
+            result.push_back(std::move(fullSentence));
+            for (size_t b : allBounds) result.push_back(std::to_string(b));
+            return result;
+        }
         if (composition.size() != 1) return {};
         const auto& segment = composition.back();
         if (!segment.menu || segment.start != 0 || segment.end != ctx->input().size()) return {};
@@ -775,7 +1000,6 @@ public:
             if (ctx->composition().empty() || !ctx->composition().back().menu) return;
             auto menu = ctx->composition().back().menu;
             menu->Prepare(500);
-            std::vector<std::string> asciiExtras;
             std::set<std::string> seenAscii;
             for (size_t i = 0; i < menu->candidate_count(); ++i) {
                 auto candidate = menu->GetCandidateAt(i);
@@ -794,15 +1018,52 @@ public:
                         }
                     }
                 }
-                if (candidate->start() == 0 && candidate->end() == query.size() &&
-                    isPrintableAsciiToken(candidate->text()) && seenAscii.insert(candidate->text()).second) {
-                    asciiExtras.push_back(std::to_string(query.size()) + "\t" + candidate->text());
+                if (candidate->start() == 0 && candidate->end() == query.size() && !candidate->text().empty()) {
+                    const auto& text = candidate->text();
+                    const bool isAscii = isPrintableAsciiToken(text);
+                    bool isMixed = false;
+                    if (!isAscii && candidate->type() != "completion") {
+                        bool hasCjk = false;
+                        bool hasAsciiAlnum = false;
+                        bool validUtf8 = true;
+                        for (size_t p = 0; p < text.size(); ) {
+                            const unsigned char c = static_cast<unsigned char>(text[p]);
+                            if (c < 0x80) {
+                                if (c < 0x20 || c == 0x7f) { validUtf8 = false; break; }
+                                if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+                                    hasAsciiAlnum = true;
+                                }
+                                ++p;
+                            } else if ((c & 0xF0) == 0xE0 && p + 2 < text.size() &&
+                                       (static_cast<unsigned char>(text[p + 1]) & 0xC0) == 0x80 &&
+                                       (static_cast<unsigned char>(text[p + 2]) & 0xC0) == 0x80) {
+                                const uint32_t cp = ((c & 0x0Fu) << 12) |
+                                    ((static_cast<unsigned char>(text[p + 1]) & 0x3Fu) << 6) |
+                                    (static_cast<unsigned char>(text[p + 2]) & 0x3Fu);
+                                if ((cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF)) {
+                                    hasCjk = true;
+                                }
+                                p += 3;
+                            } else if ((c & 0xE0) == 0xC0 && p + 1 < text.size()) {
+                                p += 2;
+                            } else if ((c & 0xF8) == 0xF0 && p + 3 < text.size()) {
+                                p += 4;
+                            } else {
+                                validUtf8 = false;
+                                break;
+                            }
+                        }
+                        isMixed = validUtf8 && hasCjk && hasAsciiAlnum;
+                    }
+                    if ((isAscii || isMixed) && seenAscii.insert(text).second) {
+                        // 保留 Rime 菜单中已识别英文与固定中英混合候选（如 B站、T恤）的自然排位。
+                        result.push_back(std::to_string(query.size()) + "\t" + text);
+                    }
                 }
             }
             if (isPrintableAsciiToken(query) && seenAscii.insert(query).second) {
-                asciiExtras.push_back(std::to_string(query.size()) + "\t" + query);
+                result.push_back(std::to_string(query.size()) + "\t" + query);
             }
-            for (const auto& extra : asciiExtras) result.push_back(extra);
         };
         const auto firstWord = result.size();
         appendCandidates(code);
@@ -838,17 +1099,46 @@ public:
             begin >= end || end + 2 >= snapshot.size() || code.empty() != replacement.empty()) return false;
         auto source = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
         auto ctx = source->context();
-        auto topCandidate = ctx->composition().back().menu->GetCandidateAt(0);
-        if (!topCandidate) return false;
+        const auto& liveComp = ctx->composition();
+        size_t activeCount = liveComp.size();
+        if (activeCount >= 2 && liveComp.back().start == liveComp.back().end) --activeCount;
+        const bool isMultiSegment = activeCount >= 2 && liveComp.front().start == 0 &&
+            isConfirmedSentenceEditSegment(liveComp.front());
+        rime::DictEntry multiEntry;
+        const rime::Language* multiLanguage = nullptr;
+        bool multiAllPureCjk = false;
+        rime::an<rime::Candidate> topCandidate;
+        if (isMultiSegment) {
+            if (!extractMultiSegmentSentenceEdit(ctx, nullptr, nullptr, &multiEntry, &multiLanguage, &multiAllPureCjk)) {
+                return false;
+            }
+        } else {
+            if (liveComp.empty() || !liveComp.back().menu) return false;
+            topCandidate = liveComp.back().menu->GetCandidateAt(0);
+            if (!topCandidate) return false;
+        }
         const size_t start = std::stoul(snapshot[begin + 2]);
         const size_t finish = std::stoul(snapshot[end + 2]);
-        if (topCandidate->type() == "mixed" || topCandidate->type() == "cyime_mixed_edit") {
+        size_t repCjkCount = 0;
+        const bool replacementIsNonCjk = !replacement.empty() && !isPureCjkUtf8(replacement, &repCjkCount);
+        const bool useMixedBranch = isMultiSegment
+            ? (!multiAllPureCjk || replacementIsNonCjk || !multiLanguage)
+            : (topCandidate->type() == "mixed" || topCandidate->type() == "cyime_mixed_edit" || replacementIsNonCjk);
+        if (useMixedBranch) {
             std::vector<size_t> textOffs;
             if (!utf16ByteOffsets(sentence, &textOffs) || end >= textOffs.size()) return false;
-            const auto nextInput = input.substr(0, start) + code + input.substr(finish);
+            size_t trimmedFinish = finish;
+            if (code.empty() && start > 0 && input[start - 1] == '\'') {
+                const size_t nextBound = (end + 3 < snapshot.size()) ? std::stoul(snapshot[end + 3]) : input.size();
+                while (trimmedFinish < nextBound && trimmedFinish < input.size() && input[trimmedFinish] == '\'') {
+                    ++trimmedFinish;
+                }
+            }
+            const auto nextInput = input.substr(0, start) + code + input.substr(trimmedFinish);
             if (nextInput.empty()) {
                 ctx->set_input("");
                 ctx->set_property("cyime_mixed_meta", "");
+                ctx->set_property("cyime_mixed_edit_meta", "");
                 return true;
             }
             const auto nextSentence = sentence.substr(0, textOffs[begin]) + replacement + sentence.substr(textOffs[end]);
@@ -869,7 +1159,7 @@ public:
                 }
             }
             for (size_t i = end + 1; i + 2 < snapshot.size(); ++i) {
-                newBounds.push_back(start + code.size() + std::stoul(snapshot[i + 2]) - finish);
+                newBounds.push_back(start + code.size() + std::stoul(snapshot[i + 2]) - trimmedFinish);
             }
             std::string boundSpec = "b:";
             for (size_t i = 0; i < newBounds.size(); ++i) {
@@ -887,11 +1177,14 @@ public:
             combined.push_back(std::move(segment));
             ctx->set_input(nextInput);
             ctx->set_composition(std::move(combined));
-            ctx->set_property("cyime_mixed_meta", nextInput + "\x1d" + nextSentence + "\x1e" + boundSpec);
+            ctx->set_property("cyime_mixed_edit_meta", nextInput + "\x1d" + nextSentence + "\x1e" + boundSpec);
             ctx->BeginEditing();
             return true;
         }
-        auto original = rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(topCandidate));
+        rime::an<rime::Phrase> original = isMultiSegment
+            ? rime::New<rime::Phrase>(multiLanguage, "cyime_sentence_edit", 0, input.size(),
+                                      rime::New<rime::DictEntry>(multiEntry))
+            : rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(topCandidate));
         if (!original || !original->language()) return false;
         if (code.empty()) {
             const auto next = input.substr(0, start) + input.substr(finish);
@@ -920,6 +1213,7 @@ public:
             combined.push_back(std::move(segment));
             ctx->set_input(next);
             ctx->set_composition(std::move(combined));
+            ctx->set_property("cyime_mixed_edit_meta", "");
             ctx->BeginEditing();
             return true;
         }
@@ -933,6 +1227,13 @@ public:
         auto local = isolated->context();
         for (const auto& option : ctx->options()) local->set_option(option.first, option.second);
         for (const auto& property : ctx->properties()) local->set_property(property.first, property.second);
+        // 与 sentenceEditCandidates 保持一致：局部片段回放不复用原整句的点按空间偏移，防止候选排位漂移或找不到精确匹配。
+        local->set_property("_cyime_tap_spatial", "");
+        struct TapSpatialProbeGuard {
+            std::string saved;
+            TapSpatialProbeGuard() : saved(rime::T9GetTapSpatial()) { rime::T9SetTapSpatial(""); }
+            ~TapSpatialProbeGuard() { rime::T9SetTapSpatial(saved); }
+        } tap_spatial_probe_guard;
         if (lengths.empty() || lengths.size() % 2 != 0) return false;
         rime::DictEntry middle = original->entry();
         middle.text.clear();
@@ -1026,8 +1327,288 @@ public:
         combined.push_back(std::move(segment));
         ctx->set_input(next);
         ctx->set_composition(std::move(combined));
+        ctx->set_property("cyime_mixed_edit_meta", "");
         ctx->BeginEditing();
         return true;
+    }
+
+    static bool isConfirmedSentenceEditSegment(const rime::Segment& seg) {
+        if (seg.status < rime::Segment::kSelected) return false;
+        auto cand = seg.GetSelectedCandidate();
+        return cand && (cand->type() == "cyime_sentence_edit" || cand->type() == "cyime_mixed_edit");
+    }
+
+    // 把局部修改已确认段按原始字界拼回带分隔符的纯拼音编码（兼容双拼原码与双拼显全拼），
+    // 让「编码显示在输入框」模式下续写时输入框全程显示拼音，不会把前半句突然变成汉字。
+    std::string formatConfirmedSentenceEditCode(
+        const rime::an<rime::Session>& session,
+        const rime::Context* ctx,
+        const rime::Segment& seg0
+    ) {
+        if (!ctx) return "";
+        const std::string& input = ctx->input();
+        const size_t segEnd = std::min(seg0.end, input.size());
+        if (segEnd == 0) return "";
+        const std::string segInput = input.substr(0, segEnd);
+        auto cand = seg0.GetSelectedCandidate();
+        if (!cand) return segInput;
+
+        auto appendWithSep = [](std::string& out, const std::string& piece, bool allowSep) {
+            if (piece.empty()) return;
+            if (!out.empty() && out.back() == '\'' && piece.front() == '\'') {
+                if (piece.size() > 1) out.append(piece, 1, std::string::npos);
+                return;
+            }
+            if (allowSep && !out.empty() && out.back() != '\'' &&
+                !std::isspace(static_cast<unsigned char>(out.back())) &&
+                piece.front() != '\'' &&
+                !std::isspace(static_cast<unsigned char>(piece.front()))) {
+                out.push_back('\'');
+            }
+            out += piece;
+        };
+
+        if (cand->type() == "cyime_sentence_edit") {
+            auto phrase = rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(cand));
+            std::string formatted;
+            if (phrase) {
+                const auto spans = phrase->spans();
+                size_t offset = 0;
+                while (offset < segEnd) {
+                    const size_t next = spans.NextStop(offset);
+                    if (next <= offset || next > segEnd) {
+                        appendWithSep(formatted, segInput.substr(offset), !formatted.empty());
+                        break;
+                    }
+                    appendWithSep(formatted, segInput.substr(offset, next - offset), !formatted.empty());
+                    offset = next;
+                }
+            }
+            if (formatted.empty()) formatted = segInput;
+            if (session && session->schema() && session->schema()->config()) {
+                if (auto rules = session->schema()->config()->GetList("translator/preedit_format")) {
+                    rime::Projection formatter;
+                    if (formatter.Load(rules)) {
+                        formatter.Apply(&formatted);
+                    }
+                }
+            }
+            return formatted;
+        }
+
+        // cyime_mixed_edit：按独立属性 cyime_mixed_edit_meta 中记录的字界 b:... 插入分隔符，避免被后续段混输 Lua 清空。
+        const std::string text = cand->text();
+        const auto meta = ctx->get_property("cyime_mixed_edit_meta");
+        const auto header = segInput + "\x1d";
+        if (meta.size() > header.size() && meta.compare(0, header.size(), header) == 0) {
+            const auto targetPrefix = text + "\x1e";
+            std::string spec;
+            size_t pos = header.size();
+            while (pos <= meta.size()) {
+                const auto sep = meta.find('\x1c', pos);
+                const auto entry = (sep == std::string::npos) ? meta.substr(pos) : meta.substr(pos, sep - pos);
+                if (entry.size() > targetPrefix.size() && entry.compare(0, targetPrefix.size(), targetPrefix) == 0) {
+                    spec = entry.substr(targetPrefix.size());
+                    break;
+                }
+                if (sep == std::string::npos) break;
+                pos = sep + 1;
+            }
+            if (spec.size() > 2 && spec[0] == 'b' && spec[1] == ':') {
+                std::vector<size_t> bounds;
+                size_t p = 2;
+                bool ok = true;
+                while (p <= spec.size()) {
+                    const auto comma = spec.find(',', p);
+                    const auto tok = (comma == std::string::npos) ? spec.substr(p) : spec.substr(p, comma - p);
+                    size_t val = 0;
+                    if (!parseSizeT(tok, &val) || val > segEnd) { ok = false; break; }
+                    bounds.push_back(val);
+                    if (comma == std::string::npos) break;
+                    p = comma + 1;
+                }
+                std::vector<size_t> textOffs;
+                if (ok && bounds.size() >= 2 && utf16ByteOffsets(text, &textOffs) && textOffs.size() == bounds.size()) {
+                    std::string formatted;
+                    for (size_t i = 0; i + 1 < bounds.size(); ++i) {
+                        if (bounds[i + 1] <= bounds[i]) continue;
+                        const bool prevAscii = i > 0 && textOffs[i] - textOffs[i - 1] == 1 &&
+                            static_cast<unsigned char>(text[textOffs[i - 1]]) < 128;
+                        const bool currAscii = textOffs[i + 1] - textOffs[i] == 1 &&
+                            static_cast<unsigned char>(text[textOffs[i]]) < 128;
+                        appendWithSep(formatted, segInput.substr(bounds[i], bounds[i + 1] - bounds[i]), !(prevAscii && currAscii));
+                    }
+                    if (!formatted.empty()) return formatted;
+                }
+            }
+        }
+        return segInput;
+    }
+
+    // 局部修改确认后续写（存在 seg0=cyime_sentence_edit/cyime_mixed_edit 且尾段正在组词）时，
+    // 返回已确认段的文字前缀，供首位候选直接展示为完整整句。
+    std::string confirmedSentenceEditContinuationPrefixFor(const rime::Context* ctx) {
+        if (!ctx) return "";
+        const auto& comp = ctx->composition();
+        if (comp.size() < 2 || comp.front().start != 0 || !isConfirmedSentenceEditSegment(comp.front())) return "";
+        const auto& tail = comp.back();
+        if (tail.status >= rime::Segment::kSelected || tail.start >= tail.end) return "";
+        std::string prefix;
+        for (size_t i = 0; i + 1 < comp.size(); ++i) {
+            if (auto cand = comp[i].GetSelectedCandidate()) {
+                prefix += cand->text();
+            }
+        }
+        return prefix;
+    }
+
+    std::string confirmedSentenceEditContinuationPrefix() {
+        if (!rime || !session_id_ || rime::T9ProcessorRequire()) return "";
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context()) return "";
+        return confirmedSentenceEditContinuationPrefixFor(session->context());
+    }
+
+    // 局部修改确认态（含单段回退、多段续写与滑行预览）统一输出纯拼音 preedit，避免输入框中出现未上屏的已确认汉字。
+    std::string formatConfirmedSentenceEditPreeditFor(
+        const rime::an<rime::Session>& session,
+        const rime::Context* ctx,
+        const std::string& rimePreedit
+    ) {
+        if (!session || !ctx) return "";
+        const auto& comp = ctx->composition();
+        if (comp.empty() || comp.front().start != 0 || !isConfirmedSentenceEditSegment(comp.front())) return "";
+        const auto& input = ctx->input();
+        const std::string seg0Code = formatConfirmedSentenceEditCode(session, ctx, comp.front());
+        if (seg0Code.empty()) return "";
+
+        const bool onlySeg0 = comp.size() == 1 ||
+            (comp.size() == 2 && comp.back().start == comp.back().end && comp.back().start == comp.front().end);
+        if (onlySeg0) return seg0Code;
+
+        std::string confirmedText;
+        std::string confirmedCode = seg0Code;
+        if (auto c0 = comp.front().GetSelectedCandidate()) confirmedText += c0->text();
+        for (size_t i = 1; i + 1 < comp.size(); ++i) {
+            if (auto ci = comp[i].GetSelectedCandidate()) confirmedText += ci->text();
+            const size_t s = std::min(comp[i].start, input.size());
+            const size_t e = std::min(comp[i].end, input.size());
+            if (e > s) {
+                std::string piece = input.substr(s, e - s);
+                if (session->schema() && session->schema()->config()) {
+                    if (auto rules = session->schema()->config()->GetList("translator/preedit_format")) {
+                        rime::Projection formatter;
+                        if (formatter.Load(rules)) formatter.Apply(&piece);
+                    }
+                }
+                if (!confirmedCode.empty() && confirmedCode.back() != '\'' &&
+                    !std::isspace(static_cast<unsigned char>(confirmedCode.back())) &&
+                    !piece.empty() && piece.front() != '\'' &&
+                    !std::isspace(static_cast<unsigned char>(piece.front()))) {
+                    confirmedCode.push_back('\'');
+                }
+                confirmedCode += piece;
+            }
+        }
+
+        std::string suffix;
+        if (!confirmedText.empty() && rimePreedit.size() >= confirmedText.size() &&
+            rimePreedit.compare(0, confirmedText.size(), confirmedText) == 0) {
+            suffix = rimePreedit.substr(confirmedText.size());
+        } else {
+            const size_t tailStart = std::min(comp.back().start, input.size());
+            suffix = input.substr(tailStart);
+        }
+        size_t trimPos = 0;
+        while (trimPos < suffix.size() &&
+               (suffix[trimPos] == '\'' || std::isspace(static_cast<unsigned char>(suffix[trimPos])))) {
+            ++trimPos;
+        }
+        if (trimPos > 0) suffix.erase(0, trimPos);
+        if (suffix.empty()) return confirmedCode;
+        if (!confirmedCode.empty() && confirmedCode.back() != '\'' &&
+            !std::isspace(static_cast<unsigned char>(confirmedCode.back()))) {
+            return confirmedCode + "'" + suffix;
+        }
+        return confirmedCode + suffix;
+    }
+
+    std::string formatConfirmedSentenceEditPreedit(const std::string& rimePreedit) {
+        if (!rime || !session_id_ || rime::T9ProcessorRequire()) return "";
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context()) return "";
+        return formatConfirmedSentenceEditPreeditFor(session, session->context(), rimePreedit);
+    }
+
+    // 局部修改确认后处于单段 kSelected 态：在喂入新编码前推进一个空尾段，
+    // 锁定 segment[0] 不被重新切分覆盖，让后续新编码通过 GetTextBefore(start) 吃前文上下文联想。
+    bool advanceConfirmedSentenceEdit() {
+        if (!rime || !session_id_ || rime::T9ProcessorRequire()) return false;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context()) return false;
+        auto ctx = session->context();
+        auto& comp = ctx->composition();
+        if (comp.size() != 1) return false;
+        const auto& seg = comp.back();
+        if (!isConfirmedSentenceEditSegment(seg) || seg.start != 0 || seg.end != ctx->input().size() ||
+            ctx->caret_pos() != ctx->input().size()) return false;
+        comp.Forward();
+        return true;
+    }
+
+    // 局部修改已确认段退格保护：
+    // 1) 续打新编码删掉最后 1 个字符时直接回落到单段已确认态，防止 librime ReopenPreviousSegment() 把修改冲回改前错字；
+    // 2) 无新编码且光标在已确认段末尾时逐字裁掉末尾字，保留前面所有已修改内容。
+    bool handleConfirmedSentenceEditBackspace() {
+        if (!rime || !session_id_ || rime::T9ProcessorRequire()) return false;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context()) return false;
+        auto ctx = session->context();
+        auto& comp = ctx->composition();
+        if (comp.empty() || comp.front().start != 0 || !isConfirmedSentenceEditSegment(comp.front())) return false;
+        const size_t confirmedEnd = comp.front().end;
+        const size_t inputLen = ctx->input().size();
+        const size_t caret = ctx->caret_pos();
+
+        if (comp.size() >= 2 && caret == inputLen && inputLen == confirmedEnd + 1) {
+            bool extraSelected = false;
+            for (size_t i = 1; i < comp.size(); ++i) {
+                if (comp[i].status >= rime::Segment::kSelected) {
+                    extraSelected = true;
+                    break;
+                }
+            }
+            if (!extraSelected) {
+                rime::Segment seg0 = comp.front();
+                const std::string prefixInput = ctx->input().substr(0, confirmedEnd);
+                rime::Composition combined;
+                combined.Reset(prefixInput);
+                combined.push_back(std::move(seg0));
+                ctx->set_input(prefixInput);
+                ctx->set_composition(std::move(combined));
+                ctx->BeginEditing();
+                return true;
+            }
+        }
+
+        const bool onlyConfirmed = comp.size() == 1 ||
+            (comp.size() == 2 && comp.back().start == comp.back().end && comp.back().start == confirmedEnd);
+        if (onlyConfirmed && caret == inputLen && inputLen == confirmedEnd) {
+            if (comp.size() == 2) comp.Trim();
+            const auto snapshot = sentenceEditSnapshot();
+            if (snapshot.size() >= 5) {
+                const size_t charCount = snapshot.size() - 3;
+                if (charCount >= 2 &&
+                    applySentenceEdit(snapshot[0], snapshot[1], charCount - 1, charCount, "", "", {}, {})) {
+                    return true;
+                }
+            }
+            ctx->set_input("");
+            ctx->set_property("cyime_mixed_meta", "");
+            ctx->set_property("cyime_mixed_edit_meta", "");
+            return true;
+        }
+        return false;
     }
 
     // A transient session keeps preview edits and candidate generation out of the live session.
@@ -1142,11 +1723,69 @@ public:
         auto* context = session ? session->context() : nullptr;
         if (!context || context->input().empty()) return false;
         ensureCandidateComments();
+        context->set_property("_cyime_en_mem_rev", std::to_string(++en_mem_rev_));
         context->RefreshNonConfirmedComposition();
         return true;
     }
 
-    // A transient session keeps preview edits and candidate generation out of the live session.
+    // 26 键全拼/双拼滑行落地：一次性把滑行编码插入当前光标处，替代逐字母 process_key 触发多次全句重算。
+    bool insertGlideCode(const std::string& code) {
+        if (!rime || !session_id_ || code.empty() || rime::T9ProcessorRequire()) return false;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        auto* ctx = session ? session->context() : nullptr;
+        if (!ctx) return false;
+        const std::string input = ctx->input();
+        const size_t caret = std::min(ctx->caret_pos(), input.size());
+        const size_t confirmed = ctx->composition().GetConfirmedPosition();
+        if (caret < confirmed) return false;
+        const std::string separator = (caret > confirmed && caret > 0 && input[caret - 1] != '\'') ? "'" : "";
+        const std::string inserted = separator + code;
+        const std::string next = input.substr(0, caret) + inserted + input.substr(caret);
+        ensureCandidateComments();
+        ctx->set_input(next);
+        const size_t nextCaret = caret + inserted.size();
+        if (nextCaret != next.size()) {
+            rime->set_caret_pos(session_id_, nextCaret);
+        }
+        return true;
+    }
+
+    void destroyPreviewSession() {
+        if (rime && preview_session_id_) {
+            rime->destroy_session(preview_session_id_);
+            preview_session_id_ = 0;
+        }
+        preview_schema_.clear();
+    }
+
+    RimeSessionId ensurePreviewSession(const std::string& schema) {
+        if (!rime || schema.empty()) return 0;
+        if (preview_session_id_) {
+            auto existing = rime::Service::instance().GetSession(static_cast<rime::SessionId>(preview_session_id_));
+            if (!existing || !existing->context()) {
+                destroyPreviewSession();
+            } else if (preview_schema_ != schema) {
+                if (!rime->select_schema(preview_session_id_, schema.c_str())) {
+                    destroyPreviewSession();
+                } else {
+                    preview_schema_ = schema;
+                }
+            }
+        }
+        if (!preview_session_id_) {
+            preview_session_id_ = rime->create_session();
+            if (!preview_session_id_) return 0;
+            if (!rime->select_schema(preview_session_id_, schema.c_str())) {
+                destroyPreviewSession();
+                return 0;
+            }
+            preview_schema_ = schema;
+        }
+        return preview_session_id_;
+    }
+
+    // A reusable isolated session keeps preview edits out of the live session while avoiding
+    // repeated Engine / Lua ScriptTranslator construction and keeping per-session caches warm.
     // T9 uses a process-global active processor; do not create another session while it is active.
     std::vector<std::string> glidePreview(const std::string& code) {
         if (!rime || !session_id_ || code.empty() || rime::T9ProcessorRequire()) return {};
@@ -1158,32 +1797,62 @@ public:
         if (caret < original->composition().GetConfirmedPosition()) return {};
         const std::string schema = getCurrentSchema();
         if (schema.empty()) return {};
-        const RimeSessionId id = rime->create_session();
+        const RimeSessionId id = ensurePreviewSession(schema);
         if (!id) return {};
-        struct Guard {
-            RimeApi* api; RimeSessionId id;
-            ~Guard() { api->destroy_session(id); }
-        } guard{rime, id};
-        if (!rime->select_schema(id, schema.c_str())) return {};
         auto isolated = rime::Service::instance().GetSession(static_cast<rime::SessionId>(id));
         if (!isolated || !isolated->context()) return {};
         auto ctx = isolated->context();
-        for (const auto& option : original->options()) ctx->set_option(option.first, option.second);
-        for (const auto& property : original->properties()) ctx->set_property(property.first, property.second);
+        const auto& origOpts = original->options();
+        std::vector<std::string> staleOpts;
+        for (const auto& opt : ctx->options()) {
+            if (opt.second && origOpts.find(opt.first) == origOpts.end()) staleOpts.push_back(opt.first);
+        }
+        for (const auto& k : staleOpts) ctx->set_option(k, false);
+        for (const auto& option : origOpts) {
+            if (ctx->get_option(option.first) != option.second) ctx->set_option(option.first, option.second);
+        }
+        const auto& origProps = original->properties();
+        std::vector<std::string> staleProps;
+        for (const auto& prop : ctx->properties()) {
+            if (!prop.second.empty() && origProps.find(prop.first) == origProps.end()) staleProps.push_back(prop.first);
+        }
+        for (const auto& k : staleProps) ctx->set_property(k, "");
+        for (const auto& property : origProps) {
+            if (ctx->get_property(property.first) != property.second) ctx->set_property(property.first, property.second);
+        }
         ctx->set_input(input);
         auto composition = original->composition();
+        const size_t confirmed = composition.GetConfirmedPosition();
+        if (composition.size() == 1 && isConfirmedSentenceEditSegment(composition.back()) && caret == input.size()) {
+            composition.Forward();
+        }
         ctx->set_composition(std::move(composition));
-        const std::string separator = !input.empty() && input.back() != '\'' ? "'" : "";
+        const std::string separator = (caret > confirmed && caret > 0 && input[caret - 1] != '\'') ? "'" : "";
         const std::string inserted = separator + code;
         const std::string next = input.substr(0, caret) + inserted + input.substr(caret);
         ctx->set_input(next);
-        rime->set_caret_pos(id, caret + inserted.size());
+        const size_t nextCaret = caret + inserted.size();
+        if (nextCaret != next.size()) {
+            rime->set_caret_pos(id, nextCaret);
+        }
         RIME_STRUCT(RimeContext, result);
         if (!rime->get_context(id, &result)) return {};
-        std::vector<std::string> values = {next, result.composition.preedit ? result.composition.preedit : "",
+        std::string preeditStr = result.composition.preedit ? result.composition.preedit : "";
+        if (const auto customPreedit = formatConfirmedSentenceEditPreeditFor(isolated, ctx, preeditStr);
+            !customPreedit.empty()) {
+            preeditStr = customPreedit;
+        }
+        const auto continuationPrefix = (result.menu.page_no == 0)
+            ? confirmedSentenceEditContinuationPrefixFor(ctx)
+            : std::string();
+        std::vector<std::string> values = {next, std::move(preeditStr),
                                            result.menu.is_last_page ? "0" : "1"};
         for (int i = 0; i < result.menu.num_candidates; ++i) {
-            values.emplace_back(result.menu.candidates[i].text ? result.menu.candidates[i].text : "");
+            std::string candText = result.menu.candidates[i].text ? result.menu.candidates[i].text : "";
+            if (i == 0 && !continuationPrefix.empty() && !candText.empty()) {
+                candText = continuationPrefix + candText;
+            }
+            values.emplace_back(std::move(candText));
             values.emplace_back(result.menu.candidates[i].comment ? result.menu.candidates[i].comment : "");
         }
         rime->free_context(&result);
@@ -1207,18 +1876,32 @@ public:
             if (context.composition.preedit) {
                 result.preedit = context.composition.preedit;
             }
+            if (const auto customPreedit = formatConfirmedSentenceEditPreedit(result.preedit);
+                !customPreedit.empty()) {
+                result.preedit = customPreedit;
+            }
             LOGI("getComposition: input='%s' num_candidates=%d", result.input.c_str(), context.menu.num_candidates);
+            const auto continuationPrefix = (context.menu.page_no == 0)
+                ? confirmedSentenceEditContinuationPrefix()
+                : std::string();
             for (int i = 0; i < context.menu.num_candidates; ++i) {
                 const char* text = context.menu.candidates[i].text;
                 const char* comment = context.menu.candidates[i].comment;
                 LOGI("Candidate[%d]: text='%s' comment='%s'", i, text ? text : "", comment ? comment : "");
+                std::string display = text ? text : "";
+                if (i == 0 && !continuationPrefix.empty() && !display.empty()) {
+                    display = continuationPrefix + display;
+                }
                 result.candidates.push_back(std::make_pair(
-                    text ? text : "",
+                    std::move(display),
                     comment ? comment : ""
                 ));
             }
             result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
             result.corrections = correctionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            if (!continuationPrefix.empty() && !result.corrections.empty()) {
+                result.corrections[0].clear();
+            }
             result.hasNextPage = !context.menu.is_last_page;
             result.hasPrevPage = context.menu.page_no > 0;
             rime->free_context(&context);
@@ -1501,6 +2184,12 @@ public:
             ));
         }
         rime->candidate_list_end(&iterator);
+        if (offset == 0 && !candidates.empty()) {
+            const auto prefix = confirmedSentenceEditContinuationPrefix();
+            if (!prefix.empty() && !candidates[0].first.empty()) {
+                candidates[0].first = prefix + candidates[0].first;
+            }
+        }
         LOGD("getAllCandidates: collected=%zu (max=%zu)", candidates.size(), maxCount);
         return true;
     }
@@ -1655,7 +2344,10 @@ public:
     }
 
     // Developer tool: the current schema's user dictionary as a text snapshot at `file`.
-    bool exportUserDict(const std::string& file) {
+    // commitPending：先把翻译器还没写进去的上一次学习写进去（长按删除候选的撤销用，12-07）。不写的话快照里少了
+    // 它，删除时 forgetLearning 又会把它写进去，撤销按快照放回时就把这次学习抹掉了。别的导出照旧不碰，
+    // 免得提前写进去后，刚上屏马上按删除退回学习（Rime 自己的撤销）失效。
+    bool exportUserDict(const std::string& file, bool commitPending = false) {
         if (!rime || !session_id_) return false;
         auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
         if (!session || !session->schema()) return false;
@@ -1665,6 +2357,7 @@ public:
         const rime::Ticket ticket(session->schema(), "translator");
         rime::the<rime::UserDictionary> userDictionary(userDictionaries->Create(ticket));
         if (!userDictionary || !userDictionary->Load()) return false;
+        if (commitPending && !userDictionary->readonly()) userDictionary->CommitPendingTransaction();
         return userDictionary->Export(rime::path(file));
     }
 
@@ -1855,6 +2548,7 @@ public:
     // session compiles the list from before the change, so a schema just turned on is not built.
     // Close the session first; reloadSessionAfterMaintenance reopens it on the same schema.
     void releaseSessionForMaintenance() {
+        destroyPreviewSession();
         if (!rime || !session_id_) return;
         commit_observer_conn_.disconnect();
         has_last_commit_entry_ = false;
@@ -1864,6 +2558,7 @@ public:
     }
 
     bool reloadSessionAfterMaintenance() {
+        destroyPreviewSession();
         if (!rime || rime->is_maintenance_mode()) return false;
         const auto schema = session_id_ ? getCurrentSchema() : schema_before_maintenance_;
         schema_before_maintenance_.clear();
@@ -2134,6 +2829,7 @@ public:
         LOGI("Starting deployment...");
         
         // 先销毁旧session
+        destroyPreviewSession();
         system_dict_.reset();
         cn_en_dict_.reset();
         system_dict_schema_.clear();
@@ -2251,6 +2947,7 @@ public:
         LOGI("Deploying single schema: %s", schemaPath.c_str());
         
         // 先销毁旧session
+        destroyPreviewSession();
         system_dict_.reset();
         cn_en_dict_.reset();
         system_dict_schema_.clear();
@@ -2391,6 +3088,7 @@ public:
 
     void destroy() {
         if (rime) {
+            destroyPreviewSession();
             if (session_id_) {
                 rime->destroy_session(session_id_);
                 session_id_ = 0;
@@ -2513,6 +3211,9 @@ private:
     std::optional<ClearUndo> clear_undo_;
     RimeApi* rime;
     RimeSessionId session_id_ = 0;
+    RimeSessionId preview_session_id_ = 0;
+    std::string preview_schema_;
+    uint64_t en_mem_rev_ = 0;
     std::string schema_before_maintenance_;
     bool incognito_ = false;
     std::string user_data_dir_;
@@ -2652,6 +3353,7 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeClearT9ModelCache(
     (void)thiz;
     T9NgramModel::ClearCache();
     rime::T9ClearResolvedCache();
+    rime::T9ReleaseSentenceScorer();
 }
 
 // 抽查文件有多少页在内存里：每 stride 页查一页，返回 0~1，打不开返回 -1。
@@ -2945,6 +3647,11 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeApplySentenceEdit(JNIEnv* env, j
     return success ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeAdvanceConfirmedSentenceEdit(JNIEnv*, jobject) {
+    return Rime::Instance().advanceConfirmedSentenceEdit() ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jobjectArray JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativePinyinEditSnapshot(JNIEnv* env, jobject) {
     auto values = Rime::Instance().pinyinEditSnapshot();
@@ -2957,6 +3664,16 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativePinyinEditSnapshot(JNIEnv* env, 
     }
     env->DeleteLocalRef(stringClass);
     return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeInsertGlideCode(JNIEnv* env, jobject, jstring code) {
+    if (!code) return JNI_FALSE;
+    const char* raw = env->GetStringUTFChars(code, nullptr);
+    if (!raw) return JNI_FALSE;
+    const bool ok = Rime::Instance().insertGlideCode(raw);
+    env->ReleaseStringUTFChars(code, raw);
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jobjectArray JNICALL
@@ -4334,6 +5051,14 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeExportUserDict(JNIEnv* env, jobj
     const std::string copy(text ? text : "");
     if (text) env->ReleaseStringUTFChars(file, text);
     return Rime::Instance().exportUserDict(copy) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeExportUserDictForUndo(JNIEnv* env, jobject, jstring file) {
+    const char* text = env->GetStringUTFChars(file, nullptr);
+    const std::string copy(text ? text : "");
+    if (text) env->ReleaseStringUTFChars(file, text);
+    return Rime::Instance().exportUserDict(copy, true) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL

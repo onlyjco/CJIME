@@ -124,6 +124,20 @@ class T9MergeZeroEnterTest {
         assertTrue("打字选词时滑了不打 0：$keys", "0" !in keys)
     }
 
+    @Test fun zeroStillWorksWhenOnlyAssociationsShown() {
+        // 输入框已有内容触发联想词（未在组码）时，合并大回车滑动仍可打出 0。
+        candidate.value = CandidateState(associationCandidates = listOf("呀", "的"), isComposing = false)
+        show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true))
+        pullEnter()
+        assertEquals("联想态下滑照常打 0", listOf("0"), keys)
+    }
+
+    @Test fun zeroHintStaysVisibleWhenHideFunctionKeyHintsOn() {
+        show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true, hideFunctionKeyHints = true))
+        val enterZeroNodes = rule.onAllNodes(androidx.compose.ui.test.hasText("0"), useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue("功能键仅显示图标开启时，大回车上的数字角标 0 仍应显示", enterZeroNodes.isNotEmpty())
+    }
+
     @Test fun noZeroWhenCornerSymbolInputOff() {
         show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true, cornerSymbolInput = false))
         pullEnter()

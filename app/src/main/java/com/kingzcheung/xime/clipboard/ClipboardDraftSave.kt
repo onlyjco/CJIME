@@ -1,27 +1,27 @@
 package com.kingzcheung.xime.clipboard
 
 internal enum class ClipboardDraftSaveResult(val errorMessage: String?) {
-    ACCEPTED(null),
+    SAVED(null),
     EMPTY_TEXT("内容不能为空"),
+    TOO_LARGE("内容过长，超出单条剪贴板容量上限"),
+    STORAGE_FULL("剪贴板空间已满，请先清理部分固定项后再保存"),
     MISSING_ITEM("这条记录已不存在，修改内容仍保留在表单中"),
+    FAILED("保存失败，修改内容仍保留在表单中"),
 }
 
-/** Validate a draft before dismissing its editor; ACCEPTED is not a persistence receipt. */
-internal fun submitClipboardDraft(
+/** Validate and await real persistence before dismissing the editor. */
+internal suspend fun submitClipboardDraft(
     text: String,
     code: String,
     editingItemId: Long?,
-    add: (String, String) -> Unit,
-    update: (Long, String, String) -> Boolean,
+    add: suspend (String, String) -> ClipboardDraftSaveResult,
+    update: suspend (Long, String, String) -> ClipboardDraftSaveResult,
 ): ClipboardDraftSaveResult {
-    if (text.isBlank()) return ClipboardDraftSaveResult.EMPTY_TEXT
-    if (editingItemId == null) {
-        add(text, code.trim())
-        return ClipboardDraftSaveResult.ACCEPTED
-    }
-    return if (update(editingItemId, text, code.trim())) {
-        ClipboardDraftSaveResult.ACCEPTED
+    if (text.isEmpty()) return ClipboardDraftSaveResult.EMPTY_TEXT
+    val normalizedCode = code.trim()
+    return if (editingItemId == null) {
+        add(text, normalizedCode)
     } else {
-        ClipboardDraftSaveResult.MISSING_ITEM
+        update(editingItemId, text, normalizedCode)
     }
 }

@@ -12,12 +12,13 @@ class CtrlShortcutsTest {
         assertEquals("copy", CtrlShortcuts.editingAction('c'))
         assertEquals("cut", CtrlShortcuts.editingAction('x'))
         assertEquals("paste", CtrlShortcuts.editingAction('v'))
+        assertEquals("redo", CtrlShortcuts.editingAction('y'))
     }
 
     @Test
     fun otherLettersStayCtrlKeyEvents() {
-        // 撤销/重做与编辑面板一样仍是 Ctrl+Z/Y 按键；其余字母交给应用自己处理。
-        for (letter in listOf('z', 'y', 's', 'f', 'w', 't', 'b', 'q')) assertNull(CtrlShortcuts.editingAction(letter))
+        // 撤销直接发 Ctrl+Z，重做在非终端走编辑面板 redo（Ctrl+Shift+Z）；其余字母交给应用自己处理。
+        for (letter in listOf('z', 's', 'f', 'w', 't', 'b', 'q')) assertNull(CtrlShortcuts.editingAction(letter))
     }
 
     @Test
@@ -72,6 +73,13 @@ class CtrlShortcutsTest {
     fun unifiedBindingsSupportSpaceToggleCustomActionsAndLegacyT9Fallback() {
         assertEquals(CtrlShortcuts.ACTION_TOGGLE_ASCII, CtrlShortcuts.defaultBindingFor("space"))
         assertEquals("ctrl:a", CtrlShortcuts.defaultBindingFor("a"))
+        assertEquals("ctrl:y", CtrlShortcuts.defaultBindingFor("y"))
+        assertEquals("redo", CtrlShortcuts.editingAction('y'))
+        assertEquals("ctrl:y", CtrlShortcuts.canonicalBinding("redo"))
+        assertEquals(CtrlShortcuts.ACTION_NONE, CtrlShortcuts.defaultBindingFor("s"))
+        assertEquals(CtrlShortcuts.ACTION_NONE, CtrlShortcuts.defaultBindingFor("n"))
+        assertEquals(CtrlShortcuts.ACTION_NONE, CtrlShortcuts.defaultBindingFor("o"))
+        assertEquals(CtrlShortcuts.ACTION_NONE, CtrlShortcuts.defaultBindingFor("p"))
         assertEquals(CtrlShortcuts.ACTION_NONE, CtrlShortcuts.defaultBindingFor("q"))
         assertEquals(CtrlShortcuts.ACTION_NONE, CtrlShortcuts.defaultBindingFor("d"))
         assertEquals("ctrl:a", CtrlShortcuts.canonicalBinding("select_all"))

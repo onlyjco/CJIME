@@ -11,17 +11,42 @@ internal class VoiceTarget<T : Any>(
     private val focusedInternal: () -> T?,
     private val connectionFor: (T) -> InputConnection?,
     private val host: () -> InputConnection?,
+    private val isInternalActive: () -> Boolean = { false },
+    private val isEditorAlive: (T) -> Boolean = { true },
 ) {
-    /** 这次说话写的键盘内部输入框；写应用输入框时为 null。 */
+    /** 这次说话写的键盘内部输入框；写应用输入框或内部框尚未挂载时为 null。 */
     var editor: T? = null
         private set
 
-    val internal: Boolean get() = editor != null
+    /** 本次会话在逻辑上属于内部框（即使 EditText 暂未挂载，也绝不回落到宿主输入框）。 */
+    private var internalSession: Boolean = false
 
-    /** 开始说话时调用一次。 */
+    val internal: Boolean get() = internalSession || editor != null
+
+    /** 开始说话时调用一次：先捕获逻辑目标，再绑定实例。 */
     fun begin() {
-        editor = focusedInternal()
+        val box = focusedInternal()
+        editor = box
+        internalSession = box != null || isInternalActive()
     }
 
-    fun connection(): InputConnection? = editor.let { box -> if (box == null) host() else connectionFor(box) }
+    /** 关闭内部编辑器或放弃会话时立即解绑已销毁/隐藏的编辑器引用。 */
+    fun clear() {
+        editor = null
+        internalSession = false
+    }
+
+    /** 主动结束会话后解绑内部编辑器引用；保持 [internalSession] 锁定直到下一次 [begin]，防止迟到回调回落宿主。 */
+    fun clearIf(box: T?) {
+        if (box != null && editor === box) {
+            editor = null
+            internalSession = true
+        }
+    }
+
+    fun connection(): InputConnection? = when {
+        editor != null -> if (isEditorAlive(editor!!)) connectionFor(editor!!) else null
+        internalSession -> null
+        else -> host()
+    }
 }

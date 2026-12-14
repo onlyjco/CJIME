@@ -56,25 +56,6 @@ class OnlineSpeechApiTest {
         assertNull(OnlineSpeechApi.serverMessage(null, "<html>502</html>"))
     }
 
-    @Test fun `插件里填过的接口搬回内置，并改选内置`() {
-        app.getSharedPreferences("online_speech_api", 0).edit().clear().commit()
-        // 插件设置文件；没有 enc: 前缀的值按明文读（测试环境没有 Android 密钥库）。
-        app.getSharedPreferences("plugin_cfg_com.kingzcheung.xime.plugin.online_asr", 0).edit()
-            .putString("apiKey", "sk-test").putString("baseUrl", "https://api.siliconflow.cn/v1")
-            .putString("model", "FunAudioLLM/SenseVoiceSmall").commit()
-        SettingsPreferences.setSttOnlinePluginId(app, "com.kingzcheung.xime.plugin.online_asr")
-        SettingsPreferences.setSttUseLocal(app, false)
-
-        OnlineSpeechApi.migrateFromPlugin(app)
-
-        val config = OnlineSpeechApi.config(app)
-        assertEquals("sk-test", config.apiKey)
-        assertEquals("https://api.siliconflow.cn/v1", config.baseUrl)
-        assertEquals("FunAudioLLM/SenseVoiceSmall", config.model)
-        assertTrue(OnlineSpeechApi.isSelected(app))
-        assertTrue(OnlineSpeechApi.isActive(app))
-    }
-
     @Test fun `小米 MiMo、qwen3-asr 走对话接口，其他照旧`() {
         assertEquals("https://api.xiaomimimo.com/v1/chat/completions", OnlineSpeechApi.endpoint("https://api.xiaomimimo.com/v1", "mimo-v2.5-asr"))
         assertEquals("https://x.cn/compatible-mode/v1/chat/completions", OnlineSpeechApi.endpoint("https://x.cn/compatible-mode/v1/", "qwen3-asr-flash"))
@@ -287,5 +268,31 @@ class OnlineSpeechApiTest {
         assertFalse(stripped, stripped.contains("482910"))
         assertFalse(stripped, stripped.contains("622202"))
         assertTrue(stripped, stripped.contains("明天3点发1.16版本"))
+    }
+
+    @Test fun `OpenAI 兼容转录接口附带个人热词与前文 prompt，遇到 400 自动去 prompt 重试`() {
+        val ctx = OnlineSpeechApi.SpeechContextSnapshot(hotwords = listOf("赛博棚客", "CJIME"), dialogContext = "今天讨论输入法", sensitive = false)
+        var calls = 0
+        FakeServer { _ ->
+            calls++
+            if (calls == 1) 400 to """{"error":{"message":"unsupported parameter: prompt"}}"""
+            else 200 to """{"text":"赛博棚客"}"""
+        }.use { server ->
+            configure(server.base, "whisper-large-v3")
+            val result = OnlineSpeechApi.transcribe(app, ByteArray(3200), com.kingzcheung.xime.settings.InputLanguage.CHINESE, ctx).getOrThrow()
+            assertEquals("赛博棚客", result)
+            assertEquals(2, server.bodies.size)
+            assertTrue("首次请求应包含 prompt", server.bodies[0].contains("name=\"prompt\"") && server.bodies[0].contains("赛博棚客"))
+            assertFalse("400 降级重试不应再带 prompt", server.bodies[1].contains("name=\"prompt\""))
+        }
+    }
+
+    @Test fun `敏感或无痕会话不向在线转录接口发送 prompt`() {
+        val sensitiveCtx = OnlineSpeechApi.SpeechContextSnapshot(hotwords = listOf("赛博棚客"), dialogContext = "密码框", sensitive = true)
+        FakeServer { 200 to """{"text":"测试"}""" }.use { server ->
+            configure(server.base, "whisper-large-v3")
+            OnlineSpeechApi.transcribe(app, ByteArray(3200), com.kingzcheung.xime.settings.InputLanguage.CHINESE, sensitiveCtx).getOrThrow()
+            assertFalse(server.bodies.single().contains("name=\"prompt\""))
+        }
     }
 }

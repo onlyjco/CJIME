@@ -9,6 +9,7 @@ import androidx.compose.material.icons.twotone.Inventory
 import androidx.compose.material.icons.twotone.Translate
 import androidx.compose.material.icons.twotone.Abc
 import androidx.compose.material.icons.twotone.Download
+import androidx.compose.material.icons.twotone.Tune
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ExpandMore
@@ -40,6 +41,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDoublePinyin: () -> Unit = {},
     onOpenChineseInput: () -> Unit = {}, onOpenEnglishInput: () -> Unit = {}, onImportSchema: () -> Unit = {},
+    onConfigureExternalSchema: (String) -> Unit = {},
     onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -55,6 +57,17 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
     var remembered by remember { mutableStateOf(InputModes.rememberedModes(context)) }
     val availableProfiles = InputModes.ordered(context, profilesState.allSchemas
         .filter { it.schemaId in profilesState.enabledSchemas }.map { it.toSchemaInfo() })
+    val activeExternalConfig by produceState<Pair<String, String>?>(null, profilesState.currentSchema, profilesState.allSchemas) {
+        value = withContext(Dispatchers.IO) {
+            val curId = profilesState.currentSchema
+            if (ExternalSchemaConfigManager.isExternalConfigurable(context, curId)) {
+                val name = profilesState.allSchemas.firstOrNull { it.schemaId == curId }?.name
+                    ?: SchemaManager.getSchemaDisplayName(context, curId)
+                    ?: curId
+                curId to name
+            } else null
+        }
+    }
     val dragOrder = rememberDragOrder(orderedLanguages.map { it.id }) { ids ->
         InputModes.saveLanguageOrder(context, ids)
         orderedLanguages = InputModes.languageOrder(context)
@@ -77,7 +90,13 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
             // 拖动顺序要等下一帧才跟上开关：刚关掉的语言还在 dragOrder.order 里，又出现在未启用那段，
             // 同一个 key 出现两次，LazyColumn 直接崩溃、设置页重开（11-02 关西班牙语）。这里只认当前真启用的。
             val installedSchemaIds = profilesState.allSchemas.mapTo(HashSet()) { it.schemaId }
-            val rows = languageRows(dragOrder.order + orderedLanguages.map { it.id }, languages, installedSchemaIds)
+            val installedLanguages = profilesState.allSchemas.mapTo(HashSet()) { it.language }
+            val rows = languageRows(
+                dragOrder.order + orderedLanguages.map { it.id },
+                languages,
+                installedSchemaIds,
+                installedLanguages = installedLanguages,
+            )
             items(languageListRows(rows, languages, moreLanguagesOpen), key = { it }) { id ->
                 if (id == MORE_LANGUAGES_ROW) {
                     MoreLanguagesRow(foldedLanguages(rows, languages), moreLanguagesOpen) { moreLanguagesOpen = !moreLanguagesOpen }
@@ -102,8 +121,14 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
                             .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                                 Text(language.displayName, style = MaterialTheme.typography.titleMedium)
-                                Text(if (!checked) "未启用" else selected?.selectionLabel ?: "正在准备可用组合",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    if (!checked) "未启用"
+                                    else selected?.selectionLabel
+                                        ?: if (language !in installedLanguages && language != InputLanguage.ENGLISH) "未安装该语言方案，请先导入方案"
+                                        else "正在准备可用组合",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                             if (checked) IconButton(onClick = { expandedLanguage = if (expanded) null else language },
                                 modifier = Modifier.testTag("language-expand:${language.id}")) {
@@ -159,6 +184,15 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
             // 语言 → 方案（导入、已安装、双拼）→ 导入方案的语言 → 输入设置（中文、英文、语言键）。
             item(key = "schema-resources") {
                 SettingsSection(title = "方案") {
+                    activeExternalConfig?.let { (extId, extName) ->
+                        SettingsItem(
+                            Icons.TwoTone.Tune,
+                            "当前方案配置",
+                            "调整「$extName」的辅助码、编码与自带开关",
+                            onClick = { onConfigureExternalSchema(extId) },
+                            showArrow = true,
+                        )
+                    }
                     SettingsItem(Icons.TwoTone.Download, "导入方案", "选 Rime 方案、小语种方案包或压缩包导入",
                         onClick = onImportSchema, showArrow = true)
                     SettingsItem(Icons.TwoTone.Inventory, "已安装的方案",
@@ -249,11 +283,15 @@ internal fun languageRows(
     enabledOrder: List<String>,
     enabled: Set<InputLanguage>,
     installedSchemas: Set<String>? = null,
+    installedLanguages: Set<InputLanguage>? = null,
 ): List<String> {
     fun visible(id: String): Boolean {
         if (installedSchemas == null) return true
         val lang = InputLanguage.fromId(id) ?: return false
         if (lang == InputLanguage.JAPANESE) return com.kingzcheung.xime.settings.JapaneseSchemas.ids.any { it in installedSchemas }
+        if (lang == InputLanguage.CANTONESE && installedLanguages != null) {
+            return lang in installedLanguages || lang in enabled
+        }
         val letter = LetterLanguage.of(lang) ?: return true
         return letter.schemaId in installedSchemas
     }

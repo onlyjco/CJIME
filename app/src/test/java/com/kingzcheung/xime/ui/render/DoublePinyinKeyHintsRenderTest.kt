@@ -141,7 +141,7 @@ class DoublePinyinKeyHintsRenderTest {
                 com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputActions provides
                     com.kingzcheung.xime.ui.keyboard.KeyboardInputActions(onLetterSwipeAction = {}),
                 LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config,
-                    doublePinyinKeyHints = true, doublePinyinKeyHintsWithCorners = false,
+                    doublePinyinKeyHints = true,
                     chineseLetterSwipes = if (edit) com.kingzcheung.xime.settings.LetterSwipeBindings.withEditPreset(emptyMap(), false)
                         else emptyMap())) {
                 MaterialTheme {

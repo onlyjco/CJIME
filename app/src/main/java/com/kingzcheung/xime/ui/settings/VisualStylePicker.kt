@@ -133,14 +133,16 @@ internal fun ScrollableRowWithHint(
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
     var rowHeightPx by remember { mutableIntStateOf(0) }
-    val overlayHeight = with(density) { rowHeightPx.toDp().coerceAtLeast(36.dp) }
+    val overlayHeight = with(density) { rowHeightPx.toDp() }
+    val canScrollBackward = scrollState.maxValue != Int.MAX_VALUE && scrollState.canScrollBackward
+    val canScrollForward = scrollState.maxValue != Int.MAX_VALUE && scrollState.canScrollForward
     val leftAlpha by animateFloatAsState(
-        targetValue = if (scrollState.canScrollBackward) 1f else 0f,
+        targetValue = if (canScrollBackward) 1f else 0f,
         animationSpec = tween(durationMillis = 140),
         label = "scrollHintLeftAlpha",
     )
     val rightAlpha by animateFloatAsState(
-        targetValue = if (scrollState.canScrollForward) 1f else 0f,
+        targetValue = if (canScrollForward) 1f else 0f,
         animationSpec = tween(durationMillis = 140),
         label = "scrollHintRightAlpha",
     )
@@ -155,7 +157,7 @@ internal fun ScrollableRowWithHint(
             verticalAlignment = Alignment.CenterVertically,
             content = content,
         )
-        if (leftAlpha > 0.01f) {
+        if (rowHeightPx > 0 && leftAlpha > 0.01f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -173,7 +175,7 @@ internal fun ScrollableRowWithHint(
                 )
             }
         }
-        if (rightAlpha > 0.01f) {
+        if (rowHeightPx > 0 && rightAlpha > 0.01f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -212,7 +214,7 @@ internal fun VisualStylePicker(selected: VisualStyle, onSelect: (VisualStyle) ->
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         ScrollableRowWithHint {
-            VisualStyle.entries.forEach { style ->
+            VisualStyle.offered.forEach { style ->
                 val isSelected = style == selected
                 SettingsChoiceChip(
                     selected = isSelected,

@@ -1072,8 +1072,9 @@ internal fun KeyGapLightLayer(field: KeyGapLightField?, modifier: Modifier = Mod
         field.translucentCaps = translucent
         field.pixelsPerDp = pixelsPerDp
     }
-    // 听写音量：分项关着或宿主没提供就不听。只在这里读音量，变了只重画光层这一层。
-    val voiceWanted = LocalKeyboardInputPreferences.current.gapLight.voice
+    // 听写音量：分项关着、宿主没提供或当前键区被不透明覆盖层完全遮挡时暂停订阅与帧推进；重新露出自动取最新音量。
+    val underlayCovered = LocalKeyboardUnderlayCovered.current
+    val voiceWanted = LocalKeyboardInputPreferences.current.gapLight.voice && !underlayCovered
     val voiceSource = LocalKeyGapLightVoice.current
     val voice = if (voiceWanted) voiceSource else null
     LaunchedEffect(field, voice) {
@@ -1108,10 +1109,12 @@ internal fun keyGapLightSource(
     trigger: KeyGapLightTrigger? = null,
     /** 滑到哪个键按哪个键：手指滑到这个键上（用户 11-16），像按下一样走一次线。 */
     slideLit: Boolean = false,
+    /** 键帽实际使用的视觉内边距；未传时取默认 [scaledKeyVisualPadding]，传入可与 Studio 单键/全局键距覆盖保持一致。 */
+    visualPadding: androidx.compose.foundation.layout.PaddingValues? = null,
 ): Modifier {
     val field = LocalKeyGapLight.current ?: return Modifier
     val token = remember(field) { Any() }
-    val padding = scaledKeyVisualPadding()
+    val padding = visualPadding ?: scaledKeyVisualPadding()
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val pads = remember(padding, density, direction) {

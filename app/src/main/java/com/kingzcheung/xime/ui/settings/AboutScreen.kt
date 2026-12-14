@@ -521,8 +521,8 @@ fun PrivacyPolicyContent(
                         )
                         
                         PrivacySection(
-                            title = "剪贴板",
-                            content = "剪贴板历史默认保存在本地；同步功能由您启用的插件提供。您可以随时查看、删除或清除本地记录。"
+                            title = "剪贴板与常用语",
+                            content = "剪贴板历史与常用语默认保存在本地；同步功能由您启用的服务或插件提供。您可以随时查看、删除或清除本地记录。"
                         )
                         
                         PrivacySection(

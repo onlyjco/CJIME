@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.clipboard.sync
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -166,6 +167,65 @@ class ClipboardRelayTest {
         }
         try { WebDavRelayStore("http://dav.example.com/", group, "me", "x"); fail("plain http refused") } catch (_: IllegalArgumentException) {}
         Unit
+    }
+
+    @Test fun `cancelling coroutine cancels in-flight webdav okhttp call and rejects oversized propfind`() = runBlocking {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val finished = java.util.concurrent.CountDownLatch(1)
+        val canceled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val slowClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            val call = chain.call()
+            started.countDown()
+            try {
+                val deadline = System.nanoTime() + 5_000_000_000L
+                while (!call.isCanceled() && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+                canceled.set(call.isCanceled())
+            } finally {
+                finished.countDown()
+            }
+            throw java.io.IOException("canceled")
+        }).build()
+        val slowStore = WebDavRelayStore("https://dav.example.com/dav/", group, "me", "pw", slowClient)
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+            runCatching { slowStore.list() }
+        }
+        assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        job.cancel()
+        job.join()
+        assertTrue("Interceptor must finish after call cancel", finished.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue("OkHttp call must be cancelled when coroutine cancels", canceled.get())
+
+        val hugeClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            val hugeBody = "x".repeat(600 * 1024).toResponseBody("application/xml".toMediaType())
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(207)
+                .message("Multi-Status").body(hugeBody).build()
+        }).build()
+        val hugeStore = WebDavRelayStore("https://dav.example.com/dav/", group, "me", "pw", hugeClient)
+        assertEquals(emptyList<RelayEntry>(), hugeStore.list())
+    }
+
+    @Test fun `lan private http allowed, public http rejected, mkcol 301-308 accepted, and relay-only windows transport is quiet`() = runBlocking {
+        assertTrue(WebDavRelayStore.isAllowedRelayAddress("https://dav.jianguoyun.com/dav/"))
+        assertTrue(WebDavRelayStore.isAllowedRelayAddress("http://192.168.1.10:5244/dav/"))
+        assertTrue(WebDavRelayStore.isAllowedRelayAddress("http://10.0.0.5/dav/"))
+        assertTrue(WebDavRelayStore.isAllowedRelayAddress("http://172.16.8.9:8080/dav"))
+        assertTrue(WebDavRelayStore.isAllowedRelayAddress("http://nas.local/dav/"))
+        assertFalse(WebDavRelayStore.isAllowedRelayAddress("http://dav.example.com/dav/"))
+        assertFalse(WebDavRelayStore.isAllowedRelayAddress("http://172.32.0.1/dav/"))
+
+        val redirectClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(301)
+                .message("Moved Permanently").body("".toResponseBody("text/plain".toMediaType())).build()
+        }).build()
+        val lanStore = WebDavRelayStore("http://192.168.1.20:5244/dav/", group, "me", "pw", redirectClient)
+        lanStore.ensureFolder()
+
+        // 未配对电脑、仅开启 WebDAV 云同步时，WindowsSecureTransport 应静默空操作不抛异常
+        val transport = WindowsSecureTransport(peer = { null })
+        assertEquals(null, transport.pull())
+        assertTrue(transport.push(com.kingzcheung.xime.plugin.core.api.ClipboardProfile.fromText("hello")))
     }
 
     private fun hex(text: String) = ByteArray(text.length / 2) { text.substring(it * 2, it * 2 + 2).toInt(16).toByte() }

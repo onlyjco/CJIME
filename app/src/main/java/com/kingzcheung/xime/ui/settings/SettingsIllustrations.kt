@@ -644,33 +644,3 @@ internal fun LiquidGlassStrengthIllustration(strength: com.kingzcheung.xime.ui.t
         }
     }
 }
-
-/** 键盘顶部样式三选一：上面一块是应用界面，下面是固定键盘，看两者交界处。 */
-@Composable
-internal fun KeyboardTopStyleIllustration(style: com.kingzcheung.xime.ui.keyboard.KeyboardTopStyle) {
-    val keyboard = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-    val app = MaterialTheme.colorScheme.surface
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(app)) {
-        // 应用界面里的几行字
-        Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Box(Modifier.fillMaxWidth(0.8f).height(3.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)))
-            Box(Modifier.fillMaxWidth(0.55f).height(3.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)))
-        }
-        val shape = if (style == com.kingzcheung.xime.ui.keyboard.KeyboardTopStyle.ROUNDED)
-            RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp) else RoundedCornerShape(0.dp)
-        val fill = if (style == com.kingzcheung.xime.ui.keyboard.KeyboardTopStyle.SOFT)
-            Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(
-                0f to keyboard.copy(alpha = 0f), 0.35f to keyboard, 1f to keyboard))
-        else Modifier.background(keyboard)
-        Column(Modifier.fillMaxWidth().height(36.dp).clip(shape).then(fill).padding(start = 5.dp, end = 5.dp, top = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            repeat(2) {
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    repeat(6) {
-                        Box(Modifier.weight(1f).height(9.dp).clip(RoundedCornerShape(2.dp)).background(app))
-                    }
-                }
-            }
-        }
-    }
-}

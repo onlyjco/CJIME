@@ -98,8 +98,12 @@ object TypingStats {
                 c.counts[Combo.FIRST_PICKS] += pendingFirstPicks
             }
             clearPendingLocked()
-            // 语音一次上屏一整句，不算打字速度。
-            if (source == TypingStatsData.Source.VOICE) return
+            // 语音或超长快捷短语一次性上屏不算手打速度，避免拉爆「最快」纪录。
+            if (source == TypingStatsData.Source.VOICE || chars > MAX_TYPED_COMMIT_CHARS) {
+                finishBurstLocked()
+                lastTypedAt = 0
+                return
+            }
             val gap = elapsed - lastTypedAt
             if (lastTypedAt > 0 && gap in 0..TypingStatsData.ACTIVE_GAP_MS) {
                 data.add(today, Day.ACTIVE_MS, gap)
@@ -184,7 +188,11 @@ object TypingStats {
         synchronized(lock) {
             val copy = data.copy()
             // 正在打的这一段也算进最快纪录，页面上不用等键盘收起。
-            TypingStatsData.speedOf(burstChars, burstMs)?.let { if (burstMs >= MIN_BURST_MS && it > copy.bestSpeed) copy.bestSpeed = it }
+            TypingStatsData.burstSpeedOf(burstChars, burstMs, MIN_BURST_MS, MIN_BURST_CHARS)?.let {
+                if (it > copy.bestSpeed) copy.bestSpeed = it
+            }
+            val syncedBest = copy.displayBestSpeed(today())
+            if (syncedBest > copy.bestSpeed) copy.bestSpeed = syncedBest
             return copy
         }
     }
@@ -228,14 +236,16 @@ object TypingStats {
 
     private const val MIN_BURST_MS = 20_000L
     private const val MIN_BURST_CHARS = 20L
+    /** 单次上屏超过该字数多为常用语/模板插入，计入总字数但不计入连续打字速度。 */
+    private const val MAX_TYPED_COMMIT_CHARS = 40L
 
     private fun clearPendingLocked() {
         pendingKeys = 0; pendingDeletes = 0; pendingPicks = 0; pendingFirstPicks = 0
     }
 
     private fun finishBurstLocked() {
-        if (burstMs >= MIN_BURST_MS && burstChars >= MIN_BURST_CHARS) {
-            TypingStatsData.speedOf(burstChars, burstMs)?.let { if (it > data.bestSpeed) data.bestSpeed = it }
+        TypingStatsData.burstSpeedOf(burstChars, burstMs, MIN_BURST_MS, MIN_BURST_CHARS)?.let {
+            if (it > data.bestSpeed) data.bestSpeed = it
         }
         burstChars = 0; burstMs = 0
     }

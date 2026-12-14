@@ -12,11 +12,11 @@ import java.util.Locale
  *   在松手后的二遍定稿阶段提升个人专名与术语命中率，不影响边说边出字的首遍速度。
  */
 internal object XasrHotwords {
-    internal const val MAX_HOTWORDS = 16
+    internal const val MAX_HOTWORDS = 32
     internal const val MIN_TOKENS = 2
     internal const val MAX_TOKENS = 12
     internal const val DEFAULT_BEAM_SIZE = 4
-    internal const val DEFAULT_HOTWORDS_SCORE = 1.0f
+    internal const val DEFAULT_HOTWORDS_SCORE = 1.5f
     private const val SENTENCEPIECE_SPACE = "\u2581"
 
     fun parseTokens(tokensFile: File): Set<String> {

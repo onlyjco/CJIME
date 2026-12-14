@@ -24,3 +24,18 @@ internal val DeletionTarget.consumesImeContent: Boolean get() = this == Deletion
  */
 internal fun DeletionTarget.skippingAssociation(enabled: Boolean, clipboardShown: Boolean): DeletionTarget =
     if (enabled && this == DeletionTarget.CANDIDATES && !clipboardShown) DeletionTarget.DOCUMENT else this
+
+/**
+ * 删字后候选栏该留下的：只有剪贴板建议条（条目、验证码、图片原样带着），别的候选清空。
+ */
+internal fun clipboardStripOnly(state: CandidateState): CandidateState =
+    if (!state.isShowingRecentClipboard) CandidateState()
+    else CandidateState(
+        candidates = state.candidates,
+        candidateComments = state.candidateComments,
+        isShowingRecentClipboard = true,
+        clipboardImage = state.clipboardImage,
+        clipboardExtractedCount = state.clipboardExtractedCount,
+        clipboardDualItems = state.clipboardDualItems,
+        smsVerificationCode = state.smsVerificationCode,
+    )

@@ -87,37 +87,6 @@ private fun LegendKey(main: String, top: String? = null, bottom: String? = null,
     }
 }
 
-/**
- * 「逗号键分词」：空格旁标点键（只开句号键时是句号键）左下角的 '，打拼音时往下角标的方向滑，
- * 方向跟「反转上下滑方向」走。两个标点键都关时只剩 F 键角标的 '。
- */
-@Composable
-internal fun SyllableSplitKeyLegend(on: Boolean, comma: Boolean, period: Boolean, reversed: Boolean) {
-    val (left, right) = com.kingzcheung.xime.ui.keyboard.spacePunctuationKeys(comma, period, fullWidth = true)
-    val key = left ?: right
-    val primary = MaterialTheme.colorScheme.primary
-    ToggleRowLegend("syllable-split-key-legend") {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (key != null) LegendKey(key.primary, top = key.alternate.ifEmpty { null },
-                bottom = if (on) "'" else null, accent = primary)
-            else LegendKey("f", bottom = "'", accent = if (on) primary else null)
-            if (on) LegendCaption("打拼音时${if (reversed) "下滑" else "上滑"}插入分词", active = true)
-        }
-    }
-}
-
-/** 「Shift 键分词」：打拼音时左下角 Shift 键写「分词」，点一下插入 '。 */
-@Composable
-internal fun ShiftSyllableSplitLegend(on: Boolean) {
-    val primary = MaterialTheme.colorScheme.primary
-    ToggleRowLegend("shift-syllable-split-legend") {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            LegendKey(if (on) "分词" else "⇧", mainColor = if (on) primary else null)
-            LegendKey("z"); LegendKey("x")
-        }
-    }
-}
-
 /** 「ing 放在 Shift 键上」（双拼方案页，方案卡片里已有内边距）：ing 在 L 右边的分号键，还是打了声母后在 Shift 键上。 */
 @Composable
 internal fun SemicolonOnShiftLegend(onShift: Boolean) {
@@ -164,54 +133,6 @@ private fun CandidateLine(code: String, words: List<String>, extra: String?, ski
 internal fun CandidateExtraLegend(tag: String, code: String, words: List<String>, extra: String, on: Boolean,
                                   skipped: Boolean = false) {
     ToggleRowLegend(tag) { CandidateLine(code, words, extra.takeIf { on }, skipped) }
-}
-
-/** 「合并键均匀排布」：内置 14 键的缩略键盘（同布局栏的 [MiniatureKeyboard]），合并键宽度随开关变。 */
-@Composable
-internal fun EvenMergedKeysLegend(even: Boolean) {
-    val rows = remember {
-        listOf(listOf("qw", "er", "ty", "ui", "op"), listOf("as", "df", "gh", "jk", "l"), listOf("zx", "cv", "bn", "m"))
-    }
-    ToggleRowLegend("even-merged-keys-legend") {
-        Box(Modifier.fillMaxWidth().height(76.dp)) {
-            MiniatureKeyboard(rows, letterLayout = true, contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier, evenMergedKeys = even)
-        }
-    }
-}
-
-/** 「右半边也放 G 键」：分体 26 键左右两半的缩略图，右半第二排开头有没有 G。 */
-@Composable
-internal fun SplitRightGLegend(rightG: Boolean) {
-    val color = MaterialTheme.colorScheme.onSurface
-    val left = remember { listOf("qwert", "asdfg", "zxcvb").map { row -> row.map(Char::toString) } }
-    val right = listOf("yuiop".map(Char::toString), listOfNotNull("g".takeIf { rightG }) + "hjkl".map(Char::toString),
-        listOf("n", "m"))
-    ToggleRowLegend("split-right-g-legend") {
-        Row(Modifier.fillMaxWidth().height(60.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f).fillMaxSize()) { MiniatureKeyboard(left, letterLayout = false, contentColor = color, modifier = Modifier) }
-            Box(Modifier.weight(1f).fillMaxSize()) { MiniatureKeyboard(right, letterLayout = false, contentColor = color, modifier = Modifier) }
-        }
-    }
-}
-
-/** 「候选词间距加宽」（候选词页，行没有图标）：同一排候选，开时每两个之间空出约一个字，中间一条浅色竖线。 */
-@Composable
-internal fun CandidateSpacingLegend(wide: Boolean) {
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    ToggleRowLegend("candidate-spacing-legend", start = 16.dp) {
-        LegendStrip {
-            listOf("你", "尼", "泥", "拟", "逆").forEachIndexed { index, word ->
-                if (index > 0 && wide) Box(Modifier.width(22.dp).testTag("candidate-spacing-legend-divider"),
-                    contentAlignment = Alignment.Center) {
-                    Box(Modifier.width(1.dp).height(12.dp).background(onSurface.copy(alpha = 0.2f)))
-                } else if (index > 0) Spacer(Modifier.width(10.dp))
-                androidx.compose.material3.Text(word, fontSize = 13.sp, maxLines = 1,
-                    color = if (index == 0) MaterialTheme.colorScheme.primary else onSurface,
-                    fontWeight = if (index == 0) FontWeight.Medium else null)
-            }
-        }
-    }
 }
 
 /** 英文自动加空格：[label] 是怎么打的，[before] 后面开着时多一个 ␣（强调），再接 [after]。 */

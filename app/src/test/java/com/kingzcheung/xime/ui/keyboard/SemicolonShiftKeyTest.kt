@@ -17,6 +17,10 @@ class SemicolonShiftKeyTest {
         // 手动分隔符不算键。
         assertTrue(awaitsDoublePinyinFinal("b;'g"))
         assertFalse(awaitsDoublePinyinFinal("b;'gr"))
+        // 进入辅助码后关闭 ing 切换，避免辅码长度干扰 Shift 键面。
+        assertFalse(awaitsDoublePinyinFinal("hc`"))
+        assertFalse(awaitsDoublePinyinFinal("hc`n"))
+        assertFalse(awaitsDoublePinyinFinal("hc`nz"))
     }
 
     /** 11-15 双拼辅助码：打着拼音时 Shift 是「辅」；没打字、已经点过「辅」、或正等韵母（ing 在 Shift 上）时不是。 */

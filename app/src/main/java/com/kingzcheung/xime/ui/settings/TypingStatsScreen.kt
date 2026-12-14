@@ -157,7 +157,7 @@ private fun TodayCard(stats: TypingStatsData, today: Int) {
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MiniStat(stats.speed(today)?.toString() ?: "—", "速度 字/分", Modifier.weight(1f))
-                MiniStat(stats.bestSpeed.takeIf { it > 0 }?.toString() ?: "—", "最快 字/分", Modifier.weight(1f))
+                MiniStat(stats.displayBestSpeed(today).takeIf { it > 0 }?.toString() ?: "—", "最快 字/分", Modifier.weight(1f))
                 MiniStat("${stats.streak(today)}", "连续天数", Modifier.weight(1f))
                 MiniStat(TypingStatsText.count(total), "累计字数", Modifier.weight(1f))
             }

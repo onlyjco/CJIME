@@ -134,7 +134,7 @@ class PreeditLocationTest {
         rule.runOnIdle { SettingsPreferences.setPreeditStyle(app, SettingsPreferences.PREEDIT_STYLE_BUBBLE) }
         rule.onNodeWithTag("candidate-preedit", true).assertExists()
         rule.onNodeWithTag("preedit-line", true).assertDoesNotExist()
-        rule.runOnIdle { assertEquals("正文", editor.text.toString()); SettingsPreferences.setInlinePreeditPreview(app, true) }
+        rule.runOnIdle { assertEquals("正文", editor.text.toString()); SettingsPreferences.setPreeditStyle(app, SettingsPreferences.PREEDIT_STYLE_LINE) }
         rule.onNodeWithTag("inline-preedit", true).performClick()
         assertEquals(1, edits)
         rule.onNodeWithTag("candidate-preedit", true).assertDoesNotExist()

@@ -11,7 +11,8 @@ internal interface LocalSpeechEngine : AutoCloseable {
     val maxSegmentMs: Int get() = if (hasRefinement || !isStreaming) 6000 else 12000
     // Streaming text is already visible, so a longer pause only delays the segment cut, not
     // the preview. 2026-10-13 FLEURS replay: Paraformer 18.0%→15.1% CER, with SenseVoice 8.8%→7.6%.
-    val minimumPauseMs: Int get() = if (isStreaming) 1000 else 600
+    /** 听写场景适当拉长停顿容忍，避免说话中途卡壳想词就把一句话切碎加错标点；松手收尾仍立即定稿。 */
+    val minimumPauseMs: Int get() = if (isStreaming) 2500 else 1800
     val useEnergyPause: Boolean get() = true
     val resetDetectorOnPause: Boolean get() = false
     val decodeTimeoutMs: Long get() = 5000
@@ -58,14 +59,79 @@ internal fun keepChinese(preview: String, refined: String, locked: Boolean): Str
 /** 字数：字母、数字、汉字，不算标点和空格。 */
 private fun spokenUnits(text: String): Int = text.count { it.isLetterOrDigit() }
 
+private const val ZH_NUM_ITN_CHARS = "零〇一二两三四五六七八九十百千万萬亿億壹贰叁肆伍陆柒捌玖拾佰仟分之点"
+
 /**
- * 第二遍（SenseVoice / X-ASR，按停顿或结束时整段）的字数不到已显示文字的一半：多半是噪音大、第二遍没听出来，
- * 不是改错。这时留下已显示的文字，不让它被吞掉（2026-11-16 用户：噪音大时手动结束，说过的话没了）。
+ * 估算首遍口语中文数字经 ITN 转写为阿拉伯数字/百分号时合理节省的字数（如「百分之九十九」5 字→「99%」2 字，
+ * 「二百零九」4 字→「209」3 字），以及相邻重复口吃字，避免误把正常的数字转写或消口吃判成漏字。
+ */
+private fun effectiveShownUnitsForLoss(shown: String, second: String): Int {
+    var count = 0
+    var prevLetterOrDigit = '\u0000'
+    for (c in shown) {
+        if (!c.isLetterOrDigit()) {
+            prevLetterOrDigit = '\u0000'
+            continue
+        }
+        val isStutterDup = c == prevLetterOrDigit && !(c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9')
+        if (!isStutterDup) count++
+        prevLetterOrDigit = c
+    }
+    val digitsInSecond = second.count { it.isDigit() }
+    if (digitsInSecond == 0) return count
+    var saved = 0
+    var i = 0
+    while (i < shown.length) {
+        if (shown[i] in ZH_NUM_ITN_CHARS) {
+            val start = i
+            while (i < shown.length && shown[i] in ZH_NUM_ITN_CHARS) i++
+            val runLen = i - start
+            if (runLen >= 3) saved += minOf(3, runLen - 1)
+        } else {
+            i++
+        }
+    }
+    return maxOf(0, count - minOf(saved, digitsInSecond * 2))
+}
+
+/**
+ * 第二遍（SenseVoice / X-ASR，按停顿或结束时整段）有效字数明显少于已显示文字（不足 65%，并剔除口吃叠字与 ITN 数字压缩）：
+ * 多半是噪音漏识别或模型截短吞字。这时留下已显示的文字，不让它被吞掉。
  * 已显示的不到 4 个字时照旧以第二遍为准：噪音里流式模型冒出的一两个字仍会被第二遍清掉。
  */
 internal fun secondPassLostText(shown: String, second: String): Boolean {
-    val before = spokenUnits(shown)
-    return before >= 4 && spokenUnits(second) * 2 < before
+    val rawBefore = spokenUnits(shown)
+    if (rawBefore < 4) return false
+    if (droppedLeadingClause(shown, second)) return true
+    val before = effectiveShownUnitsForLoss(shown, second)
+    val after = spokenUnits(second)
+    return before >= 4 && after * 20 < before * 13
+}
+
+/**
+ * 整句/停顿第二遍重识别时，若结果丢掉了前句只剩下后句（哪怕后句字数占总长超过 65%），
+ * 也应判定为吞字，保留已显示的多句正文。
+ */
+internal fun droppedLeadingClause(shown: String, second: String): Boolean {
+    if (shown.length < 4 || second.length < 2) return false
+    val cleanShown = shown.filter { it.isLetterOrDigit() }
+    val cleanSecond = second.filter { it.isLetterOrDigit() }
+    if (cleanShown.length < 4 || cleanSecond.length < 2) return false
+    if (cleanSecond.length >= cleanShown.length - 1) return false
+    // 开头已对齐时不是丢前句。
+    var headMatch = 0
+    val headLimit = minOf(cleanShown.length, cleanSecond.length)
+    while (headMatch < headLimit && cleanShown[headMatch] == cleanSecond[headMatch]) headMatch++
+    if (headMatch >= 2) return false
+    // 检查 second 是否与 shown 丢掉至少 2 个字后的尾部高度重合。
+    for (start in 2..(cleanShown.length - 2)) {
+        val tail = cleanShown.substring(start)
+        var common = 0
+        val limit = minOf(tail.length, cleanSecond.length)
+        while (common < limit && tail[common] == cleanSecond[common]) common++
+        if (common >= 3 || (common >= 2 && common * 2 >= tail.length)) return true
+    }
+    return false
 }
 
 /** Second-pass result before text cleanup: [event] is the model's <|…|> label or empty. */

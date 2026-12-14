@@ -31,11 +31,7 @@ fun routeCalculatorKey(
 ): CalculatorRouteResult {
     if (key.length == 1 && isCommonSymbolKeyboard) {
         if (CalculatorEngine.isCalculatorKey(key)) {
-            if (CalculatorEngine.digitOf(key[0]) != null) {
-                calculatorEngine.handleDigit(key)
-            } else {
-                calculatorEngine.handleOperator(key)
-            }
+            calculatorEngine.handleKey(key)
         } else {
             calculatorEngine.clear()
         }
@@ -43,13 +39,9 @@ fun routeCalculatorKey(
     }
 
     if (isNumberKeyboard) {
-        // × ÷、全角数字和运算符也算（用户 11-13：× 不出计算候选）。
+        // × ÷、全角数字、运算符与圆括号也算（用户 11-13：× 不出计算候选）。
         if (CalculatorEngine.isCalculatorKey(key)) {
-            if (CalculatorEngine.digitOf(key[0]) != null) {
-                calculatorEngine.handleDigit(key)
-            } else {
-                calculatorEngine.handleOperator(key)
-            }
+            calculatorEngine.handleKey(key)
         } else {
             // 数字面板上的 @、点键角标 : 和左栏自定义的符号或短语（可能多个字）都打断算式，后面的数字不能接回前面的算式。
             calculatorEngine.clear()

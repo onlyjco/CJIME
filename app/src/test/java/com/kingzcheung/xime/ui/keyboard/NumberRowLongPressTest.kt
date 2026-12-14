@@ -18,8 +18,10 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.settings.NumberRowAction
+import com.kingzcheung.xime.settings.NumberRowBindings
+import com.kingzcheung.xime.settings.NumberRowSlotConfig
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -27,22 +29,38 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 /**
- * 用户 11-15「数字行角标就不用显示了，只在长按模式下直接弹出菜单 1/2 1/3 1/4 …… 1/8」：
- * 数字行键上不画 ! @ # 角标；数字键长按弹出 ½ 到 ⅛，松手输入选中的那个；点按照旧输入数字。
+ * 数字行自定义点按 / 长按动作与独立角标显示开关测试：
+ * - 移除旧版分数长按菜单，未设长按动作时不弹分数、不误输入。
+ * - 支持点按与长按自定义文本、按键功能、工具栏功能、启动应用。
+ * - 默认角标不绘制，单键开启 showCornerHints 后才在键面显示该键角标。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w800dp-h800dp-mdpi")
 class NumberRowLongPressTest {
     @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
     private val typed = mutableListOf<String>()
+    private val keyActions = mutableListOf<String>()
+    private val toolbarActions = mutableListOf<String>()
+    private val launchedApps = mutableListOf<Pair<String, String>>()
     private val menus = mutableListOf<List<String>>()
 
-    private fun show() {
+    private fun show(slotConfigs: List<NumberRowSlotConfig> = emptyList()) {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        AppFonts.initialize(app)
         KeysConfigHelper.loadConfig(app)
         com.kingzcheung.xime.ui.theme.KeyboardThemes.initFromConfig(app)
         rule.setContent {
-            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(numberRow = true)) {
+            CompositionLocalProvider(
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(
+                    numberRow = true,
+                    numberRowSlotConfigs = slotConfigs,
+                ),
+                LocalKeyboardInputActions provides KeyboardInputActions(
+                    onLetterSwipeAction = { keyActions += it },
+                    onToolbarAction = { toolbarActions += it },
+                    onLaunchApp = { pkg, label -> launchedApps += pkg to label },
+                ),
+            ) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(360.dp, 60.dp)) {
                         NumberKeyRow(
@@ -53,7 +71,7 @@ class NumberRowLongPressTest {
                             onInput = { typed += it },
                             onKeyPressDown = null, onKeyRelease = null,
                             modifier = Modifier.fillMaxWidth().height(48.dp),
-                            onSwipeStateChange = { state, _ -> if (state.isLongPress) menus += state.longPressItems },
+                            onSwipeStateChange = { state, _ -> if (state.isLongPress && state.longPressItems.isNotEmpty()) menus += state.longPressItems },
                         )
                     }
                 }
@@ -62,30 +80,73 @@ class NumberRowLongPressTest {
         rule.waitForIdle()
     }
 
-    @Test fun `digit keys pop the fraction menu and only those`() {
-        assertEquals(listOf("½", "⅓", "¼", "⅕", "⅙", "⅐", "⅛"), NUMBER_ROW_FRACTIONS)
-        for (digit in "1234567890") assertEquals(NUMBER_ROW_FRACTIONS, numberRowLongPressItems(digit.toString()))
-        // 自己加进数字行的符号、短语不弹。
-        assertNull(numberRowLongPressItems("@"))
-        assertNull(numberRowLongPressItems("，"))
+    @Test fun `number row draws no corner symbols by default and shows only enabled slot corners`() {
+        show(
+            listOf(
+                NumberRowSlotConfig(showCornerHints = false),
+                NumberRowSlotConfig(upSymbol = "~", downSymbol = "_", showCornerHints = true),
+            ),
+        )
+        assertEquals(0, rule.onAllNodesWithText("!", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithText("~", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithText("_", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
-    @Test fun `number row draws no corner symbols`() {
-        show()
-        for (symbol in "!@#$%^&*()".map(Char::toString).filter { it != "@" })
-            assertEquals("数字行不画 $symbol", 0, rule.onAllNodesWithText(symbol, useUnmergedTree = true).fetchSemanticsNodes().size)
-    }
-
-    @Test fun `long press enters a fraction and a tap still enters the digit`() {
+    @Test fun `unconfigured long press does not pop fractions and tap enters digit`() {
         show()
         rule.onNodeWithTag("number-row-key:2", useUnmergedTree = true).performTouchInput { longClick(durationMillis = 900L) }
         rule.waitForIdle()
-        assertTrue("弹出了分数菜单 $menus", menus.any { it == NUMBER_ROW_FRACTIONS })
-        assertEquals(1, typed.size)
-        assertTrue("长按输入的是分数：$typed", typed.single() in NUMBER_ROW_FRACTIONS)
+        assertTrue("不应再弹出旧分数菜单：$menus", menus.isEmpty())
+        assertEquals(listOf("3"), typed)
         typed.clear()
+
         rule.onNodeWithTag("number-row-key:2", useUnmergedTree = true).performTouchInput { down(center); advanceEventTime(60L); up() }
         rule.waitForIdle()
         assertEquals(listOf("3"), typed)
+    }
+
+    @Test fun `custom tap and long press execute key toolbar and launch app actions`() {
+        val configs = listOf(
+            NumberRowSlotConfig(
+                tapAction = NumberRowBindings.encodeAction(NumberRowAction.KeyAction("paste")),
+                longPressAction = NumberRowBindings.encodeAction(NumberRowAction.ToolbarAction("clipboard", "剪贴板")),
+            ),
+            NumberRowSlotConfig(
+                tapAction = NumberRowBindings.encodeAction(NumberRowAction.LaunchApp("com.example.chat", "聊天")),
+                longPressAction = NumberRowBindings.encodeAction(NumberRowAction.Text("你好")),
+            ),
+        )
+        show(configs)
+
+        rule.onNodeWithTag("number-row-key:0", useUnmergedTree = true).performTouchInput { down(center); advanceEventTime(60L); up() }
+        rule.waitForIdle()
+        assertEquals(listOf("paste"), keyActions)
+
+        rule.onNodeWithTag("number-row-key:0", useUnmergedTree = true).performTouchInput { longClick(durationMillis = 900L) }
+        rule.waitForIdle()
+        assertEquals(listOf("clipboard"), toolbarActions)
+
+        rule.onNodeWithTag("number-row-key:1", useUnmergedTree = true).performTouchInput { down(center); advanceEventTime(60L); up() }
+        rule.waitForIdle()
+        assertEquals(listOf("com.example.chat" to "聊天"), launchedApps)
+
+        rule.onNodeWithTag("number-row-key:1", useUnmergedTree = true).performTouchInput { longClick(durationMillis = 900L) }
+        rule.waitForIdle()
+        assertEquals(listOf("你好"), typed)
+    }
+
+    @Test fun `shortcut action icon mapping covers all key and toolbar actions`() {
+        for (actionId in com.kingzcheung.xime.settings.LetterSwipeBindings.actions.keys) {
+            assertTrue(
+                "按键快捷动作 $actionId 应有对应图标",
+                ShortcutActionIcons.keyActionIcon(actionId) != null,
+            )
+        }
+        for (button in com.kingzcheung.xime.keyboard.ToolbarButton.CUSTOMIZABLE) {
+            assertTrue(
+                "工具栏功能 ${button.id} 应有对应图标",
+                ShortcutActionIcons.toolbarActionIcon(button.id) != null,
+            )
+        }
     }
 }

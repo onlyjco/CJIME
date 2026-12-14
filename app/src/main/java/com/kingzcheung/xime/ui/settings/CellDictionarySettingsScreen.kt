@@ -7,8 +7,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Translate
@@ -18,12 +21,14 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -95,13 +100,14 @@ fun CellDictionarySettingsPanel(
     var showExport by rememberSaveable { mutableStateOf(false) }
     var showGuide by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    var expandedCategories by rememberSaveable { mutableStateOf(emptySet<String>()) }
     val dictionaries = state.dictionaries
     val installed = dictionaries.installed.associateBy { it.id }
     val builtinIds = CellDictionaryCatalog.builtins.map { it.id }.toSet()
     val catalogIds = CellDictionaryCatalog.offers.map { it.id }.toSet() + builtinIds
     fun matches(name: String, group: String) =
         query.isBlank() || name.contains(query.trim(), ignoreCase = true) || group.contains(query.trim())
-    // One list grouped by category: built-in first, then Sogou, then the user's own imports.
+    // 按常用优先级排分类：自导入置顶，随后日常通用、娱乐游戏、科技职场、专业学科；未知分类兜底放末尾。
     val rows = buildList {
         CellDictionaryCatalog.builtins.forEach { builtin ->
             installed[builtin.id]?.let { add(DictionaryItem(builtin.id, builtin.name, builtin.category, it, null, builtin.sourceUrl)) }
@@ -112,7 +118,13 @@ fun CellDictionarySettingsPanel(
         dictionaries.installed.filter { it.id !in catalogIds }.forEach {
             add(DictionaryItem(it.id, it.name, MY_IMPORTS, it, null, ""))
         }
-    }.filter { matches(it.name, it.category) }.groupBy { it.category }
+    }.filter { matches(it.name, it.category) }
+        .groupBy { it.category }
+        .entries
+        .sortedBy { (category, _) ->
+            val rank = CELL_CATEGORY_ORDER.indexOf(category)
+            if (rank >= 0) rank else Int.MAX_VALUE
+        }
     // 每个词库各自让打字慢多少，底部写开着的合计（CellDictionaryCost，全是生僻词时的最坏估计）。
     val selectedEntries = dictionaries.installed.filter { it.id in dictionaries.selected }.sumOf { it.count }
     fun share(id: String, entries: Int): Double {
@@ -174,14 +186,34 @@ fun CellDictionarySettingsPanel(
                 DictionaryEmptyLine("没有找到词库")
             }
             rows.forEach { (category, items) ->
-                item(key = "header-$category") { SettingsGroupTitle(category, Modifier.padding(top = 8.dp)) }
-                itemsIndexed(items, key = { _, item -> item.id }) { row, item ->
-                    SettingsGroupRow(row, items.size) {
-                        DictionaryRow(item, item.id in dictionaries.selected, item.id in dictionaries.applied, state.busy,
-                            cost = share(item.id, item.installed?.count ?: item.offer?.entryCount ?: 0),
-                            onSelect = { onSelect(item.id, it) }, onDownload = { item.offer?.let(onDownload) },
-                            onSource = item.sourceUrl.takeIf { it.isNotBlank() }?.let { url -> { onSource(url) } },
-                            onRemove = if (item.id in builtinIds) null else ({ onRemove(item.id) }))
+                val expanded = query.isNotBlank() || category in expandedCategories
+                val activeCount = items.count { it.id in dictionaries.selected }
+                item(key = "header-$category") {
+                    CollapsibleCategoryHeader(
+                        title = category,
+                        totalCount = items.size,
+                        activeCount = activeCount,
+                        expanded = expanded,
+                        onToggle = {
+                            if (query.isBlank()) {
+                                expandedCategories = if (category in expandedCategories) {
+                                    expandedCategories - category
+                                } else {
+                                    expandedCategories + category
+                                }
+                            }
+                        },
+                    )
+                }
+                if (expanded) {
+                    itemsIndexed(items, key = { _, item -> item.id }) { row, item ->
+                        SettingsGroupRow(row, items.size) {
+                            DictionaryRow(item, item.id in dictionaries.selected, item.id in dictionaries.applied, state.busy,
+                                cost = share(item.id, item.installed?.count ?: item.offer?.entryCount ?: 0),
+                                onSelect = { onSelect(item.id, it) }, onDownload = { item.offer?.let(onDownload) },
+                                onSource = item.sourceUrl.takeIf { it.isNotBlank() }?.let { url -> { onSource(url) } },
+                                onRemove = if (item.id in builtinIds) null else ({ onRemove(item.id) }))
+                        }
                     }
                 }
             }
@@ -236,6 +268,70 @@ fun CellDictionarySettingsPanel(
 }
 
 private const val MY_IMPORTS = "我导入的"
+
+private val CELL_CATEGORY_ORDER = listOf(
+    MY_IMPORTS,
+    "生活",
+    "城市信息大全",
+    "人文科学",
+    "娱乐",
+    "电子游戏",
+    "运动休闲",
+    CellDictionaryCatalog.AI_CATEGORY,
+    "社会科学",
+    "自然科学",
+    "工程与应用科学",
+    "医学",
+    "艺术",
+    "农林渔畜",
+)
+
+@Composable
+private fun CollapsibleCategoryHeader(
+    title: String,
+    totalCount: Int,
+    activeCount: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = if (expanded) 4.dp else 0.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onToggle)
+            .testTag("cell-category-$title"),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (activeCount > 0) "已开 $activeCount / $totalCount" else "共 $totalCount 项",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (activeCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = if (expanded) "收起$title" else "展开$title",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
 
 private data class DictionaryItem(
     val id: String, val name: String, val category: String,

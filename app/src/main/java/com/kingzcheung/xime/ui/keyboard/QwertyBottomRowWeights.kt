@@ -53,14 +53,23 @@ internal fun resolveAlignedBottomRowWeights(
     val safePanelW = panelInnerWidthDp.coerceAtLeast(1f)
     val safePanelH = panelInnerHeightDp.coerceAtLeast(1f)
     val panelCols = symbolGridGeometry(safePanelW, (safePanelH * 0.75f).coerceAtLeast(1f)).columns.toFloat()
-    val numberBottomCenter = (panelCols - 3f).coerceAtLeast(1.5f)
-    val panelBottomTotal = 3f + numberBottomCenter
-    val panelCellDp = safePanelW / panelBottomTotal
+    val compactBottom = panelCols <= 4f
+    val baseModeWeight = if (compactBottom) 0.78f else 1f
+    val baseEnterWeight = if (compactBottom) 0.84f else 1f
+    val numberBottomCenter = if (compactBottom) {
+        (panelCols - baseModeWeight * 2f - baseEnterWeight).coerceAtLeast(1.5f)
+    } else {
+        (panelCols - 3f).coerceAtLeast(1.5f)
+    }
+    val panelBottomTotal = baseModeWeight * 2f + baseEnterWeight + numberBottomCenter
+    val modeCellDp = safePanelW * (baseModeWeight / panelBottomTotal)
+    val enterCellDp = safePanelW * (baseEnterWeight / panelBottomTotal)
     val safeQwertyInner = qwertyInnerWidthDp.coerceAtLeast(1f)
 
     // 两侧贴边键按屏幕绝对边缘对齐，第 2 个键按面板单格宽度对齐。
-    val edgeAlignFrac = ((panelGutterDp + panelCellDp - qwertyGutterDp) / safeQwertyInner).coerceIn(0.08f, 0.35f)
-    val cellAlignFrac = (panelCellDp / safeQwertyInner).coerceIn(0.08f, 0.35f)
+    val edgeAlignFrac = ((panelGutterDp + modeCellDp - qwertyGutterDp) / safeQwertyInner).coerceIn(0.08f, 0.35f)
+    val cellAlignFrac = (modeCellDp / safeQwertyInner).coerceIn(0.08f, 0.35f)
+    val enterAlignFrac = ((panelGutterDp + enterCellDp - qwertyGutterDp) / safeQwertyInner).coerceIn(0.08f, 0.35f)
 
     val symFrac = when {
         !symbolVisible -> 0f
@@ -72,7 +81,7 @@ internal fun resolveAlignedBottomRowWeights(
         numberAligned -> if (!symbolVisible) edgeAlignFrac else cellAlignFrac
         else -> (bottom.mode * numberScale) / bottom.total
     }
-    val entFrac = if (enterAligned) edgeAlignFrac else (bottom.enter * enterScale) / bottom.total
+    val entFrac = if (enterAligned) enterAlignFrac else (bottom.enter * enterScale) / bottom.total
 
     val alignedSum = (if (symbolVisible && symbolAligned) symFrac else 0f) +
         (if (numberVisible && numberAligned) numFrac else 0f) +

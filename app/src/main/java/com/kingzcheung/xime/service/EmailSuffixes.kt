@@ -18,8 +18,11 @@ internal object EmailSuffixes {
         "foxmail.com", "icloud.com", "hotmail.com", "sina.com", "yahoo.com",
     )
 
-    // 邮箱名（字母、数字和 . _ % + -）+ @（中文符号面板给全角 ＠）+ 已经打了的一段后缀，都在光标前的最后。
-    private val pattern = Regex("[A-Za-z0-9._%+-]+([@＠])([A-Za-z0-9.-]*)$")
+    // @（中文符号面板给全角 ＠）+ 已经打了的一段后缀，都在光标前的最后；空打 @ 或中文后打 @ 同样给后缀。
+    private val pattern = Regex("([@＠])([A-Za-z0-9.-]*)$")
+
+    // 光标前带 ASCII 邮箱名（abc@…）：中文模式下才在紧接着打字母时把字母当作后缀筛选，避免拦截 @ 后的中文拼音输入。
+    private val mailboxPattern = Regex("[A-Za-z0-9._%+-]+([@＠])([A-Za-z0-9.-]*)$")
 
     /** 中文键盘的句号键、全角点：给着后缀时接着打的点按半角 . 上屏。 */
     val DOTS = setOf(".", "。", "．")
@@ -52,9 +55,15 @@ internal object EmailSuffixes {
         return match.groupValues[1] + typed to "@" + domain
     }
 
-    /** 接着打 [next] 后还有对得上的后缀（[before] 是光标前的文字）。 */
-    fun continues(before: CharSequence?, next: String): Boolean =
-        typedDomain(before)?.let { matching(it + next).isNotEmpty() } == true
+    /** 接着打 [next] 后还有对得上的后缀（[before] 是光标前的文字）。空打或中文后打 @ 时不拦截首字母，避免影响中文输入。 */
+    fun continues(before: CharSequence?, next: String): Boolean {
+        val typed = typedDomain(before) ?: return false
+        if (typed.isEmpty() && next.length == 1 && (next[0] in 'a'..'z' || next[0] in 'A'..'Z') &&
+            (before == null || !mailboxPattern.containsMatchIn(before))) {
+            return false
+        }
+        return matching(typed + next).isNotEmpty()
+    }
 
     /** 候选栏上现在是邮箱后缀（不是英文补全或中文联想）。 */
     fun isSuggestionList(words: List<String>): Boolean = words.isNotEmpty() && words.all { it in DOMAINS }

@@ -12,6 +12,7 @@ import com.kingzcheung.xime.plugin.core.api.ClipboardSyncPlugin
 import com.kingzcheung.xime.plugin.core.sync.ClipboardSyncSession
 import com.kingzcheung.xime.plugin.core.sync.SyncClipboardPort
 import com.kingzcheung.xime.plugin.core.sync.SyncClipboardSnapshot
+import com.kingzcheung.xime.util.FileLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -123,10 +124,11 @@ class ClipboardSyncBridge(
             retryDelaysMs = if (mesh) longArrayOf(30_000, 120_000, 600_000) else null)
         systemClipboard.addPrimaryClipChangedListener(listener)
         if (mesh) {
-            ClipboardRelayChannel.attach(appContext, clipboardManager)
-            noteLocal(port.read())
-            // 收起键盘时也要能收到对方推来的内容。
+            // 收起键盘时也要能收到对方推来的内容。先开接收端口：后面网盘那一步出错也不能让局域网同步跟着停。
             DeviceHost.setReceiving(true)
+            try { ClipboardRelayChannel.attach(appContext, clipboardManager) }
+            catch (e: Exception) { FileLogger.w("ClipboardSync", "relay attach failed (${e.javaClass.simpleName})") }
+            noteLocal(port.read())
             WindowsDevices.onCatchUp = { pullOnce() }
             pollingWatch = scope.launch { WindowsDevices.needsPolling.collect { wake.trySend(Unit) } }
         }

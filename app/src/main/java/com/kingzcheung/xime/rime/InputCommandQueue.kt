@@ -23,13 +23,17 @@ class InputCommandQueue(
     private val nanoTime: () -> Long = System::nanoTime,
     private val reportFailure: ((Throwable) -> Unit)? = null,
     private val reportSample: (InputCommandSample) -> Unit = {},
+    private val onSubmit: () -> Unit = {},
 ) : AutoCloseable {
     private val lifetime = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + lifetime + dispatcher)
     private data class Entry(val turn: CompletableDeferred<Unit>, val job: Job)
     private val jobs = Channel<Entry>(Channel.UNLIMITED)
     private val pending = java.util.concurrent.atomic.AtomicInteger()
+    private val active = java.util.concurrent.atomic.AtomicInteger()
     val hasPendingCommands: Boolean get() = pending.get() != 0
+    /** 队列中还有尚未轮到执行的后续命令（不含正在执行的当前命令）。 */
+    val hasQueuedCommands: Boolean get() = pending.get() > active.get()
 
     private suspend fun <T> measured(enqueued: Long, kind: String, meter: LongArray, block: suspend () -> T): T {
         val started = nanoTime()
@@ -46,8 +50,13 @@ class InputCommandQueue(
     init {
         scope.launch {
             for (entry in jobs) {
+                active.incrementAndGet()
                 entry.turn.complete(Unit)
-                entry.job.join()
+                try {
+                    entry.job.join()
+                } finally {
+                    active.decrementAndGet()
+                }
             }
         }
     }
@@ -57,6 +66,7 @@ class InputCommandQueue(
         kind: String = "other",
         block: suspend CoroutineScope.() -> Unit,
     ): Job {
+        onSubmit()
         val turn = CompletableDeferred<Unit>()
         val enqueued = nanoTime()
         val meter = LongArray(1)

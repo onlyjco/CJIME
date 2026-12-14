@@ -11,6 +11,8 @@ import androidx.compose.ui.geometry.Rect
 internal class ShiftSlideTargets(
     private val candidates: CandidateDropTargets = CandidateDropTargets.shared,
     private val ctrlLetterOf: (Char) -> Char? = { it.lowercaseChar().takeIf { c -> c in 'a'..'z' } },
+    /** 键盘自己 remember 的键区节点；有它时 [keyboardBounds] 现量，不靠这份换新后的布局回调（见 [KeyboardArea]）。 */
+    private val area: KeyboardArea? = null,
 ) {
     /** [ctrl]：按住 !@# 拖到这里松手发 Ctrl+几；null 的键（俄语 х、ñ、候选）按住 !@# 时不是目标。 */
     data class Target(val key: String, val bounds: Rect, val ctrl: Char? = null, val commit: () -> Unit)
@@ -18,7 +20,16 @@ internal class ShiftSlideTargets(
     private val targets = mutableMapOf<Any, List<Target>>()
     /** 只在按住符号键当 Ctrl 时才算目标的键（九键数字键）；按住 Shift 拖过去不算。 */
     private val ctrlOnly = mutableSetOf<Any>()
-    var keyboardBounds: Rect = Rect.Zero
+    private var cachedKeyboardBounds: Rect = Rect.Zero
+    /** 键区位置，和拖线、字母格同一套坐标：有 [area] 时按这一刻现量，否则用 [track] 或直接赋值记下的值。 */
+    var keyboardBounds: Rect
+        get() = area?.bounds() ?: cachedKeyboardBounds
+        set(value) { cachedKeyboardBounds = value }
+    /** 键区布局回调：记下位置，并让 [area]（跨方案保留）跟上这个节点。 */
+    fun track(node: androidx.compose.ui.layout.LayoutCoordinates, space: KeyDragSpace) {
+        area?.track(node, space)
+        cachedKeyboardBounds = space.bounds(node)
+    }
     var hovered by mutableStateOf<Target?>(null)
         private set
     var drag by mutableStateOf<Drag?>(null)
@@ -42,15 +53,30 @@ internal class ShiftSlideTargets(
     var ctrlFaces by mutableStateOf(false)
         private set
     private var ctrlShortcut: ((Char) -> Unit)? = null
+    private var ctrlOwner: Any? = null
     /** 这次按住符号键已经用另一根手指点过字母：松手不再当点按打开符号。 */
     var ctrlUsed = false
         private set
-    fun beginCtrl(shortcut: (Char) -> Unit) {
+    fun beginCtrl(shortcut: (Char) -> Unit) = beginCtrl(this, shortcut)
+
+    fun beginCtrl(owner: Any, shortcut: (Char) -> Unit) {
         ctrl = true
         ctrlFaces = false
         ctrlShortcut = shortcut
+        ctrlOwner = owner
         ctrlUsed = false
         SpaceCursorShift.ctrlHolder = this
+    }
+    /** 仅当 [owner] 仍是当前 Ctrl 持有者时结束 Ctrl 会话，避免双 Ctrl 键重叠按放时互相误清。 */
+    fun finishCtrl(owner: Any = this) {
+        if (ctrlOwner !== owner) return
+        clearDrag()
+        dragging = false
+        ctrl = false
+        ctrlFaces = false
+        ctrlShortcut = null
+        ctrlOwner = null
+        if (SpaceCursorShift.ctrlHolder === this) SpaceCursorShift.ctrlHolder = null
     }
     /** 按满时限：字母键渐变成快捷键键面；不在按住符号键时什么都不做。 */
     fun showCtrlFaces() {
@@ -105,11 +131,19 @@ internal class ShiftSlideTargets(
     }
 
     /**
-     * 回车键的位置：按住符号键拖到回车上松手发 Ctrl+回车（按键名走 Ctrl 那条路）；
+     * 回车键的位置：按住符号/数字键拖到回车上松手发 Ctrl+回车（按键名走 Ctrl 那条路）；
      * 从 Shift 拖到回车上松手是 Shift+回车，换行（[shiftEnter]，用户 11-04）。
+     * 当回车 Ctrl 绑定为不触发时 [ctrlEnabled] 传 false，仅保留 Shift+回车换行。
      */
-    fun putEnter(id: Any, bounds: Rect, shiftEnter: () -> Unit = {}) {
-        targets[id] = listOf(Target(ENTER_KEY, bounds, com.kingzcheung.xime.keyboard.CtrlShortcuts.ENTER, shiftEnter))
+    fun putEnter(id: Any, bounds: Rect, ctrlEnabled: Boolean = true, shiftEnter: () -> Unit = {}) {
+        targets[id] = listOf(
+            Target(
+                ENTER_KEY,
+                bounds,
+                if (ctrlEnabled) com.kingzcheung.xime.keyboard.CtrlShortcuts.ENTER else null,
+                shiftEnter,
+            )
+        )
     }
 
     /**
@@ -117,6 +151,14 @@ internal class ShiftSlideTargets(
      */
     fun putSpace(id: Any, bounds: Rect) {
         targets[id] = listOf(Target("SPACE", bounds, com.kingzcheung.xime.keyboard.CtrlShortcuts.SPACE) {})
+        ctrlOnly += id
+    }
+
+    /**
+     * 删除键位置：按住 Ctrl 源键拖到删除键上松手触发 Ctrl + 删除（默认按词删除或自定义绑定）。
+     */
+    fun putBackspace(id: Any, bounds: Rect) {
+        targets[id] = listOf(Target(BACKSPACE_KEY, bounds, com.kingzcheung.xime.keyboard.CtrlShortcuts.BACKSPACE) {})
         ctrlOnly += id
     }
 
@@ -214,6 +256,8 @@ internal class ShiftSlideTargets(
         const val SLIDE_KEY = "slide"
         /** 回车目标的 key：一个字符，符号键松手时按 Ctrl+这个字符发出（[com.kingzcheung.xime.keyboard.CtrlShortcuts.ENTER]）。 */
         val ENTER_KEY = com.kingzcheung.xime.keyboard.CtrlShortcuts.ENTER.toString()
+        /** 删除目标的 key：一个字符，符号键松手时按 Ctrl+这个字符发出（[com.kingzcheung.xime.keyboard.CtrlShortcuts.BACKSPACE]）。 */
+        val BACKSPACE_KEY = com.kingzcheung.xime.keyboard.CtrlShortcuts.BACKSPACE.toString()
     }
 
     fun move(shiftBounds: Rect, pointer: Offset): Target? {
@@ -241,6 +285,7 @@ internal class ShiftSlideTargets(
         ctrl = false
         ctrlFaces = false
         ctrlShortcut = null
+        ctrlOwner = null
         if (SpaceCursorShift.ctrlHolder === this) SpaceCursorShift.ctrlHolder = null
     }
     fun clearDrag() {

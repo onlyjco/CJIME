@@ -81,7 +81,8 @@ class AssociationHideButtonTest {
 
     @androidx.compose.runtime.Composable
     private fun Bar(state: CandidateBarState, theme: String = "soft_blue", dark: Boolean = false, glass: Boolean = false,
-                    expanded: Boolean = false, onOpen: () -> Unit = {}, onHide: () -> Unit = {}, onBack: () -> Unit = {}) {
+                    expanded: Boolean = false, onOpen: () -> Unit = {}, onHide: () -> Unit = {}, onBack: () -> Unit = {},
+                    onClearAssociation: () -> Unit = {}) {
         val palette = resolveKeyboardPalette(theme, dark)
         val config = FrostedGlassConfig.defaults(dark, enabled = glass)
         Box(Modifier.width(400.dp).height(44.dp)
@@ -97,11 +98,32 @@ class AssociationHideButtonTest {
                     visuals = CandidateBarVisuals(Color.Transparent, palette.candidateText,
                         if (dark) Color(0xFF3C4043) else Color(0xFFDADCE0), palette.accent, palette.selectedText, dark, palette.key),
                     callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = {}, onShowMoreCandidates = onOpen,
-                        onClearAssociation = {}, onHideKeyboard = onHide, onBack = onBack, onLogoClick = {}),
+                        onClearAssociation = onClearAssociation, onHideKeyboard = onHide, onBack = onBack, onLogoClick = {}),
                     showPreeditPreview = false,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+    }
+
+    @Test fun expandButtonBecomesCancelAssociationWhenSwitchEnabled() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        KeyboardThemes.initFromConfig(ctx)
+        com.kingzcheung.xime.settings.SettingsPreferences.setAssociationExpandAsCancel(ctx, true)
+        val actions = mutableListOf<String>()
+        try {
+            rule.setContent {
+                Column {
+                    Bar(association, onOpen = { actions += "open-assoc" }, onClearAssociation = { actions += "clear-assoc" })
+                    Bar(composing, onOpen = { actions += "open-composing" }, onClearAssociation = { actions += "clear-composing" })
+                }
+            }
+            rule.waitForIdle()
+            rule.onNodeWithTag("association-expand-cancel").performClick()
+            rule.onNodeWithTag("candidate-expansion").performClick()
+            assertEquals(listOf("clear-assoc", "open-composing"), actions)
+        } finally {
+            com.kingzcheung.xime.settings.SettingsPreferences.setAssociationExpandAsCancel(ctx, false)
         }
     }
 

@@ -95,12 +95,18 @@ object RimeConfigHelper {
     suspend fun applySchemaChanges(context: Context): Boolean {
         val before = SettingsPreferences.getDeploymentHash(context)
         val wasDone = SettingsPreferences.isDeploymentDone(context)
+        val startedAt = android.os.SystemClock.elapsedRealtime()
         val usable = preparationMutex.withLock {
+            val lockedAt = android.os.SystemClock.elapsedRealtime()
             preparedInProcess = false
             val (user, shared) = initializeRimeDataAsync(context)
+            val dataAt = android.os.SystemClock.elapsedRealtime()
             RimeEngine.getInstance().initialize(user, shared)
+            val initAt = android.os.SystemClock.elapsedRealtime()
             val usable = ensureDeployment(context) || (retryWithoutCellEnglish(context) && ensureDeployment(context)) ||
             (addBuiltinWhenNothingCompiles(context) && ensureDeployment(context))
+            FileLogger.w(TAG, "applySchemaChanges: wait=${lockedAt - startedAt}ms data=${dataAt - lockedAt}ms " +
+                "init=${initAt - dataAt}ms deploy=${android.os.SystemClock.elapsedRealtime() - initAt}ms usable=$usable")
             preparedInProcess = usable
             usable
         }
@@ -453,9 +459,12 @@ object RimeConfigHelper {
             val currentHash = computeDeploymentHash(context)
             val storedHash = SettingsPreferences.getDeploymentHash(context)
             val hashMs = android.os.SystemClock.elapsedRealtime() - hashStartedAt
+            // 部署只写 build/，不改这些输入：哈希、分方案摘要各算一次，存的时候直接用，不再把词典整个读两三遍。
+            // 用部署前算的值也更稳：部署期间设置页又改了文件时，存的是旧哈希，下次照样会重新部署。
+            val parts by lazy { deploymentParts(context) }
             if (damaged.isEmpty() && currentHash.isNotEmpty() && currentHash == storedHash && deploymentUsable(context)) {
                 // 升级前部署的还没有分方案摘要：补存一次，下次启停方案就能走快路。
-                if (storedDeploymentParts(context) == null) storeDeploymentParts(context)
+                if (storedDeploymentParts(context) == null) storeDeploymentParts(context, parts)
                 SettingsPreferences.setDeploymentDone(context, true)
                 return true
             }
@@ -466,7 +475,7 @@ object RimeConfigHelper {
             val engine = RimeEngine.getInstance()
             var deployed: Boolean
             // 只启停了方案、或只改了留着的方案的补丁：快路只重编方案列表和新开、改了的方案，几秒内完；不行再走下面原来的部署。
-            val quick = if (buildExists && damaged.isEmpty()) quickSchemaListChange(context) else null
+            val quick = if (buildExists && damaged.isEmpty()) quickSchemaListChange(context, parts) else null
             val quickStartedAt = android.os.SystemClock.elapsedRealtime()
             val quickDone = quick != null && engine.deploySchemaListChange(quick.added + quick.changed) &&
                 (quick.added + quick.changed).all { missingBuildArtifact(buildDir, it) == null }
@@ -503,6 +512,14 @@ object RimeConfigHelper {
                 SettingsPreferences.setDeploymentDone(context, false)
                 return recordProblem(context, "部署失败：词库编译未完成" + storageHint(context), usable = false)
             }
+            // 双拼辅助码词表是依赖方案（不在 schema_list 里）：若增量/快路部署未编出其 table.bin，显式补编一次，
+            // 避免「辅」按钮出现但输入形码后 search.lua 查空表导致候选全空。
+            val auxCode = com.kingzcheung.xime.settings.SpellingPatches.auxCode(context)
+            if (auxCode != null && File(context.filesDir, "rime/${auxCode.schemaId}.schema.yaml").isFile &&
+                missingBuildArtifact(buildDir, auxCode.schemaId) != null) {
+                FileLogger.w(TAG, "Aux code table ${auxCode.schemaId} missing after deploy, compiling explicitly")
+                engine.deploySchemaListChange(listOf(auxCode.schemaId))
+            }
             var usable = deploymentUsable(context)
             // 部署完列表还是少了启用的方案：再重编一次列表、整个部署一遍（会话先关掉），只试这一次。
             if (schemaProblems(context).containsValue(NOT_IN_LIST) && dropCompiledSchemaList(context, "still stale after deploy")) {
@@ -510,7 +527,7 @@ object RimeConfigHelper {
                 usable = deployed && deploymentUsable(context)
             }
             if (usable) {
-                storeDeploymentHash(context)
+                storeDeploymentHash(context, currentHash, parts)
                 SettingsPreferences.setDeploymentDone(context, true)
                 return true
             }
@@ -592,11 +609,14 @@ object RimeConfigHelper {
         initializeRimeDataAsync(context)
     }
 
-    fun storeDeploymentHash(context: Context) {
-        val hash = computeDeploymentHash(context)
+    fun storeDeploymentHash(
+        context: Context,
+        hash: String = computeDeploymentHash(context),
+        parts: Map<String, String> = deploymentParts(context),
+    ) {
         if (hash.isNotEmpty()) {
             SettingsPreferences.setDeploymentHash(context, hash)
-            storeDeploymentParts(context)
+            storeDeploymentParts(context, parts)
             SettingsPreferences.getPrefsPublic(context).edit().putLong(DEPLOYMENT_HASH_AT, System.currentTimeMillis()).apply()
         }
     }
@@ -699,7 +719,11 @@ object RimeConfigHelper {
     internal fun hasRequiredBuildArtifacts(context: Context): Boolean {
         val build = File(context.filesDir, "rime/build")
         val enabled = SchemaManager.getEnabledSchemas(context)
-        return enabled.isNotEmpty() && enabled.all { missingBuildArtifact(build, it) == null }
+        if (enabled.isEmpty() || !enabled.all { missingBuildArtifact(build, it) == null }) return false
+        val auxCode = com.kingzcheung.xime.settings.SpellingPatches.auxCode(context)
+        if (auxCode != null && File(context.filesDir, "rime/${auxCode.schemaId}.schema.yaml").isFile &&
+            missingBuildArtifact(build, auxCode.schemaId) != null) return false
+        return true
     }
 
     /** 方案没编译出来时返回缺的是什么（给用户看的一句），齐全时返回 null。 */
@@ -774,8 +798,8 @@ object RimeConfigHelper {
         return parts
     }
 
-    private fun storeDeploymentParts(context: Context) {
-        val json = org.json.JSONObject().apply { deploymentParts(context).forEach { (key, value) -> put(key, value) } }
+    private fun storeDeploymentParts(context: Context, parts: Map<String, String> = deploymentParts(context)) {
+        val json = org.json.JSONObject().apply { parts.forEach { (key, value) -> put(key, value) } }
         SettingsPreferences.getPrefsPublic(context).edit().putString(DEPLOYMENT_PARTS, json.toString()).apply()
     }
 
@@ -786,7 +810,7 @@ object RimeConfigHelper {
     }.getOrNull()
 
     /** 哈希变了但只启停了方案：返回要做的；还有别的变化（词典、方案文件、default 的其他设置）返回 null，走原来的部署。 */
-    private fun quickSchemaListChange(context: Context): SchemaListChange? {
+    private fun quickSchemaListChange(context: Context, now: Map<String, String> = deploymentParts(context)): SchemaListChange? {
         val stored = storedDeploymentParts(context) ?: return null
         val rimeDir = File(context.filesDir, "rime")
         val build = File(rimeDir, "build")
@@ -796,13 +820,13 @@ object RimeConfigHelper {
             val newestSource = listOf("$id.schema.yaml", "$id.custom.yaml").maxOf { File(rimeDir, it).lastModified() }
             return output.isFile && output.lastModified() >= newestSource && missingBuildArtifact(build, id) == null
         }
-        val now = deploymentParts(context)
         // 别的方案用 __include/__patch 引了这个方案的内容（xxx.schema:/…）时，改它要连引它的一起重编：交给原来的部署。
         val texts = (now.keys - SHARED_PART).associateWith { id ->
             listOf("$id.schema.yaml", "$id.custom.yaml").joinToString("\n") { File(rimeDir, it).takeIf { f -> f.isFile }?.readText().orEmpty() }
         }
         return schemaListChange(stored, now, { id ->
-            File(rimeDir, "$id.schema.yaml").takeIf { it.isFile }?.let { schemaDependencies(it.readText()) }.orEmpty()
+            (File(rimeDir, "$id.schema.yaml").takeIf { it.isFile }?.let { schemaDependencies(it.readText()) }.orEmpty() +
+                File(rimeDir, "$id.custom.yaml").takeIf { it.isFile }?.let { customDependencies(it.readText()) }.orEmpty()).distinct()
         }, ::compiled) { id -> texts.any { (other, text) -> other != id && ("$id.schema:" in text || "$id.custom:" in text) } }
             .also { change ->
                 // 进共享日志：快路没走时是哪部分变了（"" 是词典、default 等共用部分），查「为什么又整个部署」。
@@ -843,6 +867,34 @@ object RimeConfigHelper {
         return lines.drop(header + 1).takeWhile { it.isBlank() || it.takeWhile { c -> c == ' ' }.length > indent ||
             it.trimStart().startsWith("-") && it.takeWhile { c -> c == ' ' }.length >= indent }
             .mapNotNull { Regex("""^\s*-\s*["']?([^"'#\s]+)""").find(it)?.groupValues?.get(1) }
+    }
+
+    /**
+     * 纯函数：`<id>.custom.yaml` 补丁里新增的 `schema/dependencies` 或 `schema/dependencies/+`
+     *（例如开启双拼辅助码时写入的 `cyime_aux_zrm` / `cyime_aux_flypy`），避免快路部署漏编译新依赖词表。
+     */
+    internal fun customDependencies(customText: String): List<String> {
+        val found = linkedSetOf<String>()
+        val inlineRe = Regex("""(?m)^\s*["']?schema/dependencies(?:/\+)?["']?\s*:\s*\[([^\]]*)]""")
+        for (m in inlineRe.findAll(customText)) {
+            m.groupValues[1].split(',').map { it.trim().trim('"', '\'') }.filter { it.isNotEmpty() }.forEach { found += it }
+        }
+        val scalarRe = Regex("""(?m)^\s*["']?schema/dependencies/@(?:next|after last)["']?\s*:\s*["']?([^"'#\s\[]+)""")
+        for (m in scalarRe.findAll(customText)) {
+            m.groupValues[1].trim().takeIf { it.isNotEmpty() }?.let { found += it }
+        }
+        val lines = customText.lines()
+        val headerRe = Regex("""^\s*["']?schema/dependencies(?:/\+)?["']?\s*:\s*(#.*)?$""")
+        for (idx in lines.indices) {
+            if (!headerRe.matches(lines[idx])) continue
+            val indent = lines[idx].takeWhile { it == ' ' }.length
+            lines.drop(idx + 1).takeWhile { line ->
+                line.isBlank() || line.takeWhile { c -> c == ' ' }.length > indent ||
+                    (line.trimStart().startsWith("-") && line.takeWhile { c -> c == ' ' }.length >= indent)
+            }.mapNotNull { Regex("""^\s*-\s*["']?([^"'#\s]+)""").find(it)?.groupValues?.get(1) }
+                .forEach { found += it }
+        }
+        return found.toList()
     }
 
     /**

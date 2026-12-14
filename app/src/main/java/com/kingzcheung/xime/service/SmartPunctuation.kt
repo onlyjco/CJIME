@@ -43,7 +43,8 @@ internal object SmartPunctuation {
             when (c) {
                 '。', '｡', '·', '・' -> out.append('.')
                 '，' -> out.append(',')
-                '、', '､' -> out.append('\\')
+                // 中文顿号（如 1、 / A、B）保持原样，不转为反斜杠 \
+                '、', '､' -> out.append(c)
                 '？' -> out.append('?')
                 '！' -> out.append('!')
                 '：' -> out.append(':')

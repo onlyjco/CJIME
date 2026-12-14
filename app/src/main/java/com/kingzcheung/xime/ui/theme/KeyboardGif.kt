@@ -33,19 +33,23 @@ internal val LocalKeyboardGif = staticCompositionLocalOf<KeyboardGif?> { null }
 internal fun rememberKeyboardGif(background: BackgroundConfig?, dark: Boolean, running: Boolean): KeyboardGif? {
     if (!CustomImageTheme.isCustomImage(background) || background == null) return null
     val src = (if (dark) background.srcDark ?: background.src else background.src)
-        ?.takeIf { it.endsWith(".gif", ignoreCase = true) } ?: return null
+        ?.takeIf { it.endsWith(".gif", ignoreCase = true) || it.endsWith(".webp", ignoreCase = true) }
+        ?: return null
     val context = LocalContext.current.applicationContext
     var gif by remember(context, src) { mutableStateOf<KeyboardGif?>(null) }
     LaunchedEffect(context, src) {
         gif = withContext(Dispatchers.IO) {
             try {
                 val file = themeImageFile(context, src) ?: return@withContext null
+                if (com.kingzcheung.xime.settings.StudioSkinImageManager.detectAnimatedFile(file) == null) {
+                    return@withContext null
+                }
                 val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) as? AnimatedImageDrawable
                     ?: return@withContext null
                 drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
                 KeyboardGif(src, drawable)
             } catch (_: Exception) {
-                null // 单帧 GIF 或平台解码器不支持时，保留原来的静态背景路径。
+                null // 单帧 GIF/WebP 或平台解码器不支持时，保留原来的静态背景路径。
             }
         }
     }

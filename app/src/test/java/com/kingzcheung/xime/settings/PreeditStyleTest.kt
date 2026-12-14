@@ -25,15 +25,7 @@ class PreeditStyleTest {
         assertTrue("拼音编辑栏本身默认照旧打开", SettingsPreferences.showPreeditPreview(app))
     }
 
-    @Test fun oldInsideKeyboardSwitchIsKept() {
-        prefs.edit().putBoolean(SettingsPreferences.KEY_INLINE_PREEDIT_PREVIEW, true).commit()
-        assertEquals(SettingsPreferences.PREEDIT_STYLE_LEFT, SettingsPreferences.preeditStyle(app))
-        prefs.edit().putBoolean(SettingsPreferences.KEY_INLINE_PREEDIT_PREVIEW, false).commit()
-        assertEquals("亲手关过的是气泡", SettingsPreferences.PREEDIT_STYLE_BUBBLE, SettingsPreferences.preeditStyle(app))
-    }
-
-    @Test fun chosenStyleWinsOverTheOldSwitch() {
-        prefs.edit().putBoolean(SettingsPreferences.KEY_INLINE_PREEDIT_PREVIEW, true).commit()
+    @Test fun chosenStylePersistsAndRejectsInvalidValues() {
         SettingsPreferences.setPreeditStyle(app, SettingsPreferences.PREEDIT_STYLE_LINE)
         assertEquals(SettingsPreferences.PREEDIT_STYLE_LINE, SettingsPreferences.preeditStyle(app))
         SettingsPreferences.setPreeditStyle(app, "nonsense")
@@ -41,12 +33,12 @@ class PreeditStyleTest {
     }
 
     @Test fun resolveTable() {
-        assertEquals(SettingsPreferences.PREEDIT_STYLE_BUBBLE, SettingsPreferences.resolvePreeditStyle(null, null))
-        assertEquals(SettingsPreferences.PREEDIT_STYLE_LEFT, SettingsPreferences.resolvePreeditStyle(null, true))
-        assertEquals(SettingsPreferences.PREEDIT_STYLE_BUBBLE, SettingsPreferences.resolvePreeditStyle(null, false))
-        assertEquals(SettingsPreferences.PREEDIT_STYLE_BUBBLE, SettingsPreferences.resolvePreeditStyle("bubble", true))
-        assertEquals(SettingsPreferences.PREEDIT_STYLE_BUBBLE, SettingsPreferences.resolvePreeditStyle("x", null))
-        assertEquals(SettingsPreferences.PREEDIT_STYLE_LINE, SettingsPreferences.resolvePreeditStyle("line", false))
+        assertEquals(SettingsPreferences.PREEDIT_STYLE_BUBBLE, SettingsPreferences.resolvePreeditStyle(null))
+        assertEquals(SettingsPreferences.PREEDIT_STYLE_DOCKED, SettingsPreferences.resolvePreeditStyle(SettingsPreferences.PREEDIT_STYLE_LEFT))
+        assertEquals(SettingsPreferences.PREEDIT_STYLE_DOCKED, SettingsPreferences.resolvePreeditStyle(SettingsPreferences.PREEDIT_STYLE_DOCKED))
+        assertEquals(SettingsPreferences.PREEDIT_STYLE_BUBBLE, SettingsPreferences.resolvePreeditStyle("bubble"))
+        assertEquals(SettingsPreferences.PREEDIT_STYLE_BUBBLE, SettingsPreferences.resolvePreeditStyle("x"))
+        assertEquals(SettingsPreferences.PREEDIT_STYLE_LINE, SettingsPreferences.resolvePreeditStyle("line"))
     }
 
     @Test fun correctionMarksBesideCandidatesDefaultOnSavedKept() {

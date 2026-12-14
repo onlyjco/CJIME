@@ -27,6 +27,10 @@ std::map<std::string, std::shared_ptr<const T9NgramModel>>& OpenModels() {
   static std::map<std::string, std::shared_ptr<const T9NgramModel>> models;
   return models;
 }
+unsigned& OpenGeneration() {
+  static unsigned generation = 0;
+  return generation;
+}
 }  // namespace
 
 void T9NgramModel::ReleaseResidentPages() {
@@ -43,6 +47,12 @@ void T9NgramModel::ClearCache() {
   // Live translations keep their own shared_ptr alive; clearing the cache only drops
   // remembered handles/nulls so the next lookup maps any newly installed or switched file.
   OpenModels().clear();
+  ++OpenGeneration();
+}
+
+unsigned T9NgramModel::Generation() {
+  std::lock_guard<std::mutex> lock(OpenMutex());
+  return OpenGeneration();
 }
 
 std::shared_ptr<const T9NgramModel> T9NgramModel::Open(const std::string& path) {

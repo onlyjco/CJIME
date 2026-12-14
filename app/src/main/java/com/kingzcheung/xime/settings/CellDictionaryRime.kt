@@ -24,7 +24,10 @@ object CellDictionaryRime {
         CellDictionaryStore.digest(dictionary.toByteArray()).take(16)
 
     /** Add/remove only our marked append patch, retaining every existing pack and other setting. */
-    internal fun patch(original: String, pack: String?, english: CellDictionaryEnglish.Kind? = null): String {
+    internal fun patch(original: String, pack: String?, english: CellDictionaryEnglish.Kind? = null): String =
+        patch(original, pack, english?.let(CellDictionaryEnglish::targetFor))
+
+    internal fun patch(original: String, pack: String?, english: CellDictionaryEnglish.Target?): String {
         val beginCount = original.lineSequence().count { it.trim() == START }
         val endCount = original.lineSequence().count { it.trim() == END }
         require(beginCount == endCount && beginCount <= 1) { "词库配置标记损坏，请检查方案自定义文件" }
@@ -37,7 +40,7 @@ object CellDictionaryRime {
         require(map?.node("translator/packs/+") == null && map?.node("translator/packs/@next") == null) {
             "方案已自定义追加词库，暂不能自动合并；原配置已保留"
         }
-        val englishLines = english?.let { kind -> CellDictionaryEnglish.patchLines(kind) { map?.node(it) != null } }
+        val englishLines = english?.let { target -> CellDictionaryEnglish.patchLines(target) { map?.node(it) != null } }
         require(english == null || englishLines != null) { "方案已自定义追加翻译器，暂不能自动合并英文词；原配置已保留" }
         // user_* also satisfies the legacy T9 pack validator; the file already exists before deployment.
         return withBlock(base, listOf("\"translator/packs/+\": [\"$pack\"]") + englishLines.orEmpty())
@@ -104,9 +107,9 @@ object CellDictionaryRime {
 
     data class Binding(val schemaId: String, val pack: String)
 
-    private fun englishKind(schema: SchemaMeta, words: List<String>): CellDictionaryEnglish.Kind? =
-        CellDictionaryEnglish.kind(schema.toSchemaInfo().profile.layout.kind)
-            ?.takeIf { kind -> words.any { CellDictionaryEnglish.code(kind, it) != null } }
+    private fun englishTarget(schema: SchemaMeta, words: List<String>): CellDictionaryEnglish.Target? =
+        CellDictionaryEnglish.target(schema.toSchemaInfo().profile, schema.schemaId)
+            ?.takeIf { target -> words.any { CellDictionaryEnglish.code(target, it) != null } }
 
     /** Plan all patches before writing anything, so an unsupported custom config cannot half-apply. */
     internal fun prepare(rimeDir: File, store: CellDictionaryStore, schemas: List<SchemaMeta>, ids: Set<String>,
@@ -147,7 +150,7 @@ object CellDictionaryRime {
             // the user's dictionary override without the replaceable block first.
             // Only online words, no cell dictionary chosen: a schema whose own config cannot take the pack is
             // skipped instead of failing every schema (the user never asked for a pack there).
-            val english = englishKind(schema, englishWords)
+            val english = englishTarget(schema, englishWords)
             val (pack, patched) = try {
                 val name = packName(dictionary(source, patch(original, null)))
                 name to patch(original, name, english)

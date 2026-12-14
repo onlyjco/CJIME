@@ -57,9 +57,13 @@ data class KeyboardCallbacks(
     val onSentenceDragPreview: ((com.kingzcheung.xime.service.SentenceEditSession?) -> Unit)? = null,
     val onEndSentencePreview: ((com.kingzcheung.xime.service.SentenceEditSession, Boolean) -> Unit)? = null,
     val onPrepareEmptySentenceClear: ((com.kingzcheung.xime.service.SentenceEditSession, (Boolean) -> Unit) -> Unit)? = null,
-    var onT9RefreshAfterPreeditEdit: (() -> Unit)? = null,
     /** Installed by the visible editor; the IME service consumes Back before hiding. */
     var onDismissPreeditEditor: (() -> Unit)? = null,
+    /**
+     * 用户主动关闭拼音编辑条（点 ×、返回键）：先将光标归回编码末尾再关，
+     * 避免关闭后视觉或引擎光标停留在编码中间导致后续输入位置错乱。
+     */
+    var onExitPreeditEditor: (() -> Unit)? = null,
     var onPreeditKeyInput: ((String) -> Boolean)? = null,
     val isExternalPreeditKey: ((String) -> Boolean)? = null,
     var onSentenceGlideCode: ((String) -> Boolean)? = null,
@@ -68,6 +72,8 @@ data class KeyboardCallbacks(
     var onCommitFirstStrokeCandidateForSymbol: (() -> Boolean)? = null,
     /** Touch cursor gestures can enter preedit editing; physical arrows never call this. */
     var onPreeditCursorMove: ((String) -> Boolean)? = null,
+    /** Sync active overlay-edit handlers into Service's session-guarded CompositionEditHost (null on dispose). */
+    val onSyncCompositionEditHost: ((com.kingzcheung.xime.service.CompositionEditHost.Registration?) -> Unit)? = null,
     val onLivePreeditEdit: ((com.kingzcheung.xime.rime.PinyinEditSession, String?, Int?, String?, (com.kingzcheung.xime.rime.PinyinEditSession?) -> Unit) -> Unit)? = null,
     // 长按候选删除自造词：index 为候选栏显示索引（候选栏→服务层透传）
     val onCandidateDelete: ((Int) -> Unit)? = null,
@@ -104,6 +110,8 @@ data class KeyboardCallbacks(
     val onAssociationSelect: ((Int) -> Unit)? = null,
     val canForgetAssociation: ((String) -> Boolean)? = null,
     val onAssociationDelete: ((String) -> Unit)? = null,
+    val englishAssociationPinPlaces: ((String) -> IntArray?) = { null },
+    val onEnglishAssociationPin: ((String, Int?) -> Unit)? = null,
     val onClearAssociation: (() -> Unit)? = null,
     val onToggleDarkMode: (() -> Unit)? = null,
     val onClipboard: (() -> Unit)? = null,
@@ -140,9 +148,13 @@ data class KeyboardCallbacks(
     val onVoiceStickyToggle: (() -> Unit)? = null,
     val onVoiceHoldStart: (() -> Unit)? = null,
     val onVoiceHoldEnd: (() -> Unit)? = null,
+    val onVoiceHoldEndAutoSend: ((Boolean) -> Unit)? = null,
     val onVoiceHoldCancel: (() -> Unit)? = null,
     val onVoiceNormalLock: (() -> Unit)? = null,
     val onVoiceContinuousLock: (() -> Unit)? = null,
+    val onFloatingVoicePadChange: ((Boolean) -> Unit)? = null,
+    val onFloatingVoicePadContinuousToggle: (() -> Unit)? = null,
+    val onFloatingVoicePadTouchRegionsChanged: ((List<android.graphics.Rect>) -> Unit)? = null,
     val onPageDown: (() -> Unit)? = null,
     val onPageUp: (() -> Unit)? = null,
     val onCursorMove: ((Int) -> Unit)? = null,
@@ -182,6 +194,7 @@ data class KeyboardCallbacks(
     val onClipboardSearchClose: (() -> Unit)? = null,
     val onClipboardSearchSubmit: (() -> Unit)? = null,
     val onClipboardSearchSelect: ((String) -> Unit)? = null,
+    val onClipboardSearchSplit: ((String) -> Unit)? = null,
     val onClipboardSearchImageSelect: ((com.kingzcheung.xime.clipboard.ClipboardImage) -> Unit)? = null,
     /** 剪贴板长按「翻译」：用 AI 改写翻这条记录；[clipboardTranslateAvailable] 为 false 时菜单里没有这一项。 */
     val onClipboardTranslate: ((String) -> Unit)? = null,
@@ -202,35 +215,12 @@ data class KeyboardCallbacks(
      */
     val onT9RightCommitUndone: ((Int) -> Unit)? = null,
     /**
-     * 右侧候选词即将被 RIME select 前同步通知 T9 控制器。
-     * 返回 true 表示控制器判断输入序列已被该候选词完整消费。
-     * @param pinyin RIME 候选词注释
-     * @param text 候选词文本（可空），用于 C++ (comment, text) 双条件精确定位
-     * @param textLength 候选词文字长度（汉字数），0 表示未知
-     */
-    var onT9RightCandidateWillBeSelected: (suspend (String?, String?, Int, Long) -> Boolean?)? = null,
-    /**
      * T9 键盘切换离开（至数字/英文键盘）时调用。
      * 服务层负责提交首位候选词并清理 T9 状态。
      */
     val onT9SwitchAway: (() -> Unit)? = null,
-    /**
-     * 强制 T9 控制器重新发送当前 inputBuffer 到 RIME。
-     * 用于右侧候选 partial commit 后，RIME composition 被清除需要重新构建。
-     */
-    var onT9ForceSendToRime: (suspend () -> Unit)? = null,
     /** 与普通九键触摸共用 FIFO，字面提交也等待之前的输入。 */
     var onT9RunLiteralInput: ((suspend () -> Unit) -> Unit)? = null,
-    /** 引擎已在队列中清空，仅同步复位 T9 控制器显示状态。 */
-    var onT9CompositionCleared: (() -> Unit)? = null,
-    /**
-     * T9 候选词过滤器。服务层在获取 RIME 候选词后调用，由键盘层根据
-     * [com.kingzcheung.xime.rime.T9InputController.selectionHistory] 过滤不匹配的候选词。
-     * @param candidates 候选词文本列表
-     * @param comments 候选词拼音注释列表
-     * @return 过滤后的 (候选词列表, 注释列表)
-     */
-    var onFilterT9Candidates: ((List<String>, List<String>) -> Pair<List<String>, List<String>>)? = null,
     /**
      * T9 键盘状态变更后通知服务层刷新 UI（候选区、preedit 等）。
      * 携带 flush 后一次取回的 composition，服务层直接应用，避免内部重复 getComposition。
@@ -240,6 +230,7 @@ data class KeyboardCallbacks(
      *  返回带引擎锚点的插件候选注入列表（text 追加项），null/空 = 不干预。 */
     val onTCandidateTransform: ((RimeProcessResult) -> List<com.kingzcheung.xime.service.T9CandidateInjection>?)? = null,
     val onShowQuickSendForm: (() -> Unit)? = null,
+    val onShowFavoriteAddForm: ((returnToFavorites: Boolean) -> Unit)? = null,
     val onReviewOcrText: ((String) -> Unit)? = null,
     /**
      * 从剪贴板面板主动拉取远端剪贴板内容（仅剪贴板同步已启用时非空）。
@@ -248,6 +239,7 @@ data class KeyboardCallbacks(
     val onClipboardPullRemote: (() -> Unit)? = null,
     val onHideQuickSendForm: (() -> Unit)? = null,
     val onQuickSendEditItem: ((Long, String, String) -> Unit)? = null,
+    val onEditFavoriteTextItem: ((Long, String, String) -> Unit)? = null,
     val canEditEnglishWord: ((String) -> Boolean)? = null,
     val onEditEnglishMemoryWord: ((String) -> Unit)? = null,
     val onSaveEnglishMemoryWord: ((String, String) -> com.kingzcheung.xime.settings.EnglishWordMemory.RenameResult)? = null,
@@ -269,4 +261,18 @@ data class KeyboardCallbacks(
      *  before the caret, or minus the number to remove after it (right swipe = forward delete). */
     val startDeleteDrag: (() -> DeleteDragSession)? = null,
     val isDeleteDragging: () -> Boolean = { false },
+    val undo: UndoCallbacks = UndoCallbacks(),
+) {
+    val startDeleteHold: (() -> DeleteHoldSession)? get() = undo.startDeleteHold
+    val onUndoForget: (() -> Unit)? get() = undo.onUndoForget
+}
+
+/** 撤回、撤销回调。 */
+data class UndoCallbacks(
+    /** 删除键按住连删开始：返回的会话在松手时结束，这次删掉的字能下滑撤回。 */
+    val startDeleteHold: (() -> DeleteHoldSession)? = null,
+    /** 长按删除候选后键盘顶上的「撤销」：把刚删的放回。 */
+    val onUndoForget: (() -> Unit)? = null,
+    /** 候选栏右侧「辅」键切换双拼辅助码。 */
+    val onToggleAuxCode: (() -> Unit)? = null,
 )

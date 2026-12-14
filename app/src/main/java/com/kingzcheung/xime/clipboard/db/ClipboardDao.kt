@@ -56,6 +56,14 @@ interface ClipboardDao {
     @Query("UPDATE clipboard_entries SET searchKey = :key WHERE id = :id")
     suspend fun setSearchKey(id: Long, key: String)
 
+    /** 仅当记录仍为空索引、非敏感且正文前缀与读取批次一致时才回填，避免覆盖并发编辑刚写入的新索引。 */
+    @Query("UPDATE clipboard_entries SET searchKey = :key WHERE id = :id AND searchKey = '' AND isQuickSend = 0 AND sensitive = 0 AND substr(text, 1, 2000) = :expectedTextPrefix")
+    suspend fun setSearchKeyIfUnchanged(id: Long, expectedTextPrefix: String, key: String): Int
+
+    /** 原子取消密码敏感标记并仅在正文未变时回填检索键，避免覆盖并发编辑刚写入的新索引。 */
+    @Query("UPDATE clipboard_entries SET sensitive = 0, searchKey = CASE WHEN substr(text, 1, 2000) = :expectedTextPrefix THEN :key ELSE searchKey END WHERE id = :id")
+    suspend fun unmarkSensitiveIfTextMatches(id: Long, expectedTextPrefix: String, key: String): Int
+
     /** Compatibility feed for the existing plugin API: fixed text and its optional trigger code. */
     @Query("SELECT * FROM clipboard_entries WHERE isPinned = 1 AND isQuickSend = 0 ORDER BY timestamp DESC")
     fun observeQuickSend(): Flow<List<ClipboardEntry>>
@@ -158,9 +166,68 @@ interface ClipboardDao {
         return removed
     }
 
-    // An edit clears the search key; the backfill recomputes it from the new text.
-    @Query("UPDATE clipboard_entries SET text = :text, code = COALESCE(:code, code), timestamp = :now, searchKey = '' WHERE id = :id AND isQuickSend = 0")
-    suspend fun updateClipboardItem(id: Long, text: String, code: String?, now: Long)
+    // 同语句写入新正文与新检索键并返回受影响行数，避免先清空索引留出回填竞态窗口。
+    @Query("UPDATE clipboard_entries SET text = :text, code = COALESCE(:code, code), timestamp = :now, searchKey = :searchKey WHERE id = :id AND isQuickSend = 0")
+    suspend fun updateClipboardItem(id: Long, text: String, code: String?, now: Long, searchKey: String = ""): Int
+
+    /** 原子更新正文、编码与检索键，仅当目标记录确被更新 1 行时才清理同文历史副本。 */
+    @Transaction
+    suspend fun updateClipboardItemAndDeduplicate(
+        id: Long,
+        text: String,
+        code: String?,
+        now: Long,
+        searchKey: String,
+    ): Boolean {
+        val updated = updateClipboardItem(id, text, code, now, searchKey)
+        if (updated != 1) return false
+        deleteHistoryCopies(text, id)
+        return true
+    }
+
+    /**
+     * 单事务编辑：查旧记录、按净增量腾空间、同语句更新正文/编码/索引并去重。
+     * 若更新未命中恰 1 行则抛异常回滚整个事务，确保绝不留下已淘汰历史却未保存成功的数据丢失状态。
+     * 返回值：1 = SAVED，0 = MISSING_ITEM，-1 = STORAGE_FULL。
+     */
+    @Transaction
+    suspend fun saveEditedClipboardInTransaction(
+        id: Long,
+        newText: String,
+        newCode: String?,
+        now: Long,
+        searchKey: String,
+        capacity: Long,
+    ): Int {
+        val old = findById(id) ?: return 0
+        val growth = com.kingzcheung.xime.clipboard.ClipboardCapacity.recordBytes(newText, searchKey) -
+            com.kingzcheung.xime.clipboard.ClipboardCapacity.recordBytes(old.text, old.searchKey)
+        if (growth > 0 && !makeRoom(growth, capacity, keep = id)) return -1
+        val updated = updateClipboardItem(id, newText, newCode, now, searchKey)
+        if (updated != 1) throw IllegalStateException("Edit target vanished mid-transaction: id=$id")
+        deleteHistoryCopies(newText, id)
+        return 1
+    }
+
+    /** 单事务新增固定项：容量校验、腾挪空间、写入与去重全部在同一 SQLite 事务内原子提交或回滚。 */
+    @Transaction
+    suspend fun savePinnedTextInTransaction(
+        text: String,
+        trimmedCode: String,
+        now: Long,
+        searchKey: String,
+        capacity: Long,
+    ): Boolean {
+        val existing = findSameText(text)
+        val needsRoom = existing == null ||
+            (existing.isPinned && existing.code != trimmedCode) ||
+            (existing.fromDevice && !existing.isPinned)
+        if (needsRoom && !makeRoom(com.kingzcheung.xime.clipboard.ClipboardCapacity.recordBytes(text, searchKey), capacity)) {
+            return false
+        }
+        addPinned(text, trimmedCode, now, searchKey)
+        return true
+    }
 
     @Query("UPDATE clipboard_entries SET consumed = 1 WHERE id = :id")
     suspend fun markConsumed(id: Long)

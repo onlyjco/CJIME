@@ -14,16 +14,27 @@ internal interface BackupPreferenceStore {
 /** Validate the complete archive, then commit files and preferences with rollback. */
 internal object BackupRestoreTransaction {
     @Synchronized
-    fun restore(filesDir: File, preferences: BackupPreferenceStore, bytes: ByteArray): Result<Unit> =
-        restoreInternal(filesDir, preferences) { bytes.inputStream() }
+    fun restore(
+        filesDir: File,
+        preferences: BackupPreferenceStore,
+        bytes: ByteArray,
+        options: BackupManager.BackupOptions = BackupManager.BackupOptions(includePersonal = true),
+    ): Result<Unit> =
+        restoreInternal(filesDir, preferences, options) { bytes.inputStream() }
 
     @Synchronized
-    fun restore(filesDir: File, preferences: BackupPreferenceStore, archiveFile: File): Result<Unit> =
-        restoreInternal(filesDir, preferences) { archiveFile.inputStream().buffered() }
+    fun restore(
+        filesDir: File,
+        preferences: BackupPreferenceStore,
+        archiveFile: File,
+        options: BackupManager.BackupOptions = BackupManager.BackupOptions(includePersonal = true),
+    ): Result<Unit> =
+        restoreInternal(filesDir, preferences, options) { archiveFile.inputStream().buffered() }
 
     private fun restoreInternal(
         filesDir: File,
         preferences: BackupPreferenceStore,
+        options: BackupManager.BackupOptions,
         openStream: () -> InputStream,
     ): Result<Unit> {
         val staging = File(filesDir, ".restore-${UUID.randomUUID()}")
@@ -45,14 +56,19 @@ internal object BackupRestoreTransaction {
         try {
             check(staging.mkdirs()) { "无法创建恢复暂存目录" }
             var count = 0
+            var stagedBytes = 0L
             val seen = hashSetOf<String>()
+            val budget = BackupManager.ArchiveBudget()
             ZipInputStream(openStream()).use { input ->
                 while (true) {
                     val entry = input.nextEntry ?: break
+                    budget.nextEntry()
                     if (entry.isDirectory) { input.closeEntry(); continue }
                     // 以后的版本写的备份包用新前缀，当成这一版的
                     val name = BackupManager.incomingEntry(entry.name)
                     require(seen.add(name)) { "备份包包含重复条目: $name" }
+                    val category = BackupManager.categoryOfArchiveEntry(name)
+                    val selected = category == null || options.accepts(category)
                     val rel = name.removePrefix(BackupManager.META_PREFIX)
                     val metadata = name.startsWith(BackupManager.META_PREFIX)
                     val prefsName = when {
@@ -66,14 +82,28 @@ internal object BackupRestoreTransaction {
                         }
                         metadata && rel.startsWith("prefs/") && rel.endsWith(".json") ->
                             rel.removePrefix("prefs/").removeSuffix(".json")
-                                .takeIf { it in BackupManager.SETTINGS_PREFS || it in BackupManager.PERSONAL_PREFS || it in BackupManager.PARTIAL_PREFS }
+                                .takeIf {
+                                    it in BackupManager.SETTINGS_PREFS ||
+                                        it in BackupManager.CLIPBOARD_PREFS ||
+                                        it in BackupManager.PERSONAL_PREFS ||
+                                        it in BackupManager.PERSONAL_HISTORY_PREFS ||
+                                        it in BackupManager.PARTIAL_PREFS
+                                }
                         else -> null
                     }
                     if (prefsName != null) {
-                        val data = input.readBytes()
-                        preferences.validate(data)
-                        // 主设置的值里以后的版本换了名字的，换回这一版的
-                        settings[prefsName] = if (metadata && rel == "settings.json") NewerBackupNames.incomingSettings(data) else data
+                        val needSettingsSelectively = metadata && rel == "settings.json" &&
+                            (options.includeSettings || options.includeAppearanceMedia || options.includePersonal)
+                        val needVoicePadMediaSelectively = prefsName == FloatingVoicePadPreferences.PREFS_NAME &&
+                            options.includeAppearanceMedia
+                        if (selected || needSettingsSelectively || needVoicePadMediaSelectively) {
+                            val data = budget.readBytes(input, BackupManager.MAX_PREFS_ENTRY_BYTES)
+                            preferences.validate(data)
+                            // 主设置的值里以后的版本换了名字的，换回这一版的
+                            settings[prefsName] = if (metadata && rel == "settings.json") NewerBackupNames.incomingSettings(data) else data
+                        } else {
+                            budget.drain(input, BackupManager.MAX_PREFS_ENTRY_BYTES)
+                        }
                     } else {
                         // 以后的版本写的键盘配置文件（新文件名）落到这一版的名字上
                         val newerCustom = !metadata && name == NewerBackupNames.KEYBOARD_CUSTOM_FILE
@@ -82,8 +112,12 @@ internal object BackupRestoreTransaction {
                             rel == "plugins.xml" -> File(filesDir, "plugins.xml")
                             rel.startsWith("plugins/") -> target(File(filesDir, "plugins"), rel.removePrefix("plugins/"))
                             rel.startsWith("files/") -> rel.removePrefix("files/").let { path ->
-                                require(BackupManager.isFilesEntry(path, personal = true)) { "备份包包含未知文件: $path" }
-                                target(filesDir, path)
+                                if (BackupManager.isTempBackupJunk(path)) {
+                                    null
+                                } else {
+                                    require(BackupManager.isFilesEntry(path, personal = true)) { "备份包包含未知文件: $path" }
+                                    target(filesDir, path)
+                                }
                             }
                             rel.startsWith("cells/") -> rel.removePrefix("cells/").let { file ->
                                 require(BackupManager.isCellEntry(file)) { "备份包包含未知文件: $file" }
@@ -91,7 +125,7 @@ internal object BackupRestoreTransaction {
                             }
                             else -> null
                         }
-                        if (destination != null) {
+                        if (destination != null && selected) {
                             val clash = changes.indexOfFirst { it.first == destination }
                             // 键盘配置新旧两个名字都在：这一版读的是自己名字的那个，留它，新名字的那个不收。
                             require(clash < 0 || newerCustom || destination in newerCustomTargets) { "备份包目标重复" }
@@ -99,9 +133,16 @@ internal object BackupRestoreTransaction {
                                 if (clash >= 0) changes.removeAt(clash)
                                 if (newerCustom) newerCustomTargets += destination
                                 val staged = File(staging, "new-$count")
-                                staged.outputStream().use { input.copyTo(it) }
+                                val copied = staged.outputStream().buffered().use { out ->
+                                    budget.copyTo(input, out, BackupManager.MAX_SINGLE_FILE_BYTES)
+                                }
+                                stagedBytes += copied
                                 changes += destination to staged
+                            } else {
+                                budget.drain(input, BackupManager.MAX_SINGLE_FILE_BYTES)
                             }
+                        } else {
+                            budget.drain(input, BackupManager.MAX_SINGLE_FILE_BYTES)
                         }
                     }
                     count++
@@ -109,6 +150,17 @@ internal object BackupRestoreTransaction {
                 }
             }
             require(count > 0) { "备份包为空" }
+            // 提交前检查剩余空间是否足够存放旧文件回滚副本与覆盖写入，避免半途写满存储。
+            val existingOldBytes = changes.sumOf { (dest, _) ->
+                if (dest.isFile) dest.length().coerceAtLeast(0L) else 0L
+            }
+            val usable = runCatching { filesDir.usableSpace }.getOrDefault(0L)
+            if (usable > 0L) {
+                val needed = stagedBytes + existingOldBytes + 4L * 1024 * 1024
+                check(usable >= needed) {
+                    "设备剩余存储空间不足，无法安全恢复（约需 ${needed / (1024 * 1024) + 1} MB）"
+                }
+            }
             settings.keys.forEach { oldSettings[it] = preferences.snapshot(it) }
             changes.forEachIndexed { index, (destination, _) ->
                 require(!destination.exists() || destination.isFile) { "恢复目标不是文件: ${destination.name}" }

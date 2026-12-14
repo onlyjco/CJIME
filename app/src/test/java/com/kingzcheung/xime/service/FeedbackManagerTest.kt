@@ -264,4 +264,88 @@ class FeedbackManagerTest {
             "handwriting_erase" to KeyFeedbackType.HANDWRITING_ERASE,
         ).forEach { (action, expected) -> org.junit.Assert.assertEquals(action, expected, KeyFeedbackType.fromKey(action)) }
     }
+
+    @Test fun `built-in sound styles are not overridden by custom per-key sounds`() {
+        val ids = mapOf(
+            "standard" to 1,
+            "enter" to 2,
+            "mahjong:standard" to 11,
+            "mahjong:enter" to 12,
+            "custom:standard" to 21,
+            "custom:enter" to 22,
+            "custom_key:a" to 31,
+            "custom_key:enter" to 32,
+        )
+        // 切回 Rain75 线性轴或经典音色时，不被自定义单键钢琴音拦截（2A）。
+        org.junit.Assert.assertEquals(11, FeedbackManager.selectSoundId(ids, "mahjong", "standard", "a"))
+        org.junit.Assert.assertEquals(12, FeedbackManager.selectSoundId(ids, "mahjong", "enter", null))
+        org.junit.Assert.assertEquals(1, FeedbackManager.selectSoundId(ids, "default", "standard", "a"))
+        org.junit.Assert.assertEquals(2, FeedbackManager.selectSoundId(ids, "default", "enter", null))
+
+        // 选中自定义音效时：优先单键，其次同名功能键单键（剪贴板上屏 keyId=null 命中 custom_key:enter），再回退旧槽位与默认音（3A）。
+        org.junit.Assert.assertEquals(31, FeedbackManager.selectSoundId(ids, "custom", "standard", "a"))
+        org.junit.Assert.assertEquals(32, FeedbackManager.selectSoundId(ids, "custom", "enter", null))
+        val withoutPerKeyEnter = ids - "custom_key:enter"
+        org.junit.Assert.assertEquals(22, FeedbackManager.selectSoundId(withoutPerKeyEnter, "custom", "enter", null))
+        val standardOnly = withoutPerKeyEnter - "custom:enter"
+        org.junit.Assert.assertEquals(21, FeedbackManager.selectSoundId(standardOnly, "custom", "enter", null))
+        org.junit.Assert.assertEquals(21, FeedbackManager.selectSoundId(standardOnly, "custom", "standard", "toolbar"))
+    }
+
+    @Test fun `t9 and stroke hidden keys are isolated from qwerty hidden keys`() {
+        val base = com.kingzcheung.xime.settings.KeyCustomStyleConfig.EMPTY
+        val t9Scoped = base.withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_T9)
+            .withKeyHidden("symbol", true)
+            .withKeyHidden("number", true)
+        org.junit.Assert.assertTrue(t9Scoped.isKeyHidden("symbol"))
+        org.junit.Assert.assertTrue(t9Scoped.isKeyHidden("number"))
+        org.junit.Assert.assertFalse(t9Scoped.isKeyHidden("language"))
+
+        // 同一份配置切到 26 键（默认作用域）或笔画作用域时，不应被九键隐藏开关串扰（1A）。
+        val qwertyView = t9Scoped.withGeometryScope(null)
+        org.junit.Assert.assertFalse(qwertyView.isKeyHidden("symbol"))
+        org.junit.Assert.assertFalse(qwertyView.isKeyHidden("number"))
+        val strokeView = t9Scoped.withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_STROKE)
+        org.junit.Assert.assertFalse(strokeView.isKeyHidden("symbol"))
+    }
+
+    @Test fun `skin package visual style honors preserveLocalKeyHabits when missing`() {
+        org.junit.Assert.assertEquals(
+            com.kingzcheung.xime.ui.theme.VisualStyle.NEON,
+            com.kingzcheung.xime.settings.StudioSkinPackageManager.resolveTargetVisualStyle("NEON", resetMissingToDefaults = true),
+        )
+        org.junit.Assert.assertEquals(
+            com.kingzcheung.xime.ui.theme.VisualStyle.ORIGINAL,
+            com.kingzcheung.xime.settings.StudioSkinPackageManager.resolveTargetVisualStyle("ORIGINAL", resetMissingToDefaults = false),
+        )
+        // 保留本地习惯（resetMissingToDefaults=false）导入未记录 visualStyle 的皮肤包时，不强行重置为 ORIGINAL。
+        org.junit.Assert.assertNull(
+            com.kingzcheung.xime.settings.StudioSkinPackageManager.resolveTargetVisualStyle(null, resetMissingToDefaults = false),
+        )
+        // 切换整套本地皮肤槽位（resetMissingToDefaults=true）且旧槽位未记录 visualStyle 时，归位 ORIGINAL 防止上一套残留。
+        org.junit.Assert.assertEquals(
+            com.kingzcheung.xime.ui.theme.VisualStyle.ORIGINAL,
+            com.kingzcheung.xime.settings.StudioSkinPackageManager.resolveTargetVisualStyle(null, resetMissingToDefaults = true),
+        )
+    }
+
+    @Test fun `cached system haptic setting avoids per-keypress ContentResolver IPC`() {
+        val ctx = mock<Context>()
+        val m = FeedbackManager(ctx).also {
+            FeedbackManager::class.java.getDeclaredField("hapticMode").apply { isAccessible = true }.set(it, HapticMode.FollowingSystem)
+            FeedbackManager::class.java.getDeclaredField("cachedSystemHapticEnabled").apply { isAccessible = true }.set(it, true)
+        }
+        val view = mock<View> {
+            on { performHapticFeedback(any(), any()) } doReturn true
+        }
+        repeat(5) { m.hapticFeedback(view) }
+        verify(ctx, never()).contentResolver
+        verify(view, times(5)).performHapticFeedback(eq(HapticFeedbackConstants.KEYBOARD_TAP), any())
+
+        clearInvocations(view)
+        FeedbackManager::class.java.getDeclaredField("cachedSystemHapticEnabled").apply { isAccessible = true }.set(m, false)
+        m.hapticFeedback(view)
+        verify(ctx, never()).contentResolver
+        verifyNoInteractions(view)
+    }
 }

@@ -81,25 +81,6 @@ class QwertyRowOptionsTest {
         assertTrue(letterLabelsUppercase(off.copy(uppercaseKeyLabels = true), ascii = true, profile = pinyin))
     }
 
-    @Test fun syllableSplitSitsOnTheCommaKeyOrTheOnlyPunctuationKey() {
-        val (comma, period) = spacePunctuationKeys(comma = true, period = true, fullWidth = true)
-        assertEquals(true to false, syllableSplitOnPunctuation(true, comma, period))
-        // 只开逗号键：仍在逗号键上；只开句号键：挪到句号键；两个都关：没有。
-        val commaOnly = spacePunctuationKeys(comma = true, period = false, fullWidth = true)
-        assertEquals(true to false, syllableSplitOnPunctuation(true, commaOnly.first, commaOnly.second))
-        val periodOnly = spacePunctuationKeys(comma = false, period = true, fullWidth = true)
-        assertEquals(false to true, syllableSplitOnPunctuation(true, periodOnly.first, periodOnly.second))
-        assertEquals(false to false, syllableSplitOnPunctuation(true, null, null))
-        assertEquals(false to false, syllableSplitOnPunctuation(false, comma, period))
-    }
-
-    @Test fun onlyTheApostropheCornerBecomesTheSeparator() {
-        assertTrue(cornerTypesSeparator(true, "'"))
-        // 其他角标照旧当符号上屏；开关关着时 ' 也照旧。
-        for (symbol in listOf("’", "\"", ",", "-", "=")) assertFalse(symbol, cornerTypesSeparator(true, symbol))
-        assertFalse(cornerTypesSeparator(false, "'"))
-    }
-
     @Test fun shiftTypesTheSeparatorOnlyWhileComposing() {
         assertTrue(shiftTapTypesSeparator(active = true, composing = true))
         // 没在打拼音、或开关关着（含英文、注音等不生效的方案）：Shift 照旧切换大小写。

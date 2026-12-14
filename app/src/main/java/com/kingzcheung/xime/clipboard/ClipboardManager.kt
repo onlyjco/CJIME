@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.FileInputStream
 import android.content.ClipboardManager as AndroidClipboardManager
@@ -65,8 +67,10 @@ class ClipboardManager private constructor(private val context: Context) {
         internal const val RECEIVED_CLIP_LABEL = "cyime_received"
         /** 短信验证码只用一次：自动复制 10 分钟后从系统剪贴板删掉。 */
         internal const val SMS_CODE_LIFETIME_MS = 10 * 60_000L
-        /** 候选栏只在短信到达后的 3 分钟内提示验证码；之后仍可从系统剪贴板粘贴，直到 10 分钟清掉。 */
+        /** 默认（「退格不删建议条」关着）：候选栏提示验证码 3 分钟。 */
         internal const val SMS_CODE_SUGGESTION_MS = 3 * 60_000L
+        /** 打开「退格不删建议条」后：验证码建议条常驻 10 秒。 */
+        internal const val SMS_CODE_STICKY_MS = 10_000L
         /** 别的设备发来的验证码：剪贴板描述里记着几点清掉（System.currentTimeMillis），见 VerificationCodeRelay。 */
         internal const val CODE_EXPIRES_EXTRA = "cyime.code_expires_at"
 
@@ -79,8 +83,8 @@ class ClipboardManager private constructor(private val context: Context) {
             "无痕模式开着：复制的内容不记进键盘剪贴板，粘贴照常能用。在键盘菜单点「无痕」可以关掉"
 
         /** The candidate-bar pill shows a code only shortly after the SMS arrived. */
-        internal fun smsCodeSuggested(timestamp: Long, now: Long): Boolean =
-            now - timestamp < SMS_CODE_SUGGESTION_MS
+        internal fun smsCodeSuggested(timestamp: Long, now: Long, windowMs: Long = SMS_CODE_SUGGESTION_MS): Boolean =
+            now - timestamp < windowMs
 
         /**
          * 弹出键盘时只补读没读过的、还会显示出来的那一条：图片、链接等非纯文字、短信验证码，或 30 秒内复制的文字。
@@ -278,15 +282,21 @@ class ClipboardManager private constructor(private val context: Context) {
                             lastSmsClipTimestamp = timestamp
                             val handler = Handler(Looper.getMainLooper())
                             val now = System.currentTimeMillis()
-                            if (smsCodeSuggested(timestamp, now)) {
+                            // 短信接收已经直接交过同一条（见 SmsCodeInbox）：不再提示第二次，用户点掉了也不冒回来。
+                            val suggestWindow = if (clipboardBarKeepsOnDelete(context)) SMS_CODE_STICKY_MS else SMS_CODE_SUGGESTION_MS
+                            if (smsCodeSuggested(timestamp, now, suggestWindow) && !isOfferedSmsCode(text, now)) {
+                                offeredSmsCode = SmsCodeInbox.Code(text, timestamp)
                                 _verificationCode.value = ClipboardItem(text = text, timestamp = timestamp)
                                 handler.postDelayed({ dismissVerificationCode(timestamp) },
-                                    minOf(timestamp + SMS_CODE_SUGGESTION_MS, expiresAt) - now)
+                                    minOf(timestamp + suggestWindow, expiresAt) - now)
                             }
                             handler.postDelayed({ expireSmsCode(timestamp) }, remaining)
                         }
                         return
                     }
+                    // 短信应用自己「自动复制验证码」、或点通知里的「复制验证码」，复制的正是刚到的验证码：
+                    // 不是新内容，候选栏里的验证码留着，也不进剪贴板历史（同自动复制的验证码，用完就丢）。
+                    if (isOfferedSmsCode(text, System.currentTimeMillis())) return
                     _verificationCode.value = null
                     // 通讯录插件开着时，复制的正好是联系人名字或号码：不记进键盘剪贴板。
                     if (!private && !com.kingzcheung.xime.contacts.ContactSuggestions.isContactText(text))
@@ -339,6 +349,27 @@ class ClipboardManager private constructor(private val context: Context) {
     val clipboardItems: StateFlow<List<ClipboardItem>> = _clipboardItems.asStateFlow()
     private val _verificationCode = MutableStateFlow<ClipboardItem?>(null)
     val verificationCode: StateFlow<ClipboardItem?> = _verificationCode.asStateFlow()
+    /** 已经给候选栏提示过的那条短信验证码：剪贴板里再读到同一条（我们自己写的、或短信应用自动复制的）不再提示第二次。 */
+    @Volatile private var offeredSmsCode: SmsCodeInbox.Code? = null
+
+    init {
+        // 短信验证码由短信接收直接交来，不等读剪贴板（见 SmsCodeInbox）。
+        scope.launch { SmsCodeInbox.latest.collect { code -> if (code != null) offerSmsCode(code) } }
+    }
+
+    private fun offerSmsCode(code: SmsCodeInbox.Code) {
+        val now = System.currentTimeMillis()
+        val suggestWindow = if (clipboardBarKeepsOnDelete(context)) SMS_CODE_STICKY_MS else SMS_CODE_SUGGESTION_MS
+        if (offeredSmsCode == code || !smsCodeSuggested(code.arrivedAt, now, suggestWindow)) return
+        offeredSmsCode = code
+        _verificationCode.value = ClipboardItem(text = code.text, timestamp = code.arrivedAt)
+        Handler(Looper.getMainLooper()).postDelayed({ dismissVerificationCode(code.arrivedAt) },
+            code.arrivedAt + suggestWindow - now)
+    }
+
+    /** 这段文字就是刚提示过的短信验证码（还在系统剪贴板保留期内）。 */
+    private fun isOfferedSmsCode(text: String, now: Long): Boolean =
+        offeredSmsCode?.let { it.text == text.trim() && now - it.arrivedAt < SMS_CODE_LIFETIME_MS } == true
 
     /** 监听或弹出键盘时已经读过的那一条（系统给每次复制记的时间），同一条不再读第二次。 */
     @Volatile private var lastReadClipTimestamp = -1L
@@ -413,12 +444,15 @@ class ClipboardManager private constructor(private val context: Context) {
 
     /** A search submitted from the keyboard search bar; the board shows only its matches until cleared. */
     val boardQuery = MutableStateFlow("")
+    @Volatile internal var lastSearchCache: Pair<String, List<ClipboardItem>>? = null
 
     /** Fixed records and history matching a text fragment or pinyin initials (searched in the database). */
     suspend fun search(query: String): List<ClipboardItem> {
         if (query.isBlank()) return emptyList()
         clipboardPinsReady.await()
-        return dao.search(ClipboardSearch.likePattern(query), ClipboardSearch.RESULT_LIMIT).map { it.toClipboardItem() }
+        val found = dao.search(ClipboardSearch.likePattern(query), ClipboardSearch.RESULT_LIMIT).map { it.toClipboardItem() }
+        lastSearchCache = query.trim() to found
+        return found
     }
 
     /**
@@ -646,7 +680,14 @@ class ClipboardManager private constructor(private val context: Context) {
         while (true) {
             val batch = runCatching { dao.missingSearchKeys(100) }.getOrDefault(emptyList())
             if (batch.isEmpty()) return
-            batch.forEach { dao.setSearchKey(it.id, searchKey(it.text)) }
+            var updatedAny = false
+            for (row in batch) {
+                val key = searchKey(row.text)
+                if (key.isEmpty()) continue
+                val affected = runCatching { dao.setSearchKeyIfUnchanged(row.id, row.text, key) }.getOrDefault(0)
+                if (affected > 0) updatedAny = true
+            }
+            if (!updatedAny) return
         }
     }
 
@@ -774,8 +815,7 @@ class ClipboardManager private constructor(private val context: Context) {
     fun markNotSensitive(id: Long, text: String) {
         scope.launch {
             runCatching {
-                dao.setSensitive(id, false)
-                dao.setSearchKey(id, searchKey(text))
+                dao.unmarkSensitiveIfTextMatches(id, text.take(2000), searchKey(text))
             }.onFailure { Log.e(TAG, "Could not unmark a kept password", it) }
         }
     }
@@ -839,25 +879,49 @@ class ClipboardManager private constructor(private val context: Context) {
 
     fun setClipboardPinned(id: Long, pinned: Boolean): Job = clipboardPinWriter.set(id, pinned)
 
+    private val draftWriteMutex = Mutex()
+
     fun updateQuickSendItem(id: Long, newText: String, newCode: String = ""): Boolean {
         return updateClipboardItem(id, newText, newCode)
     }
 
+    /** 挂起编辑并回传真实持久化结果：查旧值、容量腾挪、同语句索引写入与去重全部在同一 SQLite 事务内原子提交或回滚。 */
+    internal suspend fun saveEditedClipboardDraft(
+        id: Long,
+        newText: String,
+        newCode: String? = null,
+    ): ClipboardDraftSaveResult {
+        if (newText.isEmpty()) return ClipboardDraftSaveResult.EMPTY_TEXT
+        if (!ClipboardCapacity.fitsRow(newText)) return ClipboardDraftSaveResult.TOO_LARGE
+        return try {
+            draftWriteMutex.withLock {
+                clipboardPinsReady.await()
+                val key = searchKey(newText)
+                val capacity = ClipboardCapacity.capacity(context.filesDir.usableSpace)
+                when (dao.saveEditedClipboardInTransaction(id, newText, newCode?.trim(), System.currentTimeMillis(), key, capacity)) {
+                    1 -> {
+                        _room.value = _room.value.copy(refused = false)
+                        ClipboardDraftSaveResult.SAVED
+                    }
+                    0 -> ClipboardDraftSaveResult.MISSING_ITEM
+                    else -> {
+                        _room.value = _room.value.copy(refused = true)
+                        ClipboardDraftSaveResult.STORAGE_FULL
+                    }
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e(TAG, "saveEditedClipboardDraft failed for id=$id", e)
+            ClipboardDraftSaveResult.FAILED
+        }
+    }
+
     /** Edit in place: preserve pin state and retain the code when it was not edited. */
     fun updateClipboardItem(id: Long, newText: String, newCode: String? = null): Boolean {
-        if (newText.isBlank() || !ClipboardCapacity.fitsRow(newText)) return false
-        scope.launch {
-            clipboardPinsReady.await()
-            // A search result may lie outside the loaded page; the database decides whether it exists.
-            val old = dao.findById(id) ?: return@launch
-            val key = searchKey(newText)
-            val growth = ClipboardCapacity.recordBytes(newText, key) - ClipboardCapacity.recordBytes(old.text, old.searchKey)
-            if (growth > 0 && !makeRoom(growth, keep = id)) return@launch
-            dao.updateClipboardItem(id, newText, newCode?.trim(), System.currentTimeMillis())
-            dao.setSearchKey(id, key)
-            // Edited into text another history record already holds: keep only the edited one.
-            dao.deleteHistoryCopies(newText, id)
-        }
+        if (newText.isEmpty() || !ClipboardCapacity.fitsRow(newText)) return false
+        scope.launch { saveEditedClipboardDraft(id, newText, newCode) }
         return true
     }
 
@@ -865,19 +929,45 @@ class ClipboardManager private constructor(private val context: Context) {
         addPinnedText(text, code)
     }
 
+    /** 挂起新增固定剪贴板并回传真实持久化结果：腾挪空间、写入与去重在同一事务内原子提交或回滚。 */
+    internal suspend fun savePinnedTextDraft(
+        text: String,
+        code: String = "",
+    ): ClipboardDraftSaveResult {
+        if (text.isEmpty()) return ClipboardDraftSaveResult.EMPTY_TEXT
+        if (!ClipboardCapacity.fitsRow(text)) return ClipboardDraftSaveResult.TOO_LARGE
+        return try {
+            draftWriteMutex.withLock {
+                clipboardPinsReady.await()
+                val trimmedCode = code.trim()
+                val key = searchKey(text)
+                val capacity = ClipboardCapacity.capacity(context.filesDir.usableSpace)
+                val saved = dao.savePinnedTextInTransaction(text, trimmedCode, System.currentTimeMillis(), key, capacity)
+                if (saved) {
+                    _room.value = _room.value.copy(refused = false)
+                    ClipboardDraftSaveResult.SAVED
+                } else {
+                    if (ClipboardCapacity.pushesOut(ClipboardCapacity.recordBytes(text, key), capacity)) {
+                        _room.value = _room.value.copy(refused = true)
+                    }
+                    ClipboardDraftSaveResult.STORAGE_FULL
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e(TAG, "savePinnedTextDraft failed", e)
+            ClipboardDraftSaveResult.FAILED
+        }
+    }
+
     /**
      * [groupId]: added from that group's tab, the record goes into the group and is not fixed (a group
      * keeps its records without moving them to the top); otherwise it is a fixed record.
      */
     fun addPinnedText(text: String, code: String = "", @Suppress("UNUSED_PARAMETER") groupId: String? = null) {
-        if (text.isBlank() || !ClipboardCapacity.fitsRow(text)) return
-        scope.launch {
-            clipboardPinsReady.await()
-            val key = searchKey(text)
-            // Text already saved is fixed in place and needs no room.
-            if (dao.findSameText(text) == null && !hasRoomFor(text, key)) return@launch
-            dao.addPinned(text, code.trim(), System.currentTimeMillis(), key)
-        }
+        if (text.isEmpty() || !ClipboardCapacity.fitsRow(text)) return
+        scope.launch { savePinnedTextDraft(text, code) }
     }
 
     fun copyToSystemClipboard(text: String) {
@@ -923,7 +1013,8 @@ class ClipboardManager private constructor(private val context: Context) {
         val now = System.currentTimeMillis()
         val cutoff = now - seconds * 1000L
         // 候选栏只展示未消费的最近剪贴板项（用户点选上屏后标记 consumed 不再显示）
-        val sms = _verificationCode.value?.takeIf { smsCodeSuggested(it.timestamp, now) }
+        val suggestWindow = if (clipboardBarKeepsOnDelete(context)) SMS_CODE_STICKY_MS else SMS_CODE_SUGGESTION_MS
+        val sms = _verificationCode.value?.takeIf { smsCodeSuggested(it.timestamp, now, suggestWindow) }
         return recentBarItems(sms, _clipboardItems.value, cutoff, includeCopied)
     }
 

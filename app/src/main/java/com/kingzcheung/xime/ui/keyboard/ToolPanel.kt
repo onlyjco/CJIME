@@ -22,31 +22,40 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.service.ToolPanelEditTextHolder
+import com.kingzcheung.xime.service.shownPreedit
+import com.kingzcheung.xime.settings.InputProfile
 
 internal val TOOL_PANEL_HEIGHT = 170
 
-/** The same tool panel used as the clipboard search field: one line, no status row. */
-internal const val CLIPBOARD_SEARCH_PANEL_HEIGHT = 96
+/** Single-row clipboard search bar (no separate title row; close icon sits on the right end of the input box). */
+internal const val CLIPBOARD_SEARCH_PANEL_HEIGHT = 48
 
-/** Clipboard search on a short screen (landscape): close button and field share one row. */
+/** Clipboard search on a short screen (landscape): same single-row height; results drop their category row. */
 internal const val CLIPBOARD_SEARCH_INLINE_PANEL_HEIGHT = 48
 
 /** 翻译栏（display: live）：一行，和横屏剪贴板搜索栏一样高。 */
@@ -180,7 +189,10 @@ private fun toolPanelEditText(
         addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: android.text.Editable?) { change(s?.toString().orEmpty()) }
+            override fun afterTextChanged(s: android.text.Editable?) {
+                if (ToolPanelEditTextHolder.suppressWatcher) return
+                change(ToolPanelEditTextHolder.committedText(this@apply))
+            }
         })
     }
     ToolPanelEditTextHolder.editText = this
@@ -197,6 +209,150 @@ private fun syncToolPanelEditText(editText: android.widget.EditText, isFocused: 
         editText.setText(initialText)
         editText.setSelection(initialText.length)
     }
+}
+
+/**
+ * 单行剪贴板/常用语搜索栏：去掉独立标题行，关闭 X 置于输入框最右边，并支持把当前输入编码直接内嵌显示在搜索框内。
+ */
+@Composable
+fun ClipboardSearchBar(
+    hint: String,
+    isFocused: Boolean,
+    candidateState: State<CandidateState>,
+    glideRimePreview: State<com.kingzcheung.xime.rime.RimeProcessResult?>,
+    glideEnglishPreview: State<GlideEnglishPreview?>,
+    inputProfile: InputProfile,
+    currentSchemaId: String,
+    isAsciiMode: Boolean,
+    textColor: Color,
+    accentColor: Color,
+    cardBgColor: Color,
+    onClose: () -> Unit,
+    onFocusChange: (Boolean) -> Unit,
+    onTextChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val cs = candidateState.value
+    val liveRime = glideRimePreview.value
+    val liveEnglish = glideEnglishPreview.value
+    val basePreedit = when {
+        cs.isComposing -> cs.shownPreedit(inputProfile).ifEmpty { cs.inputText }
+        cs.pendingEnglishText.isNotEmpty() -> cs.pendingEnglishText
+        else -> ""
+    }
+    val inlinePreedit = when {
+        liveRime != null && liveRime.preeditText.isNotEmpty() -> liveRime.preeditText
+        liveEnglish != null && liveEnglish.text.isNotEmpty() -> liveEnglish.text
+        else -> basePreedit
+    }
+    val underlineRanges = remember(inlinePreedit, basePreedit, cs.isComposing, cs.glideUnderlineRanges, liveRime, liveEnglish) {
+        when {
+            liveRime != null && liveRime.preeditText.isNotEmpty() -> {
+                val base = if (cs.isComposing) cs.glideUnderlineRanges else emptyList()
+                val tailStart = glidePreviewPrefixBoundary(basePreedit, inlinePreedit)
+                if (tailStart < inlinePreedit.length) base + listOf(tailStart until inlinePreedit.length) else base
+            }
+            liveEnglish != null && liveEnglish.text.isNotEmpty() -> listOf(0 until inlinePreedit.length)
+            cs.isComposing -> cs.glideUnderlineRanges
+            else -> emptyList()
+        }
+    }
+    val errorRanges = remember(inlinePreedit, cs.isComposing, isAsciiMode, cs.correctedCandidates, cs.candidates, cs.candidateFocus, currentSchemaId, liveRime, liveEnglish) {
+        if (inlinePreedit.isEmpty() || liveRime != null || liveEnglish != null || !cs.isComposing || isAsciiMode || cs.correctedCandidates.isEmpty() ||
+            !com.kingzcheung.xime.settings.SettingsPreferences.showCorrectionMarks(context)
+        ) {
+            emptyList()
+        } else {
+            val highlighted = cs.candidates.getOrNull(cs.candidateFocus?.index ?: 0) ?: cs.candidates.firstOrNull()
+            val marks = highlighted?.let { cs.correctedCandidates[it] }
+            if (marks.isNullOrEmpty()) emptyList()
+            else {
+                val scheme = com.kingzcheung.xime.settings.DoublePinyinSchemes.find(currentSchemaId)
+                val rawKeys = com.kingzcheung.xime.settings.SpellingPatches.doublePinyinRawPreedit(context)
+                com.kingzcheung.xime.rime.CorrectionMarks.inputBoxErrorRanges(inlinePreedit, marks, scheme, rawKeys)
+            }
+        }
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(CLIPBOARD_SEARCH_PANEL_HEIGHT.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(18.dp))
+                .background(cardBgColor.copy(alpha = 0.55f))
+                .padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = textColor.copy(alpha = 0.52f),
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            AndroidView(
+                factory = { ctx ->
+                    toolPanelEditText(ctx, textColor, hint, true, isFocused, onFocusChange, onTextChange)
+                        .apply {
+                            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                            textSize = 15f
+                        }
+                },
+                update = { editText ->
+                    syncToolPanelEditText(editText, isFocused, "")
+                    if (editText.hint?.toString() != hint) editText.hint = hint
+                    ToolPanelEditTextHolder.setInlineComposing(editText, inlinePreedit, underlineRanges, errorRanges)
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("clipboard-search-close")
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClose,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "关闭搜索",
+                    tint = textColor.copy(alpha = 0.72f),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 对齐 GlideInputPreview.glidePrefixBoundary：忽略空格与分词符 ' 定位本次实时滑行新增片段起点。 */
+private fun glidePreviewPrefixBoundary(base: String, full: String): Int {
+    if (base.isEmpty()) return 0
+    var fi = 0
+    var matchedAll = true
+    for (ch in base) {
+        if (ch == ' ' || ch == '\'') continue
+        while (fi < full.length && (full[fi] == ' ' || full[fi] == '\'')) fi++
+        if (fi < full.length && full[fi] == ch) {
+            fi++
+        } else {
+            matchedAll = false
+            break
+        }
+    }
+    var start = if (matchedAll) fi else base.commonPrefixWith(full).length
+    while (start < full.length && (full[start] == ' ' || full[start] == '\'')) start++
+    return start.coerceAtMost(full.length)
 }
 
 /**
@@ -314,6 +470,27 @@ fun ToolPanelBar(
  * 每边一个 36dp 高的胶囊，和圆钮、关闭按钮一样高；插件给了单字（optionLabels）就画单字，是个 36dp 圆，
  * 省下的宽度给右边输入框。旧插件没给就画全名。
  */
+/** 翻译栏语言胶囊最近的按下时间、最近一次被点外面关掉的列表和时间（不参与重组）。 */
+internal class LiveBarLangTaps {
+    val downAt = mutableMapOf<String, Long>()
+    var dismissedKey: String? = null
+    var dismissedAt = Long.MIN_VALUE
+}
+
+/** 弹窗关掉和胶囊按下相差这么久以内，算同一下点击。 */
+internal const val LIVE_BAR_LANG_SAME_TAP_MS = 400L
+
+/**
+ * 点了语言胶囊 [key] 以后哪个列表开着：同一个开着就关；刚因为这一下点击被点外面关掉的（两者时间差在
+ * [LIVE_BAR_LANG_SAME_TAP_MS] 以内）保持关着；别的情况打开它（另一个胶囊开着时换成这个）。
+ */
+internal fun liveBarLangTap(open: String?, key: String, dismissedKey: String?, dismissedAt: Long, downAt: Long?): String? {
+    if (open == key) return null
+    if (open == null && dismissedKey == key && downAt != null && dismissedAt != Long.MIN_VALUE &&
+        kotlin.math.abs(dismissedAt - downAt) <= LIVE_BAR_LANG_SAME_TAP_MS) return null
+    return key
+}
+
 @Composable
 private fun LiveBarLanguages(
     selects: List<com.kingzcheung.xime.plugin.core.config.UiNode>,
@@ -324,6 +501,9 @@ private fun LiveBarLanguages(
     onSwap: () -> Unit,
 ) {
     var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    // 列表开着时再点同一个胶囊：弹窗先当「点了外面」把列表关掉，胶囊随后又收到这一下点击，列表马上又开了，
+    // 看着就是点开以后关不上。记下哪个列表是什么时候被点外面关掉的、胶囊是什么时候按下的，是同一下就只关不开。
+    val taps = remember { LiveBarLangTaps() }
     Row(verticalAlignment = Alignment.CenterVertically) {
         selects.forEachIndexed { index, node ->
             val key = node.key ?: return@forEachIndexed
@@ -345,7 +525,14 @@ private fun LiveBarLanguages(
                     .clip(RoundedCornerShape(18.dp))
                     .background(pillColor)
                     .testTag("live-bar-lang:$key")
-                    .clickable { open = key }
+                    .pointerInput(key) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false,
+                                pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            taps.downAt[key] = down.uptimeMillis
+                        }
+                    }
+                    .clickable { open = liveBarLangTap(open, key, taps.dismissedKey, taps.dismissedAt, taps.downAt[key]) }
                     .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -355,7 +542,11 @@ private fun LiveBarLanguages(
                 if (open == key) {
                     OptionMenuPopup(node.label.orEmpty(), node.options, node.value, labels = node.optionLabels,
                         onChoose = { option -> open = null; if (option != node.value) onSelect(key, option) },
-                        onDismiss = { open = null })
+                        onDismiss = {
+                            taps.dismissedKey = key
+                            taps.dismissedAt = android.os.SystemClock.uptimeMillis()
+                            open = null
+                        })
                 }
             }
         }

@@ -46,20 +46,26 @@ internal fun SpeechCorrectionSettings() {
             .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("语音纠错", style = MaterialTheme.typography.bodyLarge)
-                Text("每行一条：错词 空格 正词。",
+                Text("语音纠错与专属词", style = MaterialTheme.typography.bodyLarge)
+                Text("每行一条：只写「正词」作热词并纠同音/保大小写；写「错词=正词」精准替换。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = enabled, onCheckedChange = null, colors = settingsSwitchColors())
         }
         if (enabled) {
-            val count = remember(rules) { VoiceCorrections.of(rules).size }
+            val parsed = remember(rules) { VoiceCorrections.of(rules) }
+            val countText = when {
+                parsed.customTerms.isNotEmpty() && parsed.size > 0 ->
+                    "${parsed.totalCount} 条（${parsed.customTerms.size} 个专属词，${parsed.size} 条精准替换）"
+                parsed.customTerms.isNotEmpty() -> "${parsed.customTerms.size} 个专属词"
+                else -> "${parsed.size} 条"
+            }
             OutlinedTextField(
                 value = rules,
                 onValueChange = { rules = it; SettingsPreferences.setSttCorrectionsText(context, it) },
-                label = { Text("纠错词表") },
-                placeholder = { Text("南崩 难绷\n塞伯朋克 赛博朋克") },
-                supportingText = { Text("$count 条") },
+                label = { Text("纠错与专属词表") },
+                placeholder = { Text("赛博棚客\nVisual Studio\n南崩=难绷\n缪斯=Muse") },
+                supportingText = { Text(countText) },
                 minLines = 3,
                 maxLines = 10,
                 modifier = Modifier

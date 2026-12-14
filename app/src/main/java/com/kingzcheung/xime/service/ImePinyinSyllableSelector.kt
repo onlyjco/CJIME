@@ -21,10 +21,11 @@ internal class ImePinyinSyllableSelector(private val service: XimeInputMethodSer
         if (!eligible(owner) || com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_TRIGGER in
             service.candidateState.value.inputText) { reply(null); return }
         val layout = owner.inputProfile.layout
+        val mergedSpec = com.kingzcheung.xime.settings.InputEncodingResolver.mergedSpecFor(layout, owner.currentSchemaId)
         val isCurrent = { current(owner.inputSessionId, owner.currentSchemaId, layout) }
         service.keyRouter.postRimeJob {
             if (!isCurrent()) return@postRimeJob
-            val snapshot = service.rimeEngine.readPinyinSyllableChoices(revision, layout == InputLayout.MERGED14, isCurrent)
+            val snapshot = service.rimeEngine.readPinyinSyllableChoices(revision, mergedSpec, isCurrent)
                 ?.copy(inputSessionId = owner.inputSessionId)
             withContext(Dispatchers.Main) {
                 if (isCurrent() && service.candidateState.value.engineRevision == revision) reply(snapshot)
@@ -35,15 +36,15 @@ internal class ImePinyinSyllableSelector(private val service: XimeInputMethodSer
     fun select(snapshot: PinyinSyllableChoices, index: Int, reply: (PinyinSyllableChoices?) -> Unit) {
         val layout = service.uiState.value.inputProfile.layout
         val isCurrent = { current(snapshot.inputSessionId, snapshot.schemaId, layout) }
-        val activeMergedGroups = com.kingzcheung.xime.rime.MergedLetterInput.activeGroupsFor(layout, snapshot.schemaId)
-        if (!isCurrent() || (snapshot.letterGroup != null && activeMergedGroups.isEmpty())) return
+        val mergedSpec = com.kingzcheung.xime.settings.InputEncodingResolver.mergedSpecFor(layout, snapshot.schemaId)
+        if (!isCurrent() || (snapshot.letterGroup != null && !mergedSpec.hasMultiLetterKeys)) return
         service.keyRouter.postRimeJob {
             if (!isCurrent()) return@postRimeJob
             val result = service.rimeEngine.selectPinyinSyllable(snapshot, index, isCurrent)
             val targetRevision = result?.engineRevision ?: service.rimeEngine.currentCandidateRevision()
             val next = service.rimeEngine.readPinyinSyllableChoices(
                 targetRevision,
-                layout == InputLayout.MERGED14,
+                mergedSpec,
                 isCurrent,
             )?.copy(inputSessionId = snapshot.inputSessionId)
             withContext(Dispatchers.Main) {
@@ -62,6 +63,7 @@ internal class ImePinyinSyllableSelector(private val service: XimeInputMethodSer
     /** The rail's delete key takes back the last chosen syllable first, as on the nine-key rail. */
     fun undo(snapshot: PinyinSyllableChoices, notConsumed: () -> Unit, reply: (PinyinSyllableChoices?) -> Unit) {
         val layout = service.uiState.value.inputProfile.layout
+        val mergedSpec = com.kingzcheung.xime.settings.InputEncodingResolver.mergedSpecFor(layout, snapshot.schemaId)
         val isCurrent = { current(snapshot.inputSessionId, snapshot.schemaId, layout) }
         if (!isCurrent() || snapshot.chosen <= 0) { notConsumed(); return }
         service.keyRouter.postRimeJob {
@@ -70,7 +72,7 @@ internal class ImePinyinSyllableSelector(private val service: XimeInputMethodSer
             val targetRevision = result?.engineRevision ?: service.rimeEngine.currentCandidateRevision()
             val next = service.rimeEngine.readPinyinSyllableChoices(
                 targetRevision,
-                layout == InputLayout.MERGED14,
+                mergedSpec,
                 isCurrent,
             )?.copy(inputSessionId = snapshot.inputSessionId)
             withContext(Dispatchers.Main) {

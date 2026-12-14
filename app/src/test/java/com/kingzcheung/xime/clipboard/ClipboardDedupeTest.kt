@@ -89,8 +89,81 @@ class ClipboardDedupeTest {
         dao.upsert("甲", 100)
         dao.upsert("乙", 200)
         val edited = all().first { it.text == "乙" }.id
-        dao.updateClipboardItem(edited, "甲", null, 300)
-        dao.deleteHistoryCopies("甲", edited)
+        assertTrue(dao.updateClipboardItemAndDeduplicate(edited, "甲", null, 300, "j"))
         assertEquals(listOf(edited), all().map { it.id })
+        assertEquals("j", dao.findById(edited)?.searchKey)
+    }
+
+    @Test fun editingMissingRecordDoesNotDeleteOtherHistoryCopies() = runBlocking {
+        dao.upsert("保留历史", 100)
+        val survivorId = all().single().id
+        val updated = dao.updateClipboardItemAndDeduplicate(
+            id = 999_999L,
+            text = "保留历史",
+            code = null,
+            now = 200,
+            searchKey = "blls",
+        )
+        assertFalse(updated)
+        assertEquals(listOf(survivorId), all().map { it.id })
+    }
+
+    @Test fun staleSearchKeyBackfillCannotOverwriteFreshEdit() = runBlocking {
+        val id = dao.insert(ClipboardEntry(text = "旧标题", timestamp = 100, searchKey = ""))
+        val staleBatch = dao.missingSearchKeys(10)
+        assertEquals(1, staleBatch.size)
+        // 回填落库前用户完成了编辑并同语句写入新检索键
+        assertTrue(dao.updateClipboardItemAndDeduplicate(id, "新内容", null, 200, "xnr"))
+        // 迟到的旧批次尝试回填旧词检索键，必须受条件拦截影响 0 行
+        val affected = dao.setSearchKeyIfUnchanged(staleBatch.single().id, staleBatch.single().text, "jbt")
+        assertEquals(0, affected)
+        assertEquals("xnr", dao.findById(id)?.searchKey)
+    }
+
+    @Test fun transactionalEditRollsBackEvictionWhenUpdateFails() = runBlocking {
+        dao.insert(ClipboardEntry(text = "F".repeat(160), timestamp = 50, isPinned = true))
+        val oldestId = dao.insert(ClipboardEntry(text = "H".repeat(30), timestamp = 100))
+        val lockedId = dao.insert(ClipboardEntry(text = "旧", timestamp = 150, isQuickSend = true))
+        // stored=190, capacity=200 (1/4=50), growth=23<=50：makeRoom 会实际删掉 oldestId 腾空间，
+        // 随后目标因 isQuickSend=1 更新 0 行抛错，整个 SQLite 事务必须回滚并保住 oldestId。
+        val threw = runCatching {
+            dao.saveEditedClipboardInTransaction(
+                id = lockedId,
+                newText = "A".repeat(25),
+                newCode = null,
+                now = 200,
+                searchKey = "a",
+                capacity = 200,
+            )
+        }.isFailure
+        assertTrue(threw)
+        assertTrue(all().any { it.id == oldestId })
+    }
+
+    @Test fun transactionalEditReturnsStorageFullWithoutDeletingHistory() = runBlocking {
+        val fixedId = dao.insert(ClipboardEntry(text = "F".repeat(40), timestamp = 100, isPinned = true))
+        val targetId = dao.insert(ClipboardEntry(text = "短", timestamp = 200))
+        val outcome = dao.saveEditedClipboardInTransaction(
+            id = targetId,
+            newText = "B".repeat(40),
+            newCode = null,
+            now = 300,
+            searchKey = "b",
+            capacity = 50,
+        )
+        assertEquals(-1, outcome)
+        assertEquals(setOf(fixedId, targetId), all().map { it.id }.toSet())
+    }
+
+    @Test fun unmarkSensitiveIfTextMatchesDoesNotOverwriteFreshEdit() = runBlocking {
+        val id = dao.insert(ClipboardEntry(text = "secret", timestamp = 100, sensitive = true, searchKey = ""))
+        // 并发编辑已把正文改为普通内容并写入新检索键
+        assertTrue(dao.updateClipboardItemAndDeduplicate(id, "普通文本", null, 200, "ptwb"))
+        // 迟到的“不是密码”解除动作只携带旧文本与旧索引：取消敏感标记但不覆盖并发编辑写入的新检索键
+        val affected = dao.unmarkSensitiveIfTextMatches(id, "secret", "sec")
+        assertEquals(1, affected)
+        val row = dao.findById(id)
+        assertEquals(false, row?.sensitive)
+        assertEquals("ptwb", row?.searchKey)
     }
 }

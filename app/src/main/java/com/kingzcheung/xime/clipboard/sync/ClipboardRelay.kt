@@ -153,6 +153,8 @@ interface RelayStore {
 /** 网盘读写失败。[message] 可以直接给用户看；[status] 是 HTTP 状态码（连不上时为 0）。 */
 class RelayFailure(message: String, val status: Int = 0, cause: Throwable? = null) : Exception(message, cause)
 
+internal const val MAX_RELAY_LIST_ENTRIES = 256
+
 /** PROPFIND 回答里的 .cyr 文件（名字不是设备 UUID 的忽略）；解析不了时为空。 */
 fun parseRelayList(xml: String): List<RelayEntry> {
     val document = try {
@@ -169,6 +171,7 @@ fun parseRelayList(xml: String): List<RelayEntry> {
     val responses = document.getElementsByTagNameNS("DAV:", "response")
     val list = ArrayList<RelayEntry>()
     for (i in 0 until responses.length) {
+        if (list.size >= MAX_RELAY_LIST_ENTRIES) break
         val response = responses.item(i) as? Element ?: continue
         val href = runCatching { java.net.URLDecoder.decode(response.child("href").orEmpty().replace("+", "%2B"), "UTF-8") }
             .getOrNull()?.trimEnd('/') ?: continue
@@ -213,7 +216,10 @@ class RelaySync(
 
     suspend fun poll(): RelayItem? {
         var newest: RelayItem? = null
-        for (entry in store.list()) {
+        val entries = store.list()
+        val presentDevices = HashSet<String>(entries.size)
+        for (entry in entries) {
+            presentDevices.add(entry.deviceId)
             if (entry.deviceId.equals(deviceId, ignoreCase = true) || entry.length > RelayEnvelope.MAX_FILE_BYTES) continue
             if (versions[entry.deviceId] == entry.version) continue
             val file = store.get(entry.deviceId)
@@ -221,6 +227,10 @@ class RelaySync(
             if (file == null) continue
             val item = RelayEnvelope.open(key, groupId, entry.deviceId, file) ?: continue
             if (item.stamp > seen && (newest == null || item.stamp > newest.stamp)) newest = item
+        }
+        // 仅在目录列表完整且未触及上限时清理已离开中转目录的旧设备版本缓存。
+        if (entries.size < MAX_RELAY_LIST_ENTRIES && versions.isNotEmpty()) {
+            versions.keys.retainAll(presentDevices)
         }
         newest?.let { seen = it.stamp }
         return newest

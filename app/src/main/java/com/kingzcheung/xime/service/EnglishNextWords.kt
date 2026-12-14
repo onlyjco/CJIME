@@ -21,19 +21,36 @@ internal object EnglishNextWords {
     internal fun key(word: String): String? = word.lowercase().replace("'", "").replace("’", "")
         .takeIf { it.isNotEmpty() && it.all { char -> char in 'a'..'z' } }
 
-    /** 须在后台线程调用（第一次要读双词表）。 */
+    /** 须在后台线程调用（第一次要读双词表）。已长按遗忘/降权的内置词不再从下一词冒出。 */
     fun predict(context: Context, previous: String): List<String> {
         val key = key(previous) ?: return emptyList()
-        return choose(GlideLexicon.bigrams(context).next(key, LIMIT * 3), cleanWords(context),
-            GlideLexicon.contractions(context)::display)
+        val demoted = runCatching {
+            val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(context)
+            com.kingzcheung.xime.settings.EnglishWordMemory.demotedSet(rimeDir)
+        }.getOrDefault(emptySet())
+        return choose(
+            next = GlideLexicon.bigrams(context).next(key, LIMIT * 3 + demoted.size.coerceAtMost(12)),
+            allowed = cleanWords(context),
+            display = GlideLexicon.contractions(context)::display,
+            demoted = demoted,
+        )
     }
 
     /**
-     * 双词表给的词里只留 english.txt 有的，单个字母只留 a 和 I；去撇号的写法换回缩写（im → I'm），i 写成 I。
+     * 双词表给的词里只留 english.txt 有的，单个字母只留 a 和 I；去撇号的写法换回缩写（im → I'm），i 写成 I；
+     * 已长按遗忘的内置词（[demoted]，小写）不再推荐。
      */
-    internal fun choose(next: List<String>, allowed: Set<String>, display: (String) -> String): List<String> =
+    internal fun choose(
+        next: List<String>,
+        allowed: Set<String>,
+        display: (String) -> String,
+        demoted: Set<String> = emptySet(),
+    ): List<String> =
         next.filter { it in allowed && (it.length > 1 || it == "a" || it == "i") }
-            .map { if (it == "i") "I" else display(it) }.distinct().take(LIMIT)
+            .map { if (it == "i") "I" else display(it) }
+            .filter { demoted.isEmpty() || it.lowercase() !in demoted }
+            .distinct()
+            .take(LIMIT)
 
     private fun cleanWords(context: Context): Set<String> = clean ?: synchronized(this) {
         clean ?: context.applicationContext.assets.open(FILE).bufferedReader()

@@ -1,5 +1,7 @@
 package com.kingzcheung.xime.ui.settings
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -14,10 +16,14 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kingzcheung.xime.clipboard.sync.ClipboardRelayChannel
 import com.kingzcheung.xime.clipboard.sync.RelayFailure
 import com.kingzcheung.xime.clipboard.sync.WindowsDevices
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.webdav.WebDav
 import kotlinx.coroutines.launch
 
 /**
@@ -36,8 +42,24 @@ fun ClipboardRelayPanel(onOpenWebDav: () -> Unit = {}) {
     val failed by ClipboardRelayChannel.failed.collectAsState()
     val scanned by ClipboardRelayChannel.scannedCode.collectAsState()
     var editing by remember { mutableStateOf(false) }
-    // 从「WebDAV 同步与备份」回来时这一页重新组合，账号跟着刷新。
-    val account = remember { com.kingzcheung.xime.webdav.WebDav.config(context) }
+    // 从「WebDAV 同步与备份」回来或偏好写入后实时刷新账号，避免停留在返回前的旧状态。
+    var account by remember { mutableStateOf(WebDav.config(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(context, lifecycleOwner) {
+        val webdavPrefs = context.applicationContext.getSharedPreferences(WebDav.PREFS, Context.MODE_PRIVATE)
+        val refresh = { account = WebDav.config(context) }
+        val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> refresh() }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
+        }
+        webdavPrefs.registerOnSharedPreferenceChangeListener(prefListener)
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        refresh()
+        onDispose {
+            webdavPrefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+        }
+    }
     val accountReady = account.configured && account.user.isNotBlank() && account.password.isNotEmpty()
     var code by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
@@ -69,7 +91,11 @@ fun ClipboardRelayPanel(onOpenWebDav: () -> Unit = {}) {
                 })
             }
             if (editing && !accountReady) {
-                Text("先在「WebDAV 同步与备份」填好网盘地址、账号和应用密码，这里不用再填。", style = MaterialTheme.typography.bodyMedium)
+                SettingsJumpText(
+                    "先在「WebDAV 同步与备份」填好网盘地址、账号和应用密码，这里不用再填。",
+                    jumps = listOf("WebDAV 同步与备份"),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = onOpenWebDav, modifier = Modifier.weight(1f).testTag("relay-open-webdav")) { Text("去填网盘账号") }
                     TextButton(onClick = { editing = false; error = null; code = "" }) { Text("取消") }

@@ -39,7 +39,7 @@ internal fun PluginsMarketTab(onInstalledDetail: (String) -> Unit) {
     PullToRefreshBox(isRefreshing = state.refreshing && state.plugins.isEmpty(), onRefresh = model::refresh) {
         LazyColumn(
             state = listState, modifier = Modifier.fillMaxSize().settingsGutterScroll(listState),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp + LocalKeyboardPreviewInset.current),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item { MarketSectionLabel("插件市场") }

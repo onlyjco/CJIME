@@ -208,4 +208,28 @@ class CandidateStrokeFilterTest {
             )
         )
     }
+
+    @Test
+    fun chinesePunctuationPolicyIncludesUnspecifiedExternalSchemas() {
+        val external = com.kingzcheung.xime.settings.InputProfiles.describe("my_custom_rime_schema")
+        assertEquals(com.kingzcheung.xime.settings.InputLanguage.UNSPECIFIED, external.language)
+        assertEquals(com.kingzcheung.xime.settings.InputScheme.EXTERNAL, external.scheme)
+        assertTrue(com.kingzcheung.xime.service.supportsChinesePunctuationPolicy(external))
+
+        val builtinZh = com.kingzcheung.xime.settings.InputProfiles.describe("rime_ice")
+        assertTrue(com.kingzcheung.xime.service.supportsChinesePunctuationPolicy(builtinZh))
+
+        val english = com.kingzcheung.xime.settings.InputProfiles.describe(com.kingzcheung.xime.settings.InputModes.ENGLISH)
+        assertFalse(com.kingzcheung.xime.service.supportsChinesePunctuationPolicy(english))
+
+        val japanese = com.kingzcheung.xime.settings.InputProfiles.describe(com.kingzcheung.xime.settings.JapaneseSchemas.ROMAJI_ID)
+        assertFalse(com.kingzcheung.xime.service.supportsChinesePunctuationPolicy(japanese))
+
+        // All symbols (paired symbols, swipe corner symbols, sentence punctuation) trigger candidate-first when enabled.
+        listOf("，", "。", "（", "“", "《", "【", "(", "[", "+", "-", "@", "#", "~", "/", "…").forEach { sym ->
+            assertTrue("Expected symbol $sym to match", com.kingzcheung.xime.service.isPunctuationOrSymbol(sym))
+        }
+        assertFalse(com.kingzcheung.xime.service.isPunctuationOrSymbol(".com"))
+        assertFalse(com.kingzcheung.xime.service.isPunctuationOrSymbol("abc"))
+    }
 }

@@ -45,4 +45,23 @@ class LetterSwipeBindingsTest {
             com.kingzcheung.xime.settings.LetterSwipeBindings.cornerLabels(parsed, "qw", reverse = true),
         )
     }
+
+    @Test fun scopedChineseBindingsIsolateLayoutsFromQwerty() {
+        val scoped = com.kingzcheung.xime.settings.LetterSwipeBindings.parseScoped(
+            setOf(
+                "section:qwerty_lxsq17\ta.up\tcopy",
+                "custom\tqw.down\tpaste",
+                "k14\ter.up\tundo",
+            )
+        )
+        val prefs = KeyboardInputPreferences(
+            chineseLetterSwipes = mapOf("a.up" to "select_all"),
+            scopedChineseLetterSwipes = scoped,
+        )
+        assertEquals("select_all", prefs.chineseSwipesFor(null)["a.up"])
+        assertEquals("copy", prefs.chineseSwipesFor("section:qwerty_lxsq17")["a.up"])
+        assertNull(prefs.chineseSwipesFor("custom")["a.up"])
+        assertEquals("paste", prefs.chineseSwipesFor("custom")["qw.down"])
+        assertEquals("undo", prefs.chineseSwipesFor("k14")["er.up"])
+    }
 }

@@ -1,6 +1,8 @@
 package com.kingzcheung.xime.service
 
 import android.content.Context
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
 import com.kingzcheung.xime.association.SpellCorrectionCandidate
 import com.kingzcheung.xime.settings.SettingsPreferences
 
@@ -14,9 +16,12 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 internal object EnglishAutoCorrect {
     const val SPELL_CORRECTION_PREF_KEY = "english_spell_correction"
     const val AUTO_CORRECT_PREF_KEY = "english_auto_correct"
+    const val REJECTED_PAIRS_PREF_KEY = "english_auto_correct_rejected_pairs"
 
     private const val DELIMITER_PUNCTUATION = ",.?!:;"
-    private const val MAX_REJECTED_WORDS = 64
+    private const val STANDALONE_I_BEFORE_OPENERS = "\"“([{"
+    private const val TECHNICAL_BOUNDARY_CHARS = ".@/_-:\\"
+    private val URL_LEAD_TOKENS = setOf("www", "http", "https", "ftp", "mailto")
 
     fun isSpellCorrectionEnabled(context: Context): Boolean =
         SettingsPreferences.getPrefsPublic(context).getBoolean(SPELL_CORRECTION_PREF_KEY, true)
@@ -36,8 +41,9 @@ internal object EnglishAutoCorrect {
             .apply()
     }
 
-    /** 仅纯 ASCII 字母词，排除全大写缩写（NASA/API）与驼峰写法（iPhone/myVar）。 */
+    /** 仅纯 ASCII 字母词（含独立小写 i -> I），排除全大写缩写（NASA/API）与驼峰写法（iPhone/myVar）。 */
     fun isEligibleWord(typed: String): Boolean {
+        if (typed == "i") return true
         if (typed.length !in 2..24) return false
         if (!typed.all { it in 'a'..'z' || it in 'A'..'Z' }) return false
         // 全大写缩写不自动纠正
@@ -49,6 +55,96 @@ internal object EnglishAutoCorrect {
 
     fun isAutoCorrectPunctuation(key: String): Boolean =
         key.length == 1 && key[0] in DELIMITER_PUNCTUATION
+
+    /**
+     * 宿主输入框是否允许自然语言自动改写：
+     * - 普通搜索框（IME_ACTION_SEARCH）默认保留原始查询串，只给手点建议，不自动改写；
+     * - 显式声明 TYPE_TEXT_FLAG_NO_SUGGESTIONS 的输入框（代码/账号/激活码等）关闭自动改写。
+     */
+    fun isEditorAutoCorrectEligible(info: EditorInfo?): Boolean {
+        if (info == null) return true
+        val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
+        if (action == EditorInfo.IME_ACTION_SEARCH) return false
+        if ((info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return false
+        return true
+    }
+
+    /**
+     * 检查光标前后的字符边界是否允许对 [typed] 执行自动纠正（或高亮预告）：
+     * - 光标右侧紧贴字母或数字（如在已有词中间插字、在 `OS` 前敲 `i`）不自动改；
+     * - 独立 `i -> I` 仅允许段首、空白后或双引号/括号后（`"i agree"`），排除 `'i'`、`foo.i`、`a@i.com`、`i2` 及明确小写；
+     * - 一般词若前接 `.@/_-:\` 或字母/数字（域名、邮箱、文件名、代码标识符），不自动改；
+     * - 句点 `.` 触发时额外排除 `www.` / `http.` / 数字后版本片段。
+     */
+    fun isBoundaryEligibleForWord(
+        typed: String,
+        beforeChar: Char?,
+        afterChar: Char?,
+        triggerPunctuation: String? = null,
+        explicitLower: Boolean = false,
+    ): Boolean {
+        if (typed.isEmpty()) return false
+        if (afterChar != null && afterChar.isLetterOrDigit()) return false
+        if (typed == "i") {
+            if (explicitLower) return false
+            if (beforeChar != null && !beforeChar.isWhitespace() && beforeChar !in STANDALONE_I_BEFORE_OPENERS) {
+                return false
+            }
+            return true
+        }
+        if (beforeChar != null && (beforeChar.isLetterOrDigit() || beforeChar in TECHNICAL_BOUNDARY_CHARS)) {
+            return false
+        }
+        if (triggerPunctuation == "." && typed.lowercase() in URL_LEAD_TOKENS) {
+            return false
+        }
+        return true
+    }
+
+    /** 基于 SharedPreferences 的跨会话拒绝纠错对持久化存储（最多保留 128 对，无痕/密码框不写入）。 */
+    fun createRejectStore(context: Context): RejectPairStore {
+        return object : RejectPairStore {
+            private fun prefs() = SettingsPreferences.getPrefsPublic(context.applicationContext ?: context)
+
+            override fun load(): LinkedHashMap<AutoCorrectRejectPair, RejectPairRecord> {
+                val raw = prefs()
+                    .getString(REJECTED_PAIRS_PREF_KEY, null)
+                    .orEmpty()
+                return parseRejectRecords(raw)
+            }
+
+            override fun save(records: Map<AutoCorrectRejectPair, RejectPairRecord>) {
+                prefs().edit()
+                    .putString(REJECTED_PAIRS_PREF_KEY, formatRejectRecords(records))
+                    .apply()
+            }
+        }
+    }
+
+    internal fun parseRejectRecords(raw: String): LinkedHashMap<AutoCorrectRejectPair, RejectPairRecord> {
+        val result = LinkedHashMap<AutoCorrectRejectPair, RejectPairRecord>()
+        if (raw.isBlank()) return result
+        for (line in raw.lineSequence()) {
+            val parts = line.split('\t')
+            if (parts.size < 4) continue
+            val typed = parts[0].trim().lowercase()
+            val corrected = parts[1].trim().lowercase()
+            val sessions = parts[2].toIntOrNull() ?: continue
+            val lastToken = parts[3]
+            if (typed.isEmpty() || corrected.isEmpty()) continue
+            result[AutoCorrectRejectPair(typed, corrected)] = RejectPairRecord(
+                sessionCount = sessions.coerceAtLeast(1),
+                lastSessionToken = lastToken,
+                permanent = sessions >= 2,
+            )
+        }
+        return result
+    }
+
+    internal fun formatRejectRecords(records: Map<AutoCorrectRejectPair, RejectPairRecord>): String =
+        records.entries.joinToString("\n") { (pair, rec) ->
+            "${pair.typed}\t${pair.corrected}\t${rec.sessionCount}\t${rec.lastSessionToken}"
+        }
 
     /**
      * 从光标前一段文本中提取紧挨在当前词前面的上一个英文词（供 Bigram 上下文打分）。
@@ -79,6 +175,22 @@ internal object EnglishAutoCorrect {
     }
 }
 
+internal data class AutoCorrectRejectPair(
+    val typed: String,
+    val corrected: String,
+)
+
+internal data class RejectPairRecord(
+    val sessionCount: Int,
+    val lastSessionToken: String,
+    val permanent: Boolean,
+)
+
+internal interface RejectPairStore {
+    fun load(): LinkedHashMap<AutoCorrectRejectPair, RejectPairRecord>
+    fun save(records: Map<AutoCorrectRejectPair, RejectPairRecord>)
+}
+
 /** 刚刚触发的自动纠正快照：紧接着按一次退格时可一键撤销回 [originalTyped]。 */
 internal data class AutoCorrectUndoState(
     val originalTyped: String,
@@ -89,14 +201,51 @@ internal data class AutoCorrectUndoState(
 )
 
 /**
- * 追踪当前输入会话的自动纠正撤销快照与用户退格拒绝过的原拼写集合。
- * 拒绝过的拼写在同一输入法进程内不再自动纠正，避免用户想打专有名词/梗词时反复被改。
+ * 追踪当前输入会话的自动纠正撤销快照与用户拒绝过的「原词 -> 纠错词」对：
+ * - 第 1 次明确拒绝（退格撤销或点选原文）后，本会话该纠错对只提示、不再自动替换；
+ * - 跨 2 个不同输入会话均明确拒绝同一纠错对后，持久化为“此对只提示”（不影响正常输入目标词或其他候选）；
+ * - 若退格撤销后用户继续把整词删空，视为清空误触，自动回滚本次拒绝与持久化计数。
  */
-internal class EnglishAutoCorrectTracker {
+internal class EnglishAutoCorrectTracker(
+    private val store: RejectPairStore? = null,
+) {
+    companion object {
+        private const val MAX_SESSION_REJECTED = 64
+        private const val MAX_PERSISTED_REJECTED = 128
+    }
+
     @Volatile var pendingUndo: AutoCorrectUndoState? = null
         private set
 
-    private val rejected = LinkedHashSet<String>()
+    private val sessionRejected = LinkedHashSet<AutoCorrectRejectPair>()
+    private var persistedLoaded = false
+    private val persisted = LinkedHashMap<AutoCorrectRejectPair, RejectPairRecord>()
+
+    private var activeUndoneOriginal: String? = null
+    private var activeUndoneCurrent: String? = null
+    private var activeUndonePair: AutoCorrectRejectPair? = null
+    private var activeUndonePrevPersisted: RejectPairRecord? = null
+    private var activeUndoneWasInSession: Boolean = false
+    private var activeUndonePersistedChanged: Boolean = false
+
+    private fun ensurePersistedLoaded() {
+        if (persistedLoaded) return
+        persistedLoaded = true
+        val activeStore = store ?: return
+        runCatching { persisted.putAll(activeStore.load()) }
+    }
+
+    private fun savePersisted() {
+        val activeStore = store ?: return
+        while (persisted.size > MAX_PERSISTED_REJECTED) {
+            val it = persisted.entries.iterator()
+            if (it.hasNext()) {
+                it.next()
+                it.remove()
+            } else break
+        }
+        runCatching { activeStore.save(LinkedHashMap(persisted)) }
+    }
 
     @Synchronized
     fun armUndo(state: AutoCorrectUndoState) {
@@ -115,25 +264,159 @@ internal class EnglishAutoCorrectTracker {
         return current.takeIf { it.sessionId == sessionId }
     }
 
+    /** 退格撤销刚触发的自动纠错后，追踪用户是保留该词还是继续把整词删空。 */
     @Synchronized
-    fun noteRejected(word: String) {
-        val key = word.lowercase().trim()
-        if (key.isEmpty()) return
-        rejected.remove(key)
-        rejected.add(key)
-        while (rejected.size > 64) {
-            val it = rejected.iterator()
+    fun noteUndoneWord(
+        word: String,
+        corrected: String = "",
+        sessionToken: String = "",
+        allowPersist: Boolean = false,
+    ) {
+        val typedKey = word.lowercase().trim()
+        val corrKey = corrected.lowercase().trim()
+        if (typedKey.isEmpty()) return
+        ensurePersistedLoaded()
+        val pair = AutoCorrectRejectPair(typedKey, corrKey)
+        activeUndoneOriginal = typedKey
+        activeUndoneCurrent = typedKey
+        activeUndonePair = pair
+        activeUndoneWasInSession = pair in sessionRejected
+        activeUndonePrevPersisted = if (corrKey.isNotEmpty()) persisted[pair] else null
+        activeUndonePersistedChanged = false
+        noteRejectedInternal(pair, sessionToken, allowPersist, trackUndoChange = true)
+    }
+
+    /** 用户继续退格删字：若把刚撤销出来的原词彻底删空，说明只是清空文字，回滚本次拒绝与持久化记录。 */
+    @Synchronized
+    fun onPendingEnglishTrimmed(remaining: String) {
+        val orig = activeUndoneOriginal ?: return
+        val cur = activeUndoneCurrent ?: return
+        val next = remaining.lowercase().trim()
+        if (next.isEmpty()) {
+            val pair = activeUndonePair
+            if (pair != null) {
+                if (!activeUndoneWasInSession) {
+                    sessionRejected.remove(pair)
+                }
+                if (activeUndonePersistedChanged) {
+                    val prev = activeUndonePrevPersisted
+                    if (prev == null) persisted.remove(pair) else persisted[pair] = prev
+                    savePersisted()
+                }
+            }
+            clearActiveUndoTracking()
+        } else if (cur.startsWith(next)) {
+            activeUndoneCurrent = next
+        } else {
+            clearActiveUndoTracking()
+        }
+    }
+
+    /** 用户提交了撤销后的词或开始输入其他内容：结束撤销删除追踪（保留之前的拒绝记录）。 */
+    @Synchronized
+    fun finishUndoneTracking() {
+        clearActiveUndoTracking()
+    }
+
+    private fun clearActiveUndoTracking() {
+        activeUndoneOriginal = null
+        activeUndoneCurrent = null
+        activeUndonePair = null
+        activeUndonePrevPersisted = null
+        activeUndoneWasInSession = false
+        activeUndonePersistedChanged = false
+    }
+
+    @Synchronized
+    fun noteRejected(
+        word: String,
+        corrected: String = "",
+        sessionToken: String = "",
+        allowPersist: Boolean = false,
+    ) {
+        val typedKey = word.lowercase().trim()
+        val corrKey = corrected.lowercase().trim()
+        if (typedKey.isEmpty()) return
+        ensurePersistedLoaded()
+        noteRejectedInternal(AutoCorrectRejectPair(typedKey, corrKey), sessionToken, allowPersist, trackUndoChange = false)
+    }
+
+    private fun noteRejectedInternal(
+        pair: AutoCorrectRejectPair,
+        sessionToken: String,
+        allowPersist: Boolean,
+        trackUndoChange: Boolean,
+    ) {
+        sessionRejected.remove(pair)
+        sessionRejected.add(pair)
+        while (sessionRejected.size > MAX_SESSION_REJECTED) {
+            val it = sessionRejected.iterator()
             if (it.hasNext()) {
                 it.next()
                 it.remove()
-            } else {
-                break
+            } else break
+        }
+        if (allowPersist && pair.corrected.isNotEmpty() && sessionToken.isNotEmpty()) {
+            val existing = persisted[pair]
+            val updated = when {
+                existing == null -> RejectPairRecord(
+                    sessionCount = 1,
+                    lastSessionToken = sessionToken,
+                    permanent = false,
+                )
+                existing.permanent -> existing
+                existing.lastSessionToken != sessionToken -> RejectPairRecord(
+                    sessionCount = existing.sessionCount + 1,
+                    lastSessionToken = sessionToken,
+                    permanent = true,
+                )
+                else -> existing
+            }
+            if (updated != existing) {
+                persisted.remove(pair)
+                persisted[pair] = updated
+                savePersisted()
+                if (trackUndoChange) activeUndonePersistedChanged = true
             }
         }
     }
 
     @Synchronized
-    fun isRejected(word: String): Boolean = word.lowercase().trim() in rejected
+    fun clearRejected(word: String): Boolean {
+        val key = word.lowercase().trim()
+        if (key.isEmpty()) return false
+        ensurePersistedLoaded()
+        if (activeUndoneOriginal == key) {
+            clearActiveUndoTracking()
+        }
+        val removedSession = sessionRejected.removeAll { it.typed == key || it.corrected == key }
+        val toRemovePersisted = persisted.keys.filter { it.typed == key || it.corrected == key }
+        if (toRemovePersisted.isNotEmpty()) {
+            toRemovePersisted.forEach { persisted.remove(it) }
+            savePersisted()
+        }
+        return removedSession || toRemovePersisted.isNotEmpty()
+    }
+
+    @Synchronized
+    fun resetForSession() {
+        pendingUndo = null
+        sessionRejected.clear()
+        clearActiveUndoTracking()
+    }
+
+    @Synchronized
+    fun isRejected(word: String, corrected: String? = null): Boolean {
+        val typedKey = word.lowercase().trim()
+        if (typedKey.isEmpty()) return false
+        if (AutoCorrectRejectPair(typedKey, "") in sessionRejected) return true
+        val corrKey = corrected?.lowercase()?.trim().orEmpty()
+        if (corrKey.isEmpty()) return false
+        val pair = AutoCorrectRejectPair(typedKey, corrKey)
+        if (pair in sessionRejected) return true
+        ensurePersistedLoaded()
+        return persisted[pair]?.permanent == true
+    }
 
     fun canAutoCorrect(
         typed: String,
@@ -142,8 +425,8 @@ internal class EnglishAutoCorrectTracker {
     ): SpellCorrectionCandidate? {
         if (!isEligibleContext || candidate == null) return null
         if (!EnglishAutoCorrect.isEligibleWord(typed)) return null
-        if (isRejected(typed)) return null
-        if (candidate.word.equals(typed, ignoreCase = true)) return null
+        if (isRejected(typed, candidate.word)) return null
+        if (candidate.word == typed) return null
         return candidate
     }
 }

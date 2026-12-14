@@ -77,6 +77,11 @@ import com.kingzcheung.xime.settings.SchemaMeta
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.settings.LanguagePreferences
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.kingzcheung.xime.settings.ExternalSchemaConfigManager
 import com.kingzcheung.xime.settings.InputModes
 import com.kingzcheung.xime.settings.SchemaInfo
 import com.kingzcheung.xime.viewmodel.LocalPackageItem
@@ -90,6 +95,7 @@ import com.kingzcheung.xime.ui.menubar.dragOrderItem
 fun SchemaSettingsContent(
     onBack: () -> Unit,
     onNavigateToRimeFileBrowser: () -> Unit = {},
+    onConfigureExternalSchema: (String) -> Unit = {},
     /** 从「语言与方案 › 导入方案」进来：打开页面就接着选文件（用户 11-19：找不到怎么导入）。 */
     startImport: Boolean = false,
 ) {
@@ -301,6 +307,12 @@ fun SchemaSettingsContent(
                 orderedInstalledModeIds(context, uiState.allSchemas)
             }
             val enabledIds = uiState.enabledSchemas.toSet()
+            val configurableExternalIds by produceState(emptySet<String>(), uiState.allSchemas) {
+                value = withContext(Dispatchers.IO) {
+                    uiState.allSchemas.map { it.schemaId }
+                        .filterTo(linkedSetOf()) { id -> ExternalSchemaConfigManager.isExternalConfigurable(context, id) }
+                }
+            }
             val languageRank = remember(modeOrderRevision) { InputModes.languageRank(context) }
             fun rankOf(id: String) = languageRank(if (id == InputModes.ENGLISH) InputLanguage.ENGLISH
                 else schemaById[id]?.toSchemaInfo()?.profile?.language ?: InputLanguage.UNSPECIFIED)
@@ -372,6 +384,7 @@ fun SchemaSettingsContent(
                         onToggle = { if (!isEnglish) viewModel.toggleSchema(schema) },
                         onSelect = { if (!isEnglish) viewModel.selectSchema(schema) },
                         onChooseLanguage = { languageFor = schema },
+                        onConfigure = if (!isEnglish && id in configurableExternalIds) ({ onConfigureExternalSchema(id) }) else null,
                         isBuiltIn = isEnglish,
                         isDragging = dragOrder.dragging == id,
                         isDropTarget = false,
@@ -404,6 +417,7 @@ fun SchemaSettingsContent(
                         onToggle = { viewModel.toggleSchema(schema) },
                         onSelect = { viewModel.selectSchema(schema) },
                         onChooseLanguage = { languageFor = schema },
+                        onConfigure = if (schema.schemaId in configurableExternalIds) ({ onConfigureExternalSchema(schema.schemaId) }) else null,
                         groupIndex = row,
                         groupSize = listedOff.size,
                     )
@@ -448,6 +462,7 @@ fun SchemaSettingsContent(
                         onToggle = { viewModel.toggleSchema(schema) },
                         onSelect = { viewModel.selectSchema(schema) },
                         onChooseLanguage = { languageFor = schema },
+                        onConfigure = if (schema.schemaId in configurableExternalIds) ({ onConfigureExternalSchema(schema.schemaId) }) else null,
                         groupIndex = row,
                         groupSize = extraOff.size,
                     )
@@ -533,6 +548,8 @@ internal fun SchemaToggleItem(
     isBuiltIn: Boolean = false,
     /** 没写语言的导入方案：点「选择语言」。 */
     onChooseLanguage: () -> Unit = {},
+    /** 检测到可配置项的外部导入方案：点设置按钮进入专属配置页。 */
+    onConfigure: (() -> Unit)? = null,
     reorderModifier: Modifier = Modifier,
     isDragging: Boolean = false,
     isDropTarget: Boolean = false,
@@ -647,6 +664,19 @@ internal fun SchemaToggleItem(
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("schema-status:${schema.schemaId}")
                 )
+            }
+
+            if (onConfigure != null && !isBuiltIn) {
+                IconButton(
+                    onClick = onConfigure,
+                    modifier = Modifier.testTag("schema-config:${schema.schemaId}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = "方案配置",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
 
             Switch(

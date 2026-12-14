@@ -222,10 +222,13 @@ fun SymbolKeyboardLayout(
     // 键缝动效的光层（默认关，关着时是 null）：点符号键打开这一页时从符号键的位置扩开（用户 11-22），
     // 和数字页、常用符号页一样点按也有键缝光。
     val gapLight = rememberKeyGapLight()
+    val symbolScopedCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        .withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_SYMBOL)
     KeyboardKeySpacingScope(modifier.padding(bottom = bottomPaddingDp.dp),
         policy = KeyVisualPolicy.Qwerty, allowShrink = isFloatingMode, applyGutter = true,
         growthSpacing = keySpacing) { bodyModifier ->
     CompositionLocalProvider(
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides symbolScopedCustomStyle,
         LocalKeyCornerRadius provides keyCornerRadius,
         LocalKeyVisualPadding provides PaddingValues(
             horizontal = keySpacing.first?.dp ?: 2.dp,
@@ -285,53 +288,73 @@ fun SymbolKeyboardLayout(
                     } else {
                         // 大分类有数百个符号：只组合可见行，打开或切换分类时不一次创建全部按键。
                         val rows = remember(category.symbols, symbolColumns) { category.symbols.chunked(symbolColumns) }
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("symbol-grid:${category.id}"),
-                            verticalArrangement = Arrangement.Top
-                        ) {
-                            items(rows) { rowSymbols ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.Start
-                                ) {
-                                    rowSymbols.forEach { symbol ->
-                                        SymbolButton(
-                                            symbol = symbol,
-                                            preserveWidth = preserveWidth,
-                                            onClick = {
-                                                if (onKeyPressDown != null) onKeyPressDown(symbol) else onHapticFeedback?.invoke()
-                                                val updated = RecentUsageStore.record(
-                                                    context, RecentUsageStore.KEY_RECENT_SYMBOLS, symbol
-                                                )
-                                                if (!onRecentPage) recentSymbols = updated
-                                                if (preserveWidth || (category.id == "common" && symbol in ownCommon)) onSelectExact(symbol)
-                                                else onSelect(symbol)
-                                                // 「选完符号自动返回」（默认关）：符号已排进按键队列，回到打字键盘不影响上屏。
-                                                if (returnAfterPick || SettingsPreferences
-                                                        .isSymbolReturnAfterPickEnabled(context)) onBack()
-                                            },
-                                            modifier = Modifier.weight(1f).height(grid.rowHeightDp.dp).testTag("symbol-key:$symbol"),
-                                            fontSize = symbolFontSize,
-                                            textColor = textColor,
-                                            backgroundColor = keyBgColor,
-                                        )
-                                    }
-                                    repeat(symbolColumns - rowSymbols.size) {
-                                        Spacer(modifier = Modifier.weight(1f))
+                        val symbolListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                        val gridScrollHintTouch = rememberScrollHintTouchState()
+                        Box(Modifier.fillMaxSize().observeScrollHintTouch(gridScrollHintTouch)) {
+                            LazyColumn(
+                                state = symbolListState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("symbol-grid:${category.id}"),
+                                verticalArrangement = Arrangement.Top
+                            ) {
+                                items(rows) { rowSymbols ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.Start
+                                    ) {
+                                        rowSymbols.forEach { symbol ->
+                                            SymbolButton(
+                                                symbol = symbol,
+                                                preserveWidth = preserveWidth,
+                                                onClick = {
+                                                    if (onKeyPressDown != null) onKeyPressDown("_symbol_cell") else onHapticFeedback?.invoke()
+                                                    val updated = RecentUsageStore.record(
+                                                        context, RecentUsageStore.KEY_RECENT_SYMBOLS, symbol
+                                                    )
+                                                    if (!onRecentPage) recentSymbols = updated
+                                                    if (preserveWidth || (category.id == "common" && symbol in ownCommon)) onSelectExact(symbol)
+                                                    else onSelect(symbol)
+                                                    // 「选完符号自动返回」（默认关）：符号已排进按键队列，回到打字键盘不影响上屏。
+                                                    if (returnAfterPick || SettingsPreferences
+                                                            .isSymbolReturnAfterPickEnabled(context)) onBack()
+                                                },
+                                                modifier = Modifier.weight(1f).height(grid.rowHeightDp.dp).testTag("symbol-key:$symbol"),
+                                                fontSize = symbolFontSize,
+                                                textColor = textColor,
+                                                backgroundColor = keyBgColor,
+                                            )
+                                        }
+                                        repeat(symbolColumns - rowSymbols.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
+                            VerticalScrollEdgeHints(
+                                canScrollBackward = symbolListState.canScrollBackward,
+                                canScrollForward = symbolListState.canScrollForward,
+                                fadeColor = backgroundColor,
+                                textColor = textColor,
+                                pageKey = category.id,
+                                layoutReady = symbolListState.layoutInfo.totalItemsCount > 0,
+                                initialCanScrollForward = rows.size * grid.rowHeightDp > gridHeightDp + 1f,
+                                listState = symbolListState,
+                                touchState = gridScrollHintTouch,
+                            )
                         }
                     }
                 }
             }
 
             // 右侧竖排与数字键盘同步：右上删除（带「清空」角标）、中间空格与锁定切换，最下回车在底栏。
+            val rightRailScales = listOf("delete", "space", "symbol_lock")
+                .map { symbolScopedCustomStyle.widthScaleFor(it) }
+                .filter { kotlin.math.abs(it - 1f) > 0.005f }
+            val rightRailWeight = if (rightRailScales.isEmpty()) 1f else rightRailScales.average().toFloat()
             Column(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(rightRailWeight)
                     .fillMaxHeight()
                     .testTag("symbol-actions")
             ) {
@@ -387,19 +410,24 @@ fun SymbolKeyboardLayout(
                     shadowEnabled = shadowEnabled,
                     shadowElevation = shadowElevation,
                     shadowShapeRadius = shadowShapeRadius,
+                    styleKeyIdOverride = "symbol_lock",
                 )
             }
         }
 
         // 底栏与数字键盘按列对齐：按钮调大缩到 4 列时适度收窄两侧功能键，给中间分类标签栏留出可辨识的滑动宽度。
         val compactBottom = columns <= 4
-        val modeKeyWeight = if (compactBottom) 0.78f else 1f
-        val enterKeyWeight = if (compactBottom) 0.84f else 1f
-        val stripWeight = if (compactBottom) {
-            (columns.toFloat() - modeKeyWeight * 2f - enterKeyWeight).coerceAtLeast(1.5f)
+        val baseModeWeight = if (compactBottom) 0.78f else 1f
+        val baseEnterWeight = if (compactBottom) 0.84f else 1f
+        val baseStripWeight = if (compactBottom) {
+            (columns.toFloat() - baseModeWeight * 2f - baseEnterWeight).coerceAtLeast(1.5f)
         } else {
             (columns - 3).toFloat().coerceAtLeast(1f)
         }
+        val backKeyWeight = baseModeWeight * symbolScopedCustomStyle.widthScaleFor("back")
+        val numberKeyWeight = baseModeWeight * symbolScopedCustomStyle.widthScaleFor("number")
+        val stripWeight = baseStripWeight * symbolScopedCustomStyle.widthScaleFor("_symbol_category")
+        val enterKeyWeight = baseEnterWeight * symbolScopedCustomStyle.widthScaleFor("enter")
         val tabListState = androidx.compose.foundation.lazy.rememberLazyListState()
         LaunchedEffect(selectedTabIndex, displayCategories.size) {
             if (selectedTabIndex in displayCategories.indices) {
@@ -414,6 +442,7 @@ fun SymbolKeyboardLayout(
             verticalAlignment = Alignment.CenterVertically
         ) {
             for (slot in 1..2) {
+                val slotWeight = if (slot == 1) backKeyWeight else numberKeyWeight
                 KeyboardModeKey(
                     slot = slot, page = KeyboardInputPage.SYMBOLS,
                     onKeyPress = { action -> if (action == "abc") onBack() else onNumber() },
@@ -421,7 +450,7 @@ fun SymbolKeyboardLayout(
                         if (onKeyPressDown != null) onKeyPressDown(action) else onHapticFeedback?.invoke()
                     },
                     backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
-                    modifier = Modifier.weight(modeKeyWeight),
+                    modifier = Modifier.weight(slotWeight),
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                     shadowShapeRadius = shadowShapeRadius,
                 )
@@ -436,48 +465,85 @@ fun SymbolKeyboardLayout(
                 val tabMinWidth = if (compactBottom) 44.dp else minOf(cellWidth, 64.dp).coerceAtLeast(44.dp)
                 val tabFontSize = if (compactBottom) 14.sp else 16.sp
                 val glass = LocalKeyboardInputPreferences.current.frostedGlass
-                val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+                val customStyle = symbolScopedCustomStyle
                 val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
-                // Under glass the rail is a translucent keycap like its neighbours, not a solid bar.
-                // A light tint over whatever is below (solid colour, gradient or glass); on a solid
-                // background this equals the former lerp(background, text, 0.05).
                 val categoryBase = lerp(backgroundColor, textColor, 0.05f)
                 val categorySkin = customStyle.resolveSkinColors("_symbol_category", customStyleDark, categoryBase, textColor, isFunctionKey = true)
-                val categoryColor = categorySkin?.first ?: frostedKeyColor(categoryBase, textColor, glass,
+                val categoryHasCustomBg = categorySkin != null && customStyle.hasExplicitBgOverride("_symbol_category", customStyleDark, isFunctionKey = true)
+                val categoryColor = if (categoryHasCustomBg) categorySkin.first else frostedKeyColor(categoryBase, textColor, glass,
                     legacyStateColor = textColor.copy(alpha = 0.05f))
                 val categoryTextColor = categorySkin?.second ?: textColor
-                val categoryCorner = if (KeyShapes.current.isSeamless) 0.dp else LocalKeyCornerRadius.current
-                androidx.compose.foundation.lazy.LazyRow(
-                    state = tabListState,
-                    modifier = Modifier.fillMaxSize().padding(scaledKeyVisualPadding())
+                val categorySkinImageFile = customStyle.resolveKeyImageFile("_symbol_category", customStyleDark)
+                val categorySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+                    categorySkinImageFile,
+                    com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+                )
+                val categorySkinImageAlpha = customStyle.resolveKeyImageAlpha("_symbol_category", customStyleDark)
+                val categoryUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "_symbol_category")
+                val categoryUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+                val categoryLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg("_symbol_category", customStyleDark, categoryBase)
+                val categoryCorner = if (KeyShapes.current.isSeamless) 0.dp
+                    else customStyle.resolveCornerRadius("_symbol_category", LocalKeyCornerRadius.current)
+                val categoryPadding = customStyle.resolveVisualPadding("_symbol_category", scaledKeyVisualPadding())
+                val tabScrollHintTouch = rememberScrollHintTouchState()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(categoryPadding)
                         .clip(RoundedCornerShape(categoryCorner))
-                        .background(categoryColor),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .background(categoryColor)
+                        .observeScrollHintTouch(tabScrollHintTouch)
+                        .drawKeyCapSkinImage(
+                            unifiedOverlayImage = categoryUnifiedOverlayImage,
+                            unifiedOverlayAlpha = categoryUnifiedOverlayAlpha,
+                            singleKeyImage = categorySkinImage,
+                            singleKeyAlpha = categorySkinImageAlpha,
+                            singleKeyBgOverlay = categoryLayeredSingleKeyBg,
+                            singleKeyCrop = customStyle.resolveKeyImageCrop("_symbol_category", customStyleDark),
+                        ),
                 ) {
-                    items(displayCategories.size) { index ->
-                        val category = displayCategories[index]
-                        SymbolCategoryTab(
-                            name = category.name,
-                            isSelected = index == selectedTabIndex,
-                            onClick = {
-                                onHapticFeedback?.invoke()
-                                selectedTabIndex = index
-                                scope.launch { pagerState.scrollToPage(index) }
-                            },
-                            onLongClick = {
-                                onHapticFeedback?.invoke()
-                                editingTabId = category.id
-                            },
-                            // The rail already paints the fill; tabs only add the selection tint.
-                            backgroundColor = Color.Transparent,
-                            textColor = categoryTextColor,
-                            selectedBackgroundColor = categoryTextColor.copy(alpha = 0.14f),
-                            fontSize = tabFontSize,
-                            horizontalPadding = if (compactBottom) 8.dp else 6.dp,
-                            modifier = Modifier.widthIn(min = tabMinWidth).fillMaxHeight()
-                                .testTag("symbol-category:${category.id}"),
-                        )
+                    androidx.compose.foundation.lazy.LazyRow(
+                        state = tabListState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        items(displayCategories.size) { index ->
+                            val category = displayCategories[index]
+                            SymbolCategoryTab(
+                                name = category.name,
+                                isSelected = index == selectedTabIndex,
+                                onClick = {
+                                    if (onKeyPressDown != null) onKeyPressDown("_symbol_category") else onHapticFeedback?.invoke()
+                                    selectedTabIndex = index
+                                    scope.launch { pagerState.scrollToPage(index) }
+                                },
+                                onLongClick = {
+                                    onHapticFeedback?.invoke()
+                                    editingTabId = category.id
+                                },
+                                // The rail already paints the fill; tabs only add the selection tint.
+                                backgroundColor = Color.Transparent,
+                                textColor = categoryTextColor,
+                                selectedBackgroundColor = categoryTextColor.copy(alpha = 0.14f),
+                                fontSize = tabFontSize,
+                                horizontalPadding = if (compactBottom) 8.dp else 6.dp,
+                                modifier = Modifier.widthIn(min = tabMinWidth).fillMaxHeight()
+                                    .testTag("symbol-category:${category.id}"),
+                            )
+                        }
                     }
+                    HorizontalScrollEdgeHints(
+                        canScrollBackward = tabListState.canScrollBackward,
+                        canScrollForward = tabListState.canScrollForward,
+                        fadeColor = categoryColor,
+                        textColor = categoryTextColor,
+                        pageKey = displayCategories.size,
+                        layoutReady = tabListState.layoutInfo.totalItemsCount > 0,
+                        initialCanScrollBackward = tabListState.firstVisibleItemIndex > 0,
+                        initialCanScrollForward = displayCategories.size > 4,
+                        listState = tabListState,
+                        touchState = tabScrollHintTouch,
+                    )
                 }
             }
 
@@ -626,14 +692,36 @@ private fun SymbolButton(
     val isPressed by interactionSource.collectIsPressedAsState()
     val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
-    val customSkin = customStyle.resolveSkinColors(null, customStyleDark, backgroundColor, textColor)
+    val customSkin = customStyle.resolveSkinColors("_symbol_cell", customStyleDark, backgroundColor, textColor)
+    val cellHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride("_symbol_cell", customStyleDark)
     val effectiveText = customSkin?.second ?: textColor
     val effectiveBase = customSkin?.first ?: backgroundColor
-    val cellFill = if (customSkin != null) {
+    val cellSkinImageFile = customStyle.resolveKeyImageFile("_symbol_cell", customStyleDark)
+    val cellSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        cellSkinImageFile,
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
+    val cellSkinImageAlpha = customStyle.resolveKeyImageAlpha("_symbol_cell", customStyleDark)
+    val cellUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "_symbol_cell")
+    val cellUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val cellLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg("_symbol_cell", customStyleDark, backgroundColor)
+    val cellFill = if (cellHasCustomBg) {
         customSkinStateFill(effectiveBase, effectiveText, isPressed = isPressed, useAlphaFade = true)
     } else {
         frostedKeyColor(backgroundColor, textColor,
             LocalKeyboardInputPreferences.current.frostedGlass, pressed = isPressed)
+    }
+    val cellCorner = if (KeyShapes.current.isSeamless) 0.dp
+        else customStyle.resolveCornerRadius("_symbol_cell", LocalKeyCornerRadius.current)
+    val cellPadding = customStyle.resolveVisualPadding("_symbol_cell", scaledKeyVisualPadding())
+    val studioTypo = customStyle.activeTypography()
+    val cellColorFont = AppFonts.keyFontIsColor
+    val cellColorFontPreserve = cellColorFont && !studioTypo.overrideColorFont
+    val cellColorFontMonochrome = cellColorFont && studioTypo.overrideColorFont
+    val cellDrawColor = when {
+        cellColorFontPreserve -> textColor
+        cellColorFontMonochrome -> effectiveText.copy(alpha = 1f)
+        else -> effectiveText
     }
     Box(
         modifier = modifier
@@ -642,16 +730,31 @@ private fun SymbolButton(
                 interactionSource = interactionSource,
                 onClick = onClick
             )
-            .padding(scaledKeyVisualPadding())
-            .keyGlow(Modifier.clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-                .background(cellFill), applyMaterial = effectiveBase.alpha > 0.01f),
+            .padding(cellPadding)
+            .keyGlow(
+                Modifier
+                    .clip(RoundedCornerShape(cellCorner))
+                    .background(cellFill)
+                    .drawKeyCapSkinImage(
+                        unifiedOverlayImage = cellUnifiedOverlayImage,
+                        unifiedOverlayAlpha = cellUnifiedOverlayAlpha,
+                        singleKeyImage = cellSkinImage,
+                        singleKeyAlpha = cellSkinImageAlpha,
+                        isPressed = isPressed,
+                        singleKeyBgOverlay = cellLayeredSingleKeyBg,
+                        singleKeyCrop = customStyle.resolveKeyImageCrop("_symbol_cell", customStyleDark),
+                    ),
+                applyMaterial = cellUnifiedOverlayImage != null || cellSkinImage != null || effectiveBase.alpha > 0.01f,
+                cornerRadiusOverride = cellCorner,
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = if (preserveWidth) symbol else punctuationKeyLabel(symbol),
+            modifier = Modifier.colorFontTint(effectiveText, cellColorFontMonochrome),
             fontSize = fontSize,
             textAlign = TextAlign.Center,
-            color = effectiveText,
+            color = cellDrawColor,
             fontFamily = AppFonts.keyFontFamily
         )
     }
@@ -700,6 +803,7 @@ internal fun SymbolCategoryTab(
     description: String? = null,
     showIndicator: Boolean = true,
     horizontalPadding: Dp = 0.dp,
+    tightVerticalBounds: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val fill = if (isSelected) selectedBackgroundColor else backgroundColor
@@ -722,9 +826,23 @@ internal fun SymbolCategoryTab(
             .then(if (horizontalPadding > 0.dp) Modifier.padding(horizontal = horizontalPadding) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Text(name, color = if (isSelected) textColor else textColor.copy(alpha = 0.65f),
-            fontSize = fontSize, maxLines = 1, textAlign = TextAlign.Center,
-            fontFamily = AppFonts.keyFontFamily)
+        Text(
+            text = name,
+            color = if (isSelected) textColor else textColor.copy(alpha = 0.65f),
+            fontSize = fontSize,
+            lineHeight = if (tightVerticalBounds) (fontSize.value * 1.02f).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+            maxLines = 1,
+            softWrap = !tightVerticalBounds,
+            textAlign = TextAlign.Center,
+            fontFamily = AppFonts.keyFontFamily,
+            style = if (tightVerticalBounds) {
+                androidx.compose.ui.text.TextStyle(
+                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                )
+            } else {
+                androidx.compose.ui.text.TextStyle.Default
+            },
+        )
         if (isSelected && showIndicator) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth(.55f)
             .height(2.dp).background(textColor))
     }

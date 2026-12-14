@@ -23,8 +23,8 @@ class RetiredVisualStyleTest {
         VisualStyles.current = VisualStyle.ORIGINAL
     }
 
-    @Test fun storedFakeGlassReadsAsOriginalWithoutRewritingIt() {
-        for (id in listOf("glass", "frost")) {
+    @Test fun storedRetiredStylesReadAsDefaultWithoutRewriting() {
+        for (id in listOf("glass", "facet", "frost")) {
             prefs.edit().putString(SettingsPreferences.KEY_VISUAL_STYLE, id).commit()
             assertEquals(VisualStyle.ORIGINAL, SettingsPreferences.getVisualStyle(context))
             assertEquals(id, prefs.getString(SettingsPreferences.KEY_VISUAL_STYLE, null))

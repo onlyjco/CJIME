@@ -21,13 +21,6 @@ object SettingsPreferences {
     fun setRoundedKeyboardBottom(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_ROUNDED_KEYBOARD_BOTTOM, enabled).apply()
     }
-    /** 固定键盘顶部统一为直角（0dp），不再提供顶部圆角与柔化顶部边缘调整；悬浮键盘卡片圆角不受影响。 */
-    const val KEY_ROUNDED_KEYBOARD_TOP = "rounded_keyboard_top"
-    fun roundedKeyboardTop(context: Context): Boolean = false
-    fun setRoundedKeyboardTop(context: Context, enabled: Boolean) {}
-    const val KEY_GLASS_SOFT_TOP_EDGE = "glass_soft_top_edge"
-    fun glassSoftTopEdge(context: Context): Boolean = false
-    fun setGlassSoftTopEdge(context: Context, enabled: Boolean) {}
     /** 玻璃「液态玻璃」：按键边缘一道细亮线，按住变亮；默认关（原样）。见 ui/theme/LiquidGlass.kt。 */
     const val KEY_GLASS_LIQUID = "glass_liquid"
     fun glassLiquid(context: Context): Boolean =
@@ -242,6 +235,7 @@ object SettingsPreferences {
 
     fun setNumberRowEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_NUMBER_ROW, enabled).apply()
+        KeysConfigHelper.refreshCornerVariant(context)
     }
 
     const val KEY_SPLIT_GAP_PORTRAIT = "split_gap_fraction_portrait"
@@ -330,6 +324,13 @@ object SettingsPreferences {
             com.kingzcheung.xime.keyboard.ToolbarButton.SKIN.id,
             "quick_actions_skin_inserted",
             after = com.kingzcheung.xime.keyboard.ToolbarButton.DARK_MODE.id,
+        )
+        insertMenuItemOnce(
+            context,
+            toolbar,
+            com.kingzcheung.xime.keyboard.ToolbarButton.VOICE_PAD.id,
+            "quick_actions_voice_pad_inserted",
+            after = com.kingzcheung.xime.keyboard.ToolbarButton.FLOATING.id,
         )
         val raw = getPrefs(context).getString(KEY_MENU_BUTTONS, null)
         val menu = raw?.split(",")?.filter { it.isNotEmpty() }
@@ -513,12 +514,12 @@ object SettingsPreferences {
     const val KEY_SHOW_LEARNED_MARK = "show_learned_mark"
     const val KEY_SHOW_CANDIDATE_CANCEL_BUTTON = "show_candidate_cancel_button"
     const val KEY_ASSOCIATION_CANCEL_CROSS = "association_cancel_cross"
+    const val KEY_ASSOCIATION_EXPAND_AS_CANCEL = "association_expand_as_cancel"
     const val KEY_HANDWRITING_WUBI_HINTS = "handwriting_wubi_hints"
     const val KEY_CANDIDATE_PRESS_HIGHLIGHT = "candidate_press_highlight"
     const val KEY_INPUT_TEXT_LOCATION = "input_text_location"
     const val KEY_SHOW_PREEDIT_PREVIEW = "show_preedit_preview"
     const val KEY_SHOW_PREEDIT_ON_EXPANDED_CANDIDATES = "show_preedit_on_expanded_candidates"
-    const val KEY_INLINE_PREEDIT_PREVIEW = "inline_preedit_preview"
     const val KEY_PREEDIT_BUBBLE_OPACITY = "preedit_bubble_opacity"
 
     fun showPreeditPreview(context: Context) = getPrefs(context).getBoolean(KEY_SHOW_PREEDIT_PREVIEW, true)
@@ -541,24 +542,17 @@ object SettingsPreferences {
     const val PREEDIT_STYLE_BUBBLE = "bubble"
     const val PREEDIT_STYLE_LEFT = "left"
     private val PREEDIT_STYLES = setOf(PREEDIT_STYLE_DOCKED, PREEDIT_STYLE_LINE, PREEDIT_STYLE_BUBBLE)
-    fun resolvePreeditStyle(saved: String?, legacyInline: Boolean?): String = when {
+    fun resolvePreeditStyle(saved: String?): String = when {
         saved in PREEDIT_STYLES -> saved!!
         saved == PREEDIT_STYLE_LEFT -> PREEDIT_STYLE_DOCKED
-        legacyInline == true -> PREEDIT_STYLE_LINE
         else -> PREEDIT_STYLE_BUBBLE
     }
-    fun preeditStyle(context: Context): String {
-        val prefs = getPrefs(context)
-        return resolvePreeditStyle(prefs.getString(KEY_PREEDIT_STYLE, null),
-            if (prefs.contains(KEY_INLINE_PREEDIT_PREVIEW)) prefs.getBoolean(KEY_INLINE_PREEDIT_PREVIEW, false) else null)
-    }
+    fun preeditStyle(context: Context): String =
+        resolvePreeditStyle(getPrefs(context).getString(KEY_PREEDIT_STYLE, null))
     fun setPreeditStyle(context: Context, style: String) {
         val target = if (style == PREEDIT_STYLE_LEFT) PREEDIT_STYLE_DOCKED else style
         if (target in PREEDIT_STYLES) getPrefs(context).edit().putString(KEY_PREEDIT_STYLE, target).apply()
     }
-    fun inlinePreeditPreview(context: Context) = false
-    fun setInlinePreeditPreview(context: Context, inline: Boolean) =
-        setPreeditStyle(context, if (inline) PREEDIT_STYLE_LINE else PREEDIT_STYLE_BUBBLE)
 
     /** 悬浮编码区是否锁定位置（默认不锁定，未锁定时按住可自由拖动，短按仍打开拼音编辑）。 */
     const val KEY_PREEDIT_FLOATING_LOCKED = "preedit_floating_locked"
@@ -598,6 +592,18 @@ object SettingsPreferences {
         }
         if (isLandscape == null || isLandscape) {
             edit.remove(KEY_PREEDIT_FLOATING_OFFSET_X_LANDSCAPE).remove(KEY_PREEDIT_FLOATING_OFFSET_Y_LANDSCAPE)
+        }
+        edit.apply()
+    }
+
+    /** 切换悬浮编码区对齐方式时，仅重置水平偏移并保留纵向位置，避免在旧水平偏移上叠加跑偏。 */
+    fun resetPreeditFloatingOffsetX(context: Context, isLandscape: Boolean? = null) {
+        val edit = getPrefs(context).edit()
+        if (isLandscape == null || !isLandscape) {
+            edit.remove(KEY_PREEDIT_FLOATING_OFFSET_X_PORTRAIT)
+        }
+        if (isLandscape == null || isLandscape) {
+            edit.remove(KEY_PREEDIT_FLOATING_OFFSET_X_LANDSCAPE)
         }
         edit.apply()
     }
@@ -684,6 +690,16 @@ object SettingsPreferences {
 
     fun setAssociationCancelCross(context: Context, cross: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_ASSOCIATION_CANCEL_CROSS, cross).apply()
+    }
+
+    /**
+     * 联想时展开键改为取消联想（默认关）：开启后处于联想态时，候选栏右上角展开按钮改为取消联想。
+     */
+    fun isAssociationExpandAsCancel(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_ASSOCIATION_EXPAND_AS_CANCEL, false)
+
+    fun setAssociationExpandAsCancel(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_ASSOCIATION_EXPAND_AS_CANCEL, enabled).apply()
     }
 
     /**
@@ -964,12 +980,12 @@ object SettingsPreferences {
 
     const val KEY_VISUAL_STYLE = "cyime_visual_style"
 
-    /** 选过「流光玻璃」「毛玻璃」的按「原有外观」读（[com.kingzcheung.xime.ui.theme.VisualStyle.offered]）；存的值不改。 */
-    fun getVisualStyle(context: Context) = com.kingzcheung.xime.ui.theme.VisualStyle.forKeyboard(
-        com.kingzcheung.xime.ui.theme.VisualStyle.fromId(getPrefs(context).getString(KEY_VISUAL_STYLE, null)))
+    fun getVisualStyle(context: Context) = com.kingzcheung.xime.ui.theme.VisualStyle.fromId(
+        getPrefs(context).getString(KEY_VISUAL_STYLE, null))
 
     fun setVisualStyle(context: Context, style: com.kingzcheung.xime.ui.theme.VisualStyle) {
-        com.kingzcheung.xime.ui.theme.IconAppearance.setKeyboardStyle(context, style)
+        getPrefs(context).edit().putString(KEY_VISUAL_STYLE, style.id).apply()
+        com.kingzcheung.xime.ui.theme.VisualStyles.current = style
     }
 
     const val KEY_KEY_SHAPE = "cyime_key_shape"
@@ -985,8 +1001,8 @@ object SettingsPreferences {
     
     fun setKeyboardTheme(context: Context, themeId: String) {
         getPrefs(context).edit().putString(KEY_KEYBOARD_THEME, themeId).apply()
-        // 桌面图标（开启“跟随主题色”时）和字幕快捷方式随主题换色。
-        com.kingzcheung.xime.ui.theme.IconAppearance.onKeyboardThemeChanged(context, themeId)
+        // 字幕快捷图标随主题换色（原地更新，不会跳位）。
+        runCatching { com.kingzcheung.xime.ui.caption.CaptionLauncherIcon.refresh(context, themeId) }
     }
 
     
@@ -1121,13 +1137,6 @@ object SettingsPreferences {
     fun isSttUseLocal(context: Context): Boolean {
         val stored = getPrefs(context).getBoolean(KEY_STT_USE_LOCAL, getSttOnlinePluginId(context).isBlank())
         return stored || getSttOnlinePluginId(context).isBlank()
-    }
-
-    /** 1.15.7 及以前的「使用本地模型」开关已删掉：关过它的老用户升级后改回本地（只做一次）。 */
-    fun migrateSttUseLocalOnce(context: Context) {
-        val prefs = getPrefs(context)
-        if (prefs.getBoolean("stt_use_local_reset_v1", false)) return
-        prefs.edit().putBoolean(KEY_STT_USE_LOCAL, true).putBoolean("stt_use_local_reset_v1", true).apply()
     }
 
     fun setSttUseLocal(context: Context, useLocal: Boolean) {
@@ -1375,11 +1384,6 @@ object SettingsPreferences {
         return true
     }
 
-    /** 清除插件的全部待授权记录。 */
-    fun clearPluginPendingHosts(context: Context, pluginId: String) {
-        getPrefs(context).edit().putString("plugin_net_pending_$pluginId", "").apply()
-    }
-    
     fun isSwipeUpHintsEnabled(context: Context): Boolean {
         return getPrefs(context).getBoolean(KEY_SWIPE_UP_HINTS_ENABLED, true)
     }
@@ -1589,34 +1593,9 @@ object SettingsPreferences {
         }
     }
 
-    /** 键盘上次量到的「最多还能调低多少 dp」（系统建议值减安全下限，按当前方向）；没量过为 null。 */
-    internal const val KEY_KEYBOARD_BOTTOM_LOWERING_LIMIT_DP = "keyboard_bottom_lowering_limit_dp"
-
-    internal fun getKeyboardBottomLoweringLimitDp(context: Context): Int? =
-        getPrefs(context).getInt(KEY_KEYBOARD_BOTTOM_LOWERING_LIMIT_DP, -1).takeIf { it >= 0 }
-
-    /** 键盘量到新的下限时写一次；值没变不写，免得每次 insets 回调都触发设置页刷新。 */
-    internal fun setKeyboardBottomLoweringLimitDp(context: Context, limitDp: Int) {
-        val value = limitDp.coerceAtLeast(0)
-        if (getKeyboardBottomLoweringLimitDp(context) != value)
-            getPrefs(context).edit().putInt(KEY_KEYBOARD_BOTTOM_LOWERING_LIMIT_DP, value).apply()
-    }
-
-    /** 键盘上次量到的底部诊断行（[com.kingzcheung.xime.service.bottomNavDiagnostic]），设置页显示；没量过为 null。 */
-    internal const val KEY_KEYBOARD_BOTTOM_DIAGNOSTIC = "keyboard_bottom_diagnostic"
-
-    internal fun getKeyboardBottomDiagnostic(context: Context): String? =
-        getPrefs(context).getString(KEY_KEYBOARD_BOTTOM_DIAGNOSTIC, null)
-
-    /** 内容变了才写，免得每次 insets 回调都触发设置页刷新。 */
-    internal fun setKeyboardBottomDiagnostic(context: Context, line: String) {
-        if (getKeyboardBottomDiagnostic(context) != line)
-            getPrefs(context).edit().putString(KEY_KEYBOARD_BOTTOM_DIAGNOSTIC, line).apply()
-    }
-
     internal fun resetKeyboardBottomCalibration(context: Context) {
-        // 恢复默认：「底部位置」回到自动，留白和调低清零（贴底开关只为旧版本兼容一起写成开）。
-        getPrefs(context).edit().putBoolean(KEY_EDGE_TO_EDGE_KEYBOARD, true)
+        // 恢复默认：「底部位置」回到自动，留白和调低清零。
+        getPrefs(context).edit()
             .putString(KEY_KEYBOARD_BOTTOM_POSITION, KeyboardBottomPosition.AUTO.name).apply {
                 for (key in listOf(KEY_KEYBOARD_BOTTOM_PADDING_DP, KEY_KEYBOARD_BOTTOM_LOWERING_DP, KEY_KEYBOARD_BOTTOM_EDGE_LOWERING_DP))
                     for (suffix in listOf("", BOTTOM_PORTRAIT_SUFFIX, BOTTOM_LANDSCAPE_SUFFIX)) remove(key + suffix)

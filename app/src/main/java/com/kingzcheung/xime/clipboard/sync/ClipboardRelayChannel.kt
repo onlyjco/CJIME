@@ -43,6 +43,8 @@ object ClipboardRelayChannel {
     private lateinit var prefs: SharedPreferences
     private lateinit var appContext: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** 当前账号代次的后台上传子域：关闭中转或变更账号时整体取消该代次在途上传，仅隐藏键盘时保留后台推送。 */
+    private var uploadScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val lock = Mutex()
     private var clipboard: ClipboardManager? = null
     private var sync: RelaySync? = null
@@ -50,6 +52,16 @@ object ClipboardRelayChannel {
     private var visible = false
     private var lastPollAt = Long.MIN_VALUE
     private var retryAt = Long.MIN_VALUE
+
+    private fun resetUploadScope() {
+        uploadScope.coroutineContext[Job]?.cancel()
+        uploadScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    }
+
+    private fun stopPollLoop() {
+        loop?.cancel()
+        loop = null
+    }
 
     private val _status = MutableStateFlow("未开启")
     val status = _status.asStateFlow()
@@ -61,6 +73,8 @@ object ClipboardRelayChannel {
     val enabled = _enabled.asStateFlow()
     /** 「扫码连接电脑」扫到的同步码，交给设置页填进表单。 */
     val scannedCode = MutableStateFlow<String?>(null)
+    /** 中转启停或账号配置变动时通知输入法服务刷新 ClipboardSyncBridge。 */
+    @Volatile var onEnabledStateChanged: (() -> Unit)? = null
 
     fun initialize(context: Context) {
         if (::prefs.isInitialized) return
@@ -69,6 +83,12 @@ object ClipboardRelayChannel {
         _configured.value = isConfigured()
         _enabled.value = prefs.getBoolean(KEY_ENABLED, false) && _configured.value
         if (_enabled.value) _status.value = "已开启，等打开键盘时连接网盘"
+    }
+
+    /** 供同步桥接启动判断：即便没有局域网配对电脑，只要已配置并开启网盘中转，也应启动同步桥接。 */
+    fun isEnabledForStartup(context: Context): Boolean {
+        initialize(context)
+        return _enabled.value
     }
 
     private fun isConfigured() = WebDav.isConfigured(appContext) &&
@@ -109,8 +129,8 @@ object ClipboardRelayChannel {
         val address = account.url.trim()
         if (!account.configured || account.user.isBlank() || account.password.isEmpty())
             throw IllegalArgumentException("先在「WebDAV 同步与备份」填好网盘地址、账号和应用密码。")
-        if (!address.startsWith("https://", ignoreCase = true))
-            throw IllegalArgumentException("网盘地址要以 https:// 开头，在「WebDAV 同步与备份」里改。")
+        if (!WebDavRelayStore.isAllowedRelayAddress(address))
+            throw IllegalArgumentException("公网网盘地址须以 https:// 开头（局域网地址允许 http://），请在「WebDAV 同步与备份」里修改。")
         val joined = code.trim().takeIf { it.isNotEmpty() }?.let(RelayCode::parse)
         val group: String
         val key: ByteArray
@@ -138,21 +158,29 @@ object ClipboardRelayChannel {
             retryAt = Long.MIN_VALUE
         }
         succeed("已连接网盘")
+        onEnabledStateChanged?.invoke()
         if (visible) pollSoon(force = true)
     }
 
     /** 「WebDAV 同步与备份」里改了网盘账号：开着的跨网络同步换用新账号，键盘开着就马上连一次。 */
     fun accountChanged(context: Context) {
         initialize(context)
+        stopPollLoop()
+        resetUploadScope()
         scope.launch {
             lock.withLock {
                 _configured.value = isConfigured()
                 _enabled.value = prefs.getBoolean(KEY_ENABLED, false) && _configured.value
                 sync = if (clipboard != null && _enabled.value) createSync() else null
                 retryAt = Long.MIN_VALUE
-                if (!_enabled.value) { _status.value = "未开启"; _failed.value = false }
+                if (!_enabled.value || sync == null) {
+                    stopPollLoop()
+                    _status.value = "未开启"
+                    _failed.value = false
+                }
             }
-            if (_enabled.value && visible) pollSoon(force = true)
+            onEnabledStateChanged?.invoke()
+            if (_enabled.value && sync != null && visible) pollSoon(force = true)
         }
     }
 
@@ -163,11 +191,14 @@ object ClipboardRelayChannel {
         if (_enabled.value) {
             if (clipboard != null && sync == null) sync = createSync()
             _status.value = "已开启，等打开键盘时连接网盘"
-            if (visible) pollSoon(force = true)
+            if (visible && sync != null) pollSoon(force = true)
         } else {
-            sync = null; loop?.cancel(); loop = null
+            sync = null
+            stopPollLoop()
+            resetUploadScope()
             _status.value = "未开启"; _failed.value = false
         }
+        onEnabledStateChanged?.invoke()
     }
 
     /** 剪贴板同步（手机与电脑互联）开始时由 [ClipboardSyncBridge] 调用。 */
@@ -180,18 +211,19 @@ object ClipboardRelayChannel {
 
     fun detach() {
         clipboard = null; sync = null; visible = false
-        loop?.cancel(); loop = null
+        stopPollLoop()
+        resetUploadScope()
     }
 
     fun setKeyboardVisible(shown: Boolean) {
         visible = shown
-        if (!shown) { loop?.cancel(); loop = null; return }
-        if (sync == null || loop?.isActive == true) return
+        if (!shown) { stopPollLoop(); return }
+        if (!_enabled.value || sync == null || loop?.isActive == true) return
         loop = scope.launch {
             val now = SystemClock.elapsedRealtime()
             if (lastPollAt != Long.MIN_VALUE && now - lastPollAt < SHOW_THROTTLE_MS)
                 delay(SHOW_THROTTLE_MS - (now - lastPollAt))
-            while (isActive && visible) {
+            while (isActive && visible && _enabled.value && sync != null) {
                 poll()
                 delay(INTERVAL_MS)
             }
@@ -200,7 +232,7 @@ object ClipboardRelayChannel {
 
     private fun pollSoon(force: Boolean) {
         if (force) lastPollAt = Long.MIN_VALUE
-        loop?.cancel(); loop = null
+        stopPollLoop()
         setKeyboardVisible(true)
     }
 
@@ -209,6 +241,7 @@ object ClipboardRelayChannel {
      * [copiedAt] 是系统记的复制时间，作为这条的序号（和局域网互推同一个）。
      */
     fun localCopied(text: String, copiedAt: Long) {
+        if (com.kingzcheung.xime.settings.IncognitoState.active || !_enabled.value) return
         val current = sync ?: return
         if (text.isBlank()) return
         val profile = ClipboardProfile.fromText(text)
@@ -216,29 +249,45 @@ object ClipboardRelayChannel {
         val stamp = ClipboardClock.stampOf(profile.hash) ?: ClipboardClock.noteLocal(profile.hash, copiedAt)
         if (stamp <= current.seen) return
         val item = RelayItem.fromText(text, stamp, DeviceHost.deviceName().ifBlank { Build.MODEL })
-        scope.launch {
+        uploadScope.launch {
             try {
-                lock.withLock { current.upload(item) }
+                val uploaded = lock.withLock {
+                    if (com.kingzcheung.xime.settings.IncognitoState.active || !_enabled.value || sync !== current) {
+                        return@withLock false
+                    }
+                    current.upload(item)
+                    true
+                }
+                if (!uploaded || sync !== current || !_enabled.value) return@launch
                 saveSeen(current)
                 succeed("已上传到网盘")
-            } catch (e: RelayFailure) { fail(e.message ?: "上传失败") }
-            catch (e: IllegalArgumentException) { fail(e.message ?: "上传失败") }
+            } catch (e: RelayFailure) {
+                if (sync === current && _enabled.value) fail(e.message ?: "上传失败")
+            } catch (e: IllegalArgumentException) {
+                if (sync === current && _enabled.value) fail(e.message ?: "上传失败")
+            }
         }
     }
 
     private suspend fun poll() {
         val current = sync ?: return
+        if (!_enabled.value) return
         val now = SystemClock.elapsedRealtime()
         if (retryAt != Long.MIN_VALUE && now < retryAt) return
         lastPollAt = now
         try {
-            val item = lock.withLock { current.poll() }
+            val item = lock.withLock {
+                if (sync !== current || !_enabled.value) return@withLock null
+                current.poll()
+            }
+            if (sync !== current || !_enabled.value) return
             saveSeen(current)
             if (item != null && ClipboardClock.accept(item.hash, item.stamp)) {
                 clipboard?.copyReceivedToSystemClipboard(item.text)
                 succeed("已从网盘取回新内容")
             } else succeed("网盘已连通")
         } catch (e: RelayFailure) {
+            if (sync !== current || !_enabled.value) return
             // 不记 URL、账号和内容。
             Log.w(TAG, "relay poll failed (HTTP-${e.status})")
             fail(e.message ?: "读取失败")

@@ -44,6 +44,7 @@ data class ClipboardImageBoardSnapshot(
 class ClipboardImages private constructor(private val context: Context) {
     companion object {
         private const val MAX_BYTES = 32L * 1024 * 1024
+        private const val MAX_CACHED_SOURCES = 256
         @Volatile private var instance: ClipboardImages? = null
         private const val MEDIA_SETTLE_MS = 1_000L
         private const val KEY_RECENT_PHOTOS_ALL = "recent_photos_all"
@@ -102,7 +103,10 @@ class ClipboardImages private constructor(private val context: Context) {
     private val unavailableUris = mutableSetOf<String>()
     private var observing = false
     private var expiry: Job? = null
-    private val cachedSources = mutableMapOf<String, ClipboardImage>()
+    private val cachedSources = object : LinkedHashMap<String, ClipboardImage>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ClipboardImage>?): Boolean =
+            size > MAX_CACHED_SOURCES
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val settledRefresh = Runnable { refresh() }
     /** 相册监听只在键盘显示时注册；收着时截的图，弹出键盘那一次查询就能看到（提示看截图时间，1 分钟内照样出）。 */
@@ -458,6 +462,7 @@ class ClipboardImages private constructor(private val context: Context) {
             // Remove references immediately; keep granted files available to receiving apps.
             dismissPreview()
             history = emptyList()
+            cachedSources.clear()
             save()
             publish()
         } }
@@ -490,6 +495,7 @@ class ClipboardImages private constructor(private val context: Context) {
             hidden = (hidden + uris + sources).toList().takeLast(1024).toSet()
             prefs.edit().putStringSet("hidden_images", hidden).apply()
             history = history.filterNot { it.uri in uris }
+            cachedSources.entries.removeAll { it.value.uri in uris }
             uris.forEach { dismissPreview(it) }
             save()
             publish()

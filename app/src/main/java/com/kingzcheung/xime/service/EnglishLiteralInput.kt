@@ -69,6 +69,9 @@ internal fun commitEnglishLetter(
         } else emptyList(),
         englishReplaceSupported = supportsCompletion,
         englishCompletionOff = !completionOn,
+        englishCompletionUpdating = false,
+        englishAutoCorrectionWord = null,
+        englishCorrectionWords = emptySet(),
         hasNextPage = false, hasPrevPage = false, isShowingRecentClipboard = false,
     )
 }
@@ -142,3 +145,118 @@ internal fun sentenceStartsAfterOpener(before: CharSequence?): Boolean {
     while (k >= 0 && before[k].isLetter()) k--
     return k < 0 || before[k] != '.'
 }
+
+internal data class AutoCapSuppressionAnchor(
+    val sessionId: Long,
+    val beforeContext: String,
+    val afterContext: String,
+    val selectionStart: Int?,
+    /** 刚发送异步 DEL 时记录删前上下文，避免宿主延迟到达的删前选区回调提前解除压制。 */
+    val pendingPreDeleteBefore: String? = null,
+)
+
+/**
+ * 英文句首自动大写压制状态（方案 A，所见即所得）：
+ * - 在句首删掉大写字母（无论自动大写还是手动 Shift 打出）或手动点掉自动点亮的 Shift 后，
+ *   立即压制当前位置自动大写并回落键盘小写视觉；
+ * - 只有真实输入字符、切换输入框会话，或光标真正移动到别处/周边文本发生变化时才解除；
+ *   空输入框点击或原地拖动光标摇杆（偏移与周边文本均未变）不复活自动大写。
+ */
+internal class EnglishAutoCapSuppression {
+    @Volatile
+    private var anchor: AutoCapSuppressionAnchor? = null
+
+    @Synchronized
+    fun suppress(sessionId: Long, beforeContext: String, afterContext: String, selectionStart: Int?) {
+        anchor = AutoCapSuppressionAnchor(
+            sessionId = sessionId,
+            beforeContext = beforeContext.takeLast(32),
+            afterContext = afterContext.take(16),
+            selectionStart = selectionStart?.takeIf { it >= 0 },
+            pendingPreDeleteBefore = null,
+        )
+    }
+
+    @Synchronized
+    fun suppressAfterDelete(
+        sessionId: Long,
+        preDeleteBefore: String,
+        postDeleteBefore: String,
+        afterContext: String,
+        postSelectionStart: Int?,
+    ) {
+        anchor = AutoCapSuppressionAnchor(
+            sessionId = sessionId,
+            beforeContext = postDeleteBefore.takeLast(32),
+            afterContext = afterContext.take(16),
+            selectionStart = postSelectionStart?.takeIf { it >= 0 },
+            pendingPreDeleteBefore = preDeleteBefore.takeLast(32),
+        )
+    }
+
+    @Synchronized
+    fun clear() {
+        anchor = null
+    }
+
+    @Synchronized
+    fun isSuppressed(sessionId: Long): Boolean {
+        val current = anchor ?: return false
+        if (current.sessionId != sessionId) {
+            anchor = null
+            return false
+        }
+        return true
+    }
+
+    @Synchronized
+    fun onSelectionUpdate(
+        sessionId: Long,
+        newSelStart: Int,
+        newSelEnd: Int,
+        beforeContext: String?,
+        afterContext: String?,
+    ) {
+        val current = anchor ?: return
+        if (current.sessionId != sessionId || newSelStart != newSelEnd) {
+            anchor = null
+            return
+        }
+        val clippedBefore = beforeContext?.takeLast(32)
+        val clippedAfter = afterContext?.take(16)
+        if (current.pendingPreDeleteBefore != null && clippedBefore != null) {
+            if (clippedBefore == current.pendingPreDeleteBefore) {
+                // 宿主尚未处理完刚刚发出的 DEL，忽略删前延迟回调。
+                return
+            }
+            if (clippedBefore == current.beforeContext && (clippedAfter == null || clippedAfter == current.afterContext)) {
+                anchor = current.copy(
+                    selectionStart = newSelStart.takeIf { it >= 0 } ?: current.selectionStart,
+                    pendingPreDeleteBefore = null,
+                )
+                return
+            }
+            anchor = null
+            return
+        }
+        if (clippedBefore != null && clippedBefore != current.beforeContext) {
+            anchor = null
+            return
+        }
+        if (clippedAfter != null && clippedAfter != current.afterContext) {
+            anchor = null
+            return
+        }
+        if (current.selectionStart != null && newSelStart >= 0 && newSelStart != current.selectionStart) {
+            anchor = null
+            return
+        }
+        if (current.selectionStart == null && newSelStart >= 0) {
+            anchor = current.copy(selectionStart = newSelStart)
+        }
+    }
+}
+
+/** 删掉光标前一个大写字母后，剩余文本是否仍落在句首位置（空、换行、空白或句首开头符号）。 */
+internal fun isPostDeleteSentenceStartBoundary(postBefore: String): Boolean =
+    postBefore.isEmpty() || postBefore.last().isWhitespace() || postBefore.last() in SENTENCE_OPENERS

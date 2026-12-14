@@ -47,19 +47,19 @@ internal fun spacePunctuationKeys(comma: Boolean, period: Boolean, fullWidth: Bo
 internal const val SYLLABLE_SEPARATOR = "'"
 
 /**
- * 「逗号键分词」（默认关，B 站评论要的）只管中文全拼、双拼：英文、日文、注音、仓颉等没有拼音音节，照旧。
- * 开着时：空格旁的标点键左下角是 '；打拼音时它是分词，没在打拼音时上屏 '（印什么出什么）。
+ * 拼音分词（含「Shift 键分词」与中文组码中输入半角 '）只管中文全拼、双拼：英文、日文、注音、仓颉等没有拼音音节，照旧。
  */
 internal fun syllableSplitActive(setting: Boolean, ascii: Boolean, profile: com.kingzcheung.xime.settings.InputProfile): Boolean =
     setting && !ascii && profile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
         profile.capabilities.editablePinyin
 
 /**
- * 英文（含中文键盘的英文状态）和西、德、法、意语也用「逗号键分词」「Shift 键分词」这两个开关（用户 11-16：英文打 what's 时撇号不顺手）：
- * 打单词时它们打的是撇号 '，接进这个词（what's、l'eau，见 apostropheJoinsWord）。英文单词方案（字母先进组字区）、俄语、韩语、越南语不算。
+ * 英文（含中文键盘的英文状态）和西、德、法、意语也用「Shift 键分词」开关：
+ * 打单词时点按 Shift 输入撇号 '，接进这个词（what's、l'eau，见 apostropheJoinsWord）。英文单词方案（字母先进组字区）、俄语、韩语、越南语不算。
  */
 internal fun apostropheSplitActive(setting: Boolean, ascii: Boolean, profile: com.kingzcheung.xime.settings.InputProfile): Boolean =
-    setting && (ascii || profile.typesLettersDirectly)
+    setting && (ascii || (profile.typesLettersDirectly &&
+        com.kingzcheung.xime.service.apostropheJoinsWord(profile.language, "a")))
 
 /** 正在打一个英文（西、德、法、意…）词：光标前是这个词的字母，Shift 键这时是撇号。 */
 internal fun typingWord(pending: String): Boolean = pending.lastOrNull()?.isLetter() == true
@@ -72,18 +72,8 @@ internal fun letterLabelsUppercase(prefs: KeyboardInputPreferences, ascii: Boole
     prefs.uppercaseKeyLabels || prefs.chineseUppercaseKeyLabels && !ascii &&
         profile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE
 
-/** 哪个标点键带分词角标：有逗号键放逗号键，只开句号键放句号键，两个都关就没有（first 左、second 右）。 */
-internal fun syllableSplitOnPunctuation(active: Boolean, left: SpacePunctuationKey?, right: SpacePunctuationKey?): Pair<Boolean, Boolean> =
-    if (!active) false to false else if (left != null) true to false else false to (right != null)
-
 /**
- * 字母键角标里的 '（26 键 F 的下角标）在分词开着时走按键：打拼音时是分词，不再把字母原样上屏再接 '；
- * 没在打拼音时照旧上屏 '。其他角标符号不受影响。
- */
-internal fun cornerTypesSeparator(active: Boolean, value: String): Boolean = active && value == SYLLABLE_SEPARATOR
-
-/**
- * 「Shift 键分词」（默认关，B 站评论要的）：只在打拼音时把点按 Shift 换成分词；没在打拼音时、
- * 按住 Shift 打大写、拖到字母上都照旧。生效范围和逗号键分词一样，见 [syllableSplitActive]。
+ * 「Shift 键分词」（默认关）：只在打拼音时把点按 Shift 换成分词；没在打拼音时、
+ * 按住 Shift 打大写、拖到字母上都照旧。生效范围见 [syllableSplitActive]。
  */
 internal fun shiftTapTypesSeparator(active: Boolean, composing: Boolean): Boolean = active && composing

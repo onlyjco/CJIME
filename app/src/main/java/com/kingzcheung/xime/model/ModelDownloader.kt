@@ -115,7 +115,7 @@ object ModelDownloader {
                 downloadAndExtractArchive(context, DownloadMirrors.candidates(context, target.archiveUrl, target.archiveMirrors),
                     staging, onProgress, target.sha256)
             } else {
-                downloadFiles(context, target.files, staging, onProgress)
+                downloadFiles(context, target.files, staging, onProgress, existingDir = storageDir)
             }
             validateDownloadedModel(staging, target)
             currentCoroutineContext().ensureActive()
@@ -144,13 +144,19 @@ object ModelDownloader {
         context: Context,
         files: List<ModelFile>,
         targetDir: File,
-        onProgress: (ModelDownloadState) -> Unit
+        onProgress: (ModelDownloadState) -> Unit,
+        existingDir: File? = null,
     ) {
         val totalFiles = files.size
 
         files.forEachIndexed { index, file ->
-            FileLogger.i(TAG, "Downloading ${file.name} (${index + 1}/$totalFiles)")
             val target = modelDownloadFile(targetDir, file.name)
+            if (existingDir != null && reuseVerifiedLocalFile(existingDir, file, target)) {
+                FileLogger.i(TAG, "Reused verified local file ${file.name} (${index + 1}/$totalFiles)")
+                onProgress(ModelDownloadState.Downloading((index + 1).toFloat() / totalFiles, 0, -1))
+                return@forEachIndexed
+            }
+            FileLogger.i(TAG, "Downloading ${file.name} (${index + 1}/$totalFiles)")
             val urls = DownloadMirrors.candidates(context, file.downloadUrl, file.mirrors)
             if (urls.isEmpty()) throw IOException("缺少下载地址：${file.name}")
             var lastError: Exception? = null
@@ -342,6 +348,31 @@ object ModelDownloader {
                 }
             }
         }
+    }
+
+    /**
+     * 同模型切换平行版本（如 v10d-dr5pro 与 v10d-r6pro 共用 190 MB 的 t9_ngram.lm）时，
+     * 如果现有目录里已有大小与 SHA-256 完全一致的同名文件，直接硬链接（或拷贝）进 staging，跳过重复下载。
+     */
+    internal fun reuseVerifiedLocalFile(existingDir: File, file: ModelFile, target: File): Boolean {
+        if (file.sha256.isBlank() || !existingDir.isDirectory) return false
+        val existing = runCatching { modelDownloadFile(existingDir, file.name) }.getOrNull() ?: return false
+        if (!existing.isFile || existing.length() == 0L) return false
+        if (file.sizeBytes > 0 && existing.length() != file.sizeBytes) return false
+        if (runCatching { verifyModelDigest(existing, file.sha256) }.isFailure) return false
+        target.parentFile?.mkdirs()
+        if (target.exists()) target.delete()
+        val linked = runCatching {
+            java.nio.file.Files.createLink(target.toPath(), existing.toPath())
+            true
+        }.getOrDefault(false)
+        if (!linked) {
+            runCatching { existing.copyTo(target, overwrite = true) }.onFailure {
+                target.delete()
+                return false
+            }
+        }
+        return true
     }
 
     suspend fun getDownloadSize(modelInfo: ModelInfo, version: ModelVersion? = null): Long {

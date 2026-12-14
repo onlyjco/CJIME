@@ -263,8 +263,8 @@ internal fun <T> effectiveClipboardSyncPlugin(available: List<Pair<String, T>>, 
     available.firstOrNull { it.first == preferredId } ?: available.firstOrNull()
 
 /**
- * 把剪贴板文字记录导出成用户自己保存的文件（TXT / Markdown / JSON），经系统的保存窗口；
- * 图片不导出。固定内容默认包含，可关掉。只在用户点「导出」时读一次数据库。
+ * 把剪贴板文字记录与文字常用语导出成用户自己保存的文件（TXT / Markdown / JSON），经系统的保存窗口；
+ * 图片不导出。固定内容与常用语默认包含，可按需关掉。只在用户点「导出」时读一次数据。
  */
 @Composable
 internal fun ClipboardExportSetting() {
@@ -272,6 +272,7 @@ internal fun ClipboardExportSetting() {
     val scope = rememberCoroutineScope()
     var format by remember { mutableStateOf(com.kingzcheung.xime.clipboard.ClipboardExportFormat.TXT) }
     var includePinned by remember { mutableStateOf(true) }
+    var includeFavorites by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     fun export(uri: android.net.Uri?) {
@@ -279,29 +280,39 @@ internal fun ClipboardExportSetting() {
         busy = true; message = null
         scope.launch {
             val chosen = format
+            val withFavorites = includeFavorites
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val now = System.currentTimeMillis()
                     val items = com.kingzcheung.xime.clipboard.ClipboardExport.order(
                         com.kingzcheung.xime.clipboard.ClipboardManager.getInstance(context).exportItems(), includePinned)
+                    val favorites = if (withFavorites) {
+                        com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.getInstance(context).exportTextFavorites()
+                    } else emptyList()
                     context.contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use {
-                        com.kingzcheung.xime.clipboard.ClipboardExport.write(items, chosen, it, now)
+                        com.kingzcheung.xime.clipboard.ClipboardExport.write(items, chosen, it, now, favorites = favorites)
                     }
-                    items.size
+                    items.size to favorites.size
                 }
             }
             busy = false
-            message = result.fold({ "已导出 $it 条" }, { "导出失败：${it.message ?: "未知错误"}" })
+            message = result.fold(
+                onSuccess = { (clipCount, favCount) ->
+                    if (favCount > 0) "已导出剪贴板 $clipCount 条、常用语 $favCount 条"
+                    else "已导出 $clipCount 条"
+                },
+                onFailure = { "导出失败：${it.message ?: "未知错误"}" },
+            )
         }
     }
     val launchers = com.kingzcheung.xime.clipboard.ClipboardExportFormat.entries.associateWith { f ->
         androidx.activity.compose.rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.CreateDocument(f.mimeType)) { uri -> export(uri) }
     }
-    SettingsSection(title = "导出剪贴板", content = {
+    SettingsSection(title = "导出剪贴板与常用语", content = {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Text("导出格式", style = MaterialTheme.typography.titleSmall)
-            Text("只导出文字记录，不含图片", style = MaterialTheme.typography.bodySmall,
+            Text("只导出文字记录与常用语，不含图片；JSON 和 Markdown 可完整还原常用语、固定与编码", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             com.kingzcheung.xime.clipboard.ClipboardExportFormat.entries.forEach { option ->
                 Row(Modifier.fillMaxWidth().testTag("clipboard-export-format:${option.extension}")
@@ -316,9 +327,16 @@ internal fun ClipboardExportSetting() {
         SettingsToggleItem(
             icon = Icons.TwoTone.PushPin,
             title = "包含固定内容",
-            subtitle = "导出时也包含固定的记录",
+            subtitle = "导出时也包含剪贴板里固定的记录",
             checked = includePinned,
             onCheckedChange = { includePinned = it },
+        )
+        SettingsToggleItem(
+            icon = Icons.TwoTone.PushPin,
+            title = "包含常用语",
+            subtitle = "导出时也包含文字常用语（JSON / Markdown 导入时自动归回常用语）",
+            checked = includeFavorites,
+            onCheckedChange = { includeFavorites = it },
         )
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Button(onClick = {
@@ -336,8 +354,8 @@ internal fun ClipboardExportSetting() {
 }
 
 /**
- * 把导出的剪贴板文件（TXT / Markdown / JSON）导回来，经系统的打开窗口；只在用户点按钮时读一次文件。
- * 已有的记录不重复加；JSON 和 Markdown 保留固定、编码和分组，TXT 只有文字，导成历史记录。
+ * 把导出的剪贴板与常用语文件（TXT / Markdown / JSON）导回来，经系统的打开窗口；只在用户点按钮时读一次文件。
+ * 已有的记录不重复加；JSON 和 Markdown 保留常用语、固定、编码和分组，TXT 只有文字，导成历史记录。
  */
 @Composable
 internal fun ClipboardImportSetting() {
@@ -364,17 +382,27 @@ internal fun ClipboardImportSetting() {
                         out.toByteArray()
                     }
                     val clips = com.kingzcheung.xime.clipboard.ClipboardImport.parse(bytes.decodeToString())
-                    com.kingzcheung.xime.clipboard.ClipboardManager.getInstance(context).importItems(clips)
+                    val (favoriteClips, clipboardClips) = clips.partition { it.favorite }
+                    val clipResult = if (clipboardClips.isNotEmpty()) {
+                        com.kingzcheung.xime.clipboard.ClipboardManager.getInstance(context).importItems(clipboardClips)
+                    } else {
+                        com.kingzcheung.xime.clipboard.ClipboardImportResult(0, 0, 0, 0)
+                    }
+                    val (favAdded, favExisting) = if (favoriteClips.isNotEmpty()) {
+                        com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.getInstance(context)
+                            .importTextFavorites(favoriteClips)
+                    } else 0 to 0
+                    clipResult.copy(favoritesAdded = favAdded, favoritesExisting = favExisting)
                 }
             }
             busy = false
             message = result.fold({ it.message }, { "导入失败：${it.message ?: "未知错误"}" })
         }
     }
-    SettingsSection(title = "导入剪贴板", content = {
+    SettingsSection(title = "导入剪贴板与常用语", content = {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Text("从导出的文件导入", style = MaterialTheme.typography.titleSmall)
-            Text("选导出的 TXT、Markdown 或 JSON 文件，已有的不会重复",
+            Text("选导出的 TXT、Markdown 或 JSON 文件，已有的不会重复；含常用语时会自动导回常用语",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = {
                 launcher.launch(arrayOf("text/*", "application/json", "application/octet-stream"))

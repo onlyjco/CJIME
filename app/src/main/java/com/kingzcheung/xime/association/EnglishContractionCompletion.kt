@@ -7,8 +7,13 @@ package com.kingzcheung.xime.association
  * 不认识的写法原样返回，中文里夹英文（Rime）不走这里。
  */
 internal object EnglishContractionCompletion {
-    /** 本身也是常用英文词的去撇号写法：补全里不换成缩写。 */
+    /** 本身也是常用英文词的去撇号写法：补全里不换成缩写，且不做空格自动补撇号。 */
     private val PLAIN_WORDS = setOf("its", "were", "well", "ill", "hell", "shell", "id", "wed", "shed", "lets", "cant", "wont")
+
+    fun isPlainWord(word: String): Boolean = word.lowercase() in PLAIN_WORDS
+
+    /** 跟着打的大小写：全大写 → DON'T，首字母大写 → Don't。 */
+    fun casedContraction(form: String, typed: String): String = cased(form, typed)
 
     /** [formOf]：小写去撇号写法 → 缩写（i'm 开头已大写成 I'm），不是缩写为空。 */
     fun apply(typed: String, completions: List<String>, limit: Int, formOf: (String) -> String?): List<String> {

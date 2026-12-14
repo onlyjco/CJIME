@@ -1,19 +1,23 @@
 package com.kingzcheung.xime.speech
 
+import android.content.Context
+import android.content.res.AssetManager
 import java.io.File
 import java.text.Normalizer
 
 /**
- * 二次校正把关：第二遍（SenseVoice / X-ASR）只在它改动的汉字通过词组模型检查时才替换第一遍（流式预览）。
+ * 二次校正把关：第二遍（SenseVoice / X-ASR）只在不破坏首遍个人专名/有效英文词/数字/否定词，
+ * 且改动的汉字通过词组模型检查时替换第一遍（流式预览）。
  *
- * 两遍文字按字对齐，逐处看第二遍改了哪些字。同样字数、只改汉字的地方，在左右各 [CONTEXT] 个字的上下文里，
- * 用九键词组模型（词三元，按最好的分词）给两种写法打分：第二遍多出模型没见过的词，或分数比第一遍低（低过
- * [MARGIN]），这一处就换回第一遍的字。数字、英文、增字漏字照旧采用第二遍。第二遍的标点和断句保持不变。
- * 词组模型没装时不把关（与以前相同）。
+ * 两遍文字按字（ASCII 英文按词）对齐，逐处看第二遍改了什么：
+ * - 首遍已命中个人专名或有效英文词时，拦截第二遍将其消成中文谐音、截短缺字母或粘连成生造词；已知词典升级（如 why fi → WiFi）放行。
+ * - 拦截版本号/数字串截断与否定词无理由删空。
+ * - 同样字数、只改汉字的地方，在左右各 [CONTEXT] 个字的上下文里用九键词组模型（词三元）打分；词组模型未安装时跳过打分，英文与专名保护仍生效。
  */
 internal class SecondPassGate(
-    private val model: WordLanguageModel,
+    private val model: WordLanguageModel?,
     private val knownTerms: Set<String> = emptySet(),
+    private val enWords: Set<String> = emptySet(),
 ) {
     /** 第二遍文字，被否决的改动换回第一遍的字。 */
     fun merge(first: String, second: String): String {
@@ -21,70 +25,133 @@ internal class SecondPassGate(
         val f = units(first); val s = units(second)
         val changes = diffRegions(f.keys, s.keys)
         if (changes.isEmpty()) return second
-        val keepFirst = changes.filter { r -> !acceptSecond(f.keys, s.keys, r) }
+        val keepFirst = changes.filter { r -> !acceptSecond(f, s, r) }
         if (keepFirst.isEmpty()) return second
         val out = StringBuilder(); var pos = 0
         for (r in keepFirst) {
-            val (a0, a1) = if (r.s1 > r.s0) s.at[r.s0] to s.at[r.s1 - 1] + 1
-                else (if (r.s0 < s.at.size) s.at[r.s0] else trailingMarks(second)).let { it to it }
+            val (a0, a1) = if (r.s1 > r.s0) s.start[r.s0] to s.end[r.s1 - 1]
+                else (if (r.s0 < s.start.size) s.start[r.s0] else trailingMarks(second)).let { it to it }
             out.append(second, pos, a0)
-            if (r.f1 > r.f0) out.append(first, f.at[r.f0], f.at[r.f1 - 1] + 1)
+            if (r.f1 > r.f0) {
+                val replacement = first.substring(f.start[r.f0], f.end[r.f1 - 1])
+                if (out.isNotEmpty() && replacement.isNotEmpty() && isAsciiAlpha(out.last()) && isAsciiAlpha(replacement.first())) {
+                    out.append(' ')
+                }
+                out.append(replacement)
+                if (replacement.isNotEmpty() && a1 < second.length && isAsciiAlpha(replacement.last()) && isAsciiAlpha(second[a1])) {
+                    out.append(' ')
+                }
+            }
             pos = a1
         }
         out.append(second, pos, second.length)
         return out.toString()
     }
 
-    private fun acceptSecond(f: List<String>, s: List<String>, r: Region): Boolean {
-        val firstSpan = f.subList(r.f0, r.f1); val secondSpan = s.subList(r.s0, r.s1)
+    private fun acceptSecond(f: Units, s: Units, r: Region): Boolean {
+        val firstSpan = f.keys.subList(r.f0, r.f1); val secondSpan = s.keys.subList(r.s0, r.s1)
         // 1. 已知个人专名保护：首遍已精确命中个人词库/纠错词（如 CJIME、Rime、首道双拼），
         //    而二遍将其截断或改错成未知词（如 CJIM、手到双拼），直接保留首遍。
-        if (knownTerms.isNotEmpty() && protectsKnownTerm(f, s, r)) return false
+        if (knownTerms.isNotEmpty() && protectsKnownTerm(f.keys, s.keys, r)) return false
 
-        // 2. 数字截断与等价格式区分：
+        // 2. 首遍英文词与术语保护：防止第二遍将英文词消成中文谐音、截短缺字母或粘连成生造词。
+        if ((firstSpan + secondSpan).any(::isLatinWord)) {
+            if (!acceptEnglishSpan(firstSpan, secondSpan, s.raw.subList(r.s0, r.s1))) return false
+        }
+
+        // 3. 数字截断与等价格式区分：
         //    - 「三 <-> 3」「十五 <-> 15」等值规范化直接放行；
         //    - 在数字/版本号串中丢掉数字位（如 1.16 -> 1.6、2026 -> 206、v16 -> v1）则保护首遍。
         val firstNum = parseSimpleNumber(firstSpan)
         val secondNum = parseSimpleNumber(secondSpan)
         if (firstNum != null && secondNum != null && firstNum == secondNum) return true
         if (secondSpan.isEmpty() && firstSpan.isNotEmpty() && firstSpan.all(::isAsciiDigit) &&
-            hasAdjacentDigit(s, r.s0, r.s1)) {
+            hasAdjacentDigit(s.keys, r.s0, r.s1)) {
             return false
         }
 
-        // 3. 否定词丢失保护：首遍出现「不/没/别/不要/没有」等否定词、二遍直接删空时，
+        // 4. 否定词丢失保护：首遍出现「不/没/别/不要/没有」等否定词、二遍直接删空时，
         //    除非二遍在词组模型上明显更通顺（高出 NEGATION_DROP_MARGIN），否则保留首遍否定。
         if (secondSpan.isEmpty() && firstSpan.isNotEmpty() && firstSpan.joinToString("") in NEGATION_DROPS) {
-            val left = s.subList(maxOf(0, r.s0 - CONTEXT), r.s0).filter(::isHan).joinToString("")
-            val right = s.subList(r.s1, minOf(s.size, r.s1 + CONTEXT)).filter(::isHan).joinToString("")
-            val a = score(left + right)
-            val b = score(left + firstSpan.joinToString("") + right)
+            val lm = model ?: return false
+            val left = s.keys.subList(maxOf(0, r.s0 - CONTEXT), r.s0).filter(::isHan).joinToString("")
+            val right = s.keys.subList(r.s1, minOf(s.keys.size, r.s1 + CONTEXT)).filter(::isHan).joinToString("")
+            val a = score(lm, left + right)
+            val b = score(lm, left + firstSpan.joinToString("") + right)
             return a.unseen <= b.unseen && a.logp > b.logp + NEGATION_DROP_MARGIN
         }
 
-        // 其余数字（SenseVoice 的数字转写）、英文：没有可比的中文词，信第二遍。
+        // 其余数字（SenseVoice 的数字转写）、英文（已通过上面保护）：没有可比的中文词，信第二遍。
         if ((firstSpan + secondSpan).any { !isHan(it) }) return true
         // 增字、漏字：字数听第二遍的（离线模型数字数比流式准；只比同样字数的写法）。
         if (firstSpan.size != secondSpan.size) return true
-        val left = s.subList(maxOf(0, r.s0 - CONTEXT), r.s0).filter(::isHan).joinToString("")
-        val right = s.subList(r.s1, minOf(s.size, r.s1 + CONTEXT)).filter(::isHan).joinToString("")
-        val a = score(left + secondSpan.joinToString("") + right)
-        val b = score(left + firstSpan.joinToString("") + right)
+        val lm = model ?: return true
+        val left = s.keys.subList(maxOf(0, r.s0 - CONTEXT), r.s0).filter(::isHan).joinToString("")
+        val right = s.keys.subList(r.s1, minOf(s.keys.size, r.s1 + CONTEXT)).filter(::isHan).joinToString("")
+        val a = score(lm, left + secondSpan.joinToString("") + right)
+        val b = score(lm, left + firstSpan.joinToString("") + right)
         // 两个不同的纯中文数字词互换（如 十五 -> 五十）时要求二遍高出明显余量才改。
         val margin = if (firstNum != null && secondNum != null && firstNum != secondNum) -NUMBER_FLIP_MARGIN else MARGIN
         return a.unseen <= b.unseen && a.logp >= b.logp - margin
     }
 
+    private fun acceptEnglishSpan(
+        firstSpan: List<String>,
+        secondSpan: List<String>,
+        secondRaw: List<String>,
+    ): Boolean {
+        val fw = dedupAdjacent(firstSpan.filter(::isLatinWord))
+        if (fw.isEmpty()) return true
+        val sw = dedupAdjacent(secondSpan.filter(::isLatinWord))
+        val fwSig = fw.filter { it.length >= 3 }
+        if (fwSig.isEmpty()) return true
+
+        val l1 = fw.sumOf { it.length }
+        val l2 = sw.sumOf { it.length }
+        val fwKnown = fwSig.filter { it in enWords }
+        val swKnown = sw.filter { it in enWords }
+
+        // 1. 首遍有可信英文词，第二遍把它抹成纯汉字或删空（如 tony → 托尼、logo → 勒工）
+        if (sw.isEmpty()) {
+            return !(fwKnown.isNotEmpty() || fw.any { it.length >= 4 })
+        }
+
+        // 2. 第二遍全部落在已知英文词表内：放行合法词表修正（why fi → WiFi / tiving → Computer），只拦整词缺失与前缀截断
+        val allSwKnown = enWords.isNotEmpty() && sw.all { it in enWords }
+        if (allSwKnown) {
+            if (fw.size == 1 && sw.size == 1 && fw[0] != sw[0] && l1 >= 5 && l2 * 2 <= l1 &&
+                (fw[0].startsWith(sw[0]) || fw[0] in enWords)
+            ) return false
+            if (fwKnown.size >= 2 && sw.size < fw.size && l2 * 4 < l1 * 3 && fwKnown.all { it.length >= 4 }) {
+                return false
+            }
+            return true
+        }
+
+        // 3. 多词英文粘连成一个生造单 token（Gemini Claude → Germanymanclo / senior to support → snitosup）
+        if (fw.size >= 2 && sw.size == 1 && (fwSig.size >= 2 || l1 >= 7)) return false
+
+        // 4. 第二遍含未知 token 时：禁止把已知英文词改短或改残（codex → Cex / codeex / normal → nmal / enjoy → enjo）
+        val properCamelUpgrade = secondRaw.any(::isTrueCamelName) && l2 > l1
+        if (fwKnown.isNotEmpty()) {
+            if (l2 < l1) return false
+            if (swKnown.size < fwKnown.size && !properCamelUpgrade) return false
+        } else if (l2 * 4 < l1 * 3 && l1 >= 5 && !properCamelUpgrade) {
+            return false
+        }
+        return true
+    }
+
     private fun protectsKnownTerm(f: List<String>, s: List<String>, r: Region): Boolean {
         if (r.f1 <= r.f0) return false
         // 情况 A：ASCII 字母数字连续词（例如首遍 CJIME、二遍 CJIM）。
-        if (f.subList(r.f0, r.f1).any(::isAsciiAlnum)) {
-            var fs = r.f0; while (fs > 0 && isAsciiAlnum(f[fs - 1])) fs--
-            var fe = r.f1; while (fe < f.size && isAsciiAlnum(f[fe])) fe++
+        if (f.subList(r.f0, r.f1).any(::isAsciiAlnumUnit)) {
+            var fs = r.f0; while (fs > 0 && isAsciiAlnumUnit(f[fs - 1])) fs--
+            var fe = r.f1; while (fe < f.size && isAsciiAlnumUnit(f[fe])) fe++
             val fToken = f.subList(fs, fe).joinToString("")
             if (fToken in knownTerms) {
-                var ss = r.s0; while (ss > 0 && isAsciiAlnum(s[ss - 1])) ss--
-                var se = r.s1; while (se < s.size && isAsciiAlnum(s[se])) se++
+                var ss = r.s0; while (ss > 0 && isAsciiAlnumUnit(s[ss - 1])) ss--
+                var se = r.s1; while (se < s.size && isAsciiAlnumUnit(s[se])) se++
                 val sToken = s.subList(ss, se).joinToString("")
                 if (sToken != fToken && sToken !in knownTerms) return true
             }
@@ -111,11 +178,13 @@ internal class SecondPassGate(
     internal class Score(val logp: Double, val unseen: Int)
 
     /** 最好分词下的对数概率（词三元，按前两个词为状态的束搜索）和其中没见过的字数。 */
-    internal fun score(text: String): Score {
+    internal fun score(text: String): Score = score(checkNotNull(model) { "未加载词组模型" }, text)
+
+    private fun score(lm: WordLanguageModel, text: String): Score {
         val n = text.length
         if (n == 0) return Score(0.0, 0)
         val ids = HashMap<String, Int>()
-        fun id(w: String) = ids.getOrPut(w) { model.id(w) }
+        fun id(w: String) = ids.getOrPut(w) { lm.id(w) }
         // state = (word before last, last word); START marks the beginning of the window.
         val states = Array(n + 1) { HashMap<Long, DoubleArray>() }
         states[0][pack(START, START)] = doubleArrayOf(0.0, 0.0)
@@ -129,9 +198,9 @@ internal class SecondPassGate(
                 for ((key, v) in best) {
                     val h2 = (key ushr 32).toInt(); val h1 = key.toInt()
                     val lp = when {
-                        h1 == START -> model.unigram(w)
-                        h2 == START -> model.bigram(h1, w)
-                        else -> model.trigram(h2, h1, w)
+                        h1 == START -> lm.unigram(w)
+                        h2 == START -> lm.bigram(h1, w)
+                        else -> lm.trigram(h2, h1, w)
                     } + if (w < 0) UNSEEN_PENALTY else 0.0
                     val next = pack(h1, w)
                     val total = v[0] + lp
@@ -147,7 +216,7 @@ internal class SecondPassGate(
     private fun pack(h2: Int, h1: Int) = (h2.toLong() shl 32) or (h1.toLong() and 0xffffffffL)
 
     companion object {
-        /** 上下文字数和分数余量：2026-11-05 评论句带噪合成语音测评选定（docs/development/asr-second-pass-gate.md）。 */
+        /** 上下文字数和分数余量：2026-11-05 评论句带噪合成语音测评选定。 */
         const val CONTEXT = 4
         const val MARGIN = 0.0
         private const val NEGATION_DROP_MARGIN = 2.5
@@ -157,13 +226,41 @@ internal class SecondPassGate(
         private const val UNSEEN_PENALTY = -4.0
         private const val START = -2
         private val NEGATION_DROPS = setOf("不", "没", "别", "未", "勿", "不要", "没有", "不能", "不是", "不会", "不行")
+        private val EN_ASSET_WORD_REGEX = Regex("[A-Za-z]+")
 
         @Volatile private var cached: Pair<String, SecondPassGate>? = null
+        @Volatile private var cachedEnWords: Set<String>? = null
 
-        /** rime/t9_ngram.lm（九键词组模型，完整或精简版）；没装或读不了时为 null，二次校正照旧。 */
-        fun forFiles(filesDir: File, context: android.content.Context? = null): SecondPassGate? {
-            val file = File(filesDir, "rime/t9_ngram.lm")
-            if (!file.isFile) return null
+        internal fun loadAssetEnWords(assets: AssetManager): Set<String> {
+            cachedEnWords?.let { return it }
+            val out = HashSet<String>(16384)
+            runCatching {
+                assets.open("english.txt").bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        val trimmed = line.trim()
+                        if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+                        val word = trimmed.substringBefore('\t').substringBefore(' ').trim().lowercase()
+                        if (word.isNotEmpty() && word.all(::isAsciiAlpha)) out.add(word)
+                    }
+                }
+            }
+            runCatching {
+                val files = assets.list("cell_dictionaries") ?: emptyArray()
+                for (name in files) {
+                    if (!name.endsWith(".en.txt")) continue
+                    assets.open("cell_dictionaries/$name").bufferedReader().useLines { lines ->
+                        for (line in lines) {
+                            for (m in EN_ASSET_WORD_REGEX.findAll(line)) {
+                                out.add(m.value.lowercase())
+                            }
+                        }
+                    }
+                }
+            }
+            return out.also { cachedEnWords = it }
+        }
+
+        private fun loadKnownTerms(filesDir: File, context: Context?): Pair<String, Set<String>> {
             val rimeDir = File(filesDir, "rime")
             val privateSession = context != null && com.kingzcheung.xime.settings.SettingsPreferences.isIncognito(context)
             val rules = if (!privateSession && context != null) {
@@ -171,25 +268,64 @@ internal class SecondPassGate(
             } else ""
             val enFile = File(rimeDir, "cyime_en_memory.txt")
             val zhFile = File(rimeDir, "cyime_zh_word_freq.txt")
-            val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}|$privateSession|${rules.hashCode()}|${enFile.lastModified()}|${zhFile.lastModified()}"
-            cached?.let { if (it.first == key) return it.second }
+            val sig = "$privateSession|${rules.hashCode()}|${enFile.lastModified()}|${zhFile.lastModified()}"
             val knownTerms = if (privateSession) emptySet() else {
-                OnlineSpeechApi.buildVolcengineContext(
+                val built = OnlineSpeechApi.buildVolcengineContext(
                     rimeUserDir = rimeDir,
                     voiceCorrectionRules = rules,
                     textBeforeCursor = "",
                     useHotwords = true,
                     useDialogContext = false,
                     privateSession = false,
-                ).first.map { it.lowercase(java.util.Locale.US) }.toSet()
+                ).first
+                val explicit = com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(rules)
+                (explicit + built).map { it.lowercase(java.util.Locale.US) }.toSet()
             }
-            return runCatching { SecondPassGate(WordNgram.open(file), knownTerms) }.getOrNull()?.also { cached = key to it }
+            return sig to knownTerms
+        }
+
+        /** rime/t9_ngram.lm（九键词组模型，完整或精简版）；没装或读不了时为 null（兼容性入口）。 */
+        fun forFiles(filesDir: File, context: Context? = null): SecondPassGate? {
+            val file = File(filesDir, "rime/t9_ngram.lm")
+            if (!file.isFile) return null
+            val enWords = context?.let { loadAssetEnWords(it.assets) } ?: emptySet()
+            val (termSig, knownTerms) = loadKnownTerms(filesDir, context)
+            val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}|$termSig|en=${enWords.size}"
+            cached?.let { if (it.first == key) return it.second }
+            return runCatching { SecondPassGate(WordNgram.open(file), knownTerms, enWords) }.getOrNull()?.also { cached = key to it }
+        }
+
+        /** 始终返回把关器：即使未安装九键词组模型，仍保留首遍个人专名、英文词、数字与否定词保护。 */
+        fun forContext(context: Context): SecondPassGate {
+            val filesDir = context.filesDir
+            val enWords = loadAssetEnWords(context.assets)
+            val (termSig, knownTerms) = loadKnownTerms(filesDir, context)
+            val file = File(filesDir, "rime/t9_ngram.lm")
+            if (!file.isFile) return SecondPassGate(null, knownTerms, enWords)
+            val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}|$termSig|en=${enWords.size}"
+            cached?.let { if (it.first == key) return it.second }
+            val lm = runCatching { WordNgram.open(file) }.getOrNull()
+            return SecondPassGate(lm, knownTerms, enWords).also {
+                if (lm != null) cached = key to it
+            }
         }
     }
 }
 
+private fun isAsciiAlpha(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z'
 private fun isAsciiDigit(unit: String): Boolean = unit.length == 1 && unit[0] in '0'..'9'
-private fun isAsciiAlnum(unit: String): Boolean = unit.length == 1 && (unit[0] in 'a'..'z' || unit[0] in '0'..'9')
+private fun isAsciiAlnumUnit(unit: String): Boolean =
+    unit.isNotEmpty() && unit.all { it in 'a'..'z' || it in '0'..'9' }
+private fun isLatinWord(unit: String): Boolean = unit.isNotEmpty() && unit.all { it in 'a'..'z' }
+private fun isTrueCamelName(tok: String): Boolean =
+    tok.length >= 4 && tok[0] in 'A'..'Z' && tok.any { it in 'a'..'z' } && tok.drop(1).any { it in 'A'..'Z' }
+
+private fun dedupAdjacent(list: List<String>): List<String> {
+    if (list.size <= 1) return list
+    val out = ArrayList<String>(list.size)
+    for (item in list) if (out.isEmpty() || out.last() != item) out.add(item)
+    return out
+}
 
 private fun isNumericUnit(unit: String): Boolean = isAsciiDigit(unit) || unit == "."
 
@@ -235,11 +371,14 @@ internal fun parseSimpleNumber(units: List<String>): Long? {
     return total + section + if (hasCurrent) current else 0L
 }
 
-/** Letters and digits of [text] (NFKC, lower case) with their index in [text]. */
-private class Units(val keys: List<String>, val at: IntArray)
+/** Letters/digits of [text] (NFKC, lower case; ASCII English words kept atomic) with their [start, end) slice in [text]. */
+private class Units(val keys: List<String>, val start: IntArray, val end: IntArray, val raw: List<String>)
 
 private fun units(text: String): Units {
-    val keys = ArrayList<String>(text.length); val at = ArrayList<Int>(text.length)
+    val keys = ArrayList<String>(text.length)
+    val start = ArrayList<Int>(text.length)
+    val end = ArrayList<Int>(text.length)
+    val raw = ArrayList<String>(text.length)
     var i = 0
     while (i < text.length) {
         val cp = text.codePointAt(i)
@@ -248,11 +387,26 @@ private fun units(text: String): Units {
         val isDecimalPoint = k == "." && i > 0 && i + 1 < text.length &&
             text[i - 1] in '0'..'9' && text[i + 1] in '0'..'9'
         if (k.isNotEmpty() && (Character.isLetterOrDigit(k.codePointAt(0)) || isDecimalPoint)) {
-            keys.add(k); at.add(i)
+            if (k.length == 1 && k[0] in 'a'..'z') {
+                var j = i + width
+                while (j < text.length) {
+                    val ncp = text.codePointAt(j)
+                    val nw = Character.charCount(ncp)
+                    val nk = Normalizer.normalize(String(Character.toChars(ncp)), Normalizer.Form.NFKC).lowercase()
+                    if (nk.length == 1 && nk[0] in 'a'..'z') j += nw else break
+                }
+                val rawTok = text.substring(i, j)
+                keys.add(Normalizer.normalize(rawTok, Normalizer.Form.NFKC).lowercase())
+                start.add(i); end.add(j); raw.add(rawTok)
+                i = j
+                continue
+            } else {
+                keys.add(k); start.add(i); end.add(i + width); raw.add(text.substring(i, i + width))
+            }
         }
         i += width
     }
-    return Units(keys, at.toIntArray())
+    return Units(keys, start.toIntArray(), end.toIntArray(), raw)
 }
 
 private fun isHan(unit: String): Boolean = unit.length == 1 && unit[0] in '㐀'..'鿿'

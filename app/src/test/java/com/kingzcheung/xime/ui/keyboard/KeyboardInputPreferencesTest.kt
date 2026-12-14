@@ -17,17 +17,6 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
 class KeyboardInputPreferencesTest {
-    @Test fun `kana hints persist independently of symbol direction and cursor gestures`() {
-        val before = KeyboardInputPreferences.read(context)
-        assertEquals(false, before.kanaDirectionHints)
-        for (enabled in listOf(true, false)) {
-            before.copy(kanaDirectionHints = enabled).save(context)
-            val after = KeyboardInputPreferences.read(context)
-            assertEquals(enabled, after.kanaDirectionHints)
-            assertEquals(before, after.copy(kanaDirectionHints = false))
-        }
-    }
-
     @Test fun `choosing voice for long-press space works even while space moves the cursor`() {
         val cursorOnSpace = KeyboardInputPreferences(cursorGesture = CursorGestureMode.SPACE)
         assertEquals(SpaceHoldAction.CURSOR, cursorOnSpace.effectiveSpaceHold)
@@ -115,7 +104,7 @@ class KeyboardInputPreferencesTest {
         // 用户在新版自己打开后保持打开。
         KeyboardInputPreferences.read(context).copy(glideTyping = true).save(context)
         assertEquals(true, KeyboardInputPreferences.read(context).glideTyping)
-        assertEquals(listOf("glide_typing_v2", "glide_typing"), com.kingzcheung.xime.keyboard.ToolbarButton.GLIDE.gestureKeys())
+        assertEquals(listOf("glide_typing_v2"), com.kingzcheung.xime.keyboard.ToolbarButton.GLIDE.gestureKeys())
     }
 
     @Test fun `chinese glide has its own switch and an english glide user does not get it`() {
@@ -170,11 +159,13 @@ class KeyboardInputPreferencesTest {
         // 更新不改原有习惯（用户 10-31）：新功能默认关，在 语言与方案 › 中文输出 打开。
         assertEquals(false, KeyboardInputPreferences().datetimeCandidates)
         assertEquals(false, KeyboardInputPreferences.read(context).datetimeCandidates)
-        KeyboardInputPreferences.read(context).copy(datetimeCandidates = false).save(context)
+        // 增量写入：未修改的默认值不落盘；开启和再关闭均会落盘。
+        KeyboardInputPreferences.update(context) { copy(datetimeCandidates = true) }
+        assertEquals(true, values[KeyboardInputPreferences.DATETIME_CANDIDATES_KEY])
+        assertEquals(true, KeyboardInputPreferences.read(context).datetimeCandidates)
+        KeyboardInputPreferences.update(context) { copy(datetimeCandidates = false) }
         assertEquals(false, values[KeyboardInputPreferences.DATETIME_CANDIDATES_KEY])
         assertEquals(false, KeyboardInputPreferences.read(context).datetimeCandidates)
-        KeyboardInputPreferences.read(context).copy(datetimeCandidates = true).save(context)
-        assertEquals(true, KeyboardInputPreferences.read(context).datetimeCandidates)
     }
 
     @Test fun `symbol name candidates are on by default and persist`() {
@@ -267,11 +258,42 @@ class KeyboardInputPreferencesTest {
     }
 
     @Test fun `every saved setting refreshes the keyboard already on screen`() {
-        // 设置页关掉滑行输入或九键拂动后，正在显示的键盘必须立即改用新值，不能等输入法重启。
-        KeyboardInputPreferences().copy(glideTyping = false, t9FlickLetters = true).save(context)
+        // 设置页改完滑行输入或九键拂动后，正在显示的键盘必须立即改用新值，不能等输入法重启。
+        KeyboardInputPreferences.update(context) { copy(glideTyping = true, t9FlickLetters = true) }
         val unwatched = values.keys - KeyboardInputPreferences.watchedKeys
-        assertTrue("save() 写入但键盘不监听：$unwatched", unwatched.isEmpty())
-        assertTrue("glide_typing" in values && "t9_flick_letters" in values)
+        assertTrue("update() 写入但键盘不监听：$unwatched", unwatched.isEmpty())
+        assertTrue("glide_typing_v2" in values && "t9_flick_letters" in values)
+        // 增量写入：未修改的其他默认键不能被无差别刷进磁盘。
+        assertEquals(setOf("glide_typing_v2", "t9_flick_letters"), values.keys)
+    }
+
+    @Test fun `concurrent stale pages updating different fields preserve both edits`() {
+        // 模拟两个设置页面在不同时间读到旧状态，先后各自改一个不同开关，两者都必须保留。
+        val pageA = KeyboardInputPreferences.read(context)
+        val pageB = KeyboardInputPreferences.read(context)
+        assertEquals(false, pageA.glideTyping)
+        assertEquals(false, pageB.traditionalOutput)
+
+        KeyboardInputPreferences.update(context) { copy(glideTyping = true) }
+        KeyboardInputPreferences.update(context) { copy(traditionalOutput = true) }
+
+        val finalState = KeyboardInputPreferences.read(context)
+        assertTrue(finalState.glideTyping)
+        assertTrue(finalState.traditionalOutput)
+        assertEquals(setOf("glide_typing_v2", KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY), values.keys)
+    }
+
+    @Test fun `updating deleteSwipeTop preserves derived deleteSwipeBottom when reverseDeleteSwipe was set`() {
+        values[KeyboardInputPreferences.REVERSE_DELETE_SWIPE_KEY] = true
+        val initial = KeyboardInputPreferences.read(context)
+        assertEquals(DeleteSwipeAction.UNDO, initial.deleteSwipeTop)
+        assertEquals(DeleteSwipeAction.CLEAR, initial.deleteSwipeBottom)
+
+        KeyboardInputPreferences.update(context) { copy(deleteSwipeTop = DeleteSwipeAction.NONE) }
+
+        val after = KeyboardInputPreferences.read(context)
+        assertEquals(DeleteSwipeAction.NONE, after.deleteSwipeTop)
+        assertEquals(DeleteSwipeAction.CLEAR, after.deleteSwipeBottom)
     }
 
     private val context = mock<Context>()

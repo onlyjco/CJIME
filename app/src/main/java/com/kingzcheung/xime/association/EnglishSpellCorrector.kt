@@ -69,11 +69,12 @@ internal object EnglishSpellCorrector {
         if (encoded.isBlank()) return masks
         for (entry in encoded.split(';')) {
             if (entry.length < 3 || entry[1] != ':') continue
-            val key = entry[0].lowercaseChar()
+            // 跳过合并键的大写协议码邻接项，26 键英文拼写纠错只读取小写字母键邻接。
+            val key = entry[0]
             if (key !in 'a'..'z') continue
             var mask = 0
             for (i in 2 until entry.length) {
-                val neighbor = entry[i].lowercaseChar()
+                val neighbor = entry[i]
                 if (neighbor in 'a'..'z' && neighbor != key) {
                     mask = mask or (1 shl (neighbor - 'a'))
                 }
@@ -144,13 +145,21 @@ internal object EnglishSpellCorrector {
 
         val bestByCanonical = HashMap<String, SpellCorrectionCandidate>(32)
 
-        fun recordCandidate(canonical: String, editCost: Float, rank: Int, isSplit: Boolean = false, lmOverride: Float? = null) {
+        fun recordCandidate(
+            canonical: String,
+            editCost: Float,
+            rank: Int,
+            isSplit: Boolean = false,
+            lmOverride: Float? = null,
+            displayOverride: String? = null,
+        ) {
             if (canonical == lower) return
             val lmCost = lmOverride ?: scoreLanguageModel(canonical, rank, prevKey, bigrams)
             val total = editCost * EDIT_WEIGHT + lmCost
             val existing = bestByCanonical[canonical]
             if (existing != null && existing.totalScore <= total) return
-            val displayBase = if (!isSplit && displayFormatter != null) displayFormatter(canonical) else canonical
+            val formatted = if (!isSplit && displayFormatter != null) displayFormatter(canonical) else canonical
+            val displayBase = if (formatted == canonical && displayOverride != null) displayOverride else formatted
             val cased = preserveCase(displayBase, typed)
             bestByCanonical[canonical] = SpellCorrectionCandidate(
                 word = cased,
@@ -185,7 +194,7 @@ internal object EnglishSpellCorrector {
                 if (endCost in 0.001f..maxBudget) {
                     // 长度为 2 的词如果原词本身已在词典里，不做编辑替换以免干扰合法短词
                     if (!(m == 2 && typedInDict)) {
-                        recordCandidate(word, endCost, node.frequency.coerceAtLeast(1))
+                        recordCandidate(word, endCost, node.frequency.coerceAtLeast(1), displayOverride = node.displayWord)
                     }
                 }
             }
@@ -198,7 +207,7 @@ internal object EnglishSpellCorrector {
                     baseCost = currRow[m],
                     maxExtra = MAX_PREFIX_EXTRA_CHARS,
                     maxBudget = maxBudget,
-                    onWord = { w, cost, rank -> recordCandidate(w, cost, rank) },
+                    onWord = { w, display, cost, rank -> recordCandidate(w, cost, rank, displayOverride = display) },
                 )
             }
 
@@ -296,22 +305,139 @@ internal object EnglishSpellCorrector {
     ): SpellCorrectionCandidate? {
         if (candidates.isEmpty()) return null
         val best = candidates[0]
+        val second = candidates.getOrNull(1)
+        // 非全大写输入（含纯小写 fss 与句首自动大写 Fss）不自动纠正为 3 字母及以下全大写缩写（如 RSS、FAQ、PDF），
+        // 避免打字中途候选首位突然跳成全大写，仍保留在普通候选里供点选。
+        val typedAllCaps = typed.length > 1 && typed.all(Char::isUpperCase)
+        if (!typedAllCaps && best.word.length <= 3 && best.word.all(Char::isUpperCase)) {
+            return null
+        }
         // 自动纠正只接受清晰、低代价的单步笔误或高把握拆词，不做激进的多处改写
         if (typed.length <= 2) {
             // 2 字母词只自动纠正极高频的明确换位（如 ht/ot/si/ni -> to/is/in），避免误伤缩写
             if (best.editCost > COST_TRANSPOSITION + 0.01f || best.rank > 120) return null
         } else {
-            if (best.editCost > 1.05f) return null
+            val allowSingleNonNeighbor = typed.length >= 7 &&
+                !best.isSplit &&
+                best.editCost <= COST_NON_NEIGHBOR_SUB + 0.05f &&
+                best.rank <= 2_000 &&
+                (second == null || (second.totalScore - best.totalScore) >= 1.5f)
+            if (best.editCost > 1.05f && !allowSingleNonNeighbor) return null
             if (best.rank > 12_000) return null
         }
         // 如果第一名是拆词，要求两侧都很常见
         if (best.isSplit && best.rank > 3_500) return null
         // 避免两个几乎同等可能的冷门词之间瞎猜；只要第一名领先足够或本身是高频常用词即可通过
-        val second = candidates.getOrNull(1)
         if (second != null && best.rank > 1_500 && (second.totalScore - best.totalScore) < 0.8f) {
             return null
         }
         return best
+    }
+
+    /**
+     * 计算英文纠错候选相对原输入被改动（替换、补漏、对调、补空格/撇号）的字符下标列表，
+     * 供候选栏复用中文同款红字标出纠错位置。纯前缀补全尾部不标红。
+     */
+    fun correctionDiffIndices(typed: String, candidate: String): List<Int> {
+        if (typed.isEmpty() || candidate.isEmpty() || typed == candidate) return emptyList()
+        if (typed.equals(candidate, ignoreCase = true)) {
+            return candidate.indices.filter { candidate[it] != typed[it] }
+        }
+        val a = typed.lowercase()
+        val b = candidate.lowercase()
+        val m = a.length
+        val n = b.length
+        if (m > 32 || n > 36) return emptyList()
+
+        // Damerau-Levenshtein DP，前缀尾部额外补全字母（超过 m 的匹配后缀）以极低代价吸收，不标红。
+        val dp = Array(m + 1) { FloatArray(n + 1) }
+        val op = Array(m + 1) { ByteArray(n + 1) } // 1=match, 2=sub, 3=delA, 4=insB, 5=swap
+        for (i in 1..m) {
+            dp[i][0] = i.toFloat()
+            op[i][0] = 3
+        }
+        for (j in 1..n) {
+            dp[0][j] = j.toFloat()
+            op[0][j] = 4
+        }
+        for (i in 1..m) {
+            for (j in 1..n) {
+                val match = a[i - 1] == b[j - 1]
+                var best = dp[i - 1][j - 1] + if (match) 0f else 1.0f
+                var bestOp: Byte = if (match) 1 else 2
+
+                val delCost = dp[i - 1][j] + 1.0f
+                if (delCost < best) {
+                    best = delCost
+                    bestOp = 3
+                }
+                val insCost = dp[i][j - 1] + 1.0f
+                val preferSecondDouble = j >= 2 && b[j - 1] == b[j - 2] && insCost == best
+                if (insCost < best || preferSecondDouble) {
+                    best = insCost
+                    bestOp = 4
+                }
+                if (i >= 2 && j >= 2 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] && a[i - 1] != a[i - 2]) {
+                    val swapCost = dp[i - 2][j - 2] + 0.65f
+                    if (swapCost < best) {
+                        best = swapCost
+                        bestOp = 5
+                    }
+                }
+                dp[i][j] = best
+                op[i][j] = bestOp
+            }
+        }
+
+        // 若是前缀纠错延展（如 beutif -> beautiful），找最后一个与 typed 完整对齐的前缀终点，尾部补全不标红。
+        var endJ = n
+        if (n > m && !candidate.contains(' ')) {
+            var bestPrefixJ = n
+            var bestPrefixScore = dp[m][n]
+            val minPrefixJ = maxOf(1, m - 1)
+            for (j in minPrefixJ until n) {
+                if (dp[m][j] + 0.1f < bestPrefixScore) {
+                    bestPrefixScore = dp[m][j]
+                    bestPrefixJ = j
+                }
+            }
+            if (bestPrefixJ < n && bestPrefixScore <= 1.25f) {
+                endJ = bestPrefixJ
+            }
+        }
+
+        val indices = ArrayList<Int>(4)
+        var i = m
+        var j = endJ
+        while (i > 0 || j > 0) {
+            when (op[i][j].toInt()) {
+                1 -> {
+                    i--
+                    j--
+                }
+                2 -> {
+                    indices.add(j - 1)
+                    i--
+                    j--
+                }
+                3 -> {
+                    i--
+                }
+                4 -> {
+                    indices.add(j - 1)
+                    j--
+                }
+                5 -> {
+                    indices.add(j - 1)
+                    indices.add(j - 2)
+                    i -= 2
+                    j -= 2
+                }
+                else -> break
+            }
+        }
+        indices.sort()
+        return indices
     }
 
     private fun collectShortSuffixCompletions(
@@ -320,7 +446,7 @@ internal object EnglishSpellCorrector {
         baseCost: Float,
         maxExtra: Int,
         maxBudget: Float,
-        onWord: (String, Float, Int) -> Unit,
+        onWord: (String, String?, Float, Int) -> Unit,
     ) {
         var steps = 0
         fun walk(idx: Int, extra: Int) {
@@ -330,7 +456,7 @@ internal object EnglishSpellCorrector {
             if (extra > 0 && node.word != null) {
                 val cost = baseCost + extra * COST_PREFIX_EXTRA_CHAR
                 if (cost <= maxBudget) {
-                    onWord(node.word, cost, node.frequency.coerceAtLeast(1))
+                    onWord(node.word, node.displayWord, cost, node.frequency.coerceAtLeast(1))
                 }
             }
             if (extra == maxExtra) return

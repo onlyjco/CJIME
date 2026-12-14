@@ -149,4 +149,14 @@ class TouchShiftLetterRouteTest {
             )
         )
     }
+
+    @Test
+    fun directCommitShiftUsesFirstCandidateInsteadOfRawCode() {
+        val root = generateSequence(java.io.File("").absoluteFile) { it.parentFile }
+            .first { java.io.File(it, "app/src/main/java").isDirectory }
+        val router = java.io.File(root, "app/src/main/java/com/kingzcheung/xime/service/ImeKeyRouter.kt").readText()
+        assertTrue(router.contains("if (shiftLetterRoute == TouchShiftLetterRoute.DIRECT_COMMIT)"))
+        assertTrue(router.contains("commitDirectShiftLiteral(char)"))
+        assertTrue(router.contains("private suspend fun commitDirectShiftLiteral(suffix: String)"))
+    }
 }

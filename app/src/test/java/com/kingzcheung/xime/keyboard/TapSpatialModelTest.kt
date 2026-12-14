@@ -147,4 +147,38 @@ class TapSpatialModelTest {
         }
         assertNull(TapSpatialBridge.consumePendingSample())
     }
+
+    @Test
+    fun personalTapCalibrationLearnsConsistentBiasAndRejectsEdgeSlips() {
+        val dir = java.nio.file.Files.createTempDirectory("personal_tap_cal_").toFile()
+        try {
+            PersonalTapCalibration.clear(dir)
+            val layout = phoneQwertyLayout()
+            val rectW = layout.getValue('w')
+            val (cxW, cyW) = centerOf(rectW)
+
+            // 1. 极端边缘误触（+0.46W）应被过滤，不写入个人指腹中心偏移。
+            val edgeSlip = TapSpatialModel.computeSample('w', cxW + 0.46f * rectW.width, cyW, layout)!!
+            PersonalTapCalibration.recordConfirmedTaps(dir, List(10) { edgeSlip })
+            assertEquals(0, PersonalTapCalibration.stats(dir).calibratedKeys)
+            assertTrue(PersonalTapCalibration.snapshotOffsets("p").isEmpty())
+
+            // 2. 稳定的键帽中部轻微偏右习惯（+0.20W）连续确认后应生效，并把该落点视作更贴近本键中心。
+            val steadyRight = TapSpatialModel.computeSample('w', cxW + 0.20f * rectW.width, cyW, layout)!!
+            PersonalTapCalibration.recordConfirmedTaps(dir, List(12) { steadyRight })
+            val learned = PersonalTapCalibration.snapshotOffsets("p")
+            assertTrue("Expected learned right offset for 'w', got $learned", (learned['w']?.first ?: 0f) > 0.08f)
+
+            val uncalibrated = TapSpatialModel.computeSample('w', cxW + 0.20f * rectW.width, cyW, layout)!!
+            val calibrated = TapSpatialModel.computeSample('w', cxW + 0.20f * rectW.width, cyW, layout, personalOffsets = learned)!!
+            // 校准后，用户在自己习惯的 +0.20W 处点击 'w' 时，不再轻易被误判偏向邻键 'e'（对 'e' 的替换代价上升）。
+            assertTrue(
+                "Expected calibrated e-cost (${calibrated.neighborCosts['e']}) > uncalibrated (${uncalibrated.neighborCosts['e']})",
+                calibrated.neighborCosts.getValue('e') > uncalibrated.neighborCosts.getValue('e'),
+            )
+        } finally {
+            PersonalTapCalibration.clear(dir)
+            dir.deleteRecursively()
+        }
+    }
 }

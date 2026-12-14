@@ -43,6 +43,9 @@ class CompositionCommitPrefixTest {
         assertEquals("bugao", rawCompositionCommitText("BUGAO", "", t9 = false, merged14 = true))
         // 26 键仍用原始键入串（大写字母保留）。
         assertEquals("zuogeDNA", rawCompositionCommitText("zuogeDNA", "zuo ge DNA", t9 = false))
+        // 26 键双拼带辅码切英文/符号时截断引导符及形码，普通外挂反引号不受影响。
+        assertEquals("nihc", rawCompositionCommitText("nihc`nz", "ni hc`nz", t9 = false, stripAuxCode = true))
+        assertEquals("nihc`nz", rawCompositionCommitText("nihc`nz", "ni hc`nz", t9 = false, stripAuxCode = false))
     }
 
     @Test fun voiceAndHandwritingStillCommitTheFirstCandidate() {

@@ -4,19 +4,14 @@ import android.content.Context
 
 internal object LetterSwipeBindings {
     const val CHINESE = "letter_swipes_zh"
+    const val CHINESE_SCOPED = "letter_swipes_zh_scoped"
     const val ENGLISH = "letter_swipes_en"
     val directions = mapOf("left" to "左滑", "right" to "右滑", "up" to "上滑", "down" to "下滑")
     val actions = mapOf(
         "undo" to "撤销", "select_all" to "全选", "copy" to "复制", "cut" to "剪切", "paste" to "粘贴",
-        "clipboard" to "剪贴板历史", "home" to "段首", "end" to "段尾",
-        "hide_keyboard" to "收起键盘", "expand_candidates" to "展开候选",
+        "clipboard" to "展开/收起剪贴板", "favorites" to "展开/收起常用语", "home" to "段首", "end" to "段尾",
+        "hide_keyboard" to "收起键盘", "expand_candidates" to "展开候选", "clear_candidates" to "清空候选",
     )
-
-    /**
-     * 原「按键与手势 › Z X C V 角标做撤销、剪切、复制、粘贴」开关（10-31 加，默认关）。11-02 用户：和 Ctrl 的逻辑不搭，
-     * 并进「按键符号」成为一个预设；开过的人第一次读取时换成同样的滑动动作，再删掉这个键。
-     */
-    const val LEGACY_ZXCV_KEY = "zxcv_edit_shortcuts"
 
     /** Z X C V 预设：上方角标那个方向分别撤销、剪切、复制、粘贴。 */
     val editPresetActions = mapOf("z" to "undo", "x" to "cut", "c" to "copy", "v" to "paste")
@@ -58,6 +53,15 @@ internal object LetterSwipeBindings {
         return label(bindings["$lower.${upperDirection(reverse)}"]) to label(bindings["$lower.${lowerDirection(reverse)}"])
     }
 
+    /** 键面上方、下方角标位置绑定的内置快捷动作 ID（自定义 text: 返回 null，按文字渲染）。 */
+    fun cornerActionIds(bindings: Map<String, String>, letter: String, reverse: Boolean): Pair<String?, String?> {
+        if (bindings.isEmpty()) return null to null
+        val lower = letter.lowercase()
+        val up = bindings["$lower.${upperDirection(reverse)}"]?.takeIf { it in actions }
+        val down = bindings["$lower.${lowerDirection(reverse)}"]?.takeIf { it in actions }
+        return up to down
+    }
+
     /** 在 [current] 上套用 Z X C V 预设；这四个键在上方角标方向原来设的动作被替换，别的不动。 */
     fun withEditPreset(current: Map<String, String>, reverse: Boolean): Map<String, String> =
         current + editPresetActions.map { (letter, action) -> "$letter.${upperDirection(reverse)}" to action }
@@ -74,16 +78,53 @@ internal object LetterSwipeBindings {
     fun hasEditPreset(current: Map<String, String>, reverse: Boolean): Boolean =
         editPresetActions.all { (letter, action) -> current["$letter.${upperDirection(reverse)}"] == action }
 
-    fun load(context: Context, english: Boolean): Map<String, String> {
+    fun load(context: Context, english: Boolean, scope: String? = null): Map<String, String> {
+        val cleanScope = scope?.trim()?.takeIf { it.isNotEmpty() }
+        if (!english && cleanScope != null) {
+            return loadAllScopedChinese(context)[cleanScope].orEmpty()
+        }
         val prefs = SettingsPreferences.getPrefsPublic(context)
-        if (prefs.contains(LEGACY_ZXCV_KEY)) migrateLegacyZxcv(context)
         return parse(prefs.getStringSet(key(english), null).orEmpty())
     }
 
-    fun save(context: Context, english: Boolean, bindings: Map<String, String>) {
+    fun save(context: Context, english: Boolean, bindings: Map<String, String>, scope: String? = null) {
+        val cleanScope = scope?.trim()?.takeIf { it.isNotEmpty() }
+        if (!english && cleanScope != null) {
+            val all = loadAllScopedChinese(context).toMutableMap()
+            val cleaned = bindings.filterValues { it.isNotEmpty() }
+            if (cleaned.isEmpty()) all.remove(cleanScope) else all[cleanScope] = cleaned
+            SettingsPreferences.getPrefsPublic(context).edit()
+                .putStringSet(CHINESE_SCOPED, encodeScoped(all))
+                .apply()
+            return
+        }
         SettingsPreferences.getPrefsPublic(context).edit()
             .putStringSet(key(english), encode(bindings.filterValues { it.isNotEmpty() }))
             .apply()
+    }
+
+    fun loadAllScopedChinese(context: Context): Map<String, Map<String, String>> =
+        parseScoped(SettingsPreferences.getPrefsPublic(context).getStringSet(CHINESE_SCOPED, null).orEmpty())
+
+    internal fun parseScoped(entries: Set<String>): Map<String, Map<String, String>> {
+        if (entries.isEmpty()) return emptyMap()
+        val grouped = linkedMapOf<String, MutableSet<String>>()
+        for (entry in entries) {
+            val firstTab = entry.indexOf('\t')
+            if (firstTab <= 0) continue
+            val scope = entry.substring(0, firstTab).trim()
+            if (scope.isEmpty()) continue
+            grouped.getOrPut(scope) { linkedSetOf() }.add(entry.substring(firstTab + 1))
+        }
+        return grouped.mapValues { (_, raw) -> parse(raw) }.filterValues { it.isNotEmpty() }
+    }
+
+    private fun encodeScoped(all: Map<String, Map<String, String>>): Set<String> = buildSet {
+        for ((scope, bindings) in all) {
+            for ((slot, value) in bindings) {
+                if (value.isNotEmpty()) add("$scope\t$slot\t$value")
+            }
+        }
     }
 
     internal fun parse(entries: Set<String>): Map<String, String> = buildMap {
@@ -101,18 +142,4 @@ internal object LetterSwipeBindings {
 
     private fun encode(bindings: Map<String, String>): Set<String> =
         bindings.map { (slot, value) -> "$slot\t$value" }.toSet()
-
-    /** 开关开着：中英文 26 键都套用预设（已经自己设过的方向不覆盖）；关着：只删键。 */
-    private fun migrateLegacyZxcv(context: Context) {
-        val prefs = SettingsPreferences.getPrefsPublic(context)
-        val edit = prefs.edit()
-        if (prefs.getBoolean(LEGACY_ZXCV_KEY, false)) {
-            val reverse = prefs.getBoolean("reverse_symbol_swipe", false)
-            for (english in listOf(false, true)) {
-                val current = parse(prefs.getStringSet(key(english), null).orEmpty())
-                edit.putStringSet(key(english), encode(withEditPreset(emptyMap(), reverse) + current))
-            }
-        }
-        edit.remove(LEGACY_ZXCV_KEY).apply()
-    }
 }

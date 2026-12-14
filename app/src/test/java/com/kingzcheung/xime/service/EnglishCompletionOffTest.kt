@@ -57,10 +57,11 @@ class EnglishCompletionOffTest {
         assertEquals("qq.com", associationWordAt(state, 1))
     }
 
-    @Test fun predictionOffDoesNotOpenTheEnglishWordList() = runBlocking<Unit> {
+    @Test fun predictionAndSpellCorrectionOffDoesNotOpenTheEnglishWordList() = runBlocking<Unit> {
         val prefs = mock<SharedPreferences>()
         whenever(prefs.getBoolean(any(), any())).thenAnswer { it.getArgument<Boolean>(1) }
         whenever(prefs.getBoolean("smart_prediction_enabled", true)).thenReturn(false)
+        whenever(prefs.getBoolean(EnglishAutoCorrect.SPELL_CORRECTION_PREF_KEY, true)).thenReturn(false)
         val assets = mock<AssetManager>()
         val app = mock<Context>()
         whenever(app.assets).thenReturn(assets)

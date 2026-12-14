@@ -1,0 +1,81 @@
+package com.kingzcheung.xime.service
+
+import android.os.Handler
+import android.os.Looper
+import com.kingzcheung.xime.rime.RimeEngine
+import java.io.File
+
+/**
+ * 长按删除候选后的「撤销」（12-07，他的目的：删错了马上能找回来，不用再去设置里翻）。
+ *
+ * 删掉以后键盘顶上一行「已忘记…  撤销」，[SHOW_MILLIS] 后或下一次按键、选字时收起；收起后快照作废。
+ * 真正放回时引擎还要再核对一遍方案和编码没变（[RimeEngine.undoForget]），所以晚到的点击不会改错地方。
+ */
+internal class CandidateForgetUndo(private val service: XimeInputMethodService) {
+    private val main = Handler(Looper.getMainLooper())
+    private val stateLock = Any()
+    @Volatile private var pending: RimeEngine.ForgetSnapshot? = null
+    private var pendingCommit: (() -> Unit)? = null
+    private val expire = Runnable { dismiss() }
+
+    /** 快照只留一份：下一次删除直接覆盖，并把上一条待结算的辅助删除立即结算一次。 */
+    val snapshotFile: File get() = File(service.cacheDir, "forget-undo/userdb.txt")
+
+    /** 删掉成功、快照也留成了：显示这一行，辅助学习清理延后到窗口消失时再执行，撤销则取消清理。 */
+    fun offer(snapshot: RimeEngine.ForgetSnapshot, message: String, onCommit: (() -> Unit)? = null) {
+        val previousCommit = synchronized(stateLock) {
+            val prev = pendingCommit
+            pending = snapshot
+            pendingCommit = onCommit
+            prev
+        }
+        previousCommit?.invoke()
+        onMain {
+            main.removeCallbacks(expire)
+            service.uiState.value = service.uiState.value.copy(forgetUndoMessage = message)
+            main.postDelayed(expire, SHOW_MILLIS)
+        }
+    }
+
+    /** 下一次按键、选字或到时间：收起，快照作废，并结算一次待执行的辅助学习清理。 */
+    fun dismiss() {
+        val commitToRun = synchronized(stateLock) {
+            val prev = pendingCommit
+            if (pending == null && prev == null && service.uiState.value.forgetUndoMessage == null) return
+            pending = null
+            pendingCommit = null
+            prev
+        }
+        commitToRun?.invoke()
+        onMain {
+            main.removeCallbacks(expire)
+            if (pending == null && service.uiState.value.forgetUndoMessage != null)
+                service.uiState.value = service.uiState.value.copy(forgetUndoMessage = null)
+        }
+    }
+
+    /** 点了「撤销」：拿走快照（只能用一次）并取消待执行的辅助学习清理，不触发结算。 */
+    fun take(): RimeEngine.ForgetSnapshot? {
+        val snapshot = synchronized(stateLock) {
+            val taken = pending
+            pending = null
+            pendingCommit = null
+            taken
+        }
+        onMain {
+            main.removeCallbacks(expire)
+            if (pending == null && service.uiState.value.forgetUndoMessage != null)
+                service.uiState.value = service.uiState.value.copy(forgetUndoMessage = null)
+        }
+        return snapshot
+    }
+
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
+    }
+
+    companion object {
+        /** 显示多久（12-07 清单里定的 3 秒）。 */
+        const val SHOW_MILLIS = 3000L
+    }
+}

@@ -39,16 +39,39 @@ class EnglishCompletionEditorTest {
         }
     }
 
-    @Test fun spellingCorrectionsRequireTheEditorToSelectTheOriginalWord() {
+    @Test fun spellingCorrectionsAvoidSelectionOnNormalEditorsAndStaySafeOnBrokenDelete() {
         editor.setText("前dont后")
         editor.setSelection(5)
         val host = editor.onCreateInputConnection(EditorInfo())!!
-        val ignoresSelection = object : InputConnectionWrapper(host, false) {
+        var selectionCalls = 0
+        val trackingNormal = object : InputConnectionWrapper(host, false) {
+            override fun setSelection(start: Int, end: Int): Boolean {
+                selectionCalls++
+                return super.setSelection(start, end)
+            }
+        }
+        assertTrue(trackingNormal.commitEnglishCompletion("dont", "don't"))
+        assertEquals("前don't后", editor.text.toString())
+        assertEquals(6, editor.selectionEnd)
+        assertEquals("Normal editor must replace without flashing setSelection", 0, selectionCalls)
+
+        // Editor that reports delete/replace success without deleting AND ignores setSelection must never duplicate.
+        editor.setText("前dont后")
+        editor.setSelection(5)
+        val brokenDeleteAndSelection = object : InputConnectionWrapper(host, false) {
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int) = true
+            override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: android.view.inputmethod.TextAttribute?) = true
             override fun setSelection(start: Int, end: Int) = true
         }
-        assertFalse(ignoresSelection.commitEnglishCompletion("dont", "don't"))
+        assertFalse(brokenDeleteAndSelection.commitEnglishCompletion("dont", "don't"))
         assertEquals("前dont后", editor.text.toString())
-        assertTrue(host.commitEnglishCompletion("dont", "don't"))
+
+        // Editor that lies about delete/replace but honors setSelection safely falls back to verified selection replace.
+        val brokenDeleteWorkingSelection = object : InputConnectionWrapper(host, false) {
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int) = true
+            override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: android.view.inputmethod.TextAttribute?) = true
+        }
+        assertTrue(brokenDeleteWorkingSelection.commitEnglishCompletion("dont", "don't"))
         assertEquals("前don't后", editor.text.toString())
         assertEquals(6, editor.selectionEnd)
     }

@@ -34,10 +34,18 @@ class VoiceRecognitionHandlerTest {
         assertEquals("2 / -3 -(.05 + 1) 2*-0.05", normalizeVoiceText("2 / -3，-(.05 + 1)，2*-0.05。"))
     }
 
-    @Test fun `only four spoken punctuation names become symbols after automatic punctuation cleanup`() {
+    @Test fun `spoken punctuation and newline commands become symbols with meta-talk protection`() {
         assertEquals("你好，世界。可以吗？真好！", normalizeVoiceText("你好，逗号 世界 句号 可以吗 问号 真好 叹号。"))
-        assertEquals("冒号 分号 引号 括号 加减乘除", normalizeVoiceText("冒号 分号 引号 括号 加减乘除。"))
+        assertEquals("第一项：苹果、香蕉；结束\n第二行",
+            normalizeVoiceText("第一项 冒号 苹果 顿号 香蕉 分号 结束 换行 第二行"))
+        assertEquals("第一段\n第二段", normalizeVoiceText("第一段 另起一行 第二段"))
+        assertEquals("引号 括号 加减乘除", normalizeVoiceText("引号 括号 加减乘除。"))
         assertEquals("0.05。", normalizeVoiceText("0.05句号。"))
         assertEquals("！", normalizeVoiceText("感叹号"))
+        // 谈论标点/换行本身时不误替换。
+        assertEquals("把那个逗号删掉", normalizeVoiceText("把那个逗号删掉"))
+        assertEquals("这里少个分号", normalizeVoiceText("这里少个分号"))
+        assertEquals("开启自动换行", normalizeVoiceText("开启自动换行"))
+        assertEquals("按一下换行键", normalizeVoiceText("按一下换行键"))
     }
 }

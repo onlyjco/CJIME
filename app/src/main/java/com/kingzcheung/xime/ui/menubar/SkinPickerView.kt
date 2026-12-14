@@ -51,7 +51,7 @@ fun SkinPickerView(
     val scope = rememberCoroutineScope()
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    var slots by remember { mutableStateOf<List<SavedSkinSlot>?>(null) }
+    var slots by remember { mutableStateOf<List<SavedSkinSlot>?>(StudioSkinPackageManager.peekCachedSavedSlots()) }
     var activeSlotId by remember { mutableStateOf(StudioSkinPackageManager.getActiveSavedSlotId(context)) }
     var applyingSlotId by remember { mutableStateOf<String?>(null) }
 

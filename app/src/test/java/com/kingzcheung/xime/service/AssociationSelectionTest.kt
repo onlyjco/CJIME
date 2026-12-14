@@ -33,6 +33,51 @@ class AssociationSelectionTest {
         assertTrue(commitAssociationSelection(state, 1, { error("must replace") }, { _, _ -> true }))
     }
 
+    @Test fun gboardAutoCorrectionPlacesFixFirstAndOriginalSecond() {
+        val state = CandidateState(
+            pendingEnglishText = "hellp",
+            associationCandidates = listOf("hello", "help", "hellp"),
+            englishAutoCorrectionWord = "hello",
+        )
+        assertEquals(listOf("hello", "hellp", "help"), state.englishDisplayAssociations())
+        assertEquals(1, state.typedEnglishWordIndex)
+        // 点第 0 项（纠错首选）替换原输入
+        var replaced: Pair<String, String>? = null
+        assertTrue(commitAssociationSelection(state, 0, { error("must replace") }, { old, new ->
+            replaced = old to new; true
+        }, suffix = " "))
+        assertEquals("hellp" to "hello ", replaced)
+        // 点第 1 项（原输入）不替换原文，只加可选后缀
+        replaced = null
+        assertTrue(commitAssociationSelection(state, 1, { error("already typed") }, { old, new ->
+            replaced = old to new; true
+        }, suffix = ""))
+        assertNull(replaced)
+        assertTrue(commitAssociationSelection(state, 1, { error("only suffix") }, { old, new ->
+            replaced = old to new; true
+        }, suffix = " "))
+        assertEquals("hellp" to "hellp ", replaced)
+    }
+
+    @Test fun decoupledSpellCorrectionStillDisplaysWhenSmartPredictionOff() {
+        val noFix = CandidateState(
+            pendingEnglishText = "hello",
+            associationCandidates = emptyList(),
+            englishCompletionOff = true,
+        )
+        assertFalse(noFix.showsTypedEnglishWord)
+        assertEquals(emptyList<String>(), noFix.englishDisplayAssociations())
+
+        val withFix = CandidateState(
+            pendingEnglishText = "hellp",
+            associationCandidates = listOf("hello"),
+            englishCompletionOff = true,
+            englishAutoCorrectionWord = "hello",
+        )
+        assertTrue(withFix.showsTypedEnglishWord)
+        assertEquals(listOf("hello", "hellp"), withFix.englishDisplayAssociations())
+    }
+
     @Test fun rawReturnHasNoPresentationSpacingAndKeepsT9PartialText() {
         assertEquals("fuck", rawCompositionCommitText("fuck", "fu c k", false))
         assertEquals("fuck", rawCompositionCommitText("3825", "fu c k", true))

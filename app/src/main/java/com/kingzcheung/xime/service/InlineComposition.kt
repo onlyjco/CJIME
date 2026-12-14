@@ -44,6 +44,12 @@ internal class InlineCompositionTracker {
         if (start < 0 || end - start != code.length || selection != selectionEnd || selection !in start..end) return null
         return (selection - start).takeIf { it != caret }
     }
+    /** 宿主是否清掉了此前已确认过的组合区（不提前消费标记，等待核对最新选区后再消费）。 */
+    fun hasLostSpan(candidatesStart: Int, candidatesEnd: Int): Boolean =
+        text != null && hostReportedSpan && candidatesStart == -1 && candidatesEnd == -1
+
+    fun clearHostReportedSpan() { hostReportedSpan = false }
+
     /** A host can finish composing when a selection handle is touched without restarting input. */
     fun takeLostSpan(selection: Int, end: Int, candidatesStart: Int, candidatesEnd: Int): DetachedComposition? {
         val code = text ?: return null

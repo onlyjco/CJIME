@@ -28,6 +28,9 @@ object HanziPinyin {
     /** 读音表读进来后递增；界面把它作为 remember 键，读完立即补上注释。 */
     val revision: Int get() = revisionState.intValue
 
+    /** 返回已加载的读音表；未加载时返回 null（不阻塞调用线程）。 */
+    internal fun loadedTable(): Table? = table
+
     fun load(context: Context) {
         if (table != null || !loading.compareAndSet(false, true)) return
         val app = context.applicationContext

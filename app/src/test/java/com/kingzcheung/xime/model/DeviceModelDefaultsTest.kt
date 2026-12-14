@@ -237,9 +237,7 @@ class DeviceModelDefaultsTest {
         val context = stores.context
         DeviceDefaults.initialize(context) { device() }
         SettingsPreferences.setSmartPredictionEnabled(context, false)
-        SettingsPreferences.setSttEnabled(context, false)
-        assertEquals(listOf("ochwpro"), DefaultModelInstaller.requestedModelIds(context))
-        SettingsPreferences.setSttEnabled(context, true)
+        // 本分支语音功能常开，选了在线语音服务时不再自动下载本地语音模型。
         SettingsPreferences.setSttOnlinePluginId(context, "online-provider")
         assertEquals(listOf("ochwpro"), DefaultModelInstaller.requestedModelIds(context))
         SettingsPreferences.setSttOnlinePluginId(context, "")
@@ -269,7 +267,7 @@ class DeviceModelDefaultsTest {
         val destination = files.newFolder("installed")
         java.io.File(destination, "existing").writeText("preserve")
         assertTrue(DefaultModelInstaller.isPendingDefault(context, SpeechModelCatalog.SENSEVOICE))
-        SettingsPreferences.setSttEnabled(context, false)
+        SettingsPreferences.setSttOnlinePluginId(context, "online-provider")
         assertFalse(guard.install(generation, staging, destination,
             { DefaultModelInstaller.isPendingDefault(context, SpeechModelCatalog.SENSEVOICE) }) { fail("must not install") })
         assertEquals("preserve", java.io.File(destination, "existing").readText())

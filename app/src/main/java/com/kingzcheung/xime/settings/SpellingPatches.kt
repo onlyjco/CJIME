@@ -163,10 +163,22 @@ object SpellingPatches {
     const val AUX_CODE_KEY = "double_pinyin_aux_code"
     /** 辅码引导符：雾凇双拼方案的 key_binder/search。屏幕上的「辅」送它。 */
     const val AUX_CODE_TRIGGER = "`"
+    /** 所有内置及用户导入双拼辅助码方案的统一前缀。 */
+    const val AUX_SCHEMA_PREFIX = "cyime_aux_"
+
+    data class AuxCodeSelection(
+        val id: String,
+        val title: String,
+        val schemaId: String,
+        val subtitle: String,
+        val isCustom: Boolean = false,
+    )
 
     enum class AuxCode(val id: String, val title: String, val schemaId: String, val example: String) {
         ZRM("zrm", "自然码辅助码", "cyime_aux_zrm", "取字头、字尾两个部件读音的声母，如“好”（女子）是 nz"),
         FLYPY("flypy", "小鹤形码", "cyime_aux_flypy", "小鹤音形的形码，如“好”是 nz、“我”是 pd");
+
+        fun toSelection(): AuxCodeSelection = AuxCodeSelection(id, title, schemaId, example, isCustom = false)
 
         companion object {
             fun of(id: String?): AuxCode? = entries.firstOrNull { it.id == id }
@@ -177,10 +189,35 @@ object SpellingPatches {
     fun auxCode(context: Context): AuxCode? =
         AuxCode.of(SettingsPreferences.getPrefsPublic(context).getString(AUX_CODE_KEY, null))
 
+    fun selectedAuxCodeId(context: Context): String? =
+        SettingsPreferences.getPrefsPublic(context).getString(AUX_CODE_KEY, null)?.takeIf { it.isNotBlank() }
+
+    /** 返回当前生效的辅助码（内置或用户导入的自定义辅助码）；若自定义码表文件已缺失则返回 null。 */
+    fun selectedAuxCode(
+        context: Context,
+        rimeDir: File = SchemaManager.getRimeDir(context),
+    ): AuxCodeSelection? {
+        val rawId = selectedAuxCodeId(context) ?: return null
+        AuxCode.of(rawId)?.let { return it.toSelection() }
+        val custom = CustomAuxCodeManager.find(context, rawId) ?: return null
+        if (!CustomAuxCodeManager.hasFiles(custom, rimeDir)) return null
+        return AuxCodeSelection(
+            id = custom.id,
+            title = custom.title,
+            schemaId = custom.schemaId,
+            subtitle = custom.example.ifEmpty { "自定义辅助码（${custom.entryCount} 条）" },
+            isCustom = true,
+        )
+    }
+
+    fun isAuxCodeEnabled(context: Context): Boolean = selectedAuxCode(context) != null
+
     /** null 关掉。改完照别的拼写设置一样调 [apply] 写补丁、重新部署。 */
-    fun setAuxCode(context: Context, code: AuxCode?) {
+    fun setAuxCode(context: Context, code: AuxCode?) = setAuxCodeId(context, code?.id)
+
+    fun setAuxCodeId(context: Context, id: String?) {
         SettingsPreferences.getPrefsPublic(context).edit().apply {
-            if (code == null) remove(AUX_CODE_KEY) else putString(AUX_CODE_KEY, code.id)
+            if (id.isNullOrBlank()) remove(AUX_CODE_KEY) else putString(AUX_CODE_KEY, id)
         }.apply()
     }
 
@@ -258,17 +295,26 @@ object SpellingPatches {
         val rawPreedit = doublePinyinRawPreedit(context)
         val strokeGlyphs = strokeGlyphPreedit(context)
         val typos = enabledTypos(context)
-        val auxCode = auxCode(context)
+        val auxCode = selectedAuxCode(context, rimeDir)
         val lead = TypoStrength.lead(context)
         val digit = TypoStrength.digit(context)
         var changed = false
+        val customLayouts = runCatching { CustomKeyboardLayouts.load(context) }.getOrDefault(emptyList())
         val fullPinyin = fullPinyinSchemas(context)
         for (id in fullPinyin) {
-            changed = write(rimeDir, id) { schema ->
-                // 三种都开着（默认）时不读方案文件：什么都不写，同以前。
+            val merged = mergedGroupsForSchema(id, customLayouts)
+            changed = write(rimeDir, id) { schema, outside ->
+                // 三种都开着且辅助码关着（默认）时不读方案文件：什么都不写，同以前。
                 listOf(fuzzyPart(schema, fuzzy, fuzzyEqual) ?: return@write null) +
                     (if (typos.size == Typo.entries.size) emptyList<Part>() else typoParts(schema(), typos)) +
-                    Part(LEAD_BIAS, leadLines(schema, lead))
+                    Part(LEAD_BIAS, leadLines(schema, lead)) +
+                    auxCodeSelectionParts(
+                        schema = if (auxCode == null) null else schema(),
+                        code = auxCode,
+                        outside = outside,
+                        mergedGroups = merged,
+                        allowInsertFilter = true,
+                    )
             } || changed
         }
         // 导入、扩展里装的全拼方案（朙月拼音、18 键等）：设置页把它们当 26 键全拼，「邻键纠错」开关和强度滑条都能动，
@@ -284,17 +330,25 @@ object SpellingPatches {
         }
         // 双拼：拼写规则先按全拼派生模糊音，再换成双拼编码（同雾凇双拼方案注释里的位置），所以两段写在同一个文件里。
         for (id in doublePinyinSchemas(context)) {
-            changed = write(rimeDir, id) { schema ->
+            changed = write(rimeDir, id) { schema, outside ->
                 listOf(fuzzyPart(schema, doublePinyinFuzzy, fuzzyEqual) ?: return@write null,
                     Part(CORRECTION, if (correction) listOf("\"$CORRECTION\": true") else emptyList()),
                     Part(LEAD_BIAS, leadLines(schema, lead)),
                     Part(PREEDIT_FORMAT, if (rawPreedit) rawPreeditLines(preeditFormatOf(schema()).orEmpty()) else emptyList())) +
-                    auxCodeParts(if (auxCode == null) null else schema(), auxCode)
+                    auxCodeSelectionParts(if (auxCode == null) null else schema(), auxCode, outside)
             } || changed
         }
         for (id in doublePinyinK14Schemas(context) + doublePinyinLayoutVariants(rimeDir)) {
-            changed = write(rimeDir, id) { schema ->
-                listOf(fuzzyPart(schema, doublePinyinFuzzy, fuzzyEqual) ?: return@write null)
+            val merged = mergedGroupsForSchema(id, customLayouts)
+            changed = write(rimeDir, id) { schema, outside ->
+                listOf(fuzzyPart(schema, doublePinyinFuzzy, fuzzyEqual) ?: return@write null) +
+                    auxCodeSelectionParts(
+                        schema = if (auxCode == null) null else schema(),
+                        code = auxCode,
+                        outside = outside,
+                        mergedGroups = merged,
+                        allowInsertFilter = true,
+                    )
             } || changed
         }
         // 笔画：默认显示一丨丿丶乛；关闭时恢复方案默认的 h s p n z。
@@ -379,30 +433,130 @@ object SpellingPatches {
 
     private const val FILTERS = "engine/filters"
     private const val DEPENDENCIES = "schema/dependencies"
-    /** 标记这个方案的辅助码开着、用的哪张表；输入法读它决定要不要把 ` 送进 Rime、Shift 键换不换成「辅」（RimeEngine.auxCodeActive）。 */
+    /** 标记这个方案的辅助码开着、用的哪张表；输入法读它决定要不要把 ` 送进 Rime、候选栏显示「辅」（RimeEngine.auxCodeActive）。 */
     internal const val AUX_CODE_MARK = "cyime_aux_code/table"
+    /** 合并键布局（14 键与自建合并键）的辅助码模糊展开规则，格式如 "Q:qw"；由 search.lua 读取。 */
+    internal const val AUX_MERGED_GROUPS = "cyime_aux_code/merged_groups"
+    private const val KEY_BINDER_SEARCH = "key_binder/search"
+    private const val SPELLER_ALPHABET = "speller/alphabet"
+    private const val SPELLER_INITIALS = "speller/initials"
     /** 雾凇双拼方案原有的辅码筛选：查部件拼音。辅助码开着时换成形码表。 */
     internal const val RADICAL_SEARCH = "lua_filter@*search@radical_pinyin"
 
-    /**
-     * 辅助码的三个补丁键。[schema] 为 null（辅助码关着）或方案里没有雾凇的辅码筛选（自己改过的方案）时三个都不写，方案保持原样。
-     * 滤镜整张表照抄，只把部件拼音那一项换成形码表；依赖表照抄再加上码表方案（Rime 部署时编出码表）。
-     */
-    internal fun auxCodeParts(schema: String?, code: AuxCode?): List<Part> {
-        val filters = schema?.let { stringListAt(it, "engine", "filters") }
-        val usable = code != null && filters != null && RADICAL_SEARCH in filters
-        if (!usable) return listOf(Part(FILTERS, emptyList()), Part(DEPENDENCIES, emptyList()), Part(AUX_CODE_MARK, emptyList()))
-        code!!
-        val dependencies = stringListAt(schema!!, "schema", "dependencies").orEmpty()
-        return listOf(
-            Part(FILTERS, listLines(FILTERS, filters!!.map { if (it == RADICAL_SEARCH) "lua_filter@*search@${code.schemaId}" else it })),
-            Part(DEPENDENCIES, listLines(DEPENDENCIES, (dependencies.filterNot { it in AuxCode.schemaIds } + code.schemaId).distinct())),
-            Part(AUX_CODE_MARK, listOf("\"$AUX_CODE_MARK\": ${code.id}")),
-        )
+    private val K14_MERGED_GROUP_SPECS: List<String> = listOf(
+        "Q:qw", "E:er", "T:ty", "U:ui", "O:op",
+        "A:as", "D:df", "G:gh", "J:jk",
+        "Z:zx", "C:cv", "B:bn",
+    )
+
+    internal fun mergedGroupsForSchema(
+        schemaId: String,
+        customLayouts: List<CustomKeyboardLayout>,
+    ): List<String> {
+        if (schemaId == "pinyin_14jian" || DoublePinyinSchemes.isK14(schemaId)) {
+            return K14_MERGED_GROUP_SPECS
+        }
+        val layoutId = DoublePinyinSchemes.layoutOf(schemaId) ?: schemaId
+        val layout = customLayouts.firstOrNull { it.id == layoutId }
+            ?: BuiltinLetterLayouts.find(layoutId)
+            ?: return emptyList()
+        return layout.mergedGroups.map { group -> "${group[0].uppercaseChar()}:$group" }
     }
+
+    /**
+     * 辅助码补丁键。[schema] 为 null（辅助码关着）或方案不可挂接筛选时清空所有辅助码补丁键，方案保持原样。
+     * 滤镜整张表照抄，优先替换 `RADICAL_SEARCH`；对 14 键等无原装部件拆字滤镜的方案（[allowInsertFilter]=true）
+     * 自动插入到 `uniquifier` 之前。当块外已有分类词库等写入的 `schema/dependencies/+` 时，
+     * 改用无冲突的 `/@next` / `/@after last` 追加辅助码依赖。
+     */
+    internal fun auxCodeParts(schema: String?, code: AuxCode?, outside: String = ""): List<Part> =
+        auxCodeSelectionParts(schema, code?.toSelection(), outside)
+
+    internal fun auxCodeSelectionParts(
+        schema: String?,
+        code: AuxCodeSelection?,
+        outside: String = "",
+        mergedGroups: List<String> = emptyList(),
+        allowInsertFilter: Boolean = false,
+    ): List<Part> {
+        fun emptyAll() = listOf(
+            Part(FILTERS, emptyList()),
+            Part(DEPENDENCIES, emptyList()),
+            Part(AUX_CODE_MARK, emptyList()),
+            Part(AUX_MERGED_GROUPS, emptyList()),
+            Part(KEY_BINDER_SEARCH, emptyList()),
+            Part(SPELLER_ALPHABET, emptyList()),
+            Part(SPELLER_INITIALS, emptyList()),
+        )
+        val filters = schema?.let { stringListAt(it, "engine", "filters") }
+        val hasRadicalSearch = filters != null && RADICAL_SEARCH in filters
+        val canAttachFilter = hasRadicalSearch || (allowInsertFilter && filters != null && filters.isNotEmpty())
+        val usable = code != null && schema != null && canAttachFilter && !outsideHasKey(outside, FILTERS)
+        if (!usable) return emptyAll()
+        val outsideTouchesDeps = outsideHasKey(outside, DEPENDENCIES) ||
+            outsideHasKey(outside, "$DEPENDENCIES/+") ||
+            outsideHasKey(outside, "$DEPENDENCIES/@next") ||
+            outsideHasKey(outside, "$DEPENDENCIES/@after last")
+        val depPart = if (!outsideTouchesDeps) {
+            val dependencies = stringListAt(schema, "schema", "dependencies").orEmpty()
+            Part(
+                DEPENDENCIES,
+                listLines(
+                    DEPENDENCIES,
+                    (dependencies.filterNot { it in AuxCode.schemaIds || it.startsWith(AUX_SCHEMA_PREFIX) } + code.schemaId).distinct(),
+                ),
+            )
+        } else {
+            val appendKey = listOf("$DEPENDENCIES/@next", "$DEPENDENCIES/@after last", "$DEPENDENCIES/+")
+                .firstOrNull { !outsideHasKey(outside, it) }
+                ?: return emptyAll()
+            val line = if (appendKey.endsWith("/+")) "\"$appendKey\": [${quote(code.schemaId)}]"
+                else "\"$appendKey\": ${quote(code.schemaId)}"
+            Part(appendKey, listOf(line))
+        }
+        val searchFilter = "lua_filter@*search@${code.schemaId}"
+        val patchedFilters = if (hasRadicalSearch) {
+            filters!!.map { if (it == RADICAL_SEARCH) searchFilter else it }
+        } else {
+            val cleaned = filters!!.filterNot { it.startsWith("lua_filter@*search@") }
+            val uniqIdx = cleaned.indexOfLast { it == "uniquifier" }
+            if (uniqIdx >= 0) cleaned.take(uniqIdx) + searchFilter + cleaned.drop(uniqIdx)
+            else cleaned + searchFilter
+        }
+        return buildList {
+            add(Part(FILTERS, listLines(FILTERS, patchedFilters)))
+            add(depPart)
+            add(Part(AUX_CODE_MARK, listOf("\"$AUX_CODE_MARK\": ${code.id}")))
+            if (mergedGroups.isNotEmpty()) {
+                add(Part(AUX_MERGED_GROUPS, listLines(AUX_MERGED_GROUPS, mergedGroups)))
+            }
+            val currentSearchKey = stringAt(schema, "key_binder", "search")
+            if (currentSearchKey != AUX_CODE_TRIGGER && !outsideHasKey(outside, KEY_BINDER_SEARCH)) {
+                add(Part(KEY_BINDER_SEARCH, listOf("\"$KEY_BINDER_SEARCH\": ${quote(AUX_CODE_TRIGGER)}")))
+            }
+            val currentAlphabet = stringAt(schema, "speller", "alphabet")
+            if (currentAlphabet != null && AUX_CODE_TRIGGER !in currentAlphabet && !outsideHasKey(outside, SPELLER_ALPHABET)) {
+                add(Part(SPELLER_ALPHABET, listOf("\"$SPELLER_ALPHABET\": ${quote(currentAlphabet + AUX_CODE_TRIGGER)}")))
+                val currentInitials = stringAt(schema, "speller", "initials")
+                if (currentInitials == null && !outsideHasKey(outside, SPELLER_INITIALS)) {
+                    add(Part(SPELLER_INITIALS, listOf("\"$SPELLER_INITIALS\": ${quote(currentAlphabet.replace(";", ""))}")))
+                }
+            }
+        }
+    }
+
+    internal fun outsideHasKey(outside: String, key: String): Boolean =
+        Regex("""(?m)^\s*["']?${Regex.escape(key)}["']?\s*:""").containsMatchIn(outside)
 
     private fun listLines(key: String, items: List<String>): List<String> =
         listOf("\"$key\":") + items.map { "  - " + quote(it) }
+
+    /** 方案里 [path] 这个标量字符串；读不出时为 null。 */
+    internal fun stringAt(schema: String, vararg path: String): String? {
+        var node: YamlNode = runCatching { SchemaManager.yaml.parseToYamlNode(schema) }.getOrNull() ?: return null
+        for (key in path) node = (node as? YamlMap)?.node(key) ?: return null
+        return (node as? YamlScalar)?.content
+    }
 
     /** 方案里 [path] 这张字符串表；读不出（没有、不是表、有不是字符串的项）时为 null。 */
     internal fun stringListAt(schema: String, vararg path: String): List<String>? {
@@ -489,13 +643,16 @@ object SpellingPatches {
      * [parts] 返回 null 表示读不出方案，保持原样；全空表示去掉自己的那一段。
      * 方案自定义文件在我们这段之外已经改了同一个键时不写这个键，以用户自己写的为准；别的键照写。
      */
-    private fun write(rimeDir: File, id: String, parts: (schema: () -> String) -> List<Part>?): Boolean {
+    private fun write(rimeDir: File, id: String, parts: (schema: () -> String) -> List<Part>?): Boolean =
+        write(rimeDir, id) { schema, _ -> parts(schema) }
+
+    private fun write(rimeDir: File, id: String, parts: (schema: () -> String, outside: String) -> List<Part>?): Boolean {
         val schema = File(rimeDir, "$id.schema.yaml").takeIf { it.isFile } ?: return false
         val custom = File(rimeDir, "$id.custom.yaml")
         val original = if (custom.isFile) custom.readText() else ""
         val outside = withoutBlock(original)
-        val wanted = (parts { schema.readText() } ?: return false)
-            .filterNot { it.lines.isNotEmpty() && outside.contains(it.key) }.flatMap { it.lines }
+        val wanted = (parts({ schema.readText() }, outside) ?: return false)
+            .filterNot { it.lines.isNotEmpty() && outsideHasKey(outside, it.key) }.flatMap { it.lines }
         val updated = patch(original, wanted) ?: return false
         if (updated == original) return false
         if (updated.lineSequence().none { it.isNotBlank() && !it.trimStart().startsWith('#') && it.trim() != "patch:" }) {

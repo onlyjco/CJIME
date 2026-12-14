@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import android.util.Size
+import android.view.ViewGroup
 import android.view.inputmethod.InlineSuggestion
 import android.widget.inline.InlineContentView
 import androidx.compose.foundation.background
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -18,13 +20,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.kingzcheung.xime.service.InlineSuggestionViews
 import com.kingzcheung.xime.platform.AndroidPlatform
+import com.kingzcheung.xime.service.InlineSuggestionViews
 
 @Composable
 fun InlineSuggestionView(
     suggestion: Any?,
     modifier: Modifier = Modifier,
+    maxWidthPx: Int = 0,
 ) {
     if (!AndroidPlatform.inlineSuggestions) return
 
@@ -33,29 +36,43 @@ fun InlineSuggestionView(
     val density = LocalDensity.current
 
     BoxWithConstraints(modifier = modifier) {
-        val targetHeightPx = with(density) { maxHeight.toPx().toInt() }
+        val targetHeightPx = with(density) { maxHeight.toPx().toInt() }.coerceAtLeast(1)
 
         // InlineSuggestion#inflate 对同一对象只能调用一次（平台限制），
         // 已 inflate 的结果由进程级缓存保存，避免重组/进出组合时重复 inflate 崩溃。
-        // 宽度按内容（WRAP_CONTENT）：原来每条固定 180dp，账号、邮箱长一点就被截掉（GitHub #117）。
         LaunchedEffect(realSuggestion) {
             InlineSuggestionViews.inflate(
                 realSuggestion,
                 context,
-                Size(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, targetHeightPx),
+                Size(ViewGroup.LayoutParams.WRAP_CONTENT, targetHeightPx),
             )
         }
 
-        val view = InlineSuggestionViews.views[realSuggestion]
+        val view = InlineSuggestionViews[realSuggestion]
         if (view != null) {
+            val exactPx = InlineSuggestionViews.exactWidthPx(realSuggestion)
+            val cappedPx = if (exactPx != null && maxWidthPx > 0) exactPx.coerceAtMost(maxWidthPx) else exactPx
+            val widthModifier = when {
+                cappedPx != null && cappedPx > 0 -> Modifier.width(with(density) { cappedPx.toDp() })
+                maxWidthPx > 0 -> Modifier.widthIn(max = with(density) { maxWidthPx.toDp() })
+                else -> Modifier
+            }
             key(System.identityHashCode(realSuggestion)) {
                 AndroidView(
-                    factory = { view },
-                    modifier = Modifier.fillMaxHeight(),
+                    factory = {
+                        (view.parent as? ViewGroup)?.removeView(view)
+                        view
+                    },
+                    modifier = Modifier.fillMaxHeight().then(widthModifier),
+                    update = { it.keepSurfaceVisible() },
                 )
             }
         }
     }
+}
+
+private fun InlineContentView.keepSurfaceVisible() {
+    runCatching { setZOrderedOnTop(true) }
 }
 
 @Composable

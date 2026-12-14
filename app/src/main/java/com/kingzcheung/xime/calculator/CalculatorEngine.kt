@@ -7,7 +7,7 @@ import java.math.RoundingMode
 /**
  * 计算器引擎
  *
- * 状态机：二操作数输入（左 op 右）→ 实时候选。
+ * 状态机：维护原始表达式输入（支持混合四则运算、半/全角括号、嵌套括号与括号内负号）→ 实时候选。
  * [calculate] 二操作数用 BigDecimal 保证精度。
  * [evaluate] 完整表达式用 exp4j 支持混合运算/括号/优先级。
  */
@@ -34,9 +34,20 @@ class CalculatorEngine {
             else -> null
         }
 
-        /** 一个按键是不是算式里的字：数字、小数点或运算符。 */
+        /** 半角与全角圆括号。 */
+        fun parenthesisOf(c: Char): Char? = when (c) {
+            '(', '（' -> '('
+            ')', '）' -> ')'
+            else -> null
+        }
+
+        /** 一个按键是不是算式里的字：数字、小数点、运算符或半/全角圆括号。 */
         fun isCalculatorKey(key: String): Boolean =
-            key.length == 1 && (digitOf(key[0]) != null || operatorOf(key[0]) != null)
+            key.length == 1 && (
+                digitOf(key[0]) != null ||
+                    operatorOf(key[0]) != null ||
+                    parenthesisOf(key[0]) != null
+                )
 
         /**
          * 上屏的「算式 = 结果」里，小数点开头的数补上 0（打的 1000+.1 写成 1000+0.1=1000.1，#332）。
@@ -45,39 +56,115 @@ class CalculatorEngine {
         fun withLeadingZeros(expression: String): String = buildString {
             expression.forEachIndexed { i, c ->
                 val prev = expression.getOrNull(i - 1)
-                if ((c == '.' || c == '．') && (prev == null || operatorOf(prev) != null)) append(if (c == '．') '０' else '0')
+                if ((c == '.' || c == '．') &&
+                    (prev == null || operatorOf(prev) != null || parenthesisOf(prev) == '(')
+                ) {
+                    append(if (c == '．') '０' else '0')
+                }
                 append(c)
             }
         }
 
         /** 换成 exp4j 认的写法。 */
         fun normalized(expression: String): String =
-            expression.map { digitOf(it) ?: operatorOf(it) ?: it }.joinToString("")
+            expression.map { digitOf(it) ?: operatorOf(it) ?: parenthesisOf(it) ?: it }.joinToString("")
 
         /**
          * 光标前最后一段算式（用户 11-13：算式断一会再接着打，要能和前面的接上）。
-         * 从末尾往前取数字、小数点、运算符，去掉开头的运算符；紧挨着字母、@、下划线、冒号的不算
-         * （abc12、v1.2、10:30）。取不到返回空串。
+         * 从末尾往前取数字、小数点、运算符与圆括号，去掉开头多余的运算符与右括号；
+         * 紧挨着字母、@、下划线、冒号的不算（abc12、v1.2、10:30、foo(1+2)）。取不到返回空串。
          */
         fun trailingExpression(before: String): String {
             var start = before.length
-            while (start > 0 && before[start - 1].let { digitOf(it) != null || operatorOf(it) != null }) start--
+            while (start > 0 && before[start - 1].let {
+                    digitOf(it) != null || operatorOf(it) != null || parenthesisOf(it) != null
+                }
+            ) {
+                start--
+            }
             val prev = before.getOrNull(start - 1)
             if (prev != null && (prev.isLetter() && prev.code < 0x2E80 || prev in "@_:＠＿：")) return ""
             var tail = before.substring(start)
-            tail = tail.dropWhile { operatorOf(it) != null }
+            tail = tail.dropWhile { operatorOf(it) != null || parenthesisOf(it) == ')' }
             return if (tail.any { digitOf(it).let { d -> d != null && d != '.' } }) tail else ""
         }
     }
 
-    private var leftOperand = ""
-    private var operator_ = ""
-    private var rightOperand = ""
-    /** 完整的用户原始输入，如 "44-70+35-70"，不受链式计算影响。 */
+    /** 完整的用户原始输入，如 "44-70+35-70" 或 "(10+5)/3"，不受链式计算影响。 */
     private var rawInput = ""
 
-    fun isActive(): Boolean =
-        leftOperand.isNotEmpty() && operator_.isNotEmpty() && rightOperand.isNotEmpty()
+    private fun trailingNumberSlice(): String {
+        var i = rawInput.length
+        while (i > 0 && digitOf(rawInput[i - 1]) != null) i--
+        return rawInput.substring(i)
+    }
+
+    private fun trailingNumberHasDigit(): Boolean =
+        trailingNumberSlice().any { digitOf(it).let { d -> d != null && d != '.' } }
+
+    private fun openParenDepth(): Int {
+        var depth = 0
+        for (c in rawInput) {
+            when (parenthesisOf(c)) {
+                '(' -> depth++
+                ')' -> depth--
+            }
+        }
+        return depth
+    }
+
+    fun isActive(): Boolean {
+        if (rawInput.isEmpty()) return false
+        var depth = 0
+        var hasBinaryOperator = false
+        var prevKind = 0 // 0=start, 1=digit, 2=op, 3=open, 4=close
+        var numHasDigit = false
+        var numHasDot = false
+        for (c in rawInput) {
+            val d = digitOf(c)
+            if (d != null) {
+                if (prevKind == 4) return false
+                if (d == '.') {
+                    if (numHasDot) return false
+                    numHasDot = true
+                } else {
+                    numHasDigit = true
+                }
+                prevKind = 1
+                continue
+            }
+            if (prevKind == 1 && !numHasDigit) return false
+            numHasDigit = false
+            numHasDot = false
+
+            val o = operatorOf(c)
+            if (o != null) {
+                when (prevKind) {
+                    1, 4 -> hasBinaryOperator = true
+                    3 -> if (o != '-') return false // 仅允许左括号后一元负号，如 (-5+2)
+                    else -> return false
+                }
+                prevKind = 2
+                continue
+            }
+
+            val p = parenthesisOf(c)
+            if (p == '(') {
+                depth++
+                prevKind = 3
+                continue
+            }
+            if (p == ')') {
+                if (depth <= 0 || (prevKind != 1 && prevKind != 4)) return false
+                depth--
+                prevKind = 4
+                continue
+            }
+            return false
+        }
+        if (prevKind == 1 && !numHasDigit) return false
+        return depth == 0 && hasBinaryOperator && (prevKind == 1 || prevKind == 4)
+    }
 
     fun getResult(): String {
         if (!isActive()) return ""
@@ -103,55 +190,63 @@ class CalculatorEngine {
     }
 
     fun clear() {
-        leftOperand = ""
-        operator_ = ""
-        rightOperand = ""
         rawInput = ""
+    }
+
+    /** 统一处理单个计算器按键（数字、小数点、运算符或半/全角圆括号）。 */
+    fun handleKey(key: String): Boolean {
+        val c = key.singleOrNull() ?: return false
+        return when {
+            digitOf(c) != null -> handleDigit(key)
+            operatorOf(c) != null -> handleOperator(key)
+            parenthesisOf(c) != null -> handleParenthesis(key)
+            else -> false
+        }
     }
 
     fun handleDigit(key: String): Boolean {
         // 全角数字照原样记进 rawInput（和屏幕上的对得上），算的时候换成半角。
-        val input = key.singleOrNull()?.let { digitOf(it) }?.toString() ?: key
-        if (operator_.isEmpty()) {
-            if (input == ".") {
-                if (leftOperand.contains(".")) return false
-                if (leftOperand.isEmpty()) leftOperand = "0."
-                else leftOperand += "."
-            } else {
-                leftOperand += input
-            }
-            rawInput += key
-            return false
-        } else {
-            if (input == ".") {
-                if (rightOperand.contains(".")) return false
-                if (rightOperand.isEmpty()) rightOperand = "0."
-                else rightOperand += "."
-            } else {
-                rightOperand += input
-            }
-            rawInput += key
-            return true
-        }
+        val d = key.singleOrNull()?.let { digitOf(it) } ?: return false
+        if (rawInput.lastOrNull()?.let { parenthesisOf(it) } == ')') return false
+        if (d == '.' && trailingNumberSlice().any { digitOf(it) == '.' }) return false
+        rawInput += key
+        return isActive()
     }
 
     fun handleOperator(op: String): Boolean {
-        if (leftOperand.isEmpty()) return false
-        operator_ = op.singleOrNull()?.let { operatorOf(it) }?.toString() ?: op
-        rightOperand = ""
+        val o = op.singleOrNull()?.let { operatorOf(it) } ?: return false
+        if (rawInput.isEmpty()) return false
+        val last = rawInput.last()
+        val allowed = when {
+            digitOf(last) != null -> trailingNumberHasDigit()
+            parenthesisOf(last) == ')' -> true
+            parenthesisOf(last) == '(' -> o == '-'
+            else -> false
+        }
+        if (!allowed) return false
         rawInput += op
         return false
     }
 
-    fun handleDelete(): Boolean {
-        if (rightOperand.isNotEmpty()) {
-            rightOperand = rightOperand.dropLast(1)
-        } else if (operator_.isNotEmpty()) {
-            operator_ = ""
-        } else if (leftOperand.isNotEmpty()) {
-            leftOperand = leftOperand.dropLast(1)
+    fun handleParenthesis(paren: String): Boolean {
+        val p = paren.singleOrNull()?.let { parenthesisOf(it) } ?: return false
+        val last = rawInput.lastOrNull()
+        if (p == '(') {
+            if (last != null && digitOf(last) != null && !trailingNumberHasDigit()) return false
+            rawInput += paren
+            return false
         }
-        rawInput = rawInput.dropLast(1)
+        if (openParenDepth() <= 0 || last == null) return false
+        val canClose = (digitOf(last) != null && trailingNumberHasDigit()) || parenthesisOf(last) == ')'
+        if (!canClose) return false
+        rawInput += paren
+        return isActive()
+    }
+
+    fun handleDelete(): Boolean {
+        if (rawInput.isNotEmpty()) {
+            rawInput = rawInput.dropLast(1)
+        }
         return isActive()
     }
 
@@ -213,7 +308,7 @@ class CalculatorEngine {
     fun resume(text: String): Boolean {
         clear()
         for (c in text) {
-            if (digitOf(c) != null) handleDigit(c.toString()) else handleOperator(c.toString())
+            handleKey(c.toString())
         }
         if (rawInput != text) {
             clear()

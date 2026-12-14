@@ -538,4 +538,26 @@ class BackupManagerTest {
         assertEquals(listOf("https://b/"), mirrors("xime_index:\n  base_urls: [\"https://b/\"]\n$newerKey:\n  base_urls: [\"https://a/\"]\n"))
         assertEquals(null, mirrors("unrelated: 1\n"))
     }
+
+    @Test
+    fun `skin package zip and json backups report clear guidance when passed to full backup restore`() {
+        val skinZip = java.io.ByteArrayOutputStream().apply {
+            java.util.zip.ZipOutputStream(this).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("manifest.json"))
+                zip.write("""{"formatVersion":1,"skinName":"test"}""".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        assertTrue(BackupManager.isSkinPackageZip(skinZip))
+        assertTrue(BackupManager.unrecognizedBackupMessage(skinZip).contains("皮肤与布局配置包"))
+
+        val keyJson = """{"format":"cyime-key-settings","version":1}""".toByteArray(Charsets.UTF_8)
+        assertTrue(BackupManager.unrecognizedBackupMessage(keyJson).contains("自定义按键备份"))
+
+        val portableJson = """{"schema":1,"phrases":[]}""".toByteArray(Charsets.UTF_8)
+        assertTrue(BackupManager.unrecognizedBackupMessage(portableJson).contains("跨端备份"))
+
+        val randomBytes = "plain text".toByteArray(Charsets.UTF_8)
+        assertEquals("所选文件不是 CJIME 备份", BackupManager.unrecognizedBackupMessage(randomBytes))
+    }
 }

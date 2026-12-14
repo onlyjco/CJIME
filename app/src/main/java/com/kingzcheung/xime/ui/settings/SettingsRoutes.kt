@@ -6,6 +6,10 @@ object SettingsRoutes {
     const val Schema = "schema"
     /** 「已安装的方案」并直接开始选文件导入（语言与方案页的「导入方案」）。 */
     const val SchemaImport = "schema_import"
+    const val ExternalSchemaConfig = "external_schema_config/{schemaId}"
+
+    fun externalSchemaConfig(schemaId: String): String =
+        "external_schema_config/${android.net.Uri.encode(schemaId)}"
     const val DoublePinyin = "double_pinyin"
     const val ChineseInput = "chinese_input"
     const val EnglishInput = "english_input"

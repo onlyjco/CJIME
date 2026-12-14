@@ -50,6 +50,8 @@ data class InputUIState(
     val voicePluginName: String = "",
     /** 语音出错或改用本地时在键盘上显示的一行提示（有的手机会拦下 Toast）；几秒后自动清掉。 */
     val voiceNotice: String? = null,
+    /** 长按删除候选后键盘顶上「已忘记…  撤销」那一行的文字；null 不显示（12-07，见 CandidateForgetUndo）。 */
+    val forgetUndoMessage: String? = null,
     /** 点了还在部署的方案：它的名字，键盘上方显示「正在准备…」，好了自动换上（用户 11-23）。 */
     val schemePreparing: String? = null,
     val voiceRecognitionState: RecognitionState = RecognitionState.IDLE,
@@ -72,6 +74,8 @@ data class InputUIState(
     val toolbarPluginButtons: List<ToolbarButtonItem.Plugin> = emptyList(),
     val isCompact: Boolean = false,
     val isFloatingMode: Boolean = false,
+    /** 悬浮语音小键盘（语音条 / 单钮球）；独立于 isFloatingMode，退出时原样恢复进入前的固定或悬浮模式。 */
+    val isFloatingVoicePad: Boolean = false,
     val floatingOffsetX: Int = 0,
     val floatingOffsetY: Int = 0,
     /** 悬浮卡片绕中心的旋转角（度，顺时针为正，-90..90），横竖屏分别保存。 */
@@ -90,6 +94,9 @@ data class InputUIState(
     val quickSendEditingItemCode: String = "",
     /** 非空表示快捷编辑弹窗正在编辑个人记忆英文词（原词文本），保存时改写 EnglishWordMemory。 */
     val quickSendEditingEnglishWord: String? = null,
+    val quickSendDraftKind: QuickSendDraftKind = QuickSendDraftKind.CLIPBOARD_ADD,
+    val quickSendReturnToFavorites: Boolean = false,
+    val quickSendDraftGeneration: Long = 0L,
     /** 通用工具面板是否显示（候选栏上方，与快捷发送同位置）。 */
     val toolPanelVisible: Boolean = false,
     /** 面板输入框是否聚焦（聚焦时按键路由注入面板 EditText）。 */

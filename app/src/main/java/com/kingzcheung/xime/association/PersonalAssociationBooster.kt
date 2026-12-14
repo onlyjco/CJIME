@@ -16,6 +16,8 @@ object PersonalAssociationBooster {
     private const val PENALTIES_FILE = "personal_assoc_penalties.tsv"
     private const val MAX_BOOSTS = 4000
     private const val MAX_PENALTIES = 1500
+    private const val MAX_BOOST_SCORE = 24f
+    private const val MAX_PENALTY_SCORE = 30f
     private const val UNDO_WINDOW_MS = 10_000L
 
     data class Entry(
@@ -47,6 +49,13 @@ object PersonalAssociationBooster {
     @Volatile private var recentPick: RecentPick? = null
 
     @Synchronized
+    fun reload(dir: File) {
+        loadedDir = null
+        recentPick = null
+        ensureLoaded(dir)
+    }
+
+    @Synchronized
     fun ensureLoaded(dir: File) {
         val path = dir.absolutePath
         if (loadedDir == path) return
@@ -55,8 +64,8 @@ object PersonalAssociationBooster {
         penalties.clear()
         boostsByCtx.clear()
         penaltiesByCtx.clear()
-        loadEntries(File(dir, BOOSTS_FILE), boosts, boostsByCtx, filterSingleCharLongWord = true)
-        loadEntries(File(dir, PENALTIES_FILE), penalties, penaltiesByCtx, filterSingleCharLongWord = false)
+        loadEntries(File(dir, BOOSTS_FILE), boosts, boostsByCtx, filterSingleCharLongWord = true, maxScore = MAX_BOOST_SCORE)
+        loadEntries(File(dir, PENALTIES_FILE), penalties, penaltiesByCtx, filterSingleCharLongWord = false, maxScore = MAX_PENALTY_SCORE)
     }
 
     @Synchronized
@@ -120,7 +129,8 @@ object PersonalAssociationBooster {
             if (pickedRank > 0) {
                 val skippedTop = cleanChineseWord(shownWords.firstOrNull().orEmpty())
                 if (skippedTop.isNotEmpty() && skippedTop != cleanWord) {
-                    penaltyChanged = addPenaltyLocked(ctx, skippedTop, 0.45f, now) || penaltyChanged
+                    penaltyChanged = addPenaltyLocked(ctx, skippedTop, 0.55f, now) || penaltyChanged
+                    boostChanged = decayBoostLocked(ctx, skippedTop, 0.85f) || boostChanged
                 }
             }
         }
@@ -154,7 +164,8 @@ object PersonalAssociationBooster {
             boostChanged = addBoostLocked(ctx, actual, 1.3f, now) || boostChanged
             for (ignored in topShown) {
                 if (ignored !in actual) {
-                    penaltyChanged = addPenaltyLocked(ctx, ignored, 0.28f, now) || penaltyChanged
+                    penaltyChanged = addPenaltyLocked(ctx, ignored, 0.35f, now) || penaltyChanged
+                    boostChanged = decayBoostLocked(ctx, ignored, 0.90f) || boostChanged
                 }
             }
         }
@@ -179,10 +190,13 @@ object PersonalAssociationBooster {
         recentPick = null
         val contexts = trailingContexts(pick.context)
         if (contexts.isEmpty()) return
+        var boostChanged = false
         var penaltyChanged = false
         for (ctx in contexts) {
             penaltyChanged = addPenaltyLocked(ctx, pick.word, 1.8f, now) || penaltyChanged
+            boostChanged = decayBoostLocked(ctx, pick.word, 0.50f) || boostChanged
         }
+        if (boostChanged) saveEntries(File(dir, BOOSTS_FILE), boosts)
         if (penaltyChanged) saveEntries(File(dir, PENALTIES_FILE), penalties)
     }
 
@@ -214,6 +228,7 @@ object PersonalAssociationBooster {
         for (ctx in editContexts) {
             if (cleanBad.isNotEmpty() && cleanBad != cleanGood) {
                 penaltyChanged = addPenaltyLocked(ctx, cleanBad, 2.0f, now) || penaltyChanged
+                boostChanged = decayBoostLocked(ctx, cleanBad, 0.40f) || boostChanged
             }
             if (cleanGood.isNotEmpty()) {
                 boostChanged = addBoostLocked(ctx, cleanGood, 2.8f, now) || boostChanged
@@ -301,7 +316,7 @@ object PersonalAssociationBooster {
             }
             // 先汇总全部上下文的负反馈（不提前过滤 baseCandidates），确保新注入的个人词同样受负反馈约束。
             penaltiesByCtx[ctx]?.forEach { entry ->
-                val penalty = weight * 1.15f * ln(1.0 + entry.score).toFloat() * recencyFactor(entry.lastUsedMs, now)
+                val penalty = weight * 1.35f * ln(1.0 + entry.score).toFloat() * recencyFactor(entry.lastUsedMs, now)
                 val prev = bestPenalty[entry.word] ?: 0f
                 if (penalty > prev) bestPenalty[entry.word] = penalty
             }
@@ -389,11 +404,11 @@ object PersonalAssociationBooster {
         val cur = boosts[k]
         if (cur != null) {
             val decayed = cur.score * writeHalfLifeDecay(cur.lastUsedMs, now)
-            cur.score = min(40f, decayed + delta)
+            cur.score = min(MAX_BOOST_SCORE, decayed + delta)
             cur.count += 1
             cur.lastUsedMs = now
         } else {
-            val e = Entry(ctx, word, delta, 1, now)
+            val e = Entry(ctx, word, min(MAX_BOOST_SCORE, delta), 1, now)
             boosts[k] = e
             boostsByCtx.getOrPut(ctx) { ArrayList(4) }.add(e)
             trimMapLocked(boosts, boostsByCtx, MAX_BOOSTS)
@@ -406,14 +421,25 @@ object PersonalAssociationBooster {
         val cur = penalties[k]
         if (cur != null) {
             val decayed = cur.score * writeHalfLifeDecay(cur.lastUsedMs, now)
-            cur.score = min(30f, decayed + delta)
+            cur.score = min(MAX_PENALTY_SCORE, decayed + delta)
             cur.count += 1
             cur.lastUsedMs = now
         } else {
-            val e = Entry(ctx, word, delta, 1, now)
+            val e = Entry(ctx, word, min(MAX_PENALTY_SCORE, delta), 1, now)
             penalties[k] = e
             penaltiesByCtx.getOrPut(ctx) { ArrayList(4) }.add(e)
             trimMapLocked(penalties, penaltiesByCtx, MAX_PENALTIES)
+        }
+        return true
+    }
+
+    private fun decayBoostLocked(ctx: String, word: String, factor: Float): Boolean {
+        val k = "$ctx\t$word"
+        val cur = boosts[k] ?: return false
+        cur.score *= factor
+        if (cur.score < 0.25f) {
+            boosts.remove(k)
+            removeFromIndexLocked(boostsByCtx, cur)
         }
         return true
     }
@@ -454,23 +480,26 @@ object PersonalAssociationBooster {
         map: LinkedHashMap<String, Entry>,
         byCtx: HashMap<String, ArrayList<Entry>>,
         filterSingleCharLongWord: Boolean = false,
+        maxScore: Float = MAX_PENALTY_SCORE,
     ) {
         if (!file.isFile) return
-        var dropped = false
+        var dirty = false
         runCatching {
             file.forEachLine(Charsets.UTF_8) { line ->
                 val parts = line.split('\t')
                 if (parts.size < 5) return@forEachLine
                 val ctx = parts[0]
                 val word = parts[1]
-                val score = parts[2].toFloatOrNull() ?: return@forEachLine
+                val rawScore = parts[2].toFloatOrNull() ?: return@forEachLine
                 val count = parts[3].toIntOrNull() ?: 1
                 val ts = parts[4].toLongOrNull() ?: 0L
                 if (ctx.isEmpty() || word.isEmpty()) return@forEachLine
                 if (filterSingleCharLongWord && !allowsAssociationWord(ctx.length, word.length)) {
-                    dropped = true
+                    dirty = true
                     return@forEachLine
                 }
+                val score = rawScore.coerceAtMost(maxScore)
+                if (score != rawScore) dirty = true
                 map["$ctx\t$word"] = Entry(ctx, word, score, count, ts)
             }
         }
@@ -478,7 +507,7 @@ object PersonalAssociationBooster {
         for (e in map.values) {
             byCtx.getOrPut(e.ctx) { ArrayList(4) }.add(e)
         }
-        if (dropped) saveEntries(file, map)
+        if (dirty) saveEntries(file, map)
     }
 
     private fun saveEntries(file: File, map: Map<String, Entry>) {

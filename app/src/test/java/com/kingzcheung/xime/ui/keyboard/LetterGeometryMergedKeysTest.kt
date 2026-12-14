@@ -32,12 +32,20 @@ class LetterGeometryMergedKeysTest {
         var published = ""
         layOut(LetterGeometry({ published = it }, spreadMergedKeys = true))
         val table = neighbors(published)
-        assertEquals(('a'..'z').toSet(), table.keys)
+        assertEquals(('a'..'z').toSet() + setOf('A'), table.keys)
         // 同一个键上的字母不互为邻键；旁边的键照常是邻键。
         assertFalse('s' in table.getValue('a'))
         assertTrue('q' in table.getValue('a') || 'w' in table.getValue('a'))
         assertTrue('d' in table.getValue('a'))
         assertTrue('a' in table.getValue('d'))
+        // 大写合并键点按协议码 'A' 同步发布实际物理邻键，供原生 NearSearchCorrector 直接查到。
+        val upperA = table.getValue('A')
+        assertFalse('a' in upperA || 's' in upperA)
+        assertTrue('d' in upperA)
+        assertTrue('q' in upperA || 'w' in upperA)
+        // 26 键英文拼写纠错解析时忽略大写条目，不覆盖小写邻键位掩码。
+        val masks = com.kingzcheung.xime.association.EnglishSpellCorrector.parseNeighborMasks(published)
+        assertTrue((masks['a' - 'a'] and (1 shl ('d' - 'a'))) != 0)
     }
 
     @Test fun withoutSpreadMergedLayoutsStillPublishNothing() {

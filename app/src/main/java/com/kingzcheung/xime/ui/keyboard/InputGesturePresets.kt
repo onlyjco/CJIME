@@ -131,13 +131,14 @@ object InputGestureLocks {
             add(InputGestureLock(InputGestureLock.Option.CURSOR_GESTURE, CursorGestureMode.KEYBOARD, "中文滑行"))
         } else if (settings.t9GlideTyping) {
             add(InputGestureLock(InputGestureLock.Option.CURSOR_GESTURE, CursorGestureMode.KEYBOARD, "九键滑行"))
-        } else if (settings.keyboardStrokeFilter) {
-            add(InputGestureLock(InputGestureLock.Option.CURSOR_GESTURE, CursorGestureMode.KEYBOARD, "按键区笔画筛选"))
         }
         if (settings.cursorGesture == CursorGestureMode.KEYBOARD) {
             add(InputGestureLock(InputGestureLock.Option.GLIDE_TYPING, true, "键盘面板滑动光标"))
+            add(InputGestureLock(InputGestureLock.Option.CHINESE_GLIDE_TYPING, true, "键盘面板滑动光标"))
+            add(InputGestureLock(InputGestureLock.Option.T9_GLIDE_TYPING, true, "键盘面板滑动光标"))
         }
-        // 按键区笔画筛选占用有候选时按键区的手指拖动，与中文滑行、九键滑行、键盘面板滑动光标、九键拂动互锁。
+        // 按键区笔画筛选占用有中文输入候选时按键区的手指拖动，与中文滑行、九键滑行、九键拂动互锁；
+        // 与「键盘面板滑动光标」可共存（有候选优先笔画筛选，无候选移动输入框光标）。
         if (settings.keyboardStrokeFilter) {
             add(InputGestureLock(InputGestureLock.Option.CHINESE_GLIDE_TYPING, true, "按键区笔画筛选"))
             add(InputGestureLock(InputGestureLock.Option.T9_GLIDE_TYPING, true, "按键区笔画筛选"))
@@ -146,8 +147,6 @@ object InputGestureLocks {
             add(InputGestureLock(InputGestureLock.Option.KEYBOARD_STROKE_FILTER, true, "中文滑行"))
         } else if (settings.t9GlideTyping) {
             add(InputGestureLock(InputGestureLock.Option.KEYBOARD_STROKE_FILTER, true, "九键滑行"))
-        } else if (settings.cursorGesture == CursorGestureMode.KEYBOARD) {
-            add(InputGestureLock(InputGestureLock.Option.KEYBOARD_STROKE_FILTER, true, "键盘面板滑动光标"))
         } else if (settings.t9FlickLetters) {
             add(InputGestureLock(InputGestureLock.Option.KEYBOARD_STROKE_FILTER, true, "拂动选字母"))
         }
@@ -155,11 +154,6 @@ object InputGestureLocks {
             add(InputGestureLock(InputGestureLock.Option.SHIFT_SYLLABLE_SPLIT, true, "ing 放在 Shift 键上"))
         } else if (settings.shiftSyllableSplit) {
             add(InputGestureLock(InputGestureLock.Option.SEMICOLON_ON_SHIFT, true, "Shift 键分词"))
-        }
-        if (settings.doublePinyinAuxCode) {
-            add(InputGestureLock(InputGestureLock.Option.SHIFT_SYLLABLE_SPLIT, true, "双拼辅助码"))
-        } else if (settings.shiftSyllableSplit) {
-            add(InputGestureLock(InputGestureLock.Option.DOUBLE_PINYIN_AUX_CODE, true, "Shift 键分词"))
         }
     }
 
@@ -175,4 +169,157 @@ object InputGestureLocks {
     /** 这个值能不能选；不能选时返回锁的原因，设置页据此置灰并显示 [InputGestureLock.message]。 */
     fun lockFor(settings: KeyboardInputPreferences, option: InputGestureLock.Option, value: Any): InputGestureLock? =
         of(settings).firstOrNull { it.option == option && it.lockedValue == value }
+}
+
+/** 切换手势开关后的新配置与被自动关闭的冲突项名称。 */
+data class GestureToggleResult(
+    val settings: KeyboardInputPreferences,
+    val disabledNames: List<String> = emptyList(),
+    val clearAuxCode: Boolean = false,
+) {
+    val conflictNotice: String?
+        get() = if (disabledNames.isEmpty()) null else "已自动关闭冲突项：${disabledNames.joinToString("、")}"
+}
+
+/**
+ * 冲突手势防打架：开启新项时自动关闭互斥手势并返回被关项名单，避免跨子标签来回手动解锁。
+ * - 主键盘按键区拖动组：键盘面板滑动光标 ↔ 英文/中文/九键滑行；
+ *   按键区笔画筛选 ↔ 中文滑行、九键滑行、拂动选字母（英文滑行仅英文态生效，与中文笔画筛选共存；
+ *   键盘面板滑动光标与按键区笔画筛选共存：有中文输入候选时优先笔画筛选，无候选时移动输入框光标）。
+ * - Shift 键占用组：Shift 充当分词键 ↔ 微软双拼 ing 放 Shift 键（双拼辅助码已迁移至候选栏「辅」键，可与 Shift 分词共存）。
+ */
+object InputGestureConflicts {
+    private fun disableKeyboardCursor(settings: KeyboardInputPreferences): CursorGestureMode =
+        if (settings.spaceHold == SpaceHoldAction.CURSOR) CursorGestureMode.SPACE else CursorGestureMode.NONE
+
+    fun setKeyboardSwipeCursor(settings: KeyboardInputPreferences, enabled: Boolean): GestureToggleResult {
+        if (!enabled) {
+            return GestureToggleResult(settings.copy(cursorGesture = disableKeyboardCursor(settings)))
+        }
+        val disabled = buildList {
+            if (settings.cursorGesture == CursorGestureMode.SPACE) add("长按空格移动光标")
+            if (settings.chineseGlideTyping) add("中文 26 键滑行输入")
+            if (settings.glideTyping) add("英文 26 键滑行输入")
+            if (settings.t9GlideTyping) add("九键滑行输入")
+        }
+        return GestureToggleResult(
+            settings = settings.copy(
+                cursorGesture = CursorGestureMode.KEYBOARD,
+                chineseGlideTyping = false,
+                glideTyping = false,
+                t9GlideTyping = false,
+            ),
+            disabledNames = disabled,
+        )
+    }
+
+    fun setChineseGlideTyping(settings: KeyboardInputPreferences, enabled: Boolean): GestureToggleResult {
+        if (!enabled) return GestureToggleResult(settings.copy(chineseGlideTyping = false))
+        val disabled = buildList {
+            if (settings.cursorGesture == CursorGestureMode.KEYBOARD) add("键盘面板滑动光标")
+            if (settings.keyboardStrokeFilter) add("按键区笔画筛选")
+        }
+        return GestureToggleResult(
+            settings = settings.copy(
+                chineseGlideTyping = true,
+                cursorGesture = if (settings.cursorGesture == CursorGestureMode.KEYBOARD) disableKeyboardCursor(settings) else settings.cursorGesture,
+                keyboardStrokeFilter = false,
+            ),
+            disabledNames = disabled,
+        )
+    }
+
+    fun setEnglishGlideTyping(settings: KeyboardInputPreferences, enabled: Boolean): GestureToggleResult {
+        if (!enabled) return GestureToggleResult(settings.copy(glideTyping = false))
+        val disabled = buildList {
+            if (settings.cursorGesture == CursorGestureMode.KEYBOARD) add("键盘面板滑动光标")
+        }
+        return GestureToggleResult(
+            settings = settings.copy(
+                glideTyping = true,
+                cursorGesture = if (settings.cursorGesture == CursorGestureMode.KEYBOARD) disableKeyboardCursor(settings) else settings.cursorGesture,
+            ),
+            disabledNames = disabled,
+        )
+    }
+
+    fun setT9GlideTyping(settings: KeyboardInputPreferences, enabled: Boolean): GestureToggleResult {
+        if (!enabled) return GestureToggleResult(settings.copy(t9GlideTyping = false))
+        val disabled = buildList {
+            if (settings.cursorGesture == CursorGestureMode.KEYBOARD) add("键盘面板滑动光标")
+            if (settings.keyboardStrokeFilter) add("按键区笔画筛选")
+            if (settings.t9FlickLetters) add("拂动选字母")
+        }
+        return GestureToggleResult(
+            settings = settings.copy(
+                t9GlideTyping = true,
+                cursorGesture = if (settings.cursorGesture == CursorGestureMode.KEYBOARD) disableKeyboardCursor(settings) else settings.cursorGesture,
+                keyboardStrokeFilter = false,
+                t9FlickLetters = false,
+            ),
+            disabledNames = disabled,
+        )
+    }
+
+    fun setKeyboardStrokeFilter(settings: KeyboardInputPreferences, enabled: Boolean): GestureToggleResult {
+        if (!enabled) return GestureToggleResult(settings.copy(keyboardStrokeFilter = false))
+        val disabled = buildList {
+            if (settings.chineseGlideTyping) add("中文 26 键滑行输入")
+            if (settings.t9GlideTyping) add("九键滑行输入")
+            if (settings.t9FlickLetters) add("拂动选字母")
+        }
+        return GestureToggleResult(
+            settings = settings.copy(
+                keyboardStrokeFilter = true,
+                chineseGlideTyping = false,
+                t9GlideTyping = false,
+                t9FlickLetters = false,
+            ),
+            disabledNames = disabled,
+        )
+    }
+
+    fun setShiftSyllableSplit(settings: KeyboardInputPreferences, enabled: Boolean): GestureToggleResult {
+        if (!enabled) return GestureToggleResult(settings.copy(shiftSyllableSplit = false))
+        val disabled = buildList {
+            if (settings.doublePinyinSemicolonOnShift) add("微软双拼 ing 放 Shift 键")
+        }
+        return GestureToggleResult(
+            settings = settings.copy(
+                shiftSyllableSplit = true,
+                doublePinyinSemicolonOnShift = false,
+            ),
+            disabledNames = disabled,
+        )
+    }
+
+    fun setDoublePinyinSemicolonOnShift(settings: KeyboardInputPreferences, enabled: Boolean): GestureToggleResult {
+        if (!enabled) return GestureToggleResult(settings.copy(doublePinyinSemicolonOnShift = false))
+        val disabled = buildList {
+            if (settings.shiftSyllableSplit) add("Shift 充当分词键")
+        }
+        return GestureToggleResult(
+            settings = settings.copy(
+                doublePinyinSemicolonOnShift = true,
+                shiftSyllableSplit = false,
+            ),
+            disabledNames = disabled,
+        )
+    }
+
+    fun setT9FlickLetters(settings: KeyboardInputPreferences, enabled: Boolean): GestureToggleResult {
+        if (!enabled) return GestureToggleResult(settings.copy(t9FlickLetters = false))
+        val disabled = buildList {
+            if (settings.t9GlideTyping) add("九键滑行输入")
+            if (settings.keyboardStrokeFilter) add("按键区笔画筛选")
+        }
+        return GestureToggleResult(
+            settings = settings.copy(
+                t9FlickLetters = true,
+                t9GlideTyping = false,
+                keyboardStrokeFilter = false,
+            ),
+            disabledNames = disabled,
+        )
+    }
 }

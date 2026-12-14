@@ -127,6 +127,15 @@ data class CandidatePageState(
     val floating: Boolean = false,
     /** 拼字输入模式强制显示每个候选字的带声调拼音注释。 */
     val forceShowComments: Boolean = false,
+    /** 展开页仍在异步等待全量候选（首帧 candidates 为空，用于稳定翻页键状态，避免首帧闪白）。 */
+    val candidatesLoading: Boolean = false,
+    /** 加载中首帧的翻页预期：已知存在多页候选时先按可翻页态渲染，避免翻页键由置灰跳变激活。 */
+    val expectScrollForward: Boolean = false,
+    /** 与数字键盘同源的间距节名（默认 "number"，九键为 "t9"），确保右侧回车及整列按键上下边缘对齐数字键盘。 */
+    val spacingSection: String = "number",
+    val shadowEnabled: Boolean = false,
+    val shadowElevation: Dp = 1.dp,
+    val shadowShapeRadius: Dp = 8.dp,
 )
 
 /**
@@ -141,6 +150,7 @@ data class CandidatePageState(
 data class CandidatePageCallbacks(
     val onCandidateSelect: (CandidateEntry) -> Unit,
     val onAssociationSelect: ((Int) -> Unit)? = null,
+    val onAssociationLongPress: ((Int) -> Unit)? = null,
     val onToggleSingleCharFilter: (() -> Unit)? = null,
     /** 长按候选删除自造词 */
     val onCandidateLongPress: ((CandidateEntry) -> Unit)? = null,
@@ -196,28 +206,46 @@ fun CandidatePage(
     onHapticFeedback: (() -> Unit)? = null,
 ) {
     val qwerty = state.qwertyGeometry
-    if (!state.matchT9Geometry && qwerty == null) {
-        CandidatePageContent(state, callbacks, modifier, pageScrollEvents, onHapticFeedback)
-        return
-    }
+    val split = qwerty?.split == true
     val spacing = com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardKeyConfig()
-        .spacingFor(if (qwerty != null) "qwerty" else "t9")
+        .spacingFor(state.spacingSection)
+    val numberScopedCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        .withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_NUMBER)
+    // 与数字键盘 / 符号键盘 / 表情键盘共用同一套 Qwerty 10 列间距策略与 SCOPE_NUMBER 几何作用域，
+    // 保证展开页右侧退格、翻页、回车键的上下边缘、宽度、圆角和图标尺度与数字键盘严格对齐。
     Column(modifier.fillMaxSize().keyboardPanelBackground(state.backgroundColor)) {
-        KeyboardKeySpacingScope(Modifier.weight(1f).fillMaxWidth(), columns = qwerty?.columns ?: (5f * 3f / 3.4f),
-            widthFraction = qwerty?.widthFraction ?: 1f,
-            policy = if (qwerty != null) KeyVisualPolicy.Qwerty else KeyVisualPolicy.T9,
-            allowShrink = state.floating, applyGutter = true,
+        KeyboardKeySpacingScope(
+            Modifier.weight(1f).fillMaxWidth(),
+            columns = if (split) qwerty!!.columns else 10f,
+            widthFraction = if (split) qwerty!!.widthFraction else 1f,
+            policy = KeyVisualPolicy.Qwerty,
+            allowShrink = state.floating,
+            applyGutter = true,
             growthSpacing = spacing,
-            // 和身后的键盘同一网格：分体时键盘不加宽，这里也不加宽。
-            widenKeys = LocalKeyboardInputPreferences.current.wideKeys && qwerty?.split != true) { body ->
-            CompositionLocalProvider(LocalKeyVisualPadding provides PaddingValues(
-                horizontal = spacing.first?.dp ?: 2.dp, vertical = spacing.second?.dp ?: 2.dp)) {
+            widenKeys = LocalKeyboardInputPreferences.current.wideKeys && !split,
+        ) { body ->
+            CompositionLocalProvider(
+                com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides numberScopedCustomStyle,
+                LocalKeyVisualPadding provides PaddingValues(
+                    horizontal = spacing.first?.dp ?: 2.dp,
+                    vertical = spacing.second?.dp ?: 2.dp,
+                ),
+            ) {
                 // 底色已由外层这一列画过（或开玻璃时沿用键盘底色），里面不再叠一层：
                 // 叠两层时玻璃中间厚、上面候选栏和两侧薄，像单独一条模糊条（用户 11-03）。
-                CandidatePageContent(state.copy(bottomPaddingDp = 0), callbacks,
-                    body.padding(start = (qwerty?.innerInsetDp ?: 0f).dp,
-                        end = (qwerty?.innerInsetDp ?: 0f).dp, bottom = KeyboardGridBottomMargin), pageScrollEvents, onHapticFeedback,
-                    paintBackground = false)
+                CandidatePageContent(
+                    state.copy(bottomPaddingDp = 0),
+                    callbacks,
+                    body.padding(
+                        start = if (split) qwerty!!.innerInsetDp.dp else 0.dp,
+                        end = if (split) qwerty!!.innerInsetDp.dp else 0.dp,
+                        bottom = KeyboardGridBottomMargin,
+                    ),
+                    pageScrollEvents,
+                    onHapticFeedback,
+                    paintBackground = false,
+                    alignWithNumberGrid = true,
+                )
             }
         }
         Spacer(Modifier.height(state.bottomPaddingDp.dp))
@@ -232,6 +260,7 @@ private fun CandidatePageContent(
     pageScrollEvents: Flow<Int>? = null,
     onHapticFeedback: (() -> Unit)? = null,
     paintBackground: Boolean = true,
+    alignWithNumberGrid: Boolean = false,
 ) {
     val configuration = LocalConfiguration.current
     // 展开页候选字号与候选栏一起随键盘放大。
@@ -277,15 +306,61 @@ private fun CandidatePageContent(
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
             val t9 = state.matchT9Geometry
             val qwerty = state.qwertyGeometry
-            val matchKeyboard = t9 || qwerty != null
+            val split = qwerty?.split == true
+            val matchKeyboard = alignWithNumberGrid || t9 || qwerty != null
             val compactRail = matchKeyboard || isLandscape || maxHeight < 226.dp
-            val leftWidth = qwerty?.let { maxWidth * it.modeFraction }
-                ?: if (t9) maxWidth * (0.8f / 5f) else leftRailWidth
-            val deleteWidth = qwerty?.deleteWidth(maxWidth.value)?.dp
-            val enterWidth = qwerty?.let { maxWidth * it.enterFraction }
-            val rightWidth = qwerty?.let {
-                maxOf(maxWidth * it.enterFraction, it.deleteWidth(maxWidth.value).dp + it.deleteEndInsetDp.dp)
-            } ?: if (t9) maxWidth * (0.8f / 5f) else rightRailWidth
+            val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+            val panelCols = symbolGridGeometry(maxWidth.value, (maxHeight.value * 0.75f).coerceAtLeast(1f)).columns.toFloat()
+            val panelColWidth = maxWidth / panelCols
+            val leftWidth = when {
+                split -> maxWidth * qwerty!!.modeFraction
+                alignWithNumberGrid -> panelColWidth
+                qwerty != null -> maxWidth * qwerty.modeFraction
+                t9 -> maxWidth * (0.8f / 5f)
+                else -> leftRailWidth
+            }
+            val deleteWidth = if (split) qwerty!!.deleteWidth(maxWidth.value).dp else null
+            val enterWidth = if (split) maxWidth * qwerty!!.enterFraction else null
+            val rightWidth = when {
+                split -> maxOf(maxWidth * qwerty!!.enterFraction, qwerty.deleteWidth(maxWidth.value).dp + qwerty.deleteEndInsetDp.dp)
+                alignWithNumberGrid -> panelColWidth * customKeyStyle.widthScaleFor("enter")
+                qwerty != null -> maxOf(maxWidth * qwerty.enterFraction, qwerty.deleteWidth(maxWidth.value).dp + qwerty.deleteEndInsetDp.dp)
+                t9 -> maxWidth * (0.8f / 5f)
+                else -> rightRailWidth
+            }
+            val density = LocalDensity.current
+            val middleWidthDp = (maxWidth - leftWidth - rightWidth - if (matchKeyboard) 0.dp else 39.dp).coerceAtLeast(1.dp)
+            val showComments = if (state.forceShowComments) true else candidateCommentsVisible(
+                middleWidthDp.value, density.fontScale,
+                candidateTextSize.toFloat(), rememberCandidateCommentsAllowed()
+            )
+            val rowWidthUnits = with(density) {
+                ExpandedCandidatePager.rowWidthUnits(middleWidthDp.toPx(), this.density * fontScale * candidateTextSize / 18f)
+            }
+            val primaryCandidateText = state.candidates.firstOrNull()?.text
+            val diffAccentColor = com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.accent
+                ?: state.railAccentColor.takeIf { it != Color.Unspecified }
+                ?: Color(0xFF1A73E8)
+            val candidateRows = remember(state.candidates, rowWidthUnits, showComments) {
+                // Only layout measurements omit annotations; selection keeps the original entry.
+                val all = state.candidates.map { RimeCandidate(it.text, if (showComments) it.comment else "") }
+                ExpandedCandidatePager.flowRows(all.indices.toList(), all, rowWidthUnits)
+                    .map { row -> row.map { state.candidates[it] } }
+            }
+            val approxRowHeightDp = (candidateTextSize * density.fontScale * 1.25f + 16f).coerceAtLeast(32f)
+            val estimatedAssocRows = if (state.associationCandidates.isEmpty()) 0
+                else ((state.associationCandidates.size + 3) / 4).coerceAtLeast(1)
+            val estimatedContentHeightDp = 12f + (candidateRows.size + estimatedAssocRows) * approxRowHeightDp +
+                (if (candidateRows.isNotEmpty() && estimatedAssocRows > 0) 9f else 0f)
+            val estimatedCanScrollForward = estimatedContentHeightDp > maxHeight.value + 1f
+            val hasRenderedItems = candidateRows.isNotEmpty() || state.associationCandidates.isNotEmpty()
+            val layoutMeasured = listState.layoutInfo.totalItemsCount > 0
+            val canPageNext = when {
+                state.candidatesLoading && !hasRenderedItems -> state.expectScrollForward
+                layoutMeasured -> listState.canScrollForward
+                hasRenderedItems -> estimatedCanScrollForward
+                else -> false
+            }
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -436,24 +511,7 @@ private fun CandidatePageContent(
                 }
                 // ── 中间：候选行分组列表（LazyColumn 只渲染可见行），联想词在末尾
                 // 随内容一并滚动 ──
-                BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-                    val showComments = if (state.forceShowComments) true else candidateCommentsVisible(
-                        maxWidth.value, LocalDensity.current.fontScale,
-                        candidateTextSize.toFloat(), rememberCandidateCommentsAllowed()
-                    )
-                    val rowWidthUnits = with(LocalDensity.current) {
-                        ExpandedCandidatePager.rowWidthUnits(maxWidth.toPx(), density * fontScale * candidateTextSize / 18f)
-                    }
-                    val primaryCandidateText = state.candidates.firstOrNull()?.text
-                    val diffAccentColor = com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.accent
-                        ?: state.railAccentColor.takeIf { it != Color.Unspecified }
-                        ?: Color(0xFF1A73E8)
-                    val candidateRows = remember(state.candidates, rowWidthUnits, showComments) {
-                        // Only layout measurements omit annotations; selection keeps the original entry.
-                        val all = state.candidates.map { RimeCandidate(it.text, if (showComments) it.comment else "") }
-                        ExpandedCandidatePager.flowRows(all.indices.toList(), all, rowWidthUnits)
-                            .map { row -> row.map { state.candidates[it] } }
-                    }
+                Box(Modifier.weight(1f).fillMaxHeight()) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize()
                             .candidateStrokeGesture(state.strokeInputActive, { state.onStroke?.invoke(it) },
@@ -520,6 +578,7 @@ private fun CandidatePageContent(
                                                     entry = CandidateEntry(text = candidate),
                                                     textSizeSp = candidateTextSize,
                                                     onClick = { callbacks.onAssociationSelect?.invoke(index) },
+                                                    onLongClick = callbacks.onAssociationLongPress?.let { action -> { action(index) } },
                                                     textColor = state.textColor
                                                 )
                                             }
@@ -578,7 +637,9 @@ private fun CandidatePageContent(
                                 .offset(x = -(qwerty?.deleteEndInsetDp ?: 0f).dp) else Modifier)
                                 .semantics { contentDescription = "退格" }
                                 .testTag("expanded-delete-key"),
-                            shadowEnabled = false,
+                            shadowEnabled = state.shadowEnabled,
+                            shadowElevation = state.shadowElevation,
+                            shadowShapeRadius = state.shadowShapeRadius,
                             visualPadding = if (matchKeyboard) null else PaddingValues(0.dp),
                         )
                         }
@@ -590,7 +651,7 @@ private fun CandidatePageContent(
                         )
                         CandidatePagingButton(
                             onClick = { onHapticFeedback?.invoke(); scrollPage(1) },
-                            enabled = listState.canScrollForward,
+                            enabled = canPageNext,
                             previous = false, keyBg = keyBg, foreground = state.textColor, matchKeyboard = matchKeyboard,
                             modifier = railKeyModifier.testTag("expanded-page-next"),
                         )
@@ -603,7 +664,9 @@ private fun CandidatePageContent(
                                 .testTag("expanded-enter-key"),
                             onPress = { callbacks.onKeyPressDown?.invoke("enter") },
                             onRelease = { callbacks.onKeyRelease?.invoke("enter") },
-                            shadowEnabled = false,
+                            shadowEnabled = state.shadowEnabled,
+                            shadowElevation = state.shadowElevation,
+                            shadowShapeRadius = state.shadowShapeRadius,
                         )
                     }
                 }
@@ -685,8 +748,11 @@ private fun CandidatePageItem(
             .padding(horizontal = 4.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
+        val pageTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
+        val pageMono = AppFonts.candidateFontIsColor && pageTypo.overrideColorFont
         BasicText(
             text = annotated,
+            modifier = Modifier.colorFontTint(textColor, pageMono),
             style = TextStyle(fontWeight = FontWeight.Normal, lineHeight = 25.sp,
                 platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)).withInputTextLocale(),
         )
@@ -985,7 +1051,7 @@ private fun CandidatePagingButton(
         BoxWithConstraints(modifier.semantics(mergeDescendants = true) { if (!enabled) disabled() }) {
             val padding = scaledKeyVisualPadding()
             val capHeight = (maxHeight - padding.calculateTopPadding() - padding.calculateBottomPadding()).coerceAtLeast(0.dp)
-            val radius = minOf(14.dp * keyContentScale(maxWidth.value, capHeight.value), minOf(maxWidth, capHeight) * .3f)
+            val radius = LocalKeyCornerRadius.current
             val iconSize = keyIconSizeDp(maxWidth.value, capHeight.value, 20f).dp
             RailKey(onClick, keyBg, foreground, Modifier.fillMaxSize(), enabled,
                 cornerRadius = radius, visualPadding = padding) {

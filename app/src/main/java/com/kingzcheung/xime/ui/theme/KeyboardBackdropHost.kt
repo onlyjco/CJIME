@@ -96,6 +96,7 @@ internal inline fun androidx.compose.ui.graphics.drawscope.DrawScope.withSharedB
 internal val LocalSharedKeyboardBackdrop = staticCompositionLocalOf<SharedKeyboardBackdrop?> { null }
 /** Opted into only by clipboard expansion; other theme/resize behavior is unchanged. */
 internal val LocalClipboardBackdropMotion = compositionLocalOf { false }
+internal val LocalGifBackdropCoverReporter = compositionLocalOf<((Boolean) -> Unit)?> { null }
 
 /** Supplies pixels without painting the host itself: narrow keyboards retain transparent margins. */
 @Composable
@@ -121,6 +122,7 @@ internal fun KeyboardBackdropHost(
     // 轮播：共用背景也换成现在轮到的那张（钟是这里提供给子项的，所以直接用参数）。
     @Suppress("NAME_SHADOWING") val background = background.withCurrentSlide(motion)
     val gif = rememberKeyboardGif(background, isDark, gifRunning)
+    val animatedSkinsRunning = gifRunning && rememberScreenInteractive() && rememberSystemAllowsBackgroundMotion(true)
     val backdropGlass = glass.forBackground(background)
     var origin by remember { mutableStateOf(Offset.Zero) }
     var windowToRoot by remember { mutableStateOf(Offset.Zero) }
@@ -135,7 +137,8 @@ internal fun KeyboardBackdropHost(
         }
     }
     // Resize and expanded handwriting deliberately keep the requested height (no fixed card).
-    val coverTop = fixedCard?.let { backdropCoverTop(it.value?.top, highestSurfaceTop(surfaceTops.values)) }
+    // 剪贴板拖动期间 backdropHeight 已直接等于当前可见高度，避免使用尚未更新的旧 card/surface 顶点拉高背景。
+    val coverTop = if (clipboardInMotion) null else fixedCard?.let { backdropCoverTop(it.value?.top, highestSurfaceTop(surfaceTops.values)) }
     val frame = keyboardBackdropFrame(origin, size, with(density) { backdropHeight.roundToPx() }, coverTop)
     val pixels = if (enabled) {
         rememberFrostedBackgroundImage(background, isDark, fallback, backdropGlass, frame.size, clipboardInMotion)
@@ -169,6 +172,7 @@ internal fun KeyboardBackdropHost(
     Box(modifier.then(positionModifier)) {
         CompositionLocalProvider(LocalSharedKeyboardBackdrop provides backdrop,
             LocalKeyboardGif provides gif,
+            com.kingzcheung.xime.ui.keyboard.LocalStudioAnimatedSkinsRunning provides animatedSkinsRunning,
             LocalClipboardBackdropMotion provides clipboardInMotion,
             LocalGlassTopFeather provides feather,
             LocalKeyboardBackgroundMotion provides motion) { content() }

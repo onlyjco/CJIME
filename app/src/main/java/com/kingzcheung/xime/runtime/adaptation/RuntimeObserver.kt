@@ -27,12 +27,30 @@ class RuntimeObserver(
     private val source: RuntimeSignalSource,
     private val requests: () -> RuntimeRequests,
     private val onProposalChanged: (RuntimeObservation) -> Unit = {},
+    /**
+     * 为 false 时仅在存在待确认压力或恢复迟滞窗口时按 10 秒定时复查，健康静止态直接挂起等系统事件回调，
+     * 避免无执行消费者时在可见空闲键盘上持续周期采样。
+     */
+    private val periodicWhenIdle: Boolean = true,
 ) {
     private val mutableObservation = MutableStateFlow<RuntimeObservation?>(null)
     val observation = mutableObservation.asStateFlow()
     private var job: Job? = null
     private var lastHistory: RuntimePolicyResolver.History? = null
     @Volatile private var generation = 0L
+
+    private fun needsScheduledFollowUp(history: RuntimePolicyResolver.History): Boolean {
+        if (history.pendingPressureSinceMs != null) return true
+        val p = history.proposal
+        return PolicyReason.RECOVERY_HOLD in p.animation.reasons ||
+            PolicyReason.RECOVERY_HOLD in p.neuralPrediction.reasons ||
+            PolicyReason.RECOVERY_HOLD in p.keyGlow.reasons ||
+            (history.healthySinceMs != null && (
+                p.animation.proposed < p.animation.requested.value ||
+                (p.neuralPrediction.requested.value && !p.neuralPrediction.proposed) ||
+                (p.keyGlow.requested.value && !p.keyGlow.proposed)
+            ))
+    }
 
     fun start() {
         if (job?.isActive == true) return
@@ -62,7 +80,11 @@ class RuntimeObserver(
                     if (!published) break
                     if (history?.proposal != next.proposal) onProposalChanged(snapshot)
                     history = next
-                    withTimeoutOrNull(RuntimePolicyResolver.OBSERVATION_WINDOW_MS) { events.receive() }
+                    if (periodicWhenIdle || needsScheduledFollowUp(next)) {
+                        withTimeoutOrNull(RuntimePolicyResolver.OBSERVATION_WINDOW_MS) { events.receive() }
+                    } else {
+                        events.receive()
+                    }
                 }
             } finally {
                 subscription.close()

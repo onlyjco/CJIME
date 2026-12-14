@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ChineseInputSettingsContent(onBack: () -> Unit) {
     val list = rememberLazyListState()
+    val keyboardPrefs = com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences()
     KeyboardSettingsScaffold("中文输入", onBack, preview = true, modifier = Modifier.testTag("chinese-input-settings")) { modifier ->
         SettingsSearchAutoScroll(list)
         LazyColumn(modifier = modifier.settingsGutterScroll(list).testTag("chinese-input-settings-list")
@@ -40,6 +41,7 @@ fun ChineseInputSettingsContent(onBack: () -> Unit) {
             state = list, verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = keyboardPreviewContentPadding()) {
             item(key = "chinese-output") { ChineseOutputSection() }
+            item(key = "aux-code") { SettingsSection(title = "辅助码") { DoublePinyinAuxCodeSetting(keyboardPrefs) } }
             item(key = "neighbor-correction") { NeighborCorrectionSection() }
             item(key = "fuzzy-pinyin") { FuzzyPinyinSection() }
         }
@@ -73,17 +75,17 @@ private fun ChineseOutputSection() {
         if (hasCylm) {
             SettingsToggleItem(Icons.TwoTone.Translate, "全拼长句备选",
                 "打长句时多给一个整句候选",
-                checked = input.cylmLongAlternative, onCheckedChange = { input.copy(cylmLongAlternative = it).save(context) })
+                checked = input.cylmLongAlternative, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(cylmLongAlternative = it) } })
             HorizontalDivider()
         }
         SettingsToggleItem(Icons.TwoTone.Translate, "繁体输出",
             "候选和上屏都用繁体字",
-            checked = input.traditionalOutput, onCheckedChange = { input.copy(traditionalOutput = it).save(context) },
+            checked = input.traditionalOutput, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(traditionalOutput = it) } },
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.TRADITIONAL)
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.FontDownload, "生僻字",
             "在常用字后面给出中文生僻字",
-            checked = input.rareCharacters, onCheckedChange = { input.copy(rareCharacters = it).save(context) },
+            checked = input.rareCharacters, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(rareCharacters = it) } },
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.RARE_CHARACTERS)
         CandidateExtraLegend("rare-characters-legend", "chan", listOf("缠", "馋", "产"), "瀺", input.rareCharacters,
             skipped = true)
@@ -91,47 +93,47 @@ private fun ChineseOutputSection() {
         // 11-20 从生僻字分出来（他：是日语的字就叫日语的字，是什么就叫什么），各自默认关，候选后面注「日」「韩」「粤」。
         SettingsToggleItem(Icons.TwoTone.FontDownload, "日文汉字",
             "在中文字后面给出日本的字和日本人名地名",
-            checked = input.japaneseKanji, onCheckedChange = { input.copy(japaneseKanji = it).save(context) },
+            checked = input.japaneseKanji, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(japaneseKanji = it) } },
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.JAPANESE_KANJI)
         CandidateExtraLegend("japanese-kanji-legend", "ze", listOf("泽", "则", "责"), "沢", input.japaneseKanji,
             skipped = true)
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.FontDownload, "韩文汉字",
             "在中文字后面给出韩国自造的汉字",
-            checked = input.koreanHanja, onCheckedChange = { input.copy(koreanHanja = it).save(context) },
+            checked = input.koreanHanja, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(koreanHanja = it) } },
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.KOREAN_HANJA)
         CandidateExtraLegend("korean-hanja-legend", "jia", listOf("家", "加", "假"), "乫", input.koreanHanja,
             skipped = true)
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.FontDownload, "粤语字",
             "在中文字后面给出粤语用字",
-            checked = input.cantoneseCharacters, onCheckedChange = { input.copy(cantoneseCharacters = it).save(context) },
+            checked = input.cantoneseCharacters, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(cantoneseCharacters = it) } },
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.CANTONESE_CHARACTERS)
         CandidateExtraLegend("cantonese-characters-legend", "qu", listOf("去", "区", "取"), "佢", input.cantoneseCharacters,
             skipped = true)
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.Schedule, "时间日期候选",
             "打“时间”“日期”“星期”时给出当前时间",
-            checked = input.datetimeCandidates, onCheckedChange = { input.copy(datetimeCandidates = it).save(context) },
+            checked = input.datetimeCandidates, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(datetimeCandidates = it) } },
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.DATETIME)
         val now = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(java.util.Date()) }
         CandidateExtraLegend("datetime-candidates-legend", "shijian", listOf("时间"), now, input.datetimeCandidates)
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.EmojiEmotions, "候选里显示表情",
             "在词后面给出对应的表情",
-            checked = input.candidateEmoji, onCheckedChange = { input.copy(candidateEmoji = it).save(context) },
+            checked = input.candidateEmoji, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(candidateEmoji = it) } },
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.EMOJI)
         CandidateExtraLegend("candidate-emoji-legend", "kaixin", listOf("开心"), "😄", input.candidateEmoji)
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.Functions, "打符号名出符号",
             "打符号的名字时多给一个符号，如 加号 +、摄氏度 ℃、平方 ²、约等于 ≈",
-            checked = input.symbolNames, onCheckedChange = { input.copy(symbolNames = it).save(context) },
+            checked = input.symbolNames, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(symbolNames = it) } },
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.SYMBOL_NAMES)
         CandidateExtraLegend("symbol-names-legend", "sheshidu", listOf("摄氏度"), "℃", input.symbolNames)
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.Functions, "希腊字母",
             "打 xita、pi、alpha 时给出 θ、π、α",
-            checked = input.greekLetters, onCheckedChange = { input.copy(greekLetters = it).save(context) },
+            checked = input.greekLetters, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(greekLetters = it) } },
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.GREEK_LETTERS)
         CandidateExtraLegend("greek-letters-legend", "pi", listOf("批", "皮"), "π", input.greekLetters)
         HorizontalDivider()
@@ -182,7 +184,7 @@ private fun EnglishSpellCorrectionToggles() {
     SettingsToggleItem(
         Icons.TwoTone.Translate,
         "英文拼写纠错",
-        "输入误触邻键、字母打反、漏多字或漏空格时在候选栏给出纠正建议",
+        "独立于智能联想；输入误触、打反、漏多字或漏空格时在候选栏给出纠正建议",
         checked = spellOn,
         onCheckedChange = {
             spellOn = it
@@ -194,7 +196,7 @@ private fun EnglishSpellCorrectionToggles() {
         SettingsToggleItem(
             Icons.TwoTone.SpaceBar,
             "英文空格自动纠正",
-            "按空格或句末标点时自动替换高把握拼写错误，紧接着按退格可一键撤销",
+            "高把握错词排在首位、原输入排在次位；按空格或句末标点自动替换，退格一键撤销",
             checked = autoOn,
             onCheckedChange = {
                 autoOn = it
@@ -211,7 +213,7 @@ private fun EnglishInputSection() {
     SettingsSection(title = "英文输入") {
         SettingsToggleItem(Icons.TwoTone.Link, "网址、邮箱框自动切英文",
             "在网址和邮箱输入框里自动用英文",
-            checked = input.addressFieldsEnglish, onCheckedChange = { input.copy(addressFieldsEnglish = it).save(context) })
+            checked = input.addressFieldsEnglish, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(addressFieldsEnglish = it) } })
         HorizontalDivider()
         LeaveEnglishOnOpenToggle()
         HorizontalDivider()
@@ -219,19 +221,19 @@ private fun EnglishInputSection() {
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.SpaceBar, "选词后自动加空格",
             "英文选词后自动加一个空格",
-            checked = input.englishAutoSpace, onCheckedChange = { input.copy(englishAutoSpace = it).save(context) })
+            checked = input.englishAutoSpace, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(englishAutoSpace = it) } })
         AutoSpaceLegend("english-auto-space-legend", "点 world", "hello world", "|", input.englishAutoSpace)
         HorizontalDivider()
         EnglishNextWordToggle()
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.SpaceBar, "标点后自动加空格",
             "英文打 , . ? ! 后自动加一个空格",
-            checked = input.englishPunctuationSpace, onCheckedChange = { input.copy(englishPunctuationSpace = it).save(context) })
+            checked = input.englishPunctuationSpace, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(englishPunctuationSpace = it) } })
         AutoSpaceLegend("english-punctuation-space-legend", "打 ,", "Hello,", "|", input.englishPunctuationSpace)
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.AlternateEmail, "打 @ 时给邮箱后缀",
             "打 @ 后给出 gmail.com 等常用后缀",
-            checked = input.emailSuffixes, onCheckedChange = { input.copy(emailSuffixes = it).save(context) })
+            checked = input.emailSuffixes, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(emailSuffixes = it) } })
         EmailSuffixLegend(input.emailSuffixes)
     }
 }

@@ -94,6 +94,8 @@ class BaseAssociationModel private constructor(
         return 0
     }
 
+    fun hasTwoCharacterContext(word: String): Boolean = word.length == 2 && find(word, 0) >= 0
+
     fun writeBinary(output: java.io.OutputStream) {
         java.io.DataOutputStream(java.io.BufferedOutputStream(output, 65536)).use { dos ->
             dos.writeInt(BINARY_MAGIC)

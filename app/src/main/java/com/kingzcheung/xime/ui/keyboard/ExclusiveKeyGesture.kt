@@ -109,7 +109,8 @@ internal fun letterSwipeCornerLabels(key: String): Pair<String?, String?> {
     val preferences = LocalKeyboardInputPreferences.current
     val actions = LocalKeyboardInputActions.current
     if (key.length !in 1..2 || actions.onLetterSwipeAction == null) return null to null
-    val bindings = if (actions.englishLetters) preferences.englishLetterSwipes else preferences.chineseLetterSwipes
+    val scope = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.geometryScope
+    val bindings = if (actions.englishLetters) preferences.englishLetterSwipes else preferences.chineseSwipesFor(scope)
     return com.kingzcheung.xime.settings.LetterSwipeBindings.cornerLabels(bindings, key, preferences.reverseSymbolSwipe)
 }
 
@@ -147,6 +148,7 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         actions.onPress()
         actions.onPreview(SwipeState(isPressed = true, pressedText = actions.text))
         var longPressed = false
+        var released = false
         var moved = false
         var crossedSwipeThreshold = false
         // Once a direction owns the drag, sideways drift cannot undo its preview.
@@ -181,8 +183,16 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                     longPressDefaultIndex = actions.longPressDefaultIndex,
                     longPressDrawableIds = actions.longPressDrawableIds))
             } else {
+                val bubble = actions.longPressBubbleText?.takeIf { it.isNotEmpty() }
+                if (bubble == null && !released) {
+                    // 无气泡/无菜单的即时动作（如长按 123 打开符号覆盖层）可能立刻摘离当前按键，
+                    // 先把按压态收起再触发动作，避免返回主键盘后残留按压底色。
+                    released = true
+                    actions.onRelease()
+                    actions.onPreview(SwipeState())
+                }
                 actions.onLongPress?.invoke()
-                actions.longPressBubbleText?.takeIf { it.isNotEmpty() }?.let { shown ->
+                bubble?.let { shown ->
                     actions.onPreview(SwipeState(isPressed = true, isLongPress = true, longPressItems = listOf(shown)))
                 }
             }
@@ -340,7 +350,10 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
             KeyPressOrder.end(press)
             longPressJob?.cancel()
             if (slid) actions.slideCancel()
-            actions.onRelease()
+            if (!released) {
+                released = true
+                actions.onRelease()
+            }
             actions.onPreview(SwipeState())
         }
     } }

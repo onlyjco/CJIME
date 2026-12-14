@@ -14,6 +14,7 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Paid
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.SwipeRight
@@ -43,6 +44,7 @@ enum class ToolbarButton(
     CAPTION("caption", "字幕", Icons.Outlined.Subtitles),
     SOUND("sound", "声音振动", Icons.AutoMirrored.Outlined.VolumeUp),
     FLOATING("floating", "悬浮", Icons.Outlined.PictureInPictureAlt),
+    VOICE_PAD("voice_pad", "语音小键盘", VoicePadIcon),
     GLASS("glass", "玻璃", Icons.Outlined.BlurOn),
     DARK_MODE("dark_mode", "深浅色", ThemeAutoIcon),
     SKIN("skin", "皮肤", SkinShirtIcon),
@@ -65,7 +67,7 @@ enum class ToolbarButton(
 
         /** 菜单默认入口：只放打字时会临时调整的入口，其余可在菜单内拖拽加入。 */
         // 字幕不在这份清单里：它是「字幕」插件的按钮，插件装上并启用时才放进菜单（CaptionPlugin）。
-        val DEFAULT_MENU = listOf(SETTINGS, FLOAT, LANGUAGE, SOUND, GLASS, DARK_MODE, SKIN, INCOGNITO, FULL_SHAPE)
+        val DEFAULT_MENU = listOf(SETTINGS, FLOAT, LANGUAGE, SOUND, VOICE_PAD, GLASS, DARK_MODE, SKIN, INCOGNITO, FULL_SHAPE)
         /** 布局手势开关：每个布局只显示适用的一两个。 */
         val LAYOUT_GESTURES = listOf(GLIDE, T9_FLICK, FOURTEEN_SWIPE, FLICK_DISC)
         /** 开关类入口：菜单中显示开/关状态，工具栏中开启时高亮。 */
@@ -111,6 +113,8 @@ data class ToolbarAction(
     val pressMenu: ToolbarPressMenu? = null,
     /** 工具栏不可横滑时长按触发的快捷操作（如剪贴板图标长按直达收藏栏）；null 时没有。 */
     val onToolbarLongClick: (() -> Unit)? = null,
+    /** 工具栏长按需要当前按钮根坐标锚点时使用（如中英文切换图标弹同款输入法选择菜单）。 */
+    val onToolbarLongClickWithBounds: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
     val onClick: () -> Unit
 )
 

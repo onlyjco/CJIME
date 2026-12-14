@@ -151,4 +151,22 @@ class UndockFollowTest {
         assertEquals(false, floating)
         assertEquals(0, dragEnds)
     }
+
+    @Test fun registerFinishTokenPreventsStaleUnregisterAndDoubleFinish() {
+        val local = KeyboardUndockFollow()
+        var firstCalls = 0
+        var secondCalls = 0
+        val tokenA = Any()
+        val tokenB = Any()
+        local.registerFinish(tokenA) { firstCalls++ }
+        local.registerFinish(tokenB) { secondCalls++ }
+        // 晚到的旧容器 dispose 不应清掉新容器的回调
+        local.unregisterFinish(tokenA)
+        local.start(androidx.compose.ui.input.pointer.PointerId(1L), Offset(10f, 20f))
+        local.finish()
+        // 同代次重复 finish 不应二次触发
+        local.finish()
+        assertEquals(0, firstCalls)
+        assertEquals(1, secondCalls)
+    }
 }

@@ -74,10 +74,6 @@ internal class EnglishAutoSpace {
     }
 }
 
-/** 选中的联想/补全候选对应的词（英文有原词时第 0 个是原词）；越界返回 null。 */
-internal fun associationWordAt(state: CandidateState, index: Int): String? {
-    val pending = state.pendingEnglishText
-    val hasOriginal = state.showsTypedEnglishWord
-    val words = if (hasOriginal) listOf(pending) + state.associationCandidates else state.associationCandidates
-    return words.getOrNull(index)
-}
+/** 选中的联想/补全候选对应的词（英文开启自动纠正置顶时第 0 个是纠错词、第 1 个是原词，常规第 0 个是原词）；越界返回 null。 */
+internal fun associationWordAt(state: CandidateState, index: Int): String? =
+    state.englishDisplayAssociations().getOrNull(index)

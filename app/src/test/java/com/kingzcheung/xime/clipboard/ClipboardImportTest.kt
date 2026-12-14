@@ -80,6 +80,29 @@ class ClipboardImportTest {
         assertEquals("已导入 0 条，还有 4 条剪贴板放不下，没有导入", ClipboardImportResult(0, 0, 0, 4).message)
         assertEquals("文件里没有能导入的记录", ClipboardImportResult(0, 0, 0, 0).message)
         assertEquals("已导入 5 条，按数量上限和保留时间删掉了较早的 2 条", ClipboardImportResult(5, 0, 0, 0, trimmed = 2).message)
+        assertEquals(
+            "已导入 剪贴板 2 条（固定 1 条）、常用语 3 条，1 条已经有了，没再加",
+            ClipboardImportResult(added = 2, pinned = 1, existing = 0, notSaved = 0, favoritesAdded = 3, favoritesExisting = 1).message,
+        )
+    }
+
+    @Test fun jsonAndMarkdownRoundTripFavoritesWithCodeAndPinnedState() {
+        val favorites = listOf(
+            ExportedFavorite("常用地址A", code = "dz", pinned = true, timestamp = 1_700_000_050_000),
+            ExportedFavorite("问候语\n第二行", code = "wh", pinned = false, timestamp = 1_700_000_045_000),
+        )
+        for (format in listOf(ClipboardExportFormat.JSON, ClipboardExportFormat.MD)) {
+            val raw = StringWriter().also {
+                ClipboardExport.write(items, format, it, 1_700_000_100_000, favorites = favorites) { item -> groups[item.id] }
+            }.toString()
+            val parsed = ClipboardImport.parse(raw)
+            val parsedFavs = parsed.filter { it.favorite }
+            val parsedClips = parsed.filterNot { it.favorite }
+            assertEquals(format.name, favorites.map { it.text }, parsedFavs.map { it.text })
+            assertEquals(format.name, favorites.map { it.code }, parsedFavs.map { it.code })
+            assertEquals(format.name, favorites.map { it.pinned }, parsedFavs.map { it.pinned })
+            assertEquals(format.name, items.map { it.text }, parsedClips.map { it.text })
+        }
     }
 }
 

@@ -106,7 +106,7 @@ internal fun SideRailEditItem(target: SideSymbolTarget, textColor: Color, backgr
     val frosted = LocalKeyboardInputPreferences.current.frostedGlass
     val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
-    val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, backgroundColor, textColor)
+    val railSkinBg = customStyle.resolveSideRailSkin(null, customStyleDark, backgroundColor, textColor)?.first
     val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
     Box(modifier
         .background(if (pressed) {

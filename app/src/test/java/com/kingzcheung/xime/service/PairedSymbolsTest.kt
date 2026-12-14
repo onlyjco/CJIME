@@ -118,10 +118,65 @@ class PairedSymbolsTest {
         assertEquals("《（一）》|", shown())
     }
 
-    @Test fun otherSymbolsAndSameShapedQuotesAreNotPaired() {
-        listOf("，", "\"", "'", "<", "……").forEach { literal ->
+    @Test fun otherSymbolsAndApostropheOrAngleAreNotPaired() {
+        listOf("，", "'", "<", "……").forEach { literal ->
             assertEquals(literal to CommitCaret.NONE, PairedSymbols.commitFor(literal))
         }
+        assertTrue(PairedSymbols.commitFor("\"").second.symmetricQuote)
+    }
+
+    @Test fun straightDoubleQuotePairsSkipsAndClosesByContext() {
+        // 句首或空格后成对补全，光标落中间
+        type("\"")
+        assertEquals("\"|\"", shown())
+        // 紧贴右引号时跳过
+        type("a"); type("b"); type("\"")
+        assertEquals("\"ab\"|", shown())
+        // 空格后再开新一对
+        type(" "); type("\"")
+        assertEquals("\"ab\" \"|\"", shown())
+        // 空双引号中间退格删两边
+        assertTrue(connection.deleteEmptyPairAroundCursor())
+        assertEquals("\"ab\" |", shown())
+        // 紧跟字母/数字或同行未闭合引号时只补单个闭合引号
+        field.setText("12")
+        field.setSelection(2)
+        type("\"")
+        assertEquals("12\"|", shown())
+        field.setText("\"hello ")
+        field.setSelection(7)
+        type("\"")
+        assertEquals("\"hello \"|", shown())
+    }
+
+    @Test fun manualCursorMoveWithinDelayCancelsStaleCaretCheck() {
+        type("（")
+        assertEquals("（|）", shown())
+        // 模拟用户 300ms 内把光标移到右括号外面，并调用作废钩子
+        field.setSelection(2)
+        PairedSymbols.invalidatePendingCaretCheck()
+        settle(); settle()
+        assertEquals("（）|", shown())
+    }
+
+    @Test fun shouldSkipPairedSymbolsInPasswordUriEmailAndTerminal() {
+        fun info(inputType: Int) = EditorInfo().apply { this.inputType = inputType }
+        assertTrue(EditorInfoClassifier.shouldSkipPairedSymbols(info(android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)))
+        assertTrue(EditorInfoClassifier.shouldSkipPairedSymbols(info(android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI)))
+        assertTrue(EditorInfoClassifier.shouldSkipPairedSymbols(info(android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)))
+        assertTrue(EditorInfoClassifier.shouldSkipPairedSymbols(info(android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)))
+        assertTrue(EditorInfoClassifier.shouldSkipPairedSymbols(info(android.text.InputType.TYPE_NULL)))
+        assertFalse(EditorInfoClassifier.shouldSkipPairedSymbols(info(android.text.InputType.TYPE_CLASS_TEXT)))
+    }
+
+    @Test fun extractConfirmedPreeditPrefixReturnsOnlyConfirmedChinesePrefix() {
+        assertEquals("", extractConfirmedPreeditPrefix("wo'xian'zai'qu'chi'fan"))
+        assertEquals("", extractConfirmedPreeditPrefix("hello world"))
+        assertEquals("", extractConfirmedPreeditPrefix("12345"))
+        assertEquals("我现在", extractConfirmedPreeditPrefix("我现在 qu chi fan"))
+        assertEquals("今天", extractConfirmedPreeditPrefix("今天qu'chi'fan"))
+        assertEquals("今天，", extractConfirmedPreeditPrefix("今天，hen'hao"))
+        assertEquals("你好世界", extractConfirmedPreeditPrefix("你好世界 "))
     }
 
     @Test fun backspaceBetweenAnEmptyPairDeletesBothHalves() {
@@ -178,10 +233,15 @@ class PairedSymbolsTest {
         assertEquals("()|", shown())
     }
 
-    @Test fun aSelectionIsReplacedByThePairLikeAnyTypedSymbol() {
+    @Test fun aSelectionIsWrappedByThePairWithCaretAfterClosing() {
         field.setText("你好")
         field.setSelection(0, 2)
         type("“")
-        assertEquals("“|”", shown())
+        assertEquals("“你好”|", shown())
+
+        field.setText("hello")
+        field.setSelection(0, 5)
+        type("\"")
+        assertEquals("\"hello\"|", shown())
     }
 }

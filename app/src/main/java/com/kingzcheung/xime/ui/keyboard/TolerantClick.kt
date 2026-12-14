@@ -13,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
 
 /**
@@ -66,8 +65,7 @@ fun Modifier.tolerantClick(
                 val press = PressInteraction.Press(down.position)
                 source.tryEmit(press)
                 currentOnPress?.invoke()
-                var travelled = 0f
-                var travelExceeded = false
+                var maxDisplacement = 0f
                 var longPressFired = false
                 var awaitingLongPress = onLongClick != null
                 var lastEventTime = down.uptimeMillis
@@ -75,7 +73,7 @@ fun Modifier.tolerantClick(
                     val event = if (awaitingLongPress) {
                         // 长按计时窗口：无事件（按住不动）超时即触发长按
                         val remaining = longPressTimeoutMs - (lastEventTime - down.uptimeMillis)
-                        withTimeoutOrNull(remaining.coerceAtLeast(0L)) {
+                        if (remaining <= 0L) null else withTimeoutOrNull(remaining) {
                             awaitPointerEvent()
                         }
                     } else {
@@ -89,12 +87,20 @@ fun Modifier.tolerantClick(
                         source.tryEmit(PressInteraction.Cancel(press))
                         continue
                     }
-                    event.changes.firstOrNull()?.uptimeMillis?.let { lastEventTime = it }
-                    val pressedChange = event.changes.firstOrNull { it.pressed }
-                    val upChange = event.changes.firstOrNull { it.changedToUp() }
-                    travelled += (pressedChange ?: upChange)?.positionChange()?.getDistance() ?: 0f
+                    val tracked = event.changes.firstOrNull { it.id == down.id }
+                    val activeChange = tracked ?: event.changes.firstOrNull { it.pressed } ?: event.changes.firstOrNull()
+                    if (activeChange?.isConsumed == true) {
+                        // 父层在 Initial 阶段主动接管了该手势（如剪贴板工具栏上拉展开），取消本次点击与长按。
+                        source.tryEmit(PressInteraction.Cancel(press))
+                        break
+                    }
+                    activeChange?.uptimeMillis?.let { lastEventTime = maxOf(lastEventTime, it) }
+                    val pressedChange = tracked?.takeIf { it.pressed } ?: event.changes.firstOrNull { it.pressed }
+                    val upChange = tracked?.takeIf { it.changedToUp() } ?: event.changes.firstOrNull { it.changedToUp() }
+                    val displacement = (pressedChange ?: upChange)?.let { (it.position - down.position).getDistance() } ?: 0f
+                    if (displacement > maxDisplacement) maxDisplacement = displacement
                     if (pressedChange == null) {
-                        if (upChange != null && !longPressFired && travelled <= slopPx) {
+                        if (upChange != null && !longPressFired && maxDisplacement <= slopPx) {
                             upChange.consume()
                             currentOnClick()
                             source.tryEmit(PressInteraction.Release(press))
@@ -103,7 +109,7 @@ fun Modifier.tolerantClick(
                         }
                         break
                     }
-                    if (awaitingLongPress && travelled > slopPx) {
+                    if (awaitingLongPress && maxDisplacement > slopPx) {
                         // 位移超容差：取消长按资格（视为滑动），仅保留抬起判定
                         awaitingLongPress = false
                     }

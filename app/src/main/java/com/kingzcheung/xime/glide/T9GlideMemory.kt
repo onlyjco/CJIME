@@ -37,6 +37,12 @@ internal object T9GlideMemory {
         }
     }
 
+    /** 备份恢复或清空数据后强制重读磁盘，避免旧内存状态写回覆盖新恢复的文件。 */
+    @Synchronized fun reload(dir: File) {
+        loadedFrom = null
+        load(dir)
+    }
+
     private fun load(dir: File) {
         val path = File(dir, FILE).absolutePath
         if (loadedFrom == path) return

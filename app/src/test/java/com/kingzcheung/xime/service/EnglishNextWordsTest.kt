@@ -54,4 +54,12 @@ class EnglishNextWordsTest {
         assertNull(EnglishNextWords.key(""))
         assertEquals(emptyList<String>(), bigrams.next("zzzzqx", 10))
     }
+
+    @Test fun demotedWordsAreExcludedFromNextWordSuggestions() {
+        val raw = bigrams.next(EnglishNextWords.key("thank")!!, EnglishNextWords.LIMIT * 3)
+        val normal = EnglishNextWords.choose(raw, clean, contractions::display)
+        assertTrue(normal.contains("you"))
+        val filtered = EnglishNextWords.choose(raw, clean, contractions::display, demoted = setOf("you"))
+        assertFalse(filtered.contains("you"))
+    }
 }

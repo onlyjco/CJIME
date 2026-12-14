@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
@@ -75,8 +76,9 @@ fun DictionarySettingsContent(
     @Suppress("UNUSED_PARAMETER") onCellDictionaries: () -> Unit = {},
     onContribute: () -> Unit = {},
 ) {
-    val dictTabs = listOf("我的短语", "导入词库", "删掉的候选", "查词")
+    val dictTabs = listOf("我的短语", "英文词库", "导入词库", "删掉的候选", "查词")
     var selectedDictTab by remember { mutableIntStateOf(0) }
+    var enAddRequestSignal by remember { mutableIntStateOf(0) }
     val searchRequest = SettingsSearchFocus.request
     LaunchedEffect(searchRequest) {
         val keys = searchRequest?.keys ?: return@LaunchedEffect
@@ -104,23 +106,32 @@ fun DictionarySettingsContent(
             )
         },
         floatingActionButton = {
-            if (selectedDictTab == 0) {
+            if (selectedDictTab == 0 || selectedDictTab == 1) {
                 FloatingActionButton(
-                    onClick = { customPhraseVM.showAddDialog() },
+                    onClick = {
+                        if (selectedDictTab == 0) customPhraseVM.showAddDialog()
+                        else enAddRequestSignal++
+                    },
                     containerColor = MaterialTheme.colorScheme.primary
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "添加短语", tint = MaterialTheme.colorScheme.onPrimary)
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = if (selectedDictTab == 0) "添加短语" else "添加英文词",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                    )
                 }
             }
         }
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            PrimaryTabRow(selectedTabIndex = selectedDictTab, containerColor = MaterialTheme.colorScheme.surface) {
+            PrimaryScrollableTabRow(
+                selectedTabIndex = selectedDictTab,
+                edgePadding = 8.dp,
+                containerColor = MaterialTheme.colorScheme.surface,
+            ) {
                 dictTabs.forEachIndexed { index, title ->
-                    // 四个标签平分一行，窄屏一格不到 90dp：文字标签自带左右各 16dp 留白，「删掉的候选」放不下
-                    // 被截成「删掉的候」（#352）。自己排内容，左右只留 4dp。
                     Tab(selected = selectedDictTab == index, onClick = { selectedDictTab = index }) {
-                        Box(Modifier.height(48.dp).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.height(48.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                             Text(
                                 title,
                                 maxLines = 1,
@@ -133,9 +144,10 @@ fun DictionarySettingsContent(
                 }
             }
             when (selectedDictTab) {
-                1 -> CellDictionarySettingsContent(onBack = onBack, embedded = true)
-                2 -> T9SuppressionPanel()
-                3 -> DictionaryLookupPanel()
+                1 -> EnglishWordMemoryPanel(addRequestSignal = enAddRequestSignal)
+                2 -> CellDictionarySettingsContent(onBack = onBack, embedded = true)
+                3 -> T9SuppressionPanel()
+                4 -> DictionaryLookupPanel()
                 else -> CustomPhraseTabContent(viewModel = customPhraseVM, uiState = customPhraseState)
             }
         }

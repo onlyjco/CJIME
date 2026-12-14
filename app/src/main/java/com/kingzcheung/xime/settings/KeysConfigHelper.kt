@@ -654,51 +654,6 @@ object KeysConfigHelper {
         swipeDownEnglish = getDefaultSwipeDownEnglish()
     )
 
-    // 手势配置缓存（mutableStateOf 让 Compose 直接观察变更）
-    // 中文键盘（qwerty）手势配置缓存
-    private val _keyGestureConfig = mutableStateOf<Map<String, KeyGestureConfig>>(emptyMap())
-    val keyGestureConfig: Map<String, KeyGestureConfig> get() = _keyGestureConfig.value
-    
-    // 英文键盘（qwerty_en）手势配置缓存
-    private val _keyGestureConfigEn = mutableStateOf<Map<String, KeyGestureConfig>>(emptyMap())
-    val keyGestureConfigEn: Map<String, KeyGestureConfig> get() = _keyGestureConfigEn.value
-    private var _keyGestureConfigEnBase: Map<String, KeyGestureConfig> = emptyMap()
-    
-    // 键盘颜色配置缓存
-    private var keyboardColorsConfig: KeyboardColorsConfig = KeyboardColorsConfig()
-    
-    // 键盘阴影配置缓存
-    private var keyboardShadowConfig: KeyboardShadowConfig = KeyboardShadowConfig()
-
-    // 键盘按键配置缓存
-    private var keyboardKeyConfig: KeyboardKeyConfig = KeyboardKeyConfig()
-
-    // 九键（T9）键盘配置缓存
-    private var keyboardT9Config: KeyboardT9Config = KeyboardT9Config(sideSymbols = DEFAULT_T9_SIDE_SYMBOLS)
-    private var keyboardStrokeConfig: KeyboardStrokeConfig = KeyboardStrokeConfig(sideSymbols = DEFAULT_STROKE_SIDE_SYMBOLS)
-
-    // 字体配置缓存
-    private var keyboardFontConfig: KeyboardFontConfig = KeyboardFontConfig()
-    private var _schemaFontBindings: Map<String, SchemaFontBinding> = emptyMap()
-    fun getKeyboardFontConfig(): KeyboardFontConfig = keyboardFontConfig
-    fun getSchemaFontBinding(schemaId: String): SchemaFontBinding? = _schemaFontBindings[schemaId]
-    
-    // 按键布局模式缓存（中文 qwerty / 英文 qwerty_en、section 级覆盖、全局 custom 覆盖及导入包方案专属覆盖）
-    private var _buttonLayoutZh: ButtonLayout = ButtonLayout.STANDARD
-    private var _buttonLayoutEn: ButtonLayout = ButtonLayout.STANDARD
-    private var _sectionButtonLayouts: Map<String, ButtonLayout> = emptyMap()
-    private var _customSectionButtonLayouts: Map<String, ButtonLayout> = emptyMap()
-    private var _pkgSchemaButtonLayouts: Map<String, ButtonLayout> = emptyMap()
-    private var _pkgSchemaGestures: Map<String, Map<String, KeyGestureConfig>> = emptyMap()
-    fun getButtonLayout(isAsciiMode: Boolean, schemaId: String = _activeSchemaId): ButtonLayout {
-        if (isAsciiMode) return _buttonLayoutEn
-        val targetSchema = schemaId.ifEmpty { _activeSchemaId }
-        val section = mergedSectionForSchema(targetSchema)
-        section?.let { _customSectionButtonLayouts[it] }?.let { return it }
-        _pkgSchemaButtonLayouts[targetSchema]?.let { return it }
-        return section?.let { _sectionButtonLayouts[it] } ?: _buttonLayoutZh
-    }
-
     // 键盘行布局默认值
     private val DEFAULT_ZH_ROWS: List<List<String>> = listOf(
         listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
@@ -711,29 +666,91 @@ object KeysConfigHelper {
         listOf("z", "x", "c", "v", "b", "n", "m"),
     )
 
-    // 键盘行布局缓存（中文 / 英文）
-    private var _zhRows: List<List<String>> = DEFAULT_ZH_ROWS
-    private var _enRows: List<List<String>> = DEFAULT_EN_ROWS
-    private var _enRowsBase: List<List<String>> = DEFAULT_EN_ROWS
+    /**
+     * 一次完整配置加载产出的不可变快照：后台重载先完整构建再原子发布，
+     * 避免读线程在同一帧拿到新旧交错的行布局、手势、绑定或符号覆盖；加载异常时保留上一份可用快照。
+     */
+    internal data class KeysConfigSnapshot(
+        val semicolonOnShift: Boolean = false,
+        val symbolCustomZh: Map<String, KeyGestureConfig> = emptyMap(),
+        val symbolCustomEn: Map<String, KeyGestureConfig> = emptyMap(),
+        val symbolOverridesZh: Map<CornerVariant, Map<String, String>> = emptyMap(),
+        val symbolOverridesEn: Map<CornerVariant, Map<String, String>> = emptyMap(),
+        val englishFollowChineseCorners: Boolean = false,
+        val symbolFollowsZh: Map<CornerVariant, Set<String>> = emptyMap(),
+        val symbolOverridesK14: Map<String, String> = emptyMap(),
+        val symbolOverridesCustom: Map<String, Map<String, String>> = emptyMap(),
+        val symbolOverridesSection: Map<String, Map<String, String>> = emptyMap(),
+        val bottomPunctuationZh: Map<String, String> = emptyMap(),
+        val bottomPunctuationEn: Map<String, String> = emptyMap(),
+        val keyGestureConfigZhDefault: Map<String, KeyGestureConfig> = emptyMap(),
+        val keyGestureConfigZhBase: Map<String, KeyGestureConfig> = emptyMap(),
+        val keyGestureConfigEnBase: Map<String, KeyGestureConfig> = emptyMap(),
+        val keyboardColorsConfig: KeyboardColorsConfig = KeyboardColorsConfig(),
+        val keyboardShadowConfig: KeyboardShadowConfig = KeyboardShadowConfig(),
+        val keyboardKeyConfig: KeyboardKeyConfig = KeyboardKeyConfig(),
+        val keyboardT9Config: KeyboardT9Config = KeyboardT9Config(sideSymbols = DEFAULT_T9_SIDE_SYMBOLS),
+        val keyboardStrokeConfig: KeyboardStrokeConfig = KeyboardStrokeConfig(sideSymbols = DEFAULT_STROKE_SIDE_SYMBOLS),
+        val keyboardFontConfig: KeyboardFontConfig = KeyboardFontConfig(),
+        val schemaFontBindings: Map<String, SchemaFontBinding> = emptyMap(),
+        val buttonLayoutZh: ButtonLayout = ButtonLayout.STANDARD,
+        val buttonLayoutEn: ButtonLayout = ButtonLayout.STANDARD,
+        val sectionButtonLayouts: Map<String, ButtonLayout> = emptyMap(),
+        val customSectionButtonLayouts: Map<String, ButtonLayout> = emptyMap(),
+        val pkgSchemaButtonLayouts: Map<String, ButtonLayout> = emptyMap(),
+        val pkgSchemaGestures: Map<String, Map<String, KeyGestureConfig>> = emptyMap(),
+        val zhRowsBase: List<List<String>> = DEFAULT_ZH_ROWS,
+        val enRowsBase: List<List<String>> = DEFAULT_EN_ROWS,
+        val mergedRows: Map<String, List<List<String>>> = emptyMap(),
+        val mergedGestureConfigs: Map<String, Map<String, KeyGestureConfig>> = emptyMap(),
+        val sectionGeometry: Map<String, LetterGeometryOverride> = emptyMap(),
+        val schemaSectionBindings: Map<String, String> = emptyMap(),
+        val hasLoadedLayoutBindings: Boolean = false,
+        val t9GestureConfigs: Map<String, KeyGestureConfig> = emptyMap(),
+        val strokeGestureConfigs: Map<String, KeyGestureConfig> = emptyMap(),
+    )
 
-    // 标准 26 键的基线缓存（合并键布局切换退出时恢复）
-    private var _zhRowsBase: List<List<String>> = DEFAULT_ZH_ROWS
-    private var _keyGestureConfigZhDefault: Map<String, KeyGestureConfig> = emptyMap()
-    private var _keyGestureConfigZhBase: Map<String, KeyGestureConfig> = emptyMap()
+    private val snapshotLock = Any()
+    @Volatile private var _snapshot: KeysConfigSnapshot = KeysConfigSnapshot()
+    internal val hasLoadedLayoutBindings: Boolean get() = _snapshot.hasLoadedLayoutBindings
 
-    // 合并键布局缓存：section（qwerty_14/17/18 及 custom 新增）→ 行布局 / 手势配置
-    private var _mergedRows: Map<String, List<List<String>>> = emptyMap()
-    private var _mergedGestureConfigs: Map<String, Map<String, KeyGestureConfig>> = emptyMap()
-    // 字母布局 section → 对齐参数（keyboard.<section>.geometry），只存写了的 section
-    private var _sectionGeometry: Map<String, LetterGeometryOverride> = emptyMap()
-    private var _activeMergedSection: String? = null
-    private var _appliedLayoutSchemaId: String? = null
-    private var _activeSchemaId: String = ""
+    // 手势配置缓存（mutableStateOf 让 Compose 直接观察变更）
+    // 中文键盘（qwerty）手势配置缓存
+    private val _keyGestureConfig = mutableStateOf<Map<String, KeyGestureConfig>>(emptyMap())
+    val keyGestureConfig: Map<String, KeyGestureConfig> get() = _keyGestureConfig.value
 
-    // 合并键绑定缓存：schemaId → 键盘 section（xime.yaml keyboard.<section>.schemas 声明）
-    private var _schemaSectionBindings: Map<String, String> = emptyMap()
-    @Volatile internal var hasLoadedLayoutBindings: Boolean = false
-        private set
+    // 英文键盘（qwerty_en）手势配置缓存
+    private val _keyGestureConfigEn = mutableStateOf<Map<String, KeyGestureConfig>>(emptyMap())
+    val keyGestureConfigEn: Map<String, KeyGestureConfig> get() = _keyGestureConfigEn.value
+
+    fun getKeyboardFontConfig(): KeyboardFontConfig = _snapshot.keyboardFontConfig
+    fun getSchemaFontBinding(schemaId: String): SchemaFontBinding? = _snapshot.schemaFontBindings[schemaId]
+
+    internal fun resolveButtonLayout(
+        snapshot: KeysConfigSnapshot,
+        isAsciiMode: Boolean,
+        schemaId: String,
+        section: String?,
+    ): ButtonLayout {
+        if (isAsciiMode) return snapshot.buttonLayoutEn
+        section?.let { snapshot.customSectionButtonLayouts[it] }?.let { return it }
+        snapshot.pkgSchemaButtonLayouts[schemaId]?.let { return it }
+        return section?.let { snapshot.sectionButtonLayouts[it] } ?: snapshot.buttonLayoutZh
+    }
+
+    fun getButtonLayout(isAsciiMode: Boolean, schemaId: String = _activeSchemaId): ButtonLayout {
+        val snap = _snapshot
+        val targetSchema = schemaId.ifEmpty { _activeSchemaId }
+        val section = mergedSectionForSchema(targetSchema, snap)
+        return resolveButtonLayout(snap, isAsciiMode, targetSchema, section)
+    }
+
+    // 键盘行布局缓存（中文 / 英文，由 snapshotLock 与当前快照同步更新）
+    @Volatile private var _zhRows: List<List<String>> = DEFAULT_ZH_ROWS
+    @Volatile private var _enRows: List<List<String>> = DEFAULT_EN_ROWS
+    @Volatile private var _activeMergedSection: String? = null
+    @Volatile private var _appliedLayoutSchemaId: String? = null
+    @Volatile private var _activeSchemaId: String = ""
 
     /**
      * 代码布局 section：由专属组件渲染（T9KeyboardLayout / StrokeKeyboardLayout /
@@ -744,21 +761,37 @@ object KeysConfigHelper {
     internal val CODE_LAYOUT_SECTIONS = setOf("t9", "stroke", "handwriting", "japanese_kana")
     private val SHARED_BUILTIN_SECTIONS = setOf("qwerty", "qwerty_en") + CODE_LAYOUT_SECTIONS
 
-    // 九键/笔画手势配置缓存（keyboard.t9.keys / keyboard.stroke.keys，custom 键级覆盖）。
-    // 键 id 不做大小写归一：九键为数字字符串 "1"~"9"，笔画为键面标签（一/丨/丿/丶/乛 等）。
-    private var _t9GestureConfigs: Map<String, KeyGestureConfig> = emptyMap()
-    private var _strokeGestureConfigs: Map<String, KeyGestureConfig> = emptyMap()
+    /**
+     * 合并键绑定优先级：内置 xime.yaml < 导入方案包（禁止覆盖共享内置 section） < 全局 xime.custom.yaml。
+     */
+    internal fun mergeSchemaSectionBindings(
+        builtIn: Map<String, String>,
+        packageBindingsList: List<Map<String, String>>,
+        custom: Map<String, String>,
+    ): Map<String, String> {
+        val pkg = buildMap {
+            for (bindings in packageBindingsList) {
+                putAll(bindings.filterValues { it !in SHARED_BUILTIN_SECTIONS })
+            }
+        }
+        return builtIn + pkg + custom
+    }
+
+    private fun mergedSectionForSchema(schemaId: String, snap: KeysConfigSnapshot): String? =
+        chosenSection(schemaId, snap)
+            ?: resolveMergedSection(schemaId, snap.schemaSectionBindings)
+            ?: generatedSection(schemaId, snap)
 
     /** 合并键方案（pinyin_14jian 等）对应的 xime.yaml 键盘 section，非合并键方案返回 null。 */
     internal fun mergedSectionForSchema(schemaId: String): String? =
-        chosenSection(schemaId) ?: resolveMergedSection(schemaId, _schemaSectionBindings) ?: generatedSection(schemaId)
+        mergedSectionForSchema(schemaId, _snapshot)
 
     /** 语言换用的另一套键盘（法语 AZERTY，[LetterLayouts.chosenSection]）；没选或那个 section 没读到时 null。 */
-    private fun chosenSection(schemaId: String): String? = LetterLanguage.ofSchema(schemaId)
-        ?.let { LetterLayouts.chosenSection(it.language) }?.takeIf { it in _mergedRows }
+    private fun chosenSection(schemaId: String, snap: KeysConfigSnapshot = _snapshot): String? =
+        LetterLanguage.ofSchema(schemaId)?.let { LetterLayouts.chosenSection(it.language) }?.takeIf { it in snap.mergedRows }
 
     /** 方案自己在 xime.yaml / xime.custom.yaml 里绑的 section，不看语言另选的键盘。 */
-    fun ownSectionForSchema(schemaId: String): String? = _schemaSectionBindings[schemaId]
+    fun ownSectionForSchema(schemaId: String): String? = _snapshot.schemaSectionBindings[schemaId]
 
     /**
      * 判断自定义键盘 section 是否为「单字母按键」布局（无双字母合并键，如乱序十七 `qwerty_lxsq17`）。
@@ -766,13 +799,42 @@ object KeysConfigHelper {
      */
     internal fun isSingleLetterSection(layoutId: String): Boolean {
         if (layoutId in setOf("qwerty_14", "qwerty_17", "qwerty_18")) return false
-        val rows = _mergedRows[layoutId] ?: return false
+        val snap = _snapshot
+        val rows = snap.mergedRows[layoutId] ?: return false
         if (rows.isEmpty()) return false
-        val configs = _mergedGestureConfigs[layoutId].orEmpty()
+        val configs = snap.mergedGestureConfigs[layoutId].orEmpty()
         return rows.flatten().all { cell ->
             val value = configs[cell]?.tap?.value?.takeIf { it.isNotEmpty() } ?: cell
             cell.length == 1 && value.length == 1
         }
+    }
+
+    internal fun mergedSectionSpec(layoutId: String): MergedKeySpec {
+        val rows = _snapshot.mergedRows[layoutId] ?: return MergedKeySpec.EMPTY
+        if (rows.isEmpty()) return MergedKeySpec.EMPTY
+        return MergedKeySpec.fromCells(rows.flatten())
+    }
+
+    internal fun sectionTapsLowercaseLetters(layoutId: String): Boolean {
+        val snap = _snapshot
+        val rows = snap.mergedRows[layoutId] ?: return false
+        if (rows.isEmpty()) return false
+        val configs = snap.mergedGestureConfigs[layoutId].orEmpty()
+        return rows.flatten().all { cell ->
+            val value = configs[cell]?.tap?.value?.takeIf { it.isNotEmpty() } ?: cell
+            value.length == 1 && value[0] in 'a'..'z'
+        }
+    }
+
+    /**
+     * 合并键布局里每个键点按是否只送一个小写字母（保留旧签名供兼容调用，新业务统一走 [InputEncodingResolver]）。
+     */
+    internal fun tapsSingleLetters(layoutId: String): Boolean {
+        if (layoutId == "qwerty_14") return false
+        CustomKeyboardLayouts.find(layoutId)?.let { layout ->
+            return layout.valid() && layout.typingRows().flatten().all { it == ";" || it.isNotEmpty() && it.all { c -> c in 'a'..'z' } }
+        }
+        return sectionTapsLowercaseLetters(layoutId)
     }
 
     /**
@@ -784,15 +846,20 @@ object KeysConfigHelper {
         bindings[schemaId]?.takeIf { it !in CODE_LAYOUT_SECTIONS }
 
     /** 查询方案声明的键盘 section（任意类型，含代码布局），未声明返回 null。 */
-    fun boundSectionForSchema(schemaId: String): String? = chosenSection(schemaId) ?: _schemaSectionBindings[schemaId]
-        ?: "t9".takeIf { DoublePinyinSchemes.isT9(schemaId) } ?: generatedSection(schemaId)
+    fun boundSectionForSchema(schemaId: String): String? {
+        val snap = _snapshot
+        return chosenSection(schemaId, snap)
+            ?: snap.schemaSectionBindings[schemaId]
+            ?: "t9".takeIf { DoublePinyinSchemes.isT9(schemaId) }
+            ?: generatedSection(schemaId, snap)
+    }
 
     /**
      * 由键位表生成的双拼 14 键版本不写进 xime.yaml，用 14 键小鹤双拼的布局；用户在 xime.custom.yaml
      * 给它声明了别的布局时以声明为准（上面先查绑定）。
      */
-    private fun generatedSection(schemaId: String): String? =
-        _schemaSectionBindings[DoublePinyinScheme.k14Id("double_pinyin_flypy")]?.takeIf { DoublePinyinSchemes.isK14(schemaId) }
+    private fun generatedSection(schemaId: String, snap: KeysConfigSnapshot = _snapshot): String? =
+        snap.schemaSectionBindings[DoublePinyinScheme.k14Id("double_pinyin_flypy")]?.takeIf { DoublePinyinSchemes.isK14(schemaId) }
 
     /** 查询方案绑定的代码布局 section（t9 九键 / stroke 笔画），未绑定返回 null。 */
     fun codeLayoutForSchema(schemaId: String): String? =
@@ -806,8 +873,109 @@ object KeysConfigHelper {
      * 断言就会随用例执行顺序变红。需要"未加载绑定"场景的用例先调用本方法。
      */
     internal fun clearSchemaBindingsForTest() {
-        _schemaSectionBindings = emptyMap()
-        hasLoadedLayoutBindings = false
+        synchronized(snapshotLock) {
+            _snapshot = _snapshot.copy(schemaSectionBindings = emptyMap(), hasLoadedLayoutBindings = false)
+        }
+    }
+
+    /** 仅供单测：在受控作用域内注入中英文手势表并在结束时还原，避免使用反射修改内部字段。 */
+    internal fun withGestureConfigsForTest(
+        zh: Map<String, KeyGestureConfig>,
+        en: Map<String, KeyGestureConfig>,
+        block: () -> Unit,
+    ) {
+        val previousZh = _keyGestureConfig.value
+        val previousEn = _keyGestureConfigEn.value
+        try {
+            _keyGestureConfig.value = zh
+            _keyGestureConfigEn.value = en
+            block()
+        } finally {
+            _keyGestureConfig.value = previousZh
+            _keyGestureConfigEn.value = previousEn
+        }
+    }
+
+    /** 仅供单测：在受控作用域内注入完整不可变快照并在结束时还原。 */
+    internal fun withSnapshotForTest(testSnapshot: KeysConfigSnapshot, block: () -> Unit) {
+        val previous = _snapshot
+        val previousZh = _keyGestureConfig.value
+        val previousEn = _keyGestureConfigEn.value
+        val previousZhRows = _zhRows
+        val previousEnRows = _enRows
+        val previousMerged = _activeMergedSection
+        val previousApplied = _appliedLayoutSchemaId
+        try {
+            synchronized(snapshotLock) {
+                publishSnapshotLocked(testSnapshot, forceReapplySchema = true)
+            }
+            block()
+        } finally {
+            synchronized(snapshotLock) {
+                _snapshot = previous
+                _keyGestureConfig.value = previousZh
+                _keyGestureConfigEn.value = previousEn
+                _zhRows = previousZhRows
+                _enRows = previousEnRows
+                _activeMergedSection = previousMerged
+                _appliedLayoutSchemaId = previousApplied
+            }
+        }
+    }
+
+    internal fun resolveChineseGestures(
+        snapshot: KeysConfigSnapshot,
+        schemaId: String,
+        section: String?,
+        customLayout: CustomKeyboardLayout?,
+        arrangedLayout: CustomKeyboardLayout?,
+    ): Map<String, KeyGestureConfig> {
+        val pkgGestures = snapshot.pkgSchemaGestures[schemaId].orEmpty()
+        return when {
+            customLayout != null -> customLayout.gestures(snapshot.keyGestureConfigZhBase)
+            section != null -> {
+                val sectionGestures = snapshot.mergedGestureConfigs[section] ?: emptyMap()
+                val gestures = if (pkgGestures.isEmpty()) sectionGestures else pkgGestures + sectionGestures
+                arrangedLayout?.gestures(gestures) ?: gestures
+            }
+            else -> {
+                val baseGestures = if (pkgGestures.isEmpty()) snapshot.keyGestureConfigZhBase
+                else snapshot.keyGestureConfigZhDefault + pkgGestures + snapshot.symbolCustomZh
+                arrangedLayout?.gestures(baseGestures) ?: baseGestures
+            }
+        }
+    }
+
+    private fun applyActiveSchemaLocked(snap: KeysConfigSnapshot, schemaId: String, force: Boolean) {
+        _activeSchemaId = schemaId
+        com.kingzcheung.xime.ui.keyboard.AppFonts.setActiveSchemaFonts(schemaId, snap.schemaFontBindings[schemaId])
+        val section = mergedSectionForSchema(schemaId, snap)
+        if (!force && schemaId == _appliedLayoutSchemaId && section == _activeMergedSection) return
+        val custom = CustomKeyboardLayouts.forSchema(schemaId)
+        val arranged = if (custom == null) letterLayout(schemaId, false) else null
+        val nextRows = getKeyRows(schemaId, false, snap)
+        val nextGestures = resolveChineseGestures(snap, schemaId, section, custom, arranged)
+        _appliedLayoutSchemaId = schemaId
+        _activeMergedSection = section
+        _zhRows = nextRows
+        _keyGestureConfig.value = nextGestures
+    }
+
+    private fun publishSnapshotLocked(
+        nextSnapshot: KeysConfigSnapshot,
+        forceReapplySchema: Boolean,
+        numberRow: Boolean? = null,
+        variant: CornerVariant? = null,
+    ) {
+        val english = LetterLayouts.chosen(InputLanguage.ENGLISH)
+        val nextEnRows = english?.typingRows() ?: nextSnapshot.enRowsBase
+        val nextEnGestures = english?.gestures(nextSnapshot.keyGestureConfigEnBase) ?: nextSnapshot.keyGestureConfigEnBase
+        _snapshot = nextSnapshot
+        _enRows = nextEnRows
+        _keyGestureConfigEn.value = nextEnGestures
+        if (numberRow != null) numberRowCornersState.value = numberRow
+        if (variant != null) cornerVariantState.value = variant
+        applyActiveSchemaLocked(nextSnapshot, _activeSchemaId, force = forceReapplySchema)
     }
 
     /**
@@ -816,38 +984,10 @@ object KeysConfigHelper {
      * 英文键盘不受影响（合并键布局仅中文拼音方案使用）。
      */
     fun setActiveKeyboardSchema(schemaId: String) {
-        _activeSchemaId = schemaId
-        com.kingzcheung.xime.ui.keyboard.AppFonts.setActiveSchemaFonts(schemaId, _schemaFontBindings[schemaId])
-        val section = mergedSectionForSchema(schemaId)
-        if (schemaId == _appliedLayoutSchemaId && section == _activeMergedSection) return
-        _appliedLayoutSchemaId = schemaId
-        _activeMergedSection = section
-        val pkgGestures = _pkgSchemaGestures[schemaId].orEmpty()
-        // 自建布局的拼音方案，或双拼在自建合并键布局上的版本：按那个布局的键和手势。
-        val custom = CustomKeyboardLayouts.forSchema(schemaId)
-        _zhRows = getKeyRows(schemaId, false)
-        if (custom != null) {
-            _keyGestureConfig.value = custom.gestures(_keyGestureConfigZhBase)
-        } else if (section != null) {
-            // Japanese romaji types on the arrangement chosen for Japanese; its own section keeps the swipes.
-            val arranged = letterLayout(schemaId, false)
-            val sectionGestures = _mergedGestureConfigs[section] ?: emptyMap()
-            val gestures = if (pkgGestures.isEmpty()) sectionGestures else pkgGestures + sectionGestures
-            _keyGestureConfig.value = arranged?.gestures(gestures) ?: gestures
-        } else {
-            // Double pinyin and code tables type on the arrangement chosen for them (QWJRTK, Colemak, the user's own …); pinyin has none.
-            val arranged = letterLayout(schemaId, false)
-            val baseGestures = if (pkgGestures.isEmpty()) _keyGestureConfigZhBase
-                else _keyGestureConfigZhDefault + pkgGestures + symbolCustomZh
-            _keyGestureConfig.value = arranged?.gestures(baseGestures) ?: baseGestures
+        synchronized(snapshotLock) {
+            applyActiveSchemaLocked(_snapshot, schemaId, force = false)
         }
     }
-
-    /**
-     * 「ing 放在 Shift 键上」（默认关，[com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.doublePinyinSemicolonOnShift]）：
-     * 开着时不补第二排的分号键，L 留在最右边，分号由打字中的 Shift 键送出（KeyboardLayout）。
-     */
-    @Volatile private var semicolonOnShift = false
 
     /** 当前中文方案把分号当编码键（微软双拼的 ing）；键面据此把分号写成实际上屏的标点。 */
     fun semicolonIsCode(isAsciiMode: Boolean): Boolean =
@@ -855,9 +995,13 @@ object KeysConfigHelper {
 
     /** 开关变了就重排当前键盘；没变什么都不做。 */
     fun setSemicolonOnShift(on: Boolean) {
-        if (semicolonOnShift == on) return
-        semicolonOnShift = on
-        applyLetterLayouts()
+        val changed = synchronized(snapshotLock) {
+            if (_snapshot.semicolonOnShift == on) return@synchronized false
+            val next = _snapshot.copy(semicolonOnShift = on)
+            publishSnapshotLocked(next, forceReapplySchema = true)
+            true
+        }
+        if (changed) _configVersion.value++
     }
 
     /**
@@ -877,16 +1021,10 @@ object KeysConfigHelper {
 
     /** Re-apply the per-language arrangements after a choice changes. */
     fun applyLetterLayouts() {
-        applyEnglishLetterLayout()
-        _appliedLayoutSchemaId = null
-        setActiveKeyboardSchema(_activeSchemaId)
+        synchronized(snapshotLock) {
+            publishSnapshotLocked(_snapshot, forceReapplySchema = true)
+        }
         _configVersion.value++
-    }
-
-    private fun applyEnglishLetterLayout() {
-        val english = LetterLayouts.chosen(InputLanguage.ENGLISH)
-        _enRows = english?.typingRows() ?: _enRowsBase
-        _keyGestureConfigEn.value = english?.gestures(_keyGestureConfigEnBase) ?: _keyGestureConfigEnBase
     }
 
     /** 获取键盘行布局，每个子 List 为一行的按键 ID 列表，索引 0=第一行。
@@ -898,31 +1036,38 @@ object KeysConfigHelper {
      * 当前方案对应 YAML section 的对齐参数，没写 geometry 时为 null。
      * 方案换用应用内自建/选定的字母排列时照样生效：参数跟着方案的 section 走，不跟行从哪来。
      */
-    fun letterGeometryOverride(schemaId: String, isAsciiMode: Boolean): LetterGeometryOverride? =
-        if (isAsciiMode) _sectionGeometry["qwerty_en"]
-        else _sectionGeometry[mergedSectionForSchema(schemaId) ?: "qwerty"]
+    fun letterGeometryOverride(schemaId: String, isAsciiMode: Boolean): LetterGeometryOverride? {
+        val snap = _snapshot
+        return if (isAsciiMode) snap.sectionGeometry["qwerty_en"]
+        else snap.sectionGeometry[mergedSectionForSchema(schemaId, snap) ?: "qwerty"]
+    }
 
-    /** A rendered frame can arrive before the active gesture cache has switched schemes. */
-    fun getKeyRows(schemaId: String, isAsciiMode: Boolean): List<List<String>> {
+    private fun getKeyRows(schemaId: String, isAsciiMode: Boolean, snap: KeysConfigSnapshot): List<List<String>> {
         if (isAsciiMode) return _enRows
         CustomKeyboardLayouts.forSchema(schemaId)?.let { return it.typingRows() }
         val arranged = letterLayout(schemaId, false)?.typingRows()
-        val section = mergedSectionForSchema(schemaId)
-        if (section != null) return arranged ?: _mergedRows[section] ?: DEFAULT_ZH_ROWS
-        val rows = arranged ?: _zhRowsBase
-        return if (!semicolonOnShift && DoublePinyinSchemes.find(schemaId)?.usesSemicolon == true)
+        val section = mergedSectionForSchema(schemaId, snap)
+        if (section != null) return arranged ?: snap.mergedRows[section] ?: DEFAULT_ZH_ROWS
+        val rows = arranged ?: snap.zhRowsBase
+        return if (!snap.semicolonOnShift && DoublePinyinSchemes.find(schemaId)?.usesSemicolon == true)
             withSemicolonKey(rows) else rows
     }
 
+    /** A rendered frame can arrive before the active gesture cache has switched schemes. */
+    fun getKeyRows(schemaId: String, isAsciiMode: Boolean): List<List<String>> =
+        getKeyRows(schemaId, isAsciiMode, _snapshot)
+
     /** Read a thumbnail without changing the active keyboard or its gesture state. */
-    fun previewKeyRows(layout: InputLayout, language: InputLanguage): List<List<String>> =
-        CustomKeyboardLayouts.find(layout.id)?.typingRows() ?: when {
-            layout.kind == LayoutKind.MERGED || layout.kind == LayoutKind.ZHUYIN -> _mergedRows[layout.id].orEmpty()
+    fun previewKeyRows(layout: InputLayout, language: InputLanguage): List<List<String>> {
+        val snap = _snapshot
+        return CustomKeyboardLayouts.find(layout.id)?.typingRows() ?: when {
+            layout.kind == LayoutKind.MERGED || layout.kind == LayoutKind.ZHUYIN -> snap.mergedRows[layout.id].orEmpty()
             // 有自己排列的字母键盘（西班牙语多一个 ñ）按它自己的行画。
-            layout.kind == LayoutKind.ALPHABETIC -> _mergedRows[layout.id]
-                ?: if (language == InputLanguage.ENGLISH) _enRowsBase else _zhRowsBase
+            layout.kind == LayoutKind.ALPHABETIC -> snap.mergedRows[layout.id]
+                ?: if (language == InputLanguage.ENGLISH) snap.enRowsBase else snap.zhRowsBase
             else -> emptyList()
         }
+    }
     
     /** 配置版本号，每次 loadConfig 时递增，用于 Compose 感知配置变更。 */
     private val _configVersion = MutableStateFlow(0)
@@ -964,12 +1109,15 @@ object KeysConfigHelper {
     internal var cornerVariant: CornerVariant
         get() = cornerVariantState.value
         set(value) { cornerVariantState.value = value }
-    /** 字母键盘上方开着「数字行」。 */
+    /** 字母键盘上方开着「数字行」（仅用于日语等无角标编辑页的外部 YAML 键盘去重数字角标）。 */
+    private val numberRowCornersState = mutableStateOf(false)
     var numberRowCorners: Boolean
-        get() = cornerVariant.numberRow
-        set(value) { cornerVariant = CornerVariant.of(value, cornerVariant.showsUp, cornerVariant.showsDown) }
+        get() = numberRowCornersState.value
+        set(value) { numberRowCornersState.value = value }
     internal fun refreshCornerVariant(context: Context) {
-        cornerVariant = CornerVariant.of(SettingsPreferences.isNumberRowEnabled(context),
+        val numberRow = SettingsPreferences.isNumberRowEnabled(context)
+        numberRowCornersState.value = numberRow
+        cornerVariant = CornerVariant.of(numberRow,
             SettingsPreferences.isSwipeUpHintsEnabled(context), SettingsPreferences.isSwipeDownHintsEnabled(context))
     }
     /** 键盘现在是全角还是半角：打开了「跟随全角半角」的角标按它换写法。键盘重画时由 KeyboardView 更新。 */
@@ -978,107 +1126,77 @@ object KeysConfigHelper {
         get() = cornerFullWidthState.value
         set(value) { cornerFullWidthState.value = value }
 
-    private var symbolOverridesZh: Map<CornerVariant, Map<String, String>> = emptyMap()
-    private var symbolOverridesEn: Map<CornerVariant, Map<String, String>> = emptyMap()
-    @Volatile private var englishFollowChineseCorners: Boolean = false
-    /** 中文各套里跟随全角半角的格子（英文不分全角半角）。 */
-    private var symbolFollowsZh: Map<CornerVariant, Set<String>> = emptyMap()
-    private var symbolCustomZh: Map<String, KeyGestureConfig> = emptyMap()
-    private var symbolCustomEn: Map<String, KeyGestureConfig> = emptyMap()
-    private var symbolOverridesK14: Map<String, String> = emptyMap()
-    /** 自建双字母布局各自的角标修改，按布局 id。 */
-    private var symbolOverridesCustom: Map<String, Map<String, String>> = emptyMap()
-    @Volatile private var bottomPunctuationZh: Map<String, String> = emptyMap()
-    @Volatile private var bottomPunctuationEn: Map<String, String> = emptyMap()
-
     private fun loadXimeConfig(context: Context) {
         try {
             val customLayouts = CustomKeyboardLayouts.load(context)
             LetterLayouts.load(context)
-            semicolonOnShift = SettingsPreferences.getPrefsPublic(context).getBoolean(
+            val nextSemicolonOnShift = SettingsPreferences.getPrefsPublic(context).getBoolean(
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, false)
             val symbolCustomText = readCustomText(context)
-            symbolCustomZh = symbolCustomText?.let { parseKeyboardYamlSection(it, "qwerty") } ?: emptyMap()
-            symbolCustomEn = symbolCustomText?.let { parseKeyboardYamlSection(it, "qwerty_en") } ?: emptyMap()
-            runCatching { QwertySwipeSymbols.preserveLegacyLayout(context, symbolCustomZh) }
-                .onFailure { Log.e(TAG, "无法保存旧布局", it) }
-            runCatching { QwertySwipeSymbols.adoptFixedPreset(context, symbolCustomZh) }
-                .onFailure { Log.e(TAG, "无法保存10-12布局", it) }
-            runCatching { QwertySwipeSymbols.adoptVariants(context) }
-                .onFailure { Log.e(TAG, "无法分开保存各套角标", it) }
-            refreshCornerVariant(context)
-            symbolOverridesZh = CornerVariant.entries.associateWith { QwertySwipeSymbols.load(context, false, it) }
+            val nextSymbolCustomZh = symbolCustomText?.let { parseKeyboardYamlSection(it, "qwerty") } ?: emptyMap()
+            val nextSymbolCustomEn = symbolCustomText?.let { parseKeyboardYamlSection(it, "qwerty_en") } ?: emptyMap()
+            val nextNumberRow = SettingsPreferences.isNumberRowEnabled(context)
+            val nextCornerVariant = CornerVariant.of(
+                nextNumberRow,
+                SettingsPreferences.isSwipeUpHintsEnabled(context),
+                SettingsPreferences.isSwipeDownHintsEnabled(context),
+            )
+            val nextSymbolOverridesZh = CornerVariant.entries.associateWith { QwertySwipeSymbols.load(context, false, it) }
             // 英文26键有自己的半角预设，只用英文页的修改；若开启「英文跟随中文角标」，运行期实时按中文角标转半角。
-            englishFollowChineseCorners = QwertySwipeSymbols.isEnglishFollowChinese(context)
-            symbolOverridesEn = CornerVariant.entries.associateWith { QwertySwipeSymbols.load(context, true, it) }
-            symbolFollowsZh = CornerVariant.entries.associateWith {
-                QwertySwipeSymbols.follows(false, it, QwertySwipeSymbols.loadFollows(context, false, it)) }
-            symbolOverridesK14 = FourteenKeySymbols.load(context)
-            symbolOverridesCustom = customLayouts.filter(CustomLayoutSymbols::editable)
+            val nextEnglishFollowChinese = QwertySwipeSymbols.isEnglishFollowChinese(context)
+            val nextSymbolOverridesEn = CornerVariant.entries.associateWith { QwertySwipeSymbols.load(context, true, it) }
+            val nextSymbolFollowsZh = CornerVariant.entries.associateWith {
+                QwertySwipeSymbols.follows(false, it, QwertySwipeSymbols.loadFollows(context, false, it))
+            }
+            val nextSymbolOverridesK14 = FourteenKeySymbols.load(context)
+            val nextSymbolOverridesCustom = customLayouts.filter(CustomLayoutSymbols::editable)
                 .associate { it.id to CustomLayoutSymbols.load(context, it) }
-            bottomPunctuationZh = QwertySwipeSymbols.loadBottomPunctuation(context, english = false)
-            bottomPunctuationEn = QwertySwipeSymbols.loadBottomPunctuation(context, english = true)
+            val nextBottomPunctuationZh = QwertySwipeSymbols.loadBottomPunctuation(context, english = false)
+            val nextBottomPunctuationEn = QwertySwipeSymbols.loadBottomPunctuation(context, english = true)
             // 键盘手势（从原始 YAML 手动解析）
             val parsed = parseKeyboardFromAssets(context)
-            _keyGestureConfigZhDefault = readAssetText(context, XIME_CONFIG_FILE)
+            val nextZhDefault = readAssetText(context, XIME_CONFIG_FILE)
                 ?.let { parseKeyboardYamlSection(it, "qwerty") } ?: emptyMap()
-            _keyGestureConfigZhBase = parsed?.first ?: emptyMap()
-            _keyGestureConfigEnBase = parsed?.second ?: emptyMap()
-            // 键盘颜色（从原始 YAML 手动解析）
-            keyboardColorsConfig = parseKeyboardColorsFromAssets(context)
-            // 键盘阴影（从原始 YAML 手动解析）
-            keyboardShadowConfig = parseKeyboardShadowFromAssets(context)
-            // 键盘按键（从原始 YAML 手动解析）
-            keyboardKeyConfig = parseKeyboardKeyFromAssets(context)
-            // 九键键盘配置（从原始 YAML 手动解析）
-            keyboardT9Config = parseKeyboardT9FromAssets(context)
-            // 笔画键盘配置（从原始 YAML 手动解析）
-            keyboardStrokeConfig = parseKeyboardStrokeFromAssets(context)
-            // 字体配置（从原始 YAML 手动解析）
-            keyboardFontConfig = parseKeyboardFontsFromAssets(context)
-            com.kingzcheung.xime.ui.keyboard.AppFonts.loadCustomFonts(keyboardFontConfig)
-            // 按键布局（从原始 YAML 手动解析，中英文分开）
+            val nextZhBase = parsed?.first ?: emptyMap()
+            val nextEnBase = parsed?.second ?: emptyMap()
+            val nextColors = parseKeyboardColorsFromAssets(context)
+            val nextShadow = parseKeyboardShadowFromAssets(context)
+            val nextKeyConfig = parseKeyboardKeyFromAssets(context)
+            val nextT9Config = parseKeyboardT9FromAssets(context)
+            val nextStrokeConfig = parseKeyboardStrokeFromAssets(context)
+            val nextFontConfig = parseKeyboardFontsFromAssets(context)
             val parsedLayouts = parseButtonLayoutFromAssets(context)
-            _buttonLayoutZh = parsedLayouts.first
-            _buttonLayoutEn = parsedLayouts.second
-            // 键盘行布局
             val parsedRows = parseKeyboardLayoutFromAssets(context)
-            _zhRowsBase = parsedRows.first
-            _enRowsBase = parsedRows.second
-            applyEnglishLetterLayout()
             val pkgEntries = readPackageConfigs(context)
             val pkgTexts = pkgEntries.map { it.text }
             // 合并键绑定（keyboard.<section>.schemas，包隔离配置仅允许绑定自定义 section，全局 xime.custom.yaml 最高优）
             val builtInBindings = readAssetText(context, XIME_CONFIG_FILE)
                 ?.let { parseSchemaBindingsYamlText(it) } ?: emptyMap()
-            val pkgBindings = buildMap {
-                for (text in pkgTexts) {
-                    putAll(parseSchemaBindingsYamlText(text).filterValues { it !in SHARED_BUILTIN_SECTIONS })
-                }
-            }
-            val customBindings = readCustomText(context)
-                ?.let { parseSchemaBindingsYamlText(it) } ?: emptyMap()
-            _schemaSectionBindings = builtInBindings + pkgBindings + customBindings
-            hasLoadedLayoutBindings = true
+            val customBindings = symbolCustomText?.let { parseSchemaBindingsYamlText(it) } ?: emptyMap()
+            val nextSchemaSectionBindings = mergeSchemaSectionBindings(
+                builtIn = builtInBindings,
+                packageBindingsList = pkgTexts.map { parseSchemaBindingsYamlText(it) },
+                custom = customBindings,
+            )
             // 合并键布局 sections：由 schemas 绑定动态发现（内置 qwerty_14/17/18 + custom 新增）；
             // 代码布局 section（t9/stroke）无行数据，走各自的专属配置解析，不在此加载
             val mergedRowsMap = mutableMapOf<String, List<List<String>>>()
             val mergedGesturesMap = mutableMapOf<String, Map<String, KeyGestureConfig>>()
             // 语言自带的另一套键盘（法语 AZERTY）不绑方案，也一起读，选了就能用。
-            for (section in (_schemaSectionBindings.values.filter { it !in CODE_LAYOUT_SECTIONS } +
+            for (section in (nextSchemaSectionBindings.values.filter { it !in CODE_LAYOUT_SECTIONS } +
                     LetterLayouts.sectionLayoutIds).distinct()) {
                 val sectionPkgTexts = if (section in SHARED_BUILTIN_SECTIONS) emptyList() else pkgTexts
                 parseLayoutSection(context, section, sectionPkgTexts)?.let { mergedRowsMap[section] = it }
                 mergedGesturesMap[section] = parseGesturesSection(context, section, sectionPkgTexts)
             }
-            _mergedRows = mergedRowsMap
-            _mergedGestureConfigs = mergedGesturesMap
-            _sectionGeometry = parseSectionGeometries(context, mergedRowsMap.keys + listOf("qwerty", "qwerty_en"), pkgTexts)
+            val nextSectionGeometry = parseSectionGeometries(context, mergedRowsMap.keys + listOf("qwerty", "qwerty_en"), pkgTexts)
+            val nextSymbolOverridesSection = mergedRowsMap
+                .filterKeys { it != InputLayout.MERGED14.id }
+                .mapValues { (sec, rows) -> SectionLayoutSymbols.load(context, sec, rows) }
+                .filterValues { it.isNotEmpty() }
             val parsedSectionLayouts = parseSectionButtonLayouts(context, mergedRowsMap.keys)
-            _sectionButtonLayouts = parsedSectionLayouts.first
-            _customSectionButtonLayouts = parsedSectionLayouts.second
-            _pkgSchemaButtonLayouts = parsePackageButtonLayouts(pkgEntries)
-            _pkgSchemaGestures = parsePackageSchemaGestures(pkgEntries)
+            val nextPkgSchemaButtonLayouts = parsePackageButtonLayouts(pkgEntries)
+            val nextPkgSchemaGestures = parsePackageSchemaGestures(pkgEntries)
             // 按方案包汇总字体：包内隔离的 xime.custom.yaml keyboard.fonts + 方案包自带的 fonts/*.ttf/.otf/.ttc
             val pkgExplicitFonts = buildMap<String, KeyboardFontPartial> {
                 for (entry in pkgEntries) {
@@ -1087,7 +1205,7 @@ object KeysConfigHelper {
                 }
             }
             val pkgBundledFonts = SchemaManifestManager.listSchemaBundledFonts(context)
-            _schemaFontBindings = buildMap {
+            val nextSchemaFontBindings = buildMap {
                 for (sid in (pkgExplicitFonts.keys + pkgBundledFonts.keys)) {
                     val binding = SchemaFontBinding(
                         explicit = pkgExplicitFonts[sid],
@@ -1096,19 +1214,48 @@ object KeysConfigHelper {
                     if (!binding.isEmpty) put(sid, binding)
                 }
             }
-            com.kingzcheung.xime.ui.keyboard.AppFonts.setActiveSchemaFonts(_activeSchemaId, _schemaFontBindings[_activeSchemaId])
             // 九键/笔画手势（keyboard.t9.keys / keyboard.stroke.keys，custom 键级覆盖）
-            _t9GestureConfigs = parseGesturesSection(context, "t9")
-            _strokeGestureConfigs = parseGesturesSection(context, "stroke")
-            // 基线缓存已刷新，先落标准 26 键的行布局/手势，合并键方案再由
-            // setActiveKeyboardSchema 覆盖。不能只依赖 setActiveKeyboardSchema：
-            // 清除已应用方案标记，保证同一方案重载时也采用最新配置。
-            _zhRows = _zhRowsBase
-            _keyGestureConfig.value = _keyGestureConfigZhBase
-            // 重新应用当前方案对应的合并键布局（上面重置了基线缓存）
-            _activeMergedSection = null
-            _appliedLayoutSchemaId = null
-            setActiveKeyboardSchema(_activeSchemaId)
+            val nextT9Gestures = parseGesturesSection(context, "t9")
+            val nextStrokeGestures = parseGesturesSection(context, "stroke")
+            val nextSnapshot = KeysConfigSnapshot(
+                semicolonOnShift = nextSemicolonOnShift,
+                symbolCustomZh = nextSymbolCustomZh,
+                symbolCustomEn = nextSymbolCustomEn,
+                symbolOverridesZh = nextSymbolOverridesZh,
+                symbolOverridesEn = nextSymbolOverridesEn,
+                englishFollowChineseCorners = nextEnglishFollowChinese,
+                symbolFollowsZh = nextSymbolFollowsZh,
+                symbolOverridesK14 = nextSymbolOverridesK14,
+                symbolOverridesCustom = nextSymbolOverridesCustom,
+                symbolOverridesSection = nextSymbolOverridesSection,
+                bottomPunctuationZh = nextBottomPunctuationZh,
+                bottomPunctuationEn = nextBottomPunctuationEn,
+                keyGestureConfigZhDefault = nextZhDefault,
+                keyGestureConfigZhBase = nextZhBase,
+                keyGestureConfigEnBase = nextEnBase,
+                keyboardColorsConfig = nextColors,
+                keyboardShadowConfig = nextShadow,
+                keyboardKeyConfig = nextKeyConfig,
+                keyboardT9Config = nextT9Config,
+                keyboardStrokeConfig = nextStrokeConfig,
+                keyboardFontConfig = nextFontConfig,
+                schemaFontBindings = nextSchemaFontBindings,
+                buttonLayoutZh = parsedLayouts.first,
+                buttonLayoutEn = parsedLayouts.second,
+                sectionButtonLayouts = parsedSectionLayouts.first,
+                customSectionButtonLayouts = parsedSectionLayouts.second,
+                pkgSchemaButtonLayouts = nextPkgSchemaButtonLayouts,
+                pkgSchemaGestures = nextPkgSchemaGestures,
+                zhRowsBase = parsedRows.first,
+                enRowsBase = parsedRows.second,
+                mergedRows = mergedRowsMap.toMap(),
+                mergedGestureConfigs = mergedGesturesMap.toMap(),
+                sectionGeometry = nextSectionGeometry,
+                schemaSectionBindings = nextSchemaSectionBindings,
+                hasLoadedLayoutBindings = true,
+                t9GestureConfigs = nextT9Gestures,
+                strokeGestureConfigs = nextStrokeGestures,
+            )
             // 校验配置版本兼容性
             val merged = try { loadMergedConfig(context) } catch (_: YamlException) { null }
             val meta = merged?.metadata
@@ -1116,6 +1263,15 @@ object KeysConfigHelper {
                 if (!checkVersionConstraint(BuildConfig.VERSION_NAME, meta.appVersion)) {
                     Log.w(TAG, "Config requires app_version ${meta.appVersion}, current is ${BuildConfig.VERSION_NAME}")
                 }
+            }
+            com.kingzcheung.xime.ui.keyboard.AppFonts.loadCustomFonts(nextSnapshot.keyboardFontConfig)
+            synchronized(snapshotLock) {
+                publishSnapshotLocked(
+                    nextSnapshot = nextSnapshot,
+                    forceReapplySchema = true,
+                    numberRow = nextNumberRow,
+                    variant = nextCornerVariant,
+                )
             }
             _configVersion.value++
         } catch (e: Exception) {
@@ -1649,7 +1805,9 @@ object KeysConfigHelper {
 
     /** 仅供单测：直接放入各 section 的对齐参数（正常由 [loadConfig] 从 YAML 读）。 */
     internal fun setSectionGeometryForTest(geometry: Map<String, LetterGeometryOverride>) {
-        _sectionGeometry = geometry
+        synchronized(snapshotLock) {
+            _snapshot = _snapshot.copy(sectionGeometry = geometry)
+        }
     }
 
     /** 各 section 的对齐参数：custom 写了的字段覆盖内置/导入包，两边都没写的 section 不进表。 */
@@ -2071,43 +2229,46 @@ object KeysConfigHelper {
     // ── 新公开 API ──
 
     /** 获取键盘颜色配置（从 xime.yaml keyboard.colors 加载）。 */
-    fun getKeyboardColors(): KeyboardColorsConfig = keyboardColorsConfig
+    fun getKeyboardColors(): KeyboardColorsConfig = _snapshot.keyboardColorsConfig
 
     /** 获取键盘阴影配置（从 xime.yaml keyboard.shadow 加载）。 */
-    fun getKeyboardShadow(): KeyboardShadowConfig = keyboardShadowConfig
+    fun getKeyboardShadow(): KeyboardShadowConfig = _snapshot.keyboardShadowConfig
 
     /** 获取键盘按键配置（从 xime.yaml keyboard.key 加载）；圆角按主题里选的按键形状收小。 */
-    fun getKeyboardKeyConfig(): KeyboardKeyConfig = keyboardKeyConfig.let { config ->
+    fun getKeyboardKeyConfig(): KeyboardKeyConfig = _snapshot.keyboardKeyConfig.let { config ->
         val radius = com.kingzcheung.xime.ui.theme.KeyShapes.current.radius(config.cornerRadius)
         if (radius == config.cornerRadius) config else config.copy(cornerRadius = radius)
     }
 
     /** xime.yaml 配置的按键圆角，未按按键形状收小；设置页预览各形状用。 */
-    fun configuredKeyCornerRadius(): Int = keyboardKeyConfig.cornerRadius
+    fun configuredKeyCornerRadius(): Int = _snapshot.keyboardKeyConfig.cornerRadius
 
     /** 获取九键左侧快捷符号栏配置（xime.custom.yaml → xime.yaml → 内置默认值）。 */
     fun getT9SideSymbols(): List<String> =
-        keyboardT9Config.sideSymbols ?: DEFAULT_T9_SIDE_SYMBOLS
+        _snapshot.keyboardT9Config.sideSymbols ?: DEFAULT_T9_SIDE_SYMBOLS
 
     /** 获取九键数字键手势配置（xime.yaml keyboard.t9.keys，custom 键级覆盖）。
      *  键 id 为数字字符串 "1"~"9"；无配置返回 null（布局不启用滑动）。 */
-    fun getT9KeyGesture(key: String): KeyGestureConfig? = _t9GestureConfigs[key]
+    fun getT9KeyGesture(key: String): KeyGestureConfig? = _snapshot.t9GestureConfigs[key]
 
     /** 获取笔画左侧快捷符号列（keyboard.stroke.side_symbols，可自定义）。 */
     fun getStrokeSideSymbols(): List<String> =
-        keyboardStrokeConfig.sideSymbols ?: DEFAULT_STROKE_SIDE_SYMBOLS
+        _snapshot.keyboardStrokeConfig.sideSymbols ?: DEFAULT_STROKE_SIDE_SYMBOLS
 
     /** 获取笔画键手势配置（xime.yaml keyboard.stroke.keys，custom 键级覆盖）。
      *  键 id 为键面标签：一、丨、丿、丶、乛、*、分词、，、。 */
-    fun getStrokeKeyGesture(key: String): KeyGestureConfig? = _strokeGestureConfigs[key]
+    fun getStrokeKeyGesture(key: String): KeyGestureConfig? = _snapshot.strokeGestureConfigs[key]
 
     internal fun bottomPunctuationCustom(key: String, english: Boolean): Pair<String?, String?> {
-        val map = if (english) bottomPunctuationEn else bottomPunctuationZh
+        val snap = _snapshot
+        val map = if (english) snap.bottomPunctuationEn else snap.bottomPunctuationZh
         return map["up.$key"] to map["down.$key"]
     }
 
-    internal fun bottomPunctuationTap(key: String, english: Boolean): String? =
-        (if (english) bottomPunctuationEn else bottomPunctuationZh)["tap.$key"]
+    internal fun bottomPunctuationTap(key: String, english: Boolean): String? {
+        val snap = _snapshot
+        return (if (english) snap.bottomPunctuationEn else snap.bottomPunctuationZh)["tap.$key"]
+    }
 
     internal fun qwertySymbolEditorValues(context: Context, english: Boolean,
         variant: CornerVariant = cornerVariant): Map<String, String> {
@@ -2115,8 +2276,9 @@ object KeysConfigHelper {
             return qwertySymbolEditorValues(context, english = false, variant = variant)
                 .mapValues { (_, v) -> QwertySwipeSymbols.toEnglishHalfWidth(v) }
         }
+        val snap = _snapshot
         val overrides = QwertySwipeSymbols.load(context, english, variant)
-        val custom = if (english) symbolCustomEn else symbolCustomZh
+        val custom = if (english) snap.symbolCustomEn else snap.symbolCustomZh
         return buildMap {
             for (key in QwertySwipeSymbols.keys.map(Char::toString)) {
                 val gesture = QwertySwipeSymbols.apply(key, null, overrides, custom[key], english, variant = variant)!!
@@ -2141,12 +2303,72 @@ object KeysConfigHelper {
 
     internal fun fourteenSymbolEditorValues(context: Context): Map<String, String> {
         val overrides = FourteenKeySymbols.load(context)
-        val custom = _mergedGestureConfigs[InputLayout.MERGED14.id].orEmpty()
+        val custom = _snapshot.mergedGestureConfigs[InputLayout.MERGED14.id].orEmpty()
         return buildMap {
             for (key in FourteenKeySymbols.keys) {
                 val gesture = FourteenKeySymbols.apply(key, custom[key], overrides)!!
                 put("up.$key", gesture.swipeUp!!.value.ifEmpty { gesture.swipeUp.label })
                 put("down.$key", gesture.swipeDown!!.value.ifEmpty { gesture.swipeDown.label })
+            }
+        }
+    }
+
+    /** 方案自带或外部导入的扩展键盘 section（如乱序17键 qwerty_lxsq17、17键、18键）。 */
+    data class ExtraSectionLayout(
+        val section: String,
+        val displayName: String,
+        val rows: List<List<String>>,
+    )
+
+    /** 列出当前已启用或正在使用的方案绑定到的非标准扩展键盘 section，供主键盘按键设置按需展示与编辑。 */
+    internal fun availableExtraSectionLayouts(context: Context): List<ExtraSectionLayout> {
+        val snap = _snapshot
+        if (snap.mergedRows.isEmpty()) return emptyList()
+        val activeSchemas = buildSet {
+            add(SettingsPreferences.getCurrentSchema(context))
+            addAll(SchemaManager.getEnabledSchemas(context))
+        }
+        val excluded = CODE_LAYOUT_SECTIONS + setOf(
+            "qwerty",
+            "qwerty_en",
+            "qwerty_cangjie",
+            "qwerty_japanese",
+            "zhuyin",
+            InputLayout.MERGED14.id,
+        ) + LetterLayouts.sectionLayoutIds
+        val sections = linkedSetOf<String>()
+        for (schemaId in activeSchemas) {
+            if (CustomKeyboardLayouts.isCustom(schemaId)) continue
+            val sec = mergedSectionForSchema(schemaId, snap) ?: continue
+            if (sec in excluded || snap.mergedRows[sec]?.isNotEmpty() != true) continue
+            val resolved = InputProfiles.resolveLayout(sec)
+            if (resolved.kind != LayoutKind.MERGED || resolved.id == InputLayout.MERGED14.id) continue
+            sections += sec
+        }
+        return sections.mapNotNull { sec ->
+            val rows = snap.mergedRows[sec]?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val displayName = InputProfiles.resolveLayout(sec).displayName
+            ExtraSectionLayout(section = sec, displayName = displayName, rows = rows)
+        }
+    }
+
+    internal fun sectionKeyDisplayLabel(section: String, key: String): String =
+        _snapshot.mergedGestureConfigs[section]?.get(key)?.tap?.label?.takeIf { it.isNotEmpty() } ?: key.uppercase()
+
+    internal fun sectionGeometry(section: String): LetterGeometryOverride? =
+        _snapshot.sectionGeometry[section]
+
+    internal fun sectionSymbolEditorValues(context: Context, section: String): Map<String, String> {
+        val snap = _snapshot
+        val rows = snap.mergedRows[section].orEmpty()
+        val keys = SectionLayoutSymbols.keys(rows)
+        val overrides = SectionLayoutSymbols.load(context, section, rows)
+        val configured = snap.mergedGestureConfigs[section].orEmpty()
+        return buildMap {
+            for (key in keys) {
+                val gesture = MergedKeySymbols.apply(keys, key, configured[key], overrides) ?: continue
+                put("up.$key", gesture.swipeUp?.let { it.value.ifEmpty { it.label } }.orEmpty())
+                put("down.$key", gesture.swipeDown?.let { it.value.ifEmpty { it.label } }.orEmpty())
             }
         }
     }
@@ -2193,6 +2415,7 @@ object KeysConfigHelper {
 
     /** 根据输入模式获取某个按键的手势配置。 */
     fun getKeyGesture(key: String, isAsciiMode: Boolean): KeyGestureConfig? {
+        val snap = _snapshot
         val normalized = key.lowercase()
         val profile = InputProfiles.current(_activeSchemaId, isAsciiMode)
         // 英文单词方案（cyime_english）不开 ascii 也是英文键盘：用英文的按键和角标，不套中文符号（11-12 反馈）。
@@ -2213,13 +2436,13 @@ object KeysConfigHelper {
                     return config[normalized]?.copy(swipeUp = null, swipeDown = null)
                 val owner = custom?.positionLetter(normalized) ?: cornerCellOwner(normalized, letters, isAsciiMode) ?: normalized
                 val variant = cornerVariant
-                if (english && englishFollowChineseCorners) {
+                if (english && snap.englishFollowChineseCorners) {
                     val zhCustom = mergeKeyGestureFallback(
-                        symbolCustomZh[owner],
-                        _pkgSchemaGestures[_activeSchemaId]?.let { it[normalized] ?: it[owner] },
+                        snap.symbolCustomZh[owner],
+                        snap.pkgSchemaGestures[_activeSchemaId]?.let { it[normalized] ?: it[owner] },
                     )
                     val zhApplied = QwertySwipeSymbols.apply(
-                        owner, config[normalized], symbolOverridesZh[variant].orEmpty(),
+                        owner, config[normalized], snap.symbolOverridesZh[variant].orEmpty(),
                         zhCustom, english = false, variant = variant, follows = emptySet(), fullWidth = null,
                     )
                     return zhApplied?.copy(
@@ -2233,13 +2456,13 @@ object KeysConfigHelper {
                         },
                     )
                 }
-                val globalCustom = (if (english) symbolCustomEn else symbolCustomZh)[owner]
-                val pkgCustom = if (!english) _pkgSchemaGestures[_activeSchemaId]?.let { it[normalized] ?: it[owner] } else null
+                val globalCustom = (if (english) snap.symbolCustomEn else snap.symbolCustomZh)[owner]
+                val pkgCustom = if (!english) snap.pkgSchemaGestures[_activeSchemaId]?.let { it[normalized] ?: it[owner] } else null
                 val effectiveCustom = mergeKeyGestureFallback(globalCustom, pkgCustom)
                 QwertySwipeSymbols.apply(owner, config[normalized],
-                    (if (english) symbolOverridesEn else symbolOverridesZh)[variant].orEmpty(),
+                    (if (english) snap.symbolOverridesEn else snap.symbolOverridesZh)[variant].orEmpty(),
                     effectiveCustom, english, variant = variant,
-                    follows = if (english) emptySet() else symbolFollowsZh[variant].orEmpty(), fullWidth = cornerFullWidth)
+                    follows = if (english) emptySet() else snap.symbolFollowsZh[variant].orEmpty(), fullWidth = cornerFullWidth)
             }
             // 合并键（14/17/18 键、自建双字母布局）：按键的读顺序用同一张表（MergedKeySymbols），14 键可在设置页改。
             // Shift 或分体把双字母键拆成单字母时，两个字母都沿用原来那个键的角标，符号位置不跟着变。
@@ -2252,8 +2475,12 @@ object KeysConfigHelper {
                 if (owner !in keys) return config[normalized]
                 // 自建布局的手势表按旧的位置填过 swipe，不算用户写的；内置 14/17/18 键只认 xime.custom.yaml 写的。
                 val configured = config[owner]?.let { if (custom != null) it.copy(swipeUp = null, swipeDown = null) else it }
-                // 14 键和自建布局在符号设置页改的；17/18 键没有设置页。
-                val overrides = if (fourteen) symbolOverridesK14 else custom?.let { symbolOverridesCustom[it.id] }.orEmpty()
+                // 14 键、自建布局与导入/方案自带扩展 section（乱序17键、17/18键等）均支持各自独立的符号覆盖。
+                val overrides = when {
+                    fourteen -> snap.symbolOverridesK14
+                    custom != null -> snap.symbolOverridesCustom[custom.id].orEmpty()
+                    else -> _activeMergedSection?.let { snap.symbolOverridesSection[it] }.orEmpty()
+                }
                 val symbols = MergedKeySymbols.apply(keys, owner, configured, overrides)
                 if (owner == normalized) symbols
                 else (config[normalized] ?: KeyGestureConfig()).copy(swipeUp = symbols?.swipeUp, swipeDown = symbols?.swipeDown)
@@ -2349,11 +2576,6 @@ object KeysConfigHelper {
     /** 获取下滑动作类型 */
     fun getSwipeDownAction(key: String, isAsciiMode: Boolean = false): GestureAction? {
         return getKeyGesture(key, isAsciiMode)?.swipeDown?.action
-    }
-
-    /** 获取下滑显示位置：key（按键上）或 bubble（气泡） */
-    fun getSwipeDownDisplay(key: String, isAsciiMode: Boolean = false): DisplayMode {
-        return getKeyGesture(key, isAsciiMode)?.swipeDown?.display ?: DisplayMode.BOTH
     }
 
     /** 获取上滑显示位置：key（按键上）或 bubble（气泡） */

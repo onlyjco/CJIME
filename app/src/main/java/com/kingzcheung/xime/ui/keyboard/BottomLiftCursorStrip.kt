@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.luminance
@@ -90,9 +91,10 @@ private const val BOTTOM_LIFT_SLIDER_TOUCH_GUARD_MS = 65L
 private const val BOTTOM_LIFT_SLIDER_FADE_IN_MS = 160
 private const val BOTTOM_LIFT_SLIDER_FADE_OUT_MS = 160
 private const val BOTTOM_LIFT_EDGE_ZONE_DP = 28f
+private const val BOTTOM_LIFT_EDGE_OVERSHOOT_SPAN_DP = 40f
 private const val BOTTOM_LIFT_EDGE_INITIAL_DELAY_MS = 180L
-private const val BOTTOM_LIFT_EDGE_INTERVAL_MS = 95L
-private const val BOTTOM_LIFT_EDGE_FAST_INTERVAL_MS = 55L
+private const val BOTTOM_LIFT_EDGE_SLOW_INTERVAL_MS = 135L
+private const val BOTTOM_LIFT_EDGE_FAST_INTERVAL_MS = 45L
 
 private enum class BottomLiftSliderPhase { HIDDEN, TOUCHING, ACTIVE }
 
@@ -118,6 +120,7 @@ internal fun BottomLiftAction.longPressHint(languageKeyImePicker: Boolean): Stri
     BottomLiftAction.LANGUAGE -> if (languageKeyImePicker) "长按切换系统输入法" else "长按切换语言列表"
     BottomLiftAction.CLIPBOARD -> "长按进入常用语"
     BottomLiftAction.VOICE -> "长按切换连续语音"
+    BottomLiftAction.DARK_MODE -> "长按恢复跟随系统"
     else -> null
 }
 
@@ -161,6 +164,7 @@ internal fun BottomLiftSpacer(
     onToggleContinuousVoice: (() -> Unit)? = null,
     onHideKeyboard: (() -> Unit)? = null,
     onToolbarAction: ((ToolbarButton) -> Unit)? = null,
+    onResetDarkMode: (() -> Unit)? = null,
     onLeftButtonBounds: ((Rect) -> Unit)? = null,
     onRightButtonBounds: ((Rect) -> Unit)? = null,
 ) {
@@ -216,12 +220,13 @@ internal fun BottomLiftSpacer(
         else -> {
             val btn = action.toolbarButton
             if (btn != null && onToolbarAction != null) {
+                val darkModeReset = if (action == BottomLiftAction.DARK_MODE) onResetDarkMode else null
                 ResolvedBottomLiftSlot(
                     icon = btn.icon,
                     contentDescription = action.label,
                     testTag = "bottom-lift-$sideTag-${action.id}",
-                    longPressTimeoutMillis = null,
-                    onLongClick = null,
+                    longPressTimeoutMillis = if (darkModeReset != null) BOTTOM_LIFT_ACTION_LONG_PRESS_MS else null,
+                    onLongClick = darkModeReset?.let { reset -> { _: Rect -> reset() } },
                     onClick = { onToolbarAction(btn) },
                 )
             } else null
@@ -515,26 +520,11 @@ private fun BottomLiftCursorSliderOverlay(
             }
         }
 
-        // 长按拖选外圈微光（触边时不绘制脉冲背景框，避免闪烁）
-        if (selecting) {
-            val haloExpand = 3.dp.toPx()
-            drawRoundRect(
-                color = accentColor.copy(alpha = 0.22f),
-                topLeft = Offset(thumbCx - halfThumb - haloExpand, cy - thumbH / 2f - haloExpand),
-                size = Size(thumbW + haloExpand * 2f, thumbH + haloExpand * 2f),
-                cornerRadius = CornerRadius((thumbH + haloExpand * 2f) / 2f, (thumbH + haloExpand * 2f) / 2f),
-            )
-        }
+        val pillLeft = thumbCx - halfThumb
+        val pillRight = thumbCx + halfThumb
 
-        // 滑块胶囊本体
-        drawRoundRect(
-            color = accentColor,
-            topLeft = Offset(thumbCx - halfThumb, cy - thumbH / 2f),
-            size = Size(thumbW, thumbH),
-            cornerRadius = CornerRadius(thumbH / 2f, thumbH / 2f),
-        )
-
-        // 触边持续移动方向微标（« / »）
+        // 触边持续移动方向微标（« / »）：绘制在滑块下方并裁切到胶囊外侧可见轨段，
+        // 拉到头时由胶囊完整盖住，不在边缘或圆角处露出。
         if (edgeDir != 0) {
             val chevronH = 3.2.dp.toPx()
             val chevronW = 2.6.dp.toPx()
@@ -550,16 +540,39 @@ private fun BottomLiftCursorSliderOverlay(
                 }
                 drawPath(path = path, color = cueColor, style = stroke)
             }
-            if (edgeDir < 0) {
-                val baseX = (thumbCx - halfThumb - 5.dp.toPx()).coerceAtLeast(3.dp.toPx())
-                drawChevron(baseX, -1)
-                drawChevron(baseX - 4.dp.toPx(), -1)
-            } else {
-                val baseX = (thumbCx + halfThumb + 5.dp.toPx()).coerceAtMost(w - 3.dp.toPx())
-                drawChevron(baseX, 1)
-                drawChevron(baseX + 4.dp.toPx(), 1)
+            if (edgeDir < 0 && pillLeft > strokeW) {
+                clipRect(left = 0f, top = 0f, right = pillLeft, bottom = size.height) {
+                    val outerTipX = 2.dp.toPx()
+                    drawChevron(outerTipX, -1)
+                    drawChevron(outerTipX + 4.dp.toPx(), -1)
+                }
+            } else if (edgeDir > 0 && pillRight < w - strokeW) {
+                clipRect(left = pillRight, top = 0f, right = w, bottom = size.height) {
+                    val outerTipX = w - 2.dp.toPx()
+                    drawChevron(outerTipX, 1)
+                    drawChevron(outerTipX - 4.dp.toPx(), 1)
+                }
             }
         }
+
+        // 长按拖选外圈微光（触边时不绘制脉冲背景框，避免闪烁）
+        if (selecting) {
+            val haloExpand = 3.dp.toPx()
+            drawRoundRect(
+                color = accentColor.copy(alpha = 0.22f),
+                topLeft = Offset(pillLeft - haloExpand, cy - thumbH / 2f - haloExpand),
+                size = Size(thumbW + haloExpand * 2f, thumbH + haloExpand * 2f),
+                cornerRadius = CornerRadius((thumbH + haloExpand * 2f) / 2f, (thumbH + haloExpand * 2f) / 2f),
+            )
+        }
+
+        // 滑块胶囊本体
+        drawRoundRect(
+            color = accentColor,
+            topLeft = Offset(pillLeft, cy - thumbH / 2f),
+            size = Size(thumbW, thumbH),
+            cornerRadius = CornerRadius(thumbH / 2f, thumbH / 2f),
+        )
     }
 }
 
@@ -587,6 +600,7 @@ private fun rememberBottomLiftCursorModifier(
         val excludedSidePx = excludedSideDp.toPx()
         val trackInsetPx = trackInsetDp.toPx()
         val edgeZonePxRaw = BOTTOM_LIFT_EDGE_ZONE_DP.dp.toPx()
+        val overshootSpanPx = BOTTOM_LIFT_EDGE_OVERSHOOT_SPAN_DP.dp.toPx()
         coroutineScope {
             val gestureScope = this
             awaitEachGesture {
@@ -603,6 +617,7 @@ private fun rememberBottomLiftCursorModifier(
                 var movedLeft = false
                 var movedRight = false
                 var currentEdgeDir = 0
+                var edgeDepthFraction = 0f
                 var edgeRepeatJob: Job? = null
                 fun updateEdgeRepeat(desiredDir: Int) {
                     if (desiredDir == currentEdgeDir) return
@@ -613,12 +628,14 @@ private fun rememberBottomLiftCursorModifier(
                     if (desiredDir != 0) {
                         edgeRepeatJob = gestureScope.launch {
                             delay(BOTTOM_LIFT_EDGE_INITIAL_DELAY_MS)
-                            var stepCount = 0
                             while (true) {
                                 currentMove(desiredDir)
                                 SpaceAfterCursorGuard.mark(android.os.SystemClock.uptimeMillis())
-                                stepCount++
-                                delay(if (stepCount >= 8) BOTTOM_LIFT_EDGE_FAST_INTERVAL_MS else BOTTOM_LIFT_EDGE_INTERVAL_MS)
+                                val intervalMs = (BOTTOM_LIFT_EDGE_SLOW_INTERVAL_MS -
+                                    (BOTTOM_LIFT_EDGE_SLOW_INTERVAL_MS - BOTTOM_LIFT_EDGE_FAST_INTERVAL_MS) * edgeDepthFraction)
+                                    .toLong()
+                                    .coerceIn(BOTTOM_LIFT_EDGE_FAST_INTERVAL_MS, BOTTOM_LIFT_EDGE_SLOW_INTERVAL_MS)
+                                delay(intervalMs)
                             }
                         }
                     }
@@ -626,6 +643,7 @@ private fun rememberBottomLiftCursorModifier(
 
                 val steps = CursorStepAccumulator(fallbackStepPx)
                 var lastX = down.position.x
+                var lastClampedX = down.position.x.coerceIn(trackStartPx, trackEndPx)
                 val inCenterBlankZone = excludedSidePx <= 0f ||
                     (down.position.x > excludedSidePx && down.position.x < size.width - excludedSidePx)
                 if (inCenterBlankZone) {
@@ -642,6 +660,7 @@ private fun rememberBottomLiftCursorModifier(
                             active = true
                             holdSelecting = true
                             lastX = down.position.x
+                            lastClampedX = down.position.x.coerceIn(trackStartPx, trackEndPx)
                             val startFrac = fractionFor(down.position.x)
                             sliderState.fraction = startFrac
                             sliderState.anchorFraction = startFrac
@@ -682,6 +701,7 @@ private fun rememberBottomLiftCursorModifier(
                             holdJob?.cancel()
                             active = true
                             lastX = change.position.x
+                            lastClampedX = change.position.x.coerceIn(trackStartPx, trackEndPx)
                             if (dx < 0f) movedLeft = true else if (dx > 0f) movedRight = true
                             sliderState.fraction = fractionFor(change.position.x)
                             sliderState.anchorFraction = null
@@ -691,23 +711,47 @@ private fun rememberBottomLiftCursorModifier(
                             CursorLineMetrics.request()
                         }
                         change.consume()
-                        val deltaX = change.position.x - lastX
+                        val rawX = change.position.x
+                        val deltaX = rawX - lastX
+                        val clampedX = rawX.coerceIn(trackStartPx, trackEndPx)
+                        val trackDeltaX = clampedX - lastClampedX
                         if (deltaX < -1f) movedLeft = true else if (deltaX > 1f) movedRight = true
-                        sliderState.fraction = fractionFor(change.position.x)
+                        sliderState.fraction = fractionFor(rawX)
                         steps.stepPx = lineCursorStepPx(rootView.width / 2f, prefs.cursorSwipeLines,
                             CursorLineMetrics.charsPerLine, fallbackStepPx, cursorUnitPx)
-                        val n = steps.move(deltaX)
-                        lastX = change.position.x
+                        val prevEdgeDir = currentEdgeDir
+                        val desiredEdge = when {
+                            prevEdgeDir == -1 && rawX <= trackStartPx + edgeZonePx -> -1
+                            prevEdgeDir == 1 && rawX >= trackEndPx - edgeZonePx -> 1
+                            rawX <= trackStartPx + edgeZonePx && movedLeft -> -1
+                            rawX >= trackEndPx - edgeZonePx && movedRight -> 1
+                            else -> 0
+                        }
+                        val rampSpanPx = (edgeZonePx + overshootSpanPx).coerceAtLeast(1f)
+                        edgeDepthFraction = when (desiredEdge) {
+                            -1 -> (((trackStartPx + edgeZonePx) - rawX).coerceAtLeast(0f) / rampSpanPx).coerceIn(0f, 1f)
+                            1 -> ((rawX - (trackEndPx - edgeZonePx)).coerceAtLeast(0f) / rampSpanPx).coerceIn(0f, 1f)
+                            else -> 0f
+                        }
+                        updateEdgeRepeat(desiredEdge)
+                        // 触边连发区（含超出限位及边缘带内）微回拉时禁止触发反向步进，只通过 edgeDepthFraction 平滑降速；
+                        // 真正退回中间轨时清空步进余量，随后再恢复 1:1 反向跟手移动。
+                        val manualDelta = when {
+                            desiredEdge == -1 -> trackDeltaX.coerceAtMost(0f)
+                            desiredEdge == 1 -> trackDeltaX.coerceAtLeast(0f)
+                            prevEdgeDir != 0 -> {
+                                steps.reset()
+                                0f
+                            }
+                            else -> trackDeltaX
+                        }
+                        val n = if (manualDelta != 0f) steps.move(manualDelta) else 0
+                        lastX = rawX
+                        lastClampedX = clampedX
                         if (n != 0) {
                             currentMove(n)
                             SpaceAfterCursorGuard.mark(change.uptimeMillis)
                         }
-                        val desiredEdge = when {
-                            change.position.x <= trackStartPx + edgeZonePx && movedLeft -> -1
-                            change.position.x >= trackEndPx - edgeZonePx && movedRight -> 1
-                            else -> 0
-                        }
-                        updateEdgeRepeat(desiredEdge)
                     }
                 } finally {
                     holdJob?.cancel()

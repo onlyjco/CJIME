@@ -36,5 +36,8 @@ class SmartPunctuationTest {
         assertEquals("中文", SmartPunctuation.toHalfWidth("中文"))
         assertEquals("a", SmartPunctuation.toHalfWidth("a"))
         assertEquals(".", SmartPunctuation.toHalfWidth("."))
+        // 顿号保持原样，不转为反斜杠 \
+        assertEquals("、", SmartPunctuation.toHalfWidth("、"))
+        assertEquals("､", SmartPunctuation.toHalfWidth("､"))
     }
 }

@@ -66,4 +66,39 @@ class LostInlineSpanTest {
             assertEquals(scenario, -1, BaseInputConnection.getComposingSpanStart(host.editable!!))
         }
     }
+
+    @Test fun rangeSelectionAndDetachedHostSpanReportDetachedWhileStalePreservesFlag() {
+        // 1. 框选编码内一段字符（如选中 wo'g's'n'jie 中的 '）：宿主已丢弃组合区且为范围选区，
+        // 必须返回 Detached 通知引擎结束组字，禁止后续 setComposingText 把整段编码插回正文。
+        val rangeHost = Host()
+        val rangeTracker = compose(rangeHost)
+        rangeHost.setSelection(5, 6)
+        assertEquals(
+            InlineLostSpanResult.Detached,
+            rangeTracker.inspectAndRestoreLostSpan(rangeHost, 5, 6, -1, -1),
+        )
+
+        // 2. 光标移到编码外部并丢弃组合区 -> Detached
+        val outsideHost = Host()
+        val outsideTracker = compose(outsideHost)
+        outsideHost.setSelection(0, 0)
+        assertEquals(
+            InlineLostSpanResult.Detached,
+            outsideTracker.inspectAndRestoreLostSpan(outsideHost, 0, 0, -1, -1),
+        )
+
+        // 3. 延迟旧回调（Stale）不得提前消费 hostReportedSpan，紧随其后的真实回调仍可恢复或脱离
+        val staleHost = Host()
+        val staleTracker = compose(staleHost)
+        staleHost.setSelection(6, 6)
+        assertEquals(
+            InlineLostSpanResult.Stale,
+            staleTracker.inspectAndRestoreLostSpan(staleHost, 5, 5, -1, -1),
+        )
+        assertTrue(staleTracker.hasLostSpan(-1, -1))
+        assertEquals(
+            InlineLostSpanResult.Restored(DetachedComposition(1, 1 + code.length)),
+            staleTracker.inspectAndRestoreLostSpan(staleHost, 6, 6, -1, -1),
+        )
+    }
 }

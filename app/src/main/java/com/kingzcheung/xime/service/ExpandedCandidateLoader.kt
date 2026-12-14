@@ -35,17 +35,38 @@ internal class ExpandedCandidateLoader(
         val id = request
         job = scope.launch {
             val candidates = ArrayList(initial)
+            var singleCharCount = candidates.count { it.text.isSingleCharacter() }
             var published = candidates.size
             while (id == request && isCurrent()) {
-                val limit = readLimit(candidates, singleCharacters())
+                val singleMode = singleCharacters()
+                val limit = readLimit(candidates.size, singleCharCount, singleMode)
                 if (candidates.size >= limit) break
                 val count = minOf(BATCH_SIZE, limit - candidates.size)
-                val batch = withContext(worker) { readBatch(revision, candidates.size, count) } ?: return@launch
+                val batch = withContext(worker) { readBatch(revision, candidates.size, count) }
+                if (batch == null) {
+                    if (published != candidates.size && id == request && isCurrent()) publish(candidates.toList())
+                    return@launch
+                }
                 if (id != request || !isCurrent()) return@launch
                 candidates.addAll(batch)
+                var batchHasSingle = false
+                for (c in batch) {
+                    if (c.text.isSingleCharacter()) {
+                        singleCharCount++
+                        batchHasSingle = true
+                    }
+                }
                 val ended = batch.size < count
-                // 往后找单字时只在读到单字或读完时刷新，不为几十批词组反复重排展开页。
-                if (candidates.size <= MAX_CANDIDATES || ended || batch.any { it.text.isSingleCharacter() }) {
+                val reachedCurrentLimit = candidates.size >= readLimit(candidates.size, singleCharCount, singleMode)
+                // 首批 64 项立即发布保首屏速度；后续在 MAX_CANDIDATES 内按 COALESCE_STRIDE 合并发布，
+                // 避免 500 项触发 8 次全量拷贝与展开页全表重排；单字深搜仍只在读到单字或结束时刷新。
+                val shouldPublish = when {
+                    ended || reachedCurrentLimit -> true
+                    published == 0 -> true
+                    candidates.size <= MAX_CANDIDATES -> candidates.size - published >= COALESCE_STRIDE
+                    else -> batchHasSingle
+                }
+                if (shouldPublish) {
                     publish(candidates.toList())
                     published = candidates.size
                 }
@@ -57,14 +78,17 @@ internal class ExpandedCandidateLoader(
 
     companion object {
         const val BATCH_SIZE = 64
+        const val COALESCE_STRIDE = 192
         const val MAX_CANDIDATES = 500
         const val SINGLE_CHARACTER_TARGET = 30
         const val SINGLE_CHARACTER_SEARCH_LIMIT = 6000
 
         /** 平时读到 [MAX_CANDIDATES]；「单字」开着且单字不够时放宽到 [SINGLE_CHARACTER_SEARCH_LIMIT]。 */
         fun readLimit(candidates: List<RimeCandidate>, singleCharacters: Boolean): Int =
-            if (singleCharacters && candidates.size >= MAX_CANDIDATES &&
-                candidates.count { it.text.isSingleCharacter() } < SINGLE_CHARACTER_TARGET
-            ) SINGLE_CHARACTER_SEARCH_LIMIT else MAX_CANDIDATES
+            readLimit(candidates.size, candidates.count { it.text.isSingleCharacter() }, singleCharacters)
+
+        private fun readLimit(size: Int, singleCharCount: Int, singleCharacters: Boolean): Int =
+            if (singleCharacters && size >= MAX_CANDIDATES && singleCharCount < SINGLE_CHARACTER_TARGET)
+                SINGLE_CHARACTER_SEARCH_LIMIT else MAX_CANDIDATES
     }
 }

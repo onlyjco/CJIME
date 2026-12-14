@@ -11,7 +11,7 @@ class SymbolSwipeDistanceTest {
     }
 
     @Test fun clampsAndSnapsToFourDpSteps() {
-        assertEquals(30f, normalizeSymbolSwipeDistance(10f), 0f)
+        assertEquals(20f, normalizeSymbolSwipeDistance(10f), 0f)
         assertEquals(90f, normalizeSymbolSwipeDistance(200f), 0f)
         assertEquals(62f, normalizeSymbolSwipeDistance(61f), 0f)
         assertEquals(50f, normalizeSymbolSwipeDistance(Float.NaN), 0f)

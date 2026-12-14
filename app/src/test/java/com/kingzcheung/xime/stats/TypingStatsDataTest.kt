@@ -105,6 +105,16 @@ class TypingStatsDataTest {
         assertEquals(2.4, data.keysPerChar()!!, 1e-9)
         data.add(1, Day.ACTIVE_MS, 60_000); data.add(1, Day.ACTIVE_CHARS, 75)
         assertEquals(75L, data.speed(1))
+        // 即使 bestSpeed 尚未记录或低于今日平均速度，展示最快也不应低于今日速度
+        assertEquals(75L, data.displayBestSpeed(1))
+        data.bestSpeed = 50L
+        assertEquals(75L, data.displayBestSpeed(1))
+        data.bestSpeed = 110L
+        assertEquals(110L, data.displayBestSpeed(1))
+        // 20 秒连续打字满 20 字可直接结算单段速度（不被 speedOf 30 秒门槛吞掉）
+        assertEquals(90L, TypingStatsData.burstSpeedOf(30, 20_000))
+        assertNull(TypingStatsData.burstSpeedOf(19, 20_000))
+        assertNull(TypingStatsData.burstSpeedOf(30, 19_999))
     }
 
     @Test

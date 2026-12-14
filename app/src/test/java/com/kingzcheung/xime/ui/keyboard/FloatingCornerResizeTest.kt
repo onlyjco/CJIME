@@ -48,6 +48,36 @@ class FloatingCornerResizeTest {
         assertEquals(null, card.cornerHandleRect(ResizeHandle.TOP, 24f, 12f))
     }
 
+    @Test fun fullWidthCardExpandsCornerHandleInwardSoEdgesStayGrabbable() {
+        val fullWidth = ResizeRect(0f, 300f, 400f, 600f)
+        val topLeft = fullWidth.cornerHandleRect(
+            ResizeHandle.TOP_LEFT,
+            outsidePx = 24f,
+            insidePx = 12f,
+            hostWidthPx = 400f,
+            hostHeightPx = 800f,
+            maxExtraInsidePx = 20f,
+        )!!
+        val topRight = fullWidth.cornerHandleRect(
+            ResizeHandle.TOP_RIGHT,
+            outsidePx = 24f,
+            insidePx = 12f,
+            hostWidthPx = 400f,
+            hostHeightPx = 800f,
+            maxExtraInsidePx = 20f,
+        )!!
+        // 左/右外露区完全被屏幕裁切时，热区向内补偿到 12+20=32px 且紧贴屏幕内沿，不再掉出屏幕外。
+        assertEquals(0f, topLeft.left, 0.01f)
+        assertEquals(32f, topLeft.right, 0.01f)
+        assertEquals(276f, topLeft.top, 0.01f)
+        assertEquals(312f, topLeft.bottom, 0.01f)
+
+        assertEquals(368f, topRight.left, 0.01f)
+        assertEquals(400f, topRight.right, 0.01f)
+        assertEquals(276f, topRight.top, 0.01f)
+        assertEquals(312f, topRight.bottom, 0.01f)
+    }
+
     private fun limits(start: ResizeRect, density: Float = 1f) = floatingCornerResizeLimits(start,
         600f * density, 800f * density, 0f, 600, false, density)
 

@@ -22,6 +22,7 @@ class ExpandedCandidateLoaderTest {
         assertEquals(listOf(0,64,128,192,256,320,384,448), offsets.map { it.first })
         assertEquals(52, offsets.last().second)
         assertEquals(64, publications.first().size)
+        assertTrue("500 项应合并发布（<= 4 次而非 8 次），实际=${publications.size}", publications.size <= 4)
         assertEquals((0 until 500).map(Int::toString), publications.last().map { it.text })
     }
     // 11-11：长编码的单字排在几百个词组后面。「单字」开着时读满 500 个还没单字就接着往后读。
@@ -95,5 +96,20 @@ class ExpandedCandidateLoaderTest {
         advanceUntilIdle()
         assertEquals(listOf(2L), revisions)
         assertEquals(listOf(emptyList<RimeCandidate>()), publications)
+    }
+
+    @Test fun nullBatchMidLoadFlushesAlreadyBufferedCandidatesBeforeStopping() = runTest {
+        val publications = mutableListOf<List<RimeCandidate>>()
+        val loader = ExpandedCandidateLoader(this, StandardTestDispatcher(testScheduler)) { _, offset, count ->
+            when {
+                offset == 0 -> List(count) { RimeCandidate("c$it", "") }
+                offset == 64 -> List(count) { RimeCandidate("c${64 + it}", "") }
+                else -> null
+            }
+        }
+        loader.load(9, { true }, publish = publications::add)
+        advanceUntilIdle()
+        // 首批 64 发布后，第二批 64 因 COALESCE_STRIDE=192 暂存，第三批返回 null 时必须先把已读 128 项发布出来
+        assertEquals(128, publications.last().size)
     }
 }

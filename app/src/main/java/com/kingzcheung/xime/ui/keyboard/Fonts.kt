@@ -9,6 +9,12 @@ import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import com.kingzcheung.xime.settings.KeyboardFontConfig
@@ -68,6 +74,10 @@ object AppFonts {
     private var _keyLabelFontFamily: FontFamily? = null
     private var _candidateFontFamily: FontFamily? = null
     private var _commentFontFamily: FontFamily? = null
+    private var _keyFontIsColor: Boolean = false
+    private var _keyLabelFontIsColor: Boolean = false
+    private var _candidateFontIsColor: Boolean = false
+    private var _commentFontIsColor: Boolean = false
     private var _keyBoldTypeface: Typeface? = null
 
     /** 按键主字 Typeface */
@@ -120,6 +130,34 @@ object AppFonts {
             return _commentFontFamily ?: FontFamily.Default
         }
 
+    /** 当前按键主字是否使用彩色字体（COLR/CPAL/SVG/CBDT/sbix）。 */
+    val keyFontIsColor: Boolean
+        get() {
+            @Suppress("UNUSED_VARIABLE") val rev = fontRevision
+            return _keyFontIsColor
+        }
+
+    /** 当前角标/字根是否使用彩色字体。 */
+    val keyLabelFontIsColor: Boolean
+        get() {
+            @Suppress("UNUSED_VARIABLE") val rev = fontRevision
+            return _keyLabelFontIsColor
+        }
+
+    /** 当前候选词是否使用彩色字体。 */
+    val candidateFontIsColor: Boolean
+        get() {
+            @Suppress("UNUSED_VARIABLE") val rev = fontRevision
+            return _candidateFontIsColor
+        }
+
+    /** 当前注释是否使用彩色字体。 */
+    val commentFontIsColor: Boolean
+        get() {
+            @Suppress("UNUSED_VARIABLE") val rev = fontRevision
+            return _commentFontIsColor
+        }
+
     fun initialize(context: Context) {
         if (initialized) return
         initialized = true
@@ -135,6 +173,199 @@ object AppFonts {
         rebuildEffectiveFonts(forceReload = false)
     }
 
+    private val asyncApplyGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** 不可变字体构建结果，可在 IO 线程构造后在主线程按最新代次一次发布。 */
+    internal data class PreparedEffectiveFonts(
+        val signature: String,
+        val schemaId: String,
+        val binding: SchemaFontBinding?,
+        val studioKeyFontName: String?,
+        val studioKeyLabelFontName: String?,
+        val studioCandidateFontName: String?,
+        val studioCommentFontName: String?,
+        val keyPair: Pair<Typeface, FontFamily>?,
+        val keyLabelPair: Pair<Typeface, FontFamily>?,
+        val candPair: Pair<Typeface, FontFamily>?,
+        val commentPair: Pair<Typeface, FontFamily>?,
+        val keyFontIsColor: Boolean,
+        val keyLabelFontIsColor: Boolean,
+        val candidateFontIsColor: Boolean,
+        val commentFontIsColor: Boolean,
+        val logSummary: String,
+    )
+
+    private fun computeSignature(
+        schemaId: String,
+        binding: SchemaFontBinding?,
+        keyName: String?,
+        keyLabelName: String?,
+        candName: String?,
+        commentName: String?,
+    ): String {
+        val explicit = binding?.explicit
+        val bundled = binding?.bundledFonts.orEmpty()
+        return buildString {
+            append(globalFontConfig.hashCode()).append('|')
+            append(schemaId).append('|')
+            append(explicit?.keyFont.orEmpty()).append(',')
+            append(explicit?.keyLabelFont.orEmpty()).append(',')
+            append(explicit?.candidateFont.orEmpty()).append(',')
+            append(explicit?.commentFont.orEmpty()).append('|')
+            append(bundled.joinToString(",")).append('|')
+            append(keyName.orEmpty()).append(',')
+            append(keyLabelName.orEmpty()).append(',')
+            append(candName.orEmpty()).append(',')
+            append(commentName.orEmpty())
+        }
+    }
+
+    /**
+     * 合并「当前方案字体 + 视觉工坊覆盖」并优先在后台 IO 线程构造，主线程按最新代次一次发布：
+     * - 签名已命中时直接短路（热弹盘 0 开销、不闪变）；
+     * - 全空默认字体直接主线程零开销落地，不增加协程等待；
+     * - 有自定义或字根字体时把文件检查、Typeface 构造与彩色字体探测放到 IO 线程。
+     */
+    suspend fun syncEffectiveFontsAsync(
+        schemaId: String,
+        binding: SchemaFontBinding?,
+        keyFontFile: String?,
+        candidateFontFile: String?,
+        commentFontFile: String?,
+        keyLabelFontFile: String? = null,
+    ) {
+        if (!initialized) return
+        val effectiveSchemaId = schemaId.ifEmpty { activeSchemaId }
+        val effectiveBinding = if (schemaId.isNotEmpty()) binding else activeSchemaBinding
+        val normKey = keyFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        val normKeyLabel = keyLabelFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        val normCand = candidateFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        val normComment = commentFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        val sig = computeSignature(effectiveSchemaId, effectiveBinding, normKey, normKeyLabel, normCand, normComment)
+        if (sig == lastAppliedSignature) return
+        val gen = asyncApplyGeneration.incrementAndGet()
+        val hasAnyCustom = normKey != null || normKeyLabel != null || normCand != null || normComment != null ||
+            effectiveBinding?.explicit != null || !effectiveBinding?.bundledFonts.isNullOrEmpty() ||
+            !globalFontConfig.keyFont.isNullOrBlank() || !globalFontConfig.keyLabelFont.isNullOrBlank() ||
+            !globalFontConfig.candidateFont.isNullOrBlank() || !globalFontConfig.commentFont.isNullOrBlank()
+        val prepared = if (!hasAnyCustom) {
+            PreparedEffectiveFonts(
+                signature = sig,
+                schemaId = effectiveSchemaId,
+                binding = effectiveBinding,
+                studioKeyFontName = null,
+                studioKeyLabelFontName = null,
+                studioCandidateFontName = null,
+                studioCommentFontName = null,
+                keyPair = null,
+                keyLabelPair = null,
+                candPair = null,
+                commentPair = null,
+                keyFontIsColor = false,
+                keyLabelFontIsColor = false,
+                candidateFontIsColor = false,
+                commentFontIsColor = false,
+                logSummary = "schema=$effectiveSchemaId, default",
+            )
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                prepareEffectiveFonts(
+                    sig = sig,
+                    schemaId = effectiveSchemaId,
+                    binding = effectiveBinding,
+                    keyName = normKey,
+                    keyLabelName = normKeyLabel,
+                    candName = normCand,
+                    commentName = normComment,
+                    forceReload = false,
+                )
+            }
+        }
+        if (gen != asyncApplyGeneration.get()) return
+        publishPreparedFonts(prepared)
+    }
+
+    private fun prepareEffectiveFonts(
+        sig: String,
+        schemaId: String,
+        binding: SchemaFontBinding?,
+        keyName: String?,
+        keyLabelName: String?,
+        candName: String?,
+        commentName: String?,
+        forceReload: Boolean,
+    ): PreparedEffectiveFonts {
+        if (forceReload) {
+            synchronized(chainCache) { chainCache.evictAll() }
+        }
+        val explicit = binding?.explicit
+        val bundled = binding?.bundledFonts.orEmpty()
+        val bundledFiles = bundled.mapNotNull { resolveExistingRimeFont(it) }
+
+        val keyPrimary = resolveStudioFont(keyName)
+            ?: resolveExistingRimeFont(explicit?.keyFont)
+            ?: resolveExistingRimeFont(globalFontConfig.keyFont)
+        val keyLabelPrimary = resolveStudioFont(keyLabelName)
+            ?: resolveExistingRimeFont(explicit?.keyLabelFont)
+            ?: resolveExistingRimeFont(globalFontConfig.keyLabelFont)
+        val candPrimary = resolveStudioFont(candName)
+            ?: resolveExistingRimeFont(explicit?.candidateFont)
+            ?: resolveExistingRimeFont(globalFontConfig.candidateFont)
+        val commentPrimary = resolveStudioFont(commentName)
+            ?: resolveExistingRimeFont(explicit?.commentFont)
+            ?: resolveExistingRimeFont(globalFontConfig.commentFont)
+
+        val keyPair = buildSlotFont(primary = keyPrimary, fallbacks = bundledFiles, includeChaiPua = false)
+        val keyLabelPair = buildSlotFont(primary = keyLabelPrimary, fallbacks = bundledFiles, includeChaiPua = true)
+        val candPair = buildSlotFont(primary = candPrimary, fallbacks = bundledFiles, includeChaiPua = false)
+        val commentPair = buildSlotFont(primary = commentPrimary, fallbacks = bundledFiles, includeChaiPua = true)
+
+        return PreparedEffectiveFonts(
+            signature = sig,
+            schemaId = schemaId,
+            binding = binding,
+            studioKeyFontName = keyName,
+            studioKeyLabelFontName = keyLabelName,
+            studioCandidateFontName = candName,
+            studioCommentFontName = commentName,
+            keyPair = keyPair,
+            keyLabelPair = keyLabelPair,
+            candPair = candPair,
+            commentPair = commentPair,
+            keyFontIsColor = StudioFontManager.isColorFontFile(keyPrimary),
+            keyLabelFontIsColor = StudioFontManager.isColorFontFile(keyLabelPrimary),
+            candidateFontIsColor = StudioFontManager.isColorFontFile(candPrimary),
+            commentFontIsColor = StudioFontManager.isColorFontFile(commentPrimary),
+            logSummary = "schema=$schemaId, key=${keyPrimary?.name}, label=${keyLabelPrimary?.name}, " +
+                "cand=${candPrimary?.name}, comment=${commentPrimary?.name}, bundled=${bundledFiles.map { it.name }}",
+        )
+    }
+
+    private fun publishPreparedFonts(prepared: PreparedEffectiveFonts) {
+        activeSchemaId = prepared.schemaId
+        activeSchemaBinding = prepared.binding
+        studioKeyFontName = prepared.studioKeyFontName
+        studioKeyLabelFontName = prepared.studioKeyLabelFontName
+        studioCandidateFontName = prepared.studioCandidateFontName
+        studioCommentFontName = prepared.studioCommentFontName
+        lastAppliedSignature = prepared.signature
+        _keyTypeface = prepared.keyPair?.first
+        _keyFontFamily = prepared.keyPair?.second
+        _keyLabelTypeface = prepared.keyLabelPair?.first
+        _keyLabelFontFamily = prepared.keyLabelPair?.second
+        _candidateTypeface = prepared.candPair?.first
+        _candidateFontFamily = prepared.candPair?.second
+        _commentTypeface = prepared.commentPair?.first
+        _commentFontFamily = prepared.commentPair?.second
+        _keyFontIsColor = prepared.keyFontIsColor
+        _keyLabelFontIsColor = prepared.keyLabelFontIsColor
+        _candidateFontIsColor = prepared.candidateFontIsColor
+        _commentFontIsColor = prepared.commentFontIsColor
+        _keyBoldTypeface = null
+        fontRevision++
+        Log.d(TAG, "Effective fonts updated: ${prepared.logSummary}")
+    }
+
     /**
      * 按当前激活方案切换其所属方案包自带的字体配置与 `rime/fonts/` 字根字体回退链。
      * 内置拼音/双拼/英文等无自定义字体的方案传 null，直接回退零开销默认路径。
@@ -142,6 +373,7 @@ object AppFonts {
     fun setActiveSchemaFonts(schemaId: String, binding: SchemaFontBinding?) {
         if (!initialized) return
         if (schemaId == activeSchemaId && binding == activeSchemaBinding) return
+        asyncApplyGeneration.incrementAndGet()
         activeSchemaId = schemaId
         activeSchemaBinding = binding
         rebuildEffectiveFonts(forceReload = false)
@@ -159,6 +391,7 @@ object AppFonts {
         forceReload: Boolean = false,
     ) {
         if (!initialized) return
+        asyncApplyGeneration.incrementAndGet()
         studioKeyFontName = keyFontFile?.trim()?.takeIf { it.isNotEmpty() }
         studioKeyLabelFontName = keyLabelFontFile?.trim()?.takeIf { it.isNotEmpty() }
         studioCandidateFontName = candidateFontFile?.trim()?.takeIf { it.isNotEmpty() }
@@ -167,66 +400,26 @@ object AppFonts {
     }
 
     private fun rebuildEffectiveFonts(forceReload: Boolean) {
-        val explicit = activeSchemaBinding?.explicit
-        val bundled = activeSchemaBinding?.bundledFonts.orEmpty()
-        val sig = buildString {
-            append(globalFontConfig.hashCode()).append('|')
-            append(activeSchemaId).append('|')
-            append(explicit?.keyFont.orEmpty()).append(',')
-            append(explicit?.keyLabelFont.orEmpty()).append(',')
-            append(explicit?.candidateFont.orEmpty()).append(',')
-            append(explicit?.commentFont.orEmpty()).append('|')
-            append(bundled.joinToString(",")).append('|')
-            append(studioKeyFontName.orEmpty()).append(',')
-            append(studioKeyLabelFontName.orEmpty()).append(',')
-            append(studioCandidateFontName.orEmpty()).append(',')
-            append(studioCommentFontName.orEmpty())
-        }
-        if (!forceReload && sig == lastAppliedSignature) return
-        lastAppliedSignature = sig
-        if (forceReload) {
-            synchronized(chainCache) { chainCache.evictAll() }
-        }
-
-        val bundledFiles = bundled.mapNotNull { resolveExistingRimeFont(it) }
-
-        val keyPrimary = resolveStudioFont(studioKeyFontName)
-            ?: resolveExistingRimeFont(explicit?.keyFont)
-            ?: resolveExistingRimeFont(globalFontConfig.keyFont)
-        val keyLabelPrimary = resolveStudioFont(studioKeyLabelFontName)
-            ?: resolveExistingRimeFont(explicit?.keyLabelFont)
-            ?: resolveExistingRimeFont(globalFontConfig.keyLabelFont)
-        val candPrimary = resolveStudioFont(studioCandidateFontName)
-            ?: resolveExistingRimeFont(explicit?.candidateFont)
-            ?: resolveExistingRimeFont(globalFontConfig.candidateFont)
-        val commentPrimary = resolveStudioFont(studioCommentFontName)
-            ?: resolveExistingRimeFont(explicit?.commentFont)
-            ?: resolveExistingRimeFont(globalFontConfig.commentFont)
-
-        // 主字槽位（按键 / 候选词）：主字体在前，方案字根字体在后兜底；无主字体且无方案自带字体时保持 null（零开销）。
-        val keyPair = buildSlotFont(primary = keyPrimary, fallbacks = bundledFiles, includeChaiPua = false)
-        // 字根角标与拆字注释：主字体在前，方案字根字体 + 内置 ChaiPUA 依次兜底，彻底杜绝 PUA 豆腐块。
-        val keyLabelPair = buildSlotFont(primary = keyLabelPrimary, fallbacks = bundledFiles, includeChaiPua = true)
-        val candPair = buildSlotFont(primary = candPrimary, fallbacks = bundledFiles, includeChaiPua = false)
-        val commentPair = buildSlotFont(primary = commentPrimary, fallbacks = bundledFiles, includeChaiPua = true)
-
-        _keyTypeface = keyPair?.first
-        _keyFontFamily = keyPair?.second
-        _keyLabelTypeface = keyLabelPair?.first
-        _keyLabelFontFamily = keyLabelPair?.second
-        _candidateTypeface = candPair?.first
-        _candidateFontFamily = candPair?.second
-        _commentTypeface = commentPair?.first
-        _commentFontFamily = commentPair?.second
-        _keyBoldTypeface = null
-        fontRevision++
-
-        Log.d(
-            TAG,
-            "Effective fonts updated: schema=$activeSchemaId, key=${keyPrimary?.name}, " +
-                "label=${keyLabelPrimary?.name}, cand=${candPrimary?.name}, comment=${commentPrimary?.name}, " +
-                "bundled=${bundledFiles.map { it.name }}",
+        val sig = computeSignature(
+            activeSchemaId,
+            activeSchemaBinding,
+            studioKeyFontName,
+            studioKeyLabelFontName,
+            studioCandidateFontName,
+            studioCommentFontName,
         )
+        if (!forceReload && sig == lastAppliedSignature) return
+        val prepared = prepareEffectiveFonts(
+            sig = sig,
+            schemaId = activeSchemaId,
+            binding = activeSchemaBinding,
+            keyName = studioKeyFontName,
+            keyLabelName = studioKeyLabelFontName,
+            candName = studioCandidateFontName,
+            commentName = studioCommentFontName,
+            forceReload = forceReload,
+        )
+        publishPreparedFonts(prepared)
     }
 
     /**
@@ -338,4 +531,20 @@ object AppFonts {
             }
         }
     }
+}
+
+/**
+ * 彩色字体单色化染色修饰符：
+ * - [enabled] 为 false 时零开销透传，完整保留彩色字体的原始多色字形；
+ * - [enabled] 为 true 时通过离屏层 + [BlendMode.SrcIn] 将彩色字形统一按 [tintColor]（含透明度）重新着色。
+ * 调用处配合将 Text 的 color 设为 `tintColor.copy(alpha = 1f)`，避免非彩色回退字形与 SrcIn 二次叠乘透明度。
+ */
+internal fun Modifier.colorFontTint(tintColor: Color, enabled: Boolean): Modifier {
+    if (!enabled) return this
+    return this
+        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        .drawWithContent {
+            drawContent()
+            drawRect(color = tintColor, blendMode = BlendMode.SrcIn)
+        }
 }

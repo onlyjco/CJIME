@@ -47,7 +47,7 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.property("particleShortcuts", 2)
     inputs.property("meltEngMixedLetterWords", 1)
     inputs.property("pinyinFinalNe", 1)
-    inputs.property("pinyin26WordModel", 6)
+    inputs.property("pinyin26WordModel", 7)
     inputs.property("pinyinUAsV", 1)
     inputs.property("candidateComments", 1)
     inputs.property("cyimeTerms", 3)
@@ -57,7 +57,7 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.property("symbolNames", 1)
     inputs.property("greekLetters", 1)
     inputs.property("unicodeCodes", 2)
-    inputs.property("doublePinyinSentences", 4)
+    inputs.property("doublePinyinSentences", 5)
     inputs.property("shortcutOrder", 1)
     val extWeights = file("data/rime_ice_ext_weights.tsv.gz")
     inputs.file(extWeights)
@@ -399,6 +399,90 @@ val prepareChineseDictionaries by tasks.registering {
 
             return M
         """.trimIndent())
+        // CyIME：让 search.lua 支持 14 键与自建合并键布局的大写代表键模糊辅助码（点按模糊筛、左右滑精准筛）。
+        val searchLua = File(root, "lua/search.lua")
+        var searchSrc = searchLua.readText()
+        val dictInitSig = "local function dict_init( search_string, mem, search_limit, code_projection )"
+        val dictInitBody = """
+            local function dict_init( search_string, mem, search_limit, code_projection )
+                local dict_table = {}
+                if code_projection then
+                    -- old librime(<= 2023.06) do not return original string when apply failed
+                    local p = code_projection:apply( search_string, true )
+                    if p and #p > 0 then search_string = p end
+                end
+                if mem:dict_lookup( search_string, true, search_limit ) then
+                    for entry in mem:iter_dict() do dict_table[entry.text] = true end
+                end
+                return dict_table
+            end
+        """.trimIndent()
+        val dictInitCall = "if env.if_schema_lookup then dict_table = dict_init( fuma, env.search, env.search_limit, env.code_projection ) end"
+        val codePatternLine = "local code_pattern = config:get_string( ns .. '/code_pattern' ) or '[a-z;]'"
+        check(searchSrc.contains(dictInitBody) && searchSrc.contains(dictInitCall) && searchSrc.contains(codePatternLine)) {
+            "Upstream search.lua changed"
+        }
+        searchSrc = searchSrc
+            .replace(dictInitBody, """
+                local function expand_merged_fuma( s, groups, limit )
+                    if not groups or not s or #s == 0 then return { s } end
+                    local results = { '' }
+                    for i = 1, #s do
+                        local ch = s:sub( i, i )
+                        local choices = groups[ch]
+                        if choices and #choices > 0 then
+                            local next_res = {}
+                            for _, prefix in ipairs( results ) do
+                                for _, letter in ipairs( choices ) do
+                                    table.insert( next_res, prefix .. letter )
+                                    if #next_res >= limit then break end
+                                end
+                                if #next_res >= limit then break end
+                            end
+                            results = next_res
+                        else
+                            for j = 1, #results do
+                                results[j] = results[j] .. ch
+                            end
+                        end
+                    end
+                    return results
+                end
+
+                local function dict_init( search_string, mem, search_limit, code_projection, merged_groups )
+                    local dict_table = {}
+                    local variants = expand_merged_fuma( search_string, merged_groups, 32 )
+                    for _, v in ipairs( variants ) do
+                        local q = v
+                        if code_projection then
+                            local p = code_projection:apply( q, true )
+                            if p and #p > 0 then q = p end
+                        end
+                        if mem:dict_lookup( q, true, search_limit ) then
+                            for entry in mem:iter_dict() do dict_table[entry.text] = true end
+                        end
+                    end
+                    return dict_table
+                end
+            """.trimIndent())
+            .replace(codePatternLine, """
+                local merged_list = config:get_list( 'cyime_aux_code/merged_groups' )
+                if merged_list and merged_list.size > 0 then
+                    env.cyime_merged_groups = {}
+                    for i = 0, merged_list.size - 1 do
+                        local spec = merged_list:get_value_at( i ).value
+                        local key, letters = spec:match( '^([^:]+):(.+)$' )
+                        if key and letters and #letters > 0 then
+                            local arr = {}
+                            for ch in letters:gmatch( '.' ) do table.insert( arr, ch ) end
+                            env.cyime_merged_groups[key] = arr
+                        end
+                    end
+                end
+                local code_pattern = config:get_string( ns .. '/code_pattern' ) or '[a-zA-Z;]'
+            """.trimIndent().replace("\n", "\n    "))
+            .replace(dictInitCall, "if env.if_schema_lookup then dict_table = dict_init( fuma, env.search, env.search_limit, env.code_projection, env.cyime_merged_groups ) end")
+        searchLua.writeText(searchSrc)
         // Re-index the pinned English word sources; never lowercase the displayed text.
         // Exact whole-word digits only: no abbreviation/completion collisions with Chinese.
         // Words of the bundled frequency-ordered english.txt, upstream's curated internet/brand list and
@@ -443,8 +527,13 @@ val prepareChineseDictionaries by tasks.registering {
                                     when (it) { in 'a'..'z' -> digits[it - 'a']; in '0'..'9' -> it; else -> null }
                                 }.joinToString("")
                                 if (code.length < 2) continue
-                                val row = fields[0] + "\t" + code + "\t" + weight
-                                english.putIfAbsent(fields[0] + "\t" + code, row)
+                                // 九键 2 键数字重码极高，不收录把长英文词/词组（如 Instagram=ig、Adult Video=av）挂到 2 键的别名，
+                                // 仍保留其完整拼写与 3 键以上编码，避免按 44（哈哈）冒出 Instagram。
+                                val wordLetters = fields[0].count { it in 'A'..'Z' || it in 'a'..'z' }
+                                if (!(code.length <= 2 && wordLetters >= 4)) {
+                                    val row = fields[0] + "\t" + code + "\t" + weight
+                                    english.putIfAbsent(fields[0] + "\t" + code, row)
+                                }
                                 // 14 keys have no digit keys in letter mode: letters only.
                                 val letters = spelling.lowercase(java.util.Locale.ROOT).filter { it in 'a'..'z' || it in '0'..'9' }
                                 if (letters.all { it in 'a'..'z' }) {
@@ -815,8 +904,9 @@ val prepareChineseDictionaries by tasks.registering {
             // choice overturned by a fixed rule, Rime's weight the largest of them. 6457 clauses, this alone: 45 fixed,
             // 16 broken; with sixteen sentences 141 / 47.
             "  ngram_sentence_start: false\n  rescore_rime_weight: 0.15\n  ngram_eos_weight: 0\n  ngram_user_weight: 0.3\n" +
-            // 2026-12-04 停顿后让词组模型自己再拼句（991ccf21d）：只在停顿后算一次，每键候选与耗时不变。
-            "  model_sentences: 4\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n  reading_table: cyime_readings\n" +
+            // 2026-12-04 停顿后让词组模型自己再拼句（991ccf21d），2026-12-11 接入树注意力 KV 神经重排（92728fdc9）：只在停顿后算一次，每键候选与耗时不变。
+            "  model_sentences: 16\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n  reading_table: cyime_readings\n" +
+            "  sentence_model: t9_rerank\n  sentence_weight: 2.05\n  sentence_margin: 1.15\n  sentence_min_syllables: 4\n  sentence_max_candidates: 24\n  sentence_use_context: true\n" +
             // tail_correction_margin: a slip in the last syllable (nihso 你好, jintisn 今天, xiexir 谢谢) leads the typed
             // abbreviations when the corrected sentence beats them by this margin (ln units; ln 20 like the other typo gates).
             // 11-11 tablet: the typed readings 你受 / 近体是你 / 歇息人 came first. To be swept on the computer (0 = off).
@@ -1102,7 +1192,8 @@ val prepareChineseDictionaries by tasks.registering {
                     "  extra_corrections_pay_margin: true\n  correction_lead_bias: 2.3\n" +
                     "  ngram_sentence_start: false\n  rescore_rime_weight: 0.15\n  near_homophone_penalty: 3.0\n" +
                     "  menu_sentences: 2\n  menu_sentence_margin: 1.8\n  menu_prefixes: 3\n" +
-                    "  model_sentences: 4\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n" +
+                    "  model_sentences: 16\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n" +
+                    "  sentence_model: t9_rerank\n  sentence_weight: 2.05\n  sentence_margin: 1.15\n  sentence_min_syllables: 4\n  sentence_max_candidates: 24\n  sentence_use_context: true\n" +
                     "  joint_requires_ngram: true\n  source_budget: 16\n  pool_budget: 16\n" +
                     "  dictionary_beam: 64\n  sentence_beam: 8\n  result_budget: 12\n" +
                     "  spelling_penalty: 0\n  word_penalty: 8.0\n  whole_input_phrases: 16\n" +
@@ -1180,6 +1271,13 @@ val prepareChineseDictionaries by tasks.registering {
                 "拼音键\tpin yin jian\t5000", "手写键\tshou xie jian\t5000", "地球键\tdi qiu jian\t5000",
                 "搜索键\tsou suo jian\t5000", "十四键\tshi si jian\t5000", "悬浮键盘\txuan fu jian pan\t5000",
                 "单手键盘\tdan shou jian pan\t5000", "键盘高度\tjian pan gao du\t5000",
+                // 高频软件/交互缺失词（如「没有可勾选项吗」：上游仅在被剔除的 tencent 中含极低权「可勾选/勾选项」，易被「没有课」抢占）。
+                "可勾选\tke gou xuan\t4000", "勾选项\tgou xuan xiang\t4000", "可勾选项\tke gou xuan xiang\t4000",
+                "可选项\tke xuan xiang\t3000", "多选项\tduo xuan xiang\t3000", "筛选项\tshai xuan xiang\t3000",
+                "配置项\tpei zhi xiang\t3000", "设置项\tshe zhi xiang\t3000", "必填项\tbi tian xiang\t3000",
+                "复选框\tfu xuan kuang\t3000", "单选框\tdan xuan kuang\t3000", "选中框\txuan zhong kuang\t3000",
+                "候选栏\thou xuan lan\t5000", "自造词\tzi zao ci\t4000", "自动纠错\tzi dong jiu cuo\t4000",
+                "局部修改\tju bu xiu gai\t3000", "中英混输\tzhong ying hun shu\t4000", "备份包\tbei fen bao\t3000",
                 // 「券」口语常误读为 juan（8105 只有 quan/xuan，others.dict 里只有无权重的 优惠券 you hui juan）：
                 // 补常见券类词的 juan 纠错读音、缺失的日常券类词（quan/juan 成对）以及单字低权兜底，不抢 卷/发卷/评卷 等常用词。
                 "代金券\tdai jin juan\t2000", "消费券\txiao fei juan\t2000", "入场券\tru chang juan\t2000",

@@ -44,10 +44,16 @@ internal fun is26KeyDoublePinyinSchema(id: String): Boolean {
 }
 
 /** 26-key schemas whose speller alphabet has A–Z, so a capital joins the composition (rime-ice family):
- *  rime_ice, 26-key double pinyin schemas, and the layouts made from its schema (QWJRTK, Cyletix10 and custom_pinyin_*). */
-internal fun isRimeIceCapitalSchema(id: String) =
-    id == "rime_ice" || com.kingzcheung.xime.settings.CustomKeyboardLayouts.isCustom(id) ||
-        is26KeyDoublePinyinSchema(id)
+ *  rime_ice, 26-key double pinyin schemas, and the layouts made from its schema (QWJRTK, Cyletix10 and custom_pinyin_*).
+ *  自建布局统一按编码协议判别：缺失布局定义或含多字母合并键时返回 false，绝不误当作普通 26 键。 */
+internal fun isRimeIceCapitalSchema(id: String): Boolean {
+    if (id == "rime_ice") return true
+    if (com.kingzcheung.xime.settings.CustomKeyboardLayouts.isCustom(id)) {
+        val cap = com.kingzcheung.xime.settings.InputEncodingResolver.resolve(id)
+        return cap.protocol == com.kingzcheung.xime.settings.InputEncodingProtocol.EXACT_LETTERS && !cap.hasMultiLetterKeys
+    }
+    return is26KeyDoublePinyinSchema(id)
+}
 
 /**
  * 大写字母进 Rime 组字（zuogeDNAjiance、Unicode 码 U2603）：雾凇系 26 键全拼、26 键双拼、自定义 26 键布局与英文单词方案。
@@ -91,8 +97,11 @@ internal fun resolveTouchShiftLetterRoute(
  */
 internal fun supportsEnglishMemorySchema(id: String): Boolean {
     if (typesEnglishCapitals(id)) return true
+    if (com.kingzcheung.xime.settings.CustomKeyboardLayouts.isCustom(id)) return false
     if (com.kingzcheung.xime.settings.DoublePinyinSchemes.isT9(id) ||
         com.kingzcheung.xime.settings.DoublePinyinSchemes.isK14(id)) return false
+    val cap = com.kingzcheung.xime.settings.InputEncodingResolver.resolve(id)
+    if (cap.hasMultiLetterKeys) return false
     val dp = com.kingzcheung.xime.settings.DoublePinyinSchemes.find(id)
     if (dp != null) return dp.ownLayout == null
     return id.startsWith("double_pinyin")
@@ -124,6 +133,12 @@ internal data class ConfirmedSentenceEditState(
             this.revision == currentRevision
 }
 
+internal enum class ConfirmedSentenceEditAction {
+    NONE,
+    COMMIT_BEFORE_INPUT,
+    CONTINUE_IN_COMPOSITION,
+}
+
 internal fun shouldAutoCommitConfirmedSentenceEdit(
     confirmed: ConfirmedSentenceEditState?,
     sessionId: Long,
@@ -136,7 +151,41 @@ internal fun shouldAutoCommitConfirmedSentenceEdit(
     isEncodingKey &&
     confirmed.matches(sessionId, schemaId, currentRevision)
 
+/**
+ * 方案 A：局部修改确认后再输入新编码时的策略分流：
+ * - 关闭编码显示（[preeditHidden] = true）：延续原行为先自动上屏，避免盲打时已改前缀不可见；
+ * - 有编码显示（输入框内 / 候选上方 / 悬浮）：不上屏，原地推进新段继续组句并吃前文上下文联想。
+ */
+internal fun resolveConfirmedSentenceEditAction(
+    confirmed: ConfirmedSentenceEditState?,
+    hasConfirmedInComposition: Boolean,
+    sessionId: Long,
+    schemaId: String,
+    currentRevision: Long,
+    isChinese: Boolean,
+    isEncodingKey: Boolean,
+    preeditHidden: Boolean,
+): ConfirmedSentenceEditAction {
+    if (!isChinese || !isEncodingKey) return ConfirmedSentenceEditAction.NONE
+    if (preeditHidden) {
+        return if (shouldAutoCommitConfirmedSentenceEdit(
+                confirmed = confirmed,
+                sessionId = sessionId,
+                schemaId = schemaId,
+                currentRevision = currentRevision,
+                isChinese = true,
+                isEncodingKey = true,
+            )
+        ) ConfirmedSentenceEditAction.COMMIT_BEFORE_INPUT else ConfirmedSentenceEditAction.NONE
+    }
+    return if (hasConfirmedInComposition || (confirmed != null && confirmed.sessionId == sessionId && confirmed.schemaId == schemaId)) {
+        ConfirmedSentenceEditAction.CONTINUE_IN_COMPOSITION
+    } else ConfirmedSentenceEditAction.NONE
+}
+
 internal class ImeKeyRouter(private val service: XimeInputMethodService) {
+    /** 长按删除候选后的 3 秒内「撤销」。 */
+    private val forgetUndo = CandidateForgetUndo(service)
     // Tag only the queued keys from one glide; ordinary typing still publishes every result.
     private var submittingGlide = false
     /** 无论 previewToken 是否存在，只要正在提交一笔滑行编码就为 true，用于精准区分滑行与点按字母。 */
@@ -144,20 +193,50 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private val glideBatch = ThreadLocal<Boolean>()
     private val chineseGlideDeletes = ChineseGlideDeleteHistory()
     @Volatile private var confirmedSentenceEdit: ConfirmedSentenceEditState? = null
+    /** 当前组合周期内是否出现过局部修改已确认段：仅此时才检查推进新段，普通打字零额外 JNI 开销。 */
+    @Volatile private var hasConfirmedSentenceEditInComposition: Boolean = false
+
+    private fun isPreeditHiddenForConfirmedSentenceEdit(): Boolean =
+        TerminalEditor.inputTextLocation(service) != SettingsPreferences.INPUT_TEXT_INPUT_BOX &&
+            !SettingsPreferences.showPreeditPreview(service)
 
     internal fun markSentenceEditConfirmed(sessionId: Long, schemaId: String, revision: Long, inputCode: String) {
-        confirmedSentenceEdit = if (revision != 0L && inputCode.isNotEmpty()) {
-            ConfirmedSentenceEditState(sessionId, schemaId, revision, inputCode)
-        } else null
+        if (revision != 0L && inputCode.isNotEmpty()) {
+            confirmedSentenceEdit = ConfirmedSentenceEditState(sessionId, schemaId, revision, inputCode)
+            hasConfirmedSentenceEditInComposition = true
+        } else {
+            confirmedSentenceEdit = null
+            hasConfirmedSentenceEditInComposition = false
+        }
     }
 
     internal fun clearSentenceEditConfirmed() {
         confirmedSentenceEdit = null
+        hasConfirmedSentenceEditInComposition = false
     }
 
     /**
-     * 若当前处于局部修改确认后的待上屏锁定态，且引擎版本未变化，则先将已固定好的整句完整上屏，
-     * 释放干净的组合态供接下来的新编码输入使用。
+     * 有编码显示时，在局部修改确认态后继续输入新编码前推进一个空尾段，
+     * 保持已确认前缀锁定不提前上屏，并让后续编码吃前文上下文联想。
+     */
+    internal fun continueConfirmedSentenceEditIfNeeded(sessionId: Long, schemaId: String): Boolean {
+        if (!hasConfirmedSentenceEditInComposition && confirmedSentenceEdit == null) return false
+        val confirmed = confirmedSentenceEdit
+        if (confirmed != null && (confirmed.sessionId != sessionId || confirmed.schemaId != schemaId)) {
+            confirmedSentenceEdit = null
+            hasConfirmedSentenceEditInComposition = false
+            return false
+        }
+        val advanced = service.rimeEngine.advanceConfirmedSentenceEdit()
+        if (advanced) {
+            confirmedSentenceEdit = null
+        }
+        return advanced
+    }
+
+    /**
+     * 若当前处于局部修改确认后的待上屏锁定态（关闭编码显示模式），且引擎版本未变化，
+     * 则先将已固定好的整句完整上屏，释放干净的组合态供接下来的新编码输入使用。
      */
     internal suspend fun commitConfirmedSentenceEditIfNeeded(sessionId: Long, schemaId: String): Boolean {
         val confirmed = confirmedSentenceEdit ?: return false
@@ -167,6 +246,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             return false
         }
         confirmedSentenceEdit = null
+        hasConfirmedSentenceEditInComposition = false
         val selection = service.rimeEngine.selectCandidateAtRevision(0, confirmed.revision) ?: return false
         val committedText = selection.committedText
         if (committedText.isEmpty()) return false
@@ -190,13 +270,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val schema: String,
         val before: String,
         val after: String,
+        /** 非空表示误触单字符直输（如空格/标点/数字）前拍的快照，删掉该字符且上下文完全一致时恢复联想。 */
+        val insertedText: String = "",
     )
 
     @Volatile private var previousAssociations: PreviousAssociations? = null
 
     internal fun discardPreviousAssociations() { previousAssociations = null }
 
-    private fun capturePreviousAssociations(state: CandidateState): PreviousAssociations? {
+    private fun capturePreviousAssociations(state: CandidateState, insertedText: String = ""): PreviousAssociations? {
         if (!SettingsPreferences.isRestorePreviousAssociationsEnabled(service) ||
             state.associationCandidates.isEmpty() || state.isDeletionRecovery || state.isDigitPhraseList ||
             state.isShowingRecentClipboard || state.pendingEnglishText.isNotEmpty() ||
@@ -207,11 +289,42 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (!runCatching { connection.getSelectedText(0).isNullOrEmpty() }.getOrDefault(false)) return null
         val ui = service.uiState.value
         return PreviousAssociations(state.associationCandidates.toList(), connection, ui.inputSessionId,
-            ui.currentSchemaId, before, after)
+            ui.currentSchemaId, before, after, insertedText)
+    }
+
+    /** 误触单字符直输（空格、单标点、单数字）前记录中文联想快照，紧接着退格删掉该字符时恢复联想。主线程调用。 */
+    internal fun captureAssociationsBeforeDirectCommit(insertedText: String) {
+        if (insertedText.length != 1) return
+        val ui = service.uiState.value
+        val state = service.candidateState.value
+        if (ui.isAsciiMode || !service.isChineseMode || state.isComposing || state.inputText.isNotEmpty()) return
+        capturePreviousAssociations(state, insertedText = insertedText)?.let { previousAssociations = it }
+    }
+
+    /** 退格删正文前核对是否正好要删掉刚才误触的单字符直输；完全匹配时返回待恢复的联想快照。主线程调用。 */
+    private fun matchDocumentDeletionAssociationRestore(snapshot: PreviousAssociations?): PreviousAssociations? {
+        if (snapshot == null || snapshot.insertedText.isEmpty()) return null
+        val ui = service.uiState.value
+        val connection = service.currentInputConnection
+        if (!SettingsPreferences.isRestorePreviousAssociationsEnabled(service) ||
+            connection !== snapshot.connection || ui.inputSessionId != snapshot.session ||
+            ui.currentSchemaId != snapshot.schema || ui.isAsciiMode) return null
+        val matched = runCatching {
+            if (!connection.getSelectedText(0).isNullOrEmpty()) return@runCatching false
+            val preBefore = connection.getTextBeforeCursor(25 + snapshot.insertedText.length, 0)?.toString()
+                ?: return@runCatching false
+            if (!preBefore.endsWith(snapshot.insertedText)) return@runCatching false
+            val postBefore = preBefore.dropLast(snapshot.insertedText.length)
+            val beforeMatches = if (snapshot.before.length < 25) postBefore == snapshot.before
+                else postBefore.takeLast(25) == snapshot.before
+            val afterMatches = connection.getTextAfterCursor(25, 0)?.toString() == snapshot.after
+            beforeMatches && afterMatches
+        }.getOrDefault(false)
+        return snapshot.takeIf { matched }
     }
 
     private fun restorePreviousAssociations(snapshot: PreviousAssociations) {
-        if (previousAssociations !== snapshot) return
+        if (previousAssociations !== snapshot || snapshot.insertedText.isNotEmpty()) return
         previousAssociations = null
         val ui = service.uiState.value
         val current = service.candidateState.value
@@ -225,7 +338,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 connection.getTextBeforeCursor(25, 0)?.toString() == snapshot.before &&
                 connection.getTextAfterCursor(25, 0)?.toString() == snapshot.after
         }.getOrDefault(false)
-        if (sameContext) service.candidateState.value = current.copy(associationCandidates = snapshot.words)
+        if (sameContext) {
+            service.predictionManager.replaceCommittedText(snapshot.before)
+            service.candidateState.value = current.copy(associationCandidates = snapshot.words)
+        }
     }
 
 
@@ -260,6 +376,27 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     @Volatile internal var letterNeighbors: Pair<String, String> = "" to ""
     /** 仅在串行按键队列线程读写：与当前 Rime raw input 逐字节对齐的 26 键实时落点缓冲。 */
     private val tapSpatialBuffer = com.kingzcheung.xime.keyboard.TapSpatialBuffer()
+    @Volatile private var tapCalibrationWarmed = false
+    private fun warmUpTapCalibrationIfNeeded() {
+        if (tapCalibrationWarmed) return
+        tapCalibrationWarmed = true
+        val filesDir = service.filesDir
+        service.serviceScope.launch(Dispatchers.IO) {
+            com.kingzcheung.xime.keyboard.PersonalTapCalibration.ensureLoaded(filesDir)
+        }
+    }
+    private fun recordConfirmedTapOffsets(samples: List<com.kingzcheung.xime.keyboard.TapKeySample>) {
+        if (samples.isEmpty()) return
+        if (com.kingzcheung.xime.settings.IncognitoState.active || service.isSecretEditor()) return
+        val prefs = SettingsPreferences.getPrefsPublic(service)
+        val allowLearn = prefs.getBoolean("personal_chinese_glide_learning", true) ||
+            SettingsPreferences.isPersonalAssociationLearningEnabled(service)
+        if (!allowLearn) return
+        val filesDir = service.filesDir
+        service.serviceScope.launch(Dispatchers.IO) {
+            com.kingzcheung.xime.keyboard.PersonalTapCalibration.recordConfirmedTaps(filesDir, samples)
+        }
+    }
     private fun clearTapSpatial() {
         tapSpatialBuffer.clear()
         service.rimeEngine.setTapSpatial("")
@@ -269,12 +406,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal val usesDirectFieldInput: Boolean get() = service.editorInputPolicy.directInput &&
         !service.uiState.value.inputTarget.isInternal
 
+    private var idleSendGeneration: Long = 0L
+
     /**
      * 没在打字时的回车、Shift+回车、Ctrl+回车，所有入口同一规则（[EnterKeyAction]）：键面写什么就做什么，
      * Shift+回车换行，Ctrl+回车发送。换行直接上屏 "\n"，不发模拟回车键，聊天软件不会把它当实体键盘的回车发出去（用户 11-03）。
      */
-    internal fun performIdleEnter(connection: android.view.inputmethod.InputConnection? = service.currentInputConnection,
-        ctrl: Boolean = false, shift: Boolean = false) {
+    internal fun performIdleEnter(
+        connection: android.view.inputmethod.InputConnection? = service.currentInputConnection,
+        ctrl: Boolean = false,
+        shift: Boolean = false,
+        allowDelayedFallback: Boolean = true,
+    ) {
         val ic = connection ?: return
         val info = service.currentInputEditorInfo
         val options = info?.imeOptions ?: 0
@@ -286,9 +429,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             else -> EnterKeyAction.enter(options, type, terminal, appSend = SettingsPreferences.isEnterSendsEnabled(service),
                 hint = info?.hintText)
         }
-        // Ctrl+回车在没声明动作的框里执行「发送」；有的应用不理这个动作，见 [sendWithFallback]。
-        if (ctrl && !terminal && plan == EnterKeyAction.EditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND))
-            return sendWithFallback(ic, info?.packageName)
+        // Ctrl+回车在没声明动作的框里执行「发送」；手动 Ctrl+Enter 允许延迟补发，语音自动发送严格单次绝不延迟补发。
+        if (ctrl && !terminal && plan == EnterKeyAction.EditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND)) {
+            if (allowDelayedFallback) return sendWithFallback(ic, info?.packageName)
+            idleSendGeneration++
+            ic.performEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND)
+            return
+        }
         when (plan) {
             is EnterKeyAction.EditorAction -> ic.performEditorAction(plan.action)
             EnterKeyAction.Newline -> ic.commitText("\n", 1)
@@ -304,18 +451,25 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * Ctrl+回车发送：先执行「发送」动作（QQ、TIM、微信认这个，11-04 实测）。过一会儿输入框没变，说明应用没接这个动作
      * （用户 11-05：Claude 里 Ctrl+回车发不出去；Compose 写的输入框没设 onSend 时「发送」动作什么都不做），
      * 就补发一次回车键：这类应用一般把实体键盘的回车当发送。补发后输入框只是多了一个换行（应用不拿回车发送），
-     * 把这个换行删掉，Ctrl+回车不在里面留东西。空框不补发；输入框换了、内容被应用改了都当已经发出。
+     * 把这个换行删掉，Ctrl+回车不在里面留东西。空框不补发；输入框换了、切会话或进入内部面板时绝不补发。
      */
     private fun sendWithFallback(ic: android.view.inputmethod.InputConnection, pkg: String?) {
         val before = CtrlEnterSend.snapshot(ic)
+        val expectedSession = service.uiState.value.inputSessionId
+        val sendGen = ++idleSendGeneration
         ic.performEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND)
         if (before == null || before.isEmpty) return
+        fun stillSameHostTarget(): Boolean =
+            idleSendGeneration == sendGen &&
+                service.currentInputConnection === ic &&
+                service.uiState.value.inputSessionId == expectedSession &&
+                !service.uiState.value.inputTarget.isInternal
         service.mainHandler.postDelayed({
-            if (service.currentInputConnection !== ic) return@postDelayed
+            if (!stillSameHostTarget()) return@postDelayed
             if (CtrlEnterSend.outcome(before, CtrlEnterSend.snapshot(ic)) != CtrlEnterSend.Outcome.UNCHANGED) return@postDelayed
             service.sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
             service.mainHandler.postDelayed({
-                if (service.currentInputConnection !== ic) return@postDelayed
+                if (!stillSameHostTarget()) return@postDelayed
                 when (CtrlEnterSend.outcome(before, CtrlEnterSend.snapshot(ic))) {
                     CtrlEnterSend.Outcome.NEWLINE_ADDED -> {
                         ic.deleteSurroundingText(1, 0)
@@ -351,6 +505,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 service.noteKeyboardVoiceDeletion()
                 // Never read or retain a password in the clear/undo buffer.
                 service.lastClearedText = ""
+                service.lastClearedTextAnchor = null
                 service.lastClearedComposition = null
                 service.lastClearedDocument = null
                 service.lastSwipeDelete = null
@@ -368,7 +523,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     } else if (connection.performContextMenuAction(android.R.id.selectAll)) connection.commitText("", 1)
                 }
             }
-            key == "undo_clear" || key == "clear_composition" || key == "emoji" -> Unit
+            key == "undo_clear" || key == "clear_composition" || key == "clear_candidates_and_associations" || key == "emoji" -> Unit
             else -> {
                 val literal = when (key) {
                     "space" -> " "
@@ -417,7 +572,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 打 @ 时给邮箱后缀（默认开，见 [EmailSuffixes]）：光标前是「邮箱名@…」就把对得上的后缀放到候选栏；
      * 接着打的字对不上了就收起这一组。开关关着时不读输入框；密码框、键盘里的面板输入框、打着拼音时不给。主线程调用。
      */
-    private fun offerEmailSuffixes() {
+    private fun offerEmailSuffixes(justCommitted: String? = null) {
         if (!SettingsPreferences.getPrefsPublic(service).getBoolean(EmailSuffixes.PREF_KEY, true)) return
         if (service.uiState.value.inputTarget.isInternal || service.isSecretEditor()) return
         // 接着实体键盘时数字键、空格会选候选栏上的词：打 126.com 的 1 会选走 qq.com，不给。
@@ -425,7 +580,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val state = service.candidateState.value
         if (state.isComposing || state.inputText.isNotEmpty() || service.t9PartialSegments.isNotEmpty()) return
         val ic = service.currentInputConnection ?: return
-        val before = runCatching { ic.getTextBeforeCursor(EmailSuffixes.CONTEXT_LENGTH, 0)?.toString() }.getOrNull() ?: return
+        val rawBefore = runCatching { ic.getTextBeforeCursor(EmailSuffixes.CONTEXT_LENGTH, 0)?.toString() }.getOrNull() ?: return
+        // 部分宿主在 commitText("@") 后紧接着回读仍返回提交前文本，兜底补上刚提交的 @/＠ 再匹配邮箱后缀。
+        val before = if (!justCommitted.isNullOrEmpty() && !rawBefore.endsWith(justCommitted)) rawBefore + justCommitted else rawBefore
         val domains = EmailSuffixes.suggestions(before)
         if (domains.isEmpty()) {
             if (EmailSuffixes.isSuggestionList(state.associationCandidates))
@@ -440,7 +597,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /** 屏幕键盘、角标、长按和符号面板打的 @ 上屏之后，或给着后缀时接着打的数字、点（不在邮箱框）：重新给邮箱后缀。 */
-    internal suspend fun offerEmailSuffixesAfterAt() = withEditor { offerEmailSuffixes() }
+    internal suspend fun offerEmailSuffixesAfterAt(justCommitted: String? = null) = withEditor { offerEmailSuffixes(justCommitted) }
 
     /**
      * 数字上屏之后（数字键盘、数字行、角标）：光标前那串数字对得上「我的短语」的编码开头时把短语放到候选栏（默认开，见 [DigitPhrases]），
@@ -755,9 +912,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     internal fun retryRejectedCommit() {
-        val pending = pendingCandidateCommit ?: return
+        val pending = pendingCandidateCommit
+        if (pending == null) {
+            service.retryUncommittedVoiceFinal()
+            return
+        }
+        val snapshot = pending.owner.targetSnapshot
         if (!service.inputReadiness.accepts(pending.owner.admission) ||
-            service.uiState.value.inputSessionId != pending.owner.editor) {
+            service.uiState.value.inputSessionId != pending.owner.editor ||
+            (snapshot != null && !service.isEditorTargetCurrent(snapshot))) {
             discardPendingCandidateCommit()
             return
         }
@@ -769,7 +932,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     internal fun cancelRejectedCommit() {
-        val pending = pendingCandidateCommit ?: return
+        val pending = pendingCandidateCommit
+        if (pending == null) {
+            service.cancelUncommittedVoiceFinal()
+            return
+        }
         if (!service.inputReadiness.accepts(pending.owner.admission) ||
             service.uiState.value.inputSessionId != pending.owner.editor) {
             discardPendingCandidateCommit()
@@ -784,9 +951,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
     }
 
-    private fun commandOwner(admission: Long): InputCommandOwner {
+    private fun commandOwner(
+        admission: Long,
+        targetSnapshot: EditorTargetSnapshot? = null,
+    ): InputCommandOwner {
         val editor = service.uiState.value.inputSessionId
-        return InputCommandOwner(admission, editor) {
+        return InputCommandOwner(admission, editor, targetSnapshot) {
             if (!service.inputReadiness.accepts(admission) || service.uiState.value.inputSessionId != editor) {
                 throw kotlinx.coroutines.CancellationException("Expired input command")
             }
@@ -807,43 +977,105 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private val englishCompletionSequence = java.util.concurrent.atomic.AtomicLong()
     private var englishCacheSession = -1L
     private var englishCacheMode: Pair<String, Boolean>? = null
-    private val englishCompletionCache = object : LinkedHashMap<String, List<String>>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?) = size > 8
+    private val englishCompletionCache = object : LinkedHashMap<String, com.kingzcheung.xime.association.EnglishSuggestionResult>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, com.kingzcheung.xime.association.EnglishSuggestionResult>?) = size > 8
     }
     /** 当前英文直输词前面紧挨着的词（首字母落下时读取一次，用于 Bigram 纠错重排，零逐键 IPC 开销）。 */
     @Volatile private var directEnglishPreviousWord: String? = null
-    /** 当前待确认英文词对应的高置信度自动纠正候选（后台算好即缓存，按空格/标点时零等待读取）。 */
+    /** 当前英文直输词起手时紧贴在左侧/右侧的字符，用于独立 i -> I 与域名/邮箱/标识符边界保护。 */
+    @Volatile private var directEnglishWordBoundaryBefore: Char? = null
+    @Volatile private var directEnglishAfterCharAtStart: Char? = null
+    @Volatile private var directEnglishExplicitLower: Boolean = false
+    /** 当前待确认英文词对应的高置信度自动纠正候选（后台算好即缓存，供已高亮项直接命中）。 */
     @Volatile private var pendingEnglishAutoCorrection: Pair<String, com.kingzcheung.xime.association.SpellCorrectionCandidate>? = null
-    /** 英文可选空格/标点自动纠正的退格撤销与拒绝记忆跟踪器。 */
-    internal val englishAutoCorrectTracker = EnglishAutoCorrectTracker()
+    /** 在途英文补全/纠错任务句柄。 */
+    @Volatile private var englishInFlight: Pair<String, kotlinx.coroutines.CompletableDeferred<com.kingzcheung.xime.association.EnglishSuggestionResult?>>? = null
+    /** 英文可选空格/标点自动纠正的退格撤销与跨会话拒绝记忆跟踪器。 */
+    internal val englishAutoCorrectTracker = EnglishAutoCorrectTracker(EnglishAutoCorrect.createRejectStore(service))
 
-    private fun cachedEnglishCompletions(pending: String): List<String>? {
+    private fun englishAutoCorrectSessionToken(sessionId: Long): String = "s$sessionId"
+
+    private fun canPersistAutoCorrectReject(): Boolean =
+        !service.isSecretEditor() && !com.kingzcheung.xime.settings.IncognitoState.active
+
+    private fun isStandaloneIAllowedHere(): Boolean =
+        EnglishAutoCorrect.isBoundaryEligibleForWord(
+            typed = "i",
+            beforeChar = directEnglishWordBoundaryBefore,
+            afterChar = directEnglishAfterCharAtStart,
+            explicitLower = directEnglishExplicitLower,
+        )
+
+    private fun cachedEnglishCompletions(pending: String): com.kingzcheung.xime.association.EnglishSuggestionResult? {
         val session = service.uiState.value.inputSessionId
         val mode = service.uiState.value.let { it.currentSchemaId to it.isAsciiMode }
         if (englishCacheSession != session || englishCacheMode != mode) {
             englishCompletionCache.clear()
             pendingEnglishAutoCorrection = null
+            englishInFlight = null
             englishCacheSession = session; englishCacheMode = mode
         }
         return englishCompletionCache[pending]
     }
 
-    /** 检查当前英文直输词是否满足可选空格/标点自动纠正的全部安全条件。 */
-    private fun eligibleEnglishAutoCorrection(
+    private fun replaceEnglishWordInEditor(prefix: String, replacement: String): Boolean {
+        if (service.uiState.value.inputTarget.isInternal) return service.replaceBeforeCursor(prefix, replacement)
+        return service.currentInputConnection?.commitEnglishCompletion(prefix, replacement) == true ||
+            service.replaceBeforeCursor(prefix, replacement)
+    }
+
+    private fun isAutoCorrectContextEligible(
         pendingEnglish: String,
         candState: CandidateState,
         hardwareEvent: KeyEvent?,
-    ): com.kingzcheung.xime.association.SpellCorrectionCandidate? {
-        if (pendingEnglish.isEmpty() || hardwareEvent != null) return null
-        if (candState.glidedWord.isNotEmpty() || !candState.englishReplaceSupported) return null
+        triggerPunctuation: String? = null,
+    ): Boolean {
+        if (pendingEnglish.isEmpty() || hardwareEvent != null) return false
+        if (candState.glidedWord.isNotEmpty() || !candState.englishReplaceSupported) return false
         if (!EnglishAutoCorrect.isSpellCorrectionEnabled(service) || !EnglishAutoCorrect.isAutoCorrectEnabled(service)) {
-            return null
+            return false
         }
-        if (service.isSecretEditor() || service.editorInputPolicy.field.scoped || service.isTerminalEditor()) return null
+        if (service.isSecretEditor() || service.editorInputPolicy.field.scoped || service.isTerminalEditor()) return false
+        if (!EnglishAutoCorrect.isEditorAutoCorrectEligible(service.currentInputEditorInfo)) return false
         val ui = service.uiState.value
-        if (ui.inputTarget.isInternal) return null
-        val cached = pendingEnglishAutoCorrection?.takeIf { it.first == pendingEnglish }?.second
-        return englishAutoCorrectTracker.canAutoCorrect(pendingEnglish, cached, isEligibleContext = true)
+        if (ui.inputTarget.isInternal) return false
+        if (!EnglishAutoCorrect.isEligibleWord(pendingEnglish)) return false
+        if (!EnglishAutoCorrect.isBoundaryEligibleForWord(
+                typed = pendingEnglish,
+                beforeChar = directEnglishWordBoundaryBefore,
+                afterChar = directEnglishAfterCharAtStart,
+                triggerPunctuation = triggerPunctuation,
+                explicitLower = directEnglishExplicitLower,
+            )
+        ) return false
+        return true
+    }
+
+    /**
+     * 严格遵守「高亮 = 实际提交承诺」：
+     * 仅当屏幕上已经明确高亮展示出自动纠正词（[CandidateState.hasActiveEnglishAutoCorrection]）时，
+     * 按空格或合格标点才执行替换；若异步结果尚未落屏显示，本次保留原文，不再盲等替换。
+     */
+    private fun resolveEnglishAutoCorrection(
+        pendingEnglish: String,
+        candState: CandidateState,
+        hardwareEvent: KeyEvent?,
+        triggerPunctuation: String? = null,
+    ): com.kingzcheung.xime.association.SpellCorrectionCandidate? {
+        if (!candState.hasActiveEnglishAutoCorrection) return null
+        val shownAutoWord = candState.englishAutoCorrectionWord ?: return null
+        if (!isAutoCorrectContextEligible(pendingEnglish, candState, hardwareEvent, triggerPunctuation)) return null
+        val candidate = pendingEnglishAutoCorrection
+            ?.takeIf { it.first == pendingEnglish && it.second.word == shownAutoWord }
+            ?.second
+            ?: com.kingzcheung.xime.association.SpellCorrectionCandidate(
+                word = shownAutoWord,
+                canonical = shownAutoWord.lowercase(),
+                editCost = 0.5f,
+                totalScore = 0.5f,
+                rank = 100,
+            )
+        return englishAutoCorrectTracker.canAutoCorrect(pendingEnglish, candidate, isEligibleContext = true)
     }
 
     /** 英文（西、德、法、意…）打了一个字母或撇号后，按整个词要补全与纠错建议。 */
@@ -852,9 +1084,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (service.isSecretEditor() || !next.englishReplaceSupported) {
             englishCompletionPending = null
             pendingEnglishAutoCorrection = null
+            englishInFlight = null
             val current = service.candidateState.value
-            if (current.englishFirstCompletionPending && current.pendingEnglishText == next.pendingEnglishText)
-                service.candidateState.value = current.copy(englishFirstCompletionPending = false)
+            if ((current.englishFirstCompletionPending || current.englishCompletionUpdating) && current.pendingEnglishText == next.pendingEnglishText)
+                service.candidateState.value = current.copy(
+                    englishFirstCompletionPending = false,
+                    englishCompletionUpdating = false,
+                    englishAutoCorrectionWord = null,
+                    englishCorrectionWords = emptySet(),
+                    englishPins = emptyList(),
+                )
             return
         }
         val pending = next.pendingEnglishText
@@ -862,13 +1101,25 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val activeSchema = service.uiState.value.currentSchemaId
         val neighborMap = letterNeighbors.let { if (it.first == activeSchema) it.second else "" }.takeIf { it.isNotEmpty() }
         val prevWord = directEnglishPreviousWord
+        val standaloneIOk = isStandaloneIAllowedHere()
+        val autoCappedWord = directEnglishAutoCapped
+        val deferred = kotlinx.coroutines.CompletableDeferred<com.kingzcheung.xime.association.EnglishSuggestionResult?>()
         englishCompletionPending = pending
+        englishInFlight = pending to deferred
         service.serviceScope.launch {
-            val result = service.predictionManager.getEnglishSuggestions(
-                text = pending,
-                neighborMapEncoded = neighborMap,
-                previousWord = prevWord,
-            )
+            val result = try {
+                service.predictionManager.getEnglishSuggestions(
+                    text = pending,
+                    neighborMapEncoded = neighborMap,
+                    previousWord = prevWord,
+                    standaloneIAllowed = standaloneIOk,
+                    sentenceStartAutoCapped = autoCappedWord,
+                ).also { deferred.complete(it) }
+            } catch (_: Throwable) {
+                com.kingzcheung.xime.association.EnglishSuggestionResult(emptyList())
+            } finally {
+                if (!deferred.isCompleted) deferred.complete(null)
+            }
             val words = result.words
             withContext(Dispatchers.Main) {
                 val current = service.candidateState.value
@@ -876,9 +1127,19 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         it.isAsciiMode || it.inputProfile.typesLettersDirectly }) {
                     if (englishCompletionPending == pending) englishCompletionPending = null
                     cachedEnglishCompletions(pending)
-                    englishCompletionCache[pending] = words
+                    englishCompletionCache[pending] = result
                     pendingEnglishAutoCorrection = result.autoCorrection?.let { pending to it }
-                    service.candidateState.value = current.copy(associationCandidates = words, englishFirstCompletionPending = false)
+                    val autoWord = if (isAutoCorrectContextEligible(pending, current, hardwareEvent = null)) {
+                        englishAutoCorrectTracker.canAutoCorrect(pending, result.autoCorrection, isEligibleContext = true)?.word
+                    } else null
+                    service.candidateState.value = current.copy(
+                        associationCandidates = words,
+                        englishAutoCorrectionWord = autoWord,
+                        englishCorrectionWords = result.correctionWords,
+                        englishPins = result.pins,
+                        englishFirstCompletionPending = false,
+                        englishCompletionUpdating = false,
+                    )
                 }
             }
         }
@@ -886,6 +1147,27 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     /** 正在候选栏里的英文下一词（#101）；选词时据此认出是它，选了或换了内容就作废。只在主线程读写。 */
     private var englishNextWordList: List<String>? = null
+    private var englishNextWordAnchor: String? = null
+
+    internal fun clearEnglishNextWords() {
+        englishNextWordList = null
+        englishNextWordAnchor = null
+    }
+
+    internal fun matchesEnglishNextWordAnchor(before: String?): Boolean {
+        val list = englishNextWordList ?: return false
+        val anchor = englishNextWordAnchor ?: return false
+        return list == service.candidateState.value.associationCandidates && before?.endsWith(anchor) == true
+    }
+
+    private fun canRequestEnglishNextWords(word: String): Boolean {
+        if (!EnglishNextWords.isEnabled(service) || service.isSecretEditor()) return false
+        val ui = service.uiState.value
+        val english = ui.isAsciiMode || ui.inputProfile.typesLettersDirectly &&
+            ui.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH
+        if (!english || ui.inputTarget.isInternal || service.editorInputPolicy.field.scoped) return false
+        return EnglishNextWords.key(word) != null
+    }
 
     /**
      * #101 英文下一词（默认关）：英文打完 [word] 后光标前是「词 + 空格」时，候选栏给出常跟在后面的词。
@@ -893,27 +1175,49 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 查表在后台；查完光标前已不是「词 + 空格」、已经在打别的或候选栏有别的东西时不出。
      */
     private fun requestEnglishNextWords(word: String) {
-        if (!EnglishNextWords.isEnabled(service) || service.isSecretEditor()) return
+        if (!canRequestEnglishNextWords(word)) {
+            if (service.candidateState.value.englishNextWordsPending) {
+                service.candidateState.value = service.candidateState.value.copy(englishNextWordsPending = false)
+            }
+            return
+        }
         val ui = service.uiState.value
-        val english = ui.isAsciiMode || ui.inputProfile.typesLettersDirectly &&
-            ui.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH
-        if (!english || ui.inputTarget.isInternal || service.editorInputPolicy.field.scoped) return
-        if (EnglishNextWords.key(word) == null) return
         val session = ui.inputSessionId
-        val context = runCatching { captureInputContext() }.getOrNull() ?: return
+        val context = runCatching { captureInputContext() }.getOrNull() ?: run {
+            if (service.candidateState.value.englishNextWordsPending) {
+                service.candidateState.value = service.candidateState.value.copy(englishNextWordsPending = false)
+            }
+            return
+        }
         service.serviceScope.launch(context) {
             val words = withContext(Dispatchers.IO) {
                 runCatching { EnglishNextWords.predict(service, word) }.getOrDefault(emptyList())
             }
-            if (words.isEmpty()) return@launch
             withEditor {
                 val current = service.candidateState.value
-                if (service.uiState.value.inputSessionId != session || current.pendingEnglishText.isNotEmpty() ||
-                    current.isComposing || current.associationCandidates.isNotEmpty() || current.isShowingRecentClipboard) return@withEditor
+                val uiNow = service.uiState.value
+                val stillEnglish = uiNow.isAsciiMode || (uiNow.inputProfile.typesLettersDirectly &&
+                    uiNow.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH)
+                if (words.isEmpty() || !stillEnglish || uiNow.inputSessionId != session || current.pendingEnglishText.isNotEmpty() ||
+                    current.isComposing || current.associationCandidates.isNotEmpty() || current.isShowingRecentClipboard) {
+                    if (current.englishNextWordsPending) {
+                        service.candidateState.value = current.copy(englishNextWordsPending = false)
+                    }
+                    return@withEditor
+                }
                 val before = runCatching { service.currentInputConnection?.getTextBeforeCursor(word.length + 1, 0)?.toString() }.getOrNull()
-                if (before != "$word ") return@withEditor
+                if (before != "$word ") {
+                    if (current.englishNextWordsPending) {
+                        service.candidateState.value = current.copy(englishNextWordsPending = false)
+                    }
+                    return@withEditor
+                }
                 englishNextWordList = words
-                service.candidateState.value = current.copy(associationCandidates = words)
+                englishNextWordAnchor = "$word "
+                service.candidateState.value = current.copy(
+                    associationCandidates = words,
+                    englishNextWordsPending = false,
+                )
             }
         }
     }
@@ -952,6 +1256,27 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             block()
         }
 
+    private suspend fun withEditorForTarget(
+        snapshot: EditorTargetSnapshot,
+        block: suspend CoroutineScope.() -> Unit,
+    ) = withEditor {
+        if (!service.isEditorTargetCurrent(snapshot)) return@withEditor
+        block()
+    }
+
+    private fun clearCandidateStateAfterInternalCommit() {
+        service.candidateState.value = service.candidateState.value.copy(
+            inputText = "",
+            preeditText = "",
+            pendingEnglishText = "",
+            candidates = emptyList(),
+            candidateComments = emptyList(),
+            associationCandidates = emptyList(),
+            isComposing = false,
+            candidateActions = emptyList(),
+        )
+    }
+
     private fun publishUi(block: suspend () -> Unit) {
         val owner = InputCommandOwner.requireOwner()
         service.uiEventChannel.trySend {
@@ -984,16 +1309,23 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         publishUi {
             if (!service.rimeEngine.isCandidateRevisionCurrent(result.engineRevision)) return@publishUi
             if (clearPreviousAssociation) service.candidateState.value = service.candidateState.value.copy(associationCandidates = emptyList())
-            val batchIc = if (caretSnapshot != null) service.currentInputConnection else null
+            val spanStart = if (caretSnapshot != null) service.resolveInlineCompositionSpanStart() else null
+            val batchIc = if (caretSnapshot != null && spanStart != null) service.currentInputConnection else null
+            var placedInBatch = false
             batchIc?.beginBatchEdit()
             try {
                 service.sessionController.updateUIWithResult(
                     transformed?.let { result.copy(candidates = it.candidates.toTypedArray()) } ?: result,
                     transformed?.actions ?: emptyList()
                 )
-                if (caretSnapshot != null) service.showInlinePinyinCaret(caretSnapshot, state.inputSessionId, state.currentSchemaId)
+                if (caretSnapshot != null && spanStart != null) {
+                    placedInBatch = service.showInlinePinyinCaret(caretSnapshot, state.inputSessionId, state.currentSchemaId, spanStart)
+                }
             } finally {
                 batchIc?.endBatchEdit()
+            }
+            if (caretSnapshot != null && !placedInBatch) {
+                service.showInlinePinyinCaret(caretSnapshot, state.inputSessionId, state.currentSchemaId)
             }
             if (afterUpdate != null) afterUpdate()
         }
@@ -1044,6 +1376,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      */
     internal suspend fun commitEnglishPunctuationSpace(key: String): Boolean {
         if (key.length != 1 || !englishPunctuationSpaceEnabled()) return false
+        val preCandidates = service.candidateState.value
+        val preAutoFix = if (EnglishAutoCorrect.isAutoCorrectPunctuation(key) && preCandidates.pendingEnglishText.isNotEmpty()) {
+            resolveEnglishAutoCorrection(preCandidates.pendingEnglishText, preCandidates, hardwareEvent = null, triggerPunctuation = key)
+        } else null
         return withEditor {
             val ui = service.uiState.value
             if (ui.inputTarget.isInternal || !(ui.isAsciiMode || ui.inputProfile.typesLettersDirectly ||
@@ -1060,19 +1396,31 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val finishedWord = candidates.pendingEnglishText
             val wasAutoCapped = directEnglishAutoCapped
             val wasGlided = candidates.glidedWord.isNotEmpty()
-            val autoFix = if (EnglishAutoCorrect.isAutoCorrectPunctuation(key)) {
-                eligibleEnglishAutoCorrection(finishedWord, candidates, hardwareEvent = null)
-            } else null
-            val autoReplaced = autoFix != null && ic.commitEnglishCompletion(finishedWord, "${autoFix.word}$key ")
+            val autoFix = preAutoFix?.takeIf { finishedWord == preCandidates.pendingEnglishText }
+            val autoReplaced = autoFix != null && replaceEnglishWordInEditor(finishedWord, "${autoFix.word}$key ")
             if (!autoReplaced) {
                 if (!service.commitTextAndPredict("$key ", isPaste = false, allowPrediction = false).accepted) return@withEditor false
             }
+            englishAutoCapSuppression.clear()
             directEnglishAutoCapped = false
             pendingEnglishAutoCorrection = null
+            englishInFlight = null
+            englishAutoCorrectTracker.finishUndoneTracking()
             service.candidateState.value = service.candidateState.value.copy(
-                pendingEnglishText = "", associationCandidates = emptyList(), glidedWord = "")
+                pendingEnglishText = "",
+                associationCandidates = emptyList(),
+                glidedWord = "",
+                englishCompletionUpdating = false,
+                englishAutoCorrectionWord = null,
+                englishCorrectionWords = emptySet(),
+            )
+            syncEnglishAutoShift(justCommitted = "$key ")
             englishAutoSpace.arm(key)
             if (autoReplaced && autoFix != null) {
+                val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
+                service.serviceScope.launch(Dispatchers.IO) {
+                    runCatching { com.kingzcheung.xime.settings.EnglishWordMemory.discardObserved(rimeDir, finishedWord) }
+                }
                 englishAutoCorrectTracker.armUndo(
                     AutoCorrectUndoState(
                         originalTyped = finishedWord,
@@ -1082,7 +1430,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         wasAutoCapped = wasAutoCapped,
                     )
                 )
-            } else if (!wasGlided) {
+            } else if (!wasGlided && autoFix == null) {
                 recordFinishedDirectEnglishWord(finishedWord, wasAutoCapped, picked = false)
             }
             true
@@ -1118,13 +1466,106 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         service.predictionManager.recordDirectEnglishWord(word, picked)
     }
 
+    /** 英文句首自动大写删后/手动取消压制状态（方案 A）。 */
+    internal val englishAutoCapSuppression = EnglishAutoCapSuppression()
+
+    private fun readCaretContextForAutoCap(): Triple<String, String, Int?>? {
+        val ic = service.editorConnection() ?: return null
+        val host = (ic as? TrackedInputConnection)?.base ?: ic
+        val window = runCatching { host.readSurroundingWindow(32, 16, 0) }.getOrNull()
+        if (window != null && window.selectionStart == window.selectionEnd) {
+            val end = window.selectionEnd.coerceIn(0, window.text.length)
+            val before = window.text.subSequence(0, end).toString()
+            val after = window.text.subSequence(end, window.text.length).toString()
+            val sel = if (window.startOffset >= 0) window.startOffset + end else null
+            return Triple(before, after, sel)
+        }
+        val before = runCatching { ic.getTextBeforeCursor(32, 0)?.toString() }.getOrNull() ?: return null
+        val after = runCatching { ic.getTextAfterCursor(16, 0)?.toString() }.getOrNull().orEmpty()
+        return Triple(before, after, null)
+    }
+
     /** 「首字母大写」：英文和西、德、法、意、俄语键盘都按这一个开关（日语英数、密码、终端等除外）。 */
     private fun capitalizeEnglishHere(): Boolean {
         val state = service.uiState.value
+        if (englishAutoCapSuppression.isSuppressed(state.inputSessionId)) return false
         if (state.inputTarget.isInternal || service.editorInputPolicy.field.scoped || service.isSecretEditor() ||
             service.isTerminalEditor()) return false
         return englishSentenceStart(service, service.editorConnection(),
             wordStart = service.candidateState.value.pendingEnglishText.isEmpty())
+    }
+
+    /** 方案 A 视觉同步：让英文/拉丁字母键盘的 Shift 键和键帽与句首自动大写状态实时保持一致，同时在进入英文态时后台预热 Trie。主线程调用。 */
+    internal fun syncEnglishAutoShift(justCommitted: String? = null) {
+        val ui = service.uiState.value
+        val activeEnglish = ui.isAsciiMode || ui.inputProfile.typesLettersDirectly ||
+            typesEnglishWords(ui.inputProfile, ui.isAsciiMode)
+        if (activeEnglish && !ui.inputTarget.isInternal && !service.isSecretEditor()) {
+            com.kingzcheung.xime.association.AssociationService.warmupAsync(service)
+        }
+        if (!SettingsPreferences.getPrefsPublic(service).getBoolean(ENGLISH_SENTENCE_CAPS, false)) {
+            service.keyboardViewModel.applyAutoShift(false)
+            return
+        }
+        val cand = service.candidateState.value
+        if (!activeEnglish || service.hasHardwareKeyboard || ui.inputTarget.isInternal ||
+            service.editorInputPolicy.field.scoped || service.isSecretEditor() || service.isTerminalEditor() ||
+            cand.pendingEnglishText.isNotEmpty() || cand.isComposing || cand.inputText.isNotEmpty()) {
+            service.keyboardViewModel.applyAutoShift(false)
+            return
+        }
+        // 快速连点中英键或后续按键仍在排队时，暂不抢先点亮自动 Shift，等队列落定后再同步，避免闪白。
+        if (service.inputCommands.hasQueuedCommands && justCommitted == null) return
+        val committedStartsSentence = justCommitted != null && (
+            justCommitted.endsWith("\n") ||
+                (justCommitted.length >= 2 && justCommitted.last() == ' ' && justCommitted[justCommitted.length - 2] in ".?!")
+            )
+        val shouldShift = if (committedStartsSentence && !englishAutoCapSuppression.isSuppressed(ui.inputSessionId)) {
+            true
+        } else {
+            capitalizeEnglishHere()
+        }
+        service.keyboardViewModel.applyAutoShift(shouldShift)
+    }
+
+    /** 用户手动点掉自动点亮的 Shift：在当前位置压制句首自动大写。主线程调用。 */
+    internal fun suppressEnglishAutoCapAtCaret() {
+        val sessionId = service.uiState.value.inputSessionId
+        val ctx = readCaretContextForAutoCap()
+        englishAutoCapSuppression.suppress(
+            sessionId = sessionId,
+            beforeContext = ctx?.first.orEmpty(),
+            afterContext = ctx?.second.orEmpty(),
+            selectionStart = ctx?.third,
+        )
+        service.keyboardViewModel.applyAutoShift(false)
+    }
+
+    /** 删掉句首大写字母时压制该位自动大写并立即回落键盘小写视觉。主线程调用。 */
+    private fun suppressEnglishAutoCapAfterDelete(preBefore: String, preAfter: String, preSelStart: Int?) {
+        val postBefore = preBefore.dropLastCharacter()
+        val removedLen = preBefore.length - postBefore.length
+        val postSel = preSelStart?.let { (it - removedLen).coerceAtLeast(0) }
+        englishAutoCapSuppression.suppressAfterDelete(
+            sessionId = service.uiState.value.inputSessionId,
+            preDeleteBefore = preBefore,
+            postDeleteBefore = postBefore,
+            afterContext = preAfter,
+            postSelectionStart = postSel,
+        )
+        service.keyboardViewModel.applyAutoShift(false)
+    }
+
+    /** 宿主选区更新回报：仅在光标真正移动或文本变化时解除压制，并同步键盘视觉 Shift。主线程调用。 */
+    internal fun onEditorSelectionUpdatedForAutoCap(newSelStart: Int, newSelEnd: Int) {
+        val sessionId = service.uiState.value.inputSessionId
+        if (englishAutoCapSuppression.isSuppressed(sessionId)) {
+            val ic = service.editorConnection()
+            val before = runCatching { ic?.getTextBeforeCursor(32, 0)?.toString() }.getOrNull()
+            val after = runCatching { ic?.getTextAfterCursor(16, 0)?.toString() }.getOrNull()
+            englishAutoCapSuppression.onSelectionUpdate(sessionId, newSelStart, newSelEnd, before, after)
+        }
+        syncEnglishAutoShift()
     }
 
     private fun glideCase(case: (String) -> String, start: Boolean): (String) -> String =
@@ -1275,18 +1716,29 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val schemaId = service.uiState.value.currentSchemaId
         val sessionId = service.uiState.value.inputSessionId
         val learn = dispatch.personalLearning && personalChineseGlideLearningActive()
-        val inSentenceEditAtDispatch = service.keyboardCallbacks?.onSentenceGlideCode != null
+        val inSentenceEditAtDispatch = service.compositionEditHost.isInSentenceEdit
+        val preeditHidden = isPreeditHiddenForConfirmedSentenceEdit()
         postRimeJob("glide_rerank") {
-            val autoCommitted = if (!inSentenceEditAtDispatch && !service.uiState.value.isAsciiMode) {
+            val autoCommitted = if (!inSentenceEditAtDispatch && !service.uiState.value.isAsciiMode && preeditHidden) {
                 commitConfirmedSentenceEditIfNeeded(sessionId, schemaId)
-            } else false
+            } else {
+                if (!inSentenceEditAtDispatch && !service.uiState.value.isAsciiMode) {
+                    continueConfirmedSentenceEditIfNeeded(sessionId, schemaId)
+                }
+                false
+            }
             if (hasPendingCandidateCommit) {
                 withEditor { dispatch.previewToken?.let { service.finishGlidePreview(it, false) } }
                 return@postRimeJob
             }
-            val effectiveLeftContext = if (autoCommitted) {
-                service.predictionManager.lastCommittedText
-            } else dispatch.leftContext
+            val confirmedPrefix = if (!autoCommitted && hasConfirmedSentenceEditInComposition) {
+                service.rimeEngine.readPinyinEditSnapshot().getOrNull(3).orEmpty()
+            } else ""
+            val effectiveLeftContext = when {
+                autoCommitted -> service.predictionManager.lastCommittedText
+                confirmedPrefix.isNotEmpty() -> (dispatch.leftContext + confirmedPrefix).takeLast(32)
+                else -> dispatch.leftContext
+            }
             val revision = service.rimeEngine.glidePreviewRevision()
             val lm = com.kingzcheung.xime.glide.ChineseGlideContext.model(service.filesDir)
             val reranked = com.kingzcheung.xime.glide.ChineseSentenceGlideScorer.rerank(
@@ -1300,7 +1752,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 runCatching {
                     service.rimeEngine.glidePreview(code, revision)?.let { res ->
                         val top3 = res.candidates.take(com.kingzcheung.xime.glide.ChineseSentenceGlideScorer.MAX_RIME_CANDIDATES_PER_CODE)
-                            .map { it.text }
+                            .mapIndexed { idx, cand ->
+                                val t = cand.text
+                                // glidePreview 首选已拼上已确认前缀供实时预览；重排打分与备选展示时剥离重复前缀。
+                                if (idx == 0 && confirmedPrefix.isNotEmpty() && t.startsWith(confirmedPrefix) && t.length > confirmedPrefix.length) {
+                                    t.removePrefix(confirmedPrefix)
+                                } else t
+                            }
                             .filter { it.isNotEmpty() }
                         com.kingzcheung.xime.glide.ChineseSentenceGlideScorer.SentencePreview(
                             topCandidate = top3.firstOrNull().orEmpty(),
@@ -1312,7 +1770,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }.getOrNull()
             }
             val winnerCode = reranked.winnerCode.ifEmpty { dispatch.candidates.first().word }
-            val inSentenceEdit = service.keyboardCallbacks?.onSentenceGlideCode != null
+            val inSentenceEdit = service.compositionEditHost.isInSentenceEdit
             if (learn && !inSentenceEdit && service.uiState.value.currentSchemaId == schemaId &&
                 service.uiState.value.inputSessionId == sessionId) {
                 com.kingzcheung.xime.glide.PersonalGlideCalibration.noteDispatched(
@@ -1355,7 +1813,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             previewToken?.let { service.finishGlidePreview(it, false) }
             return
         }
-        if (service.keyboardCallbacks?.onSentenceGlideCode?.invoke(code) == true) {
+        if (service.compositionEditHost.handleSentenceGlide(code)) {
             previewToken?.let { service.finishGlidePreview(it, false) }
             return
         }
@@ -1365,37 +1823,79 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
         prepareGlideAlternatives(code, alternatives, precomputedPreviews, previewRevision)
         // The editor's snapshot predates this glide; queued edits still finish in FIFO order.
-        service.keyboardCallbacks?.onDismissPreeditEditor?.invoke()
+        service.compositionEditHost.dismiss()
         val trackGlide = chineseGlideDeleteEnabled()
         var beforeGlide: ChineseGlideDeleteHistory.State? = null
         if (trackGlide) postRimeJob("glide_delete_start") {
             beforeGlide = chineseGlideState()
         }
         val input = service.candidateState.value.inputText
+        if (input.isEmpty() && !service.uiState.value.isAsciiMode && service.isChineseMode &&
+            SettingsPreferences.isRestorePreviousAssociationsEnabled(service)) {
+            capturePreviousAssociations(service.candidateState.value)?.let { previousAssociations = it }
+        }
         inGlideSubmission = true
         submittingGlide = previewToken != null
         try {
-            val glideSessionId = service.uiState.value.inputSessionId
-            val glideSchemaId = service.uiState.value.currentSchemaId
-            if (!service.uiState.value.isAsciiMode && confirmedSentenceEdit != null) {
-                postRimeJob("sentence_edit_auto_commit") {
-                    commitConfirmedSentenceEditIfNeeded(glideSessionId, glideSchemaId)
-                }
-            }
-            if (input.isNotEmpty() && input.last() != '\'') {
-                // 段首（caret <= confirmed，如局部修改落地后整段处于 kSelected）不补分词符，
-                // 避免 Rime Speller 拒收 '\'' 后落入标点器打断滑行编码。
-                postRimeJob("glide_sep") {
-                    val snap = service.rimeEngine.readPinyinEditSnapshot()
-                    val raw = snap?.getOrNull(0).orEmpty()
-                    val caret = snap?.getOrNull(1)?.toIntOrNull() ?: raw.length
-                    val confirmed = snap?.getOrNull(2)?.toIntOrNull() ?: 0
-                    if (raw.isNotEmpty() && !raw.endsWith('\'') && caret > confirmed) {
-                        service.rimeEngine.processKey('\''.code, 0)
+            val ui = service.uiState.value
+            val glideSessionId = ui.inputSessionId
+            val glideSchemaId = ui.currentSchemaId
+            val preeditHidden = isPreeditHiddenForConfirmedSentenceEdit()
+            val canBatchInsertGlide = !ui.inputTarget.isInternal &&
+                !usesDirectFieldInput &&
+                !ui.isAsciiMode &&
+                !englishAutoSpace.isArmed &&
+                ui.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC &&
+                ui.inputProfile.scheme in setOf(
+                    com.kingzcheung.xime.settings.InputScheme.PINYIN,
+                    com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN,
+                ) &&
+                code.all { it in 'a'..'z' || it in 'A'..'Z' || it == '\'' || (it == ';' && semicolonIsCode()) }
+            if (canBatchInsertGlide) {
+                val letterCount = code.count { it.isLetterOrDigit() }
+                postRimeJob("glide_batch_insert") {
+                    if (service.lastClearedComposition != null) {
+                        service.lastClearedComposition = null
+                        service.rimeEngine.discardClearUndo()
+                    }
+                    if (!service.uiState.value.isAsciiMode && (confirmedSentenceEdit != null || hasConfirmedSentenceEditInComposition)) {
+                        if (preeditHidden) {
+                            commitConfirmedSentenceEditIfNeeded(glideSessionId, glideSchemaId)
+                        } else {
+                            continueConfirmedSentenceEditIfNeeded(glideSessionId, glideSchemaId)
+                        }
+                    }
+                    if (service.rimeEngine.insertGlideCode(code)) {
+                        if (letterCount > 0) {
+                            service.sessionController.recordTypedLetters(letterCount, fromGlide = true)
+                        }
                     }
                 }
+            } else {
+                if (!ui.isAsciiMode && (confirmedSentenceEdit != null || hasConfirmedSentenceEditInComposition)) {
+                    postRimeJob("sentence_edit_continue_or_commit") {
+                        if (preeditHidden) {
+                            commitConfirmedSentenceEditIfNeeded(glideSessionId, glideSchemaId)
+                        } else {
+                            continueConfirmedSentenceEditIfNeeded(glideSessionId, glideSchemaId)
+                        }
+                    }
+                }
+                if (input.isNotEmpty() && input.last() != '\'') {
+                    // 段首（caret <= confirmed，如局部修改落地后整段处于 kSelected）不补分词符，
+                    // 避免 Rime Speller 拒收 '\'' 后落入标点器打断滑行编码。
+                    postRimeJob("glide_sep") {
+                        val snap = service.rimeEngine.readPinyinEditSnapshot()
+                        val raw = snap?.getOrNull(0).orEmpty()
+                        val caret = snap?.getOrNull(1)?.toIntOrNull() ?: raw.length
+                        val confirmed = snap?.getOrNull(2)?.toIntOrNull() ?: 0
+                        if (raw.isNotEmpty() && !raw.endsWith('\'') && caret > confirmed) {
+                            service.rimeEngine.processKey('\''.code, 0)
+                        }
+                    }
+                }
+                code.forEach { handleKeyPress(it.toString(), false) }
             }
-            code.forEach { handleKeyPress(it.toString(), false) }
         } finally {
             submittingGlide = false
             inGlideSubmission = false
@@ -1424,7 +1924,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         // 这一笔的键是成批送的，不经 sendTransformedResult：双拼打第一个键时留到出结果才清的
                         // 上一次联想（deferAssociationClear）要在这里清，否则上屏后接着划，旧联想词还挂在候选栏。
                         service.candidateState.value = service.candidateState.value.copy(associationCandidates = emptyList())
-                        val batchIc = service.currentInputConnection
+                        val spanStart = service.resolveInlineCompositionSpanStart()
+                        val batchIc = if (spanStart != null) service.currentInputConnection else null
+                        var placedInBatch = false
                         batchIc?.beginBatchEdit()
                         try {
                             service.sessionController.updateUIWithResult(
@@ -1433,9 +1935,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 updateInputBoxComposition = service.isGlidePreviewHeld(previewToken),
                             )
                             service.finishGlidePreview(previewToken, true)
-                            service.showInlinePinyinCaret(caretSnapshot, glideSession, glideSchema)
+                            if (spanStart != null) {
+                                placedInBatch = service.showInlinePinyinCaret(caretSnapshot, glideSession, glideSchema, spanStart)
+                            }
                         } finally {
                             batchIc?.endBatchEdit()
+                        }
+                        if (!placedInBatch) {
+                            service.showInlinePinyinCaret(caretSnapshot, glideSession, glideSchema)
                         }
                     } else {
                         // 这一笔的键已经进了引擎，只是读到的结果过期了：按引擎现在的状态再刷一次，别让打进去的字看不见。
@@ -1643,8 +2150,37 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal fun auxCodeTrigger(text: String): Boolean {
         if (text != com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_TRIGGER) return false
         val state = service.uiState.value
-        return !state.isAsciiMode && state.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN &&
+        val supportedScheme = state.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN ||
+            state.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.PINYIN
+        return !state.isAsciiMode && supportedScheme &&
+            state.inputProfile.layout.kind != com.kingzcheung.xime.settings.LayoutKind.T9 &&
             service.candidateState.value.isComposing && service.rimeEngine.auxCodeActive(state.currentSchemaId)
+    }
+
+    /**
+     * 候选栏右侧「辅」键：未开启辅助码时送入引导符 `，已开启时回删至 ` 前退出补码。
+     * 主框与剪贴板搜索框共用同一条纯引擎命令，核对会话/方案/候选版本，绝不触达宿主退格。
+     */
+    internal fun toggleAuxCode() {
+        val state = service.uiState.value
+        val cs = service.candidateState.value
+        if (state.isAsciiMode || !cs.isComposing || cs.inputText.isEmpty()) return
+        val supportedScheme = state.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN ||
+            state.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.PINYIN
+        if (!supportedScheme || state.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.T9) return
+        if (!service.rimeEngine.auxCodeActive(state.currentSchemaId)) return
+        val trigger = com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_TRIGGER
+        val expectedSession = state.inputSessionId
+        val expectedSchema = state.currentSchemaId
+        val expectedRevision = cs.engineRevision
+        postRimeJob("toggle_aux_code") {
+            if (service.uiState.value.inputSessionId != expectedSession ||
+                service.uiState.value.currentSchemaId != expectedSchema ||
+                service.uiState.value.isAsciiMode) return@postRimeJob
+            val result = service.rimeEngine.toggleAuxCodeInEngine(expectedSchema, expectedRevision, trigger)
+                ?: return@postRimeJob
+            sendTransformedResult(result)
+        }
     }
 
     /**
@@ -1680,6 +2216,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         languageSwitchMode: com.kingzcheung.xime.settings.LanguageSwitchMode? = null,
         hardwareEvent: KeyEvent? = null, mergedKey: Boolean = false,
         touchShiftMode: com.kingzcheung.xime.viewmodel.ShiftMode? = null) {
+        forgetUndo.dismiss()
         // 同步在主线程消费本次按下点样本（滑行/实体键绝不带入），不跨帧也不跨异步队列。
         val tapSample = if (hardwareEvent == null && !inGlideSubmission) {
             com.kingzcheung.xime.keyboard.TapSpatialBridge.consumePendingSample()
@@ -1691,7 +2228,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val inherited = InputCommandOwner.current.get()
         if (inherited != null) {
             inherited.requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
-            routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey, tapSample, touchShiftMode)
+            val targetSnapshot = inherited.targetSnapshot ?: service.captureEditorTargetSnapshot()
+            routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey, tapSample, touchShiftMode, targetSnapshot)
             return
         }
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
@@ -1700,15 +2238,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val admission = service.inputReadiness.ticket() ?: return service.noteInputDropped("key_not_ready")
         // 实体键盘 Tab：手写板上还没确认的字先排队上屏，再处理 Tab（否则 Tab 换了输入框，这些字就丢了）
         if (hardwareEvent?.keyCode == KeyEvent.KEYCODE_TAB) service.keyboardViewModel.confirmPendingHandwriting?.invoke()
-        commandOwner(admission).runInline {
-            routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey, tapSample, touchShiftMode)
+        val targetSnapshot = service.captureEditorTargetSnapshot()
+        commandOwner(admission, targetSnapshot).runInline {
+            routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey, tapSample, touchShiftMode, targetSnapshot)
         }
     }
 
     private fun routeKeyPress(key: String, isShifted: Boolean, hardwarePageDirection: Int,
         languageSwitchMode: com.kingzcheung.xime.settings.LanguageSwitchMode?, hardwareEvent: KeyEvent?, mergedKey: Boolean,
         tapSample: com.kingzcheung.xime.keyboard.TapKeySample? = null,
-        touchShiftMode: com.kingzcheung.xime.viewmodel.ShiftMode? = null) {
+        touchShiftMode: com.kingzcheung.xime.viewmodel.ShiftMode? = null,
+        targetSnapshot: EditorTargetSnapshot = service.captureEditorTargetSnapshot()) {
         // 空键无任何按键语义，且下游 Rime 路由按 key[0] 取码（key.lowercase()[0]），
         // 空串会越界崩溃（2026-09-14 真机实证：滑动手势 commit 值为空时触发）。
         if (key.isEmpty()) return
@@ -1727,156 +2267,187 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         ) {
             return
         }
-        if (service.uiState.value.toolPanelInputFocused) {
-            val candState = service.candidateState.value
-            val hasComposing = candState.isComposing || candState.inputText.isNotEmpty()
-            when (key) {
-                "enter" -> {
-                    if (hasComposing) {
-                        // 组合态：剪贴板/收藏夹搜索优先上屏第一候选词再搜索（避免双拼等编码被误拆成首字母）；
-                        // 其他工具面板保持原有编码提交口径。
-                        val profile = service.uiState.value.inputProfile
-                        val shown = candState.shownPreedit(profile)
-                        val input = if (service.uiState.value.clipboardSearchVisible)
-                            candState.candidates.firstOrNull()?.takeIf { it.isNotEmpty() } ?: shown
-                        else rawCompositionCommitText(candState.inputText, shown,
-                            isT9Schema(service.uiState.value.currentSchemaId), usesMergedLetterKeys(profile.layout))
-                        service.mainHandler.post {
-                            if (!service.inputReadiness.accepts(admission)) return@post
-                            ToolPanelEditTextHolder.editText?.let { et ->
-                                val start = et.selectionStart.coerceAtLeast(0)
-                                et.text?.replace(start, et.selectionEnd.coerceAtLeast(start), input)
-                                try { et.setSelection(start + input.length) } catch (_: Exception) {}
-                            }
-                            service.rimeEngine.endComposition(isT9Schema(service.uiState.value.currentSchemaId))
-                            service.candidateState.value = service.candidateState.value.copy(
-                                inputText = "",
-                                preeditText = "",
-                                pendingEnglishText = "",
-                                candidates = emptyList(),
-                                candidateComments = emptyList(),
-                                associationCandidates = emptyList(),
-                                isComposing = false,
-                                candidateActions = emptyList()
-                            )
-                        }
-                    }
-                    // 排在上面写入拼音的 post 之后：生成要带上最后这段还没上屏的编码（审计 F08）。
-                    if (service.uiState.value.clipboardSearchVisible) service.mainHandler.post { service.submitClipboardSearch() }
-                    else service.mainHandler.post {
-                        if (service.inputReadiness.accepts(admission)) service.triggerToolPanelGenerate()
-                    }
-                    return
-                }
-                "delete" -> {
-                    if (hasComposing) {
-                        // 组合态：退格走 Rime，更新候选栏。删空时清掉组合后再读结果，旧结果过期会被丢掉，最后一个字母删不掉（11-03）。
-                        sendTransformedResult(service.rimeEngine.tryDeleteCompositionAndGetResult())
-                    } else {
-                        deleteInToolPanelField()
-                    }
-                    return
-                }
-                "space" -> {
-                    if (hardwareEvent == null) {
-                        if (hasComposing && candState.candidates.isNotEmpty()) {
-                            val snapshot = spaceSnapshot ?: candState
-                            val index = snapshot.spaceCandidateIndex(service.uiState.value.inputProfile)
-                            postRimeJob { selectCandidateAsync(index, snapshot = snapshot) }
-                        } else {
-                            ToolPanelEditTextHolder.editText?.let { et ->
-                                val start = et.selectionStart.coerceAtLeast(0)
-                                et.text?.insert(start, service.textCommit.keyboardLiteral(" "))
-                                try { et.setSelection(start + 1) } catch (_: Exception) {}
-                            }
-                        }
-                        return
-                    }
-                }
-                else -> {
-                    // The clipboard search field is one line: a hardware Tab (or other control
-                    // character) has nothing to insert there.
-                    if (key.length == 1 && key[0].isISOControl() && service.uiState.value.clipboardSearchVisible) return
-                    if (key.length == 1) {
-                        val isLetter = key.matches(Regex("[a-zA-Z]"))
-                        val isChineseMode = !service.uiState.value.isAsciiMode
-                        // 微软双拼的分号：打字中和字母一样进 Rime（ing），没在打字时照旧按标点上屏。
-                        val semicolonCode = key == ";" && semicolonIsCode()
-                        if (semicolonCode && !hasComposing && hardwareEvent == null) {
-                            service.textCommit.commitLiteralText(semicolonPunctuation(), preserveWidth = true)
-                            return
-                        }
-                        if ((isLetter || semicolonCode && hasComposing) && isChineseMode) {
-                            // 中文模式：字母进 Rime 拼音组合，候选栏选词后经 commitText 重定向进面板输入框
-                            val keyCode = if (mergedKey) service.rimeEngine.mergedLetterKeyCode(key[0]) else key.lowercase()[0].code
-                            val result = service.rimeEngine.processKeyAndGetResult(keyCode, 0)
-                            if (result.processed) {
-                                sendTransformedResult(result)
+        when (val target = targetSnapshot.target) {
+            is InputTarget.QuickSend -> {
+                if (target.englishMemory) {
+                    when (key) {
+                        "enter" -> {
+                            postRimeJob("english_memory_enter") {
+                                withEditorForTarget(targetSnapshot) {
+                                    QuickSendFormEditTextHolder.onSubmit?.invoke()
+                                }
                             }
                             return
                         }
-                        val char = if (isShifted) key.uppercase() else key
-                        ToolPanelEditTextHolder.editText?.let { et ->
-                            val start = et.selectionStart.coerceAtLeast(0)
-                            et.text?.insert(start, char)
-                            try { et.setSelection(start + char.length) } catch (_: Exception) {}
+                        "delete" -> {
+                            handleDeleteKey()
+                            return
                         }
-                        return
+                        "space" -> return
+                        else -> if (key.length == 1 && !key[0].isISOControl()) {
+                            postRimeJob("english_memory_key") {
+                                withEditorForTarget(targetSnapshot) {
+                                    val editor = target.editText() ?: return@withEditorForTarget
+                                    editor.requestFocus()
+                                    editor.error = null
+                                    val ch = if (isShifted && key[0].isLetter()) key.uppercase() else key
+                                    target.replaceSelectionInEditor(ch, clearToolComposing = false, editorOverride = editor)
+                                }
+                            }
+                            return
+                        }
+                    }
+                } else {
+                    when (key) {
+                        "enter" -> if (target.code) {
+                            // 触发编码框单行回车：等前面排队按键落盘，如有未上屏组合先原样提交到编码框，再把焦点切回正文框，不插入换行。
+                            postRimeJob("quicksend_code_enter") {
+                                val schemaId = service.uiState.value.currentSchemaId
+                                val profile = service.uiState.value.inputProfile
+                                val t9 = isT9Schema(schemaId)
+                                val latest = service.rimeEngine.readQueuedResult()
+                                val raw = if (latest != null && latest.inputText.isNotEmpty()) {
+                                    val shown = latest.preeditText.ifEmpty { latest.inputText }
+                                    val chosen = rawCompositionCommitText(
+                                        latest.inputText,
+                                        shown,
+                                        t9,
+                                        usesMergedLetterKeys(profile.layout),
+                                    )
+                                    endQueuedComposition()
+                                    chosen
+                                } else ""
+                                withEditorForTarget(targetSnapshot) {
+                                    if (raw.isNotEmpty()) {
+                                        target.replaceSelectionInEditor(raw, clearToolComposing = false)
+                                        clearCandidateStateAfterInternalCommit()
+                                    }
+                                    QuickSendFormEditTextHolder.editText?.requestFocus()
+                                }
+                            }
+                            return
+                        }
+                        "delete" -> {
+                            handleDeleteKey()
+                            return
+                        }
                     }
                 }
             }
-        }
-        // Enter edits this draft; saving is exclusively an explicit button action
-        // (except the single-line English memory editor where idle Enter saves and letters type directly).
-        if (service.uiState.value.showQuickSendForm) {
-            if (service.uiState.value.quickSendEditingEnglishWord != null) {
+            InputTarget.ToolPanel, InputTarget.ClipboardSearch -> {
+                val isClipboardSearch = target === InputTarget.ClipboardSearch
                 when (key) {
                     "enter" -> {
-                        QuickSendFormEditTextHolder.onSubmit?.invoke()
+                        // 与 tool_panel_key 共用同一串行 postRimeJob 队列：确保最后一个排队字母先落入引擎，
+                        // 读取最新首选后再回到主线程校验目标代际与原 EditText 身份、写入并提交搜索/生成。
+                        val schemaId = service.uiState.value.currentSchemaId
+                        val profile = service.uiState.value.inputProfile
+                        postRimeJob("tool_panel_enter") {
+                            val t9 = isT9Schema(schemaId)
+                            val latest = service.rimeEngine.readQueuedResult()
+                            val inputToCommit = if (latest != null && latest.inputText.isNotEmpty()) {
+                                val shown = latest.preeditText.ifEmpty { latest.inputText }
+                                val chosen = if (isClipboardSearch) {
+                                    latest.candidates.firstOrNull()?.text?.takeIf { it.isNotEmpty() } ?: shown
+                                } else {
+                                    rawCompositionCommitText(latest.inputText, shown, t9, usesMergedLetterKeys(profile.layout))
+                                }
+                                service.rimeEngine.endQueuedComposition(t9)
+                                chosen
+                            } else {
+                                ""
+                            }
+                            withEditorForTarget(targetSnapshot) {
+                                if (inputToCommit.isNotEmpty()) {
+                                    target.replaceSelectionInEditor(inputToCommit, clearToolComposing = true)
+                                    clearCandidateStateAfterInternalCommit()
+                                }
+                                if (isClipboardSearch) service.submitClipboardSearch()
+                                else service.triggerToolPanelGenerate()
+                            }
+                        }
                         return
                     }
                     "delete" -> {
-                        service.deleteInQuickSendForm()
+                        handleDeleteKey()
                         return
                     }
-                    "space" -> return
-                    else -> if (key.length == 1 && !key[0].isISOControl()) {
-                        val editor = QuickSendFormEditTextHolder.editText ?: return
-                        editor.requestFocus()
-                        editor.error = null
-                        val ch = if (isShifted && key[0].isLetter()) key.uppercase() else key
-                        val editable = editor.text ?: return
-                        val rawStart = editor.selectionStart.coerceAtLeast(0)
-                        val rawEnd = editor.selectionEnd.coerceAtLeast(0)
-                        val start = minOf(rawStart, rawEnd).coerceAtMost(editable.length)
-                        val end = maxOf(rawStart, rawEnd).coerceAtMost(editable.length)
-                        editable.replace(start, end, ch)
-                        try { editor.setSelection(start + ch.length) } catch (_: Exception) {}
-                        return
+                    "space" -> {
+                        if (hardwareEvent == null) {
+                            postRimeJob("tool_panel_space") {
+                                val latest = service.rimeEngine.readQueuedResult()
+                                val composing = latest != null && latest.inputText.isNotEmpty()
+                                if (composing && latest.candidates.isNotEmpty()) {
+                                    val snapshot = spaceSnapshot ?: service.candidateState.value
+                                    val index = snapshot.spaceCandidateIndex(service.uiState.value.inputProfile)
+                                    if (service.rimeEngine.isCandidateRevisionCurrent(snapshot.engineRevision)) {
+                                        selectCandidateAsync(index, snapshot = snapshot)
+                                    } else {
+                                        val selection = service.rimeEngine.selectCandidateAtRevision(0, latest.engineRevision)
+                                        if (selection != null) {
+                                            if (selection.committedText.isNotEmpty()) {
+                                                withEditorForTarget(targetSnapshot) {
+                                                    target.replaceSelectionInEditor(selection.committedText, clearToolComposing = true)
+                                                }
+                                            }
+                                            sendTransformedResult(selection)
+                                        }
+                                    }
+                                } else if (!composing) {
+                                    withEditorForTarget(targetSnapshot) {
+                                        val space = service.textCommit.keyboardLiteral(" ")
+                                        target.replaceSelectionInEditor(space, clearToolComposing = true)
+                                    }
+                                }
+                            }
+                            return
+                        }
+                    }
+                    else -> {
+                        // The clipboard search field is one line: a hardware Tab (or other control
+                        // character) has nothing to insert there.
+                        if (key.length == 1 && key[0].isISOControl() && isClipboardSearch) return
+                        if (key.length == 1) {
+                            val isLetter = key[0] in 'a'..'z' || key[0] in 'A'..'Z'
+                            val isChineseMode = !service.uiState.value.isAsciiMode
+                            val fromGlide = inGlideSubmission
+                            val batchGlide = submittingGlide
+                            postRimeJob("tool_panel_key") {
+                                val liveComposing = !service.rimeEngine.readQueuedComposition()?.input.isNullOrEmpty()
+                                val semicolonCode = key == ";" && semicolonIsCode()
+                                if (semicolonCode && !liveComposing && hardwareEvent == null) {
+                                    val punct = semicolonPunctuation()
+                                    withEditorForTarget(targetSnapshot) {
+                                        service.textCommit.commitLiteralText(punct, preserveWidth = true)
+                                    }
+                                    return@postRimeJob
+                                }
+                                if ((isLetter || (semicolonCode || key == "'") && liveComposing) && isChineseMode) {
+                                    // 中文模式：字母与组合态下的分词符/双拼分号走串行 FIFO 进 Rime，
+                                    // 在后台线程解析 mergedLetterKeyCode，避免主线程同步持锁。
+                                    val keyCode = if (mergedKey) service.rimeEngine.mergedLetterKeyCode(key[0]) else key.lowercase()[0].code
+                                    val result = service.rimeEngine.processQueuedKeyAndGetResult(keyCode, 0)
+                                    if (result.processed) {
+                                        if (isLetter && result.inputText.isNotEmpty() && !result.isAsciiMode) {
+                                            service.sessionController.recordTypedLetters(1, fromGlide = fromGlide)
+                                        }
+                                        if (!batchGlide) {
+                                            sendTransformedResult(result)
+                                        }
+                                    }
+                                    return@postRimeJob
+                                }
+                                val char = if (isShifted) key.uppercase() else key
+                                withEditorForTarget(targetSnapshot) {
+                                    target.replaceSelectionInEditor(char, clearToolComposing = true)
+                                }
+                            }
+                            return
+                        }
                     }
                 }
             }
-            when (key) {
-                "enter" -> {
-                    val editor = QuickSendFormEditTextHolder.editText ?: return
-                    val wasCode = service.uiState.value.quickSendCodeFocused
-                    editor.requestFocus()
-                    // The single-line shortcut code editor never inserts newlines on idle Enter.
-                    if (wasCode) return
-                }
-                "delete" -> {
-                    val candState = service.candidateState.value
-                    val isComposing = candState.isComposing || candState.inputText.isNotEmpty()
-                    if (isComposing) {
-                        // Rime 有组合态 → 转发退格到 Rime 清空候选字母/联想词（同上，删空后的结果在清掉组合后读）
-                        sendTransformedResult(service.rimeEngine.tryDeleteCompositionAndGetResult())
-                    } else {
-                        // 无组合态 → 按焦点路由删除表单内（文本框/触发编码框）已上屏文字
-                        service.deleteInQuickSendForm()
-                    }
-                    return
-                }
-            }
+            InputTarget.Host -> Unit
         }
         // 长按只允许一个待处理重复；每次独立点击仍按原始顺序执行。
         if (key == "delete") {
@@ -1899,7 +2470,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             KeyLatencyProbe.started()
             InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
             if (!service.inputReadiness.accepts(admission) || hasPendingCandidateCommit) return@command
-            if (service.lastClearedComposition != null && (key.length == 1 || key in setOf("enter", "space", "clear_composition"))) {
+            if (service.lastClearedComposition != null && (key.length == 1 || key in setOf("enter", "space", "clear_composition", "clear_candidates_and_associations"))) {
                 service.lastClearedComposition = null
                 service.rimeEngine.discardClearUndo()
             }
@@ -2012,6 +2583,31 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // 韩语：字母按两벌식拼成音节，光标前的音节随打随换。
             if (letterLanguage == com.kingzcheung.xime.settings.LetterLanguage.KOREAN && routeHangulKey(key, isShifted)) return@command
             if (english && isDirectLetter(key, letterLanguage?.extraLetters.orEmpty())) {
+                // 续打英文词第 2+ 个字母且词表已就绪时，在当前后台按键线程提前算好补全/纠错（~1ms），
+                // 使上屏字母与标红纠错候选在同一 VSync 帧原子渲染，彻底消除跨帧跳变。
+                val preSnap = service.candidateState.value
+                val precomputed: Pair<String, com.kingzcheung.xime.association.EnglishSuggestionResult>? = if (
+                    letterLanguage == null &&
+                    preSnap.pendingEnglishText.isNotEmpty() &&
+                    preSnap.glidedWord.isEmpty() &&
+                    preSnap.englishReplaceSupported &&
+                    !EmailSuffixes.isSuggestionList(preSnap.associationCandidates) &&
+                    !service.isSecretEditor() &&
+                    com.kingzcheung.xime.association.AssociationService.isReady()
+                ) {
+                    val expectedLetter = if (isShifted) key.uppercase().takeIf { it.length == 1 } ?: key else key.lowercase()
+                    val expectedPending = preSnap.pendingEnglishText + expectedLetter
+                    val activeSchema = service.uiState.value.currentSchemaId
+                    val neighborMap = letterNeighbors.let { if (it.first == activeSchema) it.second else "" }.takeIf { it.isNotEmpty() }
+                    service.predictionManager.getEnglishSuggestionsFast(
+                        text = expectedPending,
+                        neighborMapEncoded = neighborMap,
+                        previousWord = directEnglishPreviousWord,
+                        standaloneIAllowed = isStandaloneIAllowedHere(),
+                        sentenceStartAutoCapped = directEnglishAutoCapped,
+                    )?.let { expectedPending to it }
+                } else null
+                var needsAsyncCompletions = true
                 val next = withEditor {
                     service.predictionManager.invalidatePendingPredictions()
                     // 候选栏上是邮箱后缀（刚打了 @）：接着打的字母是后缀的开头，下面只留对得上的。
@@ -2022,17 +2618,28 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     val afterGlide = current.glidedWord.isNotEmpty() && current.pendingEnglishText.endsWith(current.glidedWord) &&
                         service.currentInputConnection?.getTextBeforeCursor(current.glidedWord.length, 0)
                             ?.toString() == current.glidedWord
-                    val autoCaps = hardwareEvent == null && !isShifted && !ExplicitLowercase.consume(key) && capitalizeEnglishHere()
+                    val fromAutoShift = hardwareEvent == null && isShifted && service.keyboardViewModel.consumeAutoShiftTyped()
+                    val explicitLower = ExplicitLowercase.consume(key)
+                    val autoCaps = hardwareEvent == null && !explicitLower && (fromAutoShift || (!isShifted && capitalizeEnglishHere()))
+                    englishAutoCapSuppression.clear()
+                    service.keyboardViewModel.applyAutoShift(false)
                     if (current.pendingEnglishText.isEmpty() || afterGlide) {
                         vietnameseTelex.reset()
                         directEnglishAutoCapped = autoCaps
-                        directEnglishPreviousWord = if (afterGlide) {
-                            current.glidedWord.lowercase()
+                        directEnglishExplicitLower = explicitLower
+                        if (afterGlide) {
+                            directEnglishPreviousWord = current.glidedWord.lowercase()
+                            directEnglishWordBoundaryBefore = ' '
+                            directEnglishAfterCharAtStart = null
                         } else {
                             val beforeWord = runCatching {
                                 service.currentInputConnection?.getTextBeforeCursor(28, 0)
                             }.getOrNull()
-                            EnglishAutoCorrect.extractPreviousWord(beforeWord)
+                            directEnglishPreviousWord = EnglishAutoCorrect.extractPreviousWord(beforeWord)
+                            directEnglishWordBoundaryBefore = beforeWord?.lastOrNull()
+                            directEnglishAfterCharAtStart = runCatching {
+                                service.currentInputConnection?.getTextAfterCursor(1, 0)?.firstOrNull()
+                            }.getOrNull()
                         }
                     }
                     // 越南语 Telex：这个字母给光标前的词加声调或变音（vieet -> viêt），换掉光标前的词；只是追加字母时照常往下走。
@@ -2057,20 +2664,47 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         service.commitTextAndPredict(it, isPaste = false, allowPrediction = false).accepted
                     }
                     if (next != null) {
+                        englishAutoCorrectTracker.finishUndoneTracking()
                         englishCompletionSequence.incrementAndGet()
                         if (current.pendingEnglishText.isEmpty() || afterGlide) englishCompletionCache.clear()
                         englishCompletionPending = next.pendingEnglishText.takeIf { next.englishReplaceSupported && !service.isSecretEditor() }
                         val holdPreviousSuggestions = !afterGlide && !emailDomainTyping &&
                             current.pendingEnglishText.isNotEmpty() && !next.englishCompletionOff &&
                             current.associationCandidates.isNotEmpty()
+                        val preHit = precomputed?.takeIf { it.first == next.pendingEnglishText && englishCompletionPending != null }?.second
+                        val cachedResult = if (preHit != null) {
+                            cachedEnglishCompletions(next.pendingEnglishText)
+                            englishCompletionCache[next.pendingEnglishText] = preHit
+                            preHit
+                        } else if (englishCompletionPending != null) {
+                            cachedEnglishCompletions(next.pendingEnglishText)
+                        } else null
+                        if (cachedResult != null) {
+                            pendingEnglishAutoCorrection = cachedResult.autoCorrection?.let { next.pendingEnglishText to it }
+                            englishInFlight = null
+                            englishCompletionPending = null
+                            needsAsyncCompletions = false
+                        }
+                        val cachedAutoWord = if (cachedResult != null && isAutoCorrectContextEligible(next.pendingEnglishText, next, hardwareEvent = null)) {
+                            englishAutoCorrectTracker.canAutoCorrect(next.pendingEnglishText, cachedResult.autoCorrection, isEligibleContext = true)?.word
+                        } else null
+                        val firstPending = englishCompletionPending != null && cachedResult == null &&
+                            (current.pendingEnglishText.isEmpty() || afterGlide || current.englishFirstCompletionPending) && !emailDomainTyping
+                        val updatingBar = englishCompletionPending != null && cachedResult == null &&
+                            !firstPending && !emailDomainTyping && !next.englishCompletionOff &&
+                            com.kingzcheung.xime.association.AssociationService.isReady()
                         service.candidateState.value = next.copy(
-                            englishFirstCompletionPending = englishCompletionPending != null &&
-                                (current.pendingEnglishText.isEmpty() || afterGlide || current.englishFirstCompletionPending) && !emailDomainTyping,
+                            englishFirstCompletionPending = firstPending,
+                            englishCompletionUpdating = updatingBar,
                             associationCandidates =
-                            if (englishCompletionPending != null) {
-                                cachedEnglishCompletions(next.pendingEnglishText)
+                            if (next.englishReplaceSupported && !service.isSecretEditor()) {
+                                cachedResult?.words
                                     ?: if (holdPreviousSuggestions) current.associationCandidates else next.associationCandidates
-                            } else next.associationCandidates)
+                            } else next.associationCandidates,
+                            englishAutoCorrectionWord = cachedAutoWord,
+                            englishCorrectionWords = cachedResult?.correctionWords ?: emptySet(),
+                            englishPins = cachedResult?.pins.orEmpty(),
+                        )
                     }
                     // 打邮箱后缀：只给开头对得上的后缀，不出英文补全；都对不上了照常出英文补全。
                     // 按光标前的整段后缀筛（打了点以后 qq.c 的 c 才是一个新词）。
@@ -2080,19 +2714,28 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         }.getOrNull()) else emptyList()
                     if (next != null && domains.isNotEmpty()) {
                         englishCompletionPending = null
-                        service.candidateState.value = next.copy(associationCandidates = domains, englishFirstCompletionPending = false)
+                        needsAsyncCompletions = false
+                        service.candidateState.value = next.copy(
+                            associationCandidates = domains,
+                            englishFirstCompletionPending = false,
+                            englishCompletionUpdating = false,
+                        )
                         return@withEditor null
                     }
                     next
                 }
-                if (next != null) requestEnglishCompletions(next)
+                if (next != null && needsAsyncCompletions) requestEnglishCompletions(next)
                 return@command
             }
             // 给着邮箱后缀时接着打的数字（中文键盘下还有字母）：对得上某个后缀就原样上屏、筛后缀，不进拼音。
             if (hardwareEvent == null && schemeCode == null && !mergedKey && typesEmailDomainKey(key) &&
                 withEditor { commitEmailDomainKey(if (isShifted) key.uppercase() else key) }) return@command
             // 下面会先清掉联想（含邮箱后缀）；数字键盘走计算器那条路时要知道按键前是不是正给着后缀。
-            if (key.length == 1 && key[0] in 'a'..'z' && !isShifted && !mergedKey &&
+            val startsChineseComposition = key.length == 1 && (
+                key[0] in 'a'..'z' || key[0] in 'A'..'Z' ||
+                    (isT9Schema(service.uiState.value.currentSchemaId) && key[0] in '2'..'9')
+                )
+            if (startsChineseComposition &&
                 !service.uiState.value.isAsciiMode && service.isChineseMode &&
                 SettingsPreferences.isRestorePreviousAssociationsEnabled(service) &&
                 service.rimeEngine.compositionActiveForDeletion() == false) {
@@ -2126,7 +2769,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val activeNeighborMap = if (hardwareEvent == null && geometry.first == service.uiState.value.currentSchemaId) geometry.second else ""
             service.rimeEngine.setNeighborMap(activeNeighborMap)
             val tapSpatialEligible = activeNeighborMap.isNotEmpty() && hardwareEvent == null && !fromGlide && !mergedKey
-            if (!tapSpatialEligible) clearTapSpatial()
+            if (tapSpatialEligible) warmUpTapCalibrationIfNeeded() else clearTapSpatial()
             // 设置页的候选开关（中英混输、繁体输出、时间日期、表情、符号名、希腊字母、生僻字）：设置一变已由
             // XimeInputMethodService 的设置监听立刻写进引擎；Rime 选项随会话重建而清零，按键前再补一次。
             // 只在变了时写，免得每键触发选项通知；九键数字键也走这里。
@@ -2155,6 +2798,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 "clear_composition" -> {
                     // 只清输入态（预编辑/候选/联想/partial 累积/计算器/左栏），不动已上屏文本。
                     // 清理逻辑见 clearInputStateForKeys()（与 clear_all 输入态分支共用）。
+                    val toRestore = previousAssociations.takeIf { candState.isComposing || candState.inputText.isNotEmpty() }
+                    clearInputStateForKeys()
+                    if (toRestore != null) withEditor { restorePreviousAssociations(toRestore) }
+                    needsUIUpdate = true
+                }
+                "clear_candidates_and_associations" -> {
+                    // 显式清空候选与联想：不恢复旧联想，绝不改动宿主正文。
                     clearInputStateForKeys()
                     needsUIUpdate = true
                 }
@@ -2186,9 +2836,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     service.lastSwipeDelete = null
                     if (!scope.field) {
                         service.lastClearedDocument = null
-                        // 输入态：只清输入态（等价于 clear_composition），并记录 lastClearedText 供下滑撤回。
+                        // 输入态：只清输入态（等价于 clear_composition），并记录带锚点的 lastClearedText 供下滑撤回。
                         // 需在 clearInputStateForKeys() 之前记录（该函数会清空 preeditText/inputText）。
                         val pendingEnglish = candState.pendingEnglishText
+                        var clearedPlainText = ""
                         if (pendingEnglish.isNotEmpty()) {
                             // 直接上屏模式：英文编码已逐字落盘，"清输入态"需回删屏上对应字符；
                             // 校验光标前文本一致才删除并记录撤回，否则只清状态不动已上屏文本。
@@ -2199,14 +2850,33 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 }.getOrNull()
                                 before == pendingEnglish && ic.deleteSurroundingText(pendingEnglish.length, 0)
                             }
-                            if (removed) service.lastClearedText = pendingEnglish
+                            if (removed) clearedPlainText = pendingEnglish
                         } else {
                             // 撤回重放用 inputText（原始键入串）：preeditText 现为带回显分隔符的
                             // 展示串（如 ni'hao），上屏必须无分隔符版本。T9 时 inputText 为合成显示态，
                             // 与 preeditText 同值，行为不变。
-                            service.lastClearedText = if (key == "clear_composition_undoable") "" else candState.inputText
+                            clearedPlainText = if (key == "clear_composition_undoable") "" else candState.inputText
+                        }
+                        val toRestore = previousAssociations.takeIf {
+                            pendingEnglish.isEmpty() && (candState.isComposing || candState.inputText.isNotEmpty())
                         }
                         clearInputStateForKeys()
+                        if (clearedPlainText.isNotEmpty() && !service.isSecretEditor()) {
+                            service.lastClearedText = clearedPlainText
+                            service.lastClearedTextAnchor = withEditor {
+                                runCatching {
+                                    val ic = service.editorConnection() ?: return@runCatching null
+                                    val before = ic.getTextBeforeCursor(64, 0)?.toString() ?: return@runCatching null
+                                    val after = ic.getTextAfterCursor(64, 0)?.toString() ?: return@runCatching null
+                                    if (!ic.getSelectedText(0).isNullOrEmpty()) return@runCatching null
+                                    ClearedTextAnchor(clearedPlainText, service.uiState.value.inputSessionId, ic, before, after)
+                                }.getOrNull()
+                            }
+                        } else {
+                            service.lastClearedText = ""
+                            service.lastClearedTextAnchor = null
+                        }
+                        if (toRestore != null) withEditor { restorePreviousAssociations(toRestore) }
                     } else {
                         // 直接上屏的英文已经在输入框里，跟着下面整框一起删、一起撤回，这里不单独回删。
                         // 输入框本来是空的（只有拼音）时，撤回照原来一样放回拼音。
@@ -2235,6 +2905,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         var rejected: String? = null
                         withEditor {
                             service.lastClearedText = ""
+                            service.lastClearedTextAnchor = null
                             service.lastClearedDocument = null
                             rejected = rejectedCommitBefore(clearing = true)
                             service.editorConnection()?.let { ic ->
@@ -2245,7 +2916,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 service.lastClearedDocument = ic.clearDocument(document, limit,
                                     stillCurrent = { service.editorConnection() === ic }, beforeOnly = beforeOnly)
                             }
-                            if (service.lastClearedDocument == null) service.lastClearedText = composedText
+                            if (service.lastClearedDocument == null && composedText.isNotEmpty() && !service.isSecretEditor()) {
+                                service.lastClearedText = composedText
+                                service.lastClearedTextAnchor = runCatching {
+                                    val ic = service.editorConnection() ?: return@runCatching null
+                                    val before = ic.getTextBeforeCursor(64, 0)?.toString() ?: return@runCatching null
+                                    val after = ic.getTextAfterCursor(64, 0)?.toString() ?: return@runCatching null
+                                    if (!ic.getSelectedText(0).isNullOrEmpty()) return@runCatching null
+                                    ClearedTextAnchor(composedText, service.uiState.value.inputSessionId, ic, before, after)
+                                }.getOrNull()
+                            }
                         }
                         rejected?.let(::unlearnRejectedCommit)
                     }
@@ -2263,18 +2943,19 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         if (saved != null) {
                             service.lastClearedComposition = saved
                             service.lastClearedText = ""
+                            service.lastClearedTextAnchor = null
                         } else service.rimeEngine.discardClearUndo()
                     }
                     needsUIUpdate = true
                 }
                 "undo_clear" -> {
-                    // 下滑撤回 = 撤销"上滑清空"，仅空闲态有效（输入态恢复会插入错误位置），
-                    // 判定与 clear_all 共用 hasInputState()。
-                    // 只放回清掉它的那个框（应用的框 / 新增固定等键盘自己的框）。
-                    // 左右滑删字之后也能撤回（别人 11-05 的需求）：它比清空新，先放回它；滑完改过输入框就不放。
+                    // 下滑撤回 = 撤销最近一次删除事务（连删优先于清空），仅空闲态有效；
+                    // 每次下滑只尝试最近一次事务：连删撤回失效即止，绝不回退到更旧的清空记录。
                     val swiped = service.lastSwipeDelete.takeUnless { hasInputState(candState) }
-                    if (swiped != null && withEditor { swiped.undo() }) {
-                        service.lastSwipeDelete = null
+                    if (swiped != null) {
+                        if (withEditor { swiped.undo() }) {
+                            service.lastSwipeDelete = null
+                        }
                     } else if (!hasInputState(candState) && service.lastClearedTarget == service.uiState.value.inputTarget) {
                         val composition = service.lastClearedComposition
                         if (composition != null) {
@@ -2303,28 +2984,35 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                     t9RightCandidateSelectedCount = composition.selectedCount,
                                     t9SelectedCandidatePinyin = composition.selectedPinyin)
                                 if (isT9Schema(service.uiState.value.currentSchemaId))
-                                    service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit?.invoke()
+                                    service.t9Controller.refreshAfterPreeditEdit()
                                 service.sessionController.updateUIWithResult(
                                     transformed?.let { result.copy(candidates = it.candidates.toTypedArray()) } ?: result,
                                     transformed?.actions ?: emptyList())
                             }
                             return@command
                         }
-                        val text = service.lastClearedText
+                        val textAnchor = service.lastClearedTextAnchor
                         val document = service.lastClearedDocument
                         if (document != null) withEditor {
                             // 整框清空的撤回：原位放回、光标回原处；清空后输入框被改过就不放（审计 F06）。
                             val ic = service.editorConnection() ?: return@withEditor
                             if (ic.restoreDocument(document, XimeInputMethodService.SAFE_TEXT_LIMIT)) service.lastClearedDocument = null
-                        } else if (text.isNotEmpty()) {
-                            service.lastClearedText = ""
-                            withEditor {
-                                val ic = service.editorConnection()
-                                if (ic != null) {
-                                    // newCursorPosition=1：光标停在撤回内容末尾；
-                                    // 传 text.length 会被 clamp 到整段文本末尾。
-                                    ic.commitText(text, 1)
-                                }
+                        } else if (textAnchor != null) {
+                            val restored = withEditor {
+                                val ic = service.editorConnection() ?: return@withEditor false
+                                val matches = runCatching {
+                                    ic === textAnchor.connection &&
+                                        service.uiState.value.inputSessionId == textAnchor.session &&
+                                        ic.getTextBeforeCursor(64, 0)?.toString() == textAnchor.before &&
+                                        ic.getTextAfterCursor(64, 0)?.toString() == textAnchor.after &&
+                                        ic.getSelectedText(0).isNullOrEmpty()
+                                }.getOrDefault(false)
+                                // newCursorPosition=1：光标停在撤回内容末尾；仅写入成功后消费快照。
+                                matches && ic.commitText(textAnchor.text, 1)
+                            }
+                            if (restored) {
+                                service.lastClearedText = ""
+                                service.lastClearedTextAnchor = null
                             }
                         }
                     }
@@ -2389,9 +3077,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         SentenceEditPairLearning.discardSession(state.inputSessionId)
                         service.rimeEngine.clearComposition()
                         withEditor {
-                            if (state.showQuickSendForm) {
-                                if (state.quickSendEditingEnglishWord == null) service.submitText("\n")
-                            } else performIdleEnter()
+                            val quickSendTarget = targetSnapshot.target as? InputTarget.QuickSend
+                            if (quickSendTarget != null) {
+                                if (!quickSendTarget.englishMemory && !quickSendTarget.code &&
+                                    service.isEditorTargetCurrent(targetSnapshot)
+                                ) {
+                                    quickSendTarget.editText()?.requestFocus()
+                                    service.submitText("\n")
+                                }
+                            } else if (service.isEditorTargetCurrent(targetSnapshot)) {
+                                performIdleEnter()
+                            }
                         }
                     }
                     withEditor {
@@ -2403,15 +3099,23 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             candidates = emptyList(),
                             candidateComments = emptyList(),
                             associationCandidates = emptyList(),
+                            englishCompletionUpdating = false,
+                            englishAutoCorrectionWord = null,
+                            englishCorrectionWords = emptySet(),
                             isComposing = false,
                             glideUnderlineRanges = emptyList()
                         )
                         if (isT9Schema(state.currentSchemaId)) {
-                            service.keyboardCallbacks?.onT9CompositionCleared?.invoke()
+                            service.t9Controller.resetDisplayAfterCommit()
                             service.uiState.value = service.uiState.value.copy(
                                 t9RightCandidateSelectedCount = 0,
                                 t9SelectedCandidatePinyin = ""
                             )
+                        }
+                        if (!candState.isComposing && engineInput.isEmpty()) {
+                            englishAutoCapSuppression.clear()
+                            // 不凭 Enter 按键事件强行点亮 Shift（单行搜索/发送框并未插入换行），交由实际光标状态判断。
+                            syncEnglishAutoShift()
                         }
                     }
                 }
@@ -2432,24 +3136,43 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     if (pendingEnglish.isNotEmpty()) {
                         val wasAutoCapped = directEnglishAutoCapped
                         val wasGlided = candState.glidedWord.isNotEmpty()
-                        val autoFix = eligibleEnglishAutoCorrection(pendingEnglish, candState, hardwareEvent)
+                        val autoFix = resolveEnglishAutoCorrection(pendingEnglish, candState, hardwareEvent)
                         directEnglishAutoCapped = false
                         pendingEnglishAutoCorrection = null
+                        englishInFlight = null
+                        englishAutoCorrectTracker.finishUndoneTracking()
                         // 直接上屏模式：若开启自动纠正且存在高把握纠错词，原位替换为正确词+空格；否则照旧只提交空格。
                         val autoReplaced = withEditor {
+                            englishAutoCapSuppression.clear()
                             val replaced = autoFix != null &&
-                                service.currentInputConnection?.commitEnglishCompletion(pendingEnglish, "${autoFix.word} ") == true
+                                replaceEnglishWordInEditor(pendingEnglish, "${autoFix.word} ")
                             if (!replaced) {
                                 service.commitText(" ")
                             }
+                            val nextWordSeed = if (hardwareEvent == null) {
+                                if (replaced && autoFix != null) autoFix.word.substringAfterLast(' ') else pendingEnglish
+                            } else null
+                            val willFetchNext = nextWordSeed != null && canRequestEnglishNextWords(nextWordSeed)
+                            englishNextWordList = null
+                            englishNextWordAnchor = null
                             service.candidateState.value = service.candidateState.value.copy(
                                 pendingEnglishText = "",
                                 glidedWord = "",
-                                associationCandidates = emptyList()
+                                associationCandidates = emptyList(),
+                                englishCompletionUpdating = false,
+                                englishAutoCorrectionWord = null,
+                                englishCorrectionWords = emptySet(),
+                                englishPins = emptyList(),
+                                englishNextWordsPending = willFetchNext,
                             )
+                            syncEnglishAutoShift()
                             replaced
                         }
                         if (autoReplaced && autoFix != null) {
+                            val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
+                            service.serviceScope.launch(Dispatchers.IO) {
+                                runCatching { com.kingzcheung.xime.settings.EnglishWordMemory.discardObserved(rimeDir, pendingEnglish) }
+                            }
                             englishAutoCorrectTracker.armUndo(
                                 AutoCorrectUndoState(
                                     originalTyped = pendingEnglish,
@@ -2461,77 +3184,109 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             )
                             if (hardwareEvent == null) requestEnglishNextWords(autoFix.word.substringAfterLast(' '))
                         } else {
-                            if (!wasGlided) recordFinishedDirectEnglishWord(pendingEnglish, wasAutoCapped, picked = false)
+                            if (!wasGlided && autoFix == null) recordFinishedDirectEnglishWord(pendingEnglish, wasAutoCapped, picked = false)
                             if (hardwareEvent == null) requestEnglishNextWords(pendingEnglish)
                         }
-                    } else if (candState.isComposing) {
-                        if (candState.candidates.isNotEmpty()) {
-                            val index = candState.spaceCandidateIndex(state.inputProfile)
-                            if (hardwareEvent != null || !withEditor { commitHeldCandidateEnglish(candState, index) }) {
-                                selectCandidateAsync(index, snapshot = candState)
-                            }
-                        } else {
-                            val input = candState.inputText
-                            if (input.isNotEmpty()) {
-                                withEditor {
-                                    service.commitText(input)
-                                    service.sessionController.resetGlideTracking()
-                                    service.candidateState.value = service.candidateState.value.copy(
-                                        inputText = "",
-                                        preeditText = "",
-                                        isComposing = false,
-                                        glideUnderlineRanges = emptyList(),
-                                        pendingEnglishText = "",
-                                        candidates = emptyList(),
-                                        candidateComments = emptyList(),
-                                        associationCandidates = emptyList(),
-                                        candidateActions = emptyList()
+                    } else {
+                        val liveSpaceResult = if (!candState.isComposing &&
+                            !isT9Schema(state.currentSchemaId) && !state.isAsciiMode &&
+                            !service.rimeEngine.readQueuedComposition()?.input.isNullOrEmpty()
+                        ) {
+                            service.rimeEngine.readQueuedResult()?.takeIf { it.inputText.isNotEmpty() }
+                        } else null
+                        val effectiveSpaceCand = if (liveSpaceResult != null) {
+                            candState.copy(
+                                candidates = liveSpaceResult.candidates.map { it.text },
+                                candidateComments = liveSpaceResult.candidates.map { it.comment.orEmpty() },
+                                inputText = liveSpaceResult.inputText,
+                                preeditText = liveSpaceResult.preeditText,
+                                isComposing = true,
+                                candidateActions = emptyList(),
+                                engineRevision = liveSpaceResult.engineRevision,
+                            )
+                        } else candState
+                        if (effectiveSpaceCand.isComposing) {
+                            service.sessionController.cancelOmissionRefinement()
+                            if (effectiveSpaceCand.candidates.isNotEmpty()) {
+                                val index = effectiveSpaceCand.spaceCandidateIndex(state.inputProfile)
+                                if (hardwareEvent != null || !withEditor { commitHeldCandidateEnglish(effectiveSpaceCand, index) }) {
+                                    selectCandidateAsync(
+                                        index,
+                                        snapshot = effectiveSpaceCand,
+                                        fromSpace = true,
+                                        bypassDisplaySourceCheck = liveSpaceResult != null,
                                     )
                                 }
-                                if (!isT9Schema(state.currentSchemaId) && supportsEnglishMemorySchema(state.currentSchemaId)) {
-                                    val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
-                                    if (com.kingzcheung.xime.settings.IncognitoState.active)
-                                        com.kingzcheung.xime.settings.EnglishWordMemory.undemote(rimeDir, input)
-                                    else com.kingzcheung.xime.settings.EnglishWordMemory.remember(rimeDir, input)
-                                }
-                                endQueuedComposition()
-                                // T9模式：清空partialCommit累积文本，避免下一轮输入
-                                // preedit中残留上一轮的提交内容（如"看"→下一轮"看jihua"）
-                                if (isT9Schema(state.currentSchemaId)) {
+                            } else {
+                                val input = effectiveSpaceCand.inputText
+                                if (input.isNotEmpty()) {
                                     withEditor {
-                                        service.t9PartialSegments.clear()
-                                        service.keyboardCallbacks?.onT9CompositionCleared?.invoke()
-                                        service.uiState.value = service.uiState.value.copy(
-                                            t9RightCandidateSelectedCount = 0,
-                                            t9SelectedCandidatePinyin = ""
+                                        service.commitText(input)
+                                        service.sessionController.resetGlideTracking()
+                                        service.candidateState.value = service.candidateState.value.copy(
+                                            inputText = "",
+                                            preeditText = "",
+                                            isComposing = false,
+                                            glideUnderlineRanges = emptyList(),
+                                            pendingEnglishText = "",
+                                            candidates = emptyList(),
+                                            candidateComments = emptyList(),
+                                            associationCandidates = emptyList(),
+                                            candidateActions = emptyList()
                                         )
                                     }
+                                    if (!isT9Schema(state.currentSchemaId) && supportsEnglishMemorySchema(state.currentSchemaId)) {
+                                        val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
+                                        if (com.kingzcheung.xime.settings.IncognitoState.active)
+                                            com.kingzcheung.xime.settings.EnglishWordMemory.undemote(rimeDir, input)
+                                        else com.kingzcheung.xime.settings.EnglishWordMemory.remember(rimeDir, input)
+                                    }
+                                    endQueuedComposition()
+                                    // T9模式：清空partialCommit累积文本，避免下一轮输入
+                                    // preedit中残留上一轮的提交内容（如"看"→下一轮"看jihua"）
+                                    if (isT9Schema(state.currentSchemaId)) {
+                                        withEditor {
+                                            service.t9PartialSegments.clear()
+                                            service.t9Controller.resetDisplayAfterCommit()
+                                            service.uiState.value = service.uiState.value.copy(
+                                                t9RightCandidateSelectedCount = 0,
+                                                t9SelectedCandidatePinyin = ""
+                                            )
+                                        }
+                                    }
+                                    needsUIUpdate = true
                                 }
-                                needsUIUpdate = true
                             }
-                        }
-                    } else if (!state.isAsciiMode &&
-                        hardwareEvent == null && SettingsPreferences.isSpaceCommitAssociationEnabled(service) &&
-                        candState.associationCandidates.isNotEmpty() && !candState.isDeletionRecovery &&
-                        // 打数字给的短语只能点选：数字后面按空格还是空格。
-                        !candState.isDigitPhraseList &&
-                        // 邮箱后缀只能点选：@ 后面按空格还是空格。
-                        !EmailSuffixes.isSuggestionList(candState.associationCandidates)
-                    ) {
-                        // 空格上屏联想候选（中文模式 + 开关开启 + 联想候选存在）：上屏第一个联想词。
-                        // 仅中文联想——英文模式此分支不生效，空格保持上屏空格字符；
-                        // 连续联想模式：commitText 会自动触发下一轮推理（一直上屏一直推理）；
-                        // 单次联想模式：先置抑制标志，上屏引发的那轮推理被跳过并清空联想候选。
-                        val association = candState.associationCandidates.first()
-                        withEditor {
-                            if (SettingsPreferences.isSingleAssociationMode(service)) {
-                                service.predictionManager.suppressNextPredictionOnce()
+                        } else if (!state.isAsciiMode &&
+                            hardwareEvent == null && SettingsPreferences.isSpaceCommitAssociationEnabled(service) &&
+                            candState.associationCandidates.isNotEmpty() && !candState.isDeletionRecovery &&
+                            // 打数字给的短语只能点选：数字后面按空格还是空格。
+                            !candState.isDigitPhraseList &&
+                            // 邮箱后缀只能点选：@ 后面按空格还是空格。
+                            !EmailSuffixes.isSuggestionList(candState.associationCandidates)
+                        ) {
+                            // 空格上屏联想候选（中文模式 + 开关开启 + 联想候选存在）：上屏第一个联想词。
+                            // 仅中文联想——英文模式此分支不生效，空格保持上屏空格字符；
+                            // 连续联想模式：commitText 会自动触发下一轮推理（一直上屏一直推理）；
+                            // 单次联想模式：先置抑制标志，上屏引发的那轮推理被跳过并清空联想候选。
+                            val association = candState.associationCandidates.first()
+                            withEditor {
+                                if (SettingsPreferences.isSingleAssociationMode(service)) {
+                                    service.predictionManager.suppressNextPredictionOnce()
+                                }
+                                service.commitTextAndPredict(association, isPaste = false, chained = true)
                             }
-                            service.commitTextAndPredict(association, isPaste = false, chained = true)
-                        }
-                    } else {
-                        withEditor {
-                            service.commitText(service.textCommit.keyboardLiteral(" "))
+                        } else {
+                            withEditor {
+                                englishAutoCapSuppression.clear()
+                                val spaceLiteral = service.textCommit.keyboardLiteral(" ")
+                                captureAssociationsBeforeDirectCommit(spaceLiteral)
+                                service.commitText(spaceLiteral)
+                                if (service.candidateState.value.associationCandidates.isNotEmpty()) {
+                                    service.candidateState.value = service.candidateState.value.copy(associationCandidates = emptyList())
+                                }
+                                syncEnglishAutoShift()
+                            }
                         }
                     }
                 }
@@ -2568,6 +3323,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             service.keyboardViewModel.dispatch(
                                 com.kingzcheung.xime.ui.keyboard.KeyboardDispatchAction.AsciiModeChanged(optimisticTarget, schemaId)
                             )
+                            // 乐观预览期切回非英文立即撤回自动 Shift；切进英文等权威 switchInputMethod 落定后再点亮，避免连点闪白。
+                            if (!optimisticTarget) service.keyboardViewModel.applyAutoShift(false)
                         }
                     }
                     // 在 key-processing 线程上执行切换：toggleAsciiMode 阻塞等待 rimeLock
@@ -2583,6 +3340,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             service.keyboardViewModel.dispatch(
                                 com.kingzcheung.xime.ui.keyboard.KeyboardDispatchAction.AsciiModeChanged(actualAscii, service.rimeEngine.getCurrentSchema())
                             )
+                            syncEnglishAutoShift()
                         }
                     }
                     FileLogger.i(XimeInputMethodService.TAG, "ime_switch handled, total ${(System.nanoTime() - t0) / 1_000_000}ms (queue+rimeLock+main)")
@@ -2616,6 +3374,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         val literal = withEditor {
                             service.textCommit.keyboardLiteral(routeResult.commitText, numberPanel = isNumberKeyboard)
                                 .also {
+                                    captureAssociationsBeforeDirectCommit(it)
                                     service.commitText(it)
                                     if ((isNumberKeyboard || isCommonSymbolKeyboard) &&
                                         com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(key)
@@ -2631,7 +3390,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         // 数字键盘、常用符号面板打的 @：和主键盘一样给邮箱后缀（默认开），接着打的数字、点重新筛。
                         if (literal == "@" || literal == "＠" ||
                             emailDomain && literal.isNotEmpty() && literal.all { it == '.' || it == '-' || it in '0'..'9' })
-                            offerEmailSuffixesAfterAt()
+                            offerEmailSuffixesAfterAt(literal.takeIf { it == "@" || it == "＠" })
                         // 数字键盘打的数字：对得上「我的短语」编码的短语放到候选栏（默认开）。
                         if (isNumberKeyboard && key.length == 1 && key[0] in '0'..'9') offerDigitPhrases()
                         needsUIUpdate = true
@@ -2648,13 +3407,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         }
                     }
 
-                    // 计算器模式：追踪数字、运算符（含 × ÷ ＋ －）和小数点
+                    // 计算器模式：追踪数字、运算符（含 × ÷ ＋ －）、小数点与半/全角圆括号
                     if (com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(key)) {
-                        if (com.kingzcheung.xime.calculator.CalculatorEngine.digitOf(key[0]) != null) {
-                            service.calculatorEngine.handleDigit(key)
-                        } else {
-                            service.calculatorEngine.handleOperator(key)
-                        }
+                        service.calculatorEngine.handleKey(key)
                         updateCalculatorCandidates()
                     }
                     
@@ -2684,13 +3439,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         val wasAutoCapped = directEnglishAutoCapped
                         val wasGlided = candState.glidedWord.isNotEmpty()
                         val autoFix = if (EnglishAutoCorrect.isAutoCorrectPunctuation(finalKey)) {
-                            eligibleEnglishAutoCorrection(pendingEnglish, candState, hardwareEvent)
+                            resolveEnglishAutoCorrection(pendingEnglish, candState, hardwareEvent, triggerPunctuation = finalKey)
                         } else null
                         directEnglishAutoCapped = false
                         pendingEnglishAutoCorrection = null
+                        englishInFlight = null
+                        englishAutoCorrectTracker.finishUndoneTracking()
                         val autoReplaced = withEditor {
+                            englishAutoCapSuppression.clear()
                             val replaced = autoFix != null &&
-                                service.currentInputConnection?.commitEnglishCompletion(pendingEnglish, "${autoFix.word}$finalKey") == true
+                                replaceEnglishWordInEditor(pendingEnglish, "${autoFix.word}$finalKey")
                             if (!replaced) {
                                 // 直接上屏模式：pendingEnglish 对应字符已逐字落盘，只提交增量键值。
                                 service.commitText(finalKey)
@@ -2701,14 +3459,22 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             service.candidateState.value = service.candidateState.value.copy(
                                 pendingEnglishText = "",
                                 glidedWord = "",
-                                associationCandidates = emptyList()
+                                associationCandidates = emptyList(),
+                                englishCompletionUpdating = false,
+                                englishAutoCorrectionWord = null,
+                                englishCorrectionWords = emptySet(),
                             )
                             if (!replaced && service.calculatorEngine.isActive()) {
                                 updateCalculatorCandidates()
                             }
+                            syncEnglishAutoShift()
                             replaced
                         }
                         if (autoReplaced && autoFix != null) {
+                            val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
+                            service.serviceScope.launch(Dispatchers.IO) {
+                                runCatching { com.kingzcheung.xime.settings.EnglishWordMemory.discardObserved(rimeDir, pendingEnglish) }
+                            }
                             englishAutoCorrectTracker.armUndo(
                                 AutoCorrectUndoState(
                                     originalTyped = pendingEnglish,
@@ -2718,8 +3484,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                     wasAutoCapped = wasAutoCapped,
                                 )
                             )
-                        } else if (pendingEnglish.isNotEmpty() && !wasGlided) {
+                        } else if (pendingEnglish.isNotEmpty() && !wasGlided && autoFix == null) {
                             recordFinishedDirectEnglishWord(pendingEnglish, wasAutoCapped, picked = false)
+                        }
+                        if (finalKey == "@" || finalKey == "＠") {
+                            offerEmailSuffixesAfterAt(finalKey)
                         }
                     } else {
                         val isChinese = !state.isAsciiMode
@@ -2757,26 +3526,36 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 needsUIUpdate = true
                             }
                         } else {
-                            // 局部修改确认后处于待上屏锁定态：再输入新编码时，先将已固定好的内容直接上屏，
-                            // 再在干净的组合态中处理当前按键，避免 librime 重新切分冲掉局部修改结果。
-                            if (shouldAutoCommitConfirmedSentenceEdit(
+                            // 方案 A：局部修改确认后再输入新编码：
+                            // - 关闭编码显示时先自动上屏，避免盲打看不到已确认前缀；
+                            // - 有编码显示时原地推进新段，不上屏继续组句并吃前文上下文联想。
+                            when (
+                                resolveConfirmedSentenceEditAction(
                                     confirmed = confirmedSentenceEdit,
+                                    hasConfirmedInComposition = hasConfirmedSentenceEditInComposition,
                                     sessionId = state.inputSessionId,
                                     schemaId = state.currentSchemaId,
                                     currentRevision = service.rimeEngine.currentCandidateRevision(),
                                     isChinese = isChinese,
                                     isEncodingKey = isLetter,
+                                    preeditHidden = isPreeditHiddenForConfirmedSentenceEdit(),
                                 )
                             ) {
-                                commitConfirmedSentenceEditIfNeeded(state.inputSessionId, state.currentSchemaId)
-                                if (hasPendingCandidateCommit) return@command
+                                ConfirmedSentenceEditAction.COMMIT_BEFORE_INPUT -> {
+                                    commitConfirmedSentenceEditIfNeeded(state.inputSessionId, state.currentSchemaId)
+                                    if (hasPendingCandidateCommit) return@command
+                                }
+                                ConfirmedSentenceEditAction.CONTINUE_IN_COMPOSITION -> {
+                                    continueConfirmedSentenceEditIfNeeded(state.inputSessionId, state.currentSchemaId)
+                                }
+                                ConfirmedSentenceEditAction.NONE -> Unit
                             }
                             val activeCandState = service.candidateState.value
                             // 注：T9 数字键不经过此处（T9KeyboardLayout 直接调
                             // controller.onDigitPressed → applyComposition）。
                             // 统一 26 键触控 Shift 规则：
                             // - Shift 拖线滑到字母 / 一只手按住 Shift 另一只手点字母（HELD）、Shift 锁定状态（CAPS）：
-                            //   直接上屏（不进组字、不触发联想），如有未上屏拼音则原样连同该字母一并上屏。
+                            //   直接上屏（不进组字、不触发联想），如有未上屏中文组字则优先上屏第一候选再接该字母（无候选时回退原码）。
                             // - 点按一次 Shift 后再点字母（SINGLE）：进入 Rime 组字（26 键全拼与 26 键双拼统一，
                             //   支持中英混输、英文词库大写及 Unicode 码 U2603）。
                             // 实体键盘保持原规则（Caps Lock 按下先上屏拼音，见 onKeyDown）。
@@ -2794,28 +3573,32 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             if (shiftLetterRoute == TouchShiftLetterRoute.DIRECT_COMMIT) {
                                 ExplicitLowercase.consume(char)
                                 SentenceEditPairLearning.discardSession(state.inputSessionId)
-                                commitHardwareLiteral(char)
+                                commitDirectShiftLiteral(char)
                                 return@command
                             }
                             val capitalsInRime = shiftLetterRoute == TouchShiftLetterRoute.COMPOSE_CAPITAL
-                            // 其他方案（14 键合并键等）没有大写字母编码：已打的字母按原样连同大写字母上屏，
-                            // 不丢弃拼音（与桌面端“整串按原样处理”一致）。
+                            // 其他方案（14 键合并键等）没有大写字母编码：触控锁定/按住 Shift 时同样优先上屏第一候选 + 字母；
+                            // 其余路径保持原样连同大写字母上屏。
                             if (isShiftedChinese && !capitalsInRime && (service.rimeEngine.readQueuedComposition()?.input?.isNotEmpty() == true ||
                                     service.t9PartialSegments.isNotEmpty())) {
-                                commitHardwareLiteral(char)
+                                val touchDirectShift = hardwareEvent == null &&
+                                    (touchShiftMode == com.kingzcheung.xime.viewmodel.ShiftMode.CAPS ||
+                                        touchShiftMode == com.kingzcheung.xime.viewmodel.ShiftMode.HELD)
+                                if (touchDirectShift) commitDirectShiftLiteral(char) else commitHardwareLiteral(char)
                                 return@command
                             }
                             // 打着带数字的 Unicode 码（U2、U26）接着打 a–f 以外的字母：不是在打码，先把它原样上屏，
                             // 字母照常起新的编码（U2 kanle → U2看了）。先看屏上的编码，不是 U 起头就不读引擎。
                             if (isChinese && isLetter && !mergedKey && char[0] !in 'a'..'f' &&
                                 activeCandState.inputText.firstOrNull() == 'U' && isRimeIceCapitalSchema(state.currentSchemaId) &&
-                                service.rimeEngine.readQueuedComposition()?.input?.let(::isUnicodeCodeWithDigit) == true) {
+                                service.rimeEngine.readQueuedInput()?.let(::isUnicodeCodeWithDigit) == true) {
                                 if (!commitHardwareLiteral("")) return@command
                             }
                             // 英文单词方案开着「首字母大写」：句首打的第一个字母按大写进组字区，候选跟着首字母大写（Hello），
                             // 和英文直接输入同一规则（#311）；实体键盘、手动 Shift 不在此列，打到一半不再判断。
+                            val preInput = service.rimeEngine.readQueuedInput().orEmpty()
                             val wordsFirstLetter = isLetter && !mergedKey && typesEnglishWords(state.inputProfile, state.isAsciiMode) &&
-                                service.rimeEngine.readQueuedComposition()?.input.isNullOrEmpty()
+                                preInput.isEmpty()
                             val wordsSentenceCap = wordsFirstLetter && hardwareEvent == null && !isShifted &&
                                 SettingsPreferences.getPrefsPublic(service).getBoolean(ENGLISH_SENTENCE_CAPS, false) &&
                                 withEditor { capitalizeEnglishHere() }
@@ -2824,7 +3607,6 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 service.rimeEngine.setOption("_cyime_autocap", wordsSentenceCap)
                             }
                             // 26 键/双拼/14 键中文起新输入时传入光标前最多 16 字，让整句词组模型重排参考前文语境。
-                            val preInput = service.rimeEngine.readQueuedComposition()?.input.orEmpty()
                             if (preInput.isEmpty() && isChinese && !state.isAsciiMode && !isT9Schema(state.currentSchemaId)) {
                                 val leftCtx = withEditor {
                                     if (service.isSecretEditor()) null
@@ -2861,7 +3643,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                     needsUIUpdate = true
                                 } else {
                                     val committed = result.committedText
-                                    if (committed.isNotEmpty()) discardPreviousAssociations()
+                                    val capturesSingleCharAssoc = committed.length == 1 && !candState.isComposing &&
+                                        candState.inputText.isEmpty() && !state.isAsciiMode && service.isChineseMode
+                                    if (committed.isNotEmpty() && !capturesSingleCharAssoc) discardPreviousAssociations()
                                     if (state.isAsciiMode && committed.isNotEmpty() && result.inputText.isEmpty() && result.candidates.isEmpty()) {
                                         val current = activeCandState.pendingEnglishText
                                         val newPending = current + committed
@@ -2880,7 +3664,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                             if (activeCandState.inputText.isNotEmpty()) {
                                                 recordPersonalChineseGlideCommit(activeCandState.inputText, committed)
                                             }
+                                            if (result.inputText.isEmpty() && !state.isAsciiMode) {
+                                                recordConfirmedTapOffsets(tapSpatialBuffer.snapshotRawSamples())
+                                            }
                                             withEditor {
+                                                if (capturesSingleCharAssoc) captureAssociationsBeforeDirectCommit(committed)
                                                 service.commitText(committed)
                                                 if (com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(committed)) {
                                                     syncCalculatorWithEditor(committed)
@@ -2894,6 +3682,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                             )
                                         }
                                         sendTransformedResult(result, clearPreviousAssociation = deferAssociationClear) { if (service.calculatorEngine.isActive()) updateCalculatorCandidates() }
+                                        if ((committed == "@" || committed == "＠") && result.inputText.isEmpty()) {
+                                            offerEmailSuffixesAfterAt(committed)
+                                        }
                                     }
                                 }
                             } else {
@@ -2939,6 +3730,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 if (result != null) {
                     if (textToCommit != null) {
                         withEditor {
+                            if (textToCommit.length == 1 && !candState.isComposing && candState.inputText.isEmpty()) {
+                                captureAssociationsBeforeDirectCommit(textToCommit)
+                            }
                             service.commitText(textToCommit)
                             if (com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(textToCommit)) {
                                 syncCalculatorWithEditor(textToCommit)
@@ -2949,6 +3743,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         if (service.calculatorEngine.isActive()) {
                             updateCalculatorCandidates()
                         }
+                    }
+                    if (textToCommit != null && (textToCommit.endsWith("@") || textToCommit.endsWith("＠")) && result.inputText.isEmpty()) {
+                        offerEmailSuffixesAfterAt(textToCommit.takeLast(1))
                     }
                 } else {
                     val capturedInputText = service.rimeEngine.getInput()
@@ -2969,6 +3766,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         transformed?.candidates ?: capturedCandidates.toList()
                     if (textToCommit != null) {
                         withEditor {
+                            if (textToCommit.length == 1 && !candState.isComposing && candState.inputText.isEmpty()) {
+                                captureAssociationsBeforeDirectCommit(textToCommit)
+                            }
                             service.commitText(textToCommit)
                             if (com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(textToCommit)) {
                                 syncCalculatorWithEditor(textToCommit)
@@ -3010,6 +3810,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         if (service.calculatorEngine.isActive()) {
                             updateCalculatorCandidates()
                         }
+                    }
+                    if (textToCommit != null && (textToCommit.endsWith("@") || textToCommit.endsWith("＠")) && capturedInputText.isEmpty()) {
+                        offerEmailSuffixesAfterAt(textToCommit.takeLast(1))
                     }
                 }
             }
@@ -3227,6 +4030,58 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         return true
     }
 
+    /**
+     * 触控 Shift 锁定（CAPS）或按住/拖线 Shift（HELD）在中文组字期间按字母直接上屏：
+     * 优先上屏第一候选（含插件候选与九键已选前缀），无候选时再回退原码，再紧跟该字母（如「你好」+「A」→「你好A」），
+     * 不触发联想。
+     */
+    private suspend fun commitDirectShiftLiteral(suffix: String): Boolean {
+        val state = service.candidateState.value
+        val composition = service.rimeEngine.readQueuedComposition()
+        val hasComposition = composition?.input?.isNotEmpty() == true || state.isComposing ||
+            state.inputText.isNotEmpty() || service.t9PartialSegments.isNotEmpty()
+        if (hasComposition && composition == null) return false
+        val t9 = isT9Schema(service.uiState.value.currentSchemaId)
+        val prefix = if (hasComposition) {
+            val partial = if (t9) service.t9PartialSegments.joinToString("") { it.text } else ""
+            val action = state.candidateActions.firstOrNull()
+            val preview = if (action?.isPluginCandidate == true && !t9) {
+                action.commitText
+            } else {
+                service.rimeEngine.conversionPreview()
+            }
+            if (partial.isNotEmpty() || preview.isNotEmpty()) {
+                partial + preview
+            } else {
+                val preedit = if (t9) com.kingzcheung.xime.rime.buildT9DisplayState(
+                    service.t9PartialSegments.map { it.text }, composition?.preedit.orEmpty(),
+                    composition?.input.orEmpty(), emptyList(), emptyList()).displayText
+                else composition?.preedit.orEmpty()
+                rawCompositionCommitText(
+                    composition?.input.orEmpty(),
+                    preedit,
+                    t9,
+                    usesMergedLetterKeys(service.uiState.value.inputProfile.layout),
+                )
+            }
+        } else {
+            ""
+        }
+        val text = prefix + suffix
+        if (text.isNotEmpty() && !withEditor { service.commitTextAndPredict(text, false, allowPrediction = false).accepted }) return false
+        if (text.isNotEmpty()) withEditor {
+            if (!service.uiState.value.inputTarget.isInternal)
+                service.finishComposingInputBoxKeepingText()
+        }
+        clearInputStateForKeys()
+        withEditor {
+            hardwareNavigation.clear()
+            publishHardwareCandidateSelection()
+            service.maybeCollapseCandidatePage()
+        }
+        return true
+    }
+
     /** Finish unfinished raw input without choosing a word; clear only after acceptance. */
     private suspend fun commitHardwareLiteral(suffix: String): Boolean {
         val state = service.candidateState.value
@@ -3262,7 +4117,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal fun selectAssociation(index: Int): Boolean {
         if (usesDirectFieldInput) return selectDirectFieldEmailSuffix(index)
         val state = service.candidateState.value
-        if (index > 0 && state.pendingEnglishText.isNotEmpty() && englishCompletionPending == state.pendingEnglishText) return false
+        val originalWordIndex = state.typedEnglishWordIndex
+        if (index != originalWordIndex && state.pendingEnglishText.isNotEmpty() && englishCompletionPending == state.pendingEnglishText) return false
         if (state.isDigitPhraseList) return selectDigitPhrase(state, index)
         if (EmailSuffixes.isSuggestionList(state.associationCandidates))
             associationWordAt(state, index)?.takeIf { it in EmailSuffixes.DOMAINS }?.let { return selectEmailSuffix(it) }
@@ -3273,6 +4129,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 英文下一词（#101）：和补全词一样跟「选词后自动加空格」。
         val nextWordPick = englishNextWordList != null && englishNextWordList == state.associationCandidates
         englishNextWordList = null
+        englishNextWordAnchor = null
         // 英文选词后自动加空格（默认关）：只跟在英文补全词后面，中文联想、邮箱后缀不加。
         val autoSpace = (state.pendingEnglishText.isNotEmpty() || nextWordPick) && !emailSuffix &&
             service.uiState.value.let { (it.isAsciiMode || it.inputProfile.typesLettersDirectly) && !it.inputTarget.isInternal } &&
@@ -3289,8 +4146,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     chained = true).accepted
             },
             replace = { prefix, completion ->
-                if (service.uiState.value.inputTarget.isInternal) service.replaceBeforeCursor(prefix, completion)
-                else service.currentInputConnection?.commitEnglishCompletion(prefix, completion) == true
+                replaceEnglishWordInEditor(prefix, completion)
             },
             suffix = if (autoSpace) " " else "")
         if (!accepted) return false
@@ -3305,32 +4161,42 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val wasAutoCapped = directEnglishAutoCapped
         directEnglishAutoCapped = false
         pendingEnglishAutoCorrection = null
+        englishInFlight = null
         englishAutoCorrectTracker.clearUndo()
+        englishAutoCorrectTracker.finishUndoneTracking()
+        // 用户在自动纠正置顶时显式点选次位的原输入词，按「原词 -> 纠错词」对记住本次拒绝，避免反复改写。
+        if (originalWordIndex > 0 && index == originalWordIndex && state.pendingEnglishText.isNotEmpty()) {
+            englishAutoCorrectTracker.noteRejected(
+                word = state.pendingEnglishText,
+                corrected = state.englishAutoCorrectionWord.orEmpty(),
+                sessionToken = englishAutoCorrectSessionToken(service.uiState.value.inputSessionId),
+                allowPersist = canPersistAutoCorrectReject(),
+            )
+        }
         if (pickedEnglish != null) {
-            recordFinishedDirectEnglishWord(pickedEnglish, wasAutoCapped && index == 0, picked = true)
+            recordFinishedDirectEnglishWord(pickedEnglish, wasAutoCapped && index == originalWordIndex, picked = true)
         }
         associationWordAt(state, index)?.let(com.kingzcheung.xime.stats.TypingStats::onAssociationPicked)
         if (autoSpace) associationWordAt(state, index)?.let(englishAutoSpace::arm)
         val picked = associationWordAt(state, index)
         // 英文下一词没自动加空格：选的词当作刚打的词，接着打字母是在改它，按空格再出下一批。
         val pending = if (nextWordPick && !autoSpace && picked != null && EnglishNextWords.key(picked) != null) picked else ""
+        val willFetchNext = autoSpace && picked != null && canRequestEnglishNextWords(picked)
         service.candidateState.value = service.candidateState.value.copy(
-            pendingEnglishText = pending, glidedWord = "", associationCandidates = emptyList())
+            pendingEnglishText = pending,
+            glidedWord = "",
+            associationCandidates = emptyList(),
+            englishCompletionUpdating = false,
+            englishAutoCorrectionWord = null,
+            englishCorrectionWords = emptySet(),
+            englishPins = emptyList(),
+            englishNextWordsPending = willFetchNext,
+        )
         hardwareNavigation.clear()
         publishHardwareCandidateSelection()
         // 自动加了空格：光标前已是「词 + 空格」，直接出下一批（补全词也一样）。
-        if (autoSpace && picked != null && EnglishNextWords.key(picked) != null) requestEnglishNextWords(picked)
+        if (willFetchNext && picked != null) requestEnglishNextWords(picked)
         return true
-    }
-
-    /** Backspace in the tool panel / clipboard search field: the selection, or the character before the caret. */
-    private fun deleteInToolPanelField() {
-        ToolPanelEditTextHolder.editText?.let { et ->
-            val text = et.text ?: return@let
-            val range = internalBackspaceRange(text, et.selectionStart, et.selectionEnd) ?: return@let
-            text.delete(range.first, range.last + 1)
-            try { et.setSelection(range.first) } catch (_: Exception) {}
-        }
     }
 
     /**
@@ -3369,9 +4235,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         return tracker.beforeBackspace(before, selected)
     }
 
-    /** 在引擎线程上从用户词库减去刚被删掉的那一次上屏。 */
+    /** 在引擎线程上从用户词库减去刚被删掉的那一次上屏（繁体输出时按简体对齐底表）。 */
     private fun unlearnRejectedCommit(word: String) {
-        val taken = service.rimeEngine.unlearn("$word\t1")
+        val taken = service.rimeEngine.unlearn("${service.rimeEngine.learnedText(word)}\t1")
         Log.d(XimeInputMethodService.TAG, "rejected commit unlearned: $taken")
     }
 
@@ -3415,11 +4281,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     /** Each tap keeps its FIFO position; a hold allows only one outstanding repeat. */
     internal fun handleDeleteKey() {
+        forgetUndo.dismiss()
         // Keep this physical action at its original position, including D-D-A and D-A-D.
         val hold = com.kingzcheung.xime.keyboard.RepeatInput.current.get()
         if (hold != null && !hold.acquire()) return
         val queuedAt = if (KeyLatencyProbe.enabled) android.os.SystemClock.uptimeMillis() else 0L
-        postRimeJob("delete") {
+        postTargetedRimeJob("delete") {
             val startedAt = if (queuedAt != 0L) android.os.SystemClock.uptimeMillis() else 0L
             try { if (!hasPendingCandidateCommit && hold?.isActive != false) processDeleteKey(hold) }
             finally {
@@ -3436,20 +4303,42 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val owner = service.uiState.value.inputSessionId
         // 退格照常删掉自动补的空格；之后再打标点、空格不再按自动空格处理。
         englishAutoSpace.disarm()
-        // 快捷发送表单显示：退格按焦点路由到表单内 EditText（与单击退格同一路径），不进入 Rime
-        if (service.uiState.value.showQuickSendForm) {
-            withEditor {
-                if (owner != service.uiState.value.inputSessionId) return@withEditor
-                service.deleteInQuickSendForm()
+        // 键盘自有内部输入框（新增固定正文/编码、英文词编辑、工具面板、剪贴板搜索）统一走 FIFO 路由：
+        // 有 Rime 组合态时在后台删编码（含滑行词整段删除与孤立分词符清理），无组合态时回主线程校验目标代际并删框内文字，
+        // 绝不回退到宿主输入框（用户 10-30 / 11-03）。
+        val targetSnapshot = InputCommandOwner.requireOwner().targetSnapshot
+        val internalTarget = (targetSnapshot?.target ?: service.uiState.value.inputTarget).takeIf { it.isInternal }
+        if (internalTarget != null) {
+            val isEnglishMemory = internalTarget is InputTarget.QuickSend && internalTarget.englishMemory
+            if (!isEnglishMemory && service.rimeEngine.compositionActiveForDeletion() == true) {
+                if (chineseGlideDeleteEnabled()) {
+                    val current = chineseGlideState()
+                    val lastGlide = chineseGlideDeletes.last(current)
+                    if (current != null && lastGlide != null && service.rimeEngine.isCandidateRevisionCurrent(current.revision) &&
+                        service.rimeEngine.applyPinyinEdit(current.input, lastGlide.remainingInput, lastGlide.removeStart,
+                            current.confirmed, current.confirmedText, expectedSchema = current.schema)) {
+                        chineseGlideDeletes.removed(chineseGlideState())
+                        com.kingzcheung.xime.glide.PersonalGlideCalibration.noteGlideDeleted(service.uiState.value.inputSessionId)
+                        service.rimeEngine.readQueuedResult()?.let { sendTransformedResult(it) }
+                        hold?.allowsDeletion(imeContent = true)
+                        return
+                    }
+                }
+                var result = service.rimeEngine.deleteCompositionAndGetResult()
+                if (result.inputText.endsWith('\'')) {
+                    val prevInput = result.inputText
+                    val next = service.rimeEngine.deleteCompositionAndGetResult()
+                    if (next.inputText.length < prevInput.length) result = next
+                }
+                sendTransformedResult(result)
+                hold?.allowsDeletion(imeContent = true)
+                return
             }
-            return
-        }
-        // 工具面板/剪贴板搜索框：九键的退格不经 routeKeyPress，没有拼音时由九键控制器直接转到这里。
-        // 删框里的字，不能落到后面应用的输入框（用户 10-30：剪贴板搜索只能输入，不能删除）。
-        if (service.uiState.value.toolPanelInputFocused) {
+            if (hold != null && !hold.allowsDeletion(imeContent = false)) return
             withEditor {
                 if (owner != service.uiState.value.inputSessionId) return@withEditor
-                deleteInToolPanelField()
+                if (targetSnapshot != null && !service.isEditorTargetCurrent(targetSnapshot)) return@withEditor
+                service.deleteInInternalEditor(internalTarget)
             }
             return
         }
@@ -3487,13 +4376,20 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val restored = withEditor {
                 if (owner != service.uiState.value.inputSessionId) return@withEditor null
                 val ic = service.currentInputConnection ?: return@withEditor null
-                if (!ic.commitVerifiedCandidate(undoAutoCorrect.committedText, undoAutoCorrect.originalTyped)) {
+                if (!ic.commitVerifiedCandidate(undoAutoCorrect.committedText, undoAutoCorrect.originalTyped) &&
+                    !service.replaceBeforeCursor(undoAutoCorrect.committedText, undoAutoCorrect.originalTyped)) {
                     return@withEditor null
                 }
                 englishAutoSpace.disarm()
-                englishAutoCorrectTracker.noteRejected(undoAutoCorrect.originalTyped)
+                englishAutoCorrectTracker.noteUndoneWord(
+                    word = undoAutoCorrect.originalTyped,
+                    corrected = undoAutoCorrect.correctedWord,
+                    sessionToken = englishAutoCorrectSessionToken(owner),
+                    allowPersist = canPersistAutoCorrectReject(),
+                )
                 directEnglishAutoCapped = undoAutoCorrect.wasAutoCapped
                 pendingEnglishAutoCorrection = null
+                englishInFlight = null
                 val updated = service.candidateState.value.copy(
                     pendingEnglishText = undoAutoCorrect.originalTyped,
                     glidedWord = "",
@@ -3503,6 +4399,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     candidateActions = emptyList(),
                     englishReplaceSupported = true,
                     englishCompletionOff = !SettingsPreferences.isSmartPredictionEnabled(service),
+                    englishCompletionUpdating = false,
+                    englishAutoCorrectionWord = null,
+                    englishCorrectionWords = emptySet(),
+                    englishPins = emptyList(),
                 )
                 service.candidateState.value = updated
                 updated
@@ -3512,6 +4412,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 return
             }
         }
+        val keepClipboardBar = com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(service)
         val target = deletionTarget(
             engineComposing = service.rimeEngine.compositionActiveForDeletion(),
             uiComposing = candState.isComposing || candState.inputText.isNotEmpty() || candState.preeditText.isNotEmpty(),
@@ -3520,9 +4421,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // 删字后放回的那一组、打数字给的短语不挡退格：接着删照常删字（见 DeletionRecovery、DigitPhrases）。
             candidatesVisible = (candState.associationCandidates.isNotEmpty() && !candState.isDeletionRecovery &&
                 !candState.isDigitPhraseList) ||
-                candState.isShowingRecentClipboard,
+                (candState.isShowingRecentClipboard && !keepClipboardBar),
             predictionPending = predictionWasPending,
-        ).skippingAssociation(SettingsPreferences.isDeleteSkipsAssociation(service), candState.isShowingRecentClipboard)
+        ).skippingAssociation(
+            SettingsPreferences.isDeleteSkipsAssociation(service),
+            candState.isShowingRecentClipboard && !keepClipboardBar,
+        )
         if (target == DeletionTarget.WAIT) return
         if (hold?.allowsDeletion(target.consumesImeContent) == false) return
         if (target == DeletionTarget.COMPOSITION && chineseGlideDeleteEnabled()) {
@@ -3542,7 +4446,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         service.calculatorEngine.handleDelete()
         // Only replace candidates owned by the calculator. Clearing ordinary pinyin
         // candidates here momentarily empties the list and collapses its expanded page.
-        if (calculatorWasActive) updateCalculatorCandidates()
+        if (calculatorWasActive || service.calculatorEngine.isActive()) updateCalculatorCandidates()
 
         // 数字/符号键盘：直接发送系统退格，不经过 Rime
         // 防止 T9 残留状态被 Rime 退格修改导致 UI 不一致
@@ -3561,44 +4465,102 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     associationCandidates = emptyList(), digitPhrases = emptyList(), digitPhraseText = "")
             }
         } else when {
-            // 1. 英文待处理文本：逐个删除字符，重新加载联想
+            // 1. 英文待处理文本：逐个删除字符，优先走同步快路径单帧落地，消除回删跳变
             target == DeletionTarget.ENGLISH -> {
                 val newPending = candState.pendingEnglishText.dropLast(1)
+                englishAutoCorrectTracker.onPendingEnglishTrimmed(newPending)
                 if (newPending.isNotEmpty()) {
+                    val preBackResult = if (
+                        candState.englishReplaceSupported &&
+                        !service.isSecretEditor() &&
+                        com.kingzcheung.xime.association.AssociationService.isReady()
+                    ) {
+                        val activeSchema = service.uiState.value.currentSchemaId
+                        val neighborMap = letterNeighbors.let { if (it.first == activeSchema) it.second else "" }.takeIf { it.isNotEmpty() }
+                        service.predictionManager.getEnglishSuggestionsFast(
+                            text = newPending,
+                            neighborMapEncoded = neighborMap,
+                            previousWord = directEnglishPreviousWord,
+                            standaloneIAllowed = isStandaloneIAllowedHere(),
+                            sentenceStartAutoCapped = directEnglishAutoCapped,
+                        )
+                    } else null
+                    var needsAsyncBack = true
                     val next = withEditor {
                         if (owner != service.uiState.value.inputSessionId) return@withEditor null
                         service.sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                        val cachedBack = if (!service.isSecretEditor() && candState.englishReplaceSupported) {
+                            if (preBackResult != null) {
+                                cachedEnglishCompletions(newPending)
+                                englishCompletionCache[newPending] = preBackResult
+                                preBackResult
+                            } else {
+                                cachedEnglishCompletions(newPending)
+                            }
+                        } else null
+                        if (cachedBack != null) {
+                            pendingEnglishAutoCorrection = cachedBack.autoCorrection?.let { newPending to it }
+                            englishInFlight = null
+                            englishCompletionPending = null
+                            needsAsyncBack = false
+                        }
+                        val cachedBackAuto = if (cachedBack != null && isAutoCorrectContextEligible(newPending, candState, hardwareEvent = null)) {
+                            englishAutoCorrectTracker.canAutoCorrect(newPending, cachedBack.autoCorrection, isEligibleContext = true)?.word
+                        } else null
+                        val updatingBack = cachedBack == null && !service.isSecretEditor() &&
+                            candState.englishReplaceSupported && !candState.englishCompletionOff &&
+                            com.kingzcheung.xime.association.AssociationService.isReady()
                         val updated = service.candidateState.value.copy(
                             pendingEnglishText = newPending,
                             candidates = emptyList(),
                             candidateComments = emptyList(),
                             associationCandidates = if (!service.isSecretEditor() && candState.englishReplaceSupported)
-                                cachedEnglishCompletions(newPending) ?: candState.associationCandidates else emptyList(),
+                                cachedBack?.words ?: candState.associationCandidates else emptyList(),
+                            englishCompletionUpdating = updatingBack,
+                            englishAutoCorrectionWord = cachedBackAuto,
+                            englishCorrectionWords = cachedBack?.correctionWords ?: emptySet(),
+                            englishPins = cachedBack?.pins.orEmpty(),
                             candidateActions = emptyList()
                         )
                         englishCompletionSequence.incrementAndGet()
-                        englishCompletionPending = newPending.takeIf { updated.englishReplaceSupported && !service.isSecretEditor() }
+                        if (needsAsyncBack) {
+                            englishCompletionPending = newPending.takeIf { updated.englishReplaceSupported && !service.isSecretEditor() }
+                        }
                         service.candidateState.value = updated
                         updated
                     }
-                    if (next != null) requestEnglishCompletions(next)
+                    if (next != null && needsAsyncBack) requestEnglishCompletions(next)
                 } else {
+                    val deletedFirstChar = candState.pendingEnglishText.firstOrNull()
+                    val wasDeletedUpper = deletedFirstChar != null && deletedFirstChar.isUpperCase()
                     directEnglishAutoCapped = false
                     withEditor {
                         if (owner != service.uiState.value.inputSessionId) return@withEditor
+                        val autoCapEnabled = SettingsPreferences.getPrefsPublic(service).getBoolean(ENGLISH_SENTENCE_CAPS, false)
+                        val preAutoCapCtx = if (wasDeletedUpper && autoCapEnabled) readCaretContextForAutoCap() else null
                         englishCompletionSequence.incrementAndGet()
                         englishCompletionPending = null
                         englishCompletionCache.clear()
+                        pendingEnglishAutoCorrection = null
+                        englishInFlight = null
                         service.noteKeyboardVoiceDeletion()
+                        if (preAutoCapCtx != null && preAutoCapCtx.first.isNotEmpty() &&
+                            isPostDeleteSentenceStartBoundary(preAutoCapCtx.first.dropLastCharacter())) {
+                            suppressEnglishAutoCapAfterDelete(preAutoCapCtx.first, preAutoCapCtx.second, preAutoCapCtx.third)
+                        }
                         service.sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
                         service.candidateState.value = service.candidateState.value.copy(
                             pendingEnglishText = "",
                             candidates = emptyList(),
                             candidateComments = emptyList(),
                             associationCandidates = emptyList(),
+                            englishCompletionUpdating = false,
+                            englishAutoCorrectionWord = null,
+                            englishCorrectionWords = emptySet(),
                             isShowingRecentClipboard = false,
                             candidateActions = emptyList()
                         )
+                        if (preAutoCapCtx == null) syncEnglishAutoShift()
                     }
                     // 待确认英文已删空：候选展开页若开着则收起（无内容可展示）
                     service.maybeCollapseCandidatePage()
@@ -3642,8 +4604,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }
                 val associationsToRestore = previousAssociations.takeIf { result.inputText.isEmpty() }
                 if (result.inputText.isEmpty()) {
+                    clearSentenceEditConfirmed()
                     SentenceEditPairLearning.discardSession(owner)
                     com.kingzcheung.xime.glide.PersonalGlideCalibration.noteGlideDeleted(owner)
+                } else {
+                    confirmedSentenceEdit?.takeIf { it.sessionId == owner }?.let { prev ->
+                        confirmedSentenceEdit = prev.copy(
+                            revision = result.engineRevision,
+                            inputCode = result.inputText,
+                        )
+                    }
                 }
                 sendTransformedResult(result) {
                     if (associationsToRestore != null) restorePreviousAssociations(associationsToRestore)
@@ -3673,7 +4643,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
             // 4. 无候选也无编码：直接回删已上屏文本
             else -> {
-                if (candState.isShowingRecentClipboard) {
+                if (candState.isShowingRecentClipboard && !keepClipboardBar) {
                     candState.clipboardImage?.let { service.clipboardManager.images.dismissPreview(it.uri) }
                     if (candState.smsVerificationCode != null) service.clipboardManager.dismissVerificationCode()
                     candState.candidates.forEach { service.clipboardManager.markConsumed(it) }
@@ -3684,12 +4654,25 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
                 var deletedBefore: Pair<String, String>? = null
                 var digitsBefore: String? = null
+                var docAssocRestore: PreviousAssociations? = null
                 val rejected = withEditor {
 
                     if (owner != service.uiState.value.inputSessionId) return@withEditor null
                     val word = rejectedCommitBefore(clearing = false)
                     deletedBefore = characterAboutToBeDeleted()
                     if (candState.isDigitPhraseList) digitsBefore = digitPhraseContext()
+                    docAssocRestore = matchDocumentDeletionAssociationRestore(previousAssociations)
+                    val uiNow = service.uiState.value
+                    val activeEnglish = uiNow.isAsciiMode || uiNow.inputProfile.typesLettersDirectly ||
+                        typesEnglishWords(uiNow.inputProfile, uiNow.isAsciiMode)
+                    if (activeEnglish && SettingsPreferences.getPrefsPublic(service).getBoolean(ENGLISH_SENTENCE_CAPS, false)) {
+                        val preCtx = readCaretContextForAutoCap()
+                        val deletedChar = preCtx?.first?.lastOrNull()
+                        if (preCtx != null && deletedChar != null && deletedChar.isUpperCase() &&
+                            isPostDeleteSentenceStartBoundary(preCtx.first.dropLastCharacter())) {
+                            suppressEnglishAutoCapAfterDelete(preCtx.first, preCtx.second, preCtx.third)
+                        }
+                    }
                     numberRun.reset()
                     service.sendDeleteKey()
                     word
@@ -3708,14 +4691,29 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     service.predictionManager.replaceCommittedText(remaining)
                     DeletionRecovery.words(run, homophones)
                 }.orEmpty()
-                service.candidateState.value = service.candidateState.value.copy(
+                val restoredAssoc = if (recovery.isEmpty() && docAssocRestore != null) {
+                    val snap = docAssocRestore!!
+                    if (previousAssociations === snap) previousAssociations = null
+                    service.predictionManager.expectAsyncDeletionTo(snap.before, snap.before + snap.insertedText)
+                    snap.words
+                } else emptyList()
+                val keepStripNow = keepClipboardBar && candState.isShowingRecentClipboard && deletedBefore != null
+                if (keepClipboardBar && candState.isShowingRecentClipboard && deletedBefore == null) {
+                    candState.clipboardImage?.let { service.clipboardManager.images.dismissPreview(it.uri) }
+                    if (candState.smsVerificationCode != null) service.clipboardManager.dismissVerificationCode()
+                    candState.candidates.forEach { service.clipboardManager.markConsumed(it) }
+                    service.recentClipboardItemsState.value.forEach { service.clipboardManager.markConsumed(it.text) }
+                }
+                val baseAfterDelete = if (keepStripNow) clipboardStripOnly(candState) else service.candidateState.value.copy(
                     candidates = emptyList(),
                     candidateComments = emptyList(),
-                    associationCandidates = recovery,
+                    isShowingRecentClipboard = false,
+                )
+                service.candidateState.value = baseAfterDelete.copy(
+                    associationCandidates = if (recovery.isNotEmpty()) recovery else restoredAssoc,
                     deletionRecovery = recovery,
                     digitPhrases = emptyList(),
                     digitPhraseText = "",
-                    isShowingRecentClipboard = false
                 )
                 // 打数字给的短语：删字后没有放回的那一组时，按删后剩下的数字重新给。
                 if (recovery.isEmpty()) digitsBefore?.let { withEditor { refreshDigitPhrasesAfterDelete(it.dropLastCharacter()) } }
@@ -3729,16 +4727,46 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * Posts a rime operation to the shared input FIFO for sequential execution.
      * Ensures no interleaving with key processing.
      */
-    internal fun postRimeJob(kind: String = "job", block: suspend CoroutineScope.() -> Unit) {
+    internal fun postRimeJob(
+        kind: String = "job",
+        block: suspend CoroutineScope.() -> Unit,
+    ) = enqueueRimeJob(kind, captureTarget = false, onRejected = null, block = block)
+
+    internal fun postRimeJob(
+        kind: String,
+        onRejected: () -> Unit,
+        block: suspend CoroutineScope.() -> Unit,
+    ) = enqueueRimeJob(kind, captureTarget = false, onRejected = onRejected, block = block)
+
+    private fun postTargetedRimeJob(
+        kind: String = "job",
+        block: suspend CoroutineScope.() -> Unit,
+    ) = enqueueRimeJob(kind, captureTarget = true, onRejected = null, block = block)
+
+    private fun enqueueRimeJob(
+        kind: String,
+        captureTarget: Boolean,
+        onRejected: (() -> Unit)? = null,
+        block: suspend CoroutineScope.() -> Unit,
+    ) {
         val owner = InputCommandOwner.current.get() ?: run {
             check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
                 "A background input job cannot acquire the current editor"
             }
-            commandOwner(service.inputReadiness.ticket() ?: return)
+            val ticket = service.inputReadiness.ticket() ?: run {
+                onRejected?.let { service.mainHandler.post(it) }
+                return
+            }
+            commandOwner(ticket, if (captureTarget) service.captureEditorTargetSnapshot() else null)
         }
-        service.inputCommands.submit(owner.context(), kind = kind) {
+        val job = service.inputCommands.submit(owner.context(), kind = kind) {
             owner.requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
             block()
+        }
+        if (onRejected != null) {
+            job.invokeOnCompletion { cause ->
+                if (cause != null) service.mainHandler.post(onRejected)
+            }
         }
     }
 
@@ -3752,45 +4780,90 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         expandedCandidate: RimeCandidate? = null,
         snapshot: CandidateState = service.candidateState.value,
         fromTap: Boolean = false,
+        fromSpace: Boolean = false,
+        bypassDisplaySourceCheck: Boolean = false,
     ) {
         InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
         if (usesDirectFieldInput) return
         if (hasPendingCandidateCommit) return
+        val isT9 = isT9Schema(service.uiState.value.currentSchemaId)
         val displayed = service.candidateState.value
-        val refined = if (fromTap) service.rimeEngine.refinedRevision(snapshot.engineRevision) else null
-        if (!snapshot.hasSameSelectionSource(displayed) && !snapshot.stillOffers(displayed, index, expandedCandidate) &&
-            (refined == null || snapshot.updatedTapIndex(displayed, index, expandedCandidate != null, refined) == null)) {
+        val refinedHint = if (fromTap || fromSpace) service.rimeEngine.refinedRevision(snapshot.engineRevision) else null
+        if (!bypassDisplaySourceCheck &&
+            !snapshot.hasSameSelectionSource(displayed) && !snapshot.stillOffers(displayed, index, expandedCandidate) &&
+            (refinedHint == null || snapshot.updatedTapIndex(displayed, index, expandedCandidate != null, refinedHint) == null)) {
             // 只记发生次数，用来统计点击因候选已变化而作废的频率；不记候选内容。
             FileLogger.w("InputLatency", "candidate tap dropped: source changed")
             return
         }
         if (service.japaneseInputController.commit(index)) return
-        val revision = refined ?: snapshot.engineRevision
-        if (!service.rimeEngine.isCandidateRevisionCurrent(revision)) {
-            FileLogger.w("InputLatency", "candidate tap dropped: revision changed; syncing UI")
-            withEditor { service.updateUI() }
-            return
-        }
-        val relocated = if (refined != null) {
-            refinedTapIndex(snapshot, index, expandedCandidate != null, refined) ?: run {
+        val plan = resolveSelectionRevisionPlan(
+            snapshot = snapshot,
+            index = index,
+            expanded = expandedCandidate != null,
+            isT9 = isT9,
+            fromTap = fromTap,
+            fromSpace = fromSpace,
+            refinedRevision = refinedHint,
+            isRevisionCurrent = { service.rimeEngine.isCandidateRevisionCurrent(it) },
+            relocateRefined = { rev -> refinedTapIndex(snapshot, index, expandedCandidate != null, rev) },
+            readLiveResult = { service.rimeEngine.readQueuedResult() },
+        )
+        val effectiveSnapshot: CandidateState
+        val effectiveIndex: Int
+        val revision: Long
+        val relocated: Int?
+        val ignorePendingAction: Boolean
+        when (plan) {
+            is SelectionRevisionPlan.Current -> {
+                effectiveSnapshot = snapshot
+                effectiveIndex = index
+                revision = plan.revision
+                relocated = null
+                ignorePendingAction = false
+            }
+            is SelectionRevisionPlan.Refined -> {
+                effectiveSnapshot = snapshot
+                effectiveIndex = index
+                revision = plan.revision
+                relocated = plan.globalIndex
+                ignorePendingAction = plan.fellBackToTop
+            }
+            is SelectionRevisionPlan.LiveFallback -> {
+                effectiveSnapshot = snapshot.copy(
+                    candidates = plan.result.candidates.map { it.text },
+                    candidateComments = plan.result.candidates.map { it.comment.orEmpty() },
+                    inputText = plan.result.inputText,
+                    preeditText = plan.result.preeditText,
+                    isComposing = true,
+                    candidateActions = emptyList(),
+                    engineRevision = plan.result.engineRevision,
+                )
+                effectiveIndex = 0
+                revision = plan.result.engineRevision
+                relocated = null
+                ignorePendingAction = true
+            }
+            SelectionRevisionPlan.Dropped -> {
+                FileLogger.w("InputLatency", "candidate tap dropped: revision changed; syncing UI")
                 withEditor { service.updateUI() }
                 return
             }
-        } else null
+        }
         discardPreviousAssociations()
         // 展开页点选（expandedCandidate 非空）：取词/注释以展开页显示的同一份
         // 全量列表为准（所见即所得）。index 是全量索引，不得用于索引引擎当前页的
         // candidates/candidateComments——部分选拼音（SELECTION 态）或候选超页时
         // 两列表错位，全局索引套在当前页上会取错词（如点长词只上屏另一短词）。
         // 插件候选 actions 按页内索引记录，展开页索引同样不适用，直接跳过检测。
-        val pendingAction = if (expandedCandidate == null) {
-            snapshot.candidateActions.getOrNull(index)
+        val pendingAction = if (expandedCandidate == null && !ignorePendingAction) {
+            effectiveSnapshot.candidateActions.getOrNull(effectiveIndex)
         } else {
             null
         }
         pendingAction?.glideInput?.let { input ->
-            if (isT9Schema(service.uiState.value.currentSchemaId)) commitT9GlideAlternative(input, pendingAction.commitText)
-            else applyGlideAlternative(input, snapshot)
+            if (isT9) commitT9GlideAlternative(input, pendingAction.commitText)
+            else applyGlideAlternative(input, effectiveSnapshot)
             return
         }
         if (pendingAction != null && pendingAction.isPluginCandidate) {
@@ -3800,22 +4873,21 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val engineHasComposition = service.rimeEngine.getInput().isNotEmpty() ||
                 service.rimeEngine.getCandidates().isNotEmpty()
             if (engineHasComposition) {
-                if (pendingAction.isPrivate) commitPrivateText(pendingAction.commitText, isT9Schema(service.uiState.value.currentSchemaId))
+                if (pendingAction.isPrivate) commitPrivateText(pendingAction.commitText, isT9)
                 else commitSelectedText(pendingAction.commitText)
                 return
             }
         }
 
         val selectedCandidate = expandedCandidate?.text
-            ?: if (index < snapshot.candidates.size) {
-                snapshot.candidates[index]
+            ?: if (effectiveIndex < effectiveSnapshot.candidates.size) {
+                effectiveSnapshot.candidates[effectiveIndex]
             } else null
 
-        val isT9 = isT9Schema(service.uiState.value.currentSchemaId)
         val candidatePinyin = if (isT9) {
             expandedCandidate?.comment
-                ?: if (index < snapshot.candidateComments.size) {
-                    snapshot.candidateComments[index]
+                ?: if (effectiveIndex < effectiveSnapshot.candidateComments.size) {
+                    effectiveSnapshot.candidateComments[effectiveIndex]
                 } else {
                     null
                 }
@@ -3828,7 +4900,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 传入候选文本用于 C++ (comment, text) 双条件精确定位（注释歧义防错码）。
         val candidateTextLength = selectedCandidate?.length ?: 0
         val fullyConsumed = if (isT9) {
-            service.keyboardCallbacks?.onT9RightCandidateWillBeSelected?.invoke(candidatePinyin, selectedCandidate, candidateTextLength, revision) ?: return
+            service.selectT9RightCandidate(candidatePinyin, selectedCandidate, candidateTextLength, revision) ?: return
         } else {
             false
         }
@@ -3842,7 +4914,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             null
         } else if (relocated != null) {
             service.rimeEngine.selectCandidateAtRevision(relocated, revision, global = true) ?: run {
-                FileLogger.w("InputLatency", "candidate select returned null after refinement: index=$index relocated=$relocated; syncing UI")
+                FileLogger.w("InputLatency", "candidate select returned null after refinement: index=$effectiveIndex relocated=$relocated; syncing UI")
                 withEditor { service.updateUI() }
                 return
             }
@@ -3851,19 +4923,19 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 // 变换映射记录的引擎候选索引（比按显示文本回查更准）
                 pendingAction.engineIndex
             } else if (selectedCandidate != null) {
-                resolveRimeCandidateIndex(index, selectedCandidate, service.rimeEngine.getCandidates().toList())
+                resolveRimeCandidateIndex(effectiveIndex, selectedCandidate, service.rimeEngine.getCandidates().toList())
             } else {
-                index
+                effectiveIndex
             }
             service.rimeEngine.selectCandidateAtRevision(rimeIndex, revision) ?: run {
-                FileLogger.w("InputLatency", "candidate select returned null: index=$index rimeIndex=$rimeIndex; syncing UI")
+                FileLogger.w("InputLatency", "candidate select returned null: index=$effectiveIndex rimeIndex=$rimeIndex; syncing UI")
                 withEditor { service.updateUI() }
                 return
             }
         }
         service.candidateTransform.glideAlternatives.clear()
-        com.kingzcheung.xime.stats.TypingStats.onCandidatePicked(index,
-            selectedCandidate?.let { snapshot.correctedCandidates[it] }.orEmpty())
+        com.kingzcheung.xime.stats.TypingStats.onCandidatePicked(effectiveIndex,
+            selectedCandidate?.let { effectiveSnapshot.correctedCandidates[it] }.orEmpty())
 
         // T9：跳过 service.rimeEngine.commit()，用用户点选的 selectedCandidate 作为权威上屏文本。
         val committedText = selection?.committedText.orEmpty()
@@ -3875,6 +4947,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         } else {
             committedText.isNotEmpty()
         }
+        val confirmedTapSamples = if (isFullCommit && !isT9) tapSpatialBuffer.snapshotRawSamples() else emptyList()
         if (isFullCommit) {
             clearTapSpatial()
         } else if (!isT9) {
@@ -3912,8 +4985,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9
             ))
             if (autoSpace && commitResult.accepted) englishAutoSpace.arm(fullCommitText)
-            if (commitResult.accepted && !isT9 && snapshot.inputText.isNotEmpty()) {
-                recordPersonalChineseGlideCommit(snapshot.inputText, fullCommitText)
+            if (commitResult.accepted && !isT9 && effectiveSnapshot.inputText.isNotEmpty()) {
+                recordPersonalChineseGlideCommit(effectiveSnapshot.inputText, fullCommitText)
+                recordConfirmedTapOffsets(confirmedTapSamples)
             }
         } else {
             if (selectedCandidate != null && !com.kingzcheung.xime.settings.IncognitoState.active) {
@@ -3935,7 +5009,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }
             }
             // Rebuild remaining code on the worker, within this selection's FIFO slot.
-            if (isT9) service.keyboardCallbacks?.onT9ForceSendToRime?.invoke()
+            if (isT9) service.t9Controller.refreshRemainingInput()
         }
     }
 
@@ -3964,9 +5038,19 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         deliverCandidateCommit(PendingCandidateCommit(InputCommandOwner.requireOwner(), text, t9, learnSelection = false,
             caret = caret, isPrivate = isPrivate))
 
-    private suspend fun deliverCandidateCommit(pending: PendingCandidateCommit): TextCommitResult =
-        pending.deliver(
+    private suspend fun deliverCandidateCommit(pending: PendingCandidateCommit): TextCommitResult {
+        val targetSnapshot = pending.owner.targetSnapshot
+        if (targetSnapshot != null) {
+            val stillOnTarget = withEditor { service.isEditorTargetCurrent(targetSnapshot) }
+            if (!stillOnTarget) return TextCommitResult.NO_CONNECTION
+        }
+        var staleTarget = false
+        return pending.deliver(
             submit = { text -> withEditor {
+                if (targetSnapshot != null && !service.isEditorTargetCurrent(targetSnapshot)) {
+                    staleTarget = true
+                    return@withEditor TextCommitResult.NO_CONNECTION
+                }
                 if (pending.isPrivate) return@withEditor service.submitPrivateText(text, pending.caret)
                 val previousText = service.predictionManager.lastCommittedText
                 val outcome = service.submitText(text, pending.caret)
@@ -3978,12 +5062,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }
                 outcome
             } },
-            rejected = { withEditor {
-                pendingCandidateCommit = it
-                service.uiState.value = service.uiState.value.copy(rejectedCommitText = it.text)
-                FileLogger.w("InputLatency", "candidate commit not accepted: retained for retry")
-            } },
+            rejected = {
+                // 目标在第二次主线程提交前已切换：直接丢弃，绝不把旧目标候选存入 pendingCandidateCommit 阻挡新目标打字。
+                if (staleTarget) return@deliver
+                withEditor {
+                    if (targetSnapshot != null && !service.isEditorTargetCurrent(targetSnapshot)) return@withEditor
+                    pendingCandidateCommit = it
+                    service.uiState.value = service.uiState.value.copy(rejectedCommitText = it.text)
+                    FileLogger.w("InputLatency", "candidate commit not accepted: retained for retry")
+                }
+            },
             accepted = {
+                clearSentenceEditConfirmed()
                 if (!com.kingzcheung.xime.settings.IncognitoState.active) {
                     service.rimeEngine.undemoteZhCandidate(it.text)
                 }
@@ -3996,7 +5086,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     discardPendingCandidateCommit()
                     service.sessionController.resetGlideTracking()
                     service.keyboardViewModel.setCandidatePageExpanded(false)
-                    service.keyboardCallbacks?.onT9CompositionCleared?.invoke()
+                    service.t9Controller.resetDisplayAfterCommit()
                     service.t9PartialSegments.clear()
                     service.candidateState.value = service.candidateState.value.copy(
                         inputText = "", preeditText = "", pendingEnglishText = "",
@@ -4012,6 +5102,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }
             },
         )
+    }
     
     /**
      * 输入态判定（clear_all 与 undo_clear 共用）。
@@ -4035,7 +5126,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     /** Ends the composition in the input FIFO, T9's own digit state included (see [com.kingzcheung.xime.rime.RimeEngine.endQueuedComposition]). */
     internal fun endQueuedComposition() {
-        confirmedSentenceEdit = null
+        clearSentenceEditConfirmed()
         clearTapSpatial()
         service.rimeEngine.endQueuedComposition(isT9Schema(service.uiState.value.currentSchemaId))
     }
@@ -4095,11 +5186,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (TerminalEditor.inputTextLocation(service) ==
             SettingsPreferences.INPUT_TEXT_INPUT_BOX
         ) {
-            withEditor { if (keepInlineText) service.finishComposingInputBoxKeepingText() else service.endComposingInputBox() }
+            withEditor {
+                if (keepInlineText) service.finishComposingInputBoxKeepingText()
+                else if (service.inlineComposition.active) service.endComposingInputBox()
+            }
         }
+        withEditor { service.keyboardViewModel.setCandidatePageExpanded(false) }
         if (isT9Schema(service.uiState.value.currentSchemaId)) {
             withEditor {
-                service.keyboardCallbacks?.onT9CompositionCleared?.invoke()
+                service.t9Controller.resetDisplayAfterCommit()
                 service.uiState.value = service.uiState.value.copy(
                     t9RightCandidateSelectedCount = 0,
                     t9SelectedCandidatePinyin = ""
@@ -4141,7 +5236,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val current = service.candidateState.value
         if (!current.isShowingRecentClipboard) return
         service.candidateState.value = current.copy(candidates = emptyList(), candidateComments = emptyList(),
-            clipboardImage = null, clipboardExtractedCount = 0, isShowingRecentClipboard = false)
+            clipboardImage = null, clipboardExtractedCount = 0, clipboardDualItems = false, isShowingRecentClipboard = false)
     }
 
     internal fun updateCalculatorCandidates() {
@@ -4184,6 +5279,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     internal fun selectCandidate(index: Int, feedback: Boolean = true) {
+        forgetUndo.dismiss()
         if (usesDirectFieldInput && !service.candidateState.value.isShowingRecentClipboard) return
         if (feedback) {
             service.composeViewRef?.let { service.feedbackManager.performKeyPressEffect(view = it) }
@@ -4221,19 +5317,27 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
         
         val recentClipboard = service.recentClipboardItemsState.value
-        val clipboardItem = if (service.candidateState.value.isShowingRecentClipboard)
-            recentClipboard.getOrNull(index) else null
-        if (clipboardItem != null) {
-            service.textCommit.selectClipboardItem(clipboardItem.text, source = clipboardItem.text)
-            service.candidateState.value = service.candidateState.value.copy(
-                isShowingRecentClipboard = false,
-                candidates = emptyList(),
-                candidateComments = emptyList()
-            )
+        val presentation = if (service.candidateState.value.isShowingRecentClipboard) {
+            service.clipboardBarPresentation(recentClipboard)
+        } else null
+        val chosen = presentation?.choices?.getOrNull(index)
+        if (chosen != null) {
+            service.textCommit.selectClipboardItem(chosen.commitText, source = chosen.sourceText)
+            if (presentation.isDualItems) {
+                // 连续双胶囊：点选任意一侧后仅消费该项，另一枚未消费胶囊保留在候选栏（支持先点右侧）。
+                val otherSources = presentation.choices
+                    .filter { it.sourceText != chosen.sourceText }
+                    .mapTo(mutableSetOf()) { it.sourceText }
+                val remaining = recentClipboard.filter { it.text in otherSources && it.text != chosen.sourceText }
+                service.updateRecentClipboardAfterSelection(remaining)
+            } else {
+                service.updateRecentClipboardAfterSelection(emptyList())
+            }
         } else {
             val snapshot = service.candidateState.value
+            service.sessionController.cancelOmissionRefinement()
             if (commitHeldCandidateEnglish(snapshot, index)) return
-            postRimeJob("select") {
+            postTargetedRimeJob("select") {
                 selectCandidateAsync(index, snapshot = snapshot, fromTap = true)
             }
         }
@@ -4251,7 +5355,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val english = snapshot.englishForHeldSelection(index, global) ?: return false
         val expanded = if (global) snapshot.expandedCandidates[index] else null
         val t9 = isT9Schema(service.uiState.value.currentSchemaId)
-        postRimeJob("select") {
+        postTargetedRimeJob("select") {
             if (snapshot.stillOffers(service.candidateState.value, index, expanded)) commitPreparedText(english, t9)
         }
         com.kingzcheung.xime.gloss.CandidateGlossary.t9NextHeld.value = false
@@ -4268,7 +5372,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (!takesOverShiftedCandidateKey(keyCode, shiftPressed = true, chinese = chineseKeyboardActive(),
                 glossLoaded = com.kingzcheung.xime.gloss.CandidateGlossary.isLoaded,
                 composingWithCandidates = before.isComposing && before.candidates.isNotEmpty())) return false
-        postRimeJob("select") {
+        postTargetedRimeJob("select") {
             val (state, index) = withEditor {
                 val current = service.candidateState.value
                 current to hardwareWindowStart(current) + shiftedCandidateOffset(keyCode) {
@@ -4276,7 +5380,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         predictionPending = service.predictionManager.hasPendingPrediction)
                 }!!
             }
-            val word = state.candidates.getOrNull(index) ?: return@postRimeJob
+            val word = state.candidates.getOrNull(index) ?: return@postTargetedRimeJob
             val english = shiftSelectionEnglish(word, com.kingzcheung.xime.gloss.CandidateGlossary::englishFor)
             if (english != null) commitPreparedText(english, isT9Schema(service.uiState.value.currentSchemaId))
             else selectCandidateAsync(index, snapshot = state)
@@ -4303,30 +5407,60 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val engineIndex = if (global) target.index else resolveRimeCandidateIndex(
                 target.index, text, service.rimeEngine.getCandidates().toList()
             )
-            val result = service.rimeEngine.forgetCandidateAtRevision(
-                engineIndex, snapshot.engineRevision, expectedText = text, global = global
+            val outcome = service.rimeEngine.forgetCandidateUndoable(
+                engineIndex, snapshot.engineRevision, expectedText = text, global = global,
+                snapshotFile = forgetUndo.snapshotFile,
             )
+            val result = outcome.result
             FileLogger.i(
                 XimeInputMethodService.TAG,
-                "ForgetCandidate: len=${text.length} global=$global index=$engineIndex result=$result"
+                "ForgetCandidate: len=${text.length} global=$global index=$engineIndex result=$result undo=${outcome.undo != null}"
             )
             if (result == 2 && (demoteEnglishWord(text) || demoteMixedCandidateEnglishWord(text))) return@postRimeJob
+            val undo = outcome.undo
+            if (undo != null) {
+                // 可撤销窗口（3 秒）内延后清理个人联想、句内词对与滑行偏好：撤销直接取消清理，完整保留原学习状态；
+                // 超时、继续输入或再次忘记时由 CandidateForgetUndo 统一结算一次。
+                withEditor {
+                    refreshAfterForget(service.uiState.value.currentSchemaId)
+                    forgetUndo.offer(undo, forgetMessage(text, result)) {
+                        postRimeJob("forget_aux_settle") { forgetAuxiliaryLearning(text) }
+                    }
+                }
+                return@postRimeJob
+            }
             val auxForgot = if (result != 0) forgetAuxiliaryLearning(text) else false
             if (result == 2 && !auxForgot && service.rimeEngine.demoteZhCandidate(text)) {
                 withEditor {
-                    val refreshT9 = service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit
-                    if (isT9Schema(service.uiState.value.currentSchemaId) && refreshT9 != null) refreshT9() else service.updateUI()
+                    refreshAfterForget(service.uiState.value.currentSchemaId)
                     showForgetResult(text, 4)
                 }
                 return@postRimeJob
             }
             val effectiveResult = if (result == 2 && auxForgot) 1 else result
             withEditor {
-                val refreshT9 = service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit
-                if (isT9Schema(service.uiState.value.currentSchemaId) && refreshT9 != null) refreshT9() else service.updateUI()
+                refreshAfterForget(service.uiState.value.currentSchemaId)
                 showForgetResult(text, effectiveResult)
             }
         }
+    }
+
+    /** 键盘顶上「撤销」：把刚才删掉的候选放回（用户词库、英文记忆、固定位置），再重出候选。 */
+    internal fun undoForgetCandidate() {
+        val undo = forgetUndo.take() ?: return
+        postRimeJob {
+            val restored = service.rimeEngine.undoForget(undo)
+            FileLogger.i(XimeInputMethodService.TAG, "ForgetCandidate undo: len=${undo.text.length} restored=$restored")
+            withEditor {
+                refreshAfterForget(service.uiState.value.currentSchemaId)
+                val message = if (restored) "已放回「${undo.text}」" else "输入已经变了，没能放回「${undo.text}」"
+                android.widget.Toast.makeText(service, message, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun refreshAfterForget(schemaId: String) {
+        if (isT9Schema(schemaId)) service.t9Controller.refreshAfterPreeditEdit() else service.updateUI()
     }
     
     internal fun pageDown() {
@@ -4356,6 +5490,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 拿不到上屏内容（编码已消费、字却丢失，即此前"展开页点选无法上屏"的根因）。
      */
     internal fun selectCandidateGlobal(globalIndex: Int, feedback: Boolean = true) {
+        forgetUndo.dismiss()
         // 点选震动反馈与候选栏同源（performKeyPressEffect），保证手感一致
         if (feedback) {
             service.composeViewRef?.let { service.feedbackManager.performKeyPressEffect(view = it) }
@@ -4368,8 +5503,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 入队前先按全局索引取全量候选：调用线程读到的 expandedCandidates 正是
         // UI 渲染的同一份列表；入队后再取可能被编码刷新清空/重建而扑空
         val snapshot = service.candidateState.value
+        service.sessionController.cancelOmissionRefinement()
         if (commitHeldCandidateEnglish(snapshot, globalIndex, global = true)) return
-        postRimeJob("select") {
+        postTargetedRimeJob("select") {
             selectCandidateGlobalAsync(globalIndex, snapshot)
         }
     }
@@ -4462,7 +5598,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     /** 展开页使用同一原生候选版本与全局索引执行反馈，再重读候选。 */
     internal fun deleteCandidateGlobal(globalIndex: Int) = forgetCandidate(globalIndex, global = true)
 
-    /** 长按忘词同步清理句内上下文词对、个人联想正负表和滑行短语偏好，防止删后从辅助存储复活。 */
+    /** 长按忘词同步清理句内上下文词对、个人联想正负表、词组接续学习表和滑行短语偏好，防止删后从辅助存储复活。 */
     private fun forgetAuxiliaryLearning(text: String): Boolean {
         if (text.isEmpty()) return false
         val filesDir = service.filesDir
@@ -4470,7 +5606,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val f1 = runCatching { SentenceEditPairLearning.forgetWord(rimeDir, text) }.getOrDefault(false)
         val f2 = runCatching { com.kingzcheung.xime.association.PersonalAssociationBooster.forgetWord(filesDir, text) }.getOrDefault(false)
         val f3 = runCatching { com.kingzcheung.xime.glide.PersonalGlideCalibration.forgetWord(filesDir, text) }.getOrDefault(false)
-        return f1 || f2 || f3
+        val f4 = runCatching { com.kingzcheung.xime.association.AssociationManager.forgetWord(text) }.getOrDefault(false)
+        return f1 || f2 || f3 || f4
     }
 
     /**
@@ -4513,17 +5650,79 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
     }
 
-    /** 英文直输候选栏长按遗忘个人英文记忆/观察词：删除后立即从当前候选移除并同步更新滑行词表。 */
+    /** 查询英文直输候选在当前前缀下的固定状态与当前展示位次：[0-based pinnedIndex (未固定为 -1), 1-based currentPlace]。 */
+    internal fun englishAssociationPinPlaces(word: String): IntArray? {
+        val current = service.candidateState.value
+        val prefix = current.pendingEnglishText
+        if (prefix.isEmpty() || word.isEmpty()) return null
+        val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
+        val pinned = com.kingzcheung.xime.settings.EnglishCandidatePins.pinnedIndex(rimeDir, prefix, word)
+        val displayIndex = current.englishDisplayAssociations().indexOf(word)
+        val place = if (displayIndex >= 0) displayIndex + 1 else 0
+        return intArrayOf(pinned, place)
+    }
+
+    /** 英文直输长按固定/取消固定候选（place=null 取消固定；1=首位；2..9=第 N 位），立即重排当前候选栏。 */
+    internal fun pinEnglishAssociation(word: String, place: Int?) {
+        val snapshot = service.candidateState.value
+        val prefix = snapshot.pendingEnglishText
+        if (prefix.isEmpty() || word.isEmpty()) return
+        postRimeJob {
+            val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
+            val changed = if (place == null) {
+                com.kingzcheung.xime.settings.EnglishCandidatePins.unpin(rimeDir, prefix, word)
+            } else {
+                com.kingzcheung.xime.settings.EnglishCandidatePins.pin(rimeDir, prefix, word, place)
+            }
+            if (!changed) return@postRimeJob
+            englishCompletionCache.clear()
+            val updatedPins = com.kingzcheung.xime.settings.EnglishCandidatePins.pinsFor(rimeDir, prefix)
+            val hasTopPin = updatedPins.any { it.place == 1 }
+            if (hasTopPin && pendingEnglishAutoCorrection?.first == prefix) {
+                pendingEnglishAutoCorrection = null
+            }
+            withEditor {
+                val current = service.candidateState.value
+                if (current.pendingEnglishText == prefix) {
+                    service.candidateState.value = current.copy(
+                        englishPins = updatedPins,
+                        englishAutoCorrectionWord = if (hasTopPin) null else current.englishAutoCorrectionWord,
+                    )
+                }
+            }
+        }
+    }
+
+    /** 英文直输候选栏长按遗忘英文词（个人记忆词直接移除，内置词降权不再推荐，并解除该词自动纠错屏蔽）：删除后立即刷新候选。 */
     internal fun deleteEnglishAssociation(text: String) {
         postRimeJob {
             val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
-            if (!com.kingzcheung.xime.settings.EnglishWordMemory.forget(rimeDir, text)) return@postRimeJob
+            val wasRejected = englishAutoCorrectTracker.clearRejected(text)
+            val forgotten = com.kingzcheung.xime.settings.EnglishWordMemory.forget(rimeDir, text)
+            val isBuiltin = com.kingzcheung.xime.association.AssociationService.isBuiltinEnglishWord(text)
+            val demoted = if (isBuiltin) {
+                com.kingzcheung.xime.settings.EnglishWordMemory.demote(rimeDir, text)
+            } else false
+            val unpinned = com.kingzcheung.xime.settings.EnglishCandidatePins.unpinWordEverywhere(rimeDir, text)
+            if (!forgotten && !demoted && !wasRejected && !unpinned) return@postRimeJob
             englishCompletionCache.clear()
-            withEditor {
+            if (pendingEnglishAutoCorrection?.second?.word?.equals(text, ignoreCase = true) == true) {
+                pendingEnglishAutoCorrection = null
+            }
+            val refreshTarget = withEditor {
                 val current = service.candidateState.value
-                service.candidateState.value = current.copy(
-                    associationCandidates = current.associationCandidates.filterNot { it.equals(text, ignoreCase = true) }
+                val nextAuto = current.englishAutoCorrectionWord?.takeUnless { it.equals(text, ignoreCase = true) }
+                val updated = current.copy(
+                    associationCandidates = current.associationCandidates.filterNot { it.equals(text, ignoreCase = true) },
+                    englishAutoCorrectionWord = nextAuto,
+                    englishCorrectionWords = current.englishCorrectionWords.filterNotTo(HashSet()) { it.equals(text, ignoreCase = true) },
+                    englishPins = current.englishPins.filterNot { it.word.equals(text, ignoreCase = true) },
                 )
+                service.candidateState.value = updated
+                if (updated.pendingEnglishText.equals(text, ignoreCase = true)) updated else null
+            }
+            if (refreshTarget != null) {
+                requestEnglishCompletions(refreshTarget)
             }
             showForgetResult(text, 3)
         }
@@ -4597,17 +5796,19 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 4 词库英文词排到后面（demoteEnglishWord）。
      */
     private fun showForgetResult(text: String, result: Int) {
-        val message = when (result) {
-            -1 -> "这条候选不支持忘记"
-            0 -> "未能忘记，请重新长按候选"
-            1 -> "已忘掉「$text」的学习记录，回到词库原来的位置"
-            3 -> "已删除自造的「$text」，以后再用会重新记住"
-            4 -> "「$text」以后排到后面，再选它就回到原位"
-            else -> "「$text」没有学习记录，不会删掉，排序不变"
-        }
+        val message = forgetMessage(text, result)
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             android.widget.Toast.makeText(service, message, android.widget.Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun forgetMessage(text: String, result: Int): String = when (result) {
+        -1 -> "这条候选不支持忘记"
+        0 -> "未能忘记，请重新长按候选"
+        1 -> "已忘掉「$text」的学习记录，回到词库原来的位置"
+        3 -> "已删除自造的「$text」，以后再用会重新记住"
+        4 -> "「$text」以后排到后面，再选它就回到原位"
+        else -> "「$text」没有学习记录，不会删掉，排序不变"
     }
 
 }
@@ -4678,3 +5879,50 @@ internal fun shouldRouteExternalDigitToRime(
 
 /** 接算式时读光标前多少字；算式比这还长就不接（读到的只是后半截）。 */
 private const val CALCULATOR_CONTEXT_LENGTH = 256
+
+/** 选词／空格上屏前对引擎修订号的解析结果。 */
+internal sealed interface SelectionRevisionPlan {
+    data class Current(val revision: Long) : SelectionRevisionPlan
+    data class Refined(val revision: Long, val globalIndex: Int, val fellBackToTop: Boolean) : SelectionRevisionPlan
+    data class LiveFallback(val result: com.kingzcheung.xime.rime.RimeProcessResult) : SelectionRevisionPlan
+    data object Dropped : SelectionRevisionPlan
+}
+
+/**
+ * 决策一次选词或空格上屏应该使用哪个引擎修订号与候选索引：
+ * - 点选（[fromTap]）：仅当修订号未变、或停顿补算（[refinedRevision]）中仍能精确定位到同一候选词时提交，否则丢弃防误上屏；
+ * - 非九键空格首选（[fromSpace] && ![isT9] && ![expanded] && [index] == 0）：
+ *   若停顿补算已推进修订号，优先重定位到界面当时展示的首选词；若首选已被补算替换，则提交补算后的新首选，不静默吞掉空格；
+ *   若因其他原因 UI 修订号落后于 FIFO 引擎，则读取最新队列态并提交当前引擎首选。
+ */
+internal fun resolveSelectionRevisionPlan(
+    snapshot: CandidateState,
+    index: Int,
+    expanded: Boolean,
+    isT9: Boolean,
+    fromTap: Boolean,
+    fromSpace: Boolean,
+    refinedRevision: Long?,
+    isRevisionCurrent: (Long) -> Boolean,
+    relocateRefined: (Long) -> Int?,
+    readLiveResult: () -> com.kingzcheung.xime.rime.RimeProcessResult?,
+): SelectionRevisionPlan {
+    val refined = if (fromTap || fromSpace) refinedRevision else null
+    val revision = refined ?: snapshot.engineRevision
+    if (!isRevisionCurrent(revision)) {
+        if (fromSpace && !isT9 && !expanded && index == 0) {
+            val live = readLiveResult()?.takeIf { it.inputText.isNotEmpty() && it.candidates.isNotEmpty() }
+            if (live != null) return SelectionRevisionPlan.LiveFallback(live)
+        }
+        return SelectionRevisionPlan.Dropped
+    }
+    if (refined != null) {
+        val relocated = relocateRefined(refined)
+        if (relocated != null) return SelectionRevisionPlan.Refined(refined, relocated, fellBackToTop = false)
+        if (fromSpace && !isT9 && !expanded && index == 0) {
+            return SelectionRevisionPlan.Refined(refined, globalIndex = 0, fellBackToTop = true)
+        }
+        return SelectionRevisionPlan.Dropped
+    }
+    return SelectionRevisionPlan.Current(revision)
+}

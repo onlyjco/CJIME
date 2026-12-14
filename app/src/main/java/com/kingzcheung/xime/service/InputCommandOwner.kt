@@ -4,7 +4,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.asContextElement
 
 /** Ownership travels with the coroutine, including dispatcher switches. */
-internal data class InputCommandOwner(val admission: Long, val editor: Long, val validate: () -> Unit) {
+internal data class InputCommandOwner(
+    val admission: Long,
+    val editor: Long,
+    val targetSnapshot: EditorTargetSnapshot? = null,
+    val validate: () -> Unit,
+) {
     fun context() = current.asContextElement(this) +
         com.kingzcheung.xime.rime.RimeCommandContext.validity.asContextElement(validate)
 

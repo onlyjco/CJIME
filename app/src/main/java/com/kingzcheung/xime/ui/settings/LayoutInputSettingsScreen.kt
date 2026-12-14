@@ -72,7 +72,7 @@ internal fun NeighborCorrectionSection() {
         SettingsToggleItem(Icons.TwoTone.Spellcheck, "邻键纠错",
             "按到旁边的键时也能出想打的词",
             checked = settings.neighborCorrection, onCheckedChange = {
-                settings.copy(neighborCorrection = it).save(context)
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(neighborCorrection = it) }
             }, lockMessage = anyKeyboard,
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.NEIGHBOR_CORRECTION)
         if (settings.neighborCorrection && support.fullPinyin) {
@@ -89,7 +89,7 @@ internal fun NeighborCorrectionSection() {
             SettingsToggleItem(Icons.TwoTone.Spellcheck, "双拼邻键纠错",
                 "双拼按到旁边的键时也能出想打的词",
                 checked = settings.doublePinyinCorrection, onCheckedChange = {
-                    settings.copy(doublePinyinCorrection = it).save(context)
+                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(doublePinyinCorrection = it) }
                     scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
                 }, lockMessage = needsNeighbor,
                 costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.DOUBLE_PINYIN_CORRECTION)
@@ -302,86 +302,6 @@ internal fun t9MergeZeroSubtitle(cornerSymbolInput: Boolean, reverseSymbolSwipe:
     val zero = if (cornerSymbolInput) "0 改在回车上${if (reverseSymbolSwipe) "上滑" else "下滑"}输入" else "0 到数字键盘里打"
     return "没有「下一项」键，$zero"
 }
-
-/**
- * 笔画编码显示成 一丨丿丶乛（默认关，显示 h s p n z；11-18 贡献者偏向全用字母）。
- * 存在 [SpellingPatches.STROKE_GLYPH_PREEDIT_KEY]，改完写方案补丁重新部署；另一处改动或备份恢复时跟着变。
- */
-@Composable
-internal fun StrokeGlyphPreeditToggle() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var enabled by remember(context) { mutableStateOf(SpellingPatches.strokeGlyphPreedit(context)) }
-    DisposableEffect(context) {
-        val prefs = SettingsPreferences.getPrefsPublic(context)
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == SpellingPatches.STROKE_GLYPH_PREEDIT_KEY) enabled = SpellingPatches.strokeGlyphPreedit(context)
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-    SettingsToggleItem(Icons.TwoTone.Abc, "笔画编码显示成 一丨丿丶乛",
-        "笔画编码显示成笔画，不显示 hspnz",
-        checked = enabled, onCheckedChange = { on ->
-            SpellingPatches.setStrokeGlyphPreedit(context, on)
-            enabled = on
-            scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
-        })
-}
-
-/**
- * 九键数字键另一方向滑动做的事（#297，森林集那种下滑全选、复制、粘贴）。上方角标那一滑是数字，不动；
- * 这里设的是下方角标那一滑（默认上滑，「反转上下滑方向」时下滑），存在 [com.kingzcheung.xime.settings.LetterSwipeBindings.T9]。
- * 默认都不设，和以前一样。
- */
-@Composable
-private fun T9SwipeActionEditor(reverseSymbolSwipe: Boolean, gestureTaken: Boolean) {
-    val context = LocalContext.current
-    val bindings = com.kingzcheung.xime.settings.LetterSwipeBindings
-    var swipes by remember { mutableStateOf(bindings.loadT9(context)) }
-    var digit by remember { mutableStateOf("2") }
-    var chooseDigit by remember { mutableStateOf(false) }
-    var chooseAction by remember { mutableStateOf(false) }
-    val direction = bindings.directions.getValue(bindings.lowerDirection(reverseSymbolSwipe))
-    val slot = "$digit.lower"
-    Column(Modifier.settingsSearchAnchor("九键滑动动作").padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("九键滑动动作", style = MaterialTheme.typography.titleSmall)
-        Text(t9SwipeActionSubtitle(direction, gestureTaken),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box {
-                OutlinedButton(onClick = { chooseDigit = true }, modifier = Modifier.testTag("t9-swipe-digit")) { Text(digit) }
-                DropdownMenu(chooseDigit, onDismissRequest = { chooseDigit = false }) {
-                    bindings.t9Digits.forEach { d ->
-                        DropdownMenuItem(text = { Text(d) }, onClick = { digit = d; chooseDigit = false })
-                    }
-                }
-            }
-            Box {
-                OutlinedButton(onClick = { chooseAction = true }, modifier = Modifier.testTag("t9-swipe-action")) {
-                    Text(bindings.actions[swipes[slot]] ?: "不设")
-                }
-                DropdownMenu(chooseAction, onDismissRequest = { chooseAction = false }) {
-                    (mapOf("" to "不设") + bindings.actions).forEach { (id, title) ->
-                        DropdownMenuItem(text = { Text(title) }, onClick = {
-                            swipes = if (id.isEmpty()) swipes - slot else swipes + (slot to id)
-                            bindings.saveT9(context, swipes)
-                            chooseAction = false
-                        })
-                    }
-                }
-            }
-        }
-        t9SwipeActionSummary(swipes)?.let {
-            androidx.compose.material3.Text(it, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-internal fun t9SwipeActionSubtitle(direction: String, gestureTaken: Boolean): String =
-    if (gestureTaken) "拂动选字母或九键滑行开着时，这一滑可能被字母或滑行占用"
-    else "选一个数字键，设${direction}做什么；数字照旧在另一个方向"
 
 /** 已设的动作，一行写完，如「2 复制　3 粘贴」；都没设时为 null。 */
 internal fun t9SwipeActionSummary(swipes: Map<String, String>): String? =

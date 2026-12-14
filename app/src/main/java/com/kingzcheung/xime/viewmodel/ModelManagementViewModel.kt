@@ -30,13 +30,20 @@ data class ModelItemState(
     val downloadState: ModelDownloadState = ModelDownloadState.Idle,
     /** 本地已下载的模型版本（无则未下载或版本未知） */
     val installedVersion: String? = null,
+    /** 是否为用户主动固定（选中安装）的平行版本，避免把顶配版误报为需要降级更新。 */
+    val isPinnedVersion: Boolean = false,
+    /** 当前正在下载中的目标版本号（供详情页精确显示对应版本进度）。 */
+    val downloadingVersion: String? = null,
 ) {
-    /** 是否已有更新：已下载且本地版本 != 索引默认版本。 */
+    /** 是否已有更新：已下载且本地版本 != 索引默认版本，且未固定在有效平行版本上。 */
     val hasUpdate: Boolean
         get() {
             if (!isDownloaded || installedVersion == null) return false
             val latest = model.resolvedVersion()?.version ?: return false
-            return installedVersion != latest
+            if (installedVersion == latest) return false
+            val installedObj = model.versions.firstOrNull { it.version == installedVersion }
+            if (installedObj != null && !installedObj.retired && isPinnedVersion) return false
+            return true
         }
 }
 
@@ -44,7 +51,7 @@ data class ModelManagementUiState(
     val models: List<ModelItemState> = emptyList(),
     val isLoading: Boolean = true,
     val toastMessage: String? = null,
-    /** 当前选中的模型 id → 版本字符串（空表示默认版本） */
+    /** 当前选中的模型 id -> 版本字符串（空表示按已安装版本或默认版本） */
     val selectedVersions: Map<String, String> = emptyMap(),
     /** 分类过滤：null 表示全部 */
     val selectedCategory: ModelCategory? = null,
@@ -59,12 +66,32 @@ data class ModelManagementUiState(
     val filteredModels: List<ModelItemState>
         get() = models.filter { it.model.downloadableVersions.isNotEmpty() &&
             (selectedCategory == null || it.model.category == selectedCategory) }
+
+    /** 解析某模型当前选中的可下载版本号：优先显式选择，其次当前已安装版本，最后默认推荐版本。 */
+    fun resolvedSelectedVersion(item: ModelItemState): String {
+        val downloadable = item.model.downloadableVersions
+        val explicit = selectedVersions[item.model.id]
+            ?.takeIf { v -> downloadable.any { it.version == v } }
+        if (explicit != null) return explicit
+        val installed = item.installedVersion
+            ?.takeIf { v -> downloadable.any { it.version == v } }
+        if (installed != null) return installed
+        return downloadable.firstOrNull()?.version.orEmpty()
+    }
 }
 
 class ModelManagementViewModel(application: Application) : AndroidViewModel(application) {
+    companion object {
+        /** 跨列表页与详情页共享当前选中的版本号，避免返回或切换页面后不同步。 */
+        private val sharedSelectedVersions = MutableStateFlow<Map<String, String>>(emptyMap())
+        /** 跨页面共享每个模型当前正在下载的目标版本号。 */
+        private val sharedDownloadingVersions = MutableStateFlow<Map<String, String>>(emptyMap())
+    }
+
     private val context = application.applicationContext
 
     private val _uiState = MutableStateFlow(ModelManagementUiState(
+        selectedVersions = sharedSelectedVersions.value,
         downloadRegion = DownloadMirrors.region(context),
         detectedChina = DownloadMirrors.detectChina(context),
     ))
@@ -73,6 +100,23 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
     init {
         viewModelScope.launch {
             ModelManager.modelsFlow.drop(1).collectLatest { loadModels() }
+        }
+        viewModelScope.launch {
+            ModelManager.installedRevision.drop(1).collectLatest { loadModels() }
+        }
+        viewModelScope.launch {
+            sharedSelectedVersions.collectLatest { map ->
+                _uiState.update { it.copy(selectedVersions = map) }
+            }
+        }
+        viewModelScope.launch {
+            sharedDownloadingVersions.collectLatest { map ->
+                _uiState.update { current ->
+                    current.copy(models = current.models.map { item ->
+                        item.copy(downloadingVersion = map[item.model.id])
+                    })
+                }
+            }
         }
         viewModelScope.launch {
             var completed = emptySet<String>()
@@ -111,13 +155,19 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                     ModelManager.getModelSizeOnDisk(context, model.id)
                 }
             } else 0L
+            val installedVer = if (downloaded) withContext(Dispatchers.IO) {
+                ModelManager.installedVersionOf(context, model)?.version
+            } ?: versions[model.id] else null
+            val pinned = installedVer != null && withContext(Dispatchers.IO) {
+                com.kingzcheung.xime.model.ModelAutoUpdater.pinnedVersion(context, model.id) == installedVer
+            }
             ModelItemState(
                 model = model,
                 isDownloaded = downloaded,
                 diskSize = size,
-                installedVersion = if (downloaded) withContext(Dispatchers.IO) {
-                    ModelManager.installedVersionOf(context, model)?.version
-                } ?: versions[model.id] else null,
+                installedVersion = installedVer,
+                isPinnedVersion = pinned,
+                downloadingVersion = sharedDownloadingVersions.value[model.id],
                 downloadState = ModelManager.downloadStates.value[model.id]
                     ?.takeUnless { it is ModelDownloadState.Complete } ?: ModelDownloadState.Idle,
             )
@@ -146,9 +196,7 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
     }
 
     fun selectVersion(modelId: String, version: String) {
-        _uiState.update {
-            it.copy(selectedVersions = it.selectedVersions + (modelId to version))
-        }
+        sharedSelectedVersions.update { it + (modelId to version) }
     }
 
     fun selectCategory(category: ModelCategory?) {
@@ -160,30 +208,42 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
         if (index < 0) return
 
         viewModelScope.launch {
+            val targetItem = _uiState.value.models[index]
+            val selectedVersion = version
+                ?: _uiState.value.resolvedSelectedVersion(targetItem).takeIf { it.isNotEmpty() }?.let { versionStr ->
+                    targetItem.model.versions.firstOrNull { it.version == versionStr }
+                }
+            if (selectedVersion != null) {
+                sharedSelectedVersions.update { it + (modelId to selectedVersion.version) }
+                sharedDownloadingVersions.update { it + (modelId to selectedVersion.version) }
+            }
             updateModelState(index) {
-                it.copy(downloadState = ModelDownloadState.Downloading(0f, 0, -1))
+                it.copy(
+                    downloadState = ModelDownloadState.Downloading(0f, 0, -1),
+                    downloadingVersion = selectedVersion?.version,
+                )
             }
 
             var downloadError: String? = null
-            val selectedVersion = version
-                ?: _uiState.value.selectedVersions[modelId]?.let { versionStr ->
-                    ModelManager.getModel(modelId)?.versions?.firstOrNull { it.version == versionStr }
-                }
-            ModelManager.downloadModel(context, _uiState.value.models[index].model, { state ->
-                when (state) {
-                    is ModelDownloadState.Downloading -> {
-                        updateModelState(index) { it.copy(downloadState = state) }
+            try {
+                ModelManager.downloadModel(context, targetItem.model, { state ->
+                    when (state) {
+                        is ModelDownloadState.Downloading -> {
+                            updateModelState(index) { it.copy(downloadState = state) }
+                        }
+                        is ModelDownloadState.Error -> {
+                            downloadError = state.message
+                            updateModelState(index) { it.copy(downloadState = state) }
+                        }
+                        else -> {}
                     }
-                    is ModelDownloadState.Error -> {
-                        downloadError = state.message
-                        updateModelState(index) { it.copy(downloadState = state) }
-                    }
-                    else -> {}
-                }
-            }, selectedVersion)
+                }, selectedVersion)
+            } finally {
+                sharedDownloadingVersions.update { it - modelId }
+            }
 
             if (downloadError != null) {
-                updateModelState(index) { it.copy(downloadState = ModelDownloadState.Idle) }
+                updateModelState(index) { it.copy(downloadState = ModelDownloadState.Idle, downloadingVersion = null) }
             } else {
                 val downloaded = withContext(Dispatchers.IO) {
                     ModelManager.isModelDownloaded(context, modelId)
@@ -195,23 +255,37 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                 } else 0L
                 // 版本由 ModelManager 与最终安装一起记录，UI 不在删除后补写旧下载版本。
                 val actualVersion = if (downloaded) withContext(Dispatchers.IO) {
-                    MarketVersionStore.getModelVersion(context, modelId)
+                    ModelManager.installedVersionOf(context, targetItem.model)?.version
+                        ?: MarketVersionStore.getModelVersion(context, modelId)
                 } else null
-                updateModelState(index) {
-                    it.copy(
-                        isDownloaded = downloaded,
-                        diskSize = size,
-                        installedVersion = actualVersion,
-                        downloadState = ModelDownloadState.Idle
-                    )
-                }
+                var pinned = false
                 if (downloaded) {
-                    // 特意装了旧版本就固定在这一版，不被自动更新换掉；装最新版时解除。
+                    // 特意装了非默认版本就固定在这一版，不被自动更新换掉；装默认版本时解除。
                     withContext(Dispatchers.IO) {
-                        val model = _uiState.value.models[index].model
+                        val model = targetItem.model
                         com.kingzcheung.xime.model.ModelAutoUpdater.onUserInstalled(context, model,
                             model.versions.firstOrNull { it.version == actualVersion })
+                        pinned = actualVersion != null &&
+                            com.kingzcheung.xime.model.ModelAutoUpdater.pinnedVersion(context, modelId) == actualVersion
                     }
+                    if (actualVersion != null) {
+                        sharedSelectedVersions.update { it + (modelId to actualVersion) }
+                    }
+                }
+                val currentIdx = _uiState.value.models.indexOfFirst { it.model.id == modelId }
+                if (currentIdx >= 0) {
+                    updateModelState(currentIdx) {
+                        it.copy(
+                            isDownloaded = downloaded,
+                            diskSize = size,
+                            installedVersion = actualVersion,
+                            isPinnedVersion = pinned,
+                            downloadingVersion = null,
+                            downloadState = ModelDownloadState.Idle,
+                        )
+                    }
+                }
+                if (downloaded) {
                     val message = if (ModelManager.getModel(modelId)?.category == com.kingzcheung.xime.model.ModelCategory.CANDIDATE)
                         "已安装，立即生效" else "模型下载完成"
                     _uiState.update { s -> s.copy(toastMessage = message) }
@@ -233,9 +307,10 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                 val index = _uiState.value.models.indexOfFirst { it.model.id == modelId }
                 if (index >= 0) {
                     updateModelState(index) {
-                        it.copy(isDownloaded = false, diskSize = 0, installedVersion = null)
+                        it.copy(isDownloaded = false, diskSize = 0, installedVersion = null, isPinnedVersion = false)
                     }
                 }
+                sharedSelectedVersions.update { it - modelId }
                 _uiState.update { s -> s.copy(toastMessage = "模型已删除") }
             } else {
                 // 以前删不掉时什么都不提示，看起来像按钮没反应。

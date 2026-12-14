@@ -135,7 +135,8 @@ fun SettingsScreen(
                 onImportSchema = { navController.navigate(SettingsRoutes.SchemaImport) },
                 onOpenDoublePinyin = { navController.navigate(SettingsRoutes.DoublePinyin) },
                 onOpenChineseInput = { navController.navigate(SettingsRoutes.ChineseInput) },
-                onOpenEnglishInput = { navController.navigate(SettingsRoutes.EnglishInput) })
+                onOpenEnglishInput = { navController.navigate(SettingsRoutes.EnglishInput) },
+                onConfigureExternalSchema = { id -> navController.navigate(SettingsRoutes.externalSchemaConfig(id)) })
         }
         composable(SettingsRoutes.ChineseInput) { ChineseInputSettingsContent { navController.popBackStack() } }
         composable(SettingsRoutes.EnglishInput) { EnglishInputSettingsContent { navController.popBackStack() } }
@@ -154,13 +155,25 @@ fun SettingsScreen(
             SchemaSettingsContent(
                 onBack = leaveSchema,
                 onNavigateToRimeFileBrowser = { navController.navigate(SettingsRoutes.RimeFileBrowser) },
+                onConfigureExternalSchema = { id -> navController.navigate(SettingsRoutes.externalSchemaConfig(id)) },
             )
         }
         composable(SettingsRoutes.SchemaImport) {
             SchemaSettingsContent(
                 onBack = { navController.popBackStack() },
                 onNavigateToRimeFileBrowser = { navController.navigate(SettingsRoutes.RimeFileBrowser) },
+                onConfigureExternalSchema = { id -> navController.navigate(SettingsRoutes.externalSchemaConfig(id)) },
                 startImport = true,
+            )
+        }
+        composable(
+            route = SettingsRoutes.ExternalSchemaConfig,
+            arguments = listOf(navArgument("schemaId") { type = NavType.StringType }),
+        ) { entry ->
+            val schemaId = android.net.Uri.decode(entry.arguments?.getString("schemaId").orEmpty())
+            ExternalSchemaConfigScreen(
+                schemaId = schemaId,
+                onBack = { navController.popBackStack() },
             )
         }
         composable(
@@ -411,7 +424,10 @@ fun SettingsScreen(
             )
         }
         composable(SettingsRoutes.WebDav) {
-            WebDavSettingsContent(onBack = { navController.popBackStack() })
+            WebDavSettingsContent(
+                onBack = { navController.popBackStack() },
+                onThemeChanged = onThemeChanged,
+            )
         }
         composable(SettingsRoutes.About) {
             AboutContent(

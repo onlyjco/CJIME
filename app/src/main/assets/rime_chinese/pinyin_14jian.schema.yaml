@@ -72,7 +72,8 @@ engine:
     - uniquifier
 
 speller:
-  alphabet: zyxwvutsrqponmlkjihgfedcbaQETUOADGJZCB
+  alphabet: zyxwvutsrqponmlkjihgfedcbaQETUOADGJZCB`
+  initials: zyxwvutsrqponmlkjihgfedcbaQETUOADGJZCB
   delimiter: " '"
   algebra:
     # 词库里的单个大写字母音节（A–Z，供 26 键直接打出字母）与合并键的大写编码同形，
@@ -234,12 +235,13 @@ punctuator:
 
 key_binder:
   import_preset: default
+  search: "`"
 
 recognizer:
   import_preset: default
   patterns:
     punct: "^/([0-9]+[a-z]*|[a-z]+)$"
-    reverse_lookup: "`[a-z]*'?$"
+    reverse_lookup: "^`[a-z]*'?$"
 
 # 词组模型给 Rime 的四条整句重新打分（同 26 键；2026-10-20 电脑回归：整句首选 调参 LCCC 299→365、SMS 324→387，
 # 各列不变差，逐键 p95 约 +1.5%）。没有 t9_ngram.lm 时照原样只出一条。14 键不传前文，第一个词不按句首算。
@@ -272,9 +274,15 @@ t9:
   # 云端 2026-11-23（1.15.105 的引擎和词库）：旧 2000 句首选对 66.6% → 73.8%（修好 162 句、改坏 22 句；不加这个权重是
   # 修好 180、改坏 37），新测试句 343 句 48.7% → 54.8%，必过 19 条不变；停顿那一步云端中位多 7 毫秒。
   # joint_requires_ngram 到 reading_table 是拼句用的设置，值同 26 键 t9 段里的同名项。
-  model_sentences: 4
+  model_sentences: 18
   model_sentences_on_pause: true
   model_sentences_rime_weight: 0.15
+  sentence_model: t9_rerank
+  sentence_weight: 2.05
+  sentence_margin: 1.40
+  sentence_min_syllables: 4
+  sentence_max_candidates: 24
+  sentence_use_context: true
   joint_requires_ngram: true
   source_budget: 16
   pool_budget: 16

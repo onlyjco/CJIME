@@ -53,7 +53,7 @@ class SymbolGridGeometryTest {
         assertTrue(smallIcon < normalIcon)
         assertTrue(normalIcon < largeIcon)
         assertTrue(largeIcon < fillIcon)
-        assertTrue("Max scale fills cell closely", fillIcon >= minOf(normal.rowHeightDp, 44f) * 0.90f)
-        assertTrue("Max icon stays within fixed cell bounds", fillIcon <= minOf(normal.rowHeightDp, 44f) * 0.96f)
+        assertTrue("Max scale fills cell cleanly", fillIcon >= minOf(normal.rowHeightDp, 44f) * 0.70f)
+        assertTrue("Max icon stays within safe emoji advance bounds", fillIcon <= minOf(normal.rowHeightDp, 44f) * 0.76f)
     }
 }

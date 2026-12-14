@@ -17,10 +17,61 @@ sealed interface ClipboardCard {
     }
 }
 
-private val emailPattern = Regex("[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", RegexOption.IGNORE_CASE)
-private val linkPattern = Regex("(?:https?://|www\\.)\\S+", RegexOption.IGNORE_CASE)
-private val phonePattern = Regex("(?:\\+?[0-9][0-9 ()-]{7,}[0-9])")
-private val addressPattern = Regex("〒\\s*[0-9]{3}|[都道府県].*[市区町村]|[省市自治区].*[路街巷弄号]|[0-9]+丁目|[0-9]+番地")
+private val emailPattern = Regex(
+    "(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,24}(?![A-Za-z0-9_-])",
+)
+private val explicitLinkPattern = Regex("(?:https?://|www\\.)[^\\s<>\"'\\]\\)]+", RegexOption.IGNORE_CASE)
+private val bareLinkPattern = Regex(
+    "(?<![@A-Za-z0-9._/-])(?:[A-Za-z0-9-]+\\.)+(?:com|cn|net|org|edu|gov|io|ai|app|dev|tv|me|co|cc|xyz|top|vip|info|hk|tw|jp|uk|gg|ly|to|la|so|sh)(?:/[^\\s<>\"'\\]\\)]*)?(?![A-Za-z0-9._-])",
+    RegexOption.IGNORE_CASE,
+)
+// 电话号码匹配运行在移除邮箱和链接后的文本副本上，避免将 138xxxx@163.com 或 URL 参数误判为电话，
+// 同时完整保留复合文本中的独立电话号码（如“手机 13812345678，邮箱 13812345678@163.com”同时归入电话与邮箱）。
+private val phonePatterns = listOf(
+    // 中国大陆手机号（含可选 +86 / 0086 / 86 与空格或短横线分组）
+    Regex("(?<![A-Za-z0-9])(?:(?:\\+|00)?86[\\s-]?)?1[3-9]\\d[\\s-]?\\d{4}[\\s-]?\\d{4}(?![A-Za-z0-9])"),
+    // 中国大陆固话（必须带区号括号或分隔符，避免把 10-12 位纯数字工号/单号误判为电话）
+    Regex("(?<![A-Za-z0-9])(?:\\(0\\d{2,3}\\)|0\\d{2,3}[\\s-])\\d{7,8}(?:-\\d{1,5})?(?![A-Za-z0-9])"),
+    // 400 / 800 服务热线
+    Regex("(?<![A-Za-z0-9])[48]00[\\s-]?\\d{3}[\\s-]?\\d{4}(?![A-Za-z0-9])"),
+    // 带国家码的国际号码（必须以 + 开头）
+    Regex("(?<![A-Za-z0-9])\\+[1-9]\\d{0,2}[\\s-]?(?:\\(\\d{1,4}\\)[\\s-]?)?\\d(?:[\\s-]?\\d){5,12}(?![A-Za-z0-9])"),
+    // 括号区号或双短横线分隔的海外/日本号码（如 (415) 555-2671、090-1234-5678、415-555-2671）
+    Regex("(?<![A-Za-z0-9])(?:\\(\\d{2,4}\\)[\\s-]?\\d{3,4}[\\s-]\\d{4}|(?:0\\d{1,3}|[2-9]\\d{2})-\\d{3,4}-\\d{4})(?![A-Za-z0-9])"),
+)
+private val nonPhoneLabelPrefix = Regex(
+    "(?:工号|员工号|学号|订单号|运单号|快递单号|物流单号|单号|卡号|编号|证件号|身份证|ID|No\\.?)[\\s:：#]*$",
+    RegexOption.IGNORE_CASE,
+)
+private val addressPattern = Regex(
+    "〒\\s*\\d{3}(?:-\\d{4})?" +
+        "|[都道府県][^\\r\\n，。,；;！？!?：:（）()]{1,12}[市区町村]" +
+        "|\\d+丁目|\\d+番地" +
+        "|(?:[省市]|自治区|特别行政区|[市区县旗镇乡])[^\\r\\n，。,；;！？!?：:（）()]{1,14}(?:[路街巷弄道]|胡同|大道|广场|小区|花园|大厦|中心|园区|软件园|科技园|工业园|\\d+号(?:楼|院|栋)?)" +
+        "|(?:[路街巷弄道]|大道|胡同|小区|大厦|园区)[^\\r\\n，。,；;！？!?：:（）()]{0,12}(?:\\d+号|(?:\\d+|[A-Za-z])[栋幢座单元楼室层])",
+)
+
+private fun matchesClipboardLink(text: String): Boolean {
+    if (explicitLinkPattern.containsMatchIn(text)) return true
+    val withoutEmails = emailPattern.replace(text, " ")
+    return bareLinkPattern.containsMatchIn(withoutEmails)
+}
+
+private fun matchesClipboardPhone(text: String): Boolean {
+    val cleaned = bareLinkPattern.replace(
+        explicitLinkPattern.replace(emailPattern.replace(text, " "), " "),
+        " ",
+    )
+    return phonePatterns.any { pattern ->
+        pattern.findAll(cleaned).any { match ->
+            val digits = match.value.count(Char::isDigit)
+            if (digits !in 8..15) return@any false
+            val prefixStart = (match.range.first - 10).coerceAtLeast(0)
+            val prefix = cleaned.substring(prefixStart, match.range.first)
+            !nonPhoneLabelPrefix.containsMatchIn(prefix)
+        }
+    }
+}
 
 internal fun clipboardMatches(card: ClipboardCard, filter: ClipboardFilter): Boolean {
     if (filter == ClipboardFilter.ALL) return true
@@ -28,10 +79,10 @@ internal fun clipboardMatches(card: ClipboardCard, filter: ClipboardFilter): Boo
     val text = (card as ClipboardCard.Text).item.text
     return when (filter) {
         ClipboardFilter.TEXT -> true
-        ClipboardFilter.LINK -> linkPattern.containsMatchIn(text)
+        ClipboardFilter.LINK -> matchesClipboardLink(text)
         ClipboardFilter.EMAIL -> emailPattern.containsMatchIn(text)
         ClipboardFilter.ADDRESS -> addressPattern.containsMatchIn(text)
-        ClipboardFilter.PHONE -> phonePattern.findAll(text).any { match -> match.value.count(Char::isDigit) in 10..15 }
+        ClipboardFilter.PHONE -> matchesClipboardPhone(text)
         else -> false
     }
 }

@@ -90,4 +90,12 @@ class SecondPassGateTest {
         assertEquals("这是CJIME。", termGate.merge("这是CJIME", "这是CJIM。"))
         assertEquals("切到首道双拼。", termGate.merge("切到首道双拼", "切到手到双拼。"))
     }
+
+    @Test fun `valid English terms in first pass are protected against homophone drift truncation and gluing`() {
+        val enGate = SecondPassGate(null, enWords = setOf("github", "codex", "wifi", "normal", "enjoy", "tony"))
+        assertEquals("打开GitHub。", enGate.merge("打开 GitHub", "打开给它。"))
+        assertEquals("用 codex 写代码。", enGate.merge("用 codex 写代码", "用 Cex 写代码。"))
+        assertEquals("Gemini Claude 都好用。", enGate.merge("Gemini Claude 都好用", "Germanymanclo 都好用。"))
+        assertEquals("打开 WiFi。", enGate.merge("打开 why fi", "打开 WiFi。"))
+    }
 }

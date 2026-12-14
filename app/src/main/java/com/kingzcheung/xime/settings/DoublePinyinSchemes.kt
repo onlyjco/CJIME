@@ -68,6 +68,116 @@ object DoublePinyinSchemes {
         else if (isOnLayout(id)) find(baseId(id))
         else DoublePinyinScheme.ALL_BUILTINS.firstOrNull { it.id == id } ?: cached.firstOrNull { it.id == id }
 
+    /**
+     * 解析当前方案对应的双拼键位表：
+     * - 内置 / 自建双拼直接命中 [find]；
+     * - 外部导入的双拼辅助码方案（如万象/首道辅助码等）自动读取其 schema/custom YAML 特征与方案名，
+     *   匹配到对应内置或自建双拼键位表，使拼字输入等功能无需退回全拼。
+     */
+    fun resolveForSchema(context: Context, schemaId: String, schemaName: String = ""): DoublePinyinScheme? {
+        if (schemaId.isBlank()) return null
+        find(schemaId)?.let { return it }
+        val customSchemes = runCatching { load(context) }.getOrDefault(cached)
+        find(schemaId)?.let { return it }
+        val base = baseId(schemaId)
+        val rimeDir = File(context.filesDir, "rime")
+        val yamlText = listOf("$base.schema.yaml", "$base.custom.yaml")
+            .map { File(rimeDir, it) }
+            .filter { it.isFile && it.length() in 1..512_000L }
+            .joinToString("\n") { runCatching { it.readText() }.getOrDefault("") }
+        return inferExternalDoublePinyin(
+            schemaId = base,
+            schemaName = schemaName,
+            yamlText = yamlText,
+            candidates = DoublePinyinScheme.BUILTINS + customSchemes,
+        )
+    }
+
+    private val externalInitialRule = Regex("(?i)(?:xform|derive)/\\^?(zh|ch|sh)(?:\\([^/]*\\))?/([a-z;])(?:/|\\$)")
+    private val externalFinalRule = Regex("(?i)(?:xform|derive)/(?:[^/]*[^a-z/])?(iang|iong|ing|ang|eng|ong|uan|iao)(?:\\$|[^a-z/][^/]*)?/(?:\\$\\d)?([a-z;])/")
+
+    internal fun inferExternalDoublePinyin(
+        schemaId: String,
+        schemaName: String,
+        yamlText: String,
+        candidates: List<DoublePinyinScheme> = DoublePinyinScheme.BUILTINS,
+    ): DoublePinyinScheme? {
+        val eligible = candidates.filter { it.ownLayout == null }
+        if (eligible.isEmpty()) return null
+
+        // 1. 优先按 YAML 里的 speller/algebra 声韵映射特征打分（最准确，零误判）
+        if (yamlText.isNotBlank()) {
+            val foundInitials = HashMap<String, Char>()
+            externalInitialRule.findAll(yamlText).forEach { m ->
+                val ini = m.groupValues[1].lowercase()
+                val key = m.groupValues[2].lowercase().singleOrNull() ?: return@forEach
+                foundInitials.putIfAbsent(ini, key)
+            }
+            val foundFinals = HashMap<String, Char>()
+            externalFinalRule.findAll(yamlText).forEach { m ->
+                val fin = m.groupValues[1].lowercase()
+                val key = m.groupValues[2].lowercase().singleOrNull() ?: return@forEach
+                foundFinals.putIfAbsent(fin, key)
+            }
+            if (foundInitials.size >= 2 || foundFinals.size >= 3) {
+                var best: DoublePinyinScheme? = null
+                var bestScore = 0
+                var secondScore = 0
+                for (scheme in eligible) {
+                    var score = 0
+                    for ((ini, key) in foundInitials) {
+                        if (scheme.initials[ini] == key) score += 3 else score -= 2
+                    }
+                    for ((fin, key) in foundFinals) {
+                        if (scheme.finals[fin] == key) score += 2 else score -= 1
+                    }
+                    if (score > bestScore) {
+                        secondScore = bestScore
+                        bestScore = score
+                        best = scheme
+                    } else if (score > secondScore) {
+                        secondScore = score
+                    }
+                }
+                if (best != null && bestScore >= 6 && bestScore > secondScore) {
+                    return best
+                }
+            }
+        }
+
+        // 2. 其次按 schemaId / 方案显示名 / YAML 显式引用关键词匹配
+        val probe = buildString {
+            append(schemaId.lowercase())
+            append(' ')
+            append(schemaName.lowercase())
+            if (yamlText.isNotBlank()) {
+                // 只扫头部/引用行，避免描述里的无关举例干扰
+                yamlText.lineSequence()
+                    .filter { line ->
+                        val t = line.trimStart()
+                        t.startsWith("schema_id:") || t.startsWith("name:") || t.startsWith("prism:") ||
+                            t.startsWith("__include:") || t.startsWith("double_pinyin")
+                    }
+                    .take(24)
+                    .forEach { append(' '); append(it.lowercase()) }
+            }
+        }
+        eligible.firstOrNull { custom ->
+            isCustom(custom.id) && (custom.id.lowercase() in probe || (custom.name.length >= 2 && custom.name.lowercase() in probe))
+        }?.let { return it }
+
+        val byId = eligible.associateBy { it.id }
+        return when {
+            "shoudao" in probe || "首道" in probe -> byId[DoublePinyinScheme.SHOUDAO_ID]
+            "flypy" in probe || "xiaohe" in probe || "小鹤" in probe -> byId["double_pinyin_flypy"]
+            "ziranma" in probe || "zrm" in probe || "自然码" in probe -> byId[DoublePinyinScheme.ZIRANMA_ID]
+            "mspy" in probe || "microsoft" in probe || "微软" in probe -> byId[DoublePinyinScheme.MICROSOFT_ID]
+            "znabc" in probe || "double_pinyin_abc" in probe || "智能abc" in probe -> byId[DoublePinyinScheme.ZNABC_ID]
+            "jiajia" in probe || "pyjj" in probe || "加加" in probe -> byId[DoublePinyinScheme.JIAJIA_ID]
+            else -> null
+        }
+    }
+
     @Synchronized fun load(context: Context): List<DoublePinyinScheme> {
         val file = File(context.filesDir, FILE)
         if (!file.isFile) return emptyList<DoublePinyinScheme>().also { cached = it }

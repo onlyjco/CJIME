@@ -24,6 +24,8 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
     private var baseModel: BaseAssociationModel? = null
     /** 整词后面常接什么（从内置词库生成）；安装包里没有这个文件时为 null，联想照旧只用联想表。 */
     private var wordTable: WordContinuationTable? = null
+    internal var learningLexicon = LearningLexicon()
+        private set
     
     suspend fun initialize(): Boolean {
         if (isInitialized) return true
@@ -67,6 +69,9 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
                 null
             }
         }
+        learningLexicon = withContext(Dispatchers.IO) {
+            LearningLexicon.load(context, wordTable, baseModel?.let { it::hasTwoCharacterContext })
+        }
         isInitialized = result || baseModel != null
         return isInitialized
     }
@@ -86,9 +91,27 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         return java.util.zip.GZIPInputStream(context.assets.open(name)).reader(Charsets.UTF_8)
     }
 
-    fun recordUserInput(text: String) {
-        userNgramCache.recordInput(text)
+    private val typedWordLookup = ::knownWord
+    private val lexicalPair = { word: String -> learningLexicon.inDictionary(word) }
+
+    fun recordUserInput(
+        text: String,
+        preceding: String = "",
+        previousCommit: String = "",
+        wordContext: String = "",
+    ) {
+        userNgramCache.recordInput(
+            text,
+            preceding,
+            previousCommit,
+            TypedPhraseTable.withinCommit(text, typedWordLookup, lexicalPair),
+            wordContext,
+        )
     }
+
+    fun forgetWord(text: String): Boolean = userNgramCache.forgetWord(text)
+
+    private fun knownWord(word: String): Boolean = learningLexicon.knows(word)
 
     fun recordUserBoundary(prefix: String, committed: String) {
         userNgramCache.recordBoundary(prefix, committed)
@@ -112,18 +135,48 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         // The corpus table knows the last one or two characters only. When the context ends with a longer
         // dictionary word (厄尔尼诺), what follows that whole word (现象) joins on the same scale.
         mergeWordContinuations(allCandidates, baseCtxLen, wordTable?.lookup(context), BASE_WEIGHT)
-        // Imported personal corpora carry their own counts (0.4·share); typed observations are
+        // Imported personal corpora carry their own counts (0.4 share); typed observations are
         // shares over few events, so they earn weight gradually (n/USER_CONFIDENCE_EVENTS).
         userNgramCache.profileCandidates(context).forEach { candidate ->
             allCandidates[candidate.text] = (allCandidates[candidate.text] ?: 0f) + USER_WEIGHT * candidate.score / 0.4f
         }
+        // 打字学到的词组接续（上文最后一个词后面接过的整词）：和学到的字同一个份额、同样按次数慢慢加权。
+        // 同一次打字整词已计入时，不再把同一份观察重复加给首字，避免单字总抢在整词前。
+        val phrases = userNgramCache.phraseCandidates(context)
+        val phraseConfidence = minOf(1f, phrases.observations / USER_CONFIDENCE_EVENTS)
+        val explainedByWords = HashMap<String, Float>()
+        phrases.words.forEach { (word, share) ->
+            val score = USER_WEIGHT * phraseConfidence * share
+            allCandidates[word] = (allCandidates[word] ?: 0f) + score
+            val first = word.substring(0, word.offsetByCodePoints(0, 1))
+            explainedByWords[first] = (explainedByWords[first] ?: 0f) + score
+        }
         val userCandidates = userNgramCache.getUserCandidates(context, 10)
-        val confidence = minOf(1f, userNgramCache.observationCount(context) / USER_CONFIDENCE_EVENTS)
+        val observations = userNgramCache.observationCount(context)
+        val confidence = minOf(1f, observations / USER_CONFIDENCE_EVENTS)
+        for ((first, count) in phrases.shorterInitialCounts) {
+            val covered = USER_WEIGHT * (count.toFloat() / maxOf(observations.toFloat(), USER_CONFIDENCE_EVENTS))
+            explainedByWords[first] = maxOf(covered, explainedByWords[first] ?: 0f)
+        }
         val tailCjkLen = context.takeLastWhile { it in '\u4e00'..'\u9fff' }.length
+        val previous = context.takeLast(2).takeIf { userCandidates.isNotEmpty() && knownWord(it) }
         userCandidates.forEach { (word, userScore) ->
-            // 整词上屏后，UserNgramCache 的单字预测若不在语料候选中则温和降权，避免半截字抢占整词位。
-            val singleFactor = if (afterWholeWord && tailCjkLen >= 2 && word.length == 1 && word !in allCandidates) 0.55f else 1f
-            allCandidates[word] = (allCandidates[word] ?: 0f) + USER_WEIGHT * confidence * userScore * singleFactor
+            var score = USER_WEIGHT * confidence * userScore - (explainedByWords[word] ?: 0f)
+            if (score > 0f && previous != null && word !in explainedByWords) {
+                userNgramCache.likelySecond(previous, word)?.let { (second, share) ->
+                    val pair = word + second
+                    if (knownWord(pair)) {
+                        val inferred = minOf(score * share * 0.25f, USER_WEIGHT / USER_CONFIDENCE_EVENTS * 0.5f)
+                        allCandidates[pair] = (allCandidates[pair] ?: 0f) + inferred
+                        score -= inferred
+                    }
+                }
+            }
+            if (score > 0f) {
+                // 整词上屏后，UserNgramCache 的单字预测若不在语料候选中则温和降权，避免半截字抢占整词位。
+                val singleFactor = if (afterWholeWord && tailCjkLen >= 2 && word.length == 1 && word !in allCandidates) 0.55f else 1f
+                allCandidates[word] = (allCandidates[word] ?: 0f) + score * singleFactor
+            }
         }
 
         val filesDir = (this.context.applicationContext ?: this.context).filesDir
@@ -151,9 +204,9 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         candidates: MutableMap<String, Float>,
     ) {
         if (candidates.size < 2) return
-        val lm = com.kingzcheung.xime.glide.ChineseGlideContext.model(filesDir) ?: return
         val cjkTail = context.takeLastWhile { it in '\u4e00'..'\u9fff' }.takeLast(12)
         if (cjkTail.length < 2) return
+        val lm = com.kingzcheung.xime.glide.ChineseGlideContext.model(filesDir) ?: return
         val words = com.kingzcheung.xime.glide.ChineseSentenceGlideScorer.segmentWords(cjkTail, lm)
         if (words.isEmpty()) return
         val h1Word = words.last()

@@ -51,8 +51,10 @@ internal fun compactMenuBounds(
         val top = y.coerceIn(safe.top, (safe.bottom - h).coerceAtLeast(safe.top))
         return Rect(left, top, left + width, top + h)
     }
+    val centeredX = anchor.center.x - width / 2f
     val choices = mutableListOf(
         candidate(anchor.right + gap, anchor.top), candidate(anchor.left - gap - width, anchor.top),
+        candidate(centeredX, anchor.bottom + gap), candidate(centeredX, anchor.top - gap - height),
         candidate(anchor.right - width, anchor.bottom + gap), candidate(anchor.right - width, anchor.top - gap - height))
     // Inspect gaps between the visible records before covering another record.
     val xs = (listOf(safe.left, safe.right - width) + occupied.flatMap { listOf(it.right + gap, it.left - gap - width) }).distinct()

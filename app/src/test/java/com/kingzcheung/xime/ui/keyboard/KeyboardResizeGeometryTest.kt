@@ -476,9 +476,9 @@ class KeyboardResizeGeometryTest {
 
     @Test
     fun `最小尺寸：手机基准与可用区域取小`() {
-        // 最低面板高度为手机基准 244dp（四行各 48dp），各设备与显示模式一致。
+        // 最低面板高度为手机基准 220dp，各设备与显示模式一致。
         assertEquals(400, FLOATING_RESIZE_MIN_WIDTH_DP)
-        assertEquals(244, FLOATING_RESIZE_MIN_HEIGHT_DP)
+        assertEquals(220, FLOATING_RESIZE_MIN_HEIGHT_DP)
         assertTrue(FLOATING_RESIZE_MIN_HEIGHT_DP >= 220)
         assertEquals(FLOATING_RESIZE_MIN_WIDTH_DP, floatingResizeMinWidthDp(1000))
         assertEquals(FLOATING_RESIZE_MIN_HEIGHT_DP, floatingResizeMinHeightDp(800))
@@ -507,7 +507,7 @@ class KeyboardResizeGeometryTest {
         assertEquals(400, keyboardWidthBounds(1200).first)
         assertEquals(1200, keyboardWidthBounds(1200).last)
         assertTrue(floatingResizeHeightBounds(800, true).last >= 520)
-        assertEquals(244, floatingResizeHeightBounds(800, true).first)
+        assertEquals(220, floatingResizeHeightBounds(800, true).first)
     }
 
     /** 用户 2026-10-30：调节界面的滑条和按钮要跟着键盘大小走，小键盘不再整片盖住按键，平板大键盘不再缩成一小块。 */

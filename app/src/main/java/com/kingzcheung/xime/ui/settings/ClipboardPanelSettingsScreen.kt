@@ -15,6 +15,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.twotone.ContentPaste
 import androidx.compose.material.icons.twotone.Folder
+import androidx.compose.material.icons.twotone.Link
 import androidx.compose.material.icons.twotone.PhotoLibrary
 import androidx.compose.material.icons.twotone.Sync
 import androidx.compose.material3.Icon
@@ -40,7 +41,9 @@ import com.kingzcheung.xime.clipboard.ImageAccessActivity
 import com.kingzcheung.xime.settings.PerformanceCosts
 import com.kingzcheung.xime.clipboard.CLIPBOARD_IMAGE_HEIGHT_KEY
 import com.kingzcheung.xime.clipboard.CLIPBOARD_SHOW_IN_BAR_KEY
+import com.kingzcheung.xime.clipboard.CLIPBOARD_SPLIT_IN_BAR_KEY
 import com.kingzcheung.xime.clipboard.clipboardShowsInCandidateBar
+import com.kingzcheung.xime.clipboard.clipboardSplitsInCandidateBar
 import com.kingzcheung.xime.clipboard.ClipboardImageHeight
 import com.kingzcheung.xime.clipboard.clipboardImageHeight
 import com.kingzcheung.xime.clipboard.CLIPBOARD_RECENT_IMAGE_COUNT_KEY
@@ -63,7 +66,7 @@ import com.kingzcheung.xime.ui.menubar.clipboardClosesAfterPaste
 @Composable
 fun ClipboardPanelSettingsContent(onBack: () -> Unit, onNavigateToSync: () -> Unit = {}) {
     KeyboardSettingsScaffold(
-        title = "剪贴板",
+        title = "剪贴板与常用语",
         onBack = onBack,
         preview = true,
         example = com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Example.Keyboard,
@@ -217,9 +220,23 @@ private fun ClipboardPasteSettings() {
     val prefs = remember(context) { context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE) }
     // Same switch as the clipboard's own ⋯ menu (same preference).
     var closeAfterPaste by remember { mutableStateOf(clipboardClosesAfterPaste(prefs)) }
+    var keepBarOnDelete by remember {
+        mutableStateOf(prefs.getBoolean(com.kingzcheung.xime.clipboard.CLIPBOARD_BAR_KEEP_ON_DELETE_KEY, false))
+    }
     var showInBar by remember { mutableStateOf(clipboardShowsInCandidateBar(context)) }
+    var splitInBar by remember { mutableStateOf(clipboardSplitsInCandidateBar(context)) }
     var pasteToTop by remember { mutableStateOf(prefs.getBoolean(CLIPBOARD_PASTE_TO_TOP_KEY, true)) }
     SettingsSection(title = "粘贴", content = {
+        SettingsToggleItem(
+            icon = Icons.TwoTone.ContentPaste,
+            title = "退格不删建议条",
+            subtitle = "打开后：框里有字时退格只删字、保留候选栏粘贴建议条，框空后再收起；验证码建议条改为常驻 10 秒",
+            checked = keepBarOnDelete,
+            onCheckedChange = {
+                keepBarOnDelete = it
+                prefs.edit().putBoolean(com.kingzcheung.xime.clipboard.CLIPBOARD_BAR_KEEP_ON_DELETE_KEY, it).apply()
+            },
+        )
         // 用户 11-20 转来的反馈：最新复制的内容要能选不显示。默认开，和以前一样。
         SettingsToggleItem(
             icon = Icons.TwoTone.ContentPaste,
@@ -230,6 +247,17 @@ private fun ClipboardPasteSettings() {
                 showInBar = it
                 prefs.edit().putBoolean(CLIPBOARD_SHOW_IN_BAR_KEY, it).apply()
             },
+        )
+        SettingsToggleItem(
+            icon = Icons.TwoTone.Link,
+            title = "候选栏拆分链接与号码",
+            subtitle = "复制含网址或长数字的内容时，额外拆出单独胶囊方便点选",
+            checked = splitInBar && showInBar,
+            onCheckedChange = {
+                splitInBar = it
+                prefs.edit().putBoolean(CLIPBOARD_SPLIT_IN_BAR_KEY, it).apply()
+            },
+            lockMessage = if (showInBar) null else "先打开「候选栏显示刚复制的内容」",
         )
         SettingsToggleItem(
             icon = Icons.TwoTone.ContentPaste,

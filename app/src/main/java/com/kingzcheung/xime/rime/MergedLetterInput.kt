@@ -1,16 +1,18 @@
 package com.kingzcheung.xime.rime
 
-import com.kingzcheung.xime.settings.CustomKeyboardLayouts
+import com.kingzcheung.xime.settings.InputEncodingResolver
 import com.kingzcheung.xime.settings.InputLayout
+import com.kingzcheung.xime.settings.MergedKeySpec
 
 /** Uppercase is an internal ambiguous-key token; lowercase always means one exact letter. */
 internal object MergedLetterInput {
-    val groups = setOf("qw", "er", "ty", "ui", "op", "as", "df", "gh", "jk", "zx", "cv", "bn")
+    val groups = MergedKeySpec.BUILTIN_14.groupSet
 
-    fun activeGroupsFor(layout: InputLayout, schemaId: String): Collection<String> = when {
-        layout == InputLayout.MERGED14 -> groups
-        else -> CustomKeyboardLayouts.forSchema(schemaId)?.mergedGroups.orEmpty()
-    }
+    fun activeSpecFor(layout: InputLayout, schemaId: String): MergedKeySpec =
+        InputEncodingResolver.mergedSpecFor(layout, schemaId)
+
+    fun activeGroupsFor(layout: InputLayout, schemaId: String): Collection<String> =
+        activeSpecFor(layout, schemaId).groups
 
     fun tapValue(
         group: String,

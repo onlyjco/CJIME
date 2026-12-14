@@ -34,6 +34,8 @@ class MenuSettingsLinksTest {
         assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "size"), target(ToolbarButton.FLOAT))
         assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "size"), target(ToolbarButton.FLOATING))
         assertEquals(SettingsRoutes.ClipboardPanel, target(ToolbarButton.CLIPBOARD))
+        assertEquals(SettingsRoutes.SpeechToText, target(ToolbarButton.VOICE))
+        assertEquals("语音纠错", menuSettingsEntry(ToolbarButtonItem.Builtin(ToolbarButton.VOICE))?.anchor)
         assertEquals(SettingsRoutes.SmartPrediction, target(ToolbarButton.INCOGNITO))
         assertEquals("无痕模式", menuSettingsEntry(ToolbarButtonItem.Builtin(ToolbarButton.INCOGNITO))?.anchor)
     }

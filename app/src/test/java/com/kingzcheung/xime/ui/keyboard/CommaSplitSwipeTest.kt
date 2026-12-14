@@ -14,16 +14,16 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.settings.QwertySwipeSymbols
 import com.kingzcheung.xime.viewmodel.KeyboardUiState
 import com.kingzcheung.xime.viewmodel.KeyboardViewModel
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** 11-24 反馈「中文逗号下滑分词失效」：开着「逗号键分词」时，中文全拼、14 键、双拼的逗号键往下滑送分词 '。 */
+/** 逗号键自定义下滑分词符 '：在中文全拼、14 键、双拼下均正常送出分词键 '。 */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w800dp-h1280dp-xhdpi")
 class CommaSplitSwipeTest {
@@ -31,8 +31,9 @@ class CommaSplitSwipeTest {
 
     private val keys = mutableListOf<String>()
 
-    private fun show(schema: String, prefs: KeyboardInputPreferences) {
+    private fun show(schema: String, prefs: KeyboardInputPreferences = KeyboardInputPreferences()) {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        QwertySwipeSymbols.saveBottomPunctuation(app, english = false, mapOf("down.${QwertySwipeSymbols.COMMA_KEY}" to "'"))
         KeysConfigHelper.loadConfig(app)
         KeysConfigHelper.setActiveKeyboardSchema(schema)
         com.kingzcheung.xime.ui.theme.KeyboardThemes.initFromConfig(app)
@@ -65,37 +66,26 @@ class CommaSplitSwipeTest {
         rule.waitForIdle()
     }
 
-    @Test fun fullPinyinDefaultPrefs() {
-        show("rime_ice", KeyboardInputPreferences(syllableSplitKey = true))
+    @Test fun fullPinyinCustomCommaDownSplit() {
+        show("rime_ice")
         swipeDownOnComma()
         assertEquals(listOf("'"), keys)
     }
 
-    /** 关了「底排标点固定上滑」、角标下拉输入上角标：分词仍下滑（键面 ' 在左下角），副标点上滑。 */
-    @Test fun fullPinyinSwipeDownForUpperCorner() {
-        show("rime_ice", KeyboardInputPreferences(syllableSplitKey = true, bottomPunctuationSwipeUp = false))
-        swipeDownOnComma()
-        assertEquals(listOf("'"), keys)
-        keys.clear()
-        swipeDownOnComma(down = false)
-        assertEquals(1, keys.size)
-        assertTrue(keys.single(), keys.single().startsWith("commit:"))
-    }
-
-    @Test fun fullPinyinLongPressCorners() {
-        show("rime_ice", KeyboardInputPreferences(syllableSplitKey = true, symbolInputMode = SymbolInputMode.LONG_PRESS))
+    @Test fun fullPinyinLongPressCornersCustomCommaDownSplit() {
+        show("rime_ice", KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS))
         swipeDownOnComma()
         assertEquals(listOf("'"), keys)
     }
 
-    @Test fun doublePinyin() {
-        show("double_pinyin_flypy", KeyboardInputPreferences(syllableSplitKey = true))
+    @Test fun doublePinyinCustomCommaDownSplit() {
+        show("double_pinyin_flypy")
         swipeDownOnComma()
         assertEquals(listOf("'"), keys)
     }
 
-    @Test fun fourteenKey() {
-        show("pinyin_14jian", KeyboardInputPreferences(syllableSplitKey = true))
+    @Test fun fourteenKeyCustomCommaDownSplit() {
+        show("pinyin_14jian")
         swipeDownOnComma()
         assertEquals(listOf("'"), keys)
     }

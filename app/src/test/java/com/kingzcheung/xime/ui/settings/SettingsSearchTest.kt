@@ -24,9 +24,10 @@ class SettingsSearchTest {
     }
 
     @Test fun englishWordsFindTheGlossSetting() {
-        // 用户 10-30：想在中文键盘里选英文单词，搜“单词”“英文”找不到要选「释义」的那一项。
-        for (q in listOf("单词", "英文单词", "选英文", "下一项")) assertEquals(q, "候选注释内容", titles(q).first())
-        assertTrue("候选注释内容" in titles("英文"))
+        // 用户 10-30：想在中文键盘里选英文单词，搜“单词”“英文”能找到「候选注释内容」与「中文键盘英文候选」。
+        for (q in listOf("选英文", "下一项")) assertEquals(q, "候选注释内容", titles(q).first())
+        for (q in listOf("单词", "英文单词", "英文")) assertTrue(q, "候选注释内容" in titles(q))
+        assertTrue("中文键盘英文候选" in titles("英文单词"))
     }
 
     /** 11-02 整理：中文输出、拼音纠错、模糊音收进「中文输入」页，英文输入单独一页；搜到的都去那一页。 */
@@ -70,8 +71,9 @@ class SettingsSearchTest {
             entry.target.takeIf { it.startsWith("zone/") }?.removePrefix("zone/")?.substringBefore('?')
         }.toSet()
         assertEquals(zoneKeys, linkedZones)
-        val partial = SettingsSearchIndex.single { it.title == "首候选拖动局部修改" }
+        val partial = SettingsSearchIndex.single { it.title == "候选首词划选改错" }
         assertEquals(SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "smart"), partial.target)
+        assertTrue("候选首词划选改错" in titles("首候选拖动局部修改"))
     }
 
     /** 音震光效各项按子标签精准直达，联想开关归属候选栏联想子页。 */
@@ -177,8 +179,18 @@ class SettingsSearchTest {
 
     /** 11-01 整理：新功能和用户自己的说法都能找到。 */
     @Test fun newFeaturesAndEverydayWordsAreSearchable() {
-        assertTrue("中英混输" in titles("中英混打"))
-        assertTrue("逗号键分词" in titles("隔音符"))
+        assertTrue("整句中英混输" in titles("中英混打"))
+        assertTrue("双拼方案" in titles("乱序十七"))
+        assertTrue("双拼方案" in titles("乱十七"))
+        assertTrue("双拼方案" in titles("17键双拼"))
+        assertTrue("全拼长句备选" in titles("全拼长句备选"))
+        assertTrue("英文拼写纠错" in titles("英文拼写纠错"))
+        assertTrue("英文空格自动纠正" in titles("英文空格自动纠正"))
+        assertTrue("用蓝牙耳机的麦克风" in titles("蓝牙耳机"))
+        assertTrue("口语顺滑（去口水词）" in titles("口语顺滑"))
+        assertTrue("Shift 键分词" in titles("隔音符"))
+        assertTrue("展开时顶部候选栏笔画筛选" in titles("展开候选栏笔画筛选"))
+        assertTrue("展开候选区直接画笔画筛选" in titles("展开候选区笔画筛选"))
         assertTrue("中文滑行" in titles("划词"))
         assertTrue("生僻字" in titles("罕用字"))
         assertTrue("插件市场" in titles("扩展市场"))
@@ -275,5 +287,38 @@ class SettingsSearchTest {
         // 中文照样能搜，没有英文表时英文词搜不到页面标题。
         assertTrue(searchSettings("主题", english = english).any { it.title == "主题与外观" })
         assertFalse(searchSettings("appearance").any { it.title == "主题与外观" })
+    }
+
+    @Test fun doublePinyinOnlyEntriesFilteredByActiveSchema() {
+        val hintMatches = searchSettings("双拼键位提示")
+        assertTrue(hintMatches.any { it.title == "双拼键位提示" })
+        assertFalse(filterByActiveSchema(hintMatches, "rime_ice").any { it.title == "双拼键位提示" })
+        assertTrue(filterByActiveSchema(hintMatches, "double_pinyin_flypy").any { it.title == "双拼键位提示" })
+
+        val semicolonSchemaId = com.kingzcheung.xime.settings.DoublePinyinScheme.ALL_BUILTINS.first { it.usesSemicolon }.id
+        val shiftMatches = searchSettings("微软双拼 ing 放 Shift 键")
+        assertFalse(filterByActiveSchema(shiftMatches, "rime_ice").any { it.title == "微软双拼 ing 放 Shift 键" })
+        assertFalse(filterByActiveSchema(shiftMatches, "double_pinyin_flypy").any { it.title == "微软双拼 ing 放 Shift 键" })
+        assertTrue(filterByActiveSchema(shiftMatches, semicolonSchemaId).any { it.title == "微软双拼 ing 放 Shift 键" })
+    }
+
+    @Test fun renamedAndNewSettingsAreAlignedInSearch() {
+        // 剪贴板与常用语子项路径统一，不再残留旧「系统 › 剪贴板」面包屑。
+        val clipEntries = SettingsSearchIndex.filter { it.target == SettingsRoutes.ClipboardPanel && it.title != "剪贴板与常用语" }
+        assertTrue(clipEntries.isNotEmpty())
+        assertTrue(clipEntries.all { it.path == "系统 › 剪贴板与常用语" })
+        // 首页已改名项可用新旧称呼都搜到。
+        assertTrue("备份与配置包" in titles("备份与恢复"))
+        assertTrue("通用与系统" in titles("其他设置"))
+        // 新增设置项可搜到。
+        assertTrue("定时自动备份" in titles("定时备份"))
+        assertTrue("仅在 Wi-Fi 下自动备份" in titles("自动备份 Wi-Fi"))
+        assertTrue("换行 / 发送键自定义" in titles("语音条 换行 自定义"))
+        assertTrue("语音悬浮窗自定义皮肤" in titles("单钮语音球 皮肤"))
+        assertTrue("长按录音时上下滑发送 / 取消" in titles("上滑发送 下滑取消"))
+        assertTrue("外部方案配置" in titles("万象 间接辅助"))
+        assertTrue("退格不删建议条" in titles("退格 建议条"))
+        assertTrue("导出剪贴板与常用语" in titles("导出 常用语"))
+        assertTrue("导入剪贴板与常用语" in titles("导入 常用语"))
     }
 }

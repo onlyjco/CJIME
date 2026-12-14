@@ -79,4 +79,50 @@ class ClipboardBoardTest {
         assertEquals(setOf(1L, 42L), legacyClipboardTextPinIds(setOf(
             "text:1", "text:42", "image:content://text:3", "text:no-id", "text:-1", "text:0", "unknown:7")))
     }
+
+    @Test fun phoneClassifierRejectsEmployeeIdsAndPhoneNamedEmails() {
+        assertFalse(clipboardMatches(text("2025001234"), ClipboardFilter.PHONE))
+        assertFalse(clipboardMatches(text("EMP13812345678"), ClipboardFilter.PHONE))
+        assertFalse(clipboardMatches(text("工号：13812345678"), ClipboardFilter.PHONE))
+        assertFalse(clipboardMatches(text("订单号 13812345678"), ClipboardFilter.PHONE))
+        assertFalse(clipboardMatches(text("2026-12-14"), ClipboardFilter.PHONE))
+
+        val qqMail = text("1234567890@qq.com")
+        assertTrue(clipboardMatches(qqMail, ClipboardFilter.EMAIL))
+        assertFalse(clipboardMatches(qqMail, ClipboardFilter.PHONE))
+        assertFalse(clipboardMatches(qqMail, ClipboardFilter.LINK))
+
+        val phoneMail = text("13812345678@163.com")
+        assertTrue(clipboardMatches(phoneMail, ClipboardFilter.EMAIL))
+        assertFalse(clipboardMatches(phoneMail, ClipboardFilter.PHONE))
+        assertFalse(clipboardMatches(phoneMail, ClipboardFilter.LINK))
+
+        assertTrue(clipboardMatches(text("13812345678"), ClipboardFilter.PHONE))
+        assertTrue(clipboardMatches(text("138-1234-5678"), ClipboardFilter.PHONE))
+        assertTrue(clipboardMatches(text("+86 138 1234 5678"), ClipboardFilter.PHONE))
+        assertTrue(clipboardMatches(text("010-88886666"), ClipboardFilter.PHONE))
+        assertTrue(clipboardMatches(text("400-800-8888"), ClipboardFilter.PHONE))
+        assertTrue(clipboardMatches(text("+1 (415) 555-2671"), ClipboardFilter.PHONE))
+    }
+
+    @Test fun compositeSnippetMatchesAllApplicableCategoriesSimultaneously() {
+        val composite = text("手机13812345678，邮箱 13812345678@163.com，地址：北京市朝阳区建国路88号，主页 github.com/kingzcheung/xime")
+        assertTrue(clipboardMatches(composite, ClipboardFilter.PHONE))
+        assertTrue(clipboardMatches(composite, ClipboardFilter.EMAIL))
+        assertTrue(clipboardMatches(composite, ClipboardFilter.ADDRESS))
+        assertTrue(clipboardMatches(composite, ClipboardFilter.LINK))
+        assertTrue(clipboardMatches(composite, ClipboardFilter.TEXT))
+    }
+
+    @Test fun linkAndAddressClassifiersAvoidCommonFalsePositives() {
+        assertTrue(clipboardMatches(text("b23.tv/BV1xx411c7mD"), ClipboardFilter.LINK))
+        assertTrue(clipboardMatches(text("v.douyin.com/iR12345/"), ClipboardFilter.LINK))
+        assertFalse(clipboardMatches(text("alice@github.com"), ClipboardFilter.LINK))
+        assertFalse(clipboardMatches(text("MainActivity.kt"), ClipboardFilter.LINK))
+        assertFalse(clipboardMatches(text("v1.2.3"), ClipboardFilter.LINK))
+
+        assertTrue(clipboardMatches(text("深圳市南山区腾讯滨海大厦"), ClipboardFilter.ADDRESS))
+        assertTrue(clipboardMatches(text("朝阳区建国路88号3栋2单元501室"), ClipboardFilter.ADDRESS))
+        assertFalse(clipboardMatches(text("北京市今天降温了，我发你微信号"), ClipboardFilter.ADDRESS))
+    }
 }

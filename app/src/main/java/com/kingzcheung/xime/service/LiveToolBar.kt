@@ -103,8 +103,20 @@ internal class LiveToolBar(private val service: XimeInputMethodService) {
         cancel()
         setLoading(false)
         val ic = service.currentInputConnection
-        if (written.isNotEmpty() && !done) ic?.setComposingText("", 1)
-        if (written.isNotEmpty()) ic?.finishComposingText()
+        if (written.isNotEmpty() && !done && ic != null) {
+            // 若宿主已自行结束 composing 且用户框选了其他正文，绝不执行 setComposingText("") 误删选区。
+            if (!hasActiveHostSelection(ic)) {
+                ic.setComposingText("", 1)
+            }
+        }
+        if (written.isNotEmpty()) {
+            val finished = runCatching { ic?.finishComposingText() ?: false }.getOrDefault(false)
+            if (done && !finished) {
+                // 宿主拒绝定稿：保留翻译栏原文与已写状态，允许用户继续重试，绝不丢稿。
+                doneFor = null
+                return
+            }
+        }
         written = ""
         doneFor = null
         source = ""
@@ -199,9 +211,15 @@ internal class LiveToolBar(private val service: XimeInputMethodService) {
                 )
                 val out = state.items.firstOrNull()?.text.orEmpty()
                 // 生成中有一段就先写一段；生成完没有结果（出错）也清掉，免得留着上一句的译文
-                if (out.isNotEmpty() || !state.loading) write(out)
+                val wrote = if (out.isNotEmpty() || !state.loading) write(out) else true
                 if (!state.loading) {
-                    if (out.isNotEmpty()) doneFor = text else showError(pluginId, startedAt)
+                    if (out.isNotEmpty() && wrote) {
+                        doneFor = text
+                    } else if (out.isEmpty()) {
+                        showError(pluginId, startedAt)
+                    } else if (service.applicationContext != null) {
+                        android.widget.Toast.makeText(service, "输入框未接受写入，译文已保留", android.widget.Toast.LENGTH_SHORT).show()
+                    }
                     break
                 }
                 if (SystemClock.uptimeMillis() > deadline) {
@@ -223,26 +241,33 @@ internal class LiveToolBar(private val service: XimeInputMethodService) {
         android.widget.Toast.makeText(service, message, android.widget.Toast.LENGTH_LONG).show()
     }
 
-    /** 这句定下来：输入框里的字变成正文，栏清空接着打下一句。 */
+    /** 这句定下来：输入框里的字变成正文，栏清空接着打下一句；宿主拒写 finishComposingText 时保留原文不清空。 */
     private fun settle() {
-        if (written.isNotEmpty()) service.currentInputConnection?.finishComposingText()
+        if (written.isNotEmpty()) {
+            val finished = runCatching { service.currentInputConnection?.finishComposingText() ?: false }.getOrDefault(false)
+            if (!finished) {
+                doneFor = null
+                return
+            }
+        }
         written = ""
         doneFor = null
         source = ""
         ToolPanelEditTextHolder.editText?.setText("")
     }
 
-    private fun write(text: String) {
-        if (text == written) return
+    private fun write(text: String): Boolean {
+        if (text == written) return true
         // 打开栏以后换了输入框：不往新框里写，关栏
         if (!service.toolPanelEditorStillCurrent()) {
             service.closeToolPanel()
-            return
+            return false
         }
-        val ic = service.currentInputConnection ?: return
+        val ic = service.currentInputConnection ?: return false
         lastWriteAt = SystemClock.uptimeMillis()
-        ic.setComposingText(text, 1)
-        written = text
+        val accepted = runCatching { ic.setComposingText(text, 1) }.getOrDefault(false)
+        if (accepted) written = text
+        return accepted
     }
 
     companion object {

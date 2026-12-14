@@ -21,10 +21,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -100,6 +102,9 @@ internal fun ConnectedClipboardBoard(
     onImageSelect: (ClipboardImage) -> Unit, onImageShare: (ClipboardImage, String?) -> Unit,
     onSystemPaste: () -> Unit, onPullRemote: (() -> Unit)?, modifier: Modifier = Modifier,
     onAddPinned: (() -> Unit)? = null, onEditText: ((Long, String, String) -> Unit)? = null,
+    onAddFavorite: ((returnToFavorites: Boolean) -> Unit)? = null,
+    onEditFavoriteText: ((Long, String, String) -> Unit)? = null,
+    onFavoritesModeChange: ((Boolean) -> Unit)? = null,
     onOpenSearch: (() -> Unit)? = null,
     /** 长按菜单的「翻译」：交给 AI 改写的翻译；null（没装或没开 AI 改写）不显示这一项。 */
     onTranslateText: ((String) -> Unit)? = null,
@@ -129,8 +134,12 @@ internal fun ConnectedClipboardBoard(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { store.refresh() }
     LaunchedEffect(Unit) { store.refresh() }
     val manager = remember(context) { ClipboardManager.getInstance(context) }
-    // 短信里点链接、电话「复制」时键盘可能一直没收起，监听又没读到：打开面板时补读那一条（用户 11-03）。
-    LaunchedEffect(manager) { runCatching { manager.readMissedCopy(boardOpened = true) } }
+    // 短信里点链接、电话「复制」时键盘可能一直没收起，监听又没读到：首帧先渲染已有内存快照，
+    // 下一帧再补读系统剪贴板，避免 provider IPC / getType() 阻塞面板首帧弹出（用户 11-03）。
+    LaunchedEffect(manager) {
+        androidx.compose.runtime.withFrameNanos { }
+        runCatching { manager.readMissedCopy(boardOpened = true) }
+    }
     val favoriteStore = remember(context) { ClipboardFavoriteStore.getInstance(context) }
     val favoriteCards by favoriteStore.items.collectAsState()
     val favoritePins by favoriteStore.pinnedKeys.collectAsState()
@@ -138,7 +147,7 @@ internal fun ConnectedClipboardBoard(
         mutableStateOf(
             when {
                 liveQuery != null -> favoriteStore.isSearchInFavorites()
-                showControls -> initialFavorites || favoriteStore.consumeReturnToFavorites()
+                showControls -> initialFavorites
                 else -> false
             }
         )
@@ -158,35 +167,53 @@ internal fun ConnectedClipboardBoard(
     var closeAfterPaste by remember(prefs) { mutableStateOf(clipboardClosesAfterPaste(prefs)) }
     // A search submitted from the keyboard search bar shows only its matches (fixed records too).
     val boardQuery by manager.boardQuery.collectAsState()
-    var searchResults by remember { mutableStateOf<List<ClipboardItem>?>(null) }
-    LaunchedEffect(boardQuery, liveQuery, textItems) {
-        if (liveQuery != null) {
-            if (!liveQuery.isBlank) kotlinx.coroutines.delay(120) // Typing a word does not query per key.
-            searchResults = if (liveQuery.isBlank) null else manager.search(liveQuery)
-            return@LaunchedEffect
-        }
-        if (boardQuery.isNotBlank()) kotlinx.coroutines.delay(120) // Typing a word does not query per key.
-        searchResults = if (boardQuery.isBlank()) null else manager.search(boardQuery)
-    }
-    DisposableEffect(manager) { onDispose { if (!keepQueryOnDispose) manager.boardQuery.value = "" } }
-    val shownText = searchResults ?: textItems
-    var favoriteSearchResults by remember { mutableStateOf<List<ClipboardCard>?>(null) }
-    LaunchedEffect(favoriteCards, liveQuery, boardQuery) {
-        val activeQuery = when {
+    val activeQuery = remember(liveQuery, boardQuery) {
+        when {
             liveQuery != null -> if (liveQuery.isBlank) null else liveQuery
             boardQuery.isNotBlank() -> ClipboardLiveQuery(boardQuery)
             else -> null
         }
-        if (activeQuery == null) {
-            favoriteSearchResults = null
+    }
+    val activeQueryKey = activeQuery?.let { "${it.text}\u0000${it.composing}\u0000${it.t9}" }
+    val initialCachedText = remember(activeQueryKey) {
+        if (liveQuery == null && activeQuery != null) {
+            manager.lastSearchCache?.takeIf { it.first == activeQuery.text.trim() }?.second
+        } else null
+    }
+    var dbSearchResults by remember { mutableStateOf<List<ClipboardItem>?>(initialCachedText) }
+    var dbSearchKey by remember { mutableStateOf<String?>(if (initialCachedText != null) activeQueryKey else null) }
+    LaunchedEffect(activeQueryKey, textItems) {
+        val query = activeQuery
+        if (query == null) {
+            dbSearchResults = null
+            dbSearchKey = null
             return@LaunchedEffect
         }
-        kotlinx.coroutines.delay(120)
-        favoriteSearchResults = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            favoriteStore.search(activeQuery)
-        }
+        dbSearchResults = if (liveQuery != null) manager.search(query) else manager.search(query.text)
+        dbSearchKey = activeQueryKey
     }
-    val shownFavorites = favoriteSearchResults ?: favoriteCards
+    DisposableEffect(manager) { onDispose { if (!keepQueryOnDispose) manager.boardQuery.value = "" } }
+    // 0ms 同步内存先筛当前已加载记录（仅非收藏标签且 DB 尚未返回匹配结果时执行，避免无用扫描）；
+    // 后台数据库返回更早历史记录后再无缝合入。
+    val hasFreshDbSearch = activeQuery != null && dbSearchResults != null && dbSearchKey == activeQueryKey
+    val instantTextMatches = remember(textItems, activeQueryKey, favoritesMode, hasFreshDbSearch) {
+        val query = activeQuery ?: return@remember null
+        if (favoritesMode || hasFreshDbSearch) return@remember null
+        filterClipboardItemsInMemory(textItems, query)
+    }
+    val shownText = when {
+        activeQuery == null -> textItems
+        hasFreshDbSearch -> dbSearchResults!!
+        initialCachedText != null -> initialCachedText
+        else -> instantTextMatches.orEmpty()
+    }
+    val shownFavorites = remember(favoriteCards, activeQueryKey, favoritesMode) {
+        if (!favoritesMode) return@remember favoriteCards
+        val query = activeQuery ?: return@remember favoriteCards
+        favoriteStore.search(query)
+    }
+    // 数据库查询尚未完成当前词条时标记 searchPending：内存先命中会立即展示，未命中时避免提前闪现“没有找到”。
+    val searchPending = activeQuery != null && !favoritesMode && !hasFreshDbSearch
     val pins = remember(shownText, storedPins, pendingTextPins) {
         clipboardPinnedKeys(shownText, storedPins, pendingTextPins)
     }
@@ -195,8 +222,11 @@ internal fun ConnectedClipboardBoard(
         val completed = pendingTextPins.filterKeys { it !in pendingPinJobs }
         pendingTextPins = inFlight + pendingClipboardTextPins(textItems, completed)
     }
-    ClipboardBoardView(shownText, if (searchResults != null) emptyList() else images, initialImages, expanded, pins, photoAccess, failure,
-        onBack, onQuickSend, onSelectText, onImageSelect, onSplit, onAddQuick,
+    val savedFavoritesTabKey = remember(prefs) { prefs.getString(FAVORITES_LAST_TAB_KEY, null) }
+    ClipboardBoardView(shownText, if (activeQuery != null) emptyList() else images, initialImages, expanded, pins, photoAccess, failure,
+        onBack, onQuickSend, onSelectText, onImageSelect,
+        onSplit = onSplit,
+        onAddQuick,
         onPinsChange = { updated ->
             val changedTextPins = ((pins - updated) + (updated - pins)).mapNotNull { key ->
                 key.takeIf { it.startsWith("text:") }?.removePrefix("text:")?.toLongOrNull()
@@ -238,7 +268,7 @@ internal fun ConnectedClipboardBoard(
         onSystemPaste = onSystemPaste, onShare = onImageShare, onPullRemote = onPullRemote, modifier = modifier,
         onAddPinned = onAddPinned, onEditText = onEditText, onDismissFailure = store::clearPasteFailure,
         onTranslateText = onTranslateText,
-        unpinnedTextTotal = unpinnedTotal, onLoadMore = { if (searchResults == null) manager.loadMoreHistory() },
+        unpinnedTextTotal = unpinnedTotal, onLoadMore = { if (activeQuery == null) manager.loadMoreHistory() },
         onClearUnpinned = { images ->
             // Clearing means all unfixed history in the database, not only the pages read so far.
             manager.clearAll()
@@ -250,6 +280,7 @@ internal fun ConnectedClipboardBoard(
             prefs.edit().putBoolean(CLIPBOARD_LIST_LAYOUT_KEY, value).apply()
         },
         searchQuery = (liveQuery?.display ?: boardQuery).takeIf { it.isNotBlank() },
+        searchPending = searchPending,
         onClearSearch = {
             manager.boardQuery.value = ""
             favoriteStore.setSearchInFavorites(false)
@@ -257,7 +288,6 @@ internal fun ConnectedClipboardBoard(
         onOpenSearch = onOpenSearch?.let { open ->
             {
                 favoriteStore.setSearchInFavorites(favoritesMode)
-                favoriteStore.setReturnToFavorites(favoritesMode)
                 open()
             }
         }, full = room.full, showControls = showControls,
@@ -276,37 +306,31 @@ internal fun ConnectedClipboardBoard(
             context.startActivity(com.kingzcheung.xime.service.settingsActivityIntent(context,
                 com.kingzcheung.xime.ui.settings.SettingsRoutes.ClipboardPanel))
         },
-        onFormOpen = { _, _ ->
-            favoriteStore.setReturnToFavorites(favoritesMode)
-        },
+        onFormOpen = { _, _ -> },
         favoriteItems = shownFavorites,
         favoritePins = favoritePins,
         favoritesMode = favoritesMode,
+        favoritesInitialTabKey = savedFavoritesTabKey,
+        onFavoritesTabChange = { key -> prefs.edit().putString(FAVORITES_LAST_TAB_KEY, key).apply() },
         onToggleFavoritesMode = {
             val next = !favoritesMode
             favoritesMode = next
+            onFavoritesModeChange?.invoke(next)
             if (boardQuery.isNotBlank()) favoriteStore.setSearchInFavorites(next)
         },
-        onFavoritePinsChange = favoriteStore::setPinnedKeys,
+        onFavoritePinsChange = favoriteStore::setPinnedKeysAsync,
+        onToggleFavoritePinKey = favoriteStore::togglePinnedKeyAsync,
         isFavorited = favoriteStore::isFavorited,
         onToggleFavorite = { card ->
-            if (favoriteStore.isFavorited(card)) favoriteStore.removeMatching(card)
-            else favoriteStore.addCard(card)
+            if (favoriteStore.isFavorited(card)) favoriteStore.removeMatchingAsync(card)
+            else favoriteStore.addCardAsync(card)
         },
-        onAddFavorite = onAddPinned?.let { openForm ->
-            {
-                favoriteStore.beginAdd(returnToFavorites = favoritesMode)
-                openForm()
-            }
+        onAddFavorite = onAddFavorite?.let { openFavForm ->
+            { openFavForm(favoritesMode) }
         },
-        onEditFavoriteText = onEditText?.let { openEdit ->
-            { id, text, code ->
-                favoriteStore.beginEditText(id, returnToFavorites = true)
-                openEdit(id, text, code)
-            }
-        },
-        onRemoveFavorites = favoriteStore::removeCards,
-        onReorderFavorites = favoriteStore::reorder,
+        onEditFavoriteText = onEditFavoriteText,
+        onRemoveFavorites = favoriteStore::removeCardsAsync,
+        onReorderFavorites = favoriteStore::reorderAsync,
         onImageLoadFailed = { uri ->
             if (favoritesMode) {
                 scope.launch(kotlinx.coroutines.Dispatchers.IO) { favoriteStore.pruneUnavailable(uri) }
@@ -323,8 +347,57 @@ internal fun hideKeyboardFrom(context: Context) {
         .filterIsInstance<android.inputmethodservice.InputMethodService>().firstOrNull()?.requestHideSelf(0)
 }
 
+private val clipboardSearchKeyCache = android.util.LruCache<String, String>(512)
+
+private fun cachedClipboardSearchKey(text: String): String {
+    clipboardSearchKeyCache.get(text)?.let { return it }
+    val computed = com.kingzcheung.xime.clipboard.ClipboardSearch.key(
+        text,
+        com.kingzcheung.xime.clipboard.AndroidPinyinInitials::initialOf,
+    ).takeIf { it != com.kingzcheung.xime.clipboard.ClipboardSearch.EMPTY_KEY }.orEmpty()
+    clipboardSearchKeyCache.put(text, computed)
+    return computed
+}
+
+/** 同步过滤内存里的剪贴板记录，与 ClipboardDao.search SQL 保持严格一致的匹配和排序规则，避免同帧首筛与数据库结果跳变。 */
+private fun filterClipboardItemsInMemory(
+    items: List<ClipboardItem>,
+    query: ClipboardLiveQuery,
+): List<ClipboardItem> {
+    if (query.isBlank) return items
+    val needle = query.text.trim().lowercase()
+    if (query.composing.isBlank()) {
+        if (needle.isEmpty()) return items
+        val asciiNeedle = needle.all { it in 'a'..'z' || it in '0'..'9' || it == ' ' }
+        return items.filter { item ->
+            if (item.sensitive) return@filter false
+            if (item.text.contains(needle, ignoreCase = true)) return@filter true
+            if (!asciiNeedle) return@filter false
+            val recordKey = cachedClipboardSearchKey(item.text)
+            recordKey.contains(needle)
+        }.sortedWith(compareByDescending<ClipboardItem> { it.isPinned }.thenByDescending { it.timestamp })
+    }
+    val composingPart = com.kingzcheung.xime.clipboard.ClipboardSearch.composingInitials(
+        query.composing,
+        com.kingzcheung.xime.clipboard.AndroidPinyinInitials::initialOf,
+    )
+    val typedKey = cachedClipboardSearchKey(query.text).replace(" ", "")
+    val combinedKey = (typedKey + composingPart).trim()
+    val t9Key = if (query.t9) com.kingzcheung.xime.clipboard.ClipboardSearch.t9Digits(combinedKey) else ""
+    return items.filter { item ->
+        if (item.sensitive) return@filter false
+        val recordKey = cachedClipboardSearchKey(item.text)
+        if (query.t9) {
+            t9Key.isNotEmpty() && com.kingzcheung.xime.clipboard.ClipboardSearch.t9Digits(recordKey).contains(t9Key)
+        } else {
+            combinedKey.isNotEmpty() && recordKey.contains(combinedKey, ignoreCase = true)
+        }
+    }.sortedWith(compareByDescending<ClipboardItem> { it.isPinned }.thenByDescending { it.timestamp })
+}
+
 /** Preference (board prefs) for how many lines a history card shows: 2, 4 or 8. */
 internal const val CLIPBOARD_CARD_MAX_LINES_KEY = "card_max_lines"
+internal const val FAVORITES_LAST_TAB_KEY = "favorites_last_tab"
 
 /**
  * 多选时每一栏自己的全选（用户 11-11：圈圈放到分栏那里）：固定栏的全选只选固定的，下面那栏只选没固定的，
@@ -359,9 +432,45 @@ internal const val CLIPBOARD_CLOSE_AFTER_PASTE_KEY = "close_after_paste"
  * 主线程一量几秒，按键排队超时（#536 ColorOS 17 ANR，栈在剪贴板瀑布流测量文字）。点了照样用完整内容。
  */
 internal fun clipboardPreviewText(text: String, limit: Int = CLIPBOARD_PREVIEW_CHARS): String {
-    if (text.length <= limit) return text
-    val end = if (Character.isHighSurrogate(text[limit - 1])) limit - 1 else limit
-    return text.substring(0, end) + "…"
+    if (text.isNotEmpty() && text.isBlank()) {
+        return formatWhitespaceClipboardPreview(text)
+    }
+    val start = firstNonBlankLineStart(text)
+    if (text.length - start <= limit) return if (start == 0) text else text.substring(start)
+    val maxEnd = start + limit
+    val end = if (Character.isHighSurrogate(text[maxEnd - 1])) maxEnd - 1 else maxEnd
+    return text.substring(start, end) + "…"
+}
+
+/** 纯换行 / 纯空白主动保存记录的卡片可视标签，不改变点击粘贴时实际输出的原始内容。 */
+internal fun formatWhitespaceClipboardPreview(text: String): String {
+    val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+    val newlineCount = normalized.count { it == '\n' }
+    val spaceCount = normalized.count { it != '\n' }
+    return when {
+        newlineCount > 0 && spaceCount == 0 ->
+            if (newlineCount == 1) "↵ 换行" else "↵ 换行 ×$newlineCount"
+        newlineCount == 0 && spaceCount > 0 ->
+            if (spaceCount == 1) "␣ 空格" else "␣ 空白 ×$spaceCount"
+        else -> "↵ 换行×$newlineCount ␣ 空白×$spaceCount"
+    }
+}
+
+/** 跳过开头空白行（保留正文首行前导缩进与粘贴原文），O(前导空白行) 扫描零大串切分。 */
+private fun firstNonBlankLineStart(text: String): Int {
+    var lineStart = 0
+    var lineHasNonSpace = false
+    for (i in text.indices) {
+        val c = text[i]
+        if (c == '\n') {
+            if (lineHasNonSpace) return lineStart
+            lineStart = i + 1
+            lineHasNonSpace = false
+        } else if (c != '\r' && !c.isWhitespace()) {
+            lineHasNonSpace = true
+        }
+    }
+    return if (lineHasNonSpace) lineStart else 0
 }
 
 internal const val CLIPBOARD_PREVIEW_CHARS = 400
@@ -409,6 +518,8 @@ internal fun ClipboardBoardView(
     onListLayoutChange: ((Boolean) -> Unit)? = null,
     /** The search shown in the board, or null; its chip clears it. */
     searchQuery: String? = null,
+    /** True while an already-submitted search query is awaiting its initial lookup result. */
+    searchPending: Boolean = false,
     onClearSearch: () -> Unit = {},
     onOpenSearch: (() -> Unit)? = null,
     /** False while the keyboard search field above shows the query: no second copy of it here. */
@@ -438,8 +549,11 @@ internal fun ClipboardBoardView(
     favoriteItems: List<ClipboardCard> = emptyList(),
     favoritePins: Set<String> = emptySet(),
     favoritesMode: Boolean = false,
+    favoritesInitialTabKey: String? = null,
+    onFavoritesTabChange: ((String) -> Unit)? = null,
     onToggleFavoritesMode: (() -> Unit)? = null,
     onFavoritePinsChange: ((Set<String>) -> Unit)? = null,
+    onToggleFavoritePinKey: ((String) -> Unit)? = null,
     isFavorited: (ClipboardCard) -> Boolean = { false },
     onToggleFavorite: ((ClipboardCard) -> Unit)? = null,
     onAddFavorite: (() -> Unit)? = null,
@@ -453,10 +567,13 @@ internal fun ClipboardBoardView(
     val colors = MaterialTheme.colorScheme
     val appContext = LocalContext.current.applicationContext
     val tabs = remember { clipboardTabs() }
-    var chosenTab by remember(initialImages) { mutableStateOf<ClipboardTab>(
+    var chosenClipboardTab by remember(initialImages) { mutableStateOf<ClipboardTab>(
         tabs.firstOrNull { it.key == initialTabKey }
             ?: ClipboardTab.Category(if (initialImages) ClipboardFilter.IMAGE else ClipboardFilter.ALL)) }
-    val tab = tabs.resolve(chosenTab)
+    var chosenFavoritesTab by remember(favoritesInitialTabKey) { mutableStateOf<ClipboardTab>(
+        tabs.firstOrNull { it.key == favoritesInitialTabKey }
+            ?: ClipboardTab.Category(ClipboardFilter.ALL)) }
+    val tab = tabs.resolve(if (favoritesMode) chosenFavoritesTab else chosenClipboardTab)
     var menu by remember { mutableStateOf(false) }
     var moreAnchor by remember { mutableStateOf(ClipboardMenuAnchor()) }
     var deleteAnchor by remember { mutableStateOf(ClipboardMenuAnchor()) }
@@ -482,6 +599,9 @@ internal fun ClipboardBoardView(
     var deleting by remember { mutableStateOf<List<ClipboardCard>?>(null) }
     // True while the delete confirmation is the "clear all unfixed" one.
     var clearingAll by remember { mutableStateOf(false) }
+    var clearingCategoryLabel by remember { mutableStateOf<String?>(null) }
+    var lastItemMenuWidthPx by remember { mutableStateOf<Float?>(null) }
+    var deleteMenuWidthPx by remember { mutableStateOf<Float?>(null) }
     // 常用语拖动排序编辑态（交互与悬浮预览参考工具栏卡片 InlineQuickActionEditor）。
     var reorderingFavorites by remember { mutableStateOf(false) }
     var favoriteOrderDraft by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -511,27 +631,31 @@ internal fun ClipboardBoardView(
     val activeOnPinsChange: (Set<String>) -> Unit = if (favoritesMode) {
         { updated -> onFavoritePinsChange?.invoke(updated) }
     } else onPinsChange
-    val normalAll = remember(textItems, images, pins, removing) {
-        clipboardCards(textItems, images, ClipboardFilter.ALL, pins).filterNot { it.key in removing }
-    }
-    val favoritesAll = remember(favoriteItems, favoritePins, removing, reorderingFavorites, favoriteOrderDraft) {
-        val base = favoriteItems.filterNot { it.key in removing }
-        val ordered = if (reorderingFavorites && favoriteOrderDraft.isNotEmpty()) {
-            val byKey = base.associateBy { it.key }
-            val seen = hashSetOf<String>()
-            buildList(base.size) {
-                favoriteOrderDraft.forEach { key ->
-                    byKey[key]?.let { if (seen.add(key)) add(it) }
+    // 仅加工当前显示的标签页，避免打开普通剪贴板时同步处理整套收藏列表（或反之）。
+    val all = if (favoritesMode) {
+        remember(favoriteItems, favoritePins, removing, reorderingFavorites, favoriteOrderDraft) {
+            val base = favoriteItems.filterNot { it.key in removing }
+            val ordered = if (reorderingFavorites && favoriteOrderDraft.isNotEmpty()) {
+                val byKey = base.associateBy { it.key }
+                val seen = hashSetOf<String>()
+                buildList(base.size) {
+                    favoriteOrderDraft.forEach { key ->
+                        byKey[key]?.let { if (seen.add(key)) add(it) }
+                    }
+                    base.forEach { if (seen.add(it.key)) add(it) }
                 }
-                base.forEach { if (seen.add(it.key)) add(it) }
+            } else {
+                base
             }
-        } else {
-            base
+            // Kotlin sortedByDescending 为稳定排序：置顶在前，同时严格保留用户拖动排序后的相对顺序。
+            ordered.sortedByDescending { it.key in favoritePins }
         }
-        // Kotlin sortedByDescending 为稳定排序：置顶在前，同时严格保留用户拖动排序后的相对顺序。
-        ordered.sortedByDescending { it.key in favoritePins }
+    } else {
+        remember(textItems, images, pins, removing) {
+            clipboardCards(textItems, images, ClipboardFilter.ALL, pins).filterNot { it.key in removing }
+        }
     }
-    val all = if (favoritesMode) favoritesAll else normalAll
+    val favoritesAll = if (favoritesMode) all else emptyList()
     LaunchedEffect(textItems, images, favoriteItems, favoritesMode) {
         if (removing.isNotEmpty()) {
             val pool = if (favoritesMode) favoriteItems else clipboardCards(textItems, images, ClipboardFilter.ALL, pins)
@@ -738,6 +862,9 @@ internal fun ClipboardBoardView(
                                 region.left + cell.offset.x + cell.size.width, region.top + cell.offset.y + cell.size.height)
                                 .intersect(region), true)
                             menuFocus = 0
+                            clearingAll = false
+                            clearingCategoryLabel = null
+                            deleteMenuWidthPx = null
                             deleting = listOf(card)
                         }
                     }
@@ -809,19 +936,33 @@ internal fun ClipboardBoardView(
                             label = if (compactControls) null else if (unpin) "取消固定" else "固定")
                     }
                     CompactClipboardAction(Icons.Default.DeleteOutline, "删除所选",
-                        { haptic(); deleteAnchor = menuPosition(deleteBounds[0], false); deleting = cards.filter { it.key in selected } }, "clipboard-delete",
+                        {
+                            haptic()
+                            deleteAnchor = menuPosition(deleteBounds[0], false)
+                            clearingAll = false
+                            clearingCategoryLabel = null
+                            deleteMenuWidthPx = null
+                            deleting = cards.filter { it.key in selected }
+                        }, "clipboard-delete",
                         enabled = selected.isNotEmpty(), label = if (compactControls) null else "删除",
                         modifier = Modifier.onGloballyPositioned { deleteBounds[0] = it.boundsInRoot() })
                 } else {
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         searchQuery?.takeIf { searchChip }?.let { query ->
-                            CompactClipboardFilter("🔍 $query ✕", true, { haptic(); onClearSearch() },
+                            CompactClipboardSearchChip(query, { haptic(); onClearSearch() },
                                 Modifier.testTag("clipboard-search-chip"))
                         }
                         tabs.forEach { item ->
-                            CompactClipboardFilter(item.label, tab.key == item.key, { haptic(); chosenTab = item },
-                                Modifier.testTag("clipboard-filter:${item.key}"))
+                            CompactClipboardFilter(item.label, tab.key == item.key, {
+                                haptic()
+                                if (favoritesMode) {
+                                    chosenFavoritesTab = item
+                                    onFavoritesTabChange?.invoke(item.key)
+                                } else {
+                                    chosenClipboardTab = item
+                                }
+                            }, Modifier.testTag("clipboard-filter:${item.key}"))
                         }
                     }
                     onOpenSearch?.let {
@@ -943,7 +1084,13 @@ internal fun ClipboardBoardView(
                     !gridState.canScrollBackward
                 }
                 .clipboardCategorySwipe(!reorderingFavorites && !selecting && !menu && itemMenu == null && deleting == null) { delta ->
-                    chosenTab = tabs.afterSwipe(tab, delta)
+                    val next = tabs.afterSwipe(tab, delta)
+                    if (favoritesMode) {
+                        chosenFavoritesTab = next
+                        onFavoritesTabChange?.invoke(next.key)
+                    } else {
+                        chosenClipboardTab = next
+                    }
                 }) {
                 val expansion = LocalClipboardPanelExpansion.current
                 val density = LocalDensity.current
@@ -993,8 +1140,25 @@ internal fun ClipboardBoardView(
                 }
                 // A different category, column count, or photo feed must own a different lazy composition.
                 // Merely clearing records does not immediately clear fade-out item layers.
+                val clipboardScrollHintTouch = rememberScrollHintTouchState()
                 key(tab.key, searchQuery, listLayout, columns, photoAccess, galleryPhotosEnabled, favoritesMode) {
-                    LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(columns), Modifier.fillMaxSize().testTag("clipboard-records"),
+                    LazyVerticalStaggeredGrid(
+                        StaggeredGridCells.Fixed(columns),
+                        Modifier
+                            .fillMaxSize()
+                            .observeScrollHintTouch(clipboardScrollHintTouch)
+                            .drawWithContent {
+                                val dropPx = panelExpansion?.let { it.visualDropDp * density.density } ?: 0f
+                                if (dropPx > 0.5f) {
+                                    // 与外层 8dp KeyboardGridBottomMargin 和右侧 4 按钮底边对齐，拖动期间保留留白上方同款遮挡条。
+                                    clipRect(bottom = (size.height - dropPx).coerceAtLeast(0f)) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } else {
+                                    drawContent()
+                                }
+                            }
+                            .testTag("clipboard-records"),
                     state = gridState,
                     contentPadding = if (showRightRail) PaddingValues(start = keyStart, end = keyEnd, top = 4.dp, bottom = 0.dp)
                         else PaddingValues(horizontal = 6.dp, vertical = 4.dp),
@@ -1013,7 +1177,7 @@ internal fun ClipboardBoardView(
                     if (showScreenshotAccess) item(key = "screenshot-access", span = StaggeredGridItemSpan.FullLine) {
                         ClipboardScreenshotAccessNotice(onAllowScreenshots, onHideScreenshots)
                     }
-                    if (cards.isEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
+                    if (cards.isEmpty() && !searchPending) item(span = StaggeredGridItemSpan.FullLine) {
                         val filterLabel = (tab as? ClipboardTab.Category)?.filter ?: ClipboardFilter.ALL
                         Text(when {
                             searchQuery != null -> "没有找到「$searchQuery」"
@@ -1030,13 +1194,16 @@ internal fun ClipboardBoardView(
                                 previewHeight = if (fixedRecords) ClipboardPinnedRowHeight
                                     else if (card is ClipboardCard.Image && imageHeight == ClipboardImageHeight.LOW) pinnedHeight
                                     else null,
-                                // Lazy layout retains removed keyed items through fade-out. Keep one
-                                // grid so collapsing pins does not flash or replace recent history.
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = keyboardPanelMotion(true),
-                                    placementSpec = if (reorderingFavorites) tween(180, easing = FastOutSlowInEasing)
-                                        else keyboardPanelMotion(pinsActuallyExpanded),
-                                    fadeOutSpec = keyboardPanelMotion(false)))
+                                // 仅常用语手动拖动排序时保留位移动画；收起/展开固定栏时下方卡片直接落位，不做上移对齐动画。
+                                modifier = if (reorderingFavorites) {
+                                    Modifier.animateItem(
+                                        fadeInSpec = null,
+                                        placementSpec = tween(180, easing = FastOutSlowInEasing),
+                                        fadeOutSpec = null,
+                                    )
+                                } else {
+                                    Modifier
+                                })
                         }
                     }
                     // 多选时每一栏前面一行自己的全选圈（用户 11-11）。
@@ -1051,7 +1218,7 @@ internal fun ClipboardBoardView(
                                     else -> "全选未固定"
                                 } + " ${section.size}",
                                 all = all, tag = if (fixed) "clipboard-select-fixed" else "clipboard-select-recent",
-                                modifier = Modifier.animateItem(placementSpec = keyboardPanelMotion(pinsActuallyExpanded))) {
+                                modifier = Modifier) {
                                 haptic()
                                 selected = toggleClipboardSection(selected, section)
                                 // Folded pins: show what was selected before it can be deleted.
@@ -1063,11 +1230,10 @@ internal fun ClipboardBoardView(
                     records(content.pinned, fixedRecords = true)
                     if (content.pinned.isNotEmpty() && content.recent.isNotEmpty()) {
                         item(key = "pins-end", span = StaggeredGridItemSpan.FullLine) {
-                            val motion = Modifier.animateItem(placementSpec = keyboardPanelMotion(pinsActuallyExpanded))
-                            if (!content.pinsCollapsible) HorizontalDivider(motion.testTag("clipboard-pins-divider"), thickness = .5.dp,
+                            if (!content.pinsCollapsible) HorizontalDivider(Modifier.testTag("clipboard-pins-divider"), thickness = .5.dp,
                                 color = colors.onSurface.copy(alpha = .18f))
                             else PinsFoldDivider(pinsActuallyExpanded, content.pinnedCount - content.pinned.size,
-                                colors.onSurface, motion) { haptic(); changePinsExpansion(!pinsExpanded) }
+                                colors.onSurface, Modifier) { haptic(); changePinsExpansion(!pinsExpanded) }
                         }
                     }
                     if (selecting && content.recent.isNotEmpty()) sectionSelectAll(fixed = false)
@@ -1076,9 +1242,6 @@ internal fun ClipboardBoardView(
                         records(strip.before, fixedRecords = false)
                         if (strip.images.isNotEmpty()) item(key = CLIPBOARD_IMAGE_STRIP_KEY, span = StaggeredGridItemSpan.FullLine) {
                             androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().height(stripHeight)
-                                .animateItem(fadeInSpec = keyboardPanelMotion(true),
-                                    placementSpec = keyboardPanelMotion(pinsActuallyExpanded),
-                                    fadeOutSpec = keyboardPanelMotion(false))
                                 .testTag("clipboard-image-strip"),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(strip.images.size, key = { strip.images[it].key }) { index ->
@@ -1090,23 +1253,43 @@ internal fun ClipboardBoardView(
                         records(strip.after, fixedRecords = false)
                     }
                     }
+                    if (panelExpansion?.isInMotion != true) {
+                        VerticalScrollEdgeHints(
+                            canScrollBackward = gridState.canScrollBackward,
+                            canScrollForward = gridState.canScrollForward,
+                            fadeColor = clipboardPanelSurface(),
+                            textColor = colors.onSurface,
+                            pageKey = "${favoritesMode}:${tab.key}:${searchQuery.orEmpty()}",
+                            layoutReady = gridState.layoutInfo.totalItemsCount > 0,
+                            initialCanScrollForward = visibleCards.size > columns * 3,
+                            staggeredGridState = gridState,
+                            touchState = clipboardScrollHintTouch,
+                        )
+                    }
                 }
             }
         }
         if (showRightRail) {
             // 右侧竖排 4 按钮区（对齐表情/符号键盘右侧列）：剪贴板、常用语、添加、设置。
+            // 拖动预撑期间外层卡片向下偏移 clipboardDropPx，这里叠加等量反向偏移把 4 按钮钉在可见底边，
+            // 保证拖动全程不拉伸、不掉出屏幕底边、松手不跳位。
             val topAddAction = if (favoritesMode) onAddFavorite else addPinned
             val railSlotHeight = (baseBoardHeightDp / 4f).dp
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .offset {
+                        val dropPx = panelExpansion?.let {
+                            it.visualDropDp * density
+                        } ?: 0f
+                        IntOffset(0, -dropPx.roundToInt())
+                    }
                     .testTag("clipboard-actions-rail"),
-                verticalArrangement = if (isPanelExpanded) Arrangement.Bottom else Arrangement.Top,
+                verticalArrangement = Arrangement.Bottom,
             ) {
                 val railItemModifier: ColumnScope.() -> Modifier = {
-                    if (isPanelExpanded) Modifier.height(railSlotHeight).fillMaxWidth()
-                    else Modifier.weight(1f).fillMaxWidth()
+                    Modifier.height(railSlotHeight).fillMaxWidth()
                 }
                 ClipboardRailButton(
                     icon = if (reorderingFavorites) Icons.Default.Close else com.kingzcheung.xime.keyboard.ToolbarButton.CLIPBOARD.icon,
@@ -1229,10 +1412,14 @@ internal fun ClipboardBoardView(
             val card = anchor.card
             val favorited = favoritesMode || isFavorited(card)
             val actions = buildList {
-                if (!favoritesMode || onFavoritePinsChange != null) {
+                if (!favoritesMode || onFavoritePinsChange != null || onToggleFavoritePinKey != null) {
                     add(LongPressMenuEntry(Icons.Default.PushPin, if (card.key in activePins) "取消固定" else "固定") {
                         haptic()
-                        activeOnPinsChange(if (card.key in activePins) activePins - card.key else activePins + card.key)
+                        if (favoritesMode && onToggleFavoritePinKey != null) {
+                            onToggleFavoritePinKey(card.key)
+                        } else {
+                            activeOnPinsChange(if (card.key in activePins) activePins - card.key else activePins + card.key)
+                        }
                     })
                 }
                 val isSensitiveText = !favoritesMode && card is ClipboardCard.Text && card.item.sensitive
@@ -1289,13 +1476,19 @@ internal fun ClipboardBoardView(
                     haptic(); selecting = true; selected = setOf(card.key)
                 })
                 add(LongPressMenuEntry(Icons.Default.DeleteOutline, "删除", colors.error) {
-                    haptic(); deleteAnchor = anchor.position; deleting = listOf(card)
+                    haptic()
+                    clearingAll = false
+                    clearingCategoryLabel = null
+                    deleteMenuWidthPx = lastItemMenuWidthPx
+                    deleteAnchor = anchor.position
+                    deleting = listOf(card)
                 })
             }
             keyboardMenuEntries[0] = actions
             LongPressMenuOverlay(anchor.position.bounds, anchor.position.occupied,
                 onDismiss = { itemMenu = null }, menuItems = actions, highlightCorner = anchor.position.corner,
-                focusedIndex = menuFocus.takeIf { keyboard?.active == true })
+                focusedIndex = menuFocus.takeIf { keyboard?.active == true },
+                onMeasuredWidth = { lastItemMenuWidthPx = it })
         }
         if (menu) {
             val actions = buildList {
@@ -1329,11 +1522,18 @@ internal fun ClipboardBoardView(
                     if (on) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank, "上屏后自动关闭剪贴板",
                     tag = "clipboard-close-after-paste") { haptic(); onCloseAfterPasteChange(!on) }) }
                 if (!favoritesMode) {
-                    add(CompactActionMenuEntry(Icons.Default.DeleteOutline, "清空未固定", colors.error,
-                        enabled = all.any { it.key !in pins }, tag = "clipboard-clear") {
+                    val activeFilter = (tab as? ClipboardTab.Category)?.filter ?: ClipboardFilter.ALL
+                    val isCategoryScoped = activeFilter != ClipboardFilter.ALL
+                    val clearTargets = if (isCategoryScoped) cards.filterNot { it.key in pins } else all.filterNot { it.key in pins }
+                    val clearLabel = if (isCategoryScoped) "清空「${activeFilter.label}」未固定" else "清空未固定"
+                    add(CompactActionMenuEntry(Icons.Default.DeleteOutline, clearLabel, colors.error,
+                        enabled = clearTargets.isNotEmpty(), tag = "clipboard-clear") {
                         haptic()
-                        deleteAnchor = moreAnchor; clearingAll = onClearUnpinned != null
-                        deleting = all.filterNot { it.key in pins }
+                        deleteAnchor = moreAnchor
+                        clearingAll = !isCategoryScoped && onClearUnpinned != null
+                        clearingCategoryLabel = if (isCategoryScoped) activeFilter.label else null
+                        deleteMenuWidthPx = null
+                        deleting = clearTargets
                     })
                 }
             }
@@ -1345,16 +1545,19 @@ internal fun ClipboardBoardView(
             val imageCount = records.count { it is ClipboardCard.Image }
             // Clearing all counts the whole unfixed history, including pages not read yet.
             val textCount = if (clearingAll && unpinnedTextTotal >= 0) unpinnedTextTotal else records.size - imageCount
+            val catPrefix = clearingCategoryLabel?.let { "「$it」中 " }.orEmpty()
             val title = when {
-                imageCount == 0 -> "删除 $textCount 条文本记录？"
-                textCount == 0 -> "删除 $imageCount 条图片记录？"
-                else -> "删除 $textCount 条文本和 $imageCount 条图片记录？"
+                imageCount == 0 -> "删除 ${catPrefix}$textCount 条文本记录？"
+                textCount == 0 -> "删除 ${catPrefix}$imageCount 条图片记录？"
+                else -> "删除 ${catPrefix}$textCount 条文本和 $imageCount 条图片记录？"
             }
             val actions = listOf(
                 CompactActionMenuEntry(Icons.Default.DeleteOutline, "删除", colors.error, tag = "clipboard-confirm-delete") {
                     haptic()
                     val clearAll = clearingAll && onClearUnpinned != null
                     clearingAll = false
+                    clearingCategoryLabel = null
+                    deleteMenuWidthPx = null
                     val keys = records.mapTo(mutableSetOf()) { it.key }
                     removing = removing + keys
                     if (favoritesMode) {
@@ -1369,9 +1572,11 @@ internal fun ClipboardBoardView(
             )
             // Same anchored card as the record actions, in the same place, at full touch size.
             if (itemMenu == null) keyboardMenuEntries[0] = actions
-            LongPressMenuOverlay(deleteAnchor.bounds, deleteAnchor.occupied, onDismiss = { deleting = null; clearingAll = false },
+            LongPressMenuOverlay(deleteAnchor.bounds, deleteAnchor.occupied,
+                onDismiss = { deleting = null; clearingAll = false; clearingCategoryLabel = null; deleteMenuWidthPx = null },
                 menuItems = actions, title = title, focusedIndex = menuFocus.takeIf { keyboard?.active == true },
                 highlightCorner = deleteAnchor.corner,
+                preferredWidthPx = deleteMenuWidthPx,
                 message = if (imageCount > 0) "只移除剪贴板记录，保留原始图片。" else null,
                 tag = "clipboard-delete-menu", surfaceTag = "clipboard-board-action-card")
         }
@@ -1392,6 +1597,35 @@ private fun CompactClipboardFilter(label: String, isSelected: Boolean, onClick: 
         Text(label, color = if (isSelected) colors.onSecondaryContainer else colors.onSurfaceVariant,
             fontSize = 13.sp, lineHeight = 18.sp, fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1)
+    }
+}
+
+@Composable
+private fun CompactClipboardSearchChip(query: String, onClear: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val glass = LocalKeyboardInputPreferences.current.frostedGlass
+    val fg = colors.onSecondaryContainer
+    Row(
+        modifier
+            .heightIn(min = PanelCategoryHeight)
+            .clip(RoundedCornerShape(6.dp))
+            .background(frostedKeyColor(colors.secondaryContainer, colors.onSurface, glass))
+            .semantics { selected = true }
+            .clickable(role = Role.Button, onClickLabel = "清除搜索", onClick = onClear)
+            .padding(horizontal = 6.dp, vertical = PanelCategoryVerticalPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(15.dp), tint = fg)
+        Text(
+            text = query,
+            color = fg,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+        Icon(Icons.Default.Close, contentDescription = "清除搜索", modifier = Modifier.size(14.dp), tint = fg.copy(alpha = 0.8f))
     }
 }
 
@@ -1419,8 +1653,8 @@ private fun ClipboardRecordCard(
     BoxWithConstraints(modifier.fillMaxWidth()
         .then(if (previewHeight != null) Modifier.height(previewHeight) else Modifier)
         .clip(shape)
-        .background(frostedKeyColor(if (highlighted) colors.secondaryContainer else clipboardCardColor(),
-            colors.onSurface, glass))
+        // 与拆字内容框保持同一背景色（MaterialTheme.colorScheme.surface）。
+        .background(if (highlighted) colors.secondaryContainer else colors.surface)
         // 黑白主题深色是纯黑底：卡片不铺灰，靠描边看出边界（与设置页卡片的 idleBorderAlpha 一致，#82）。
         // 液态玻璃：没选中的卡片用按键同款细亮边代替淡描边；选中、键盘焦点的 2dp 强调色描边不变。
         .then(
@@ -1486,8 +1720,16 @@ private fun ClipboardRecordCard(
                     else Modifier.fillMaxSize())
             }
         }
-        if (pinned) ClipboardCardBadge(Icons.Default.Lock, "已固定",
-            Modifier.align(if (oneLine) Alignment.CenterEnd else Alignment.TopEnd).padding(4.dp), "clipboard-pin:${card.key}")
+        if (pinned) Icon(
+            imageVector = Icons.Default.PushPin,
+            contentDescription = "已固定",
+            tint = colors.onSurfaceVariant.copy(alpha = 0.78f),
+            modifier = Modifier
+                .align(if (oneLine) Alignment.CenterEnd else Alignment.TopEnd)
+                .padding(6.dp)
+                .size(15.dp)
+                .testTag("clipboard-pin:${card.key}"),
+        )
         if (selecting) {
             ClipboardCardBadge(if (chosen) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
                 if (chosen) "已选" else "未选", Modifier.align(Alignment.TopStart).padding(4.dp)

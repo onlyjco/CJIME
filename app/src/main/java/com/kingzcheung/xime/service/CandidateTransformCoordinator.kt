@@ -195,11 +195,11 @@ internal class CandidateTransformCoordinator(private val service: XimeInputMetho
         return when (outcome) {
             is CandidateTransformOutcome.NoResponse -> {
                 failureCircuit.record(runtime, false)
-                logTransform("QWERTY", pluginId, inputText, "no-intervention", 0)
+                logTransform("QWERTY", pluginId, inputText.length, "no-intervention", 0)
                 null
             }
             is CandidateTransformOutcome.Failed -> {
-                logTransform("QWERTY", pluginId, inputText, "failed", 0)
+                logTransform("QWERTY", pluginId, inputText.length, "failed", 0)
                 if (failureCircuit.record(runtime, true)) {
                     FileLogger.w(
                         XimeInputMethodService.TAG,
@@ -211,7 +211,7 @@ internal class CandidateTransformCoordinator(private val service: XimeInputMetho
             is CandidateTransformOutcome.Success -> {
                 failureCircuit.record(runtime, false)
                 val transformed = buildDisplay(outcome.items, engineCandidates)
-                logTransform("QWERTY", pluginId, inputText, "inject", transformed?.candidates?.size ?: 0)
+                logTransform("QWERTY", pluginId, inputText.length, "inject", transformed?.candidates?.size ?: 0)
                 transformed
             }
         }
@@ -257,11 +257,11 @@ internal class CandidateTransformCoordinator(private val service: XimeInputMetho
         return when (outcome) {
             is CandidateTransformOutcome.NoResponse -> {
                 failureCircuit.record(runtime, false)
-                logTransform("T9", pluginId, result.inputText, "no-intervention", 0)
+                logTransform("T9", pluginId, result.inputText.length, "no-intervention", 0)
                 null
             }
             is CandidateTransformOutcome.Failed -> {
-                logTransform("T9", pluginId, result.inputText, "failed", 0)
+                logTransform("T9", pluginId, result.inputText.length, "failed", 0)
                 if (failureCircuit.record(runtime, true)) {
                     FileLogger.w(
                         XimeInputMethodService.TAG,
@@ -284,7 +284,7 @@ internal class CandidateTransformCoordinator(private val service: XimeInputMetho
                         T9CandidateInjection(lastEngineAnchor, PluginCandidateSnapshot(text, item.comment ?: ""))
                     )
                 }
-                logTransform("T9", pluginId, result.inputText, "inject", injections.size)
+                logTransform("T9", pluginId, result.inputText.length, "inject", injections.size)
                 injections.takeIf { it.isNotEmpty() }
             }
         }
@@ -304,8 +304,8 @@ internal class CandidateTransformCoordinator(private val service: XimeInputMetho
 
     /** 诊断日志：hotPath 每键调用。调用点只传原始值（零字符串操作），
      *  isLoggable 未开启时立即返回（唯一开销是一次 int 读+比较，~1ns）。 */
-    private fun logTransform(mode: String, pluginId: String?, input: String, state: String, count: Int) {
+    private fun logTransform(mode: String, pluginId: String?, inputLen: Int, state: String, count: Int) {
         if (!Log.isLoggable(XimeInputMethodService.TAG, Log.DEBUG)) return
-        Log.d(XimeInputMethodService.TAG, "candidate_transform[$mode] plugin=$pluginId input='$input' $state=$count")
+        Log.d(XimeInputMethodService.TAG, "candidate_transform[$mode] plugin=$pluginId inputLen=$inputLen $state=$count")
     }
 }

@@ -128,35 +128,22 @@ fun MarketHubContent(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val tabIndex = pagerState.currentPage
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("扩展", modifier = Modifier.settingsSearchTitleAnchor("扩展")) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    TextButton(modifier = Modifier.testTag("market-installed"), onClick = when (tabIndex) {
-                        0 -> onNavigateToLocal
-                        1 -> onNavigateToModelLocal
-                        else -> onNavigateToPlugins
-                    }) {
-                        Text("已安装", style = MaterialTheme.typography.labelMedium)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-            )
+    KeyboardSettingsScaffold(
+        title = "扩展",
+        onBack = onBack,
+        preview = true,
+        actions = {
+            TextButton(modifier = Modifier.testTag("market-installed"), onClick = when (tabIndex) {
+                0 -> onNavigateToLocal
+                1 -> onNavigateToModelLocal
+                else -> onNavigateToPlugins
+            }) {
+                Text("已安装", style = MaterialTheme.typography.labelMedium)
+            }
         },
-    ) { padding ->
+    ) { scaffoldModifier ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = scaffoldModifier.fillMaxSize(),
         ) {
             PrimaryTabRow(selectedTabIndex = tabIndex) {
                 Tab(
@@ -242,7 +229,7 @@ private fun SchemesMarketTab(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.settingsGutterScroll(listState).fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp + LocalKeyboardPreviewInset.current),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 // 有人在市场里找双拼、14 键（B站评论 11-01）：内置的不用下载，这里写明并直接带过去选（用户 11-01 批准）。
@@ -510,7 +497,7 @@ private fun ModelsMarketTab(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.settingsGutterScroll(listState).fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp + LocalKeyboardPreviewInset.current),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when {
@@ -544,7 +531,8 @@ private fun ModelsMarketTab(
                                 item(key = "section:$sectionLabel") { MarketSectionLabel(sectionLabel) }
                                 items(group, key = { it.model.id }) { item ->
                             val (iconContainer, iconContent) = modelCategoryColors(item.model.category)
-                            MarketStoreCard(
+                                val selectedVer = uiState.resolvedSelectedVersion(item)
+                                MarketStoreCard(
                                 icon = modelCategoryIcon(item.model.category),
                                 iconContainerColor = iconContainer,
                                 iconContentColor = iconContent,
@@ -558,17 +546,17 @@ private fun ModelsMarketTab(
                                         item.model.size.ifEmpty { null }?.let { "约 $it" }
                                     }
                                     if (sizeLabel != null) {
-                                        append("  ·  $sizeLabel")
+                                        append("  |  $sizeLabel")
                                     }
                                 },
                                 versions = item.model.downloadableVersions.map { it.version },
-                                selectedVersion = uiState.selectedVersions[item.model.id]
-                                    ?: item.model.downloadableVersions.firstOrNull()?.version.orEmpty(),
+                                selectedVersion = selectedVer,
                                 onSelectVersion = { viewModel.selectVersion(item.model.id, it) },
                                 onCardClick = { onNavigateToDetail(item.model.id) },
                                 trailing = {
                                     ModelTrailingButton(
                                         item = item,
+                                        selectedVersion = selectedVer,
                                         onDownload = { viewModel.downloadModel(item.model.id) },
                                     )
                                 },
@@ -595,9 +583,14 @@ private fun ModelsMarketTab(
 @Composable
 private fun ModelTrailingButton(
     item: ModelItemState,
+    selectedVersion: String,
     onDownload: () -> Unit,
 ) {
     val downloadState = item.downloadState
+    val switchingVersion = item.isDownloaded &&
+        selectedVersion.isNotEmpty() &&
+        item.installedVersion != null &&
+        selectedVersion != item.installedVersion
     when {
         downloadState is ModelDownloadState.Downloading -> {
             Column(
@@ -623,7 +616,8 @@ private fun ModelTrailingButton(
                 Text("下载失败，重试", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
         }
-        item.isDownloaded && item.hasUpdate -> {
+        switchingVersion || (item.isDownloaded && item.hasUpdate) -> {
+            val actionLabel = if (item.hasUpdate && selectedVersion == item.model.resolvedVersion()?.version) "更新" else "切换"
             Column(horizontalAlignment = Alignment.End) {
                 Button(
                     onClick = onDownload,
@@ -636,10 +630,10 @@ private fun ModelTrailingButton(
                 ) {
                     Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("更新")
+                    Text(actionLabel)
                 }
                 Text(
-                    item.installedVersion.orEmpty(),
+                    "已装 ${item.installedVersion.orEmpty()}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.outline,
                     modifier = Modifier.padding(top = 4.dp),
@@ -1334,8 +1328,7 @@ private fun ModelDetailBody(
 ) {
     val model = item.model
     val (iconContainer, iconContent) = modelCategoryColors(model.category)
-    val selectedVersion = uiState.selectedVersions[model.id]
-        ?: model.downloadableVersions.firstOrNull()?.version.orEmpty()
+    val selectedVersion = uiState.resolvedSelectedVersion(item)
     val selectedVersionObj = model.downloadableVersions.firstOrNull { it.version == selectedVersion }
     var confirmDelete by remember { mutableStateOf(false) }
     if (confirmDelete && item.isDownloaded) ModelDeleteDialog(
@@ -1470,9 +1463,11 @@ private fun ModelDetailBody(
             }
         } else {
             items(model.downloadableVersions, key = { it.version }) { v ->
+                val isInstalledVersion = item.isDownloaded && item.installedVersion == v.version
                 ModelVersionCard(
                     version = v,
                     selected = v.version == selectedVersion,
+                    installed = isInstalledVersion,
                     onClick = { viewModel.selectVersion(model.id, v.version) },
                     trailing = {
                         ModelVersionDownloadButton(
@@ -1491,7 +1486,7 @@ private fun ModelDetailBody(
     }
 }
 
-/** 模型版本卡片内嵌下载按钮（Play Store 风格）。 */
+/** 模型版本卡片内嵌下载/切换按钮（Play Store 风格）。 */
 @Composable
 private fun ModelVersionDownloadButton(
     item: ModelItemState,
@@ -1499,8 +1494,12 @@ private fun ModelVersionDownloadButton(
     onDownload: () -> Unit,
 ) {
     val downloadState = item.downloadState
+    val isInstalledVersion = item.isDownloaded && item.installedVersion == version.version
+    val isDownloadingAny = downloadState is ModelDownloadState.Downloading
+    val isDownloadingThis = isDownloadingAny &&
+        (item.downloadingVersion == null || item.downloadingVersion == version.version)
     when {
-        downloadState is ModelDownloadState.Downloading -> {
+        isDownloadingThis -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(6.dp))
@@ -1512,16 +1511,24 @@ private fun ModelVersionDownloadButton(
             }
         }
 
+        isDownloadingAny -> {
+            Text(
+                if (isInstalledVersion) "已安装" else "等待中",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+            )
+        }
+
         downloadState is ModelDownloadState.Error -> {
             TextButton(onClick = onDownload) {
                 Text("重试", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
         }
 
-        item.isDownloaded -> Text(
+        isInstalledVersion -> Text(
             "已安装",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.outline,
+            color = MaterialTheme.colorScheme.primary,
         )
 
         else -> Button(
@@ -1533,7 +1540,7 @@ private fun ModelVersionDownloadButton(
             ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
         ) {
-            Text("下载", style = MaterialTheme.typography.labelSmall)
+            Text(if (item.isDownloaded) "切换" else "下载", style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -1542,13 +1549,14 @@ private fun ModelVersionDownloadButton(
 private fun ModelVersionCard(
     version: ModelVersion,
     selected: Boolean,
+    installed: Boolean = false,
     onClick: () -> Unit,
     trailing: @Composable () -> Unit = {},
 ) {
-    val containerColor = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
+    val containerColor = when {
+        installed -> MaterialTheme.colorScheme.primaryContainer
+        selected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1568,14 +1576,14 @@ private fun ModelVersionCard(
                     "${version.version}",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    color = if (installed) MaterialTheme.colorScheme.onPrimaryContainer
                     else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                if (selected) {
+                if (installed) {
                     Icon(
                         Icons.Default.Check,
-                        contentDescription = "当前版本",
+                        contentDescription = "已安装版本",
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(16.dp),
                     )
@@ -1665,7 +1673,7 @@ internal fun pluginCategoryColors(pluginType: String): Pair<Color, Color> {
 
 internal fun pluginCategoryLabel(pluginType: String): String = when (pluginType) {
     "emoji" -> "表情"
-    "speech" -> "语音转文本"
+    "speech" -> "语音输入"
     "prediction" -> "智能预测"
     "clipboard_sync" -> "剪贴板同步"
     "tool" -> "工具"
@@ -1845,7 +1853,7 @@ fun PluginDetailContent(
 internal fun retiredPluginNote(id: String): String = when (id.substringAfterLast('.')) {
     "ai_translate" -> "已不再提供：翻译已并入「AI 改写」，可以卸载。键盘上方的翻译栏是插件市场里的「翻译」"
     "ai_write" -> "已并入「AI 改写」，可以卸载"
-    "online_asr" -> "已内置：语音转文本 › 在线语音，可以卸载"
+    "online_asr" -> "已内置：语音输入 › 在线语音，可以卸载"
     "typing_stats" -> "已内置：打字统计，可以卸载"
     "kaomoji" -> "已内置：颜文字键盘，可以卸载"
     else -> "已不再提供，可以卸载"

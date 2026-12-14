@@ -23,4 +23,12 @@ class ClipboardPreviewTextTest {
         val preview = clipboardPreviewText(text)
         assertEquals("a".repeat(CLIPBOARD_PREVIEW_CHARS - 1) + "…", preview)
     }
+
+    @Test fun whitespaceAndNewlineItemsShowVisibleMarkers() {
+        assertEquals("↵ 换行", clipboardPreviewText("\n"))
+        assertEquals("↵ 换行", clipboardPreviewText("\r\n"))
+        assertEquals("↵ 换行 ×3", clipboardPreviewText("\n\n\n"))
+        assertEquals("␣ 空格", clipboardPreviewText(" "))
+        assertEquals("␣ 空白 ×3", clipboardPreviewText("   "))
+    }
 }

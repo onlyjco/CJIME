@@ -221,6 +221,15 @@ class TypingStatsData {
 
     fun overallSpeed(): Long? = speedOf(total[Day.ACTIVE_CHARS], total[Day.ACTIVE_MS])
 
+    /** 展示用的最快纪录：绝不低于今天速度、总平均速度或任一输入方式的平均速度，避免出现「速度比最快还高」的倒挂。 */
+    fun displayBestSpeed(today: Int): Long {
+        var best = bestSpeed
+        speed(today)?.let { if (it > best) best = it }
+        overallSpeed()?.let { if (it > best) best = it }
+        combos.values.forEach { combo -> combo.speed()?.let { if (it > best) best = it } }
+        return best
+    }
+
     /** 平均码长：一个字按几下键（不算删除键）。字太少时返回 null。 */
     fun keysPerChar(): Double? {
         val chars = total[Day.KEY_CHARS]
@@ -274,6 +283,10 @@ class TypingStatsData {
         const val MAX_COMBOS = 64
 
         fun speedOf(chars: Long, ms: Long): Long? = if (ms < 30_000 || chars <= 0) null else chars * 60_000 / ms
+
+        /** 单段连续打字速度：达到 [minMs] 与 [minChars] 即可结算，避免与 [speedOf] 的 30 秒门槛冲突。 */
+        fun burstSpeedOf(chars: Long, ms: Long, minMs: Long = 20_000L, minChars: Long = 20L): Long? =
+            if (ms < minMs || chars < minChars) null else chars * 60_000 / ms
 
         internal fun ratio(part: Long, whole: Long, minWhole: Long): Double? =
             if (whole < minWhole) null else part.toDouble() / whole

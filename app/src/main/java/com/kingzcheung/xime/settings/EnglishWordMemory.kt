@@ -6,14 +6,13 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * 个人英文词记忆（中文 26 键手打回车、`cyime_english` 方案以及英文直输模式的生词观察/转正共用）：
  * - [FILE_NAME] (`cyime_en_memory.txt`)：常驻个人英文词库，保留原样大小写，参与英文点按补全与滑行解码。
- * - [OBSERVED_FILE_NAME] (`cyime_en_observed.txt`)：首次手打生词的观察池（最多 [MAX_OBSERVED] 条），
- *   观察期即可参与点按补全；若再次手打或点选补全上屏则立刻转正进入常驻词库（与滑行）。
- * - [DEMOTED_FILE_NAME] (`cyime_en_demoted.txt`)：中文 26 键长按降权的内置英文词。
+ * - 纯内存观察池（最多 [MAX_OBSERVED] 条，不落盘）：首次手打生词暂存内存防误触；
+ *   再次手打或点选补全上屏即转正写入 [FILE_NAME]，重启进程自动清空，不再产生额外磁盘文件。
+ * - [DEMOTED_FILE_NAME] (`cyime_en_demoted.txt`)：长按降权的内置英文词。
  */
 object EnglishWordMemory {
     const val FILE_NAME = "cyime_en_memory.txt"
     const val FREQ_FILE_NAME = "cyime_en_memory_freq.txt"
-    const val OBSERVED_FILE_NAME = "cyime_en_observed.txt"
 
     /**
      * Dictionary English words the user long-press deleted in Chinese 26 keys (2026-11-13: 删不掉的英文首选). They
@@ -34,15 +33,19 @@ object EnglishWordMemory {
     enum class RenameResult { SAVED, UNCHANGED, INVALID, NOT_FOUND }
 
     private data class FileStamp(val exists: Boolean, val length: Long, val modified: Long)
+    private data class FreqEntry(val display: String, val count: Int)
 
     private val revisionCounter = AtomicLong(0L)
     private var cachedDirPath: String? = null
     private var memoryStamp: FileStamp? = null
-    private var observedStamp: FileStamp? = null
+    private var demotedStamp: FileStamp? = null
+    private var freqStamp: FileStamp? = null
     private val memoryWords = ArrayList<String>()
     private val observedWords = ArrayList<String>()
+    private val demotedWords = HashSet<String>()
+    private val freqEntries = LinkedHashMap<String, FreqEntry>()
     private var memoryDirty = false
-    private var observedDirty = false
+    private var freqDirty = false
 
     fun revision(): Long = revisionCounter.get()
 
@@ -52,6 +55,9 @@ object EnglishWordMemory {
 
     /** 候选栏长按允许进入「点击修改」的英文词：含内置词库短小写词（如 api -> API）以及带数字后缀的英文词。 */
     fun isEditableCandidate(text: String): Boolean = STORED.matches(text)
+
+    /** 英文直输模式长按可降权/遗忘的纯英文词（不含带空格的拆词建议或标点）。 */
+    fun isDemotable(text: String): Boolean = WORD.matches(text)
 
     /** 英文直输模式可进入观察池的词：含大写（AI/UI/Gemini）或 3 个字母及以上。 */
     internal fun isObservable(text: String): Boolean =
@@ -66,38 +72,75 @@ object EnglishWordMemory {
     private fun ensureLoaded(rimeDir: File) {
         val key = dirKey(rimeDir)
         val memFile = File(rimeDir, FILE_NAME)
-        val obsFile = File(rimeDir, OBSERVED_FILE_NAME)
+        val demFile = File(rimeDir, DEMOTED_FILE_NAME)
+        val freqFile = File(rimeDir, FREQ_FILE_NAME)
         val curMemStamp = stampOf(memFile)
-        val curObsStamp = stampOf(obsFile)
+        val curDemStamp = stampOf(demFile)
+        val curFreqStamp = stampOf(freqFile)
         if (cachedDirPath != key) {
             cachedDirPath = key
             memoryWords.clear()
             observedWords.clear()
+            demotedWords.clear()
+            freqEntries.clear()
             if (memFile.isFile) {
                 runCatching { memoryWords.addAll(compactByLowercase(memFile.readLines(), MAX_WORDS)) }
             }
-            if (obsFile.isFile) {
-                runCatching { observedWords.addAll(compactByLowercase(obsFile.readLines(), MAX_OBSERVED)) }
+            if (demFile.isFile) {
+                runCatching {
+                    demFile.forEachLine { line ->
+                        val w = line.trim().lowercase()
+                        if (w.isNotEmpty()) demotedWords.add(w)
+                    }
+                }
             }
+            freqEntries.putAll(readFreqEntries(freqFile))
             memoryStamp = curMemStamp
-            observedStamp = curObsStamp
+            demotedStamp = curDemStamp
+            freqStamp = curFreqStamp
             memoryDirty = false
-            observedDirty = false
+            freqDirty = false
             return
         }
         if (!memoryDirty && memoryStamp != curMemStamp) {
+            val prevLower = memoryWords.mapTo(HashSet()) { it.lowercase() }
             memoryWords.clear()
             if (memFile.isFile) {
                 runCatching { memoryWords.addAll(compactByLowercase(memFile.readLines(), MAX_WORDS)) }
             }
+            val nextLower = memoryWords.mapTo(HashSet()) { it.lowercase() }
+            if (nextLower.isEmpty()) {
+                observedWords.clear()
+            }
+            val removedKeys = prevLower - nextLower
+            if (removedKeys.isNotEmpty()) {
+                observedWords.removeAll { it.lowercase() in removedKeys }
+                var freqChanged = false
+                removedKeys.forEach { k ->
+                    if (freqEntries.remove(k) != null) freqChanged = true
+                }
+                if (freqChanged) {
+                    persistNow(rimeDir, memory = false, freq = true)
+                }
+            }
             memoryStamp = curMemStamp
         }
-        if (!observedDirty && observedStamp != curObsStamp) {
-            observedWords.clear()
-            if (obsFile.isFile) {
-                runCatching { observedWords.addAll(compactByLowercase(obsFile.readLines(), MAX_OBSERVED)) }
+        if (demotedStamp != curDemStamp) {
+            demotedWords.clear()
+            if (demFile.isFile) {
+                runCatching {
+                    demFile.forEachLine { line ->
+                        val w = line.trim().lowercase()
+                        if (w.isNotEmpty()) demotedWords.add(w)
+                    }
+                }
             }
-            observedStamp = curObsStamp
+            demotedStamp = curDemStamp
+        }
+        if (!freqDirty && freqStamp != curFreqStamp) {
+            freqEntries.clear()
+            freqEntries.putAll(readFreqEntries(freqFile))
+            freqStamp = curFreqStamp
         }
     }
 
@@ -125,7 +168,7 @@ object EnglishWordMemory {
                     if (memIdx != memoryWords.lastIndex || chosen != existing) {
                         memoryWords.removeAt(memIdx)
                         memoryWords.add(chosen)
-                        persistNow(rimeDir, memory = true, observed = false)
+                        persistNow(rimeDir, memory = true)
                         revisionCounter.incrementAndGet()
                     }
                     bumpFrequency(rimeDir, chosen)
@@ -136,13 +179,12 @@ object EnglishWordMemory {
                     observedWords.removeAt(obsIdx)
                     memoryWords.add(text)
                     while (memoryWords.size > MAX_WORDS) memoryWords.removeAt(0)
-                    persistNow(rimeDir, memory = true, observed = true)
+                    persistNow(rimeDir, memory = true)
                     revisionCounter.incrementAndGet()
                     bumpFrequency(rimeDir, text)
                 } else {
                     observedWords.add(text)
                     while (observedWords.size > MAX_OBSERVED) observedWords.removeAt(0)
-                    persistNow(rimeDir, memory = false, observed = true)
                 }
             }
             return
@@ -150,8 +192,7 @@ object EnglishWordMemory {
         ensureLoaded(rimeDir)
         val idx = memoryWords.indexOfFirst { it.equals(text, ignoreCase = true) }
         val sameTail = memoryWords.lastOrNull() == text
-        val removedObs = observedWords.removeAll { it.equals(text, ignoreCase = true) }
-        if (removedObs) observedDirty = true
+        observedWords.removeAll { it.equals(text, ignoreCase = true) }
         if (!sameTail) {
             if (idx >= 0) memoryWords.removeAt(idx)
             memoryWords.add(text)
@@ -169,17 +210,21 @@ object EnglishWordMemory {
 
     /**
      * 英文直输手打结束一个词（空格/回车/标点）：
-     * - 内置词库已有的全小写常用词跳过；
-     * - 已经在常驻库中则更新近用顺位；
+     * - 内置词库已有的词记录使用频次与近用顺位（不写入自定义词表，但补全时优先靠前，保留手动大写如 Meta）；
+     * - 已经在常驻库中则更新近用顺位与频次；
      * - 在观察池中见过的词直接转正进入常驻库并刷新版本；
      * - 首次见到的生词写入观察池（不阻塞写盘，待后台 flush 或转正时持久化）。
      */
     @Synchronized
     fun recordTypedWord(rimeDir: File, text: String, builtinKnown: Boolean = false): RecordOutcome {
         if (!isObservable(text)) return RecordOutcome.IGNORED
-        val hasInternalUpper = text.drop(1).any(Char::isUpperCase)
-        if (builtinKnown && !hasInternalUpper) return RecordOutcome.IGNORED
         ensureLoaded(rimeDir)
+        val hasInternalUpper = text.drop(1).any(Char::isUpperCase)
+        if (builtinKnown && !hasInternalUpper) {
+            undemote(rimeDir, text)
+            bumpFrequency(rimeDir, text, persistImmediately = false)
+            return RecordOutcome.REFRESHED
+        }
 
         val memIdx = memoryWords.indexOfFirst { it.equals(text, ignoreCase = true) }
         if (memIdx >= 0) {
@@ -192,6 +237,7 @@ object EnglishWordMemory {
                 if (chosen != existing) revisionCounter.incrementAndGet()
             }
             undemote(rimeDir, chosen)
+            bumpFrequency(rimeDir, chosen, persistImmediately = false)
             return RecordOutcome.REFRESHED
         }
 
@@ -201,7 +247,7 @@ object EnglishWordMemory {
             val chosen = preferCasing(text, existing)
             memoryWords.add(chosen)
             while (memoryWords.size > MAX_WORDS) memoryWords.removeAt(0)
-            persistNow(rimeDir, memory = true, observed = true)
+            persistNow(rimeDir, memory = true)
             undemote(rimeDir, chosen)
             revisionCounter.incrementAndGet()
             return RecordOutcome.PROMOTED
@@ -209,7 +255,6 @@ object EnglishWordMemory {
 
         observedWords.add(text)
         while (observedWords.size > MAX_OBSERVED) observedWords.removeAt(0)
-        observedDirty = true
         return RecordOutcome.OBSERVED
     }
 
@@ -243,7 +288,7 @@ object EnglishWordMemory {
             val chosen = preferCasing(text, existing)
             memoryWords.add(chosen)
             while (memoryWords.size > MAX_WORDS) memoryWords.removeAt(0)
-            persistNow(rimeDir, memory = true, observed = true)
+            persistNow(rimeDir, memory = true)
             undemote(rimeDir, chosen)
             bumpFrequency(rimeDir, chosen)
             revisionCounter.incrementAndGet()
@@ -254,21 +299,26 @@ object EnglishWordMemory {
         if (!builtinKnown || hasInternalUpper) {
             memoryWords.add(text)
             while (memoryWords.size > MAX_WORDS) memoryWords.removeAt(0)
-            persistNow(rimeDir, memory = true, observed = false)
+            persistNow(rimeDir, memory = true)
             undemote(rimeDir, text)
             bumpFrequency(rimeDir, text)
             revisionCounter.incrementAndGet()
             return RecordOutcome.PROMOTED
         }
-        return RecordOutcome.IGNORED
+        undemote(rimeDir, text)
+        bumpFrequency(rimeDir, text)
+        return RecordOutcome.REFRESHED
     }
 
-    /** 点按英文前缀补全：先返回常驻库匹配词，再返回观察池匹配词（均按最近使用优先）。 */
+    /**
+     * 点按英文前缀补全：默认仅返回已转正的常驻个人词（[includeObserved] 为 false），
+     * 避免单次手滑拼错进入观察池后立刻污染候选推荐或阻断拼写纠错；均按最近使用优先。
+     */
     @Synchronized
-    fun completions(rimeDir: File, prefix: String, limit: Int): List<String> {
+    fun completions(rimeDir: File, prefix: String, limit: Int, includeObserved: Boolean = false): List<String> {
         if (prefix.isEmpty() || limit <= 0) return emptyList()
         ensureLoaded(rimeDir)
-        if (memoryWords.isEmpty() && observedWords.isEmpty()) return emptyList()
+        if (memoryWords.isEmpty() && (!includeObserved || observedWords.isEmpty())) return emptyList()
         val seen = HashSet<String>()
         val result = ArrayList<String>(limit)
         fun collectFrom(source: List<String>) {
@@ -283,8 +333,80 @@ object EnglishWordMemory {
             }
         }
         collectFrom(memoryWords)
-        if (result.size < limit) collectFrom(observedWords)
+        if (includeObserved && result.size < limit) collectFrom(observedWords)
         return result
+    }
+
+    /**
+     * 最近/高频使用过的英文词补全（涵盖内置词库已打过的词，如 Meta、meeting）：
+     * 按最近使用优先，自动跳过已降权词，保留记录的大小写（如手动打过的 Meta）。
+     */
+    @Synchronized
+    fun frequentCompletions(
+        rimeDir: File,
+        prefix: String,
+        limit: Int,
+        isBuiltinWord: ((String) -> Boolean)? = null,
+    ): List<String> {
+        if (prefix.isEmpty() || limit <= 0) return emptyList()
+        ensureLoaded(rimeDir)
+        if (freqEntries.isEmpty()) return emptyList()
+        val memoryLower = if (isBuiltinWord != null) memoryWords.mapTo(HashSet()) { it.lowercase() } else null
+        val entries = ArrayList<Map.Entry<String, FreqEntry>>(freqEntries.entries)
+        val seen = HashSet<String>()
+        val result = ArrayList<String>(limit)
+        for (i in entries.lastIndex downTo 0) {
+            val (key, entry) = entries[i]
+            if (entry.count <= 0 || key in demotedWords) continue
+            if (!entry.display.startsWith(prefix, ignoreCase = true)) continue
+            // 仅放行内置词库已有词或仍留在 cyime_en_memory.txt 中的自造词，防止外部删词后借频次文件复活。
+            if (isBuiltinWord != null && memoryLower != null && key !in memoryLower && !isBuiltinWord(entry.display)) {
+                continue
+            }
+            val formatted = formatCompletionCase(entry.display, prefix)
+            if (seen.add(formatted.lowercase())) {
+                result.add(formatted)
+                if (result.size >= limit) break
+            }
+        }
+        return result
+    }
+
+    /** 清理内存观察池中的指定错词（例如该词已被空格/标点自动纠错替换，绝不应留在观察池中）。 */
+    @Synchronized
+    fun discardObserved(rimeDir: File, text: String): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        ensureLoaded(rimeDir)
+        return observedWords.removeAll { it.equals(clean, ignoreCase = true) }
+    }
+
+    /** 返回全部已转正的个人英文词快照（最近使用在前），供 App「词库 -> 英文词库」页面安全浏览与管理。 */
+    @Synchronized
+    fun allWords(rimeDir: File): List<String> {
+        ensureLoaded(rimeDir)
+        return memoryWords.asReversed().toList()
+    }
+
+    /** 在词库管理页手动添加英文自造词（允许 2~40 位字母及可选数字后缀，直接进入常驻库）。 */
+    @Synchronized
+    fun addWord(rimeDir: File, rawText: String): RenameResult {
+        val clean = rawText.trim()
+        if (!STORED.matches(clean)) return RenameResult.INVALID
+        val lettersOnly = clean.trimEnd { it in '0'..'9' }
+        val valid = lettersOnly.any(Char::isUpperCase) || lettersOnly.length >= 3 || clean.length > lettersOnly.length
+        if (!valid) return RenameResult.INVALID
+        ensureLoaded(rimeDir)
+        val existingIdx = memoryWords.indexOfFirst { it.equals(clean, ignoreCase = true) }
+        if (existingIdx >= 0 && memoryWords[existingIdx] == clean) return RenameResult.UNCHANGED
+        if (existingIdx >= 0) memoryWords.removeAt(existingIdx)
+        memoryWords.add(clean)
+        while (memoryWords.size > MAX_WORDS) memoryWords.removeAt(0)
+        observedWords.removeAll { it.equals(clean, ignoreCase = true) }
+        persistNow(rimeDir, memory = true)
+        undemote(rimeDir, clean)
+        revisionCounter.incrementAndGet()
+        return RenameResult.SAVED
     }
 
     private fun formatCompletionCase(stored: String, typedPrefix: String): String = when {
@@ -314,10 +436,10 @@ object EnglishWordMemory {
     fun flush(rimeDir: File) {
         val key = dirKey(rimeDir)
         if (cachedDirPath != key) return
-        persistNow(rimeDir, memory = memoryDirty, observed = observedDirty)
+        persistNow(rimeDir, memory = memoryDirty, freq = freqDirty)
     }
 
-    private fun persistNow(rimeDir: File, memory: Boolean, observed: Boolean) {
+    private fun persistNow(rimeDir: File, memory: Boolean, freq: Boolean = false) {
         if (memory) {
             val memFile = File(rimeDir, FILE_NAME)
             runCatching {
@@ -326,12 +448,12 @@ object EnglishWordMemory {
                 memoryDirty = false
             }
         }
-        if (observed) {
-            val obsFile = File(rimeDir, OBSERVED_FILE_NAME)
+        if (freq) {
+            val freqFile = File(rimeDir, FREQ_FILE_NAME)
             runCatching {
-                write(obsFile, observedWords)
-                observedStamp = stampOf(obsFile)
-                observedDirty = false
+                writeFreqEntries(freqFile, freqEntries)
+                freqStamp = stampOf(freqFile)
+                freqDirty = false
             }
         }
     }
@@ -366,7 +488,7 @@ object EnglishWordMemory {
             memoryWords.add(token)
             while (memoryWords.size > MAX_WORDS) memoryWords.removeAt(0)
         }
-        persistNow(rimeDir, memory = true, observed = false)
+        persistNow(rimeDir, memory = true)
         revisionCounter.incrementAndGet()
         undemote(rimeDir, token)
     }
@@ -394,6 +516,21 @@ object EnglishWordMemory {
 
     /** A word, maybe with digits, right at the end: not glued to more letters or digits in front. */
     private val TYPED = Regex("(?<![A-Za-z0-9])[A-Za-z]{2,40}[0-9]{0,12}$")
+    /** 已降权/遗忘的内置英文词集合（全小写，供英文直输过滤补全与纠错候选）。 */
+    @Synchronized
+    fun demotedSet(rimeDir: File): Set<String> {
+        ensureLoaded(rimeDir)
+        return if (demotedWords.isEmpty()) emptySet() else HashSet(demotedWords)
+    }
+
+    /** 是否处于当前进程的纯内存生词观察池（出现过一次的生词降低自动改写倾向，仅提示不自动替换）。 */
+    @Synchronized
+    fun isObserved(rimeDir: File, text: String): Boolean {
+        if (text.isEmpty()) return false
+        ensureLoaded(rimeDir)
+        return observedWords.any { it.equals(text, ignoreCase = true) }
+    }
+
     /** Long-press delete of a dictionary English word: it stays typable, behind the first four candidates. */
     @Synchronized
     fun demote(rimeDir: File, text: String): Boolean {
@@ -410,6 +547,8 @@ object EnglishWordMemory {
             if (word !in lines) {
                 if (lines.size >= MAX_WORDS) write(file, (lines + word).takeLast(MAX_WORDS)) else file.appendText("$word\n")
             }
+            demotedWords.add(word)
+            demotedStamp = stampOf(file)
             true
         }.getOrDefault(false)
     }
@@ -422,7 +561,11 @@ object EnglishWordMemory {
         runCatching {
             val lines = file.readLines().map { it.trim() }
             val kept = lines.filter { it.isNotEmpty() && !it.equals(text, ignoreCase = true) }
-            if (kept.size != lines.size) write(file, kept)
+            if (kept.size != lines.size) {
+                write(file, kept)
+                demotedWords.remove(text.lowercase())
+                demotedStamp = stampOf(file)
+            }
         }
     }
 
@@ -443,78 +586,90 @@ object EnglishWordMemory {
             observedWords.any { it.equals(text, ignoreCase = true) }
         val removedFreq = if (hasOtherCasing) false else clearFrequency(rimeDir, text)
         if (!removedMem && !removedObs && !removedFreq) return false
-        persistNow(rimeDir, memory = removedMem, observed = removedObs)
+        persistNow(rimeDir, memory = removedMem)
         if (removedMem) revisionCounter.incrementAndGet()
         return true
     }
 
-    private fun readFrequencies(file: File): LinkedHashMap<String, Int> {
-        val map = LinkedHashMap<String, Int>()
+    private fun readFreqEntries(file: File): LinkedHashMap<String, FreqEntry> {
+        val map = LinkedHashMap<String, FreqEntry>()
         if (!file.isFile) return map
         runCatching {
             file.forEachLine { line ->
                 val tab = line.indexOf('\t')
                 if (tab <= 0) return@forEachLine
-                val key = line.substring(0, tab).trim().lowercase()
+                val display = line.substring(0, tab).trim()
+                val key = display.lowercase()
                 val count = line.substring(tab + 1).trim().toIntOrNull() ?: return@forEachLine
-                if (STORED.matches(key) && count > 0) map[key] = count.coerceAtMost(999)
+                if (STORED.matches(display) && count > 0) {
+                    val prev = map.remove(key)
+                    val chosenDisplay = if (prev != null) preferCasing(display, prev.display) else display
+                    map[key] = FreqEntry(chosenDisplay, count.coerceAtMost(999))
+                }
             }
         }
         return map
     }
 
-    private fun writeFrequencies(file: File, map: LinkedHashMap<String, Int>) {
-        val trimmed = if (map.size > MAX_WORDS) {
-            val keep = LinkedHashMap<String, Int>(MAX_WORDS)
-            map.entries.toList().takeLast(MAX_WORDS).forEach { keep[it.key] = it.value }
-            keep
-        } else map
-        write(file, trimmed.entries.map { "${it.key}\t${it.value}" })
+    private fun writeFreqEntries(file: File, map: LinkedHashMap<String, FreqEntry>) {
+        while (map.size > MAX_WORDS) {
+            val iter = map.entries.iterator()
+            if (iter.hasNext()) {
+                iter.next()
+                iter.remove()
+            } else break
+        }
+        write(file, map.values.map { "${it.display}\t${it.count}" })
     }
 
     @Synchronized
-    internal fun bumpFrequency(rimeDir: File, text: String) {
+    internal fun bumpFrequency(rimeDir: File, text: String, persistImmediately: Boolean = true) {
         if (!STORED.matches(text)) return
+        ensureLoaded(rimeDir)
         val key = text.lowercase()
-        val file = File(rimeDir, FREQ_FILE_NAME)
-        runCatching {
-            val map = readFrequencies(file)
-            val next = ((map.remove(key) ?: 0) + 1).coerceAtMost(999)
-            map[key] = next
-            writeFrequencies(file, map)
+        val prev = freqEntries.remove(key)
+        val nextCount = ((prev?.count ?: 0) + 1).coerceAtMost(999)
+        val display = if (prev != null) preferCasing(text, prev.display) else text
+        freqEntries[key] = FreqEntry(display, nextCount)
+        while (freqEntries.size > MAX_WORDS) {
+            val iter = freqEntries.entries.iterator()
+            if (iter.hasNext()) {
+                iter.next()
+                iter.remove()
+            } else break
+        }
+        if (persistImmediately) {
+            persistNow(rimeDir, memory = false, freq = true)
+        } else {
+            freqDirty = true
         }
     }
 
     @Synchronized
     internal fun clearFrequency(rimeDir: File, text: String): Boolean {
         if (!STORED.matches(text)) return false
-        val file = File(rimeDir, FREQ_FILE_NAME)
-        if (!file.isFile) return false
-        return runCatching {
-            val map = readFrequencies(file)
-            if (map.remove(text.lowercase()) == null) return@runCatching false
-            writeFrequencies(file, map)
-            true
-        }.getOrDefault(false)
+        ensureLoaded(rimeDir)
+        if (freqEntries.remove(text.lowercase()) == null) return false
+        persistNow(rimeDir, memory = false, freq = true)
+        return true
     }
 
     @Synchronized
     internal fun setFrequency(rimeDir: File, text: String, count: Int) {
         if (!STORED.matches(text) || count <= 0) return
+        ensureLoaded(rimeDir)
         val key = text.lowercase()
-        val file = File(rimeDir, FREQ_FILE_NAME)
-        runCatching {
-            val map = readFrequencies(file)
-            map.remove(key)
-            map[key] = count.coerceAtMost(999)
-            writeFrequencies(file, map)
-        }
+        val prev = freqEntries.remove(key)
+        val display = if (prev != null) preferCasing(text, prev.display) else text
+        freqEntries[key] = FreqEntry(display, count.coerceAtMost(999))
+        persistNow(rimeDir, memory = false, freq = true)
     }
 
     @Synchronized
     internal fun frequencyOf(rimeDir: File, text: String): Int {
         if (!STORED.matches(text)) return 0
-        return readFrequencies(File(rimeDir, FREQ_FILE_NAME))[text.lowercase()] ?: 0
+        ensureLoaded(rimeDir)
+        return freqEntries[text.lowercase()]?.count ?: 0
     }
 
     /**
@@ -559,7 +714,7 @@ object EnglishWordMemory {
             observedWords.removeAll { it.equals(trimmed, ignoreCase = true) }
             memoryWords.add(trimmed)
             while (memoryWords.size > MAX_WORDS) memoryWords.removeAt(0)
-            persistNow(rimeDir, memory = true, observed = true)
+            persistNow(rimeDir, memory = true)
             if (demoteOriginalLowercase) demote(rimeDir, oldWord)
             else if (trimmed.none(Char::isUpperCase)) undemote(rimeDir, trimmed)
             revisionCounter.incrementAndGet()
@@ -577,7 +732,7 @@ object EnglishWordMemory {
         observedWords.removeAll { it.equals(oldWord, ignoreCase = true) || it.equals(trimmed, ignoreCase = true) }
         memoryWords.add(trimmed)
         while (memoryWords.size > MAX_WORDS) memoryWords.removeAt(0)
-        persistNow(rimeDir, memory = true, observed = true)
+        persistNow(rimeDir, memory = true)
 
         if (oldKey != newKey) {
             val existingNewFreq = frequencyOf(rimeDir, trimmed)

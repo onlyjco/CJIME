@@ -689,6 +689,31 @@ c	d
     }
 
     @Test
+    fun `leading hash custom phrase survives save reload and keyed copy`() {
+        val context = mockContext()
+        val entries = listOf(DictEntry(PhraseLineBreaks.stored("#R"), "rr", 10))
+        PersonalDictManager.saveCustomPhrases(context, entries = entries)
+        val dir = File(context.filesDir, "rime")
+        val dataLines = File(dir, "custom_phrase.txt").readLines().filterNot { it.isBlank() || it.startsWith('#') }
+        assertEquals(1, dataLines.size)
+        assertEquals("${PhraseLineBreaks.LEADING_HASH_ESCAPE}#R\trr\t10", dataLines.single())
+        val loaded = PersonalDictManager.loadCustomPhrases(context)
+        assertEquals(1, loaded.size)
+        assertEquals("#R", PhraseLineBreaks.typed(loaded.single().word))
+        assertEquals("#R", PhraseLineBreaks.shown(loaded.single().word))
+        assertEquals("rr", loaded.single().code)
+        // 再次保存保持幂等
+        val before = File(dir, "custom_phrase.txt").readText()
+        PersonalDictManager.saveCustomPhrases(context, entries = loaded)
+        assertEquals(before, File(dir, "custom_phrase.txt").readText())
+        PersonalDictManager.writeKeyedPhrases(dir, PersonalDictManager.PhraseKeys.T9)
+        val t9 = PersonalDictManager.parseStableDbEntries(File(dir, "custom_phrase_t9.txt").readText())
+        assertEquals(1, t9.size)
+        assertEquals("#R", PhraseLineBreaks.typed(t9.single().word))
+        assertEquals("77", t9.single().code)
+    }
+
+    @Test
     fun `loadCustomPhrases when file missing returns empty`() {
         val context = mockContext()
         assertTrue(PersonalDictManager.loadCustomPhrases(context).isEmpty())

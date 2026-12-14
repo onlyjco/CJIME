@@ -11,14 +11,32 @@ import com.kingzcheung.xime.settings.KeysConfigHelper
 
 /**
  * 双拼编码打了单数个键（声母或零声母的第一键已经打了，正等韵母）。分隔符 ' 和空格不算键。
- * 「ing 放在 Shift 键上」开着时，这时左下角的 Shift 键换成 ing。
+ * 已进入辅助码（含引导符 `）时关闭 ing 切换，避免辅码长度干扰 Shift 键面；普通双拼只看最后一段音码。
  */
-internal fun awaitsDoublePinyinFinal(input: String): Boolean =
-    input.count { it != '\'' && it != ' ' } % 2 == 1
+internal fun awaitsDoublePinyinFinal(input: String): Boolean {
+    if (com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_TRIGGER in input) return false
+    val tail = input.substringAfterLast('\'').substringAfterLast(' ')
+    return tail.count { it != '\'' && it != ' ' } % 2 == 1
+}
 
 /**
- * 双拼辅助码开着时 Shift 键什么时候变成「辅」：正在打拼音、还没点过「辅」（编码里没有引导符 `），
- * 也不是在等韵母（那一下留给 ing，只有微软双拼开了「ing 放在 Shift 键上」才会有）。
+ * 统一辅助码在候选栏右侧是否显示「辅」按钮（各布局含 26 键、14 键及 17/18 键自建合并键统一在候选栏右侧进入，不占 Shift 键）：
+ * 辅助码开着、当前方案已写入辅助码补丁、非英文态且正在组词时显示。
+ */
+internal fun auxCodeChipShown(
+    auxEnabled: Boolean,
+    doublePinyin: Boolean,
+    isAsciiMode: Boolean,
+    isComposing: Boolean,
+    inputText: String,
+    auxActiveInEngine: Boolean,
+): Boolean = auxEnabled && doublePinyin && !isAsciiMode && isComposing && inputText.isNotEmpty() && auxActiveInEngine
+
+internal fun auxCodeChipOpened(inputText: String): Boolean =
+    com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_TRIGGER in inputText
+
+/**
+ * 保留供单测调用：判断当前编码是否处于待触发辅助码状态。
  */
 internal fun auxCodeKeyShown(input: String, ingShown: Boolean): Boolean =
     input.isNotEmpty() && com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_TRIGGER !in input && !ingShown

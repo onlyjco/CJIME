@@ -152,9 +152,16 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
             // 英文直接上屏模式：编码字符已逐字落盘，切模式只需结束本轮输入（清状态），
             // 不可再 commitText 否则会重复输出整个词。
             withContext(Dispatchers.Main) {
+                service.keyRouter.clearEnglishNextWords()
                 service.candidateState.value = service.candidateState.value.copy(
                     pendingEnglishText = "",
-                    associationCandidates = emptyList()
+                    associationCandidates = emptyList(),
+                    englishFirstCompletionPending = false,
+                    englishCompletionUpdating = false,
+                    englishNextWordsPending = false,
+                    englishAutoCorrectionWord = null,
+                    englishCorrectionWords = emptySet(),
+                    englishPins = emptyList(),
                 )
             }
         } else if (candState.isComposing || service.rimeEngine.getInput().isNotEmpty() ||
@@ -202,18 +209,38 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         }
         service.editorInputPolicy.choose(service.rimeEngine.isAsciiMode(), targetSchema)
         service.sessionController.persistSchemaOption("ascii_mode", service.rimeEngine.isAsciiMode())
-        // 换了方案就在这里先取好新方案名，和退出英文同一帧换上：以前名字要等 updateSchemaName 在后台读完，
-        // 从英文切到意大利语时空格先闪一下旧的「中文26键」（11-09）。
-        val switchedName = if (changesSchema) service.rimeEngine.getCurrentSchema().let { id ->
-            SchemaManager.getSchemaDisplayName(service, id) ?: id } else null
+        // 换了方案就在这里先取好新方案名与最终状态快照，和退出英文同一帧换上，避免主线程重复查引擎。
+        val switchedAscii = service.rimeEngine.isAsciiMode()
+        val switchedSchemaId = service.rimeEngine.getCurrentSchema()
+        val switchedName = if (changesSchema) {
+            SchemaManager.getSchemaDisplayName(service, switchedSchemaId) ?: switchedSchemaId
+        } else null
         withContext(Dispatchers.Main) {
-            // 显式同步 uiState.isAsciiMode（权威源 = rime 引擎状态），
+            // 显式同步 uiState.isAsciiMode（权威源 = rime 引擎状态快照），
             // 不依赖 updateUI 链路异步回写，避免键盘 UI 与 rime 状态脱钩。
-            val ascii = service.rimeEngine.isAsciiMode()
+            val ascii = switchedAscii
+            val schemaId = switchedSchemaId
             FileLogger.i(XimeInputMethodService.TAG, "switchInputMethod: rime ascii=$ascii, ui before=${service.uiState.value.isAsciiMode}")
             service.uiState.value = service.uiState.value.copy(isAsciiMode = ascii,
-                currentSchemaId = service.rimeEngine.getCurrentSchema(),
+                currentSchemaId = schemaId,
                 schemaName = switchedName ?: service.uiState.value.schemaName)
+            // 语言/中英切换后清空跨语言残留联想（如英文空格后的下一词联想切回九键中文），仅保留 @ 触发的邮箱后缀。
+            service.predictionManager.invalidatePendingPredictions()
+            service.keyRouter.clearEnglishNextWords()
+            val curCand = service.candidateState.value
+            val keepEmail = EmailSuffixes.isSuggestionList(curCand.associationCandidates)
+            if (!keepEmail && (curCand.associationCandidates.isNotEmpty() || curCand.englishNextWordsPending || curCand.pendingEnglishText.isNotEmpty())) {
+                service.candidateState.value = curCand.copy(
+                    pendingEnglishText = "",
+                    associationCandidates = emptyList(),
+                    englishFirstCompletionPending = false,
+                    englishCompletionUpdating = false,
+                    englishNextWordsPending = false,
+                    englishAutoCorrectionWord = null,
+                    englishCorrectionWords = emptySet(),
+                    englishPins = emptyList(),
+                )
+            }
             val keepHandwriting = changesSchema && handwritingOpen()
             if (changesSchema) {
                 service.japaneseInputController.cancel()
@@ -224,21 +251,21 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
                 model.switchMain(com.kingzcheung.xime.keyboard.MainType.FULL)
                 // All pending text was accepted above. Reset only the old T9 display/selection
                 // state here, never queue an engine clear after the new schema is installed.
-                service.keyboardCallbacks?.onT9CompositionCleared?.invoke()
+                service.t9Controller.resetDisplayAfterCommit()
                 service.t9PartialSegments.clear()
                 service.uiState.value = service.uiState.value.copy(
                     t9RightCandidateSelectedCount = 0, t9SelectedCandidatePinyin = "")
                 service.sessionController.updateSchemaName()
             }
-            if (!service.editorInputPolicy.scoped) SettingsPreferences.setCurrentSchema(service, service.rimeEngine.getCurrentSchema(),
-                com.kingzcheung.xime.settings.InputModes.languageOf(service.rimeEngine.getCurrentSchema(), service.uiState.value.schemas))
+            if (!service.editorInputPolicy.scoped) SettingsPreferences.setCurrentSchema(service, schemaId,
+                com.kingzcheung.xime.settings.InputModes.languageOf(schemaId, service.uiState.value.schemas))
             service.updateUI()
             // 主线程直接权威下发键盘布局切换（与 rime 状态一致），
             // 不依赖 Compose LaunchedEffect 侦测 uiState 后再异步 dispatch（部分机型调度延迟导致 UI 不更新）。
-            val schemaId = service.rimeEngine.getCurrentSchema()
             service.keyboardViewModel.dispatch(
                 com.kingzcheung.xime.ui.keyboard.KeyboardDispatchAction.AsciiModeChanged(ascii, schemaId)
             )
+            service.keyRouter.syncEnglishAutoShift()
             reopenHandwriting(keepHandwriting, target)
         }
         return true
@@ -445,8 +472,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
     /** 日语读音正显示着（不在英数、键盘自己的输入框里）。 */
     internal fun japaneseReadingOnScreen(): Boolean {
         val state = service.uiState.value
-        if (state.isAsciiMode || !state.inputProfile.capabilities.japaneseConversion || state.inputTarget.isInternal ||
-            state.quickSendFormFocused || state.toolPanelInputFocused) return false
+        if (state.isAsciiMode || !state.inputProfile.capabilities.japaneseConversion || state.inputTarget.isInternal) return false
         return service.candidateState.value.let { it.isComposing || it.inputText.isNotEmpty() }
     }
 
@@ -494,27 +520,34 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         val original = service.currentInputConnection ?: return
         val inputSession = service.uiState.value.inputSessionId
         service.keyRouter.postRimeJob {
-            withContext(Dispatchers.Main) {
+            val endCompositionT9 = withContext(Dispatchers.Main) {
                 // 焦点/会话检查与清理必须在同一个主线程任务内，中间不可挂起，
                 // 否则队列里旧输入框的编辑操作可能清掉新输入框的组合串。
                 if (service.currentInputConnection !== original || service.uiState.value.inputSessionId != inputSession ||
                     service.uiState.value.inputTarget.isInternal) {
-                    return@withContext
+                    return@withContext null
                 }
                 val composing = service.candidateState.value.let { it.isComposing || it.inputText.isNotEmpty() }
                 if (preeditKey != null && composing) {
-                    preeditKey()?.let { service.keyboardCallbacks?.onPreeditCursorMove?.invoke(it) }
-                    return@withContext
+                    preeditKey()?.let { service.compositionEditHost.handleCursorMove(it) }
+                    return@withContext null
                 }
                 val preserveComposition = finishComposition &&
                     TerminalEditor.inputTextLocation(service) == SettingsPreferences.INPUT_TEXT_INPUT_BOX &&
                     service.candidateState.value.isComposing
                 if (preserveComposition) {
                     service.finishComposingInputBoxKeepingText()
-                    service.rimeEngine.endComposition(isT9Schema(service.uiState.value.currentSchemaId))
                 }
                 action(original)
-                if (preserveComposition) service.updateUI()
+                if (preserveComposition) isT9Schema(service.uiState.value.currentSchemaId) else null
+            }
+            if (endCompositionT9 != null) {
+                service.rimeEngine.endQueuedComposition(endCompositionT9)
+                withContext(Dispatchers.Main) {
+                    if (service.currentInputConnection === original && service.uiState.value.inputSessionId == inputSession) {
+                        service.updateUI()
+                    }
+                }
             }
         }
     }
@@ -631,6 +664,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
     // 以前全选/复制/剪切/粘贴/撤销直接作用于当前连接，排在前面的扩选还没执行就剪了旧选区）。
     internal fun handleToolbarEditingAction(action: String) {
         if (service.currentInputConnection == null) return
+        PairedSymbols.invalidatePendingCaretCheck()
         if (action != "select_all") selectAllGuard.cancel()
         if (service.isTerminalEditor() && !selectsInTerminalTypedTextBox(action)) {
             val key = TerminalEditor.keyForEditingAction(action)
@@ -647,6 +681,8 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
             "undo", "redo" -> editCursor { service.sendUndoShortcut(it, redo = action == "redo") }
             // Ctrl+回车：发送（见 EnterKeyAction.ctrlEnter）。
             "send" -> editCursor { service.keyRouter.performIdleEnter(it, ctrl = true) }
+            // 语音松手自动发送：严格单次触发，禁用 500ms 延迟补发回车，防止慢清框宿主重复发送。
+            "voice_send" -> editCursor { service.keyRouter.performIdleEnter(it, ctrl = true, allowDelayedFallback = false) }
             // Shift+回车：换行，不管应用把回车设成什么（见 EnterKeyAction.shiftEnter）。
             "newline" -> editCursor { service.keyRouter.performIdleEnter(it, shift = true) }
             "select_all" -> editCursor { selectAllGuard.selectAll(it) }
@@ -699,10 +735,16 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
             type and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0
     }
 
+    @Volatile private var lastAppliedPageSizeKey: String? = null
+
     internal fun applyPageSizeSetting(schemaId: String) {
         val userPageSize = SettingsPreferences.getPageSize(service)
         if (userPageSize > 0) {
-            service.rimeEngine.setPageSize(schemaId, userPageSize)
+            val key = "${service.rimeEngine.currentSessionGeneration()}:$schemaId:$userPageSize"
+            if (key == lastAppliedPageSizeKey) return
+            if (service.rimeEngine.setPageSize(schemaId, userPageSize)) {
+                lastAppliedPageSizeKey = key
+            }
         }
     }
 
@@ -721,20 +763,14 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         val prevSchemaName = service.uiState.value.schemaName
             .ifEmpty { SchemaManager.getSchemaDisplayName(service, prevSchema) ?: prevSchema }
 
-        var dpScheme = com.kingzcheung.xime.settings.DoublePinyinSchemes.find(prevSchema)
-        if (dpScheme == null &&
-            com.kingzcheung.xime.settings.DoublePinyinSchemes.isCustom(
-                com.kingzcheung.xime.settings.DoublePinyinSchemes.baseId(prevSchema)
-            )
-        ) {
-            runCatching { com.kingzcheung.xime.settings.DoublePinyinSchemes.load(service) }
-            dpScheme = com.kingzcheung.xime.settings.DoublePinyinSchemes.find(prevSchema)
-        }
-        // 自带合并键盘的双拼（如乱序十七）退回 26 键全拼拆字，其余双拼（含九键/14键/自建合并布局版）
+        val dpScheme = com.kingzcheung.xime.settings.DoublePinyinSchemes.resolveForSchema(
+            service, prevSchema, prevSchemaName
+        )
+        // 自带合并键盘的双拼（如乱序十七）退回 26 键全拼拆字，其余双拼（含九键/14键/自建合并布局/外部导入双拼辅助码方案）
         // 统一在 26 键上按该双拼键位输入部件并保留双拼键位提示。
         val activeScheme = dpScheme?.takeIf { it.ownLayout == null }
         val displaySchemaId = if (activeScheme != null) {
-            com.kingzcheung.xime.settings.DoublePinyinSchemes.baseId(prevSchema)
+            activeScheme.id
         } else {
             "rime_ice"
         }
@@ -856,7 +892,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
                 refreshRadicalCandidates(session)
                 true
             }
-            "clear_composition", "clear_all", "clear_composition_undoable" -> {
+            "clear_composition", "clear_all", "clear_composition_undoable", "clear_candidates_and_associations" -> {
                 if (session.input.isEmpty()) return false
                 session.segments.clear()
                 session.input = ""
@@ -1189,31 +1225,18 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
 
     private fun commitRadicalTextAndExit(text: String) {
         if (text.isNotEmpty()) {
-            when {
-                service.uiState.value.toolPanelInputFocused -> {
-                    ToolPanelEditTextHolder.editText?.let { et ->
-                        val start = et.selectionStart.coerceAtLeast(0)
-                        val end = et.selectionEnd.coerceAtLeast(start)
-                        et.text?.replace(start, end, text)
-                        try { et.setSelection(start + text.length) } catch (_: Exception) {}
-                    }
+            val target = service.uiState.value.inputTarget
+            if (target.isInternal) {
+                target.replaceSelectionInEditor(text)
+            } else {
+                service.currentInputConnection?.let { ic ->
+                    ic.commitText(text, 1)
+                    service.finishComposingInputBoxKeepingText()
                 }
-                service.uiState.value.showQuickSendForm -> {
-                    QuickSendFormEditTextHolder.editText?.let { et ->
-                        val start = et.selectionStart.coerceAtLeast(0)
-                        val end = et.selectionEnd.coerceAtLeast(start)
-                        et.text?.replace(start, end, text)
-                        try { et.setSelection(start + text.length) } catch (_: Exception) {}
-                    }
-                }
-                else -> {
-                    service.currentInputConnection?.let { ic ->
-                        ic.commitText(text, 1)
-                        service.finishComposingInputBoxKeepingText()
-                    }
+                if (!service.isSecretEditor()) {
+                    service.predictionManager.appendCommittedText(text)
                 }
             }
-            service.predictionManager.appendCommittedText(text)
         }
         exitRadicalLookup()
     }
@@ -1288,6 +1311,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
                         com.kingzcheung.xime.settings.InputModes.languageOf(engineSchema, service.uiState.value.schemas))
                     service.uiState.value = service.uiState.value.copy(isAsciiMode = true)
                     service.sessionController.updateSchemaName()
+                    service.keyRouter.syncEnglishAutoShift()
                 }
             }
             return
@@ -1369,6 +1393,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
                     reopenHandwriting(keepHandwriting, targetLanguage)
                     service.sessionController.updateSchemaName()
                     service.updateUI()
+                    service.keyRouter.syncEnglishAutoShift()
                     if (!quiet) Toast.makeText(service, "已切换输入方案", Toast.LENGTH_SHORT).show()
                 }
                 // 显示状态同步后再回写标点宽度：此处 uiState 可能还残留英文态，

@@ -7,15 +7,20 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 class UserNgramCache(context: Context) {
     private val cacheFile = File(context.filesDir, "user_ngram_cache.json")
+    internal fun belongsTo(context: Context): Boolean = cacheFile.parentFile == context.filesDir
     private val bigramTrie = NgramTrie()
     private val trigramTrie = NgramTrie()
     private val recentInputs = mutableListOf<String>()
     private var profileName = ""
     private var continuations = emptyList<PersonalContinuation>()
     private var profileIndex = PersonalContinuationIndex(emptyList())
+    /** 打字学到的词组接续：上一次上屏的词 → 紧接着上屏的词（「明天」后面接「开会」），联想里整词给出。 */
+    private val phrases = TypedPhraseTable()
     private val stateLock = Any()
     private val fileMutex = Mutex()
     private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -56,19 +61,53 @@ class UserNgramCache(context: Context) {
         }
     }
 
-    fun recordInput(text: String) {
+    /**
+     * 学一次上屏。[preceding] 是这次上屏前紧挨着的上文（经 [LearningHistory] 校验，可空），[previousCommit] 是上一次上屏的词，
+     * 只在它正好紧挨着这次上屏时才传（中间没挪光标、没删、没换输入框）。
+     */
+    fun recordInput(
+        text: String,
+        preceding: String = "",
+        previousCommit: String = "",
+        withinCommit: List<Pair<String, String>> = emptyList(),
+        wordContext: String = "",
+    ) {
         val tokens = tokenize(text)
-        if (tokens.isEmpty()) return
+        if (tokens.none(String::isNotEmpty)) return
+        val lead = tokenize(preceding.takeLast(2))
+        val all = lead + tokens
         synchronized(stateLock) {
-            recentInputs.addAll(tokens)
+            tokens.filterTo(recentInputs, String::isNotEmpty)
             if (recentInputs.size > 100) recentInputs.subList(0, recentInputs.size - 100).clear()
-            tokens.windowed(2).forEach { bigramTrie.insert(it) }
-            tokens.windowed(3).forEach { trigramTrie.insert(it) }
+            // 未收录字符是边界，不能把「智能@联想」前后两个词拼成三元组，再误推整词。
+            for (i in maxOf(lead.size, 1) until all.size) {
+                if (all[i].isEmpty() || all[i - 1].isEmpty()) continue
+                bigramTrie.insert(listOf(all[i - 1], all[i]))
+                if (i >= 2 && all[i - 2].isNotEmpty()) trigramTrie.insert(listOf(all[i - 2], all[i - 1], all[i]))
+            }
+            if (TypedPhraseTable.learns(previousCommit, text)) phrases.record(previousCommit, text)
+            // 仅取 LearningHistory 核对过的连续两词，不能从宿主的 preceding 截词。
+            if (wordContext.isNotEmpty() && TypedPhraseTable.learns(wordContext, text)) phrases.record(wordContext, text)
+            withinCommit.forEach { (left, right) -> phrases.record(left, right) }
             mutationGen++
             dirty = true
             // 每次保存都要把全部学习条目（上限 10 万＋10 万条）重新编码、整份写盘，原来每次上屏停顿 0.5 秒就写一次，
             // 打字时 CPU 和存储一直在忙。打字中最多每 [saveDelayMs] 写一次，键盘收起时 [flush] 立刻写。
             if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
+        }
+    }
+
+    /** 长按忘记：清除打字学到的词组接续表里相关条目并异步写盘。 */
+    fun forgetWord(text: String): Boolean {
+        if (text.isEmpty()) return false
+        return synchronized(stateLock) {
+            val removed = phrases.forget(text)
+            if (removed) {
+                mutationGen++
+                dirty = true
+                if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
+            }
+            removed
         }
     }
 
@@ -110,9 +149,10 @@ class UserNgramCache(context: Context) {
         job.start()
     }
 
-    private fun tokenize(text: String): List<String> = text.filter {
-        it.isLetterOrDigit() || it in "，。！？、；：\"' \n\t"
-    }.map { it.toString() }
+    /** 空串仅作边界标记，不写入学习文件。 */
+    private fun tokenize(text: String): List<String> = text.map {
+        if (it.isLetterOrDigit() || it in "，。！？、；：\"' \n\t") it.toString() else ""
+    }
 
     fun getUserCandidates(context: String, topK: Int = 5): List<Pair<String, Float>> = synchronized(stateLock) {
         val tokens = tokenize(context)
@@ -123,6 +163,13 @@ class UserNgramCache(context: Context) {
 
     fun profileCandidates(context: String): List<AssociationCandidate> = synchronized(stateLock) { profileIndex.predict(context) }
 
+    /** 打字学到的、上文最后一个词后面接过的词（各自占比）和这个词后面一共接过几次，见 [TypedPhraseTable.predict]。 */
+    fun phraseCandidates(context: String, topK: Int = 10): TypedPhraseTable.Prediction =
+        synchronized(stateLock) { phrases.predict(context, topK) }
+
+    internal fun likelySecond(context: String, first: String): Pair<String, Float>? =
+        synchronized(stateLock) { trigramTrie.likelySecond(context, first) }
+
     /** Observations behind [getUserCandidates] for this context: the trigram node when it has any, else the bigram node. */
     fun observationCount(context: String): Long = synchronized(stateLock) {
         val tokens = tokenize(context)
@@ -131,8 +178,14 @@ class UserNgramCache(context: Context) {
         if (longer > 0) longer else bigramTrie.observations(tokens.takeLast(1))
     }
     fun snapshot(): PersonalLearningData = synchronized(stateLock) {
-        PersonalLearningData(bigramTrie.getAllEntries().map { LearnedSequence(it.first, it.second) },
-            trigramTrie.getAllEntries().map { LearnedSequence(it.first, it.second) }, recentInputs.toList(), profileName, continuations)
+        PersonalLearningData(
+            bigramTrie.getAllEntries().map { LearnedSequence(it.first, it.second) },
+            trigramTrie.getAllEntries().map { LearnedSequence(it.first, it.second) },
+            recentInputs.toList(),
+            profileName,
+            continuations,
+            phrases.entries(),
+        )
     }
     private fun replaceInMemory(data: PersonalLearningData) = synchronized(stateLock) {
         bigramTrie.clear(); trigramTrie.clear()
@@ -142,38 +195,46 @@ class UserNgramCache(context: Context) {
         profileName = data.profileName
         continuations = data.continuations
         profileIndex = PersonalContinuationIndex(continuations)
+        phrases.replaceWith(data.phrases)
     }
+    private fun writeAtomically(target: File, bytes: ByteArray) {
+        val pending = File.createTempFile("ngram-", ".tmp", target.parentFile)
+        try {
+            pending.outputStream().use { stream ->
+                stream.write(bytes)
+                stream.fd.sync()
+            }
+            Files.move(
+                pending.toPath(),
+                target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        } finally {
+            pending.delete()
+        }
+    }
+
     private fun write(data: PersonalLearningData) {
         // Large imported corpora are immutable blobs. Ordinary typing rewrites only
         // the small observation file, not the entire corpus after every pause.
-        if (storedProfileRows !== data.continuations) {
-            storedProfileReference = if (data.continuations.isEmpty()) null else {
-                val profile = org.json.JSONObject(data.encode()).getJSONObject("profile").toString().toByteArray(Charsets.UTF_8)
-                val hash = java.security.MessageDigest.getInstance("SHA-256").digest(profile).joinToString("") { "%02x".format(it) }
-                val file = File(cacheFile.parentFile, "learning-profiles/$hash.json")
-                if (!file.exists()) {
-                    check(file.parentFile!!.mkdirs() || file.parentFile!!.isDirectory)
-                    val atomic = AtomicFile(file)
-                    val stream = atomic.startWrite()
-                    try { stream.write(profile); atomic.finishWrite(stream) }
-                    catch (error: Exception) { atomic.failWrite(stream); throw error }
-                }
-                hash
+        val reference = if (storedProfileRows === data.continuations) storedProfileReference
+        else if (data.continuations.isEmpty()) null else {
+            val profile = org.json.JSONObject(data.encode()).getJSONObject("profile").toString().toByteArray(Charsets.UTF_8)
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(profile).joinToString("") { "%02x".format(it) }
+            val file = File(cacheFile.parentFile, "learning-profiles/$hash.json")
+            if (!file.isFile) {
+                check(file.parentFile!!.mkdirs() || file.parentFile!!.isDirectory)
+                writeAtomically(file, profile)
             }
-            storedProfileRows = data.continuations
+            hash
         }
         // 引用直接写进同一次编码，不再把几 MB 的文本解析回 JSONObject 再输出一遍。
-        val text = data.copy(profileName = "", continuations = emptyList()).encode(storedProfileReference)
-        val atomic = AtomicFile(cacheFile)
-        val stream = atomic.startWrite()
-        try {
-            stream.write(text.toByteArray(Charsets.UTF_8))
-            atomic.finishWrite(stream)
-        } catch (error: Exception) {
-            atomic.failWrite(stream)
-            throw error
-        }
-        removeUnreferencedProfiles(storedProfileReference)
+        val text = data.copy(profileName = "", continuations = emptyList()).encode(reference)
+        writeAtomically(cacheFile, text.toByteArray(Charsets.UTF_8))
+        storedProfileRows = data.continuations
+        storedProfileReference = reference
+        removeUnreferencedProfiles(reference)
     }
 
     /** 换方案后旧语料文件不再被引用（导入前快照自带完整语料），观察文件写成功后再删。 */
@@ -225,11 +286,14 @@ class UserNgramCache(context: Context) {
             }
         }
     }
-    fun clear() = synchronized(stateLock) {
+    fun clear() { clearAndSave() }
+
+    internal fun clearAndSave(): Job = synchronized(stateLock) {
         replaceInMemory(PersonalLearningData())
         mutationGen++
+        dirty = true
         pendingSave?.cancel()
-        pendingSave = saveScope.launch { save() }
+        saveScope.launch { save() }.also { pendingSave = it }
     }
     fun getCacheSize(): Int = synchronized(stateLock) { bigramTrie.size() + trigramTrie.size() }
 

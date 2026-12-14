@@ -11,9 +11,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 data class KeyboardKeyColors(val background: Color, val foreground: Color)
 val LocalEnterKeyColors = androidx.compose.runtime.staticCompositionLocalOf<KeyboardKeyColors?> { null }
@@ -36,17 +39,67 @@ fun ActionKeyButton(
     /** 长按做的事；为空时长按照旧算点一下。 */
     onLongClick: (() -> Unit)? = null,
 ) {
-    val icon = actionKeyIcon(text)
     val enter = if (text == "删除") LocalFunctionKeyColors.current else LocalEnterKeyColors.current
+    if (text == "取消") {
+        KeyButton(
+            text = text,
+            onClick = onClick,
+            backgroundColor = enter?.background ?: backgroundColor,
+            textColor = enter?.foreground ?: textColor,
+            modifier = modifier,
+            fontSize = if (fontSize != TextUnit.Unspecified) fontSize else 14.sp,
+            onPress = onPress,
+            onRelease = onRelease,
+            onLongClick = onLongClick,
+            shadowEnabled = shadowEnabled,
+            shadowElevation = shadowElevation,
+            shadowShapeRadius = shadowShapeRadius,
+            styleKeyIdOverride = "enter",
+        )
+        return
+    }
+    val icon = actionKeyIcon(text)
+    val isDelete = text == "删除"
+    val inputPrefs = LocalKeyboardInputPreferences.current
+    val letterSwipeExecutor = LocalKeyboardInputActions.current.onLetterSwipeAction
+    val topAction = if (!isDelete) inputPrefs.enterSwipeTop else EnterSwipeAction.NONE
+    val bottomAction = if (!isDelete) inputPrefs.enterSwipeBottom else EnterSwipeAction.NONE
+    if (!isDelete && (topAction != EnterSwipeAction.NONE || bottomAction != EnterSwipeAction.NONE)) {
+        SwipeableIconKeyButton(
+            icon = rememberVectorPainter(icon),
+            onClick = onClick,
+            backgroundColor = enter?.background ?: backgroundColor,
+            iconColor = enter?.foreground ?: textColor,
+            modifier = modifier.semantics { contentDescription = text },
+            swipeText = topAction.keyCapHint,
+            swipeBottomText = bottomAction.keyCapHint,
+            swipeUpLabel = topAction.keyCapHint?.let { "上滑$it" },
+            swipeDownLabel = bottomAction.keyCapHint?.let { "下滑$it" },
+            onSwipeUp = topAction.letterActionId?.let { id -> letterSwipeExecutor?.let { exec -> { exec(id) } } },
+            onSwipeDown = bottomAction.letterActionId?.let { id -> letterSwipeExecutor?.let { exec -> { exec(id) } } },
+            onLongClick = onLongClick,
+            onPress = onPress,
+            onRelease = onRelease,
+            followSymbolSwipeDirection = true,
+            repeatOnLongPress = false,
+            actionDistanceDpOverride = inputPrefs.symbolSwipeDp.coerceAtLeast(32f),
+            gapLight = GapLightKind.SWEEP,
+            shadowEnabled = shadowEnabled,
+            shadowElevation = shadowElevation,
+            shadowShapeRadius = shadowShapeRadius,
+            styleKeyIdOverride = "enter",
+        )
+        return
+    }
     IconKeyButton(icon = rememberVectorPainter(icon), onClick = onClick,
         backgroundColor = enter?.background ?: backgroundColor, iconColor = enter?.foreground ?: textColor, modifier = modifier,
         onPress = onPress, onRelease = onRelease, contentDescription = text,
         shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,
         // 键缝动效：删除往里收；其余都是回车（发送、搜索、完成……），点一下整排往上扫。
-        gapLight = if (text == "删除") GapLightKind.PULL else GapLightKind.SWEEP,
+        gapLight = if (isDelete) GapLightKind.PULL else GapLightKind.SWEEP,
         onLongClick = onLongClick,
-        styleKeyIdOverride = if (text == "删除") "delete" else "enter")
+        styleKeyIdOverride = if (isDelete) "delete" else "enter")
 }
 
 /**

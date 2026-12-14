@@ -33,7 +33,9 @@ object CyimeInputDefaults {
     )
 
     /** 只给别的方案当索引或词表、自己不是输入方式的方案：上面固定的几个，加每个双拼方案停顿纠错用的索引和混合词词典。 */
-    fun isDependency(id: String) = id in dependencies || id.startsWith(DoublePinyinScheme.PAUSE_PREFIX) ||
+    fun isDependency(id: String) = id in dependencies ||
+        id.startsWith(SpellingPatches.AUX_SCHEMA_PREFIX) ||
+        id.startsWith(DoublePinyinScheme.PAUSE_PREFIX) ||
         id.startsWith(DoublePinyinScheme.CN_EN_DICT_PREFIX)
 
     /**

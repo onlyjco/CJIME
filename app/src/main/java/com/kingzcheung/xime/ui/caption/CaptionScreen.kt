@@ -622,7 +622,7 @@ private fun TurnRow(turn: Turn, fontSp: Int, onSpeakerTap: (SpeakerUi) -> Unit, 
     val color = speaker?.let { speakerColor(it.colorIndex) } ?: Color.Gray
     val time = remember(turn.key) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(turn.segments.first().wallMs)) }
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(14.dp)).background(color.copy(alpha = .10f))
-        .combinedClickable(onClick = {}, onLongClick = { if (speaker != null) onLongPress(turn) })) {
+        .combinedClickable(hapticFeedbackEnabled = false, onClick = {}, onLongClick = { if (speaker != null) onLongPress(turn) })) {
         Box(Modifier.width(10.dp).fillMaxHeight().background(color))
         // Name column: the whole block is the tap target for "这是谁？".
         Column(Modifier.width(150.dp).fillMaxHeight().heightIn(min = 72.dp)

@@ -23,11 +23,15 @@ object CustomImageTheme {
     const val ID = "custom_image"
     private const val NAME = "我的图片"
     private const val KEY_SRC = "custom_theme_image_src"
+    private const val KEY_SRC_DARK = "custom_theme_image_src_dark"
+    private const val KEY_DARK_SEPARATE = "custom_theme_image_dark_separate"
     private const val KEY_BASE = "custom_theme_image_base"
     private const val KEY_PLACEMENT = "custom_theme_image_placement"
     // 最多 1 张主图 + 8 张轮播，备份整体上限为 256 MiB。
     private const val MAX_GIF_BYTES = 24 * 1024 * 1024
     private const val FILE_PREFIX = "custom-keyboard-bg-"
+    /** 深色模式专用图：同一前缀，换主图或轮播时不误删。 */
+    private const val DARK_PREFIX = FILE_PREFIX + "dark-"
     /** 动态背景的轮播图片：同一前缀（[isCustomImage] 照样认、删除图片时一起删），换主图时留着。 */
     private const val SLIDE_PREFIX = FILE_PREFIX + "slide-"
     /**
@@ -57,11 +61,62 @@ object CustomImageTheme {
         return names.any { it.startsWith(FILE_PREFIX) }
     }
 
-    /** 已存的图片（themes/…），没有时为 null。 */
+    /** 已存的主图（themes/…），没有时为 null。 */
     fun imageSource(context: Context): String? {
         val src = SettingsPreferences.getPrefsPublic(context).getString(KEY_SRC, null) ?: return null
         return src.takeIf { File(themesDir(context), src.removePrefix("themes/")).isFile }
     }
+
+    /** 是否开启「深色模式单独使用另一张背景图」（默认关，浅/深共用主图）。 */
+    fun isDarkSeparateEnabled(context: Context): Boolean =
+        SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_DARK_SEPARATE, false)
+
+    fun setDarkSeparateEnabled(context: Context, enabled: Boolean) {
+        SettingsPreferences.getPrefsPublic(context).edit().putBoolean(KEY_DARK_SEPARATE, enabled).apply()
+    }
+
+    /** 已存的深色专用背景图（themes/…），未单独设置时为 null。 */
+    fun darkImageSource(context: Context): String? {
+        val src = SettingsPreferences.getPrefsPublic(context).getString(KEY_SRC_DARK, null) ?: return null
+        return src.takeIf { File(themesDir(context), src.removePrefix("themes/")).isFile }
+    }
+
+    /** 将 `themes/...` 相对路径解析为本地真实文件。 */
+    fun resolveFile(context: Context, src: String?): File? {
+        val clean = src?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val leaf = clean.removePrefix("themes/")
+        if ('/' in leaf || '\\' in leaf || ".." in leaf) return null
+        return File(themesDir(context), leaf).takeIf { it.isFile }
+    }
+
+    /** 当前实际生效的自定义背景图文件（仅当主题已启用「我的图片」时返回；供设置预览与贴纸编辑同步显示）。 */
+    fun activeDisplayFile(context: Context, isDark: Boolean): File? {
+        if (SettingsPreferences.getKeyboardTheme(context) != ID) return null
+        val src = if (isDark && isDarkSeparateEnabled(context)) {
+            darkImageSource(context) ?: imageSource(context)
+        } else {
+            imageSource(context)
+        }
+        return resolveFile(context, src)
+    }
+
+    /** 当前实际生效的自定义背景遮罩（仅当主题已启用「我的图片」时返回）。 */
+    fun activeDisplayVeil(context: Context, isDark: Boolean): Float =
+        if (SettingsPreferences.getKeyboardTheme(context) == ID) veil(context, isDark) else 0f
+
+    fun isGifSource(src: String?): Boolean =
+        src?.endsWith(".gif", ignoreCase = true) == true
+
+    /** 是否为动图背景（GIF 或动态 WebP）。 */
+    fun isAnimatedSource(context: Context, src: String?): Boolean {
+        if (src.isNullOrBlank()) return false
+        if (src.endsWith(".gif", ignoreCase = true)) return true
+        val file = resolveFile(context, src) ?: return false
+        return com.kingzcheung.xime.settings.StudioSkinImageManager.detectAnimatedFile(file) != null
+    }
+
+    fun activeSlideCount(context: Context): Int =
+        slides(context, com.kingzcheung.xime.settings.BackgroundMotionPreferences.read(context).slides).size
 
     /**
      * iOS 渐变和自身不能做底：它们没有固定的底色可压在图片上。
@@ -105,13 +160,14 @@ object CustomImageTheme {
         val baseId = SettingsPreferences.getPrefsPublic(context).getString(KEY_BASE, null)
         val base = resolveBase(themes, baseId) ?: return null
         baseThemeId = base.id
-        return scheme(base, src, placement(context), veil(context, false), veil(context, true))
+        val darkSrc = if (isDarkSeparateEnabled(context)) darkImageSource(context) else null
+        return scheme(base, src, darkSrc, placement(context), veil(context, false), veil(context, true))
     }
 
     /** 调整页预览用：[baseId] 的配色加上还没存的 [src] 与 [placement]，遮罩用已存的 [veilLight]/[veilDark]。 */
     internal fun preview(themes: List<KeyboardColorScheme>, baseId: String, src: String, placement: ThemeImagePlacement,
         veilLight: Float = OVERLAY_ALPHA, veilDark: Float = OVERLAY_ALPHA) =
-        resolveBase(themes, baseId)?.let { scheme(it, src, placement, veilLight, veilDark) }
+        resolveBase(themes, baseId)?.let { scheme(it, src, null, placement, veilLight, veilDark) }
 
     /**
      * 调整页预览取键色、字色用的主题 id：预览主题还没存进主题表，按 [ID] 取色会落到全局默认色；
@@ -123,7 +179,7 @@ object CustomImageTheme {
     private fun resolveBase(themes: List<KeyboardColorScheme>, baseId: String?) =
         themes.firstOrNull { it.id == baseId && usableBase(it) } ?: themes.firstOrNull { it.id == SoftBlueTheme.ID }
 
-    private fun scheme(base: KeyboardColorScheme, src: String, placement: ThemeImagePlacement,
+    private fun scheme(base: KeyboardColorScheme, src: String, srcDark: String?, placement: ThemeImagePlacement,
         veilLight: Float, veilDark: Float): KeyboardColorScheme {
         fun Color.rgb() = (toArgb() and 0xFFFFFF).toLong()
         return base.copy(
@@ -131,7 +187,7 @@ object CustomImageTheme {
             // 莫奈取色做底时，「我的图片」本身只是这一刻壁纸色的快照：不能再被当成动态主题按壁纸整体重建
             // （那样会丢掉图片），但取色规则仍按完整主题走。
             isDynamic = false, useThemeColors = base.useThemeColors || base.isDynamic,
-            keyboardBackground = BackgroundConfig(type = "image", src = src, fit = placement.fit,
+            keyboardBackground = BackgroundConfig(type = "image", src = src, srcDark = srcDark, fit = placement.fit,
                 zoom = placement.zoom, alignX = placement.alignX, alignY = placement.alignY,
                 overlayAlpha = veilLight, overlayAlphaDark = veilDark,
                 overlayColor = base.keyboardBgLight.rgb(), overlayColorDark = base.keyboardBgDark.rgb()),
@@ -140,45 +196,45 @@ object CustomImageTheme {
     }
 
     /**
-     * 读入 [uri]（按 EXIF 摆正、长边缩到 2048），存成新的 JPEG，返回它的 themes/… 路径。
+     * 读入 [uri]（按 EXIF 摆正、长边缩到 2048），存成新的 JPEG 或保留 GIF，返回它的 themes/… 路径。
      * 还不启用：调整页确认后 [commit]，取消时 [discard]。
      * 在 IO 线程调用；读不出图片时抛异常，原来的图片和设置不变。
      */
     fun importImage(context: Context, uri: Uri): String = importAs(context, uri, FILE_PREFIX)
 
+    /** 导入深色模式专用背景图（与主图独立存储，支持静态图或 GIF）。在 IO 线程调用。 */
+    fun importDarkImage(context: Context, uri: Uri): String = importAs(context, uri, DARK_PREFIX)
+
     private fun importAs(context: Context, uri: Uri, prefix: String): String {
         val dir = themesDir(context).apply { mkdirs() }
-        // 相册、文件管理器可能只给 image/*，按文件头识别。GIF 一旦转成 Bitmap 就只剩第一帧。
-        context.contentResolver.openInputStream(uri)?.buffered()?.use { input ->
-            val header = ByteArray(6)
-            val data = java.io.DataInputStream(input)
-            val gotHeader = runCatching { data.readFully(header); true }.getOrDefault(false)
-            if (gotHeader && String(header, Charsets.US_ASCII) in listOf("GIF87a", "GIF89a")) {
-                val file = File.createTempFile(prefix, ".gif", dir)
-                try {
+        // 相册、文件管理器可能只给 image/*，按文件头识别。GIF 与动态 WebP 一旦转成 Bitmap 就只剩第一帧。
+        val animatedFormat = com.kingzcheung.xime.settings.StudioSkinImageManager.detectAnimatedUri(context, uri)
+        if (animatedFormat != null) {
+            val file = File.createTempFile(prefix, ".${animatedFormat.extension}", dir)
+            try {
+                context.contentResolver.openInputStream(uri)?.buffered()?.use { input ->
                     file.outputStream().use { out ->
-                        out.write(header)
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        var total = header.size
+                        var total = 0
                         while (true) {
                             val count = input.read(buffer)
                             if (count < 0) break
                             total += count
-                            require(total <= MAX_GIF_BYTES) { "GIF 文件过大" }
+                            require(total <= MAX_GIF_BYTES) { "动图文件过大（上限 24 MB）" }
                             out.write(buffer, 0, count)
                         }
                     }
-                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    android.graphics.BitmapFactory.decodeFile(file.path, bounds)
-                    require(bounds.outWidth > 0 && bounds.outHeight > 0 &&
-                        bounds.outWidth.toLong() * bounds.outHeight <= 2048L * 2048L) { "GIF 尺寸无效或过大" }
-                    val probe = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 }
-                    requireNotNull(android.graphics.BitmapFactory.decodeFile(file.path, probe)) { "GIF 读取失败" }.recycle()
-                    return "themes/${file.name}"
-                } catch (e: Exception) {
-                    file.delete()
-                    throw e
-                }
+                } ?: error("无法读取所选动图")
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+                require(bounds.outWidth > 0 && bounds.outHeight > 0 &&
+                    bounds.outWidth.toLong() * bounds.outHeight <= 2048L * 2048L) { "动图尺寸无效或过大" }
+                val probe = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 }
+                requireNotNull(android.graphics.BitmapFactory.decodeFile(file.path, probe)) { "动图读取失败" }.recycle()
+                return "themes/${file.name}"
+            } catch (e: Exception) {
+                file.delete()
+                throw e
             }
         }
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
@@ -202,14 +258,184 @@ object CustomImageTheme {
         return "themes/$name"
     }
 
-    /** 启用 [src] 和它的摆放，记下沿用的主题，删掉其他旧图。在 IO 线程调用。 */
+    /** 启用 [src] 和它的摆放，记下沿用的主题，删掉其他旧主图（保留轮播与深色专用图）。在 IO 线程调用。 */
     internal fun commit(context: Context, src: String, baseThemeId: String, placement: ThemeImagePlacement) {
         check(SettingsPreferences.getPrefsPublic(context).edit()
             .putString(KEY_SRC, src).putString(KEY_BASE, baseThemeId)
             .putString(KEY_PLACEMENT, placement.encode()).commit()) { "无法保存设置" }
         val keep = src.removePrefix("themes/")
-        themesDir(context).listFiles()?.filter { it.name.startsWith(FILE_PREFIX) && !it.name.startsWith(SLIDE_PREFIX) && it.name != keep }
+        themesDir(context).listFiles()?.filter {
+            it.name.startsWith(FILE_PREFIX) &&
+                !it.name.startsWith(SLIDE_PREFIX) &&
+                !it.name.startsWith(DARK_PREFIX) &&
+                it.name != keep
+        }?.forEach { it.delete() }
+    }
+
+    /** 启用深色模式专用背景图 [src]，删掉旧的深色专用图（保留主图与轮播图）。在 IO 线程调用。 */
+    internal fun commitDark(context: Context, src: String) {
+        check(SettingsPreferences.getPrefsPublic(context).edit()
+            .putString(KEY_SRC_DARK, src)
+            .putBoolean(KEY_DARK_SEPARATE, true)
+            .commit()) { "无法保存设置" }
+        val keep = src.removePrefix("themes/")
+        themesDir(context).listFiles()?.filter { it.name.startsWith(DARK_PREFIX) && it.name != keep }
             ?.forEach { it.delete() }
+    }
+
+    /** 清除深色模式专用背景图（主图与轮播不动）。在 IO 线程调用。 */
+    fun clearDarkImage(context: Context) {
+        SettingsPreferences.getPrefsPublic(context).edit().remove(KEY_SRC_DARK).apply()
+        themesDir(context).listFiles()?.filter { it.name.startsWith(DARK_PREFIX) }?.forEach { it.delete() }
+    }
+
+    /** 从皮肤包/本地保存槽位还原统一背景图配置，并写入主题目录。在 IO 线程调用。 */
+    internal fun restoreFromPackage(
+        context: Context,
+        mainImageFile: File?,
+        darkImageFile: File?,
+        darkSeparateEnabled: Boolean,
+        placementEncoded: String?,
+        veilLight: Float?,
+        veilDark: Float?,
+        baseThemeId: String?,
+    ): Boolean {
+        if (mainImageFile == null || !mainImageFile.isFile) return false
+        val dir = themesDir(context).apply { mkdirs() }
+        val stamp = System.currentTimeMillis()
+        val mainExt = mainImageFile.extension.lowercase().takeIf { it in setOf("jpg", "jpeg", "png", "webp", "gif") } ?: "jpg"
+        val mainName = "${FILE_PREFIX}${stamp}.$mainExt"
+        val mainDest = File(dir, mainName)
+        mainImageFile.copyTo(mainDest, overwrite = true)
+
+        var darkSrc: String? = null
+        if (darkImageFile != null && darkImageFile.isFile) {
+            val darkExt = darkImageFile.extension.lowercase().takeIf { it in setOf("jpg", "jpeg", "png", "webp", "gif") } ?: "jpg"
+            val darkName = "${DARK_PREFIX}${stamp}.$darkExt"
+            val darkDest = File(dir, darkName)
+            darkImageFile.copyTo(darkDest, overwrite = true)
+            darkSrc = "themes/$darkName"
+        }
+
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        val resolvedBase = baseThemeId?.takeIf { it.isNotBlank() && it != ID }
+            ?: prefs.getString(KEY_BASE, null)
+            ?: SoftBlueTheme.ID
+        val editor = prefs.edit()
+            .putString(KEY_SRC, "themes/$mainName")
+            .putString(KEY_BASE, resolvedBase)
+            .putString(KEY_PLACEMENT, ThemeImagePlacement.decode(placementEncoded).encode())
+            .putBoolean(KEY_DARK_SEPARATE, darkSeparateEnabled && darkSrc != null)
+        if (darkSrc != null) editor.putString(KEY_SRC_DARK, darkSrc) else editor.remove(KEY_SRC_DARK)
+        veilLight?.takeIf { it.isFinite() }?.let { editor.putFloat(KEY_VEIL_LIGHT, it.coerceIn(0f, MAX_VEIL)) }
+        veilDark?.takeIf { it.isFinite() }?.let { editor.putFloat(KEY_VEIL_DARK, it.coerceIn(0f, MAX_VEIL)) }
+        check(editor.commit()) { "无法保存背景图设置" }
+
+        val keepMain = mainName
+        val keepDark = darkSrc?.removePrefix("themes/")
+        dir.listFiles()?.forEach { f ->
+            if (!f.name.startsWith(FILE_PREFIX) || f.name.startsWith(SLIDE_PREFIX)) return@forEach
+            if (f.name == keepMain || f.name == keepDark) return@forEach
+            f.delete()
+        }
+        return true
+    }
+
+    /** 皮肤包导入事务前像：备份统一背景图偏好与非轮播背景文件（记录精确字节长度），供失败时无损回滚。 */
+    internal data class RollbackSnapshot(
+        val src: String?,
+        val srcDark: String?,
+        val base: String?,
+        val placement: String?,
+        val darkSeparate: Boolean,
+        val hasVeilLight: Boolean,
+        val veilLight: Float,
+        val hasVeilDark: Boolean,
+        val veilDark: Float,
+        val backupDir: File,
+        val backedUpFiles: Map<String, Long>,
+    ) {
+        fun cleanup() {
+            runCatching { backupDir.deleteRecursively() }
+        }
+    }
+
+    /** 严格备份所有非轮播自定义背景图；任一文件复制或字节校验失败立即抛错并清理临时目录，绝不进入破坏性写入。 */
+    internal fun captureRollbackSnapshot(context: Context): RollbackSnapshot {
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        val backupDir = File(context.cacheDir, "custom_bg_rollback_${System.nanoTime()}").apply { mkdirs() }
+        val backedUp = linkedMapOf<String, Long>()
+        try {
+            themesDir(context).listFiles()?.forEach { f ->
+                if (f.isFile && f.name.startsWith(FILE_PREFIX) && !f.name.startsWith(SLIDE_PREFIX)) {
+                    val expectedLen = f.length()
+                    val dest = File(backupDir, f.name)
+                    f.copyTo(dest, overwrite = true)
+                    if (!dest.isFile || dest.length() != expectedLen) {
+                        throw java.io.IOException("自定义背景图备份不完整：${f.name}")
+                    }
+                    backedUp[f.name] = expectedLen
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { backupDir.deleteRecursively() }
+            throw t
+        }
+        return RollbackSnapshot(
+            src = prefs.getString(KEY_SRC, null),
+            srcDark = prefs.getString(KEY_SRC_DARK, null),
+            base = prefs.getString(KEY_BASE, null),
+            placement = prefs.getString(KEY_PLACEMENT, null),
+            darkSeparate = prefs.getBoolean(KEY_DARK_SEPARATE, false),
+            hasVeilLight = prefs.contains(KEY_VEIL_LIGHT),
+            veilLight = prefs.getFloat(KEY_VEIL_LIGHT, 0f),
+            hasVeilDark = prefs.contains(KEY_VEIL_DARK),
+            veilDark = prefs.getFloat(KEY_VEIL_DARK, 0f),
+            backupDir = backupDir,
+            backedUpFiles = backedUp,
+        )
+    }
+
+    /** 先校验备份完整性并全部写回验证，再清理本次导入多出的新背景图，绝不先删原图造成永久丢失。 */
+    internal fun restoreRollbackSnapshot(context: Context, snapshot: RollbackSnapshot) {
+        val dir = themesDir(context).apply { mkdirs() }
+        // 1. 先核实备份目录内所有原图完好
+        for ((name, expectedLen) in snapshot.backedUpFiles) {
+            val src = File(snapshot.backupDir, name)
+            check(src.isFile && src.length() == expectedLen) { "背景图备份缺失或损坏：$name" }
+        }
+        // 2. 先恢复全部原图到目标目录并逐个核对长度（不先删除原图）
+        for ((name, expectedLen) in snapshot.backedUpFiles) {
+            val src = File(snapshot.backupDir, name)
+            val dest = File(dir, name)
+            if (!dest.isFile || dest.length() != expectedLen) {
+                val tmp = File(dir, "$name.restore.tmp")
+                src.copyTo(tmp, overwrite = true)
+                check(tmp.isFile && tmp.length() == expectedLen) { "背景图恢复写入不完整：$name" }
+                if (!tmp.renameTo(dest)) {
+                    tmp.copyTo(dest, overwrite = true)
+                    tmp.delete()
+                }
+                check(dest.isFile && dest.length() == expectedLen) { "背景图恢复校验失败：$name" }
+            }
+        }
+        // 3. 原图全部核对完好后，再恢复偏好并删除不属于原集合的新背景图
+        val editor = SettingsPreferences.getPrefsPublic(context).edit()
+        if (snapshot.src != null) editor.putString(KEY_SRC, snapshot.src) else editor.remove(KEY_SRC)
+        if (snapshot.srcDark != null) editor.putString(KEY_SRC_DARK, snapshot.srcDark) else editor.remove(KEY_SRC_DARK)
+        if (snapshot.base != null) editor.putString(KEY_BASE, snapshot.base) else editor.remove(KEY_BASE)
+        if (snapshot.placement != null) editor.putString(KEY_PLACEMENT, snapshot.placement) else editor.remove(KEY_PLACEMENT)
+        editor.putBoolean(KEY_DARK_SEPARATE, snapshot.darkSeparate)
+        if (snapshot.hasVeilLight) editor.putFloat(KEY_VEIL_LIGHT, snapshot.veilLight) else editor.remove(KEY_VEIL_LIGHT)
+        if (snapshot.hasVeilDark) editor.putFloat(KEY_VEIL_DARK, snapshot.veilDark) else editor.remove(KEY_VEIL_DARK)
+        check(editor.commit()) { "无法回滚背景图偏好" }
+
+        dir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.startsWith(FILE_PREFIX) && !f.name.startsWith(SLIDE_PREFIX) &&
+                f.name !in snapshot.backedUpFiles) {
+                runCatching { f.delete() }
+            }
+        }
     }
 
     /** 这张轮播图片调过的摆放；没调过是铺满居中。 */
@@ -245,7 +471,11 @@ object CustomImageTheme {
         val next = slides(context, stored).firstOrNull() ?: return false
         val dir = themesDir(context)
         // 改成主图的文件名：之后再换主图时 [commit] 会把它当旧主图删掉，不会留成没人管的轮播文件。
-        val extension = if (next.endsWith(".gif", ignoreCase = true)) "gif" else "jpg"
+        val extension = when {
+            next.endsWith(".gif", ignoreCase = true) -> "gif"
+            next.endsWith(".webp", ignoreCase = true) -> "webp"
+            else -> "jpg"
+        }
         val name = "$FILE_PREFIX${System.currentTimeMillis()}-${(0..99999).random()}.$extension"
         check(File(dir, next.removePrefix("themes/")).renameTo(File(dir, name))) { "无法保存图片" }
         val base = SettingsPreferences.getPrefsPublic(context).getString(KEY_BASE, null) ?: SoftBlueTheme.ID
@@ -288,9 +518,10 @@ object CustomImageTheme {
             android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
     }
 
-    /** 调整页取消：删掉刚导入、没启用的图片；已在用的那张不动。 */
+    /** 调整页取消：删掉刚导入、没启用的图片；已在用的主图与深色图不动。 */
     fun discard(context: Context, src: String) {
-        if (src == SettingsPreferences.getPrefsPublic(context).getString(KEY_SRC, null)) return
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        if (src == prefs.getString(KEY_SRC, null) || src == prefs.getString(KEY_SRC_DARK, null)) return
         File(themesDir(context), src.removePrefix("themes/")).takeIf { it.name.startsWith(FILE_PREFIX) }?.delete()
     }
 
@@ -301,7 +532,8 @@ object CustomImageTheme {
     fun delete(context: Context): String {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         val base = prefs.getString(KEY_BASE, null) ?: SoftBlueTheme.ID
-        check(prefs.edit().remove(KEY_SRC).remove(KEY_BASE).remove(KEY_PLACEMENT)
+        check(prefs.edit().remove(KEY_SRC).remove(KEY_SRC_DARK).remove(KEY_DARK_SEPARATE)
+            .remove(KEY_BASE).remove(KEY_PLACEMENT)
             .remove(com.kingzcheung.xime.settings.BackgroundMotionPreferences.KEY_SLIDES)
             .remove(com.kingzcheung.xime.settings.BackgroundMotionPreferences.KEY_SLIDE_PLACEMENTS).commit()) { "无法保存设置" }
         themesDir(context).listFiles()?.filter { it.name.startsWith(FILE_PREFIX) }?.forEach { it.delete() }

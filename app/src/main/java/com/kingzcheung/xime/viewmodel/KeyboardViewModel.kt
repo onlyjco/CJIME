@@ -83,6 +83,7 @@ data class KeyboardUiState(
     val voiceRightActive: Boolean = false,
     val voicePluginName: String = "",
     val voiceNotice: String? = null,
+    val forgetUndoMessage: String? = null,
     val schemePreparing: String? = null,
     val voiceRecognitionState: RecognitionState = RecognitionState.IDLE,
     val voiceRecognizedText: String = "",
@@ -95,6 +96,7 @@ data class KeyboardUiState(
     val inputSessionId: Long = 0L,
     val isAddressField: Boolean = false,
     val isFloatingMode: Boolean = false,
+    val isFloatingVoicePad: Boolean = false,
     val isHandwritingMode: Boolean = false,
     val isRadicalLookupMode: Boolean = false,
     val floatingOffsetX: Int = 0,
@@ -122,6 +124,10 @@ data class KeyboardUiState(
     val quickSendEditingItemText: String = "",
     val quickSendEditingItemCode: String = "",
     val quickSendEditingEnglishWord: String? = null,
+    val quickSendDraftKind: com.kingzcheung.xime.service.QuickSendDraftKind =
+        com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_ADD,
+    val quickSendReturnToFavorites: Boolean = false,
+    val quickSendDraftGeneration: Long = 0L,
     val toolPanelVisible: Boolean = false,
     val toolPanelInputFocused: Boolean = false,
     val clipboardSearchVisible: Boolean = false,
@@ -254,7 +260,16 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
 
     private val inputSession = KeyboardInputSession()
     @Volatile private var currentKeyboardCallbacks: KeyboardCallbacks? = null
+    private var serviceT9Controller: T9InputController? = null
     private var retainedT9Controller: T9InputController? = null
+
+    /**
+     * 绑定由 Service 直接拥有的权威 [T9InputController]：保证实体键盘冷启动、紧凑工具栏和
+     * 完整键盘反复切换期间，T9 控制器与输入队列生命周期归属 Service，不依赖 Compose 挂载。
+     */
+    internal fun attachServiceT9Controller(controller: T9InputController) {
+        serviceT9Controller = controller
+    }
 
     /**
      * Keep the controller and its queued input alive when only the keyboard surface changes.
@@ -262,38 +277,32 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
      */
     internal fun bindT9Controller(callbacks: KeyboardCallbacks): T9InputController {
         currentKeyboardCallbacks = callbacks
-        // Null means a standalone UI handles unconsumed deletion in its result callback.
-        val onUnconsumedDelete: (suspend (com.kingzcheung.xime.keyboard.RepeatInput?) -> Unit)? =
-            if (callbacks.onT9UnconsumedDelete == null) null
-            else { { hold -> currentKeyboardCallbacks?.onT9UnconsumedDelete?.invoke(hold); Unit } }
-        val controller = retainedT9Controller ?: T9InputController(
-            inputAdmissionTicket = { currentKeyboardCallbacks?.inputAdmissionTicket?.invoke() },
-            captureInputContext = {
-                currentKeyboardCallbacks?.captureInputContext?.invoke() ?: kotlin.coroutines.EmptyCoroutineContext
-            },
-            inputCommands = callbacks.inputCommands,
-            leftContext = { currentKeyboardCallbacks?.t9LeftContext?.invoke() },
-            onUnconsumedDelete = onUnconsumedDelete,
-            onCompositionRefresh = { composition, snapshots ->
-                currentKeyboardCallbacks?.onT9RefreshComposition?.invoke(composition, snapshots)
-            },
-            onRightCommitUndone = { currentKeyboardCallbacks?.onT9RightCommitUndone?.invoke(it) },
-            candidateTransform = { currentKeyboardCallbacks?.onTCandidateTransform?.invoke(it) },
-        ).also {
-            retainedT9Controller = it
-            // A physical-keyboard editor may already contain input before this first binding.
-            // Read its snapshot; refreshRemainingInput would rewrite the engine's input.
-            if (inputSession.initialized) it.refreshAfterPreeditEdit()
+        val controller = serviceT9Controller ?: retainedT9Controller ?: run {
+            // 仅在独立渲染单测/无 Service 场景下回落到 ViewModel 自建控制器。
+            val onUnconsumedDelete: (suspend (com.kingzcheung.xime.keyboard.RepeatInput?) -> Unit)? =
+                if (callbacks.onT9UnconsumedDelete == null) null
+                else { { hold -> currentKeyboardCallbacks?.onT9UnconsumedDelete?.invoke(hold); Unit } }
+            T9InputController(
+                inputAdmissionTicket = { currentKeyboardCallbacks?.inputAdmissionTicket?.invoke() },
+                captureInputContext = {
+                    currentKeyboardCallbacks?.captureInputContext?.invoke() ?: kotlin.coroutines.EmptyCoroutineContext
+                },
+                inputCommands = callbacks.inputCommands,
+                leftContext = { currentKeyboardCallbacks?.t9LeftContext?.invoke() },
+                onUnconsumedDelete = onUnconsumedDelete,
+                onCompositionRefresh = { composition, snapshots ->
+                    currentKeyboardCallbacks?.onT9RefreshComposition?.invoke(composition, snapshots)
+                },
+                onRightCommitUndone = { currentKeyboardCallbacks?.onT9RightCommitUndone?.invoke(it) },
+                candidateTransform = { currentKeyboardCallbacks?.onTCandidateTransform?.invoke(it) },
+            ).also {
+                retainedT9Controller = it
+                // A physical-keyboard editor may already contain input before this first binding.
+                // Read its snapshot; refreshRemainingInput would rewrite the engine's input.
+                if (inputSession.initialized) it.refreshAfterPreeditEdit()
+            }
         }
-        callbacks.onT9RefreshAfterPreeditEdit = { controller.refreshAfterPreeditEdit() }
-        callbacks.onT9RightCandidateWillBeSelected = { pinyin, text, textLength, revision ->
-            if (pinyin.isNullOrBlank()) controller.onRightCandidateSelectedByDirectCommit(revision)
-            else controller.onRightCandidateSelected(pinyin, text, textLength, revision)
-        }
-        callbacks.onT9ForceSendToRime = { controller.refreshRemainingInput() }
         callbacks.onT9RunLiteralInput = { controller.enqueueLiteralInput(it) }
-        callbacks.onT9CompositionCleared = { controller.resetDisplayAfterCommit() }
-        callbacks.onFilterT9Candidates = { candidates, comments -> candidates to comments }
         return controller
     }
 
@@ -305,7 +314,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
         schemaId: String,
     ) {
         val change = inputSession.update(sessionId, resetSignal)
-        if (change.resetController) retainedT9Controller?.reset()
+        if (change.resetController) (serviceT9Controller ?: retainedT9Controller)?.reset()
         if (change.newSession) {
             asciiStateMachine.reset()
             dispatch(KeyboardDispatchAction.InputSessionStarted(isAsciiMode, schemaId))
@@ -315,6 +324,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         retainedT9Controller?.close()
         retainedT9Controller = null
+        serviceT9Controller = null
         currentKeyboardCallbacks = null
         super.onCleared()
     }
@@ -548,26 +558,38 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
         if (newPage is KeyboardPage.Main) _savedKbStateBeforePanel = null
         _viewState.value = newState
         _page.value = newPage
-        if (newKbState is KeyboardLayoutState.English) {
+        if (newKbState is KeyboardLayoutState.English &&
+            (_keyboardState.value !is KeyboardLayoutState.English || action is KeyboardDispatchAction.InputSessionStarted)) {
             resetShift()
         }
         _keyboardState.value = newKbState
         _syncViewState()
     }
 
+    /** 用户手动点掉英文句首自动大写点亮的 Shift 时回调，压制当前光标位的自动大写。 */
+    var onAutoShiftDismissed: (() -> Unit)? = null
+    /** 从符号/数字/覆盖面板返回主文本键盘时回调，同步英文句首自动大写视觉。 */
+    var onReturnedToTextKeyboard: (() -> Unit)? = null
+
     fun toggleShift() {
-        shiftState.singleTap()
+        if (shiftState.singleTap()) onAutoShiftDismissed?.invoke()
     }
 
     fun setShifted(shifted: Boolean) {
         shiftState.setShifted(shifted)
     }
 
+    fun applyAutoShift(shouldShift: Boolean) {
+        shiftState.applyAutoShift(shouldShift)
+    }
+
+    fun consumeAutoShiftTyped(): Boolean = shiftState.consumeAutoShiftTyped()
+
     fun beginShiftHold() = shiftState.beginHold()
     fun endShiftHold(): Boolean = shiftState.endHold()
 
     fun singleTapShift() {
-        shiftState.singleTap()
+        if (shiftState.singleTap()) onAutoShiftDismissed?.invoke()
     }
 
     fun doubleTapShift() {
@@ -689,6 +711,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
         _savedKbStateBeforePanel = null
         _page.value = KeyboardPage.Main(mainType)
         _syncViewState()
+        onReturnedToTextKeyboard?.invoke()
     }
 
     fun exitPanel() = returnToTextKeyboard()
@@ -867,8 +890,21 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
         clipboardManager.addPinnedText(text, code, groupId)
     }
 
+    internal suspend fun savePinnedTextDraft(
+        text: String,
+        code: String = "",
+    ): com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult =
+        clipboardManager.savePinnedTextDraft(text, code)
+
     fun updateClipboardItem(id: Long, text: String, code: String? = null): Boolean =
         clipboardManager.updateClipboardItem(id, text, code)
+
+    internal suspend fun saveEditedClipboardDraft(
+        id: Long,
+        text: String,
+        code: String? = null,
+    ): com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult =
+        clipboardManager.saveEditedClipboardDraft(id, text, code)
 
     fun removeQuickSendItem(id: Long) {
         clipboardManager.removeFromQuickSend(id)

@@ -38,7 +38,7 @@ private fun finalLabel(final: String) = com.kingzcheung.xime.ui.keyboard.doubleP
 
 /** 两个设置入口共用同一项偏好，并响应另一处或备份恢复带来的更改。 */
 @Composable
-internal fun DoublePinyinRawPreeditToggle() {
+internal fun DoublePinyinRawPreeditToggle(compactStudioRow: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var enabled by remember(context) { mutableStateOf(!SpellingPatches.doublePinyinRawPreedit(context)) }
@@ -52,13 +52,27 @@ internal fun DoublePinyinRawPreeditToggle() {
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    SettingsToggleItem(Icons.TwoTone.Keyboard, "双拼编码显示全拼",
-        "编码显示成全拼，如 shuang pin",
-        checked = enabled, onCheckedChange = { on ->
-            SpellingPatches.setDoublePinyinRawPreedit(context, !on)
-            enabled = on
-            scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
-        })
+    val onToggle: (Boolean) -> Unit = { on ->
+        SpellingPatches.setDoublePinyinRawPreedit(context, !on)
+        enabled = on
+        scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
+    }
+    if (compactStudioRow) {
+        StudioSwitchRow(
+            title = "双拼编码显示全拼",
+            subtitle = "编码显示成全拼，如 shuang pin",
+            checked = enabled,
+            onCheckedChange = onToggle,
+        )
+    } else {
+        SettingsToggleItem(
+            Icons.TwoTone.Keyboard,
+            "双拼编码显示全拼",
+            "编码显示成全拼，如 shuang pin",
+            checked = enabled,
+            onCheckedChange = onToggle,
+        )
+    }
 }
 
 /** 双拼方案：内置的小鹤、首道、自然码等可复制修改；自定义方案改键位后保存。符号与中文26键（14 键版本与中文14键）相同，字母排列随所选字母布局。 */
@@ -135,8 +149,8 @@ fun DoublePinyinSettingsContent(onBack: () -> Unit) {
                     jumps = listOf("语言与方案"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                // 双拼键位提示 11-01 搬到「主题与外观 › 角标与气泡」，和上下角标放一起；这里只指路。
-                SettingsNote("键盘上的双拼键位提示在「主题与外观 › 角标与气泡」", jumps = listOf("主题与外观 › 角标与气泡"))
+                // 双拼键位提示位于「主键盘按键区 › 26 键 › 双拼键位提示」；这里直接指路。
+                SettingsNote("键盘上的双拼键位提示在「主键盘按键区 › 26 键 › 双拼键位提示」", jumps = listOf("主键盘按键区 › 26 键 › 双拼键位提示"))
                 SettingsSection(title = "通用") {
                     DoublePinyinRawPreeditToggle()
                 }
@@ -180,25 +194,41 @@ fun DoublePinyinSettingsContent(onBack: () -> Unit) {
                                 }
                             }
                             // ing 在分号上的方案（微软双拼）：ing 改放 Shift 键，多数手机输入法这样做；所有这类方案共用这一个开关。
-                            // 和「Shift 键分词」互锁：打字时都要占 Shift 键（InputGestureLocks）。
-                            val ingLock = com.kingzcheung.xime.ui.keyboard.InputGestureLocks.lockFor(keyboardPrefs, com.kingzcheung.xime.ui.keyboard.InputGestureLock.Option.SEMICOLON_ON_SHIFT, true)
-                                ?.takeIf { !keyboardPrefs.doublePinyinSemicolonOnShift }
+                            // 开启时自动关闭冲突项「Shift 充当分词键」。
                             if (scheme.usesSemicolon) Row(
                                 modifier = Modifier.settingsSearchAnchor("ing 放在 Shift 键上", bleed = 8.dp, bleedVertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text("ing 放在 Shift 键上", style = MaterialTheme.typography.bodyLarge)
-                                    Text("打了声母后 Shift 键变成 ing",
+                                    SettingsJumpText(
+                                        "打了声母后 Shift 键变成 ing；与「Shift 键分词」互斥",
+                                        jumps = listOf("Shift 键分词"),
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    if (ingLock != null) SettingsLockNote(ingLock.message)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
-                                Switch(keyboardPrefs.doublePinyinSemicolonOnShift, enabled = !busy && ingLock == null, colors = settingsSwitchColors(),
+                                Switch(keyboardPrefs.doublePinyinSemicolonOnShift, enabled = !busy, colors = settingsSwitchColors(),
                                     modifier = Modifier.testTag("double-pinyin-semicolon-on-shift:${scheme.id}"),
-                                    onCheckedChange = { keyboardPrefs.copy(doublePinyinSemicolonOnShift = it).save(context) })
+                                    onCheckedChange = { enabled ->
+                                        var notice: String? = null
+                                        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) {
+                                            val res = com.kingzcheung.xime.ui.keyboard.InputGestureConflicts.setDoublePinyinSemicolonOnShift(this, enabled)
+                                            notice = res.conflictNotice
+                                            res.settings
+                                        }
+                                        notice?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
+                                    })
                             }
                             if (scheme.usesSemicolon) SemicolonOnShiftLegend(keyboardPrefs.doublePinyinSemicolonOnShift)
+                            if (scheme.ownLayout != null) {
+                                SettingsJumpText(
+                                    "自带固定 17 键布局，不支持页内改键位或 26 键辅助码；如需显示韵母助记请打开「主键盘按键区 › 26 键 › 双拼键位提示」，进阶修改键帽、角标或几何可在 xime.custom.yaml 中覆写 ${scheme.ownLayout}。",
+                                    jumps = listOf("主键盘按键区 › 26 键 › 双拼键位提示"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Row {
                                 if (custom) TextButton(onClick = { edit(scheme) }, enabled = !busy) { Text("编辑") }
                                 // 乱序十七的普通声母也换了键，键位表编辑器只能改翘舌声母和韵母，复制出来就不是它了。

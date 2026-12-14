@@ -38,6 +38,12 @@ internal fun Modifier.candidateGapTaps(): Modifier {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 // 候选（或滑动中的列表）已经接住了这一下。
                 if (down.isConsumed) return@awaitEachGesture
+                val maxDx = CANDIDATE_GAP_TAP_REACH_X.toPx()
+                val maxDy = CANDIDATE_GAP_TAP_REACH_Y.toPx()
+                // 按下时锁定目标身份：若抬手前该位置的联想/候选被异步替换，松手不误提交新词。
+                val downTargetId = coordinates[0]?.takeIf { it.isAttached }?.let { node ->
+                    CandidateDropTargets.shared.nearestEntry(dragSpace.point(node, down.position), maxDx, maxDy)?.first
+                } ?: return@awaitEachGesture
                 // 不管手指有没有出这块区域（「<」右边那段只有 4dp 宽），只看有没有被别人接走、挪没挪远。
                 var released: PointerInputChange? = null
                 while (released == null) {
@@ -49,10 +55,11 @@ internal fun Modifier.candidateGapTaps(): Modifier {
                 val up = released ?: return@awaitEachGesture
                 if (up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) return@awaitEachGesture
                 val node = coordinates[0]?.takeIf { it.isAttached } ?: return@awaitEachGesture
-                val select = CandidateDropTargets.shared.nearest(dragSpace.point(node, down.position),
-                    CANDIDATE_GAP_TAP_REACH_X.toPx(), CANDIDATE_GAP_TAP_REACH_Y.toPx()) ?: return@awaitEachGesture
+                val upEntry = CandidateDropTargets.shared.nearestEntry(dragSpace.point(node, down.position), maxDx, maxDy)
+                    ?: return@awaitEachGesture
+                if (upEntry.first !== downTargetId) return@awaitEachGesture
                 up.consume()
-                select()
+                upEntry.second()
             }
         }
 }

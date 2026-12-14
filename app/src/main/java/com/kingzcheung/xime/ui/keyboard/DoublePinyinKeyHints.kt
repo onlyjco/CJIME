@@ -12,9 +12,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,23 +78,34 @@ private const val CHAR_WIDTH_EM = 0.58f
 private const val LINE_HEIGHT_EM = 1.15f
 private const val BOTTOM_PADDING_DP = 2f
 private const val MIN_FONT_SP = 6f
+private const val THIN_SPACE = "\u2009"
+private const val COMPACT_SINGLE_LINE_MAX_CHARS = 10
 
 /**
  * 韵母先排一行（iang uang 之间空一格）；一行要缩到原字号 85% 以下才放得下时分两行（iang / uang）。
- * 宽度按每字约 0.58em 估算，字号不超过角标字号 [baseSp]，也不小于 6sp。
+ * 宽度按每字约 0.58em 估算（三层角标排法按 [cornerTextEm] 估算），字号不超过角标字号 [baseSp]，也不小于 6sp。
  */
 internal fun fitDoublePinyinFinals(finals: List<String>, widthDp: Float, heightDp: Float, baseSp: Float,
-                                   fontScale: Float, charWidthEm: Float = CHAR_WIDTH_EM): DoublePinyinFinalsLayout? {
+                                   fontScale: Float, charWidthEm: Float = CHAR_WIDTH_EM,
+                                   preferSingleLine: Boolean = false): DoublePinyinFinalsLayout? {
     if (finals.isEmpty() || widthDp <= 0f || heightDp <= 0f) return null
+    val useCornerMeasure = charWidthEm == CORNER_LATIN_EM
+    fun lineEm(line: String): Float = if (useCornerMeasure) cornerTextEm(line) else line.length * charWidthEm
     fun size(lines: List<String>): Float {
-        val longest = lines.maxOf { it.length }.coerceAtLeast(1)
-        val byWidth = widthDp / (longest * charWidthEm * fontScale)
+        val longestEm = lines.maxOf { lineEm(it) }.coerceAtLeast(charWidthEm)
+        val byWidth = widthDp / (longestEm * fontScale)
         val byHeight = (heightDp - BOTTOM_PADDING_DP) / (lines.size * LINE_HEIGHT_EM * fontScale)
         return minOf(baseSp, byWidth, byHeight)
     }
-    val one = listOf(finals.joinToString(" "))
+    val normalOne = listOf(finals.joinToString(" "))
+    val normalOneSize = size(normalOne)
+    // 3 组以上中短韵母（如乱序十七 x 键 o ü uan uai）在较窄的悬浮键帽上，普通空格单行略超宽时先改用窄空格保单行对齐。
+    val compactOne = if (useCornerMeasure && finals.size >= 3 && finals.sumOf { it.length } <= COMPACT_SINGLE_LINE_MAX_CHARS) {
+        listOf(finals.joinToString(THIN_SPACE))
+    } else null
+    val one = if (compactOne != null && normalOneSize < MIN_FONT_SP && size(compactOne) >= MIN_FONT_SP) compactOne else normalOne
     val oneSize = size(one)
-    val lines = if (finals.size == 1 || oneSize >= baseSp * 0.85f) one else {
+    val lines = if (finals.size == 1 || oneSize >= baseSp * 0.85f || (preferSingleLine && oneSize >= MIN_FONT_SP)) one else {
         val half = (finals.size + 1) / 2
         val two = listOf(finals.take(half).joinToString(" "), finals.drop(half).joinToString(" "))
         if (size(two) > oneSize) two else one
@@ -120,6 +132,7 @@ internal data class DoublePinyinCornerLayout(
     val finalsAtEnd: Boolean,
     val downSp: Float,
     val bottomBandDp: Float,
+    val topClearanceBorrowed: Boolean = false,
 )
 
 /** 上下层左右两边离键边的距离，比单独画角标时（5dp）收一点，小键上给中间多留地方。 */
@@ -135,9 +148,15 @@ internal fun doublePinyinUniformLetterOffsetDp(hintSp: Float, fontScale: Float):
 /** 字母上下各和上层、下层空开的距离：三层正好排满时，按像素取整会让字母框和角标框叠 1px（10-31 出图测试）。 */
 internal const val LETTER_CLEARANCE_DP = 1f
 private const val TOP_PADDING_DP = 2f
+/** 宽键主字母借用顶部中间空白时，与左上声母 / 右上角标之间保留的最小水平安全距离。 */
+private const val TOP_LETTER_HORIZ_GAP_DP = 4f
+/** 居中主字母的保守估宽（兼顾 W/M/G/H 等宽大写字母）。 */
+private const val MAIN_LETTER_WIDTH_EM = 0.72f
 
 internal fun cornerTextEm(text: String?): Float = text.orEmpty().sumOf { c ->
     when {
+        c == '\u2009' -> 0.16
+        c == ' ' -> 0.32
         c.code >= 0x2E80 -> 1.0
         c.isDigit() -> 0.6
         else -> CORNER_LATIN_EM.toDouble()
@@ -151,13 +170,24 @@ internal fun cornerTextEm(text: String?): Float = text.orEmpty().sumOf { c ->
 internal fun fitDoublePinyinWithCorners(
     initial: String?, finals: List<String>, upLabel: String?, downLabel: String?,
     widthDp: Float, heightDp: Float, hintSp: Float, labelSp: Float, fontScale: Float,
+    labelChars: Int = 1,
+    respectHintSize: Boolean = false,
 ): DoublePinyinCornerLayout? {
-    // 键矮的时候（开着数字行，字母行只剩原来的 4/4.8 高）角标和键位提示先一起缩小，缩到 6sp 还放不下才退回只画键位提示。
+    // 用户显式调过角标字号缩放（respectHintSize = true）时，优先按用户设定的 hintSp 排布，
+    // 只要三层互不重叠即可直接返回，仅在物理空间确实放不下（返回 null）时再逐步缩小兜底；
+    // 未显式调角标字号时，照旧适当收窄角标让出中层高度，尽量保住目标主字字号。
     var sp = hintSp
+    var best: DoublePinyinCornerLayout? = null
     while (true) {
-        fitDoublePinyinWithCornersAt(initial, finals, upLabel, downLabel, widthDp, heightDp, sp, labelSp, fontScale)
-            ?.let { return it }
-        if (sp - 0.5f < MIN_FONT_SP - 0.001f) return null
+        val candidate = fitDoublePinyinWithCornersAt(
+            initial, finals, upLabel, downLabel, widthDp, heightDp, sp, labelSp, fontScale, labelChars,
+        )
+        if (candidate != null) {
+            if (respectHintSize) return candidate
+            if (best == null || candidate.letterSp > best.letterSp + 0.01f) best = candidate
+            if (candidate.letterSp >= labelSp - 0.01f) return candidate
+        }
+        if (sp - 0.5f < MIN_FONT_SP - 0.001f) return best
         sp -= 0.5f
     }
 }
@@ -165,6 +195,7 @@ internal fun fitDoublePinyinWithCorners(
 private fun fitDoublePinyinWithCornersAt(
     initial: String?, finals: List<String>, upLabel: String?, downLabel: String?,
     widthDp: Float, heightDp: Float, hintSp: Float, labelSp: Float, fontScale: Float,
+    labelChars: Int = 1,
 ): DoublePinyinCornerLayout? {
     val fs = fontScale.coerceAtLeast(0.1f)
     val inner = widthDp - 2 * CORNER_SIDE_PADDING_DP
@@ -175,33 +206,102 @@ private fun fitDoublePinyinWithCornersAt(
     val topSp = if (topEm <= 0f) hintSp else minOf(hintSp, (inner - topGap) / (topEm * fs))
     if (topSp < MIN_FONT_SP) return null
     val topBand = TOP_PADDING_DP + hintSp * 1.2f * fs
-    // 下层：至少放得下最小字号的韵母（一行排得下就留一行，否则两行），至多两行原字号。
+    val leftOccupied = if (initial.isNullOrEmpty()) 0f
+        else CORNER_SIDE_PADDING_DP + cornerTextEm(initial) * topSp * fs + TOP_LETTER_HORIZ_GAP_DP
+    val rightOccupied = if (upLabel.isNullOrEmpty()) 0f
+        else CORNER_SIDE_PADDING_DP + cornerTextEm(upLabel) * topSp * fs + TOP_LETTER_HORIZ_GAP_DP
+    val maxTopOccupied = maxOf(leftOccupied, rightOccupied)
+    val fullLetterHalfW = (labelChars.coerceAtLeast(1) * MAIN_LETTER_WIDTH_EM * labelSp * fs) / 2f
+    val wideKeyCanBorrowTop = maxTopOccupied <= widthDp / 2f - fullLetterHalfW
     val downEmAtMin = cornerTextEm(downLabel)
     val oneLineWidth = inner - if (downEmAtMin > 0f) downEmAtMin * MIN_FONT_SP * fs + CORNER_GAP_DP else 0f
-    val minLines = if (finals.isEmpty() || cornerTextEm(finals.joinToString(" ")) * MIN_FONT_SP * fs <= oneLineWidth) 1 else 2
-    val bottomBand = (heightDp * 0.34f).coerceIn(BOTTOM_PADDING_DP + minLines * MIN_FONT_SP * LINE_HEIGHT_EM * fs,
-        maxOf(BOTTOM_PADDING_DP + minLines * MIN_FONT_SP * LINE_HEIGHT_EM * fs, BOTTOM_PADDING_DP + 2 * hintSp * LINE_HEIGHT_EM * fs))
-    val middle = heightDp - topBand - bottomBand - 2 * LETTER_CLEARANCE_DP
-    val letterSp = minOf(labelSp, middle / (1.2f * fs))
-    if (letterSp < MIN_LETTER_SP) return null
-    // 下角标先按角标字号，韵母放不下时下角标一起缩，最小 6sp。
-    val downEm = cornerTextEm(downLabel)
-    val maxDownSp = minOf(hintSp, (bottomBand - BOTTOM_PADDING_DP) / (1.2f * fs))
-    var downSp = maxDownSp
-    while (true) {
-        val downWidth = downEm * downSp * fs
-        val finalsWidth = if (downEm > 0f) inner - downWidth - CORNER_GAP_DP else inner
-        if (downEm > 0f && downSp < MIN_FONT_SP) return null
-        val fit = if (finals.isEmpty()) null
-            else fitDoublePinyinFinals(finals, finalsWidth, bottomBand, hintSp, fs, CORNER_LATIN_EM)
-        val fits = if (fit == null) downWidth <= inner + 0.01f else finalsWidth > 0f &&
-            fit.lines.all { cornerTextEm(it) * fit.fontSp * fs <= finalsWidth + 0.01f } &&
-            fit.heightDp <= bottomBand + 0.01f
-        if (fits) return DoublePinyinCornerLayout(topSp, topBand, letterSp, (topBand - bottomBand) / 2f, fit,
-            finalsAtEnd = downEm > 0f && fit != null, downSp = if (downEm > 0f) downSp else hintSp, bottomBandDp = bottomBand)
-        if (downEm <= 0f) return null
-        downSp -= 0.5f
+    val totalFinalChars = finals.sumOf { it.length }
+    val compactSingleAllowed = finals.size >= 3 && totalFinalChars <= COMPACT_SINGLE_LINE_MAX_CHARS
+    val oneLineEm = when {
+        finals.isEmpty() -> 0f
+        compactSingleAllowed -> cornerTextEm(finals.joinToString(THIN_SPACE))
+        else -> cornerTextEm(finals.joinToString(" "))
     }
+    // 宽键上的中短韵母（总字母 <= 10，如乱序十七 x 键）只要 >= 6sp 能单行放下就优先保单行，
+    // 避免悬浮变窄时过早折行把主字顶歪；超长 14 键合并韵母（如 GH 共 13 字母）仍保持 75% 门槛优先两行清晰显示。
+    val preferredLineThresholdSp = if (wideKeyCanBorrowTop && finals.size >= 2 && totalFinalChars > COMPACT_SINGLE_LINE_MAX_CHARS) {
+        (hintSp * 0.75f).coerceAtLeast(MIN_FONT_SP)
+    } else {
+        MIN_FONT_SP
+    }
+    val initialMinLines = if (finals.isEmpty() || oneLineEm * preferredLineThresholdSp * fs <= oneLineWidth) 1 else 2
+    val singleLineBottom = BOTTOM_PADDING_DP + maxOf(hintSp * LINE_HEIGHT_EM, if (downEmAtMin > 0f) hintSp * 1.2f else 0f) * fs
+    val rowCenterOffset = (topBand - singleLineBottom) / 2f
+
+    fun layoutForLines(minLines: Int): DoublePinyinCornerLayout? {
+        val minBottom = BOTTOM_PADDING_DP + minLines * MIN_FONT_SP * LINE_HEIGHT_EM * fs
+        val preferredBottom = if (minLines == 1) {
+            singleLineBottom
+        } else {
+            val twoLineFull = BOTTOM_PADDING_DP + 2 * hintSp * LINE_HEIGHT_EM * fs
+            val twoLineCap = if (wideKeyCanBorrowTop) {
+                (heightDp - TOP_PADDING_DP - 2 * LETTER_CLEARANCE_DP - labelSp * 1.2f * fs)
+                    .coerceAtLeast(heightDp * 0.34f)
+            } else {
+                heightDp * 0.34f
+            }
+            twoLineCap.coerceIn(minBottom, maxOf(minBottom, twoLineFull))
+        }
+        val bottomBand = preferredBottom.coerceAtLeast(minBottom)
+        val standardMiddle = heightDp - topBand - bottomBand - 2 * LETTER_CLEARANCE_DP
+        val standardLetterSp = minOf(labelSp, standardMiddle / (1.2f * fs))
+        // 宽键（如 14 键 GH）居中主字母与左上声母/右上角标在水平方向互不干涉时，
+        // 若严格三层堆叠会压小主字，允许向上借用顶部中间空白区（仅借用达到目标字号所需的最小高度），
+        // 窄键（如 26 键）放不下水平间距则自动维持原三层防重叠逻辑。
+        val effectiveTopBand = if (standardLetterSp < labelSp - 0.01f && maxTopOccupied < widthDp / 2f) {
+            val neededTopBand = (heightDp - bottomBand - 2 * LETTER_CLEARANCE_DP - labelSp * 1.2f * fs)
+                .coerceIn(TOP_PADDING_DP, topBand)
+            val candidateMiddle = heightDp - neededTopBand - bottomBand - 2 * LETTER_CLEARANCE_DP
+            val candidateLetterSp = minOf(labelSp, candidateMiddle / (1.2f * fs))
+            val letterHalfW = (labelChars.coerceAtLeast(1) * MAIN_LETTER_WIDTH_EM * candidateLetterSp * fs) / 2f
+            if (maxTopOccupied <= widthDp / 2f - letterHalfW) neededTopBand else topBand
+        } else {
+            topBand
+        }
+        val topClearanceBorrowed = effectiveTopBand < topBand - 0.01f
+        val middle = heightDp - effectiveTopBand - bottomBand - 2 * LETTER_CLEARANCE_DP
+        val letterSp = minOf(labelSp, middle / (1.2f * fs))
+        if (letterSp < MIN_LETTER_SP) return null
+        // 尽量贴近同排单行键的基线（rowCenterOffset），仅在两行韵母较高时按最小安全偏移微抬，不无故顶到键帽上沿。
+        val letterH = letterSp * 1.2f * fs
+        val minSafeOffset = effectiveTopBand + LETTER_CLEARANCE_DP - (heightDp - letterH) / 2f
+        val maxSafeOffset = (heightDp - letterH) / 2f - bottomBand - LETTER_CLEARANCE_DP
+        val letterOffsetDp = if (minSafeOffset <= maxSafeOffset) {
+            rowCenterOffset.coerceIn(minSafeOffset, maxSafeOffset)
+        } else {
+            (effectiveTopBand - bottomBand) / 2f
+        }
+        // 下角标先按角标字号，韵母放不下时下角标一起缩，最小 6sp。
+        val downEm = cornerTextEm(downLabel)
+        val maxDownSp = minOf(hintSp, (bottomBand - BOTTOM_PADDING_DP) / (1.2f * fs))
+        var downSp = maxDownSp
+        while (true) {
+            val downWidth = downEm * downSp * fs
+            val finalsWidth = if (downEm > 0f) inner - downWidth - CORNER_GAP_DP else inner
+            if (downEm > 0f && downSp < MIN_FONT_SP) return null
+            val fit = if (finals.isEmpty()) null
+                else fitDoublePinyinFinals(
+                    finals, finalsWidth, bottomBand, hintSp, fs, CORNER_LATIN_EM,
+                    preferSingleLine = minLines == 1,
+                )
+            val fits = if (fit == null) downWidth <= inner + 0.01f else finalsWidth > 0f &&
+                fit.lines.all { cornerTextEm(it) * fit.fontSp * fs <= finalsWidth + 0.01f } &&
+                fit.heightDp <= bottomBand + 0.01f
+            if (fits) return DoublePinyinCornerLayout(topSp, topBand, letterSp, letterOffsetDp, fit,
+                finalsAtEnd = downEm > 0f && fit != null, downSp = if (downEm > 0f) downSp else hintSp,
+                bottomBandDp = bottomBand, topClearanceBorrowed = topClearanceBorrowed)
+            if (downEm <= 0f) return null
+            downSp -= 0.5f
+        }
+    }
+
+    return layoutForLines(initialMinLines)
+        ?: if (initialMinLines == 1 && finals.size >= 2) layoutForLines(2) else null
 }
 
 /** 键面上的提示：翘舌声母在右上角，韵母在字母下面居中。颜色、字体同角标。 */
@@ -213,18 +313,20 @@ internal fun DoublePinyinKeyHintFace(
     initialColor: Color,
     finalsColor: Color,
     fontFamily: FontFamily?,
+    initialWeight: FontWeight = FontWeight.Medium,
+    finalsWeight: FontWeight = FontWeight.Normal,
 ) {
     Box(Modifier.fillMaxSize()) {
         hint.initial?.let { initial ->
             Text(initial, color = initialColor, fontSize = initialSize, lineHeight = (initialSize.value * 1.2f).sp,
-                fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, fontFamily = fontFamily,
+                fontWeight = initialWeight, maxLines = 1, softWrap = false, fontFamily = fontFamily,
                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 5.dp))
         }
         if (finals != null) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = BOTTOM_PADDING_DP.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             finals.lines.forEach { line ->
                 Text(line, color = finalsColor, fontSize = finals.fontSp.sp, lineHeight = (finals.fontSp * LINE_HEIGHT_EM).sp,
-                    fontWeight = FontWeight.Normal, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
+                    fontWeight = finalsWeight, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
                     fontFamily = fontFamily)
             }
         }
@@ -246,15 +348,22 @@ internal fun DoublePinyinCornerFace(
     upColor: Color,
     downColor: Color,
     fontFamily: FontFamily?,
+    upCornerIcon: ImageVector? = null,
+    downCornerIcon: ImageVector? = null,
+    monoColorFont: Boolean = false,
+    initialWeight: FontWeight = FontWeight.Medium,
+    finalsWeight: FontWeight = FontWeight.Normal,
+    upWeight: FontWeight = FontWeight.Medium,
+    downWeight: FontWeight = FontWeight.Normal,
 ) {
     val side = CORNER_SIDE_PADDING_DP.dp
     Box(Modifier.fillMaxSize()) {
-        hint?.initial?.let { CornerText(it, layout.topSp, initialColor, FontWeight.Medium, fontFamily,
-            Modifier.align(Alignment.TopStart).padding(top = TOP_PADDING_DP.dp, start = side)) }
-        upCorner?.let { CornerText(it, layout.topSp, upColor, FontWeight.Medium, fontFamily,
-            Modifier.align(Alignment.TopEnd).padding(top = TOP_PADDING_DP.dp, end = side)) }
-        downCorner?.let { CornerText(it, layout.downSp, downColor, FontWeight.Normal, fontFamily,
-            Modifier.align(Alignment.BottomStart).padding(bottom = BOTTOM_PADDING_DP.dp, start = side)) }
+        hint?.initial?.let { CornerSlot(it, null, layout.topSp, initialColor, initialWeight, fontFamily, monoColorFont,
+            Alignment.Start, Modifier.align(Alignment.TopStart).padding(top = TOP_PADDING_DP.dp, start = side)) }
+        upCorner?.let { CornerSlot(it, upCornerIcon, layout.topSp, upColor, upWeight, fontFamily, monoColorFont,
+            Alignment.End, Modifier.align(Alignment.TopEnd).padding(top = TOP_PADDING_DP.dp, end = side)) }
+        downCorner?.let { CornerSlot(it, downCornerIcon, layout.downSp, downColor, downWeight, fontFamily, monoColorFont,
+            Alignment.Start, Modifier.align(Alignment.BottomStart).padding(bottom = BOTTOM_PADDING_DP.dp, start = side)) }
         val finals = layout.finals
         if (finals != null) Column(
             Modifier.align(if (layout.finalsAtEnd) Alignment.BottomEnd else Alignment.BottomCenter)
@@ -262,7 +371,7 @@ internal fun DoublePinyinCornerFace(
             horizontalAlignment = if (layout.finalsAtEnd) Alignment.End else Alignment.CenterHorizontally) {
             finals.lines.forEach { line ->
                 Text(line, color = finalsColor, fontSize = finals.fontSp.sp, lineHeight = (finals.fontSp * LINE_HEIGHT_EM).sp,
-                    fontWeight = FontWeight.Normal, textAlign = if (layout.finalsAtEnd) TextAlign.End else TextAlign.Center,
+                    fontWeight = finalsWeight, textAlign = if (layout.finalsAtEnd) TextAlign.End else TextAlign.Center,
                     maxLines = 1, softWrap = false, fontFamily = fontFamily)
             }
         }
@@ -270,13 +379,37 @@ internal fun DoublePinyinCornerFace(
 }
 
 @Composable
-private fun CornerText(text: String, size: Float, color: Color, weight: FontWeight, fontFamily: FontFamily?, modifier: Modifier) {
+private fun CornerSlot(
+    text: String,
+    icon: ImageVector?,
+    size: Float,
+    color: Color,
+    weight: FontWeight,
+    fontFamily: FontFamily?,
+    monoColorFont: Boolean,
+    opticalAlign: Alignment.Horizontal,
+    modifier: Modifier,
+) {
     // 角标框固定为 1.2 倍字号高、超出的裁掉，字居中：～、全角符号和汉字会落到行高更大的备用字体上，
     // 文字框比 1.2 倍高出不少（10-31 出图测试：9sp 的「～」框高 14dp），不固定就会伸进字母那一层。
-    val lineDp = (size * 1.2f * LocalDensity.current.fontScale).dp
+    val fontScale = LocalDensity.current.fontScale
+    val lineDp = (size * 1.2f * fontScale).dp
+    val iconDp = (size * 1.15f * fontScale).coerceIn(8f, 15f).dp
     Box(modifier.height(lineDp).clipToBounds().testTag(DOUBLE_PINYIN_CORNER_TAG), contentAlignment = Alignment.Center) {
-        Text(text, color = color, fontSize = size.sp, lineHeight = (size * 1.2f).sp, fontWeight = weight,
-            maxLines = 1, softWrap = false, fontFamily = fontFamily, modifier = Modifier.wrapContentHeight(unbounded = true))
+        KeyCornerSlot(
+            text = text,
+            icon = icon,
+            color = color,
+            fontSize = size.sp,
+            lineHeight = (size * 1.2f).sp,
+            fontWeight = weight,
+            fontFamily = fontFamily,
+            opticalAlign = opticalAlign,
+            softWrap = false,
+            monoColorFont = monoColorFont,
+            iconSize = iconDp,
+            textModifier = Modifier.wrapContentHeight(unbounded = true),
+        )
     }
 }
 

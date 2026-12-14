@@ -88,8 +88,8 @@ class CandidateModelInstallationTest {
 
     @Test fun retiredVersionsStayRecognizableButAreNotOfferedForDownload() {
         val full = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM }
-        assertEquals(listOf("v3-ls-tri-jue1105-c3"), full.downloadableVersions.map { it.version })
-        assertEquals("v3-ls-tri-jue1105-c3", full.resolvedVersion()?.version)
+        assertEquals(listOf("v10d-dr5pro", "v10d-r6pro"), full.downloadableVersions.map { it.version })
+        assertEquals("v10d-dr5pro", full.resolvedVersion()?.version)
         assertTrue(full.versions.any { it.retired && it.files.single().sizeBytes == 367598664L })
         val sentence = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.SENTENCE }
         assertTrue(sentence.downloadableVersions.isEmpty())
@@ -117,5 +117,35 @@ class CandidateModelInstallationTest {
         assertNull(modelDownloadRequest("https://example.org/repos/a/b/releases/assets/1").build().header("Accept"))
         assertNull(modelDownloadRequest("https://api.github.com/repos/a/b").build().header("Accept"))
         assertTrue(CandidateModelCatalog.models.all { it.category == ModelCategory.CANDIDATE })
+    }
+
+    @Test fun reuseVerifiedLocalFileReusesMatchingHashAndSkipsMismatch() {
+        val existingDir = temporary.newFolder("existing")
+        val stagingDir = temporary.newFolder("staging")
+        val payload = "shared-190mb-ngram-payload".toByteArray()
+        File(existingDir, "t9_ngram.lm").writeBytes(payload)
+        val matchingSpec = ModelFile("t9_ngram.lm", "https://example.org/t9.lm", hash(payload), payload.size.toLong())
+        val target = File(stagingDir, "t9_ngram.lm")
+        assertTrue(ModelDownloader.reuseVerifiedLocalFile(existingDir, matchingSpec, target))
+        assertEquals(payload.decodeToString(), target.readText())
+
+        val mismatchSpec = ModelFile("t9_ngram.lm", "https://example.org/t9.lm", hash("other".toByteArray()), 5L)
+        val target2 = File(stagingDir, "t9_ngram_mismatch.lm")
+        assertFalse(ModelDownloader.reuseVerifiedLocalFile(existingDir, mismatchSpec, target2))
+        assertFalse(target2.exists())
+    }
+
+    @Test fun pinnedSiblingVersionDoesNotReportHasUpdateWhileRetiredVersionDoes() {
+        val full = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM }
+        val r6Pinned = com.kingzcheung.xime.viewmodel.ModelItemState(
+            model = full, isDownloaded = true, installedVersion = "v10d-r6pro", isPinnedVersion = true,
+        )
+        assertFalse(r6Pinned.hasUpdate)
+        val retiredInstalled = com.kingzcheung.xime.viewmodel.ModelItemState(
+            model = full, isDownloaded = true, installedVersion = "v3-ls-tri-jue1105-c3", isPinnedVersion = true,
+        )
+        assertTrue(retiredInstalled.hasUpdate)
+        val uiState = com.kingzcheung.xime.viewmodel.ModelManagementUiState(models = listOf(r6Pinned))
+        assertEquals("v10d-r6pro", uiState.resolvedSelectedVersion(r6Pinned))
     }
 }

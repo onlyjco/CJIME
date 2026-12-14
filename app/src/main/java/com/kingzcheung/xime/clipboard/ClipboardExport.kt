@@ -18,6 +18,13 @@ internal enum class ClipboardExportFormat(val label: String, val extension: Stri
     JSON("JSON", "json", "application/json"),
 }
 
+internal data class ExportedFavorite(
+    val text: String,
+    val code: String = "",
+    val pinned: Boolean = false,
+    val timestamp: Long = 0L,
+)
+
 internal object ClipboardExport {
     private fun time(millis: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(millis))
 
@@ -30,15 +37,41 @@ internal object ClipboardExport {
         "CJIME剪贴板-${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(now))}.${format.extension}"
 
     /** [groupOf]: the name of the clipboard group a record is in, null when it is in none. */
-    fun write(items: List<ClipboardItem>, format: ClipboardExportFormat, out: Writer, now: Long,
-        groupOf: (ClipboardItem) -> String? = { null }) {
+    fun write(
+        items: List<ClipboardItem>,
+        format: ClipboardExportFormat,
+        out: Writer,
+        now: Long,
+        favorites: List<ExportedFavorite> = emptyList(),
+        groupOf: (ClipboardItem) -> String? = { null },
+    ) {
         when (format) {
-            ClipboardExportFormat.TXT -> items.forEachIndexed { i, item ->
-                if (i > 0) out.write("\n\n----------\n\n")
-                out.write(item.text)
+            ClipboardExportFormat.TXT -> {
+                val allTexts = favorites.map { it.text } + items.map { it.text }
+                allTexts.forEachIndexed { i, text ->
+                    if (i > 0) out.write("\n\n----------\n\n")
+                    out.write(text)
+                }
             }
             ClipboardExportFormat.MD -> {
-                out.write("# CJIME 剪贴板（${time(now)} 导出，${items.size} 条）\n")
+                val totalCount = items.size + favorites.size
+                val titleNote = if (favorites.isNotEmpty()) {
+                    "# CJIME 剪贴板与常用语（${time(now)} 导出，剪贴板 ${items.size} 条，常用语 ${favorites.size} 条）\n"
+                } else {
+                    "# CJIME 剪贴板（${time(now)} 导出，${totalCount} 条）\n"
+                }
+                out.write(titleNote)
+                if (favorites.isNotEmpty()) {
+                    out.write("\n## 常用语\n")
+                    for (fav in favorites) {
+                        val stamp = if (fav.timestamp > 0L) time(fav.timestamp) else time(now)
+                        val codeNote = if (fav.code.isNotEmpty()) "（编码 ${fav.code}）" else ""
+                        val pinnedNote = if (fav.pinned) "（固定）" else ""
+                        out.write("\n### $stamp$codeNote$pinnedNote\n\n")
+                        val fence = "`".repeat(maxOf(3, longestRun(fav.text, '`') + 1))
+                        out.write("$fence\n${fav.text}\n$fence\n")
+                    }
+                }
                 val (pinned, history) = items.partition { it.isPinned }
                 for ((title, group) in listOf("固定内容" to pinned, "历史记录" to history)) {
                     if (group.isEmpty()) continue
@@ -62,8 +95,26 @@ internal object ClipboardExport {
                     put("time", time(item.timestamp))
                     put("timestamp", item.timestamp)
                 })
-                out.write(JSONObject().put("app", "CJIME").put("exported", time(now)).put("count", items.size)
-                    .put("items", array).toString(2))
+                val root = JSONObject()
+                    .put("app", "CJIME")
+                    .put("exported", time(now))
+                    .put("count", items.size)
+                    .put("items", array)
+                if (favorites.isNotEmpty()) {
+                    val favArray = JSONArray()
+                    for (fav in favorites) favArray.put(JSONObject().apply {
+                        put("text", fav.text)
+                        put("pinned", fav.pinned)
+                        if (fav.code.isNotEmpty()) put("code", fav.code)
+                        if (fav.timestamp > 0L) {
+                            put("time", time(fav.timestamp))
+                            put("timestamp", fav.timestamp)
+                        }
+                    })
+                    root.put("favoriteCount", favorites.size)
+                    root.put("favorites", favArray)
+                }
+                out.write(root.toString(2))
             }
         }
         out.flush()

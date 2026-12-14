@@ -10,13 +10,15 @@ import org.junit.Test
 /** 布局手势开关是普通入口：可排列；只在适用的布局出现，状态取自当前设置。 */
 class LayoutGestureMenuItemsTest {
     private val prefs = KeyboardInputPreferences(t9FlickLetters = true, fourteenLetterSwipe = false,
-        kanaDirectionHints = true, flickDirectionDisc = false, glideTyping = true)
+        flickDirectionDisc = false, glideTyping = true)
 
     private fun shown(kind: LayoutKind) = ToolbarButton.LAYOUT_GESTURES.filter { it.appliesTo(kind) }
 
     @Test fun eachLayoutShowsOnlyItsOwnToggles() {
         assertEquals(listOf(ToolbarButton.GLIDE, ToolbarButton.T9_FLICK, ToolbarButton.FLICK_DISC), shown(LayoutKind.T9))
         assertEquals(listOf(ToolbarButton.FOURTEEN_SWIPE, ToolbarButton.FLICK_DISC), shown(LayoutKind.MERGED))
+        assertTrue("乱序十七无多字母合并键，不显示 14 键左右滑与拂动方向盘",
+            ToolbarButton.LAYOUT_GESTURES.none { it.appliesTo(LayoutKind.MERGED, hasMultiLetterKeys = false) })
         assertEquals(listOf(ToolbarButton.GLIDE), shown(LayoutKind.ALPHABETIC))
         for (kind in listOf(LayoutKind.HANDWRITING, LayoutKind.NUMBER, LayoutKind.STROKE_KEYPAD))
             assertTrue(shown(kind).isEmpty())
@@ -24,7 +26,7 @@ class LayoutGestureMenuItemsTest {
 
     @Test fun stateFollowsSettings() {
         assertEquals(listOf(true, true, false, false), ToolbarButton.LAYOUT_GESTURES.map { it.gestureOn(prefs) })
-        assertEquals(listOf("flick_direction_disc_v2", "flick_direction_disc"), ToolbarButton.FLICK_DISC.gestureKeys())
+        assertEquals(listOf("flick_direction_disc_v2"), ToolbarButton.FLICK_DISC.gestureKeys())
     }
 
     /** 用户 11-08：中文 26 键菜单里也要有滑行开关。中文键盘上它开关「中文滑行输入」，与英文滑行各管各的。 */
@@ -34,7 +36,7 @@ class LayoutGestureMenuItemsTest {
         assertEquals(false, ToolbarButton.GLIDE.gestureOn(english, chinese = true))
         assertTrue(ToolbarButton.GLIDE.gestureOn(english.copy(glideTyping = false, chineseGlideTyping = true), chinese = true))
         assertEquals(listOf(KeyboardInputPreferences.CHINESE_GLIDE_KEY), ToolbarButton.GLIDE.gestureKeys(chinese = true))
-        assertEquals(listOf("glide_typing_v2", "glide_typing"), ToolbarButton.GLIDE.gestureKeys())
+        assertEquals(listOf("glide_typing_v2"), ToolbarButton.GLIDE.gestureKeys())
     }
 
     /** 用户 11-09：开了九键滑行，九键菜单里找不到地方关。九键上「滑行输入」开关的是「九键滑行」，不碰 26 键的两个。 */
@@ -51,6 +53,34 @@ class LayoutGestureMenuItemsTest {
         assertEquals(false, ToolbarButton.T9_FLICK.gestureOn(glide))
         assertEquals("九键滑行", InputGestureLocks.lockFor(glide, InputGestureLock.Option.T9_FLICK_LETTERS, true)?.by)
         assertTrue(ToolbarButton.T9_FLICK.gestureOn(glide.copy(t9GlideTyping = false)))
+    }
+
+    @Test fun menuGlideRespectsStrokeFilterAndKeyboardCursorLocksByLayout() {
+        val strokeOn = KeyboardInputPreferences(
+            keyboardStrokeFilter = true,
+            glideTyping = false,
+            chineseGlideTyping = false,
+            t9GlideTyping = false,
+            cursorGesture = CursorGestureMode.NONE,
+        )
+        val (zhAfter, zhLock) = ToolbarButton.GLIDE.resolveFlipGesture(strokeOn, chinese = true, nine = false)
+        assertEquals("按键区笔画筛选", zhLock?.by)
+        assertEquals(false, zhAfter.chineseGlideTyping)
+
+        val (t9After, t9Lock) = ToolbarButton.GLIDE.resolveFlipGesture(strokeOn, chinese = true, nine = true)
+        assertEquals("按键区笔画筛选", t9Lock?.by)
+        assertEquals(false, t9After.t9GlideTyping)
+
+        // 英文滑行与中文笔画筛选可共存
+        val (enAfter, enLock) = ToolbarButton.GLIDE.resolveFlipGesture(strokeOn, chinese = false, nine = false)
+        assertEquals(null, enLock)
+        assertTrue(enAfter.glideTyping)
+
+        // 键盘面板滑动光标锁定全部三类滑行
+        val cursorOn = strokeOn.copy(keyboardStrokeFilter = false, cursorGesture = CursorGestureMode.KEYBOARD)
+        assertEquals("键盘面板滑动光标", ToolbarButton.GLIDE.resolveFlipGesture(cursorOn, chinese = false, nine = false).second?.by)
+        assertEquals("键盘面板滑动光标", ToolbarButton.GLIDE.resolveFlipGesture(cursorOn, chinese = true, nine = false).second?.by)
+        assertEquals("键盘面板滑动光标", ToolbarButton.GLIDE.resolveFlipGesture(cursorOn, chinese = true, nine = true).second?.by)
     }
 
     @Test fun arrangeableTogglesAtEndOfDefaultMenu() {

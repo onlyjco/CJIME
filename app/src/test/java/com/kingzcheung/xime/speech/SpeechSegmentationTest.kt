@@ -236,7 +236,7 @@ class SpeechSegmentationTest {
             override fun refine(samples: FloatArray): String { entered.countDown(); release.await(2, TimeUnit.SECONDS); return "校正" }
         }
         val s = LocalSpeechSession(engine, {}, {})
-        s.acceptPcm(pcm(16000)); s.acceptPcm(pcm(24000, 0)) // > 1 s pause ends the region (streaming minimum 1000 ms)
+        s.acceptPcm(pcm(16000)); s.acceptPcm(pcm(48000, 0)) // > 2.5 s pause ends the region (streaming minimum 2500 ms)
         assertTrue(entered.await(2, TimeUnit.SECONDS))
         s.acceptPcm(pcm(16000)); release.countDown()
         assertEquals("校正 校正", s.finish())
@@ -248,7 +248,7 @@ class SpeechSegmentationTest {
             override fun refine(samples: FloatArray): String { entered.countDown(); release.await(2, TimeUnit.SECONDS); return "迟到" }
         }
         val s = LocalSpeechSession(engine, { output.add(it) }, {})
-        s.acceptPcm(pcm(16000)); s.acceptPcm(pcm(24000, 0)) // > 1 s pause ends the region (streaming minimum 1000 ms)
+        s.acceptPcm(pcm(16000)); s.acceptPcm(pcm(48000, 0)) // > 2.5 s pause ends the region (streaming minimum 2500 ms)
         assertTrue(entered.await(2, TimeUnit.SECONDS)); s.cancel(); val count = output.size
         release.countDown(); s.awaitIdle()
         assertEquals(count, output.size); assertFalse(output.contains("迟到"))
@@ -272,13 +272,13 @@ class SpeechSegmentationTest {
             val errors = mutableListOf<String>()
             val regions = java.util.Collections.synchronizedList(mutableListOf<Int>())
             val s = LocalSpeechSession(engine, {}, { errors.add(it) }, { _, size, _ -> regions.add(size) }, wholeSentence = whole)
-            s.acceptPcm(pcm(160000)); s.acceptPcm(pcm(24000, 0)) // 10 s speech, then a 1.5 s pause
+            s.acceptPcm(pcm(160000)); s.acceptPcm(pcm(48000, 0)) // 10 s speech, then a 3 s pause (> 2.5 s streaming minimum)
             s.finish()
             assertTrue(errors.isEmpty())
             if (whole) {
                 assertEquals(1, regions.size)
                 assertTrue(regions.single() >= 160000)
-                assertEquals(listOf(regions.single(), 184000), engine.refined.toList()) // the phrase, then the whole input re-read
+                assertEquals(listOf(regions.single(), 208000), engine.refined.toList()) // the phrase, then the whole input re-read
             } else {
                 assertTrue("off: $regions", regions.size >= 2)
                 assertTrue(regions.all { it <= (6000 + 2000) * 16 })
@@ -321,10 +321,21 @@ class SpeechSegmentationTest {
             override fun refine(samples: FloatArray): String { entered.countDown(); release.await(2, TimeUnit.SECONDS); return "迟到" }
         }
         val s = LocalSpeechSession(engine, { output.add(it) }, {}, wholeSentence = true)
-        s.acceptPcm(pcm(160000)); s.acceptPcm(pcm(24000, 0))
+        s.acceptPcm(pcm(160000)); s.acceptPcm(pcm(48000, 0))
         assertTrue(entered.await(2, TimeUnit.SECONDS)); s.cancel(); val count = output.size
         release.countDown(); s.awaitIdle()
         assertEquals(count, output.size); assertFalse(output.contains("迟到"))
         assertTrue(s.isIdle)
+    }
+
+    @Test fun `hesitation pause of 1_5 s does not split streaming dictation into two segments`() {
+        val engine = RecordingEngine()
+        val regions = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        val s = LocalSpeechSession(engine, {}, {}, { _, size, _ -> regions.add(size) }, wholeSentence = false)
+        s.acceptPcm(pcm(16000))      // 1 s speech
+        s.acceptPcm(pcm(24000, 0))   // 1.5 s thinking pause (< 2.5 s)
+        s.acceptPcm(pcm(16000))      // continue same sentence
+        s.finish()
+        assertEquals(1, regions.size)
     }
 }

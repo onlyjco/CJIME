@@ -16,6 +16,8 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
     private var punctuator: OfflineRecognizer? = null
     /** 整句定稿的 X-ASR（只在 [AsrModelManager.Selection.finalizerDir] 存在时加载，代替 SenseVoice）。 */
     private var finalizer: OfflineRecognizer? = null
+    /** 当前 [finalizer] 编译热词时的规则与无痕签名，变化时自动重建以生效新词表或关闭热词。 */
+    private var finalizerHotwordSig: String? = null
     private var stream: OnlineStream? = null
     private var vad: Vad? = null
     private val paraformer get() = selection.first?.modelType == "paraformer"
@@ -60,7 +62,7 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
             } else if (selection.finalizerDir != null && online == null) {
                 // SenseVoice alone with X-ASR downloaded: X-ASR decodes every Chinese sentence, so it loads now
                 // (instead of SenseVoice) and the first pause does not wait for it.
-                finalizer = createXasr(selection.finalizerDir)
+                ensureFinalizer(selection.finalizerDir)
             }
             vad = Vad(context.assets, VadModelConfig(sileroVadModelConfig = SileroVadModelConfig(
                 model = "speech/silero_vad.onnx", threshold = .6f, minSilenceDuration = .064f,
@@ -118,7 +120,7 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
         } finally { s.release() }
     }
     override fun refinePunctuated(samples: FloatArray): String {
-        val xasr = selection.finalizerDir?.let { dir -> finalizer ?: createXasr(dir).also { finalizer = it } }
+        val xasr = selection.finalizerDir?.let { dir -> ensureFinalizer(dir) }
         val recognizer = xasr ?: refiner()
         val s = recognizer.createStream()
         try {
@@ -156,12 +158,13 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
         createSenseVoice(checkNotNull(selection.secondDir)).also { offline = it }
     }
     override val refinementLoaded: Boolean get() = online == null ||
-        (if (selection.finalizerDir != null) finalizer != null else selection.secondDir == null || offline != null)
+        (if (selection.finalizerDir != null) finalizer != null && finalizerHotwordSig == currentHotwordSig()
+        else selection.secondDir == null || offline != null)
     override fun prepareRefinement() {
         if (refinementLoaded) return
         val loadingAt = System.nanoTime()
         val xasr = selection.finalizerDir
-        if (xasr != null) finalizer = createXasr(xasr) else refiner()
+        if (xasr != null) ensureFinalizer(xasr) else refiner()
         android.util.Log.i("CyIME-AsrTiming", "second pass ${if (xasr != null) "X-ASR" else "SenseVoice"} loaded in background in " +
             "${(System.nanoTime() - loadingAt) / 1_000_000} ms")
     }
@@ -170,7 +173,29 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
         if (offline == null && finalizer == null) return false
         offline?.release(); offline = null
         finalizer?.release(); finalizer = null
+        finalizerHotwordSig = null
         return true
+    }
+
+    private fun currentHotwordSig(): String {
+        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active ||
+            com.kingzcheung.xime.settings.SettingsPreferences.isIncognito(appContext)
+        if (privateSession) return "private"
+        val rules = com.kingzcheung.xime.settings.SettingsPreferences.getSttCorrectionsText(appContext)
+        return "pub:${rules.length}:${rules.hashCode()}"
+    }
+
+    private fun ensureFinalizer(dir: File): OfflineRecognizer {
+        val sig = currentHotwordSig()
+        val existing = finalizer
+        if (existing != null && finalizerHotwordSig == sig) return existing
+        existing?.release()
+        finalizer = null
+        finalizerHotwordSig = null
+        return createXasr(dir).also {
+            finalizer = it
+            finalizerHotwordSig = sig
+        }
     }
     // The X-ASR int8 export aborts in its encoder (Reshape) on inputs of 40.2 s or more (2026-10-30 scan,
     // 25–48 s in 0.16 s steps; none below). Whole-sentence regions stop at 30 s and re-read blocks at 28 s.
@@ -186,7 +211,8 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
             com.kingzcheung.xime.settings.SettingsPreferences.isIncognito(appContext)
         val hotwordsFile = if (privateSession) null else runCatching {
             val rules = com.kingzcheung.xime.settings.SettingsPreferences.getSttCorrectionsText(appContext)
-            val candidates = OnlineSpeechApi.buildVolcengineContext(
+            val userExplicit = com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(rules)
+            val autoPersonal = OnlineSpeechApi.buildVolcengineContext(
                 rimeUserDir = File(appContext.filesDir, "rime"),
                 voiceCorrectionRules = rules,
                 textBeforeCursor = "",
@@ -194,7 +220,11 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
                 useDialogContext = false,
                 privateSession = false,
             ).first
-            XasrHotwords.buildHotwordsFile(appContext.cacheDir, File(dir, "tokens.txt"), candidates)
+            val merged = LinkedHashSet<String>(userExplicit.size + autoPersonal.size).apply {
+                addAll(userExplicit)
+                addAll(autoPersonal)
+            }.toList()
+            XasrHotwords.buildHotwordsFile(appContext.cacheDir, File(dir, "tokens.txt"), merged)
         }.getOrNull()
 
         if (hotwordsFile != null) {
@@ -238,7 +268,7 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
         // Runs only at a pause/stop, beside the one streaming thread; two threads shorten the final wait.
         tokens = requireFile(dir, "tokens.txt"), numThreads = 2,
     )))
-    override fun close() { reset(); online?.release(); online = null; offline?.release(); offline = null; finalizer?.release(); finalizer = null; punctuator?.release(); punctuator = null; vad?.release(); vad = null }
+    override fun close() { reset(); online?.release(); online = null; offline?.release(); offline = null; finalizer?.release(); finalizer = null; finalizerHotwordSig = null; punctuator?.release(); punctuator = null; vad?.release(); vad = null }
     private fun requireFile(dir: File, name: String): String = File(dir, name).also {
         require(it.isFile && it.length() > 0) { "语音模型文件缺失：$name" }
     }.absolutePath

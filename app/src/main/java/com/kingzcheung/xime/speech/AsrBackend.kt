@@ -30,6 +30,8 @@ interface AsrBackend {
     /** 最近一次 onResult 的文字是否自带标点（内置在线接口返回服务端原文）。默认 false：本地模型、
      *  插件和在线失败后的本地回退都按原有空格化处理，只有真正产出标点的后端才声明。 */
     val resultKeepsPunctuation: Boolean get() = false
+    /** 流式预览（onPartialResult）是否保留服务端自带标点，默认 false；流式带标点后端设为 true 以避免松手标点闪烁。 */
+    val partialKeepsPunctuation: Boolean get() = false
     fun processAudioChunk(buffer: ByteArray)
     fun stop()
     fun cancel()

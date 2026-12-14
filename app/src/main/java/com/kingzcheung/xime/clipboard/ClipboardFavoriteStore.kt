@@ -1,9 +1,14 @@
 package com.kingzcheung.xime.clipboard
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -15,27 +20,17 @@ import java.util.concurrent.atomic.AtomicLong
  * 新增的收藏也不会进入正常剪贴板历史列表；并独立保存收藏夹自己的固定状态。
  */
 internal class ClipboardFavoriteStore private constructor(private val context: Context) {
-    sealed interface PendingForm {
-        val returnToFavorites: Boolean
-
-        data class Add(override val returnToFavorites: Boolean) : PendingForm
-        data class EditText(val id: Long, override val returnToFavorites: Boolean) : PendingForm
-    }
-
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val lock = Any()
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val ioDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val nextId = AtomicLong(1L)
     private val _items = MutableStateFlow<List<ClipboardCard>>(emptyList())
     val items: StateFlow<List<ClipboardCard>> = _items.asStateFlow()
 
     private val _pinnedKeys = MutableStateFlow<Set<String>>(emptySet())
     val pinnedKeys: StateFlow<Set<String>> = _pinnedKeys.asStateFlow()
-
-    @Volatile
-    private var pendingForm: PendingForm? = null
-
-    @Volatile
-    private var pendingReturnToFavorites: Boolean = false
 
     @Volatile
     private var searchInFavorites: Boolean = false
@@ -47,10 +42,76 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         load()
     }
 
-    fun isFavorited(card: ClipboardCard): Boolean = synchronized(lock) {
-        when (card) {
-            is ClipboardCard.Text -> _items.value.any { it is ClipboardCard.Text && it.item.text == card.item.text }
-            is ClipboardCard.Image -> _items.value.any { it is ClipboardCard.Image && sameFavoriteImage(it.item, card.item) }
+    /** 无锁读取不可变 StateFlow 快照，避免主线程卡片渲染期被后台磁盘 commit 锁阻塞。 */
+    fun isFavorited(card: ClipboardCard): Boolean {
+        val snapshot = _items.value
+        return when (card) {
+            is ClipboardCard.Text -> snapshot.any { it is ClipboardCard.Text && it.item.text == card.item.text }
+            is ClipboardCard.Image -> snapshot.any { it is ClipboardCard.Image && sameFavoriteImage(it.item, card.item) }
+        }
+    }
+
+    /** 无锁导出当前文字常用语（按固定优先、界面显示顺序排列），供手动导出使用。 */
+    fun exportTextFavorites(): List<ExportedFavorite> {
+        val pinned = _pinnedKeys.value
+        val texts = _items.value.filterIsInstance<ClipboardCard.Text>()
+        val ordered = texts.sortedByDescending { it.key in pinned }
+        return ordered.map { card ->
+            ExportedFavorite(
+                text = card.item.text,
+                code = card.item.code,
+                pinned = card.key in pinned,
+                timestamp = card.item.timestamp,
+            )
+        }
+    }
+
+    /** 批量导入文字常用语（单次事务落盘）：已有相同文本不重复添加，仅按需补齐缺失编码与固定状态。返回 (added, existing)。 */
+    suspend fun importTextFavorites(clips: List<ImportedClip>): Pair<Int, Int> = withContext(ioDispatcher) {
+        if (clips.isEmpty()) return@withContext 0 to 0
+        synchronized(lock) {
+            val current = _items.value.toMutableList()
+            val nextPins = _pinnedKeys.value.toMutableSet()
+            var added = 0
+            var existing = 0
+            var changed = false
+            val now = System.currentTimeMillis()
+            for (clip in clips) {
+                if (clip.text.isEmpty()) continue
+                val trimmedCode = clip.code.trim()
+                val idx = current.indexOfFirst { it is ClipboardCard.Text && it.item.text == clip.text }
+                if (idx >= 0) {
+                    existing++
+                    val old = current[idx] as ClipboardCard.Text
+                    if (old.item.code.isEmpty() && trimmedCode.isNotEmpty()) {
+                        current[idx] = ClipboardCard.Text(old.item.copy(code = trimmedCode))
+                        changed = true
+                    }
+                    if (clip.pinned && nextPins.add(old.key)) {
+                        changed = true
+                    }
+                } else {
+                    val id = allocateIdLocked()
+                    val card = ClipboardCard.Text(
+                        ClipboardItem(
+                            id = id,
+                            text = clip.text,
+                            code = trimmedCode,
+                            isPinned = false,
+                            timestamp = if (clip.timestamp > 0L) clip.timestamp else now,
+                            sensitive = false,
+                        ),
+                    )
+                    current.add(card)
+                    if (clip.pinned) nextPins.add(card.key)
+                    added++
+                    changed = true
+                }
+            }
+            if (changed && !persistAndPublishLocked(current, nextPins)) {
+                error("写入常用语失败")
+            }
+            added to existing
         }
     }
 
@@ -59,11 +120,17 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         is ClipboardCard.Image -> addImage(card.item)
     }
 
-    fun addText(text: String, code: String = ""): Boolean {
-        if (text.isBlank()) return false
+    fun addText(text: String, code: String = ""): Boolean = addTextLocked(text, code) == ClipboardDraftSaveResult.SAVED
+
+    /** 在 IO 单写者线程串行持久化新增常用语，单批 commit 成功后才发布新快照，失败返回 FAILED 且不污染内存。 */
+    suspend fun addTextDraft(text: String, code: String = ""): ClipboardDraftSaveResult =
+        withContext(ioDispatcher) { addTextLocked(text, code) }
+
+    private fun addTextLocked(text: String, code: String = ""): ClipboardDraftSaveResult {
+        if (text.isEmpty()) return ClipboardDraftSaveResult.EMPTY_TEXT
         val trimmedCode = code.trim()
         val now = System.currentTimeMillis()
-        synchronized(lock) {
+        return synchronized(lock) {
             val current = _items.value.toMutableList()
             val existingIndex = current.indexOfFirst { it is ClipboardCard.Text && it.item.text == text }
             if (existingIndex >= 0) {
@@ -94,18 +161,25 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                     )
                 )
             }
-            saveLocked(current)
+            if (persistAndPublishLocked(current, _pinnedKeys.value)) ClipboardDraftSaveResult.SAVED
+            else ClipboardDraftSaveResult.FAILED
         }
-        return true
     }
 
-    fun updateText(id: Long, newText: String, newCode: String? = null): Boolean {
-        if (newText.isBlank()) return false
+    fun updateText(id: Long, newText: String, newCode: String? = null): Boolean =
+        updateTextLocked(id, newText, newCode) == ClipboardDraftSaveResult.SAVED
+
+    /** 在 IO 单写者线程串行持久化编辑常用语，条目与置顶集合一次编码同批 commit 后发布快照。 */
+    suspend fun updateTextDraft(id: Long, newText: String, newCode: String? = null): ClipboardDraftSaveResult =
+        withContext(ioDispatcher) { updateTextLocked(id, newText, newCode) }
+
+    private fun updateTextLocked(id: Long, newText: String, newCode: String? = null): ClipboardDraftSaveResult {
+        if (newText.isEmpty()) return ClipboardDraftSaveResult.EMPTY_TEXT
         val now = System.currentTimeMillis()
-        synchronized(lock) {
+        return synchronized(lock) {
             val current = _items.value.toMutableList()
             val index = current.indexOfFirst { it is ClipboardCard.Text && it.item.id == id }
-            if (index < 0) return false
+            if (index < 0) return@synchronized ClipboardDraftSaveResult.MISSING_ITEM
             val old = current[index] as ClipboardCard.Text
             val updated = ClipboardCard.Text(
                 old.item.copy(
@@ -124,19 +198,17 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             val deduplicated = current.filterIndexed { i, entry ->
                 i == index || entry !is ClipboardCard.Text || entry.item.text != newText
             }
-            if (duplicatePinned) {
-                savePinnedLocked(_pinnedKeys.value + updated.key)
-            }
-            saveLocked(deduplicated)
+            val nextPins = if (duplicatePinned) _pinnedKeys.value + updated.key else _pinnedKeys.value
+            if (persistAndPublishLocked(deduplicated, nextPins)) ClipboardDraftSaveResult.SAVED
+            else ClipboardDraftSaveResult.FAILED
         }
-        return true
     }
 
     fun addImage(image: ClipboardImage): Boolean {
         val now = System.currentTimeMillis()
         val storedUri = copyLocalImageIfOwned(image.uri) ?: image.uri
         val favoriteImage = image.copy(uri = storedUri, timestamp = now)
-        synchronized(lock) {
+        return synchronized(lock) {
             val current = _items.value.toMutableList()
             val existingIndex = current.indexOfFirst {
                 it is ClipboardCard.Image && sameFavoriteImage(it.item, favoriteImage)
@@ -148,19 +220,63 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                 current.removeAt(existingIndex)
             }
             current.add(0, card)
-            if (wasPinned && existingKey != card.key) {
-                savePinnedLocked(_pinnedKeys.value - existingKey + card.key)
+            val nextPins = if (wasPinned && existingKey != card.key) {
+                _pinnedKeys.value - existingKey + card.key
+            } else {
+                _pinnedKeys.value
             }
-            saveLocked(current)
+            val committed = persistAndPublishLocked(current, nextPins)
+            if (!committed && storedUri != image.uri) {
+                deleteOwnedFavoriteFile(storedUri)
+            }
+            committed
         }
-        return true
     }
 
     fun setPinnedKeys(updated: Set<String>) {
         synchronized(lock) {
             val validKeys = _items.value.mapTo(mutableSetOf()) { it.key }
-            savePinnedLocked(updated.intersect(validKeys))
+            val filtered = updated.intersect(validKeys)
+            if (prefs.edit().putStringSet(KEY_PINNED, filtered).commit()) {
+                _pinnedKeys.value = filtered
+            }
         }
+    }
+
+    /** 供主线程 UI 点击事件调用，在 IO 单写者锁内执行，避免主线程序列化全量 JSON 与文件复制。 */
+    fun addCardAsync(card: ClipboardCard) {
+        ioScope.launch { addCard(card) }
+    }
+
+    fun setPinnedKeysAsync(updated: Set<String>) {
+        ioScope.launch { setPinnedKeys(updated) }
+    }
+
+    /** 单条常用语增量固定/取消固定：在单写者锁内基于最新 _pinnedKeys 计算，避免连点两次时旧快照互盖。 */
+    fun togglePinnedKeyAsync(key: String) {
+        ioScope.launch {
+            synchronized(lock) {
+                val validKeys = _items.value.mapTo(mutableSetOf()) { it.key }
+                if (key !in validKeys) return@synchronized
+                val current = _pinnedKeys.value.intersect(validKeys)
+                val next = if (key in current) current - key else current + key
+                if (prefs.edit().putStringSet(KEY_PINNED, next).commit()) {
+                    _pinnedKeys.value = next
+                }
+            }
+        }
+    }
+
+    fun reorderAsync(orderedKeys: List<String>) {
+        ioScope.launch { reorder(orderedKeys) }
+    }
+
+    fun removeMatchingAsync(card: ClipboardCard) {
+        ioScope.launch { removeMatching(card) }
+    }
+
+    fun removeCardsAsync(cards: List<ClipboardCard>) {
+        ioScope.launch { removeCards(cards) }
     }
 
     /** 按用户拖动结果持久化常用语显示顺序；仅调整传入集合的相对槽位，未参与排序的条目保持原位。 */
@@ -175,7 +291,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             val iterator = orderedPresent.iterator()
             val updated = current.map { card -> if (card.key in movedKeys) iterator.next() else card }
             if (updated != current) {
-                saveLocked(updated)
+                persistAndPublishLocked(updated, _pinnedKeys.value)
             }
         }
     }
@@ -190,11 +306,10 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                     else -> false
                 }
             }
-            if (remaining.size != current.size) {
+            if (remaining.size != current.size && persistAndPublishLocked(remaining, _pinnedKeys.value)) {
                 current.filter { it !in remaining }.filterIsInstance<ClipboardCard.Image>().forEach {
                     deleteOwnedFavoriteFile(it.item.uri)
                 }
-                saveLocked(remaining)
             }
         }
     }
@@ -205,27 +320,12 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         synchronized(lock) {
             val current = _items.value
             val remaining = current.filterNot { it.key in keys }
-            if (remaining.size != current.size) {
+            if (remaining.size != current.size && persistAndPublishLocked(remaining, _pinnedKeys.value)) {
                 current.filter { it.key in keys }.filterIsInstance<ClipboardCard.Image>().forEach {
                     deleteOwnedFavoriteFile(it.item.uri)
                 }
-                saveLocked(remaining)
             }
         }
-    }
-
-    fun beginAdd(returnToFavorites: Boolean) {
-        pendingForm = PendingForm.Add(returnToFavorites)
-        pendingReturnToFavorites = returnToFavorites
-    }
-
-    fun beginEditText(id: Long, returnToFavorites: Boolean) {
-        pendingForm = PendingForm.EditText(id, returnToFavorites)
-        pendingReturnToFavorites = returnToFavorites
-    }
-
-    fun setReturnToFavorites(returnToFavorites: Boolean) {
-        pendingReturnToFavorites = returnToFavorites
     }
 
     fun setSearchInFavorites(active: Boolean) {
@@ -248,6 +348,8 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
     /**
      * 按正常剪贴板一致的口径搜索收藏内容（原文、拼音首字母、T9 数字、编码或图片标签）。
      */
+    @Volatile internal var lastSearchCache: Pair<String, List<ClipboardCard>>? = null
+
     fun search(query: ClipboardLiveQuery): List<ClipboardCard> {
         val current = _items.value
         if (query.isBlank) return current
@@ -257,7 +359,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             .takeIf { it != ClipboardSearch.EMPTY_KEY }.orEmpty() + composingPart).trim()
         val display = query.display
         val t9Key = if (query.t9) ClipboardSearch.t9Digits(combinedKey) else ""
-        return current.filter { card ->
+        val found = current.filter { card ->
             when (card) {
                 is ClipboardCard.Text -> {
                     val text = card.item.text
@@ -271,17 +373,11 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                 is ClipboardCard.Image -> display.isNotEmpty() && card.item.label.contains(display, ignoreCase = true)
             }
         }
+        if (query.composing.isBlank() && textPart.isNotEmpty()) {
+            lastSearchCache = textPart to found
+        }
+        return found
     }
-
-    fun peekPendingForm(): PendingForm? = pendingForm
-
-    fun consumePendingForm(): PendingForm? = pendingForm.also { pendingForm = null }
-
-    fun clearPendingForm() {
-        pendingForm = null
-    }
-
-    fun consumeReturnToFavorites(): Boolean = pendingReturnToFavorites.also { pendingReturnToFavorites = false }
 
     private fun allocateIdLocked(): Long {
         var candidate = -nextId.getAndIncrement()
@@ -381,7 +477,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             val current = _items.value
             val remaining = current.filterNot { it is ClipboardCard.Image && it.item.uri == uriString }
             if (remaining.size != current.size) {
-                saveLocked(remaining)
+                persistAndPublishLocked(remaining, _pinnedKeys.value)
             }
         }
     }
@@ -474,7 +570,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                     )
                 )
             }
-            saveLocked(seeded)
+            persistAndPublishLocked(seeded, _pinnedKeys.value)
         }
     }
 
@@ -490,16 +586,23 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         return if (local.isFile) android.net.Uri.fromFile(local).toString() else rawUri
     }
 
-    private fun savePinnedLocked(pinned: Set<String>) {
-        _pinnedKeys.value = pinned
-        prefs.edit().putStringSet(KEY_PINNED, pinned).apply()
+    /** 一次编码条目与置顶集合并在同一批 commit 确认落盘后才发布内存快照，消除双 apply 撕裂。 */
+    private fun persistAndPublishLocked(list: List<ClipboardCard>, desiredPins: Set<String>): Boolean {
+        val validKeys = list.mapTo(mutableSetOf()) { it.key }
+        val filteredPins = desiredPins.intersect(validKeys)
+        val encoded = encodeItemsJson(list)
+        val committed = prefs.edit()
+            .putString(KEY_ITEMS, encoded)
+            .putStringSet(KEY_PINNED, filteredPins)
+            .commit()
+        if (!committed) return false
+        _items.value = list
+        _pinnedKeys.value = filteredPins
+        pruneSearchKeyCache(list)
+        return true
     }
 
-    private fun saveLocked(list: List<ClipboardCard>) {
-        _items.value = list
-        pruneSearchKeyCache(list)
-        val validKeys = list.mapTo(mutableSetOf()) { it.key }
-        val filteredPins = _pinnedKeys.value.intersect(validKeys)
+    private fun encodeItemsJson(list: List<ClipboardCard>): String {
         val array = JSONArray()
         list.forEach { card ->
             val obj = JSONObject()
@@ -523,12 +626,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             }
             array.put(obj)
         }
-        val editor = prefs.edit().putString(KEY_ITEMS, array.toString())
-        if (filteredPins != _pinnedKeys.value) {
-            _pinnedKeys.value = filteredPins
-            editor.putStringSet(KEY_PINNED, filteredPins)
-        }
-        editor.apply()
+        return array.toString()
     }
 
     companion object {

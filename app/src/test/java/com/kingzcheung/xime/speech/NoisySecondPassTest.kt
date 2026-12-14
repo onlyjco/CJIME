@@ -76,4 +76,11 @@ class NoisySecondPassTest {
         s.acceptPcm(pcm(16000, loud)); s.acceptPcm(pcm(32000, 0))
         assertEquals("", s.finish())
     }
+
+    @Test fun `second pass dropping the leading sentence while keeping a longer trailing sentence is rejected`() {
+        // 12/18 = 66.7%（超过 65% 字数比），但整句前段被丢弃，仍应拦下以保留已显示的两句。
+        assertTrue(secondPassLostText("今天天气不错，我们下午一起去公园散步吧", "我们下午一起去公园散步吧"))
+        // 正常头尾对齐的小幅修订仍放行。
+        assertFalse(secondPassLostText("今天天气不错，我们出去玩", "今天天气不错我们出去玩吧"))
+    }
 }

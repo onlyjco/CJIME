@@ -98,12 +98,26 @@ object RimeExportManager {
                 rimeDir.walkTopDown().forEach { file ->
                     if (file.isDirectory) return@forEach
                     val relativePath = file.relativeTo(rimeDir).path.replace('\\', '/')
+                    // .userdb 文件改在个人词库备份锁内统一重枚举并快照，避免锁外裸拷损坏 LevelDB。
+                    if (relativePath.substringBefore('/').endsWith(".userdb")) return@forEach
                     if (!shouldInclude(relativePath, mode)) return@forEach
                     zos.putNextEntry(ZipEntry(relativePath))
                     file.inputStream().use { it.copyTo(zos) }
                     zos.closeEntry()
                 }
-                BackupManager.collectMetaEntries(context).forEach { (entryName, bytes) ->
+                if (mode == ExportMode.FULL_BACKUP) {
+                    BackupManager.withStagedUserDbSnapshot(rimeDir, context.cacheDir) { stagedUserDb ->
+                        stagedUserDb.forEach { (relativePath, stagedFile) ->
+                            zos.putNextEntry(ZipEntry(relativePath))
+                            stagedFile.inputStream().use { it.copyTo(zos) }
+                            zos.closeEntry()
+                        }
+                    }
+                }
+                BackupManager.collectMetaEntries(
+                    context,
+                    includePersonal = mode == ExportMode.FULL_BACKUP,
+                ).forEach { (entryName, bytes) ->
                     zos.putNextEntry(ZipEntry(entryName))
                     zos.write(bytes)
                     zos.closeEntry()
@@ -181,18 +195,27 @@ object RimeExportManager {
         return null
     }
 
-    private fun shouldInclude(relativePath: String, mode: ExportMode): Boolean {
+    internal fun shouldInclude(relativePath: String, mode: ExportMode): Boolean {
+        val firstSegment = relativePath.substringBefore('/')
+        val fileName = relativePath.substringAfterLast('/')
+        if (firstSegment.endsWith(".userdb") && fileName in setOf("LOCK", "LOG", "LOG.old")) {
+            return false
+        }
         if (mode == ExportMode.FULL_BACKUP) return true
+        // CONFIG_ONLY 使用显式白名单：严禁混入 .userdb 词库、custom_phrase.txt 等个人学习数据与构建产物。
+        if (firstSegment.endsWith(".userdb")) return false
+        if (BackupManager.isRimePersonalFile(relativePath)) return false
+        if (relativePath.startsWith("build/")) return false
+        if (relativePath.startsWith("azookey/dictionary") || relativePath.startsWith("azookey/memory/")) return false
         return when {
-            relativePath.startsWith("build/") -> false
             relativePath.startsWith("opencc/") -> true
-            relativePath.startsWith("azookey/dictionary") -> false
-            relativePath.endsWith(".bin") -> false
-            relativePath.endsWith(".gram") -> false
-            relativePath.endsWith(".db") -> false
-            relativePath.endsWith(".db-wal") -> false
-            relativePath.endsWith(".db-shm") -> false
-            else -> true
+            relativePath.startsWith("themes/") -> true
+            relativePath.startsWith("fonts/") -> true
+            relativePath.startsWith("lua/") -> true
+            relativePath.endsWith(".yaml") || relativePath.endsWith(".yml") -> true
+            relativePath.endsWith(".lua") -> true
+            relativePath.endsWith(".json") -> true
+            else -> false
         }
     }
 

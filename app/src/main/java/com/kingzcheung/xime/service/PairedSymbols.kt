@@ -3,11 +3,14 @@ package com.kingzcheung.xime.service
 import android.view.inputmethod.InputConnection
 
 /**
- * 「输入成对符号」的规则（设置里默认关）：点开头的一半时连结尾一起上屏，光标停在中间；
- * 光标后面紧挨着同一个结尾符号时，点结尾只跳过它；光标夹在一对空符号中间时，退格一次删两边。
- * 只收开头、结尾写法不同的符号；" ' 开头结尾同形（英文里还是撇号），< > 是比较号，都不配对。
+ * 「输入成对符号」的规则（设置里默认关）：
+ * - 点开头的一半时连结尾一起上屏，光标停在中间；若当前选中了文本，直接用成对符号包裹选区；
+ * - 英文直双引号 `"` 按上下文智能成对/跳过/单补闭合；`'`（英文撇号与分词符）及 `< >`（比较号）不自动配对；
+ * - 光标后面紧挨着同一个结尾符号时，点结尾只跳过它；光标夹在一对空符号中间时，退格一次删两边。
  */
 internal object PairedSymbols {
+    internal const val MAX_WRAP_SELECTION_LENGTH = 200
+
     private val pairs = mapOf(
         "“" to "”", "‘" to "’", "（" to "）", "(" to ")", "《" to "》", "〈" to "〉",
         "「" to "」", "『" to "』", "【" to "】", "〔" to "〕", "〖" to "〗",
@@ -15,8 +18,20 @@ internal object PairedSymbols {
     )
     private val closings = pairs.values.toSet()
 
-    /** 每补一次结尾加一；后面又补了一次时，前一次的延后检查作废。 */
+    enum class SymmetricQuoteAction {
+        WRAP,
+        OVERTYPE,
+        PAIR,
+        SINGLE,
+    }
+
+    /** 每补一次结尾或发生新的用户编辑动作加一；前一次未到期的延后检查自动作废。 */
     @Volatile internal var commitGeneration = 0L
+
+    /** 用户发生普通打字、删字、移光标或切框时调用，作废尚未触发的 300ms 光标校准，防止快手速误回跳。 */
+    internal fun invalidatePendingCaretCheck() {
+        commitGeneration++
+    }
 
     /**
      * 补上结尾后延后多久查编辑框认没认光标位置；测试里换成手动执行。
@@ -32,16 +47,43 @@ internal object PairedSymbols {
 
     fun isClosing(literal: String): Boolean = literal in closings
 
-    /** 键盘上点的一个符号要怎么上屏：开头补上结尾并把光标退回中间，结尾在光标后已有时跳过。 */
+    /** 键盘上点的一个符号要怎么上屏：开头补上结尾并把光标退回中间，结尾在光标后已有时跳过，`"` 走上下文智能判定。 */
     fun commitFor(literal: String): Pair<String, CommitCaret> {
-        closingFor(literal)?.let { return literal + it to CommitCaret(caretBack = it.length) }
+        closingFor(literal)?.let {
+            return literal + it to CommitCaret(caretBack = it.length, pairOpenLength = literal.length)
+        }
+        if (literal == "\"") return literal to CommitCaret(symmetricQuote = true)
         if (isClosing(literal)) return literal to CommitCaret(overtype = literal)
         return literal to CommitCaret.NONE
     }
 
-    /** 光标正好夹在一对空符号中间（如 “|”）。 */
+    /** 英文直双引号 `"` 的上下文判定：选区包裹 > 紧邻右侧跳过 > 同行未闭合或紧跟字母数字只补单个 > 其余成对。 */
+    fun resolveSymmetricQuoteAction(
+        selected: CharSequence?,
+        before: CharSequence?,
+        after: CharSequence?,
+    ): SymmetricQuoteAction {
+        if (!selected.isNullOrEmpty() && selected.length <= MAX_WRAP_SELECTION_LENGTH) {
+            return SymmetricQuoteAction.WRAP
+        }
+        if (after?.startsWith("\"") == true) {
+            return SymmetricQuoteAction.OVERTYPE
+        }
+        val lineBefore = before?.toString()?.substringAfterLast('\n').orEmpty()
+        val quotesOnLine = lineBefore.count { it == '"' }
+        if (quotesOnLine % 2 == 1) {
+            return SymmetricQuoteAction.SINGLE
+        }
+        if (lineBefore.lastOrNull()?.isLetterOrDigit() == true) {
+            return SymmetricQuoteAction.SINGLE
+        }
+        return SymmetricQuoteAction.PAIR
+    }
+
+    /** 光标正好夹在一对空符号中间（如 “|” 或 "|"）。 */
     fun isEmptyPairAround(before: CharSequence?, after: CharSequence?): Boolean {
         val open = before?.lastOrNull()?.toString() ?: return false
+        if (open == "\"") return after?.startsWith("\"") == true
         val close = pairs[open] ?: return false
         return after?.startsWith(close) == true
     }
@@ -49,20 +91,94 @@ internal object PairedSymbols {
 
 /**
  * 上屏后的光标处理：[caretBack] 上屏后光标往回退几个字（落在成对符号中间）；
- * [overtype] 光标后紧挨着这段文字时先把它去掉再上屏，效果是光标跳过它。
+ * [overtype] 光标后紧挨着这段文字时先把它去掉再上屏，效果是光标跳过它；
+ * [pairOpenLength] 触发选区包裹时左半边的长度；
+ * [symmetricQuote] 英文直双引号 `"` 的上下文智能配对标记。
  */
-internal data class CommitCaret(val caretBack: Int = 0, val overtype: String? = null) {
+internal data class CommitCaret(
+    val caretBack: Int = 0,
+    val overtype: String? = null,
+    val pairOpenLength: Int = 0,
+    val symmetricQuote: Boolean = false,
+) {
     companion object {
         val NONE = CommitCaret()
     }
 }
 
+private fun InputConnection.scheduleDeferredCaretCheck(text: String, back: Int) {
+    // 不能上屏后马上读：有的编辑框（网页、部分跨平台框架）读回的是还没处理完的旧状态，光标看着落在结尾后面
+    // （11-16 用户反馈：右半出来又马上没了）。等编辑框处理完再查。
+    val generation = ++PairedSymbols.commitGeneration
+    PairedSymbols.deferCaretCheck {
+        if (generation == PairedSymbols.commitGeneration && caretSitsAfter(text)) {
+            if (moveCaretBackBySelection(back)) {
+                // 有的网页编辑框不认 setSelection：再等一下，还在后面就按左方向键。
+                PairedSymbols.deferCaretCheck {
+                    if (generation == PairedSymbols.commitGeneration && caretSitsAfter(text)) sendLeftKeys(back)
+                }
+            } else {
+                sendLeftKeys(back)
+            }
+        }
+    }
+}
+
 /** 按 [caret] 上屏：结尾单独上屏并把光标放在它前面（newCursorPosition 0 = 插入文字的开头），整段算一次编辑。 */
 internal fun InputConnection.commitTextWithCaret(text: String, caret: CommitCaret): Boolean {
+    if (caret.symmetricQuote && text.endsWith("\"")) {
+        val prefix = text.dropLast(1)
+        val selected = if (prefix.isEmpty()) runCatching { getSelectedText(0)?.toString() }.getOrNull() else null
+        val beforeHost = runCatching { getTextBeforeCursor(64, 0)?.toString() }.getOrNull().orEmpty()
+        val after = runCatching { getTextAfterCursor(1, 0)?.toString() }.getOrNull()
+        return when (PairedSymbols.resolveSymmetricQuoteAction(selected, beforeHost + prefix, after)) {
+            PairedSymbols.SymmetricQuoteAction.WRAP -> {
+                PairedSymbols.invalidatePendingCaretCheck()
+                commitText("\"$selected\"", 1)
+            }
+            PairedSymbols.SymmetricQuoteAction.OVERTYPE -> {
+                PairedSymbols.invalidatePendingCaretCheck()
+                beginBatchEdit()
+                try {
+                    if (prefix.isEmpty()) deleteSurroundingText(0, 1)
+                    commitText(text, 1)
+                } finally {
+                    endBatchEdit()
+                }
+            }
+            PairedSymbols.SymmetricQuoteAction.SINGLE -> {
+                PairedSymbols.invalidatePendingCaretCheck()
+                commitText(text, 1)
+            }
+            PairedSymbols.SymmetricQuoteAction.PAIR -> {
+                beginBatchEdit()
+                try {
+                    if (!commitText(text, 1)) return false
+                    if (!commitText("\"", 0)) return false
+                } finally {
+                    endBatchEdit()
+                }
+                scheduleDeferredCaretCheck(text + "\"", 1)
+                true
+            }
+        }
+    }
+
     val back = caret.caretBack.coerceIn(0, text.length)
+    // 选中文字时输入左括号/左引号：直接用成对符号包裹选区，光标落在闭合符号后，不再误删选区内容。
+    if (back > 0 && caret.pairOpenLength > 0 && text.length == caret.pairOpenLength + back) {
+        val selected = runCatching { getSelectedText(0)?.toString() }.getOrNull()
+        if (!selected.isNullOrEmpty() && selected.length <= PairedSymbols.MAX_WRAP_SELECTION_LENGTH) {
+            PairedSymbols.invalidatePendingCaretCheck()
+            val open = text.dropLast(back)
+            val close = text.takeLast(back)
+            return commitText(open + selected + close, 1)
+        }
+    }
+
     // 跳过结尾也算一次新的上屏：上一次补结尾的延后检查作废。不然 300 ms 内点「(」再点「)」，光标前正好是 ()，
     // 会被当成编辑框不认光标、又挪回括号中间（11-22 审查）。
-    if (caret.overtype != null) PairedSymbols.commitGeneration++
+    if (caret.overtype != null) PairedSymbols.invalidatePendingCaretCheck()
     beginBatchEdit()
     try {
         caret.overtype?.let { overtype ->
@@ -75,21 +191,7 @@ internal fun InputConnection.commitTextWithCaret(text: String, caret: CommitCare
         endBatchEdit()
     }
     if (back != 0) {
-        // 不能上屏后马上读：有的编辑框（网页、部分跨平台框架）读回的是还没处理完的旧状态，光标看着落在结尾后面
-        // （11-16 用户反馈：右半出来又马上没了）。等编辑框处理完再查。
-        val generation = ++PairedSymbols.commitGeneration
-        PairedSymbols.deferCaretCheck {
-            if (generation == PairedSymbols.commitGeneration && caretSitsAfter(text)) {
-                if (moveCaretBackBySelection(back)) {
-                    // 有的网页编辑框不认 setSelection：再等一下，还在后面就按左方向键。
-                    PairedSymbols.deferCaretCheck {
-                        if (generation == PairedSymbols.commitGeneration && caretSitsAfter(text)) sendLeftKeys(back)
-                    }
-                } else {
-                    sendLeftKeys(back)
-                }
-            }
-        }
+        scheduleDeferredCaretCheck(text, back)
     }
     return true
 }

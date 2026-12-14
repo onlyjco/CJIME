@@ -45,6 +45,17 @@ internal object SpaceLanguageFlash {
         }
     }
 
+    /**
+     * 组合首帧无副作用预览透明度：当语言名刚切换、[observe] 尚未在 LaunchedEffect 里落位时，
+     * 首帧即返回 1f，避免切换中英或布局时先闪一两帧空格图标再出语言名。
+     */
+    fun peekAlpha(flash: Flash?, name: String, nowMs: Long): Float {
+        val currentAlpha = alpha(flash, name, nowMs)
+        if (currentAlpha > 0f) return currentAlpha
+        if (isLanguageName(name) && lastName != null && lastName != name) return 1f
+        return 0f
+    }
+
     internal fun resetForTest() {
         lastName = null
         current = null

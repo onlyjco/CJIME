@@ -2248,6 +2248,7 @@ settings-fold:语言键切换方式	=
 候选字大小	Candidate text size
 候选词间距加宽	Wider candidate spacing
 每页候选词数	Candidates per page
+横向候选初始词数	Initial horizontal candidates
 候选栏按钮	Candidate bar buttons
 候选栏取消按钮	Cancel button in candidate bar
 联想关闭键用叉号	Use ✕ to close predictions

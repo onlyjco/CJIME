@@ -39,6 +39,9 @@ internal const val KEY_CAP_DURATION_MS = 235
 internal const val KEY_GLOW_HOLD_ALPHA = 0.4f
 internal const val KEY_GLOW_RELEASE_MS = 180
 
+/** 底层键盘被覆盖面板（符号/展开候选/工具面板等）通过 PlaceOnlyWhen 摘离时为 true，用于立刻清理按压与光效状态。 */
+internal val LocalKeyboardUnderlayCovered = compositionLocalOf { false }
+
 private data class GlowSquare(val x: Float, val y: Float, val side: Float, val angle: Float, val spin: Float)
 
 /** Transform only the cap/shadow, inside the unchanged key hit target. */
@@ -64,6 +67,7 @@ internal fun Modifier.keyGlow(
      */
     slideLit: Boolean? = null,
     cornerRadiusOverride: androidx.compose.ui.unit.Dp? = null,
+    gapLightPadding: androidx.compose.foundation.layout.PaddingValues? = null,
 ): Modifier = composed {
     val visibility by rememberUpdatedState(glowVisibility.coerceIn(0f, 1f))
     val preferences = LocalKeyboardInputPreferences.current
@@ -85,7 +89,7 @@ internal fun Modifier.keyGlow(
     val motionEnabled = preferences.keyAnimationEnabled && animateCap && !keyShape.isSeamless
     // 键缝动效：在键帽上登记位置、旁观按下；没开时是空的。放在键帽缩放之前，登记的是不缩放的位置。
     val gapSource = keyGapLightSource(gapLight, holdMillis = gapLightHoldMillis, trigger = gapLightTrigger,
-        slideLit = slideLit == true)
+        slideLit = slideLit == true, visualPadding = gapLightPadding)
     if (!glowEnabled && !motionEnabled) return@composed this.then(gapSource).then(paintedCap)
     // One coherent colour per press, as in the reference; overlapping squares
     // vary in brightness instead of mixing three unrelated theme colours.
@@ -101,8 +105,21 @@ internal fun Modifier.keyGlow(
     // squares finish, and only fades once the key is released.
     val held = remember(glowEnabled, motionEnabled) { Animatable(0f) }
     var release by remember(glowEnabled, motionEnabled) { mutableStateOf<Job?>(null) }
+    val underlayCovered = LocalKeyboardUnderlayCovered.current
     DisposableEffect(glowEnabled, motionEnabled) {
-        onDispose { animation?.cancel() }
+        onDispose {
+            animation?.cancel()
+            release?.cancel()
+        }
+    }
+    LaunchedEffect(underlayCovered, glowEnabled, motionEnabled) {
+        if (underlayCovered) {
+            animation?.cancel()
+            release?.cancel()
+            held.snapTo(0f)
+            elapsed.snapTo(1f)
+            particles = emptyList()
+        }
     }
     fun pressLight() {
         animation?.cancel()
@@ -132,16 +149,24 @@ internal fun Modifier.keyGlow(
             release = scope.launch { held.animateTo(0f, tween(KEY_GLOW_RELEASE_MS)) }
         }
     }
-    val observed = this.pointerInput(glowEnabled, motionEnabled) {
-        awaitEachGesture {
-            // 只旁观 DOWN，因此同一帧内按下/松开也不会丢失动画；不干扰拂动和长按。
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            pressLight()
-            // Watch (never consume) until every pointer is up, then let the held colour fade.
-            do {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-            } while (event.changes.any { it.pressed })
-            releaseLight()
+    val observed = this.pointerInput(glowEnabled, motionEnabled, underlayCovered) {
+        if (underlayCovered) return@pointerInput
+        // 不使用 awaitEachGesture：长按打开覆盖层（如长按 123 进符号页）时主键盘会被 PlaceOnlyWhen 立即摘离，
+        // 手指抬起不会回到本节点；用 awaitPointerEventScope + try/finally + underlayCovered 键控确保状态必清、不吞下次按下。
+        awaitPointerEventScope {
+            while (true) {
+                // 只旁观 DOWN，因此同一帧内按下/松开也不会丢失动画；不干扰拂动和长按。
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                pressLight()
+                try {
+                    // Watch (never consume) until every pointer is up, then let the held colour fade.
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    releaseLight()
+                }
+            }
         }
     }
     // 滑到哪个键按哪个键：手指滑到这个键上就像按下一样亮，滑走就淡出；起手的键手指一滑走就淡出，

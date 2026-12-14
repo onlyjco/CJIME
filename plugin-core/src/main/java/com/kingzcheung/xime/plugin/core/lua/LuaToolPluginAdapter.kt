@@ -21,7 +21,8 @@ class LuaToolPluginAdapter(
 ) : LuaPluginAdapter(runtime, pluginContext), ToolPlugin {
 
     override fun getPanelState(inputText: String): ToolPanelState {
-        val result = runtime.call("getPanelState", LuaValue.valueOf(inputText))
+        // 使用 callChecked：缺省函数安全返回 NIL，运行期异常/超时向上抛出以便宿主终止轮询、绝不误用旧结果自动上屏。
+        val result = runtime.callChecked("getPanelState", LuaValue.valueOf(inputText))
         if (!result.istable()) {
             protocolWarn("getPanelState 必须返回 table（当前为 ${result.typename()}），已按空状态处理")
             return ToolPanelState()
@@ -39,11 +40,11 @@ class LuaToolPluginAdapter(
     }
 
     override fun onPanelInput(text: String) {
-        runtime.call("onPanelInput", LuaValue.valueOf(text))
+        runtime.callChecked("onPanelInput", LuaValue.valueOf(text))
     }
 
     override fun onPanelAction(actionId: String) {
-        runtime.call("onPanelAction", LuaValue.valueOf(actionId))
+        runtime.callChecked("onPanelAction", LuaValue.valueOf(actionId))
     }
 
     override fun onPanelItemClick(itemId: String) {

@@ -76,7 +76,7 @@ object PerformanceCosts {
         // 剪贴板读相册里的截图；只在有相册权限时算开着。测它的设备要先授权，否则 perf_cost_bench --skip recent_screenshots。
         RECENT_SCREENSHOTS("recent_screenshots", "最近截图"),
         // 只少画几行字，按键处理不变；照规矩登记，实测后才显示代价。
-        HIDE_FUNCTION_KEY_HINTS("hide_function_key_hints", "功能键不显示提示字"),
+        HIDE_FUNCTION_KEY_HINTS("hide_function_key_hints", "功能键仅显示图标"),
         FUZZY_Z("fuzzy_z_zh", "模糊音 z 和 zh", redeploy = true),
         FUZZY_C("fuzzy_c_ch", "模糊音 c 和 ch", redeploy = true),
         FUZZY_S("fuzzy_s_sh", "模糊音 s 和 sh", redeploy = true),
@@ -235,50 +235,52 @@ object PerformanceCosts {
             }
             return
         }
-        val input = KeyboardInputPreferences.read(context)
+        fun updateInput(transform: KeyboardInputPreferences.() -> KeyboardInputPreferences) {
+            KeyboardInputPreferences.update(context, transform)
+        }
         when (item) {
-            Item.NEIGHBOR_CORRECTION -> input.copy(neighborCorrection = on).save(context)
+            Item.NEIGHBOR_CORRECTION -> updateInput { copy(neighborCorrection = on) }
             Item.DOUBLE_PINYIN_CORRECTION -> {
-                input.copy(doublePinyinCorrection = on, neighborCorrection = on || input.neighborCorrection).save(context)
+                updateInput { copy(doublePinyinCorrection = on, neighborCorrection = on || neighborCorrection) }
                 SpellingPatches.apply(context)
             }
             // 同液态玻璃：开顺序、多键时邻键纠错没开就一起开；关只关这一项，邻键纠错留给 NEIGHBOR_CORRECTION 那一项管。
             Item.TRANSPOSITION_CORRECTION, Item.EXTRA_LETTER_CORRECTION, Item.OMISSION_CORRECTION -> {
                 val typo = SpellingPatches.Typo.entries.first { Item.typo(it) == item }
-                if (on && typo != SpellingPatches.Typo.OMISSION) input.copy(neighborCorrection = true).save(context)
+                if (on && typo != SpellingPatches.Typo.OMISSION) updateInput { copy(neighborCorrection = true) }
                 SpellingPatches.setTypo(context, typo, on); SpellingPatches.apply(context)
             }
-            Item.MIXED_INPUT -> input.copy(mixedInput = on).save(context)
-            Item.CHINESE_GLIDE -> input.copy(chineseGlideTyping = on).save(context)
-            Item.TRADITIONAL -> input.copy(traditionalOutput = on).save(context)
-            Item.RARE_CHARACTERS -> input.copy(rareCharacters = on).save(context)
-            Item.JAPANESE_KANJI -> input.copy(japaneseKanji = on).save(context)
-            Item.KOREAN_HANJA -> input.copy(koreanHanja = on).save(context)
-            Item.CANTONESE_CHARACTERS -> input.copy(cantoneseCharacters = on).save(context)
-            Item.DATETIME -> input.copy(datetimeCandidates = on).save(context)
-            Item.EMOJI -> input.copy(candidateEmoji = on).save(context)
-            Item.SYMBOL_NAMES -> input.copy(symbolNames = on).save(context)
-            Item.GREEK_LETTERS -> input.copy(greekLetters = on).save(context)
+            Item.MIXED_INPUT -> updateInput { copy(mixedInput = on) }
+            Item.CHINESE_GLIDE -> updateInput { com.kingzcheung.xime.ui.keyboard.InputGestureConflicts.setChineseGlideTyping(this, on).settings }
+            Item.TRADITIONAL -> updateInput { copy(traditionalOutput = on) }
+            Item.RARE_CHARACTERS -> updateInput { copy(rareCharacters = on) }
+            Item.JAPANESE_KANJI -> updateInput { copy(japaneseKanji = on) }
+            Item.KOREAN_HANJA -> updateInput { copy(koreanHanja = on) }
+            Item.CANTONESE_CHARACTERS -> updateInput { copy(cantoneseCharacters = on) }
+            Item.DATETIME -> updateInput { copy(datetimeCandidates = on) }
+            Item.EMOJI -> updateInput { copy(candidateEmoji = on) }
+            Item.SYMBOL_NAMES -> updateInput { copy(symbolNames = on) }
+            Item.GREEK_LETTERS -> updateInput { copy(greekLetters = on) }
             Item.PREDICTION -> SettingsPreferences.setSmartPredictionEnabled(context, on)
             Item.GLASS -> FrostedGlassPreferences.saveProfiles(context, FrostedGlassPreferences.readProfiles(context).withEnabled(on))
             Item.KEY_ANIMATION -> KeyEffectPreferences.setAnimationEnabled(prefs, on)
             Item.KEY_GLOW -> KeyEffectPreferences.setGlowEnabled(prefs, on)
             Item.KEY_GAP_LIGHT -> KeyGapLightPreferences.setEnabled(prefs, on)
-            Item.LANGUAGE_KEY_IME_PICKER -> input.copy(languageKeyImePicker = on).save(context)
+            Item.LANGUAGE_KEY_IME_PICKER -> updateInput { copy(languageKeyImePicker = on) }
             Item.RECENT_SCREENSHOTS -> com.kingzcheung.xime.clipboard.ClipboardImages.getInstance(context).enableRecentScreenshots(on)
-            Item.HIDE_FUNCTION_KEY_HINTS -> input.copy(hideFunctionKeyHints = on).save(context)
-            Item.GLIDE_TYPING -> input.copy(glideTyping = on).save(context)
-            Item.GLIDE_PREVIEW -> input.copy(glidePreview = on).save(context)
-            Item.T9_GLIDE -> input.copy(t9GlideTyping = on).save(context)
+            Item.HIDE_FUNCTION_KEY_HINTS -> updateInput { copy(hideFunctionKeyHints = on) }
+            Item.GLIDE_TYPING -> updateInput { com.kingzcheung.xime.ui.keyboard.InputGestureConflicts.setEnglishGlideTyping(this, on).settings }
+            Item.GLIDE_PREVIEW -> updateInput { copy(glidePreview = on) }
+            Item.T9_GLIDE -> updateInput { com.kingzcheung.xime.ui.keyboard.InputGestureConflicts.setT9GlideTyping(this, on).settings }
             // 和主题页一样：开液态玻璃时玻璃没开就一起开；关只关液态这一层，玻璃留给 GLASS 那一项管。
             Item.LIQUID_GLASS -> {
                 if (on) FrostedGlassPreferences.saveProfiles(context, FrostedGlassPreferences.readProfiles(context).withEnabled(true))
                 SettingsPreferences.setGlassLiquid(context, on)
             }
             Item.PRESS_BUBBLE -> SettingsPreferences.setShowPressBubble(context, on)
-            Item.DOUBLE_PINYIN_KEY_HINTS -> input.copy(doublePinyinKeyHints = on).save(context)
+            Item.DOUBLE_PINYIN_KEY_HINTS -> updateInput { copy(doublePinyinKeyHints = on) }
             Item.DELETE_RECOVERY -> SettingsPreferences.setDeleteRecovery(context, on)
-            Item.HANDWRITING_LIVE -> input.copy(handwritingRecognizeWhileWriting = on).save(context)
+            Item.HANDWRITING_LIVE -> updateInput { copy(handwritingRecognizeWhileWriting = on) }
             Item.TYPING_STATS -> com.kingzcheung.xime.stats.TypingStats.setEnabled(context, on)
             Item.DIGIT_PHRASES -> com.kingzcheung.xime.service.DigitPhrases.setEnabled(context, on)
             Item.BACKGROUND_MOTION -> BackgroundMotionPreferences.setEnabled(context, on)
@@ -700,8 +702,8 @@ object PerformanceCosts {
     /** 九键词组模型装着且没被停用（rime/ 里有 t9_ngram.lm）。 */
     fun t9ModelActive(context: Context): Boolean = runCatching {
         java.io.File(context.filesDir, "rime/t9_ngram.lm").isFile &&
-            listOf(com.kingzcheung.xime.model.CandidateModelCatalog.NGRAM, com.kingzcheung.xime.model.CandidateModelCatalog.NGRAM_SMALL)
-                .none { SettingsPreferences.getPrefsPublic(context).getBoolean("candidate_model_disabled_$it", false) }
+            com.kingzcheung.xime.model.CandidateModelCatalog.NGRAM_TIERS
+                .any { !SettingsPreferences.getPrefsPublic(context).getBoolean("candidate_model_disabled_$it", false) }
     }.getOrDefault(false)
 
     fun percent(ms: Double, baseline: Double): Int = if (baseline <= 0) 0 else (ms / baseline * 100).roundToInt()

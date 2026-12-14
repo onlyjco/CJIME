@@ -79,9 +79,7 @@ class SPenSounds(private val context: Context) {
         for (i in samples.indices) samples[i] = (samples[i] * gain).toInt().coerceIn(-32767, 32767).toShort()
         val frames = samples.size / 2
         AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(com.kingzcheung.xime.service.FeedbackManager.soundUsage(capturable))
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setAudioAttributes(com.kingzcheung.xime.service.FeedbackManager.buildSoundAudioAttributes(capturable))
             .setAudioFormat(AudioFormat.Builder().setSampleRate(44_100)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())

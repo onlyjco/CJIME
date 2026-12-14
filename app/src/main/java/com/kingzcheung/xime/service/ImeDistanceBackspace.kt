@@ -7,7 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Owned by one delete-key touch. The shared key FIFO orders it with ordinary typing. */
-internal class ImeDistanceBackspace(private val service: XimeInputMethodService, private val editor: Long) {
+internal class ImeDistanceBackspace(private val service: XimeInputMethodService, private val editor: Long) : DeleteUndo {
     private val initial = service.uiState.value
     private val ticket = service.inputReadiness.ticket()
     // 焦点在键盘自己的输入框（新增固定等）时删那个框，和点按删除同一个框。
@@ -23,9 +23,7 @@ internal class ImeDistanceBackspace(private val service: XimeInputMethodService,
 
     private fun current() = ticket != null && service.inputReadiness.accepts(ticket) &&
         service.uiState.value.let { it.inputSessionId == editor && it.currentSchemaId == initial.currentSchemaId &&
-            it.isAsciiMode == initial.isAsciiMode && it.inputTarget == initial.inputTarget &&
-            // 新增固定开着而焦点不在它上面：点按删除删的是它，滑动也不能去删应用的框。
-            (internal || !it.showQuickSendForm) } &&
+            it.isAsciiMode == initial.isAsciiMode && it.inputTarget == initial.inputTarget } &&
         !service.keyRouter.hasPendingCandidateCommit
 
     fun move(signed: Int) {
@@ -36,7 +34,7 @@ internal class ImeDistanceBackspace(private val service: XimeInputMethodService,
         val forward = this.forward == true
         desired = count
         if (!current() || ic == null || (!internal && service.isSecretEditor()) || service.editorConnection() !== ic ||
-            service.keyboardCallbacks?.onPreeditKeyInput != null) return
+            service.compositionEditHost.isInterceptingKeys) return
         service.keyRouter.postRimeJob("distance-backspace") {
             if (invalid || !current()) return@postRimeJob
             val engine = service.rimeEngine
@@ -74,7 +72,7 @@ internal class ImeDistanceBackspace(private val service: XimeInputMethodService,
                 val result = preedit.move(engine, count, ::current) ?: run { invalid = true; return@postRimeJob }
                 withContext(Dispatchers.Main) {
                     if (current() && service.editorConnection() === ic) {
-                        if (preedit.t9) service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit?.invoke()
+                        if (preedit.t9) service.t9Controller.refreshAfterPreeditEdit()
                         service.sessionController.updateUIWithResult(result)
                     }
                 }
@@ -99,9 +97,11 @@ internal class ImeDistanceBackspace(private val service: XimeInputMethodService,
                     service.predictionManager.invalidatePendingPredictions()
                     service.predictionManager.replaceCommittedText(text.remainingContext)
                     val pending = english.dropLast(text.removedUnits.coerceAtMost(english.length))
+                    val keepBar = com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(service)
                     service.candidateState.value = cs.copy(pendingEnglishText = pending.takeIf {
                         text.remainingContext.endsWith(it) }.orEmpty(), associationCandidates = emptyList(),
-                        deletionRecovery = emptyList(), isShowingRecentClipboard = false, glidedWord = "")
+                        deletionRecovery = emptyList(),
+                        isShowingRecentClipboard = keepBar && cs.isShowingRecentClipboard, glidedWord = "")
                 }
             }
         }
@@ -112,7 +112,7 @@ internal class ImeDistanceBackspace(private val service: XimeInputMethodService,
      * 只在同一个输入框、滑完后没再改过时放回（[DistanceBackspace.move] 自己核对光标和两边的字）。
      * 在主线程、输入队列里调用，滑动的删字任务都已做完。
      */
-    fun undo(): Boolean {
+    override fun undo(): Boolean {
         val text = document ?: return false
         if (!text.hasRemoved || ic == null || !current() || service.editorConnection() !== ic || !text.move(0)) return false
         invalid = true

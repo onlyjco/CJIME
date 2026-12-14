@@ -113,6 +113,7 @@ object WindowsDevices {
     }
     private fun networkChanged() {
         catchUpDue = true
+        if (!DeviceHost.ensureListening()) DeviceHost.probe()
         if (!keyboardShown) return
         catchUpDue = false
         startMonitor(); reconnect.trySend(Unit); onCatchUp?.invoke()
@@ -357,6 +358,10 @@ object WindowsDevices {
     fun setKeyboardShown(shown: Boolean): Boolean {
         keyboardShown = shown
         if (!shown) { stopIfUnused(); return false }
+        // 本机接收端口不在了就重开，并且报到一次：对方推来的都被拒了，端口也可能换了。
+        // 亮屏、换网后的第一次另外敲一下自己的端口：套接字被系统关掉时，等连接的循环未必知道。
+        if (DeviceHost.ensureListening()) catchUpDue = true
+        else if (catchUpDue) DeviceHost.probe()
         val due = catchUpDue || _needsPolling.value
         catchUpDue = false
         startMonitor()
@@ -364,6 +369,17 @@ object WindowsDevices {
         return due
     }
     fun connectNow() { startMonitor(); reconnect.trySend(Unit) }
+
+    /**
+     * The receiving socket died and was opened again: check in with the other devices (re-register
+     * if the port changed, fetch what they failed to push meanwhile). Waits for the keyboard if hidden.
+     */
+    fun listenerReopened() {
+        catchUpDue = true
+        if (!keyboardShown) return
+        catchUpDue = false
+        startMonitor(); reconnect.trySend(Unit); onCatchUp?.invoke()
+    }
     private fun discoveryFailed(message: String) {
         stopDiscovery(); _status.value = message
         val wait = longArrayOf(1000, 3000, 8000, 15000, 30000, 60000)[discoveryFailures.coerceAtMost(5)]

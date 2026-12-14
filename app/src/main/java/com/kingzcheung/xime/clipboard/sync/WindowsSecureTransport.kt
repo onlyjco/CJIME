@@ -154,6 +154,7 @@ class WindowsSecureTransport internal constructor(
         if (permissionIdentity != key) { permissionIdentity = key; sendAllowed = true; receiveAllowed = true }
     }
     override suspend fun pull(): ClipboardProfile? = coroutineScope {
+        if (peer() == null) return@coroutineScope null
         val p = current()
         // 上线报到：其他设备也一起读，谁的最新用谁的；读不到的不算失败。
         val extra = others().filter { it.id != p.id }.map { o ->
@@ -185,6 +186,7 @@ class WindowsSecureTransport internal constructor(
     }
     override suspend fun acknowledgePull(hash: String) { acceptedHash = hash }
     override suspend fun push(profile: ClipboardProfile): Boolean {
+        if (peer() == null) return true
         val p = current()
         // 收到的不再转发：每台只推自己复制的，几台之间不会来回推。
         if (ClipboardClock.isReceived(profile.hash)) { acceptedHash = profile.hash; return true }

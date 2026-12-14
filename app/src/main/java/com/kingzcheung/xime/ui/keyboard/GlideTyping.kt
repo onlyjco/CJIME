@@ -88,11 +88,34 @@ internal class GlidePreviewJob {
     var english: ((List<com.kingzcheung.xime.glide.GlideCandidate>, (String) -> String) -> GlideEnglishPreview)? = null
     /** 中文：这一笔开头取的前文，预览和抬手后按同一前文选编码。 */
     var left: String? = null
+    /** 中文：这一笔开头捕获的是否自定义键宽，预览和抬手共用同一校准桶，避免逐帧解码样式 JSON。 */
+    var customWidths: Boolean = false
     /** 防抖与稳定前缀状态：按累计弧长判移动防回环漏算，同一编码不重复发 Rime 并清空 pendingCode 防 A→B→A→B 误确认。 */
     var lastSentCode: String = ""
     var pendingCode: String = ""
     var lastDecodeArcLen: Float = 0f
     var lastSentArcLen: Float = 0f
+    private var lastCount = -1
+    private var lastTipX = 0f
+    private var lastTipY = 0f
+    private var lastTipTime = 0L
+
+    /** 弧长与点数防抖：保持调度节奏不变，仅在手指抖动或轨迹未前进时跳过冗余解码。 */
+    fun needsDecode(xs: FloatArray, ys: FloatArray, ts: LongArray, minArcStepPx: Float = 8f): Boolean {
+        val n = xs.size
+        if (n == 0) return false
+        val x = xs[n - 1]
+        val y = ys[n - 1]
+        val t = ts.getOrElse(n - 1) { 0L }
+        if (lastCount >= 0 && n == lastCount && t - lastTipTime < GLIDE_PREVIEW_INTERVAL_MS) return false
+        if (lastCount >= 0 && kotlin.math.hypot((x - lastTipX).toDouble(), (y - lastTipY).toDouble()) < minArcStepPx &&
+            t - lastTipTime < GLIDE_PREVIEW_INTERVAL_MS * 2) return false
+        lastCount = n
+        lastTipX = x
+        lastTipY = y
+        lastTipTime = t
+        return true
+    }
 
     fun start(gesture: Int) {
         job?.cancel(); job = null
@@ -105,6 +128,7 @@ internal class GlidePreviewJob {
         pendingCode = ""
         lastDecodeArcLen = 0f
         lastSentArcLen = 0f
+        lastCount = -1
     }
 
     fun stop() {
@@ -113,6 +137,7 @@ internal class GlidePreviewJob {
         pendingCode = ""
         lastDecodeArcLen = 0f
         lastSentArcLen = 0f
+        lastCount = -1
     }
 }
 

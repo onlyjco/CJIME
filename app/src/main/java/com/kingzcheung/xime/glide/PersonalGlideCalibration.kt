@@ -87,6 +87,28 @@ object PersonalGlideCalibration {
         val fileCount: Int,
     )
 
+    data class ImportSummary(
+        val fileCount: Int,
+        val recordCount: Int,
+    )
+
+    private val SELF_LEARN_BACKUP_FILES = listOf(
+        OFFSETS_FILE,
+        PHRASES_FILE,
+        CONFUSIONS_FILE,
+        SAMPLES_FILE,
+        PARAMS_FILE,
+        PARAMS_DP_FILE,
+        PARAMS_PINYIN_FILE,
+        "personal_assoc_boosts.tsv",
+        "personal_assoc_penalties.tsv",
+        com.kingzcheung.xime.keyboard.PersonalTapCalibration.OFFSETS_FILE,
+        "t9_glide_choices.txt",
+    )
+    private val SELF_LEARN_BACKUP_FILE_SET = SELF_LEARN_BACKUP_FILES.toSet()
+    private const val MAX_IMPORT_ENTRY_BYTES = 16L * 1024 * 1024
+    private const val MAX_IMPORT_TOTAL_BYTES = 32L * 1024 * 1024
+
     data class PendingGlide(
         val sessionId: Long,
         val schemaKey: String,
@@ -155,6 +177,15 @@ object PersonalGlideCalibration {
             count++
         }
         return count >= 20 && minW.isFinite() && maxW > minW * 1.06f
+    }
+
+    @Synchronized
+    fun reload(dir: File) {
+        loadedDir = null
+        ensureLoaded(dir)
+        phraseRevisionCounter.incrementAndGet()
+        offsetRevisionCounter.incrementAndGet()
+        paramsRevisionCounter.incrementAndGet()
     }
 
     @Synchronized
@@ -886,12 +917,20 @@ object PersonalGlideCalibration {
         return result
     }
 
+    /** 滑行个人热词表仅收录 ≥2 字纯中文词组，排除单字、纯英文与混杂标点，避免挤占滑行多字词名额。 */
+    internal fun isEligibleGlidePhrase(code: String, text: String): Boolean {
+        if (code.length < 2 || text.length < 2) return false
+        if ('\t' in text || '\n' in text || '\t' in code || '\n' in code) return false
+        var hanziCount = 0
+        for (c in text) {
+            if (c in '\u4E00'..'\u9FFF') hanziCount++
+            else return false
+        }
+        return hanziCount >= 2 && code.length >= hanziCount
+    }
+
     private fun recordPhraseLocked(dir: File, schemaKey: String, code: String, text: String) {
-        if ('\t' in text || '\n' in text || '\t' in code || '\n' in code) return
-        // 部分前缀已先选字时，上屏文本可能包含前面已选汉字而编码只剩尾段（例如 jkru → 下个版本加入）；
-        // 任何拼音方案里每个汉字至少对应 1 个编码字母，编码长度短于汉字数时跳过记录。
-        val hanziCount = text.count { it in '\u4E00'..'\u9FFF' }
-        if (hanziCount > 0 && code.length < hanziCount) return
+        if (!isEligibleGlidePhrase(code, text)) return
         val key = phraseKey(schemaKey, code)
         val now = System.currentTimeMillis()
         val existing = phrases[key]
@@ -1108,8 +1147,7 @@ object PersonalGlideCalibration {
                 if (p.size < 5) return@forEachLine
                 val freq = p[3].toIntOrNull() ?: return@forEachLine
                 val ts = p[4].toLongOrNull() ?: 0L
-                val hanziCount = p[2].count { it in '\u4E00'..'\u9FFF' }
-                if (hanziCount > 0 && p[1].length < hanziCount) {
+                if (!isEligibleGlidePhrase(p[1], p[2])) {
                     droppedDirty = true
                     return@forEachLine
                 }
@@ -1246,11 +1284,14 @@ object PersonalGlideCalibration {
         ensureLoaded(dir)
         val gStats = stats(dir)
         val aStats = com.kingzcheung.xime.association.PersonalAssociationBooster.stats(dir)
+        val tStats = com.kingzcheung.xime.keyboard.PersonalTapCalibration.stats(dir)
+        val tapLines = com.kingzcheung.xime.keyboard.PersonalTapCalibration.reportLines(dir, limit = 8)
         val (assocBoosts, assocPenalties) = com.kingzcheung.xime.association.PersonalAssociationBooster.reportLines(dir, limit = 8)
         return buildString {
             appendLine("=== 滑行与联想本机自递进报告 ===")
-            appendLine("滑行统计：已校准 ${gStats.calibratedKeys} 键 · 短语 ${gStats.phraseCount} 条 · 混淆 ${gStats.confusionCount} 组 · 轨迹样本 ${gStats.sampleCount} 条")
-            appendLine("联想统计：正强化搭配 ${aStats.boostCount} 条 · 误选降权 ${aStats.penaltyCount} 条 · 累计事件 ${aStats.totalEvents} 次")
+            appendLine("滑行统计：已校准 ${gStats.calibratedKeys} 键 / 短语 ${gStats.phraseCount} 条 / 混淆 ${gStats.confusionCount} 组 / 轨迹样本 ${gStats.sampleCount} 条")
+            appendLine("点按统计：已校准 ${tStats.calibratedKeys} 键 / 累计样本 ${tStats.totalSamples} 次")
+            appendLine("联想统计：正强化搭配 ${aStats.boostCount} 条 / 误选降权 ${aStats.penaltyCount} 条 / 累计事件 ${aStats.totalEvents} 次")
             appendLine()
             appendLine("【1. 指腹落点偏移（单位：键宽，按样本数排序）】")
             val flatOffsets = offsets.entries.flatMap { (bucket, map) ->
@@ -1293,25 +1334,22 @@ object PersonalGlideCalibration {
                 appendLine("【5. 联想误选 / 局部改错降权】")
                 assocPenalties.forEach { appendLine("  $it") }
             }
+            if (tapLines.isNotEmpty()) {
+                appendLine()
+                appendLine("【6. 点按长期指腹落点偏移】")
+                tapLines.forEach { appendLine("  $it") }
+            }
         }.trimEnd()
     }
 
     /**
-     * 导出完整本机校准备份压缩包（.zip），包含全部 7 份滑行与联想原始配置/样本文件及清单。
+     * 导出完整本机校准备份压缩包（.zip），包含滑行、点按、九键记忆与联想全部原始配置/样本文件及清单。
      */
     @Synchronized
     fun exportFullBackupZip(dir: File, outputFile: File): ExportSummary {
         ensureLoaded(dir)
         com.kingzcheung.xime.association.PersonalAssociationBooster.ensureLoaded(dir)
-        val rawNames = listOf(
-            OFFSETS_FILE,
-            PHRASES_FILE,
-            CONFUSIONS_FILE,
-            SAMPLES_FILE,
-            PARAMS_FILE,
-            "personal_assoc_boosts.tsv",
-            "personal_assoc_penalties.tsv",
-        )
+        com.kingzcheung.xime.keyboard.PersonalTapCalibration.ensureLoaded(dir)
         outputFile.parentFile?.mkdirs()
         val tmp = File(outputFile.parentFile, "${outputFile.name}.tmp")
         var fileCount = 0
@@ -1320,7 +1358,7 @@ object PersonalGlideCalibration {
             zip.putNextEntry(java.util.zip.ZipEntry("manifest_report.txt"))
             zip.write(manifest.toByteArray(Charsets.UTF_8))
             zip.closeEntry()
-            for (name in rawNames) {
+            for (name in SELF_LEARN_BACKUP_FILES) {
                 val src = File(dir, name)
                 if (!src.isFile || src.length() <= 0L) continue
                 zip.putNextEntry(java.util.zip.ZipEntry(name))
@@ -1334,8 +1372,73 @@ object PersonalGlideCalibration {
             tmp.renameTo(outputFile)
         }
         val totalRecords = offsets.values.sumOf { it.size } + phrases.size + confusions.size + samples.size +
-            com.kingzcheung.xime.association.PersonalAssociationBooster.stats(dir).let { it.boostCount + it.penaltyCount }
+            com.kingzcheung.xime.association.PersonalAssociationBooster.stats(dir).let { it.boostCount + it.penaltyCount } +
+            com.kingzcheung.xime.keyboard.PersonalTapCalibration.stats(dir).calibratedKeys
         return ExportSummary(outputFile, totalRecords, fileCount)
+    }
+
+    /**
+     * 独立导入自学习备份压缩包（兼容自学习页导出的 .zip 以及整机备份包中的自学习文件）：
+     * 严格按白名单校验文件名与大小，先暂存后原子替换，最后统一刷新全部自学习内存缓存。
+     */
+    @Synchronized
+    fun importFullBackupZip(dir: File, input: java.io.InputStream): Result<ImportSummary> {
+        val staged = LinkedHashMap<String, File>()
+        return try {
+            dir.mkdirs()
+            var totalBytes = 0L
+            val buf = ByteArray(16 * 1024)
+            java.util.zip.ZipInputStream(input.buffered()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    if (entry.isDirectory) continue
+                    val normalized = entry.name.replace('\\', '/').trimStart('/').removePrefix("files/")
+                    if ('/' in normalized || normalized !in SELF_LEARN_BACKUP_FILE_SET) continue
+                    val tmp = File(dir, "$normalized.import.tmp")
+                    var entryBytes = 0L
+                    tmp.outputStream().buffered().use { out ->
+                        while (true) {
+                            val n = zip.read(buf)
+                            if (n < 0) break
+                            entryBytes += n
+                            totalBytes += n
+                            if (entryBytes > MAX_IMPORT_ENTRY_BYTES || totalBytes > MAX_IMPORT_TOTAL_BYTES) {
+                                throw IllegalArgumentException("备份文件过大，已中止导入")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                    }
+                    if (entryBytes > 0L) {
+                        staged.put(normalized, tmp)?.delete()
+                    } else {
+                        tmp.delete()
+                    }
+                }
+            }
+            if (staged.isEmpty()) {
+                return Result.failure(IllegalArgumentException("未在压缩包中找到自学习校准数据文件"))
+            }
+            val importedCount = staged.size
+            for ((name, tmp) in staged) {
+                val target = File(dir, name)
+                if (!replaceFileAtomically(tmp, target)) {
+                    throw IllegalStateException("写入 $name 失败")
+                }
+            }
+            staged.clear()
+            reload(dir)
+            com.kingzcheung.xime.association.PersonalAssociationBooster.reload(dir)
+            com.kingzcheung.xime.keyboard.PersonalTapCalibration.reload(dir)
+            T9GlideMemory.reload(dir)
+            val totalRecords = offsets.values.sumOf { it.size } + phrases.size + confusions.size + samples.size +
+                com.kingzcheung.xime.association.PersonalAssociationBooster.stats(dir).let { it.boostCount + it.penaltyCount } +
+                com.kingzcheung.xime.keyboard.PersonalTapCalibration.stats(dir).calibratedKeys
+            Result.success(ImportSummary(fileCount = importedCount, recordCount = totalRecords))
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            staged.values.forEach { runCatching { it.delete() } }
+        }
     }
 
     /**

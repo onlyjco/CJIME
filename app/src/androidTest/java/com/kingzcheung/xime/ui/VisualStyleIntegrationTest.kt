@@ -33,17 +33,12 @@ class VisualStyleIntegrationTest {
     private fun preservingAppearance(block: () -> Unit) {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         val saved = prefs.getString(SettingsPreferences.KEY_VISUAL_STYLE, null)
-        val savedIcon = prefs.getString(IconAppearance.KEY_STYLE, null)
-        val savedLinked = prefs.getBoolean(IconAppearance.KEY_LINKED, true)
         try { block() } finally {
             rule.runOnIdle {
-                prefs.edit().putBoolean(IconAppearance.KEY_LINKED, savedLinked).also {
-                    if (savedIcon == null) it.remove(IconAppearance.KEY_STYLE) else it.putString(IconAppearance.KEY_STYLE, savedIcon)
+                prefs.edit().also {
                     if (saved == null) it.remove(SettingsPreferences.KEY_VISUAL_STYLE)
                     else it.putString(SettingsPreferences.KEY_VISUAL_STYLE, saved) }.commit()
                 VisualStyles.current = VisualStyle.fromId(saved)
-                IconAppearance.reload(context)
-                LauncherIcons.apply(context, IconAppearance.effective)
             }
         }
     }

@@ -70,18 +70,43 @@ class ClipboardPanelExpansionTest {
         assertEquals(300f, drag.heightAt(750f), 0f)
     }
 
-    @Test fun shortSlowDragReturnsAndLongerDragExpands() = runTest {
+    @Test fun dragSettlesAtReleasedHeightWithGentleEdgeSnapAndFlick() = runTest {
         val changes = mutableListOf<Boolean>()
-        val panel = ClipboardPanelExpansion(ClipboardPanelBounds(200, 500), backgroundScope, changes::add)
+        val panel = ClipboardPanelExpansion(ClipboardPanelBounds(200, 500), backgroundScope) { changes.add(it) }
+        // 拖到中间高度：松手直接停在该高度，同时 settledOrExpandedHeight 收束到实际停留高度
         panel.beginDrag(700f)
-        panel.dragTo(650f)
-        assertEquals(250f, panel.height, 0f) // No early jump to expanded.
+        panel.dragTo(550f)
+        assertEquals(350f, panel.height, 0f)
+        assertTrue(panel.isInMotion)
+        assertEquals(500, panel.settledOrExpandedHeight)
         panel.finishDrag()
-        panel.beginDrag(700f)
-        panel.dragTo(500f)
+        assertFalse(panel.isInMotion)
+        assertEquals(350f, panel.height, 0f)
+        assertEquals(350, panel.contentHeight)
+        assertEquals(350, panel.settledOrExpandedHeight)
+        // 外部布尔状态同步 expanded=true 时，不能把用户自由停留的 350dp 强行拉满到 500dp
+        panel.syncExpanded(true)
+        assertEquals(350, panel.contentHeight)
+        // 贴近收起边界（<= 16dp）松手顺势收起
+        panel.beginDrag(550f)
+        panel.dragTo(690f)
         panel.finishDrag()
-        assertEquals(listOf(false, true), changes)
+        assertEquals(200, panel.contentHeight)
+        assertEquals(listOf(true, false), changes)
         panel.dispose()
+    }
+
+    @Test fun settleHeightKeepsMiddleSnapsEdgesAndHonorsFastFlick() {
+        val bounds = ClipboardPanelBounds(200, 500)
+        assertEquals(350f, bounds.settleHeight(350f), 0f)
+        assertEquals(250f, bounds.settleHeight(250f), 0f)
+        assertEquals(200f, bounds.settleHeight(216f), 0f)
+        assertEquals(217f, bounds.settleHeight(217f), 0f)
+        assertEquals(500f, bounds.settleHeight(484f), 0f)
+        assertEquals(483f, bounds.settleHeight(483f), 0f)
+        assertEquals(500f, bounds.settleHeight(230f, velocityY = -1000f), 0f)
+        assertEquals(200f, bounds.settleHeight(460f, velocityY = 1000f), 0f)
+        assertEquals(320f, bounds.settleHeight(320f, velocityY = Float.NaN), 0f)
     }
 
     @Test fun twentyPercentMovementSettlesBothWaysButSmallerSlowMovesReturn() {
@@ -105,7 +130,7 @@ class ClipboardPanelExpansionTest {
 
     @Test fun cancelledQuickFlickDoesNotApplyItsVelocity() = runTest {
         val changes = mutableListOf<Boolean>()
-        val panel = ClipboardPanelExpansion(ClipboardPanelBounds(200, 500), backgroundScope, changes::add)
+        val panel = ClipboardPanelExpansion(ClipboardPanelBounds(200, 500), backgroundScope) { changes.add(it) }
         panel.beginDrag(700f)
         panel.dragTo(680f)
         panel.finishDrag(cancelled = true, velocityY = -2000f)
@@ -115,7 +140,7 @@ class ClipboardPanelExpansionTest {
 
     @Test fun cancelRestoresThePreviousTargetInsteadOfCommittingADrag() = runTest {
         val changes = mutableListOf<Boolean>()
-        val panel = ClipboardPanelExpansion(ClipboardPanelBounds(200, 500), backgroundScope, changes::add)
+        val panel = ClipboardPanelExpansion(ClipboardPanelBounds(200, 500), backgroundScope) { changes.add(it) }
         panel.beginDrag(700f)
         panel.dragTo(400f)
         panel.finishDrag(cancelled = true)
@@ -172,7 +197,8 @@ class ClipboardPanelExpansionTest {
         panel.dragTo(600f)
         assertTrue(panel.isInMotion)
         assertEquals("fixed-card sizes stay at the old endpoint while dragging", 200, panel.contentHeight)
-        panel.finishDrag()
+        // 快速上甩触发平滑吸附动画到 500dp，动画结束前保持 isInMotion=true
+        panel.finishDrag(velocityY = -1000f)
         assertTrue("release must not unfreeze the texture before settling", panel.isInMotion)
         assertEquals(500, panel.contentHeight)
         runCurrent(); clock.sendFrame(0L); runCurrent()
@@ -219,6 +245,19 @@ class ClipboardPanelExpansionTest {
             ),
             0.001f,
         )
+    }
+
+    @Test fun initiallyExpandedStartsAtExpandedHeightWithoutShrinkOrMotion() = runTest {
+        val bounds = ClipboardPanelBounds(280, 640)
+        val panel = ClipboardPanelExpansion(bounds, backgroundScope, initiallyExpanded = true) {}
+        assertEquals(640f, panel.height, 0f)
+        assertEquals(640, panel.contentHeight)
+        assertEquals(640, panel.settledOrExpandedHeight)
+        assertFalse(panel.isInMotion)
+        panel.syncExpanded(true)
+        assertEquals(640, panel.contentHeight)
+        assertFalse(panel.isInMotion)
+        panel.dispose()
     }
 
 }

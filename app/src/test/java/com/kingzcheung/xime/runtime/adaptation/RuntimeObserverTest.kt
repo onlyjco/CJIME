@@ -144,4 +144,44 @@ class RuntimeObserverTest {
         observer.stop()
         runCurrent()
     }
+
+    @Test fun `event-driven mode skips idle periodic samples yet preserves pressure confirmation and recovery`() = runTest {
+        val source = Source { testScheduler.currentTime }
+        val observer = RuntimeObserver(backgroundScope, source, { request }, periodicWhenIdle = false)
+        observer.start()
+        runCurrent()
+        assertEquals(1, source.samples)
+        // Healthy idle period produces zero periodic wakeups
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(1, source.samples)
+        // Mild thermal pressure triggers 10s confirmation timer
+        source.thermal = ThermalState.MODERATE
+        source.signal()
+        runCurrent()
+        assertEquals(2, source.samples)
+        assertTrue(observer.observation.value!!.proposal.neuralPrediction.proposed)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertFalse(observer.observation.value!!.proposal.neuralPrediction.proposed)
+        // Returning healthy steps through 30s recovery hysteresis then parks again
+        source.thermal = ThermalState.NONE
+        source.signal()
+        runCurrent()
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(AnimationLevel.STANDARD, observer.observation.value!!.proposal.animation.proposed)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertTrue(observer.observation.value!!.proposal.neuralPrediction.proposed)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertTrue(observer.observation.value!!.proposal.keyGlow.proposed)
+        val settledSamples = source.samples
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(settledSamples, source.samples)
+        observer.stop()
+        runCurrent()
+    }
 }

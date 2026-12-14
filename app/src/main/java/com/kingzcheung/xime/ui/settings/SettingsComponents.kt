@@ -156,6 +156,8 @@ fun SettingsItem(
     statusTone: SettingsStatusTone = SettingsStatusTone.NEUTRAL,
     /** 搜索定位和测试标签用的名字，见 [SettingsSection]。 */
     searchKey: String = title,
+    /** 说明里可点的「」指路，见 [settingsJumpText]。 */
+    subtitleJumps: List<String> = emptyList(),
 ) {
     Row(
         modifier = Modifier
@@ -187,11 +189,19 @@ fun SettingsItem(
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (subtitleJumps.isNotEmpty()) {
+                Text(
+                    text = settingsJumpText(subtitle, subtitleJumps, MaterialTheme.colorScheme.primary),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         if (status != null) {
             Spacer(Modifier.width(12.dp))

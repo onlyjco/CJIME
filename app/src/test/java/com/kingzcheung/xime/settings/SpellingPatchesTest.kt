@@ -265,11 +265,46 @@ class SpellingPatchesTest {
         assertTrue(custom.contains("\"${SpellingPatches.AUX_CODE_MARK}\": flypy"))
     }
 
+    @Test fun auxCodeWorksOnRealGeneratedFlypySchema() {
+        val realFile = java.io.File("build/generated/chinese-assets/rime_ice/double_pinyin_flypy.schema.yaml")
+        org.junit.Assume.assumeTrue("generated flypy schema present", realFile.isFile)
+        val realText = realFile.readText()
+        // Verify raw parse error if any
+        val parsed = runCatching { SchemaManager.yaml.parseToYamlNode(realText) }
+        assertTrue("kaml must parse real flypy schema: ${parsed.exceptionOrNull()}", parsed.isSuccess)
+        val parts = SpellingPatches.auxCodeParts(realText, SpellingPatches.AuxCode.ZRM)
+        assertTrue("auxCodeParts must be non-empty on real flypy schema", parts.all { it.lines.isNotEmpty() })
+        val custom = SpellingPatches.patch("", parts.flatMap { it.lines })
+        assertNotNull("patch output must be valid YAML", custom)
+        assertTrue(custom!!.contains("\"${SpellingPatches.AUX_CODE_MARK}\": zrm"))
+    }
+
     @Test fun switchingAuxTablesDoesNotPileUpDependencies() {
         val withZrm = doublePinyinSchema.replace("    - radical_pinyin\n", "    - radical_pinyin\n    - cyime_aux_zrm\n")
         val parts = SpellingPatches.auxCodeParts(withZrm, SpellingPatches.AuxCode.FLYPY)
         val custom = SpellingPatches.patch("", parts.flatMap { it.lines })!!
         assertEquals(listOf("melt_eng", "radical_pinyin", "cyime_aux_flypy"), patchedList(custom, "schema/dependencies"))
+    }
+
+    /** 分类词库已写了 schema/dependencies/+ 时，辅助码必须用无冲突的 @next 追加，不能把依赖整段丢掉却留下 search 滤镜。 */
+    @Test fun auxCodeCoexistsWithCellDictionaryEnglishDependencies() {
+        val outside = """
+            patch:
+              # BEGIN CYIME CELL DICTIONARIES
+              "translator/packs/+": ["user_cells"]
+              "schema/dependencies/+": ["user_cyime_cells_en_26"]
+              # END CYIME CELL DICTIONARIES
+        """.trimIndent()
+        val parts = SpellingPatches.auxCodeParts(doublePinyinSchema, SpellingPatches.AuxCode.FLYPY, outside)
+        assertTrue(parts.all { it.lines.isNotEmpty() })
+        val merged = SpellingPatches.patch(outside, parts.flatMap { it.lines })!!
+        assertTrue(merged.contains("\"schema/dependencies/+\": [\"user_cyime_cells_en_26\"]"))
+        assertTrue(merged.contains("\"schema/dependencies/@next\": \"cyime_aux_flypy\""))
+        assertTrue(merged.contains("\"${SpellingPatches.AUX_CODE_MARK}\": flypy"))
+        assertEquals(
+            listOf("user_cyime_cells_en_26", "cyime_aux_flypy"),
+            com.kingzcheung.xime.rime.RimeConfigHelper.customDependencies(merged),
+        )
     }
 
     /** 关着、或者方案自己改过没有部件拼音筛选时，一行都不写，方案原样。 */

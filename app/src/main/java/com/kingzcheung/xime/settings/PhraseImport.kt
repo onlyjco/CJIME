@@ -24,10 +24,10 @@ object PhraseImport {
         val entries: List<DictEntry> get() = lines.map { it.entry }
     }
 
-    private val codePattern = Regex("[a-z][a-z' ]*")
+    private val codePattern = Regex("[a-z0-9][a-z0-9' ]*")
 
     /** 搜狗、QQ 拼音：`编码,位置=短语`。短语里可以再有逗号、等号。 */
-    private val sogouPattern = Regex("([A-Za-z][A-Za-z']*),(\\d+)=(.+)")
+    private val sogouPattern = Regex("([A-Za-z0-9][A-Za-z0-9']*),(\\d+)=(.+)")
 
     /** 读文件：UTF-8（有没有 BOM 都行）；搜狗导出的是带 BOM 的 UTF-16。 */
     fun decode(bytes: ByteArray): String = when {
@@ -50,8 +50,16 @@ object PhraseImport {
             return number?.takeIf { it in 1..MAX_PLACE }
         }
         for (line in lines) {
-            // # 是注释；; 是搜狗短语文件的注释。
-            if (line.isBlank() || line.startsWith("#") || line.startsWith(";")) continue
+            // 空行与 ; 搜狗注释跳过；# 开头仅当不是合法「短语<Tab>编码」数据行时按注释跳过（支持导入 #R 等 # 开头短语）。
+            if (line.isBlank() || line.startsWith(";")) continue
+            if (line.startsWith("#")) {
+                val isHashPhraseRow = !gboard &&
+                    line != EXPORT_HEADER &&
+                    !line.startsWith("# Gboard Dictionary") &&
+                    '\t' in line &&
+                    codePattern.matches(line.split('\t').getOrNull(1)?.trim()?.lowercase().orEmpty())
+                if (!isHashPhraseRow) continue
+            }
             if (!gboard && '\t' !in line) {
                 val sogou = sogouPattern.matchEntire(line.trim())
                 if (sogou != null) {
@@ -123,7 +131,7 @@ object PhraseImport {
         append(EXPORT_HEADER).append('\n')
         for (entry in entries) {
             val place = placeOf(entry)
-            append(entry.word).append('\t').append(entry.code)
+            append(PhraseLineBreaks.exported(entry.word)).append('\t').append(entry.code)
             if (entry.weight != null || place != null) append('\t').append(entry.weight?.toString().orEmpty())
             if (place != null) append('\t').append(place)
             append('\n')

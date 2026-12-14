@@ -33,12 +33,16 @@ internal class CandidateDropTargets {
      * 横向离 [point] 最近的候选（左右不超过 [maxDx]、上下不超过 [maxDy]）；点在候选栏空白处时用（#274）。
      * 横向距离一样时取上下更近的。
      */
-    fun nearest(point: Offset, maxDx: Float, maxDy: Float): (() -> Unit)? =
-        targets.values.mapNotNull { (bounds, select) ->
+    fun nearestEntry(point: Offset, maxDx: Float, maxDy: Float): Pair<Any, () -> Unit>? =
+        targets.entries.mapNotNull { (id, pair) ->
+            val (bounds, select) = pair
             val dx = maxOf(bounds.left - point.x, 0f, point.x - bounds.right)
             val dy = maxOf(bounds.top - point.y, 0f, point.y - bounds.bottom)
-            if (dx > maxDx || dy > maxDy) null else Triple(dx, dy, select)
-        }.minWithOrNull(compareBy<Triple<Float, Float, () -> Unit>> { it.first }.thenBy { it.second })?.third
+            if (dx > maxDx || dy > maxDy) null else Triple(dx, dy, id to select)
+        }.minWithOrNull(compareBy<Triple<Float, Float, Pair<Any, () -> Unit>>> { it.first }.thenBy { it.second })?.third
+
+    fun nearest(point: Offset, maxDx: Float, maxDy: Float): (() -> Unit)? =
+        nearestEntry(point, maxDx, maxDy)?.second
 
     companion object {
         /** 键盘界面只有一份候选栏，Shift 键和候选栏不在同一个组件树分支里，用同一个实例对接。 */

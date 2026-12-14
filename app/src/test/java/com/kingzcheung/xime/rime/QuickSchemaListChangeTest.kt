@@ -70,4 +70,25 @@ class QuickSchemaListChangeTest {
         assertEquals(listOf("a", "b"), RimeConfigHelper.schemaDependencies("schema:\n  dependencies: [a, \"b\"]\n"))
         assertEquals(emptyList<String>(), RimeConfigHelper.schemaDependencies("schema:\n  schema_id: x\n"))
     }
+
+    @Test fun customPatchDependenciesAreDetected() {
+        val block = """
+            patch:
+              # BEGIN CYIME SPELLING
+              "schema/dependencies":
+                - "melt_eng"
+                - "cyime_aux_zrm"
+              # END CYIME SPELLING
+        """.trimIndent()
+        assertEquals(listOf("melt_eng", "cyime_aux_zrm"), RimeConfigHelper.customDependencies(block))
+        val inline = "patch:\n  \"schema/dependencies/+\": [stroke_cells, \"cyime_aux_flypy\"]\n"
+        assertEquals(listOf("stroke_cells", "cyime_aux_flypy"), RimeConfigHelper.customDependencies(inline))
+        val appendScalar = """
+            patch:
+              "schema/dependencies/+": ["user_cyime_cells_en_26"]
+              "schema/dependencies/@next": "cyime_aux_flypy"
+        """.trimIndent()
+        assertEquals(listOf("user_cyime_cells_en_26", "cyime_aux_flypy"), RimeConfigHelper.customDependencies(appendScalar))
+        assertEquals(emptyList<String>(), RimeConfigHelper.customDependencies("patch:\n  \"cyime_aux_code/table\": zrm\n"))
+    }
 }

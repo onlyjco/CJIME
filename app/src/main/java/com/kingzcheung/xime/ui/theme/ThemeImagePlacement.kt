@@ -45,7 +45,7 @@ internal data class ThemeImagePlacement(
 }
 
 private const val EDGE_EPSILON = 0.5f
-private const val MIN_ZOOM = 0.2f
+private const val MIN_ZOOM = 0.08f
 private const val MAX_ZOOM = 5f
 
 /**
@@ -136,7 +136,7 @@ internal fun placementOf(frame: ThemeImageFrame, srcW: Float, srcH: Float, dstW:
     }
 }
 
-/** 调整页手势缩放的范围：最小到长边约为键盘的五分之一，最大到盖满的 [MAX_ZOOM] 倍。 */
+/** 调整页手势缩放的范围：最小到完整适配尺寸的 [MIN_ZOOM] 倍，最大到盖满的 [MAX_ZOOM] 倍。 */
 internal fun themeImageWidthRange(srcW: Float, srcH: Float, dstW: Float, dstH: Float): ClosedFloatingPointRange<Float> {
     val containWidth = srcW * min(dstW / srcW, dstH / srcH)
     val coverWidth = srcW * max(dstW / srcW, dstH / srcH)

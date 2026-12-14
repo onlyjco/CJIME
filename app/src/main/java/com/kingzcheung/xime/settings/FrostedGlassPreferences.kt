@@ -51,19 +51,13 @@ object FrostedGlassPreferences {
     const val KEY_BLUR_RADIUS = "frosted_glass_blur_radius_dp"
     const val KEY_BACKGROUND_OPACITY = "frosted_glass_background_opacity"
     const val KEY_KEY_OPACITY = "frosted_glass_key_opacity"
-    private const val KEY_APPEARANCE_MIGRATED = "frosted_glass_appearance_migrated"
-    private const val KEY_PAIRED_DARK_BACKGROUND = "frosted_glass_paired_dark_background_opacity"
-    private const val KEY_PAIRED_DARK_KEY = "frosted_glass_paired_dark_key_opacity"
     const val KEY_LIGHT_PANEL_CUSTOM = "frosted_glass_light_panel_custom"
-    /** 不透明度已按浅色、深色分开存（11-03 起）；没有它时从旧的一对互换值迁移一次。 */
-    const val KEY_OPACITY_SPLIT = "frosted_glass_opacity_split"
     private val parameterKeys = listOf(KEY_BLUR_RADIUS, KEY_BACKGROUND_OPACITY, KEY_KEY_OPACITY)
     private fun appearanceKey(key: String, dark: Boolean) = key + if (dark) "_dark" else "_light"
 
-    val keys: Set<String> = (parameterKeys + parameterKeys.map { appearanceKey(it, true) } +
+    val keys: Set<String> = (parameterKeys.map { appearanceKey(it, true) } +
         parameterKeys.map { appearanceKey(it, false) } +
-        listOf(KEY_ENABLED, KEY_APPEARANCE_MIGRATED, KEY_PAIRED_DARK_BACKGROUND, KEY_PAIRED_DARK_KEY,
-            KEY_LIGHT_PANEL_CUSTOM, KEY_OPACITY_SPLIT, "keyboard_theme", "dark_mode")).toSet()
+        listOf(KEY_ENABLED, KEY_LIGHT_PANEL_CUSTOM, "keyboard_theme", "dark_mode")).toSet()
 
     fun isDark(context: Context): Boolean = when (SettingsPreferences.getEffectiveDarkMode(context)) {
         0 -> false
@@ -76,9 +70,6 @@ object FrostedGlassPreferences {
 
     fun readProfiles(context: Context): FrostedGlassProfiles {
         val prefs = SettingsPreferences.getPrefsPublic(context)
-        migrateLegacy(context, prefs)
-        migrateOpacityPair(context, prefs)
-        migrateOpacitySplit(prefs)
         val enabled = prefs.getBoolean(KEY_ENABLED, false)
         fun readAppearance(dark: Boolean): FrostedGlassConfig {
             val defaults = FrostedGlassConfig.defaults(dark, enabled)
@@ -93,66 +84,6 @@ object FrostedGlassPreferences {
         return FrostedGlassProfiles(readAppearance(false), readAppearance(true))
     }
 
-    private fun migrateLegacy(context: Context, prefs: SharedPreferences) {
-        if (prefs.getBoolean(KEY_APPEARANCE_MIGRATED, false) || parameterKeys.none(prefs::contains)) return
-        // Keep the original keys as a recoverable record. A known dark preset must
-        // never seed the light appearance, even when first read from a light screen.
-        val legacy = FrostedGlassConfig(
-            blurRadiusDp = prefs.getFloat(KEY_BLUR_RADIUS, 24f),
-            backgroundOpacity = prefs.getFloat(KEY_BACKGROUND_OPACITY, 0.55f),
-            keyOpacity = prefs.getFloat(KEY_KEY_OPACITY, 0.22f),
-        )
-        val targetDark = legacy == FrostedGlassConfig.defaults(true) || isDark(context)
-        val editor = prefs.edit().putBoolean(KEY_APPEARANCE_MIGRATED, true)
-        if (parameterKeys.none { prefs.contains(appearanceKey(it, targetDark)) }) {
-            writeAppearance(editor, legacy.normalized(FrostedGlassConfig.defaults(targetDark)), targetDark)
-        }
-        editor.apply()
-    }
-
-    private fun migrateOpacityPair(context: Context, prefs: SharedPreferences) {
-        if (prefs.contains(KEY_PAIRED_DARK_BACKGROUND) && prefs.contains(KEY_PAIRED_DARK_KEY)) return
-        fun hasOpacity(dark: Boolean) = prefs.contains(appearanceKey(KEY_BACKGROUND_OPACITY, dark)) ||
-            prefs.contains(appearanceKey(KEY_KEY_OPACITY, dark))
-        if (!hasOpacity(true) && !hasOpacity(false)) return
-        // Preserve the currently rendered old pair. If it was never customized,
-        // use the other appearance's saved pair; keep all old keys as a recovery record.
-        val currentDark = isDark(context)
-        val sourceDark = if (hasOpacity(currentDark)) currentDark else !currentDark
-        val defaults = FrostedGlassConfig.defaults(sourceDark)
-        val source = FrostedGlassConfig(
-            backgroundOpacity = prefs.getFloat(appearanceKey(KEY_BACKGROUND_OPACITY, sourceDark), defaults.backgroundOpacity),
-            keyOpacity = prefs.getFloat(appearanceKey(KEY_KEY_OPACITY, sourceDark), defaults.keyOpacity),
-        ).normalized(defaults)
-        val editor = prefs.edit()
-        if (!prefs.contains(KEY_PAIRED_DARK_BACKGROUND)) editor.putFloat(KEY_PAIRED_DARK_BACKGROUND,
-            if (sourceDark) source.backgroundOpacity else source.keyOpacity)
-        if (!prefs.contains(KEY_PAIRED_DARK_KEY)) editor.putFloat(KEY_PAIRED_DARK_KEY,
-            if (sourceDark) source.keyOpacity else source.backgroundOpacity)
-        editor.apply()
-    }
-
-    /**
-     * 旧版两套共用一对不透明度（深色存一对，浅色互换着用）。第一次读时把正在显示的两套
-     * 原样写进各自的键，之后各存各的；旧的一对留作恢复记录。没有旧值（新装）时什么都不写。
-     */
-    private fun migrateOpacitySplit(prefs: SharedPreferences) {
-        if (prefs.getBoolean(KEY_OPACITY_SPLIT, false)) return
-        if (!prefs.contains(KEY_PAIRED_DARK_BACKGROUND) && !prefs.contains(KEY_PAIRED_DARK_KEY)) return
-        val darkDefaults = FrostedGlassConfig.defaults(true)
-        val paired = FrostedGlassConfig(
-            backgroundOpacity = prefs.getFloat(KEY_PAIRED_DARK_BACKGROUND, darkDefaults.backgroundOpacity),
-            keyOpacity = prefs.getFloat(KEY_PAIRED_DARK_KEY, darkDefaults.keyOpacity),
-        ).normalized(darkDefaults)
-        prefs.edit()
-            .putFloat(appearanceKey(KEY_BACKGROUND_OPACITY, true), paired.backgroundOpacity)
-            .putFloat(appearanceKey(KEY_KEY_OPACITY, true), paired.keyOpacity)
-            .putFloat(appearanceKey(KEY_BACKGROUND_OPACITY, false), paired.keyOpacity)
-            .putFloat(appearanceKey(KEY_KEY_OPACITY, false), paired.backgroundOpacity)
-            .putBoolean(KEY_OPACITY_SPLIT, true)
-            .apply()
-    }
-
     fun save(context: Context, config: FrostedGlassConfig, isDark: Boolean = FrostedGlassPreferences.isDark(context)) {
         val previous = readProfiles(context)
         saveProfiles(context, previous.withAppearance(config, isDark))
@@ -162,14 +93,9 @@ object FrostedGlassPreferences {
         val enabled = profiles.dark.enabled
         val editor = SettingsPreferences.getPrefsPublic(context).edit()
             .putBoolean(KEY_ENABLED, enabled)
-            .putBoolean(KEY_APPEARANCE_MIGRATED, true)
+            .putBoolean(KEY_LIGHT_PANEL_CUSTOM, profiles.light.lightPanelCustom)
         val dark = profiles.dark.normalized(FrostedGlassConfig.defaults(true))
         val light = profiles.light.normalized(FrostedGlassConfig.defaults(false))
-        // 旧的一对仍跟着深色写，装回旧版时深色不变。
-        editor.putFloat(KEY_PAIRED_DARK_BACKGROUND, dark.backgroundOpacity)
-            .putFloat(KEY_PAIRED_DARK_KEY, dark.keyOpacity)
-            .putBoolean(KEY_LIGHT_PANEL_CUSTOM, profiles.light.lightPanelCustom)
-            .putBoolean(KEY_OPACITY_SPLIT, true)
         writeAppearance(editor, dark, true)
         writeAppearance(editor, light, false)
         editor.apply()

@@ -9,7 +9,7 @@ import org.junit.Test
 /** 用户 11-13：× 不出计算候选；算式断一会再接着打，接不上前面已经上屏的算式。 */
 class CalculatorResumeTest {
     private fun typed(vararg keys: String) = CalculatorEngine().apply {
-        keys.forEach { if (CalculatorEngine.digitOf(it[0]) != null) handleDigit(it) else handleOperator(it) }
+        keys.forEach { handleKey(it) }
     }
 
     @Test fun timesAndDivideSignsCalculate() {
@@ -23,10 +23,10 @@ class CalculatorResumeTest {
     }
 
     @Test fun calculatorKeys() {
-        listOf("0", "9", ".", "+", "-", "*", "/", "×", "÷", "＋", "－", "＊", "／", "１", "．").forEach {
+        listOf("0", "9", ".", "+", "-", "*", "/", "×", "÷", "＋", "－", "＊", "／", "１", "．", "(", ")", "（", "）").forEach {
             assertTrue(it, CalculatorEngine.isCalculatorKey(it))
         }
-        listOf("@", ":", "=", "a", "12", "（").forEach { assertFalse(it, CalculatorEngine.isCalculatorKey(it)) }
+        listOf("@", ":", "=", "a", "12", "（）").forEach { assertFalse(it, CalculatorEngine.isCalculatorKey(it)) }
     }
 
     @Test fun routerSendsTimesSignToTheEngine() {
@@ -40,6 +40,10 @@ class CalculatorResumeTest {
         assertEquals("17+", CalculatorEngine.trailingExpression("12+5=17+"))
         assertEquals("12×3", CalculatorEngine.trailingExpression("单价 12×3"))
         assertEquals("3+2", CalculatorEngine.trailingExpression("-3+2"))
+        assertEquals("(12+5)*2", CalculatorEngine.trailingExpression("总价(12+5)*2"))
+        assertEquals("（12+5）×2", CalculatorEngine.trailingExpression("总价（12+5）×2"))
+        assertEquals("12+5", CalculatorEngine.trailingExpression("(说明)12+5"))
+        assertEquals("", CalculatorEngine.trailingExpression("foo(1+2)"))
         assertEquals("", CalculatorEngine.trailingExpression("abc12+3"))
         assertEquals("", CalculatorEngine.trailingExpression("10:30+1"))
         assertEquals("", CalculatorEngine.trailingExpression("你好"))
@@ -58,6 +62,68 @@ class CalculatorResumeTest {
         assertTrue(e.resume("１２×３"))
         assertEquals("36", e.getResult())
         assertEquals("１２×３", e.getExpression())
+        assertTrue(e.resume("(10+5)/"))
+        e.handleDigit("3")
+        assertEquals("(10+5)/3", e.getExpression())
+        assertEquals("5", e.getResult())
+    }
+
+    @Test fun parenthesesExpressionsCalculateAndGuard() {
+        val basic = typed("(", "1", "0", "+", "5", ")", "/", "3")
+        assertTrue(basic.isActive())
+        assertEquals("5", basic.getResult())
+        assertEquals("(10+5)/3 = 5", basic.getCandidate())
+
+        val fullWidth = typed("（", "1", "0", "+", "5", "）", "÷", "3")
+        assertTrue(fullWidth.isActive())
+        assertEquals("5", fullWidth.getResult())
+        assertEquals("（10+5）÷3 = 5", fullWidth.getCandidate())
+
+        val nested = typed("(", "(", "1", "+", "2", ")", "*", "3", "-", "4", ")", "/", "5")
+        assertEquals("1", nested.getResult())
+
+        val unaryNeg = typed("(", "-", "5", "+", "2", ")", "*", "3")
+        assertEquals("-9", unaryNeg.getResult())
+
+        val addNeg = typed("1", "+", "(", "-", "2", ")")
+        assertEquals("-1", addNeg.getResult())
+
+        val implicitMul = typed("2", "(", "3", "+", "4", ")")
+        assertEquals("14", implicitMul.getResult())
+
+        val leadingZeroInParen = typed("(", ".", "5", "+", ".", "5", ")", "*", "2")
+        assertEquals("(0.5+0.5)*2 = 2", leadingZeroInParen.getCandidate())
+
+        // 未闭合括号不提前出候选，闭合后立即可算
+        val unclosed = typed("(", "1", "+", "2")
+        assertFalse(unclosed.isActive())
+        assertNull(unclosed.getCandidate())
+        unclosed.handleParenthesis(")")
+        assertTrue(unclosed.isActive())
+        assertEquals("3", unclosed.getResult())
+
+        // 退格回到闭合括号可恢复候选
+        val back = typed("(", "1", "+", "2", ")", "*", "3")
+        assertEquals("9", back.getResult())
+        assertFalse(back.handleDelete()) // "(1+2)*"
+        assertTrue(back.handleDelete())  // "(1+2)"
+        assertEquals("3", back.getResult())
+        assertFalse(back.handleDelete()) // "(1+2"
+
+        // 纯括号编号与无二元运算不误触发计算候选
+        assertFalse(typed("(", "1", ")").isActive())
+        assertFalse(typed("（", "2", "）").isActive())
+        assertFalse(typed("(", "-", "5", ")").isActive())
+        assertFalse(typed("1", "(", "2", ")").isActive())
+    }
+
+    @Test fun routerHandlesParenthesesOnNumberAndCommonSymbol() {
+        val engine = CalculatorEngine()
+        listOf("(", "2", "+", "3", ")", "×", "4").forEach {
+            routeCalculatorKey(it, isNumberKeyboard = false, isCommonSymbolKeyboard = true, calculatorEngine = engine)
+        }
+        assertTrue(engine.isActive())
+        assertEquals("20", engine.getResult())
     }
 
     @Test fun resumeRefusesWhatItCannotReplay() {

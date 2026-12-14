@@ -68,6 +68,9 @@ fun ClipboardView(
     modifier: Modifier = Modifier,
     onQuickSendAddClick: (() -> Unit)? = null,
     onQuickSendEditItem: ((Long, String, String) -> Unit)? = null,
+    onFavoriteAddClick: ((Boolean) -> Unit)? = null,
+    onFavoriteEditItem: ((Long, String, String) -> Unit)? = null,
+    onFavoritesModeChange: ((Boolean) -> Unit)? = null,
     onPullRemote: (() -> Unit)? = null,
     pullRemoteAvailable: Boolean = false,
     onImageSelect: ((com.kingzcheung.xime.clipboard.ClipboardImage) -> Unit)? = null,
@@ -92,6 +95,9 @@ fun ClipboardView(
         onPullRemote = if (pullRemoteAvailable) onPullRemote else null,
         onAddPinned = onQuickSendAddClick,
         onEditText = onQuickSendEditItem,
+        onAddFavorite = onFavoriteAddClick,
+        onEditFavoriteText = onFavoriteEditItem,
+        onFavoritesModeChange = onFavoritesModeChange,
         onOpenSearch = onOpenSearch,
         onTranslateText = onTranslateText,
         initialFavorites = initialFavorites,
@@ -198,6 +204,10 @@ internal fun LongPressMenuOverlay(
     focusedIndex: Int? = null,
     /** Corner of the bright area left around [anchor]; the pressed card's own corner. */
     highlightCorner: androidx.compose.ui.unit.Dp = 8.dp,
+    /** Optional fixed width in pixels so follow-up confirmation matches the preceding menu width. */
+    preferredWidthPx: Float? = null,
+    /** Reports the resolved card width in pixels after measurement. */
+    onMeasuredWidth: ((Float) -> Unit)? = null,
 ) {
     // It covers other records, so it stays opaque even on glass, like CompactActionMenu; a translucent
     // keycap fill let their text show through. Same card colors as every other keyboard confirmation.
@@ -261,8 +271,13 @@ internal fun LongPressMenuOverlay(
             val boardWidth = constraints.maxWidth.toFloat()
             val boardHeight = constraints.maxHeight.toFloat()
             val cap = minOf(widthCap, boardWidth - 2 * margin).coerceAtLeast(1f)
-            val width = measurables.single().maxIntrinsicWidth(constraints.maxHeight).toFloat()
-                .coerceIn(minOf(minWidth, cap), cap)
+            val width = if (preferredWidthPx != null && preferredWidthPx > 0f) {
+                preferredWidthPx.coerceAtMost(cap)
+            } else {
+                measurables.single().maxIntrinsicWidth(constraints.maxHeight).toFloat()
+                    .coerceIn(minOf(minWidth, cap), cap)
+            }
+            onMeasuredWidth?.invoke(width)
             val card = measurables.single().measure(Constraints(
                 minWidth = width.toInt(), maxWidth = width.toInt(),
                 maxHeight = (boardHeight - 2 * margin).toInt().coerceAtLeast(1)))

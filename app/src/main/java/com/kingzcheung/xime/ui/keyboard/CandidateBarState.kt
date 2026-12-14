@@ -19,6 +19,7 @@ sealed interface CandidateBarState {
         val comments: List<String> = emptyList(),
         val hasMore: Boolean = false,
         val highlightIndex: Int = -1,
+        val autoCorrectHighlightWord: String? = null,
     ) : CandidateBarState
 
     data class EnglishCandidates(
@@ -31,8 +32,10 @@ sealed interface CandidateBarState {
         val candidates: List<String> = emptyList(),
         val smsVerificationCode: String? = null,
         val image: com.kingzcheung.xime.clipboard.ClipboardImage? = null,
-        /** [candidates] 开头这几项是提取出来的链接、长数字，放在前面的短胶囊；0 时只有原文一个胶囊。 */
+        /** [candidates] 开头这几项放在左侧胶囊（链接拆分为提取项数，12 秒连续双胶囊为 1）；0 时只有单个胶囊。 */
         val extractedCount: Int = 0,
+        /** 是否为 12 秒内连续两条独立复制（左新右旧）。 */
+        val dualItems: Boolean = false,
     ) : CandidateBarState
 
     data class Calculator(
@@ -43,6 +46,10 @@ sealed interface CandidateBarState {
     ) : CandidateBarState
 
     companion object {
+        /** 只留刚到的短信验证码，别的复制内容都不出；没有验证码就是空栏。 */
+        fun smsCodeOnly(display: ClipboardDisplay): CandidateBarState =
+            display.smsVerificationCode?.let { ClipboardDisplay(candidates = listOf(it), smsVerificationCode = it) } ?: Idle
+
         fun from(
             candidates: List<String>,
             candidateComments: List<String>,
@@ -56,9 +63,11 @@ sealed interface CandidateBarState {
             smsVerificationCode: String? = null,
             clipboardImage: com.kingzcheung.xime.clipboard.ClipboardImage? = null,
             clipboardExtractedCount: Int = 0,
+            clipboardDualItems: Boolean = false,
             highlightIndex: Int = 0,
             hardwareHighlightIndex: Int? = null,
             associationHighlightIndex: Int? = null,
+            autoCorrectHighlightWord: String? = null,
             expandAssociations: Boolean = true,
         ): CandidateBarState {
             val hasCandidates = candidates.isNotEmpty()
@@ -67,7 +76,8 @@ sealed interface CandidateBarState {
             return when {
                 isShowingRecentClipboard && (hasCandidates || clipboardImage != null) ->
                     ClipboardDisplay(candidates = candidates, smsVerificationCode = smsVerificationCode, image = clipboardImage,
-                        extractedCount = clipboardExtractedCount.coerceIn(0, candidates.size))
+                        extractedCount = clipboardExtractedCount.coerceIn(0, candidates.size),
+                        dualItems = clipboardDualItems && clipboardImage == null && clipboardExtractedCount > 0)
                 isCalculatorActive && hasCandidates ->
                     Calculator(candidates = candidates, comments = candidateComments)
                 isComposing && (hasCandidates || hasInput) ->
@@ -85,6 +95,7 @@ sealed interface CandidateBarState {
                         candidates = associationCandidates,
                         hasMore = expandAssociations && associationCandidates.size > 1,
                         highlightIndex = hardwareHighlightIndex ?: associationHighlightIndex ?: -1,
+                        autoCorrectHighlightWord = autoCorrectHighlightWord,
                     )
                 hasCandidates || hasInput ->
                     ChineseCandidates(

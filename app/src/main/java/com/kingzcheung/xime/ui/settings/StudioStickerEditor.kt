@@ -513,9 +513,13 @@ private fun StickerInteractivePreviewCanvas(
     val fnBg = pal.functionKeyBgArgb?.let(::Color) ?: basePalette.function
     val accent = pal.accentArgb?.let(::Color) ?: basePalette.accent
     val transparentKeys = customStyle.transparentKeys
-    val bgFile = customStyle.skinImages.keyboardBgFileFor(isDark)
-    val bgImg = rememberStudioSkinImage(bgFile)
-    val bgVeil = customStyle.skinImages.keyboardBgVeilFor(isDark)
+    val bgFile = remember(isDark, customStyle) {
+        com.kingzcheung.xime.ui.theme.CustomImageTheme.activeDisplayFile(context, isDark)
+    }
+    val bgImg = rememberUnifiedBgFileBitmap(bgFile)
+    val bgVeil = remember(isDark, customStyle) {
+        com.kingzcheung.xime.ui.theme.CustomImageTheme.activeDisplayVeil(context, isDark)
+    }
     val keyImgAlpha = customStyle.skinImages.keyImageAlpha.coerceIn(0.1f, 1f)
     val cfg = LocalConfiguration.current
     val realScreenW = cfg.screenWidthDp.coerceAtLeast(320).toFloat()
@@ -744,12 +748,8 @@ private fun StickerInteractivePreviewCanvas(
                             ) {
                                 ResolvedKey("symbol", "!@#", fnFill, keyFg, true, Modifier.weight(1.3f).fillMaxHeight())
                                 ResolvedKey("number", "123", fnFill, keyFg, true, Modifier.weight(1.2f).fillMaxHeight())
-                                val spaceAlpha = (customStyle.spaceLabelAlpha ?: 1f).coerceIn(0f, 1f)
-                                val spaceLabel = if (spaceAlpha <= 0.001f) {
-                                    if (customStyle.showSpaceIcon) "␣" else ""
-                                } else {
-                                    customStyle.customSpaceLabel?.takeIf { it.isNotBlank() } ?: "空格"
-                                }
+                                val spaceLabel = customStyle.customSpaceLabel?.takeIf { it.isNotBlank() }
+                                    ?: if (customStyle.showSpaceIcon) "␣" else "空格"
                                 ResolvedKey("space", spaceLabel, keyFill, keyFg, false, Modifier.weight(4.5f).fillMaxHeight())
                                 ResolvedKey("comma", "，", keyFill, keyFg, false, Modifier.weight(1.1f).fillMaxHeight())
                                 ResolvedKey("enter", "↵", accent, Color.White, true, Modifier.weight(1.9f).fillMaxHeight())

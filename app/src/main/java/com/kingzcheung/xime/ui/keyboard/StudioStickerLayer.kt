@@ -48,8 +48,14 @@ internal fun DrawScope.drawStudioSticker(
     cardWidthPx: Float,
     cardHeightPx: Float,
     topOverhangPx: Float,
+    animated: StudioAnimatedSkin? = null,
 ): ResolvedStickerBounds {
-    val b = resolveStickerBounds(sticker, bitmap.width, bitmap.height, cardWidthPx, cardHeightPx, topOverhangPx)
+    val w = animated?.width ?: bitmap.width
+    val h = animated?.height ?: bitmap.height
+    val b = resolveStickerBounds(sticker, w, h, cardWidthPx, cardHeightPx, topOverhangPx)
+    val dstOffset = IntOffset((-b.widthPx / 2f).roundToInt(), (-b.heightPx / 2f).roundToInt())
+    val dstSize = IntSize(b.widthPx.roundToInt().coerceAtLeast(1), b.heightPx.roundToInt().coerceAtLeast(1))
+    val alpha = sticker.alpha.coerceIn(0.05f, 1f)
     withTransform({
         translate(left = b.centerX, top = b.centerY)
         if (sticker.rotationDeg != 0f) {
@@ -59,12 +65,16 @@ internal fun DrawScope.drawStudioSticker(
             scale(scaleX = -1f, scaleY = 1f, pivot = Offset.Zero)
         }
     }) {
-        drawImage(
-            image = bitmap,
-            dstOffset = IntOffset((-b.widthPx / 2f).roundToInt(), (-b.heightPx / 2f).roundToInt()),
-            dstSize = IntSize(b.widthPx.roundToInt().coerceAtLeast(1), b.heightPx.roundToInt().coerceAtLeast(1)),
-            alpha = sticker.alpha.coerceIn(0.05f, 1f),
-        )
+        if (animated != null) {
+            drawStudioAnimatedSkin(animated, dstOffset, dstSize, alpha, clipToCanvas = false)
+        } else {
+            drawImage(
+                image = bitmap,
+                dstOffset = dstOffset,
+                dstSize = dstSize,
+                alpha = alpha,
+            )
+        }
     }
     return b
 }
@@ -87,7 +97,11 @@ internal fun StudioStickerLayer(
     modifier: Modifier = Modifier,
 ) {
     if (stickers.isEmpty()) return
-    val bitmaps = stickers.map { it to rememberStudioSkinImage(it.imageFile) }
+    val bitmaps = stickers.map {
+        val bmp = rememberStudioSkinImage(it.imageFile, com.kingzcheung.xime.settings.StudioSkinImageBucket.STICKER)
+        val anim = rememberStudioAnimatedSkin(bmp)
+        Triple(it, bmp, anim)
+    }
     Canvas(modifier = modifier.fillMaxSize().clipToBounds()) {
         val cw = if (cardWidthPx > 1f) cardWidthPx else size.width
         val ch = if (cardHeightPx > 1f) cardHeightPx else (size.height - topOverhangPx - bottomInsetPx).coerceAtLeast(1f)
@@ -95,16 +109,16 @@ internal fun StudioStickerLayer(
         if (clipTopBandOnly) {
             if (topOverhangPx <= 0.5f) return@Canvas
             clipRect(left = 0f, top = 0f, right = size.width, bottom = topOverhangPx) {
-                for ((sticker, bmp) in bitmaps) {
+                for ((sticker, bmp, anim) in bitmaps) {
                     if (bmp != null) {
-                        drawStudioSticker(sticker, bmp, cw, ch, topOverhangPx)
+                        drawStudioSticker(sticker, bmp, cw, ch, topOverhangPx, anim)
                     }
                 }
             }
         } else {
-            for ((sticker, bmp) in bitmaps) {
+            for ((sticker, bmp, anim) in bitmaps) {
                 if (bmp != null) {
-                    drawStudioSticker(sticker, bmp, cw, ch, topOverhangPx)
+                    drawStudioSticker(sticker, bmp, cw, ch, topOverhangPx, anim)
                 }
             }
         }

@@ -14,12 +14,26 @@ internal const val FLOATING_CORNER_HANDLE_OUTSIDE_DP = 24f
 /** 角标把手伸进卡片的距离：只压住角上一小块，角标亮着的那一下不去挡工具栏两头的按钮。 */
 internal const val FLOATING_CORNER_HANDLE_INSIDE_DP = 12f
 
+/** 卡片贴近屏幕边缘导致把手外露区被裁切时，向卡片内侧额外补偿的最大距离（dp）。 */
+internal const val FLOATING_CORNER_HANDLE_EDGE_EXTRA_INSIDE_DP = 20f
+
 internal val FLOATING_CORNER_HANDLES = listOf(
     ResizeHandle.TOP_LEFT, ResizeHandle.TOP_RIGHT, ResizeHandle.BOTTOM_LEFT, ResizeHandle.BOTTOM_RIGHT,
 )
 
-/** [handle] 角的把手热区：卡片外 [outsidePx]、卡片内 [insidePx] 的方块。不是角时返回 null。 */
-internal fun ResizeRect.cornerHandleRect(handle: ResizeHandle, outsidePx: Float, insidePx: Float): ResizeRect? {
+/**
+ * [handle] 角的把手热区：默认卡片外 [outsidePx]、卡片内 [insidePx]；
+ * 当传入宿主宽高且该角贴近屏幕边缘导致外露热区被裁切时，自动把被裁掉的热区向卡片内侧补齐
+ * （上限 [maxExtraInsidePx]，且不超过卡片尺寸的三分之一），确保拉满屏宽后依然抓得住。
+ */
+internal fun ResizeRect.cornerHandleRect(
+    handle: ResizeHandle,
+    outsidePx: Float,
+    insidePx: Float,
+    hostWidthPx: Float = Float.POSITIVE_INFINITY,
+    hostHeightPx: Float = Float.POSITIVE_INFINITY,
+    maxExtraInsidePx: Float = outsidePx,
+): ResizeRect? {
     val x = when (handle) {
         ResizeHandle.TOP_LEFT, ResizeHandle.BOTTOM_LEFT -> left
         ResizeHandle.TOP_RIGHT, ResizeHandle.BOTTOM_RIGHT -> right
@@ -29,11 +43,25 @@ internal fun ResizeRect.cornerHandleRect(handle: ResizeHandle, outsidePx: Float,
     // 往卡片里面的方向：左边、上边往右往下，右边、下边往左往上。
     val inwardX = if (x == left) 1f else -1f
     val inwardY = if (y == top) 1f else -1f
-    val x1 = x - inwardX * outsidePx
-    val x2 = x + inwardX * insidePx
-    val y1 = y - inwardY * outsidePx
-    val y2 = y + inwardY * insidePx
-    return ResizeRect(minOf(x1, x2), minOf(y1, y2), maxOf(x1, x2), maxOf(y1, y2))
+    val availOutX = if (hostWidthPx.isFinite()) {
+        (if (x == left) left else hostWidthPx - right).coerceIn(0f, outsidePx)
+    } else outsidePx
+    val availOutY = if (hostHeightPx.isFinite()) {
+        (if (y == top) top else hostHeightPx - bottom).coerceIn(0f, outsidePx)
+    } else outsidePx
+    val extraInX = (outsidePx - availOutX).coerceIn(0f, maxExtraInsidePx)
+    val extraInY = (outsidePx - availOutY).coerceIn(0f, maxExtraInsidePx)
+    val effInX = (insidePx + extraInX).coerceAtMost((width / 3f).coerceAtLeast(insidePx))
+    val effInY = (insidePx + extraInY).coerceAtMost((height / 3f).coerceAtLeast(insidePx))
+    val rawX1 = x - inwardX * availOutX
+    val rawX2 = x + inwardX * effInX
+    val rawY1 = y - inwardY * availOutY
+    val rawY2 = y + inwardY * effInY
+    val minX = minOf(rawX1, rawX2).let { if (hostWidthPx.isFinite()) it.coerceIn(0f, hostWidthPx) else it }
+    val maxX = maxOf(rawX1, rawX2).let { if (hostWidthPx.isFinite()) it.coerceIn(0f, hostWidthPx) else it }
+    val minY = minOf(rawY1, rawY2).let { if (hostHeightPx.isFinite()) it.coerceIn(0f, hostHeightPx) else it }
+    val maxY = maxOf(rawY1, rawY2).let { if (hostHeightPx.isFinite()) it.coerceIn(0f, hostHeightPx) else it }
+    return ResizeRect(minX, minY, maxX, maxY)
 }
 
 /** 一次拖角的边界与尺寸上下限（像素，含底部拖动条），按下时算一次。 */

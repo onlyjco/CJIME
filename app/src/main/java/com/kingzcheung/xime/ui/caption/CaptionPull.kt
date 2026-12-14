@@ -29,8 +29,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import com.kingzcheung.xime.ui.keyboard.performKeyboardHaptic
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -52,7 +54,8 @@ internal fun NewSegmentPull(modifier: Modifier, onNewSegment: () -> Unit, conten
     val limit = with(LocalDensity.current) { NEW_SEGMENT_PULL.toPx() }
     val haptic = LocalHapticFeedback.current
     var pulled by remember { mutableFloatStateOf(0f) }
-    val connection = remember(limit) {
+    val hapticContext = LocalContext.current
+    val connection = remember(limit, hapticContext) {
         object : NestedScrollConnection {
             // Pulling back first takes away from the pull before the list scrolls.
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -70,7 +73,9 @@ internal fun NewSegmentPull(modifier: Modifier, onNewSegment: () -> Unit, conten
                 if (push <= 0f) return Offset.Zero
                 val before = pulled
                 pulled = minOf(limit * 1.2f, pulled + push)
-                if (before < limit && pulled >= limit) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (before < limit && pulled >= limit) {
+                    haptic.performKeyboardHaptic(hapticContext, HapticFeedbackType.LongPress)
+                }
                 return if (available.y <= available.x) Offset(0f, available.y) else Offset(available.x, 0f)
             }
             override suspend fun onPreFling(available: Velocity): Velocity {

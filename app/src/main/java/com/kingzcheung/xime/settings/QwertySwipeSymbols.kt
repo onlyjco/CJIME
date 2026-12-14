@@ -5,8 +5,7 @@ import android.content.Context
 /**
  * 角标默认是固定字符，印什么上屏什么；打开了「跟随全角半角」的格子按全角或半角换成对应写法（见 [width]）。
  * 中文：上角标是数字和常用全角符号，下角标是半角符号；英文上角标同位置换半角，下角标放补充符号。
- * 统一使用上下角标这一套方案，仅区分「不开数字行 / 开数字行」（[CornerVariant]）；
- * 上角标、下角标开关只控制显示与隐藏，不再切换单边独立符号表。
+ * 26 键角标与单键「跟随全角半角」统一共用一套配置，不再因开关数字行或隐藏单边角标而切换独立符号表。
  */
 internal object QwertySwipeSymbols {
     val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
@@ -31,31 +30,18 @@ internal object QwertySwipeSymbols {
         "!", "@", "#", "$", "%", "^", "&", "*", "(", ")",
         "≈", "+", "_", "'", "=", "|", "{", "}", "/",
         "\"", "`", "×", "÷", "≤", "≥", "°")
-    private fun firstRow(vararg values: String) = rows[0].map(Char::toString).zip(values.toList()).toMap()
     val firstRowKeys: Set<String> = rows[0].map(Char::toString).toSet()
-    private fun lowerRows(vararg values: String) = (rows[1] + rows[2]).map(Char::toString).zip(values.toList()).toMap()
-    // 开了「数字行」（用户 11-15：开数字行时 Q 到 P 这一排什么都没放）：数字已经在上面一排，第一排下方照旧是 ! @ # …
-    // （位置和不开数字行时一样），上方换成第二、三排没有的引号和 · + \ { } ?。第二、三排不变。
-    private val numberRowUp = firstRow("“", "”", "‘", "’", "·", "+", "\\", "{", "}", "?")
-    // 英文第二、三排已经有 ? \ + { }，第一排上方放弯引号、圆点、连接号、破折号和货币。
-    private val numberRowEnglishUp = firstRow("“", "”", "‘", "’", "•", "–", "—", "€", "£", "¥")
-    // 11-01 到 11-15 的数字行预设：升级时把旧的共用修改分到各套布局里，存着的这些格子算预设，不带过去（见 adoptVariants）。
-    private val oldNumberRowUp = listOf(firstRow("「", "」", "『", "』", "℃", "←", "→", "√", "★", "?"),
-        firstRow("「", "」", "『", "』", "℃", "←", "→", "√", "★", "※"), firstRow("", "", "", "", "", "", "", "", "", "?"))
-    private val oldNumberRowDown = listOf(firstRow("+", "×", "÷", "≈", "≤", "≥", "°", "\\", "{", "}"),
-        firstRow("+", "×", "÷", "≈", "≤", "≥", "°", "|", "{", "}"), firstRow("+", "", "", "", "", "", "", "\\", "{", "}"))
-    private val oldNumberRowEnglishDown = listOf(firstRow("€", "£", "±", "≠", "∞", "©", "®", "™", "§", "‰"))
-    private fun oldNumberRow(direction: String, english: Boolean, key: String, saved: String?): Boolean = saved != null &&
-        (if (direction == "up") oldNumberRowUp else if (english) oldNumberRowEnglishDown else oldNumberRowDown).any { it[key] == saved }
 
-    /** [variant] 这一套的上方预设。开数字行时第一排上方改用补充符号，其余两排不变。 */
+    /** 上方角标预设：无论是否开启数字行均共用同一套预设，不再随数字行切换。 */
+    @Suppress("UNUSED_PARAMETER")
     fun up(english: Boolean, variant: CornerVariant): Map<String, String> =
-        (if (english) englishUp else up) + (if (!variant.numberRow) emptyMap() else if (english) numberRowEnglishUp else numberRowUp)
-    /** [variant] 这一套的下方预设。开数字行时第一排下方照旧是 ! @ # …。 */
+        if (english) englishUp else up
+    /** 下方角标预设：无论是否开启数字行均共用同一套预设。 */
+    @Suppress("UNUSED_PARAMETER")
     fun down(english: Boolean, variant: CornerVariant): Map<String, String> =
         if (english) englishDown else down
-    fun up(english: Boolean, numberRow: Boolean = false) = up(english, if (numberRow) CornerVariant.NR_BOTH else CornerVariant.BOTH)
-    fun down(english: Boolean, numberRow: Boolean = false) = down(english, if (numberRow) CornerVariant.NR_BOTH else CornerVariant.BOTH)
+    fun up(english: Boolean, numberRow: Boolean = false) = up(english, CornerVariant.BOTH)
+    fun down(english: Boolean, numberRow: Boolean = false) = down(english, CornerVariant.BOTH)
 
     // 「跟随全角半角」：一格符号有全角、半角两种写法时可以打开，全角时出全角那个，半角时出半角那个（键上印的跟着换）。
     // 对应关系照用户自己的上下角标配对（— 对 _，、对 /）；没有另一种写法的符号（… @ # 等）不变。
@@ -88,15 +74,6 @@ internal object QwertySwipeSymbols {
         "!", "@", "#", "$", "%", "^", "&", "*", "(", ")",
         "~", "¥", "·", "_", "°", "！", "{", "}", "|",
         "+", "-", "×", "÷", ",", ".", "/")
-    // 2026-10-12 之前的预设，只用于把升级前看到的布局另存为「旧布局」。
-    private val legacyUp = keys.map(Char::toString).zip(listOf(
-        "1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
-        "@", "-", "*", "_", "[", "]", "(", ")", "\\",
-        "'", "\"", ":", ";", "!", "?", "/")).toMap()
-    private val legacyDown = keys.map(Char::toString).zip(listOf(
-        "!", "@", "#", "$", "%", "^", "&", "*", "(", ")",
-        "`", "~", "·", "—", "…", "°", "{", "}", "|",
-        "=", "+", "-", "×", "÷", "<", ">")).toMap()
     const val COMMA_KEY = "comma"
     const val PERIOD_KEY = "period"
     val bottomPunctuationKeys = listOf(COMMA_KEY, PERIOD_KEY)
@@ -129,15 +106,10 @@ internal object QwertySwipeSymbols {
     private fun prefix(english: Boolean, variant: CornerVariant = CornerVariant.BOTH) =
         "qwerty_symbols_${if (english) "en" else "zh"}_" + if (variant.id.isEmpty()) "" else "${variant.id}:"
 
-    const val LEGACY_VERSION = "旧布局"
     private const val VERSIONS_KEY = "qwerty_symbol_versions"
     /** 英文26键自己的版本表，和中文分开存，两边的版本列表互不混入。 */
     private const val ENGLISH_VERSIONS_KEY = "qwerty_symbol_versions_en"
     private fun versionsKey(english: Boolean) = if (english) ENGLISH_VERSIONS_KEY else VERSIONS_KEY
-    private const val LEGACY_SAVED_KEY = "qwerty_symbol_versions_legacy_saved"
-    const val V1012_VERSION = "10-12布局"
-    private const val FIXED_PRESET_KEY = "qwerty_symbol_fixed_preset_adopted"
-    private const val VARIANTS_ADOPTED_KEY = "qwerty_symbol_variants_adopted"
     private const val RECORD = '\u001E'
     private const val FIELD = '\u001F'
     /** 一个版本的 52 个位置：先全部上方，再全部下方。 */
@@ -169,70 +141,6 @@ internal object QwertySwipeSymbols {
                 .joinToString(FIELD.toString())
         }
         check(SettingsPreferences.getPrefsPublic(context).edit().putString(versionsKey(english), raw).commit()) { "无法保存布局版本" }
-    }
-
-    /**
-     * 升级到新预设时只执行一次：把升级前实际看到的中文角标（用户修改 > 自定义 YAML > 旧预设）
-     * 另存为「旧布局」，再清掉中文修改让新预设生效。旧布局随时可在符号设置页载入。
-     */
-    fun preserveLegacyLayout(context: Context, custom: Map<String, KeyGestureConfig>) {
-        val prefs = SettingsPreferences.getPrefsPublic(context)
-        if (prefs.getBoolean(LEGACY_SAVED_KEY, false)) return
-        val overrides = load(context, false)
-        fun configured(def: GestureDef?) = def?.let { it.value.ifEmpty { it.label } }
-        val legacy = buildMap {
-            for (key in QwertySwipeSymbols.keys.map(Char::toString)) {
-                put("up.$key", overrides["up.$key"] ?: configured(custom[key]?.swipeUp) ?: legacyUp.getValue(key))
-                put("down.$key", overrides["down.$key"] ?: configured(custom[key]?.swipeDown) ?: legacyDown.getValue(key))
-            }
-        }
-        if (LEGACY_VERSION !in versions(context)) saveVersion(context, LEGACY_VERSION, legacy)
-        val edit = prefs.edit()
-        for (id in slotIds) edit.remove(prefix(false) + id)
-        check(edit.putBoolean(LEGACY_SAVED_KEY, true).commit()) { "无法保存旧布局" }
-    }
-
-    /**
-     * 换成固定字符预设时只执行一次：把当时看到的中文角标另存为「10-12布局」，
-     * 再清掉中文和英文的修改，让新的中英预设生效。
-     */
-    fun adoptFixedPreset(context: Context, custom: Map<String, KeyGestureConfig>) {
-        val prefs = SettingsPreferences.getPrefsPublic(context)
-        if (prefs.getBoolean(FIXED_PRESET_KEY, false)) return
-        val overrides = load(context, false)
-        fun configured(def: GestureDef?) = def?.let { it.value.ifEmpty { it.label } }
-        val previous = buildMap {
-            for (key in QwertySwipeSymbols.keys.map(Char::toString)) {
-                put("up.$key", overrides["up.$key"] ?: configured(custom[key]?.swipeUp) ?: v1012Up.getValue(key))
-                put("down.$key", overrides["down.$key"] ?: configured(custom[key]?.swipeDown) ?: v1012Down.getValue(key))
-            }
-        }
-        if (V1012_VERSION !in versions(context)) saveVersion(context, V1012_VERSION, previous)
-        val edit = prefs.edit()
-        for (id in slotIds) { edit.remove(prefix(false) + id); edit.remove(prefix(true) + id) }
-        check(edit.putBoolean(FIXED_PRESET_KEY, true).commit()) { "无法保存10-12布局" }
-    }
-
-    /**
-     * 六套布局分开保存时只执行一次：以前只有一份修改，开不开数字行、显示哪边角标都共用。把它带到各套里，改过的格子不丢：
-     * 开数字行的三套带上全部修改（第一排存着的数字、! @ # … 和旧数字行预设算预设，不带）；
-     * 只显示一边的四套只带不显示的那一边（显示的那一边是新排的一套）。
-     */
-    fun adoptVariants(context: Context) {
-        val prefs = SettingsPreferences.getPrefsPublic(context)
-        if (prefs.getBoolean(VARIANTS_ADOPTED_KEY, false)) return
-        val edit = prefs.edit()
-        for (english in listOf(false, true)) {
-            val base = load(context, english)
-            val numberRow = base.filter { (id, saved) ->
-                val direction = id.substringBefore('.')
-                val key = id.substringAfter('.')
-                key !in firstRowKeys || !(saved == (if (direction == "up") up(english) else down(english))[key] ||
-                    oldNumberRow(direction, english, key, saved))
-            }
-            for ((id, saved) in numberRow) edit.putString(prefix(english, CornerVariant.NR_BOTH) + id, saved)
-        }
-        check(edit.putBoolean(VARIANTS_ADOPTED_KEY, true).commit()) { "无法分开保存各套角标" }
     }
 
     fun load(context: Context, english: Boolean, variant: CornerVariant = CornerVariant.BOTH): Map<String, String> {
@@ -340,7 +248,7 @@ internal object QwertySwipeSymbols {
      */
     fun apply(key: String, original: KeyGestureConfig?, overrides: Map<String, String>,
         custom: KeyGestureConfig?, english: Boolean = false, numberRow: Boolean = false,
-        variant: CornerVariant = if (numberRow) CornerVariant.NR_BOTH else CornerVariant.BOTH,
+        variant: CornerVariant = CornerVariant.BOTH,
         follows: Set<String> = emptySet(), fullWidth: Boolean? = null): KeyGestureConfig? {
         if (key !in up) return original
         fun gesture(direction: String, preset: String, configured: GestureDef?): GestureDef {
@@ -360,29 +268,23 @@ internal object QwertySwipeSymbols {
 }
 
 /**
- * 26 键角标配置仅按是否开启数字行区分（不开数字行 / 开数字行）；
- * 上角标、下角标开关只控制显示与隐藏，不再切换单边独立符号表。
+ * 26 键角标统一共用一套配置（[BOTH]）；数字行开关与上下角标显示开关均不再切换独立符号表。
  */
 internal enum class CornerVariant(val id: String, val numberRow: Boolean, val showsUp: Boolean = true, val showsDown: Boolean = true) {
-    BOTH("", false),
-    NR_BOTH("nr", true);
+    BOTH("", false);
 
-    val label: String get() = if (numberRow) "开数字行" else "不开数字行"
+    val label: String get() = "通用"
 
     companion object {
         @Suppress("UNUSED_PARAMETER")
-        fun of(numberRow: Boolean, up: Boolean = true, down: Boolean = true): CornerVariant =
-            if (numberRow) NR_BOTH else BOTH
+        fun of(numberRow: Boolean = false, up: Boolean = true, down: Boolean = true): CornerVariant = BOTH
 
-        fun displayLabel(numberRow: Boolean, showUp: Boolean, showDown: Boolean): String {
-            val rowText = if (numberRow) "开数字行" else "不开数字行"
-            val cornerText = when {
-                showUp && showDown -> "上下角标都显示"
-                showUp -> "仅显示上角标"
-                showDown -> "仅显示下角标"
-                else -> "上下角标均隐藏"
-            }
-            return "$rowText，$cornerText"
+        @Suppress("UNUSED_PARAMETER")
+        fun displayLabel(numberRow: Boolean, showUp: Boolean, showDown: Boolean): String = when {
+            showUp && showDown -> "上下角标都显示"
+            showUp -> "仅显示上角标"
+            showDown -> "仅显示下角标"
+            else -> "上下角标均隐藏"
         }
     }
 }

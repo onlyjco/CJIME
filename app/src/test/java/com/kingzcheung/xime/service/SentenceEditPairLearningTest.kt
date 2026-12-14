@@ -355,4 +355,87 @@ class SentenceEditPairLearningTest {
             )
         )
     }
+
+    @Test
+    fun planAResolvesContinueInCompositionWhenPreeditVisibleAndAutoCommitWhenPreeditHidden() {
+        val state = ConfirmedSentenceEditState(
+            sessionId = 701L,
+            schemaId = "double_pinyin_shoudao",
+            revision = 42L,
+            inputCode = "dakl",
+        )
+
+        // 有编码显示：不提前上屏，原地推进新段续写并吃前文上下文联想
+        assertEquals(
+            ConfirmedSentenceEditAction.CONTINUE_IN_COMPOSITION,
+            resolveConfirmedSentenceEditAction(
+                confirmed = state,
+                hasConfirmedInComposition = true,
+                sessionId = 701L,
+                schemaId = "double_pinyin_shoudao",
+                currentRevision = 42L,
+                isChinese = true,
+                isEncodingKey = true,
+                preeditHidden = false,
+            )
+        )
+
+        // 退格删光新拼音回到已确认段后，confirmed 已清空但 hasConfirmedInComposition 仍为 true -> 再次续打仍推进新段
+        assertEquals(
+            ConfirmedSentenceEditAction.CONTINUE_IN_COMPOSITION,
+            resolveConfirmedSentenceEditAction(
+                confirmed = null,
+                hasConfirmedInComposition = true,
+                sessionId = 701L,
+                schemaId = "double_pinyin_shoudao",
+                currentRevision = 45L,
+                isChinese = true,
+                isEncodingKey = true,
+                preeditHidden = false,
+            )
+        )
+
+        // 关闭编码显示：仍自动先上屏，防止盲打时看不到已确认前缀
+        assertEquals(
+            ConfirmedSentenceEditAction.COMMIT_BEFORE_INPUT,
+            resolveConfirmedSentenceEditAction(
+                confirmed = state,
+                hasConfirmedInComposition = true,
+                sessionId = 701L,
+                schemaId = "double_pinyin_shoudao",
+                currentRevision = 42L,
+                isChinese = true,
+                isEncodingKey = true,
+                preeditHidden = true,
+            )
+        )
+
+        // 普通打字（未做过局部修改）且非中文或非编码键 -> NONE
+        assertEquals(
+            ConfirmedSentenceEditAction.NONE,
+            resolveConfirmedSentenceEditAction(
+                confirmed = null,
+                hasConfirmedInComposition = false,
+                sessionId = 701L,
+                schemaId = "double_pinyin_shoudao",
+                currentRevision = 42L,
+                isChinese = true,
+                isEncodingKey = true,
+                preeditHidden = false,
+            )
+        )
+        assertEquals(
+            ConfirmedSentenceEditAction.NONE,
+            resolveConfirmedSentenceEditAction(
+                confirmed = state,
+                hasConfirmedInComposition = true,
+                sessionId = 701L,
+                schemaId = "double_pinyin_shoudao",
+                currentRevision = 42L,
+                isChinese = false,
+                isEncodingKey = true,
+                preeditHidden = false,
+            )
+        )
+    }
 }

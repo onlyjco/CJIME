@@ -16,15 +16,16 @@ class VisualStyleTest {
         } finally { VisualStyles.current = original }
     }
     @Test fun storedStyleIdsRemainCompatible() {
-        assertEquals(listOf("original", "neon", "glass", "facet", "frost"), VisualStyle.entries.map { it.id })
+        assertEquals(listOf("original", "neon"), VisualStyle.entries.map { it.id })
+        assertEquals("默认", VisualStyle.ORIGINAL.title)
         assertEquals(VisualStyle.ORIGINAL, VisualStyle.fromId("unknown"))
-        assertEquals(VisualStyle.FROST, VisualStyle.fromId("frost"))
+        assertEquals(VisualStyle.ORIGINAL, VisualStyle.fromId("glass"))
+        assertEquals(VisualStyle.ORIGINAL, VisualStyle.fromId("facet"))
+        assertEquals(VisualStyle.ORIGINAL, VisualStyle.fromId("frost"))
+        assertEquals(VisualStyle.NEON, VisualStyle.fromId("neon"))
     }
-    /** 11-03：流光玻璃、毛玻璃和真玻璃重复，列表只留三种；选过的人按原有外观画，存的值不动。 */
-    @Test fun fakeGlassStylesAreNoLongerOfferedAndDrawAsOriginal() {
-        assertEquals(listOf(VisualStyle.ORIGINAL, VisualStyle.NEON, VisualStyle.FACET), VisualStyle.offered)
-        assertEquals(VisualStyle.ORIGINAL, VisualStyle.forKeyboard(VisualStyle.GLASS))
-        assertEquals(VisualStyle.ORIGINAL, VisualStyle.forKeyboard(VisualStyle.FROST))
+    @Test fun offeredStylesContainOnlyDefaultAndNeon() {
+        assertEquals(listOf(VisualStyle.ORIGINAL, VisualStyle.NEON), VisualStyle.offered)
         VisualStyle.offered.forEach { assertEquals(it, VisualStyle.forKeyboard(it)) }
     }
 }

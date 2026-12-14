@@ -55,4 +55,28 @@ class SplitGestureModeTest {
             computeSplitDragSelection(initial, firstChip = 1, currentChip = 1, removeMode = true),
         )
     }
+
+    @Test fun edgeAutoScrollActivatesOnlyNearViewportTopAndBottom() {
+        val top = 100f
+        val bottom = 400f
+        val zone = 44f
+        val maxStep = 14f
+        assertEquals(0f, splitEdgeAutoScrollDelta(250f, top, bottom, zone, maxStep), 0.001f)
+        assertEquals(0f, splitEdgeAutoScrollDelta(144f, top, bottom, zone, maxStep), 0.001f)
+        assertEquals(0f, splitEdgeAutoScrollDelta(356f, top, bottom, zone, maxStep), 0.001f)
+
+        val nearTop = splitEdgeAutoScrollDelta(122f, top, bottom, zone, maxStep)
+        val atTop = splitEdgeAutoScrollDelta(100f, top, bottom, zone, maxStep)
+        val beyondTop = splitEdgeAutoScrollDelta(50f, top, bottom, zone, maxStep)
+        assert(nearTop < 0f && atTop < nearTop)
+        assertEquals(-maxStep, atTop, 0.001f)
+        assertEquals(-maxStep, beyondTop, 0.001f)
+
+        val nearBottom = splitEdgeAutoScrollDelta(378f, top, bottom, zone, maxStep)
+        val atBottom = splitEdgeAutoScrollDelta(400f, top, bottom, zone, maxStep)
+        val beyondBottom = splitEdgeAutoScrollDelta(460f, top, bottom, zone, maxStep)
+        assert(nearBottom > 0f && atBottom > nearBottom)
+        assertEquals(maxStep, atBottom, 0.001f)
+        assertEquals(maxStep, beyondBottom, 0.001f)
+    }
 }

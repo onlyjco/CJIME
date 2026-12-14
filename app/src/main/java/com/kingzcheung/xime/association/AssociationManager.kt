@@ -16,6 +16,7 @@ object AssociationManager {
     private var fusionEngine: NgramFusionEngine? = null
     private val mutex = Mutex()
     private val generation = java.util.concurrent.atomic.AtomicLong()
+    internal val learningGeneration: Long get() = generation.get()
     
     private var learningCache: UserNgramCache? = null
     private fun learningCache(ctx: Context): UserNgramCache = synchronized(this) {
@@ -83,8 +84,18 @@ object AssociationManager {
         else -> false
     }
 
-    fun recordInput(text: String) {
-        fusionEngine?.recordUserInput(text)
+    fun recordInput(
+        text: String,
+        preceding: String = "",
+        previousCommit: String = "",
+        wordContext: String = "",
+    ) {
+        fusionEngine?.recordUserInput(text, preceding, previousCommit, wordContext)
+    }
+
+    fun forgetWord(text: String): Boolean {
+        if (text.isEmpty()) return false
+        return fusionEngine?.forgetWord(text) ?: synchronized(this) { learningCache?.forgetWord(text) ?: false }
     }
 
     fun recordBoundary(prefix: String, committed: String) {
@@ -176,6 +187,13 @@ object AssociationManager {
     @Synchronized fun release() {
         generation.incrementAndGet()
         fusionEngine = null
+    }
+
+    /** 恢复备份后清空内存学习缓存引用，避免旧缓存回写覆盖新恢复的磁盘文件。 */
+    @Synchronized fun reloadLearning() {
+        generation.incrementAndGet()
+        fusionEngine = null
+        learningCache = null
     }
 
 }

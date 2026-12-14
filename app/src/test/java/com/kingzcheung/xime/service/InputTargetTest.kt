@@ -49,6 +49,33 @@ class InputTargetTest {
         assertEquals(null, InputTarget.Host.editText())
     }
 
+    @Test fun quickSendEnglishMemoryUsesDedicatedFlag() {
+        val state = InputUIState(
+            showQuickSendForm = true,
+            quickSendFormFocused = true,
+            quickSendCodeFocused = true,
+            quickSendEditingEnglishWord = "Muse",
+        )
+        assertEquals(InputTarget.QuickSend(code = false, englishMemory = true), state.inputTarget)
+    }
+
+    @Test fun editorTargetSnapshotValidatesSessionTargetAndGeneration() {
+        val body = InputUIState(inputSessionId = 4L, showQuickSendForm = true, quickSendFormFocused = true)
+        val code = body.copy(quickSendCodeFocused = true)
+        val snapshot = EditorTargetSnapshot(
+            sessionId = 4L,
+            target = body.inputTarget,
+            targetGeneration = 7L,
+        )
+        assertTrue(snapshot.matches(body, currentGeneration = 7L))
+        // Different internal target within the same host session must be rejected.
+        assertFalse(snapshot.matches(code, currentGeneration = 7L))
+        // Switching body -> code -> body bumps generation; stale body command must be rejected.
+        assertFalse(snapshot.matches(body, currentGeneration = 9L))
+        // Different host session must be rejected.
+        assertFalse(snapshot.matches(body.copy(inputSessionId = 5L), currentGeneration = 7L))
+    }
+
     /** 新增固定等键盘自己的输入框里点删除（11-03）：和应用里的退格一样删一个完整的字，有选区删选区。 */
     @Test fun internalBackspaceDeletesOneWholeCharacterOrTheSelection() {
         assertEquals(1 until 2, internalBackspaceRange("ab", 2, 2))

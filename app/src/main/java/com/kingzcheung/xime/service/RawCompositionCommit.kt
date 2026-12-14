@@ -11,10 +11,17 @@ internal fun usesMergedLetterKeys(layout: InputLayout): Boolean = layout.kind ==
 /** Raw alphabetic encoding is not the formatted preedit. T9 has numeric engine input and 14-key has
  * merged-key codes (bn → b), so both use the decoded reading shown on screen, keeping partial Chinese
  * selections but removing display separators; never the merged codes ("bugao" for ni'hao). */
-internal fun rawCompositionCommitText(engineInput: String, preedit: String, t9: Boolean, merged14: Boolean = false): String =
+internal fun rawCompositionCommitText(
+    engineInput: String,
+    preedit: String,
+    t9: Boolean,
+    merged14: Boolean = false,
+    stripAuxCode: Boolean = false,
+): String =
     when {
         (t9 || merged14) && preedit.isNotEmpty() -> preedit.filterNot { it.isWhitespace() || it == '\'' }
         merged14 -> engineInput.lowercase()
+        stripAuxCode -> engineInput.substringBefore(com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_TRIGGER)
         else -> engineInput
     }
 
@@ -28,11 +35,12 @@ internal fun rawCompositionCommitText(engineInput: String, preedit: String, t9: 
  */
 internal fun compositionCommitPrefix(asTyped: Boolean, engineInput: String, preedit: String, t9: Boolean,
     merged14: Boolean, partial: String, englishDelivered: Boolean, japanesePreview: String? = null,
+    stripAuxCode: Boolean = false,
     firstCandidate: () -> String): String = when {
     // English has already been delivered character by character.
     englishDelivered && engineInput.isEmpty() -> ""
     engineInput.isEmpty() -> partial
     japanesePreview != null -> partial + japanesePreview
-    asTyped -> rawCompositionCommitText(engineInput, preedit, t9, merged14)
+    asTyped -> rawCompositionCommitText(engineInput, preedit, t9, merged14, stripAuxCode = stripAuxCode)
     else -> partial + firstCandidate()
 }

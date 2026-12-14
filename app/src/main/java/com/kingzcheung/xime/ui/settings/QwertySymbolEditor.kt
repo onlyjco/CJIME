@@ -31,7 +31,6 @@ import com.kingzcheung.xime.ui.keyboard.rememberSwipeHintsEnabled
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
 import com.kingzcheung.xime.ui.keyboard.spacePunctuationKeys
-import com.kingzcheung.xime.ui.keyboard.syllableSplitOnPunctuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -191,7 +190,7 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
     // 布局版本存的是 26 键 52 个位置，中文26键、英文26键各存各的（11-09 用户：英文布局没设计完没法存）。
     val versionsAvailable = side == null && merged == null
     val tabName = side?.let(::sideSymbolPageLabel) ?: customLayout?.name ?: if (fourteen) "中文14键"
-        else "${if (english) "英文26键" else "中文26键"}（${variant.label}）"
+        else if (english) "英文26键" else "中文26键"
     KeyboardSettingsScaffold("按键符号", ::back, preview = true, actions = {
         Box {
             IconButton(onClick = { menu = true }, enabled = !busy, modifier = Modifier.testTag("symbol-menu")) {
@@ -327,7 +326,6 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
             val periodOn = inputSettings.qwertyPeriodKey
             if (commaOn || periodOn) {
                 val (defComma, defPeriod) = spacePunctuationKeys(commaOn, periodOn, fullWidth = true, english = english)
-                val (leftSplit, rightSplit) = syllableSplitOnPunctuation(inputSettings.syllableSplitKey, defComma, defPeriod)
                 val bottomWeights = QwertyBottomRowWeights.Standard
                 val punctCount = (if (commaOn) 1 else 0) + (if (periodOn) 1 else 0)
                 val spaceWeight = bottomWeights.space + bottomWeights.punctuation * (1 - punctCount)
@@ -368,14 +366,14 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
                         QwertySwipeSymbols.COMMA_KEY,
                         defComma.primary,
                         defComma.alternate,
-                        if (leftSplit) SYLLABLE_SEPARATOR else "",
+                        "",
                     )
                     DimBottomPlaceholder("空格", spaceWeight)
                     if (defPeriod != null) PunctEditorCard(
                         QwertySwipeSymbols.PERIOD_KEY,
                         defPeriod.primary,
                         defPeriod.alternate,
-                        if (rightSplit) SYLLABLE_SEPARATOR else "",
+                        "",
                     )
                     if (bottomWeights.language > 0f) DimBottomPlaceholder("语言", bottomWeights.language)
                     DimBottomPlaceholder("回车", bottomWeights.enter)
@@ -385,8 +383,10 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
         if (merged == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { rowInput = true; message = "" }, enabled = loaded && !busy,
                 modifier = Modifier.testTag("symbol-row-input")) { Text("整排输入") }
-            OutlinedButton(onClick = { copying = true; message = "" }, enabled = loaded && !busy,
-                modifier = Modifier.testTag("symbol-copy")) { Text("从另一套复制") }
+            if (CornerVariant.entries.size > 1) {
+                OutlinedButton(onClick = { copying = true; message = "" }, enabled = loaded && !busy,
+                    modifier = Modifier.testTag("symbol-copy")) { Text("从另一套复制") }
+            }
         }
     }
     if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall,
@@ -397,11 +397,10 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
         val commaOn = inputSettings.qwertyCommaKey
         val periodOn = inputSettings.qwertyPeriodKey
         val (defComma, defPeriod) = spacePunctuationKeys(commaOn, periodOn, fullWidth = true, english = english)
-        val (leftSplit, rightSplit) = syllableSplitOnPunctuation(inputSettings.syllableSplitKey, defComma, defPeriod)
         val isComma = punctKey == QwertySwipeSymbols.COMMA_KEY
         val defPrimary = if (isComma) (defComma?.primary ?: if (english) "," else "，") else (defPeriod?.primary ?: if (english) "." else "。")
         val defUp = if (isComma) defComma?.alternate.orEmpty() else defPeriod?.alternate.orEmpty()
-        val defDown = if ((isComma && leftSplit) || (!isComma && rightSplit)) SYLLABLE_SEPARATOR else ""
+        val defDown = ""
         val curTap = bottomPunctOverrides["tap.$punctKey"]?.ifEmpty { null } ?: defPrimary
         val curUp = bottomPunctOverrides["up.$punctKey"] ?: defUp
         val curDown = bottomPunctOverrides["down.$punctKey"] ?: defDown

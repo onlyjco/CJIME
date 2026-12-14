@@ -245,8 +245,16 @@ local function get_dp_table(schema)
 end
 
 -- User English memory (cyime_en_memory.txt + cyime_en_observed.txt + cyime_en_demoted.txt): reloaded on change.
-local mem_cache = { raw = nil, obs_raw = nil, demoted_raw = nil, map = {}, list = {}, obs = {}, demoted = {} }
-local function load_memory()
+-- Throttled by wall-clock seconds and invalidated immediately when _cyime_en_mem_rev changes.
+local mem_cache = { raw = nil, obs_raw = nil, demoted_raw = nil, map = {}, list = {}, obs = {}, demoted = {}, checked_at = -1, rev = nil }
+local function load_memory(ctx)
+  local rev = (ctx and ctx.get_property and ctx:get_property("_cyime_en_mem_rev")) or ""
+  local now = (os and os.time and os.time()) or 0
+  if mem_cache.raw ~= nil and rev == mem_cache.rev and now >= mem_cache.checked_at and (now - mem_cache.checked_at) < 2 then
+    return mem_cache
+  end
+  mem_cache.checked_at = now
+  mem_cache.rev = rev
   local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
   if not dir then return mem_cache end
   local f = io.open(dir .. "/cyime_en_memory.txt", "r")
@@ -1333,7 +1341,7 @@ local function render_parts(env, parts, seg)
   local out, rendered_parts = {}, {}
   local demote = false
   local has_explicit_upper = false
-  for _, part in ipairs(parts) do
+  for idx, part in ipairs(parts) do
     local raw = part.raw or part.text
     if part.check then
       -- Even when memorized (`from_mem`), if an all-lowercase span inside a valid Chinese sentence
@@ -1356,12 +1364,17 @@ local function render_parts(env, parts, seg)
       out[#out + 1] = part.text
       rendered_parts[#rendered_parts + 1] = { kind = "e", raw = raw, text = part.text, preedit = part.preedit or raw }
     else
+      local trailing_seps = (idx == #parts) and (raw:match("('+)$") or "") or ""
       local query_piece = part.text:gsub("^'+", ""):gsub("'+$", "")
       if query_piece == "" then return nil end
       local text, _, cn_preedit = convert_cached(env, query_piece, seg)
       if not text then return nil end
+      local disp_preedit = cn_preedit or query_piece
+      if trailing_seps ~= "" and disp_preedit:sub(-1) ~= "'" then
+        disp_preedit = disp_preedit .. trailing_seps
+      end
       out[#out + 1] = text
-      rendered_parts[#rendered_parts + 1] = { kind = "p", raw = raw, text = text, preedit = cn_preedit or query_piece }
+      rendered_parts[#rendered_parts + 1] = { kind = "p", raw = raw, text = text, preedit = disp_preedit }
     end
   end
   return table.concat(out), demote, rendered_parts, has_explicit_upper
@@ -1597,13 +1610,12 @@ local function translate_merged(input, seg, env, merged, is_dp, mem, emit)
   end
 end
 
--- Build mixed preedit: Chinese parts keep their native syllable separators (single spaces -> `'`),
--- while boundaries adjacent to English words use a double space (`"  "`) which pinyinPreviewText
--- renders as a single intact space so English words stand cleanly on their own without internal `'`.
+-- Build mixed preedit: Chinese parts keep their native syllable separators and boundaries adjacent
+-- to English words use a single space as well, so pinyinPreviewText renders every segment boundary
+-- with unified `'` separators while keeping each English word intact without internal `'`.
 local function build_mixed_preedit(rendered_parts)
   if not rendered_parts or #rendered_parts == 0 then return nil end
   local buf = {}
-  local prev_kind = nil
   for i = 1, #rendered_parts do
     local rp = rendered_parts[i]
     local pe = rp.preedit or rp.raw
@@ -1611,10 +1623,9 @@ local function build_mixed_preedit(rendered_parts)
       pe = pe:match("^%s*(.-)%s*$")
       if pe ~= "" then
         if #buf > 0 then
-          buf[#buf + 1] = (prev_kind == "e" or rp.kind == "e") and "  " or " "
+          buf[#buf + 1] = " "
         end
         buf[#buf + 1] = pe
-        prev_kind = rp.kind
       end
     end
   end
@@ -1624,6 +1635,7 @@ end
 -- Dynamic standalone English (good, nice, English, perfect) & cn_en (哆啦A梦, B站, T恤) lookup
 -- for custom merged-key schemas that do not have static 14-key k14_english/cn_en_k14 tables.
 local function translate_custom_merged_standalone(input, seg, env, merged, is_dp, mem, emit)
+  if env.engine.context:get_option("cyime_english_candidates_off") then return end
   local n = #input
   if n < 2 or n > MAX_WORD or not input:match("^[%a;]+$") then return end
   ensure_merged_en_index(merged, env.engine.schema)
@@ -1771,6 +1783,24 @@ local function split_dp_with_explicit_upper_aux(s, mem, env, seg)
     if s:sub(i, i):match("%u") then nu = i end
     next_upper[i] = nu
   end
+  -- Precompute positions that can legitimately start a Chinese chunk (start of string, after `'`,
+  -- after an uppercase run, or after a capitalized English word) to avoid O(N) redundant Rime queries
+  -- from every interior character of a lowercase suffix.
+  local can_start_py = { [1] = true }
+  for u = 1, n do
+    local uch = s:sub(u, u)
+    if uch == "'" then
+      if u + 1 <= n then can_start_py[u + 1] = true end
+    elseif uch:match("%u") then
+      if u + 1 <= n then can_start_py[u + 1] = true end
+      for j = u + 1, math.min(n, u + MAX_WORD - 1) do
+        if not s:sub(j, j):match("%a") then break end
+        if explicit_upper_english(s, lower, u, j, mem) then
+          if j + 1 <= n then can_start_py[j + 1] = true end
+        end
+      end
+    end
+  end
   local best = { [n + 1] = { cost = { 0, 0 } } }
   local function better2(a, b)
     if a[1] ~= b[1] then return a[1] < b[1] end
@@ -1817,7 +1847,7 @@ local function split_dp_with_explicit_upper_aux(s, mem, env, seg)
         try({ nxt.cost[1] + 1, nxt.cost[2] + 2 },
             { kind = "en", text = ch, raw = ch, key = lower:sub(i, i) }, i + 1)
       end
-    else
+    elseif can_start_py[i] then
       -- Non-uppercase chunk up to the next uppercase letter (or end): validate directly with active schema translator.
       local chunk_end = next_upper[i] - 1
       local nxt = best[chunk_end + 1]
@@ -1883,7 +1913,7 @@ local function translator(input, seg, env)
     return
   end
   env.engine.context:set_property(META_PROP, "")
-  local mem = load_memory()
+  local mem = load_memory(env.engine.context)
   local yielded, meta_entries = {}, {}
   local function emit(text, quality, rendered_parts)
     if not text or yielded[text] then return end
@@ -1963,7 +1993,12 @@ local function translator(input, seg, env)
   end
 
   -- Trailing English prefix completion (e.g. woxxydvegefeat -> 我想要这个feature; wodegemi -> 我的Gemini).
-  local py_prefix, py_raw, en_raw, completions, ambiguous_cn = trailing_completions(input, dp, mem, matched_tail_word)
+  -- Skip when split() already matched a sentence ending in Chinese pinyin (e.g. zhegeBUGnihao).
+  local skip_trailing_completion = parts ~= nil and #parts > 0 and parts[#parts].kind == "py"
+  local py_prefix, py_raw, en_raw, completions, ambiguous_cn = nil, nil, nil, nil, nil
+  if not skip_trailing_completion then
+    py_prefix, py_raw, en_raw, completions, ambiguous_cn = trailing_completions(input, dp, mem, matched_tail_word)
+  end
   if py_prefix and completions then
     local query_prefix = py_prefix:gsub("^'+", ""):gsub("'+$", "")
     local cn, _, cn_preedit = query_prefix ~= "" and convert_cached(env, query_prefix, seg) or nil

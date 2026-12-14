@@ -136,7 +136,8 @@ fun SpaceKeyButton(
                 size = size, cornerRadius = CornerRadius(spaceCorner.toPx()))
         } else Modifier
     }
-    val keyFill = if (customSkin != null) {
+    val spaceHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride("space", customStyleDark)
+    val keyFill = if (spaceHasCustomBg) {
         customSkinStateFill(customSkin.first, customSkin.second, isPressed = visualPressed, useAlphaFade = true)
     } else frostedKeyColor(
         backgroundColor, textColor, frostedGlass,
@@ -180,27 +181,40 @@ fun SpaceKeyButton(
     // 音量（0~1，没在听时 0）：只在绘制时读，音量变了只重画不重组。
     val voiceLevel = LocalKeyGapLightVoice.current
     // 换语言后空格先写语言名再淡成图标（用户 11-09，像 iOS）；只在平时不写语言名时出现。
+    // 首帧通过 peekAlpha 同步拿到初始不透明度，且合并 observe 与动画协程，消除中英/布局切换前先闪空格标的问题。
     val displayName = schemaName.replace("拼音九键", "拼音")
-    LaunchedEffect(displayName) { SpaceLanguageFlash.observe(displayName, android.os.SystemClock.uptimeMillis()) }
     val languageFlash = SpaceLanguageFlash.current
-    val flashAlpha = remember { Animatable(0f) }
+    val initialFlashAlpha = SpaceLanguageFlash.peekAlpha(
+        languageFlash,
+        displayName,
+        android.os.SystemClock.uptimeMillis(),
+    )
+    val flashAlpha = remember(languageFlash, displayName) { Animatable(initialFlashAlpha) }
     LaunchedEffect(languageFlash, displayName) {
         val now = android.os.SystemClock.uptimeMillis()
-        val start = SpaceLanguageFlash.alpha(languageFlash, displayName, now)
+        SpaceLanguageFlash.observe(displayName, now)
+        val activeFlash = SpaceLanguageFlash.current
+        val start = SpaceLanguageFlash.alpha(activeFlash, displayName, now)
         flashAlpha.snapTo(start)
-        if (start <= 0f || languageFlash == null) return@LaunchedEffect
-        val holdLeft = languageFlash.startMs + SpaceLanguageFlash.HOLD_MS - now
+        if (start <= 0f || activeFlash == null) return@LaunchedEffect
+        val holdLeft = activeFlash.startMs + SpaceLanguageFlash.HOLD_MS - now
         if (holdLeft > 0L) delay(holdLeft)
-        val fadeLeft = languageFlash.startMs + SpaceLanguageFlash.HOLD_MS + SpaceLanguageFlash.FADE_MS -
+        val fadeLeft = activeFlash.startMs + SpaceLanguageFlash.HOLD_MS + SpaceLanguageFlash.FADE_MS -
             android.os.SystemClock.uptimeMillis()
         flashAlpha.animateTo(0f, tween(fadeLeft.coerceIn(1L, SpaceLanguageFlash.FADE_MS).toInt(), easing = LinearEasing))
     }
-    val flashVisible by remember { derivedStateOf { flashAlpha.value > 0f } }
+    val flashVisible by remember(flashAlpha) { derivedStateOf { flashAlpha.value > 0f } }
     val spaceCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val spaceCustomDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
     val spaceImgFile = spaceCustomStyle.resolveKeyImageFile("space", spaceCustomDark)
-    val spaceImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(spaceImgFile)
+    val spaceImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        spaceImgFile,
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY_WIDE,
+    )
     val spaceImgAlpha = spaceCustomStyle.resolveKeyImageAlpha("space", spaceCustomDark)
+    val spaceUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(spaceCustomStyle, spaceCustomDark, "space")
+    val spaceUnifiedOverlayAlpha = spaceCustomStyle.resolveUnifiedKeyOverlayAlpha()
+    val spaceLayeredSingleKeyBg = spaceCustomStyle.resolveUnifiedLayeredSingleKeyBg("space", spaceCustomDark, backgroundColor)
     val spaceStroke by rememberUpdatedState(LocalSpaceStrokeController.current)
     val ctrlTargets = LocalShiftSlideTargets.current
     val dragSpace = LocalKeyDragSpace.current
@@ -231,8 +245,10 @@ fun SpaceKeyButton(
             .pointerInput(holdAction, settings.cursorStepDp, settings.cursorSwipeLines, cursorUnitPx, settings.spaceHoldDelayMs) {
                 val step = settings.cursorStepDp * cursorUnitPx
                 val tapTolerance = maxOf(viewConfiguration.touchSlop, 24.dp.toPx())
-                val verticalStrokeSlop = maxOf(viewConfiguration.touchSlop, 8.dp.toPx())
-                val horizontalStrokeSlop = maxOf(viewConfiguration.touchSlop * 2f, 16.dp.toPx())
+                val tapCancelTolerance = maxOf(tapTolerance * 2f, 48.dp.toPx())
+                val strokeFallbackSpan = 36.dp.toPx()
+                val verticalStrokeSlop = maxOf(viewConfiguration.touchSlop, 12.dp.toPx())
+                val horizontalStrokeSlop = maxOf(viewConfiguration.touchSlop * 2f, 20.dp.toPx())
                 val strokePoints = ArrayList<Offset>()
                 fun appendStrokePoint(point: Offset) {
                     strokePoints.add(point)
@@ -252,9 +268,14 @@ fun SpaceKeyButton(
                     val endsLock = voiceLock?.locked == true && voiceOn && !hasActiveComposition()
                     var held = false
                     var movedBeforeHold = false
+                    var cancelledByFarDrag = false
                     var drawingStroke = false
+                    var maxStrokeOffsetX = 0f
+                    var maxStrokeOffsetY = 0f
                     // 按住说话（用户 10-30：长按开了语音松手不停，和点麦克风是两回事）：这次长按开的语音，松手就结束并上屏。
                     var startedVoice = false
+                    var voiceStartedAtEventMs = 0L
+                    var voiceReleasedAtEventMs = 0L
                     var lastX = down.position.x
                     var lastY = down.position.y
                     val cursorSteps = CursorStepAccumulator(step)
@@ -278,8 +299,10 @@ fun SpaceKeyButton(
                             SpaceHoldAction.VOICE_TOGGLE -> {
                                 // 工具栏麦克风已经在听时，长按只把它结束，松手不再动。
                                 startedVoice = !voiceOn
-                                if (startedVoice) (onVoiceHoldStart ?: onVoiceToggle)?.invoke()
-                                else onVoiceToggle?.invoke()
+                                if (startedVoice) {
+                                    voiceStartedAtEventMs = down.uptimeMillis + settings.spaceHoldDelayMs
+                                    (onVoiceHoldStart ?: onVoiceToggle)?.invoke()
+                                } else onVoiceToggle?.invoke()
                                 voiceHolding = startedVoice
                                 if (startedVoice) { voiceHoldX = lastX; voiceHoldStarted = true; voiceLock?.space = spaceBounds }
                             }
@@ -288,12 +311,15 @@ fun SpaceKeyButton(
                     // 和字母键排同一队（[KeyPressOrder]）：空格还按着、后按的键先抬手出字时，这一下还是点按就先输入空格
                     // （以前字母先进了正在打的拼音，空格后到），之后只等手指抬起。
                     var settled = false
+                    var releasedNaturally = false
                     val press = KeyPressOrder.begin {
                         if (!settled && !endsLock && !guarded && !held && !movedBeforeHold) {
                             settled = true
                             timer.cancel()
                             gapLightTrigger.tap()
-                            currentClick()
+                            if (!(spaceCtrlEnabled && ctrlTargets?.ctrlSpace() == true)) {
+                                currentClick()
+                            }
                         }
                     }
                     try {
@@ -344,6 +370,11 @@ fun SpaceKeyButton(
                             val canStroke = spaceStroke?.canTrigger?.invoke() == true
                             val offsetX = abs(change.position.x - down.position.x)
                             val offsetY = abs(change.position.y - down.position.y)
+                            if (offsetX > maxStrokeOffsetX) maxStrokeOffsetX = offsetX
+                            if (offsetY > maxStrokeOffsetY) maxStrokeOffsetY = offsetY
+                            if (!held && (offsetX > tapCancelTolerance || offsetY > tapCancelTolerance || change.position.y < -size.height.toFloat())) {
+                                cancelledByFarDrag = true
+                            }
                             if (!held && canStroke && (offsetX > viewConfiguration.touchSlop || offsetY > viewConfiguration.touchSlop)) {
                                 timer.cancel()
                             }
@@ -383,20 +414,34 @@ fun SpaceKeyButton(
                             }
                             change.consume()
                             if (!change.pressed) {
+                                releasedNaturally = true
+                                voiceReleasedAtEventMs = change.uptimeMillis
                                 if (drawingStroke) {
                                     val ch = classifyCandidateStroke(strokePoints, density.density)
                                     spaceStroke?.onInkPoint?.invoke(null)
                                     spaceStroke?.onDrawingChanged?.invoke(false)
                                     drawingStroke = false
                                     strokePoints.clear()
-                                    if (ch != null) spaceStroke?.onStrokeTriggered?.invoke(ch)
+                                    if (ch != null) {
+                                        spaceStroke?.onStrokeTriggered?.invoke(ch)
+                                    } else if (!guarded && !endsLock && !cancelledByFarDrag &&
+                                        maxStrokeOffsetX <= strokeFallbackSpan && maxStrokeOffsetY <= strokeFallbackSpan &&
+                                        (change.uptimeMillis - down.uptimeMillis) <= 280L) {
+                                        // 笔画筛选开启时若拇指点空格轻微漂移误入画笔态、但未画出有效笔画，仍兜底当点按上屏候选，避免吞空格。
+                                        KeyPressOrder.settleOlderThan(press)
+                                        gapLightTrigger.tap()
+                                        if (!(spaceCtrlEnabled && ctrlTargets?.ctrlSpace() == true)) {
+                                            currentClick()
+                                        }
+                                    }
                                 } else {
                                     // 比空格早按下、还没抬的键先出字（按着最后一个字母就点了空格）。
                                     KeyPressOrder.settleOlderThan(press)
                                     if (endsLock) {
                                         voiceLock?.locked = false
                                         onVoiceHoldEnd?.invoke()
-                                    } else if (!held && !movedBeforeHold && !guarded) {
+                                    } else if (!held && !cancelledByFarDrag && !guarded) {
+                                        // 未进入长按模式时，拇指点空格后向发送/回车方向轻微带偏（未远离取消阈值）仍应正常上屏候选，避免有震动却吞空格。
                                         gapLightTrigger.tap()
                                         if (!(spaceCtrlEnabled && ctrlTargets?.ctrlSpace() == true)) {
                                             currentClick()
@@ -421,11 +466,17 @@ fun SpaceKeyButton(
                         gapLightTrigger.cursorEnd()
                         timer.cancel()
                         if (startedVoice) {
-                            val lockNow = voiceLock?.lockReady == true
+                            val lockNow = releasedNaturally && voiceLock?.lockReady == true
+                            val voiceHeldMs = if (voiceReleasedAtEventMs >= voiceStartedAtEventMs) {
+                                voiceReleasedAtEventMs - voiceStartedAtEventMs
+                            } else 0L
+                            val releasedTooSoon = releasedNaturally && voiceHolding && !lockNow &&
+                                voiceStartedAtEventMs > 0L && voiceHeldMs < SPACE_VOICE_MIN_HOLD_MS
                             // 松手时记一笔（只记状态，不记文字）：再有人说「动画到了松手没锁上」，日志里看得出卡在哪一项。
-                            com.kingzcheung.xime.util.FileLogger.i("SpaceVoiceLock", "release armed=${voiceLock?.armed} side=${voiceLock?.side} " +
-                                "holding=${voiceLock?.holding} voiceOn=$voiceOn lock=$lockNow cancel=${voiceHolding && voiceCancelArmed}")
+                            com.kingzcheung.xime.util.FileLogger.i("SpaceVoiceLock", "release natural=$releasedNaturally armed=${voiceLock?.armed} side=${voiceLock?.side} " +
+                                "holding=${voiceLock?.holding} voiceOn=$voiceOn lock=$lockNow cancel=${voiceHolding && voiceCancelArmed} tooSoon=$releasedTooSoon heldMs=$voiceHeldMs")
                             when {
+                                !releasedNaturally -> (onVoiceHoldCancel ?: onVoiceHoldEnd)?.invoke()
                                 // 锁定：左锁普通锁定（绝不触发连续语音），右锁开启当次连续语音并锁定。
                                 lockNow -> {
                                     val lockedContinuous = (voiceLock?.side ?: 0) > 0
@@ -434,7 +485,8 @@ fun SpaceKeyButton(
                                     else onVoiceNormalLock?.invoke()
                                     view.performKeyboardHaptic(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                                 }
-                                voiceHolding && voiceCancelArmed -> onVoiceHoldCancel?.invoke()
+                                voiceHolding && voiceCancelArmed -> (onVoiceHoldCancel ?: onVoiceHoldEnd)?.invoke()
+                                releasedTooSoon -> (onVoiceHoldCancel ?: onVoiceHoldEnd)?.invoke()
                                 else -> onVoiceHoldEnd?.invoke()
                             }
                         }
@@ -459,34 +511,30 @@ fun SpaceKeyButton(
                 Modifier.then(shadow)
                     .clip(RoundedCornerShape(spaceCorner))
                     .background(cancelColors?.background ?: keyFill)
-                    .then(if (spaceImg != null && cancelColors == null) {
-                        Modifier.drawBehind {
-                            val srcW = spaceImg.width.toFloat().coerceAtLeast(1f)
-                            val srcH = spaceImg.height.toFloat().coerceAtLeast(1f)
-                            val fillScale = maxOf(size.width / srcW, size.height / srcH)
-                            val drawW = (srcW * fillScale).toInt().coerceAtLeast(1)
-                            val drawH = (srcH * fillScale).toInt().coerceAtLeast(1)
-                            val dx = ((size.width - drawW) / 2f).toInt()
-                            val dy = ((size.height - drawH) / 2f).toInt()
-                            drawImage(
-                                image = spaceImg,
-                                dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy),
-                                dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
-                                alpha = (spaceImgAlpha * (if (pressed) 0.78f else 1f)).coerceIn(0f, 1f),
-                            )
-                        }
+                    .then(if (cancelColors == null) {
+                        Modifier.drawKeyCapSkinImage(
+                            unifiedOverlayImage = spaceUnifiedOverlayImage,
+                            unifiedOverlayAlpha = spaceUnifiedOverlayAlpha,
+                            singleKeyImage = spaceImg,
+                            singleKeyAlpha = spaceImgAlpha,
+                            isPressed = pressed,
+                            singleKeyBgOverlay = spaceLayeredSingleKeyBg,
+                            singleKeyCrop = spaceCustomStyle.resolveKeyImageCrop("space", spaceCustomDark),
+                        )
                     } else Modifier),
-                applyMaterial = spaceImg != null || (cancelColors?.background ?: effectiveSpaceBase).alpha > 0.01f,
+                applyMaterial = spaceUnifiedOverlayImage != null || spaceImg != null || (cancelColors?.background ?: effectiveSpaceBase).alpha > 0.01f,
                 // 键缝动效：空格真的输入了一下，一块光从空格往上走到顶边；按住移光标时色块跟着手指。
                 gapLight = GapLightKind.RISE, gapLightTrigger = gapLightTrigger,
+                gapLightPadding = spacePadding,
             ),
         contentAlignment = Alignment.Center
     ) {
         val activeSpaceStyle = customStyle.isActive
         val customLabel = if (activeSpaceStyle) {
-            (if (isEnglish) customStyle.customEnglishSpaceLabel else customStyle.customSpaceLabel)?.takeIf { it.isNotBlank() }
+            (if (isEnglish) customStyle.customEnglishSpaceLabel else customStyle.customSpaceLabel)?.takeIf { it.isNotEmpty() }
         } else null
-        val effectiveLabelText = customLabel ?: displayName
+        val customBlankLabel = customLabel != null && customLabel.isBlank()
+        val effectiveLabelText = if (customBlankLabel) "" else (customLabel ?: displayName)
         val showSpaceIcon = if (activeSpaceStyle) customStyle.showSpaceIcon else true
         val iconSize = keyIconSizeDp(maxWidth.value, maxHeight.value)
         val labelHeight = if (showSpaceIcon) (maxHeight.value - iconSize).coerceAtLeast(1f) else maxHeight.value.coerceAtLeast(1f)
@@ -547,11 +595,16 @@ fun SpaceKeyButton(
             }
         } else {
             val effectiveIconColor = customSkin?.second ?: textColor
-            val spaceLabelBaseColor = (if (activeSpaceStyle) customStyle.spaceLabelColorArgb else null)?.let(::Color) ?: effectiveIconColor
-            val spaceAlpha = (if (activeSpaceStyle) customStyle.spaceLabelAlpha else null)?.coerceIn(0f, 1f) ?: 1f
-            val hideSpaceLabel = spaceAlpha <= 0.001f
-            val spaceLabelColor = spaceLabelBaseColor.copy(alpha = (spaceLabelBaseColor.alpha * spaceAlpha).coerceIn(0f, 1f))
+            val hideSpaceLabel = customBlankLabel
             val studioTypo = customStyle.activeTypography()
+            val spaceColorFont = AppFonts.keyFontIsColor
+            val spaceColorFontPreserve = spaceColorFont && !studioTypo.overrideColorFont
+            val spaceColorFontMonochrome = spaceColorFont && studioTypo.overrideColorFont
+            val spaceTextDrawColor = when {
+                spaceColorFontPreserve -> textColor
+                spaceColorFontMonochrome -> effectiveIconColor.copy(alpha = 1f)
+                else -> effectiveIconColor
+            }
             val showStationaryLabel = !hideSpaceLabel && if (customLabel != null) {
                 true
             } else {
@@ -561,10 +614,12 @@ fun SpaceKeyButton(
                 if (showSpaceIcon) {
                     val scaledSpaceLabel = labelSize * (studioTypo.keyTextScale ?: 1f)
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Text(effectiveLabelText, color = spaceLabelColor,
+                        Text(effectiveLabelText, color = spaceTextDrawColor,
                             fontSize = scaledSpaceLabel.sp, lineHeight = (scaledSpaceLabel * 1.2f).sp, maxLines = 1, softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             fontWeight = studioTypo.keyWeightOr(androidx.compose.ui.text.font.FontWeight.Normal),
-                            fontFamily = AppFonts.keyFontFamily)
+                            fontFamily = AppFonts.keyFontFamily,
+                            modifier = Modifier.colorFontTint(effectiveIconColor, spaceColorFontMonochrome))
                         Icon(Icons.Default.SpaceBar, contentDescription = "空格", tint = effectiveIconColor,
                             modifier = Modifier.size(iconSize.dp))
                     }
@@ -575,31 +630,38 @@ fun SpaceKeyButton(
                         maxHeight.value / (density.fontScale * 1.4f),
                     ).coerceAtLeast(1f) * (studioTypo.keyTextScale ?: 1f)
                     Box(Modifier.semantics { contentDescription = "空格" }, contentAlignment = Alignment.Center) {
-                        Text(effectiveLabelText, color = spaceLabelColor,
+                        Text(effectiveLabelText, color = spaceTextDrawColor,
                             fontSize = soloLabelSize.sp, lineHeight = (soloLabelSize * 1.2f).sp, maxLines = 1, softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             fontWeight = studioTypo.keyWeightOr(androidx.compose.ui.text.font.FontWeight.Normal),
-                            fontFamily = AppFonts.keyFontFamily)
+                            fontFamily = AppFonts.keyFontFamily,
+                            modifier = Modifier.colorFontTint(effectiveIconColor, spaceColorFontMonochrome))
                     }
                 }
             } else Box(Modifier.semantics { contentDescription = "空格" }, contentAlignment = Alignment.Center) {
-                // 键太矮时方案名会被压成看不清的小点，这时只留空格图标；用户关闭空格图标或将文字透明度设为 0% 时不渲染文字。
+                // 键太矮时方案名会被压成看不清的小点，这时只留空格图标；用户关闭空格图标或输入空白自定义文字时不渲染文字。
                 if (showSpaceIcon) {
                     Icon(Icons.Default.SpaceBar, contentDescription = "空格", tint = effectiveIconColor,
                         modifier = Modifier.size(iconSize.dp).graphicsLayer { alpha = if (hideSpaceLabel) 1f else 1f - flashAlpha.value })
                 }
                 if (flashVisible && !hideSpaceLabel) {
                     val scaledFlash = flashSize * (studioTypo.keyTextScale ?: 1f)
-                    Text(displayName, color = spaceLabelColor,
+                    Text(displayName, color = spaceTextDrawColor,
                         fontSize = scaledFlash.sp, lineHeight = (scaledFlash * 1.2f).sp, maxLines = 1, softWrap = false,
                         fontWeight = studioTypo.keyWeightOr(androidx.compose.ui.text.font.FontWeight.Normal),
                         fontFamily = AppFonts.keyFontFamily,
-                        modifier = Modifier.testTag("space-language-flash").graphicsLayer { alpha = flashAlpha.value })
+                        modifier = Modifier
+                            .testTag("space-language-flash")
+                            .graphicsLayer { alpha = flashAlpha.value }
+                            .colorFontTint(effectiveIconColor, spaceColorFontMonochrome))
                 }
             }
         }
     }
 }
 
+/** 长按空格触发语音后不足此时长即松手，视为误触秒松静默取消，避免在线插件报空录音错误。 */
+private const val SPACE_VOICE_MIN_HOLD_MS = 280L
 private const val VOICE_HOLD_SPREAD_MS = 280
 private const val VOICE_HOLD_FADE_MS = 150
 /** 锁定的这句结束后多久解除锁定：发送后接着听（连续语音，0.5 秒后开麦）时锁定的样子接得上。 */

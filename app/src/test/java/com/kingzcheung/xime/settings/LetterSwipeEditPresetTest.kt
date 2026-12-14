@@ -36,23 +36,6 @@ class LetterSwipeEditPresetTest {
         assertEquals("撤销", LetterSwipeBindings.actions["undo"])
     }
 
-    @Test fun oldSwitchOnBecomesThePresetOnBothBoards() {
-        prefs.edit().putBoolean(LetterSwipeBindings.LEGACY_ZXCV_KEY, true)
-            .putStringSet(LetterSwipeBindings.ENGLISH, setOf("z.down\thome")).commit()
-        val zh = LetterSwipeBindings.load(app, english = false)
-        val en = LetterSwipeBindings.load(app, english = true)
-        assertTrue(LetterSwipeBindings.hasEditPreset(zh, reverse = false))
-        // 自己设过的方向不覆盖。
-        assertEquals("home", en["z.down"])
-        assertEquals("paste", en["v.down"])
-        assertFalse(prefs.contains(LetterSwipeBindings.LEGACY_ZXCV_KEY))
-    }
-
-    @Test fun oldSwitchReversedUsesUpSwipe() {
-        prefs.edit().putBoolean(LetterSwipeBindings.LEGACY_ZXCV_KEY, true).putBoolean("reverse_symbol_swipe", true).commit()
-        assertTrue(LetterSwipeBindings.hasEditPreset(LetterSwipeBindings.load(app, english = false), reverse = true))
-    }
-
     @Test fun withoutEditPresetRemovesOnlyPresetSlotsAndKeepsCustomBindings() {
         val mixed = LetterSwipeBindings.withEditPreset(
             mapOf("a.left" to "home", "z.up" to "text:@"),
@@ -61,11 +44,5 @@ class LetterSwipeEditPresetTest {
         val removed = LetterSwipeBindings.withoutEditPreset(mixed, reverse = false)
         assertFalse(LetterSwipeBindings.hasEditPreset(removed, reverse = false))
         assertEquals(mapOf("a.left" to "home", "z.up" to "text:@"), removed)
-    }
-
-    @Test fun oldSwitchOffAddsNothing() {
-        prefs.edit().putBoolean(LetterSwipeBindings.LEGACY_ZXCV_KEY, false).commit()
-        assertEquals(emptyMap<String, String>(), LetterSwipeBindings.load(app, english = false))
-        assertFalse(prefs.contains(LetterSwipeBindings.LEGACY_ZXCV_KEY))
     }
 }

@@ -60,7 +60,13 @@ internal fun Modifier.ctrlSymbolKeyGesture(
     val scope = rememberCoroutineScope()
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val hapticContext = androidx.compose.ui.platform.LocalContext.current
-    onGloballyPositioned { bounds = Rect(dragSpace.point(it), it.size.toSize()) }.pointerInput(targets) {
+    val underlayCovered = LocalKeyboardUnderlayCovered.current
+    val node = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    androidx.compose.runtime.LaunchedEffect(underlayCovered) {
+        if (underlayCovered) pressed(false)
+    }
+    onGloballyPositioned { node[0] = it; bounds = Rect(dragSpace.point(it), it.size.toSize()) }.pointerInput(targets, underlayCovered) {
+        if (underlayCovered) return@pointerInput
         // 不使用 awaitEachGesture：长按打开符号覆盖层时主键盘会被 PlaceOnlyWhen 立即摘离，
         // 手指抬起事件会落到符号层而不会回到本节点；awaitEachGesture 末尾的 awaitAllPointersUp()
         // 会把返回键盘后的下一次按下吞掉。直接循环 awaitFirstDown 即可在返回后立刻响应新按下。
@@ -69,34 +75,24 @@ internal fun Modifier.ctrlSymbolKeyGesture(
                 // 先于键帽自己的手势拿到按下（Initial），键帽只负责画。
                 val first = awaitFirstDown(pass = PointerEventPass.Initial)
                 first.consume()
+                // 按下这一刻现量键的位置（同 [LiveBounds]），拖线起点和键区用同一刻的坐标。
+                node[0]?.takeIf { it.isAttached }?.let { bounds = Rect(dragSpace.point(it), it.size.toSize()) }
                 pressed(true)
                 down()
-                targets.beginCtrl { shortcut(it) }
+                val ctrlOwnerToken = Any()
+                targets.beginCtrl(ctrlOwnerToken) { shortcut(it) }
                 val hasLongPress = longPress != null
                 val longPressMs = if (hasLongPress) minOf(hold, 400L) else hold
-                val longPressDeadline = android.os.SystemClock.uptimeMillis() + longPressMs
                 var dragged = false
                 var longPressFired = false
                 var tap = false
                 val faces = scope.launch {
                     delay(hold)
-                    if (!longPressFired) targets.showCtrlFaces()
+                    targets.showCtrlFaces()
                 }
                 try {
                     while (true) {
-                        val event = if (hasLongPress && !dragged && !targets.ctrlUsed) {
-                            val remaining = (longPressDeadline - android.os.SystemClock.uptimeMillis()).coerceAtLeast(1L)
-                            withTimeoutOrNull(remaining) { awaitPointerEvent(PointerEventPass.Initial) }
-                        } else {
-                            awaitPointerEvent(PointerEventPass.Initial)
-                        }
-                        if (event == null) {
-                            if (!dragged && !targets.ctrlUsed) {
-                                longPressFired = true
-                                break
-                            }
-                            continue
-                        }
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == first.id } ?: break
                         change.consume()
                         val pointer = bounds.topLeft + change.position
@@ -104,17 +100,22 @@ internal fun Modifier.ctrlSymbolKeyGesture(
                             (change.position - first.position).getDistance() > viewConfiguration.touchSlop
                         val target = if (dragged) targets.move(bounds, pointer) else null
                         if (!change.pressed) {
-                            if (dragged) target?.ctrl?.let(shortcut)
-                            else if (!targets.ctrlUsed) {
+                            if (dragged) {
+                                target?.ctrl?.let(shortcut)
+                            } else if (!targets.ctrlUsed) {
                                 val elapsed = change.uptimeMillis - first.uptimeMillis
-                                if (elapsed < hold) tap = true
+                                if (hasLongPress && elapsed >= longPressMs) {
+                                    longPressFired = true
+                                } else if (elapsed < hold) {
+                                    tap = true
+                                }
                             }
                             break
                         }
                     }
                 } finally {
                     faces.cancel()
-                    targets.finish()
+                    targets.finishCtrl(ctrlOwnerToken)
                     pressed(false)
                 }
                 if (longPressFired) {
@@ -192,6 +193,10 @@ internal fun CtrlSymbolKeyButton(
     styleKeyIdOverride: String = "symbol",
 ) {
     var pressed by remember { mutableStateOf(false) }
+    val underlayCovered = LocalKeyboardUnderlayCovered.current
+    androidx.compose.runtime.LaunchedEffect(underlayCovered) {
+        if (underlayCovered) pressed = false
+    }
     // 键帽的 KeyButton 不接手势（由 ctrlSymbolKeyGesture 接），松手的「按键抬起震动」在这里给（用户 11-23）。
     val release by rememberUpdatedState(keyReleaseOrShared(null, hasPressFeedback = true))
     KeyButton(
@@ -208,6 +213,7 @@ internal fun CtrlSymbolKeyButton(
         shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,
         externalPressed = pressed,
+        ownGestureEnabled = false,
         styleKeyIdOverride = styleKeyIdOverride,
     )
 }

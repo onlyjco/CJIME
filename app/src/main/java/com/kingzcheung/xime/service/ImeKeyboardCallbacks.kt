@@ -11,6 +11,8 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.KeyboardHeightProfiles
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.DeleteDragSession
+import com.kingzcheung.xime.ui.keyboard.DeleteHoldSession
+import com.kingzcheung.xime.ui.keyboard.UndoCallbacks
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
 import com.kingzcheung.xime.util.FileLogger
 import kotlin.math.abs
@@ -60,7 +62,7 @@ internal fun rememberImeKeyboardCallbacks(
         KeyboardCallbacks(
             startDeleteDrag = {
                 val generation = service.beginDeleteDrag()
-                val clearSentence = service.keyboardCallbacks?.onSentenceHorizontalDelete
+                val clearSentence = service.compositionEditHost.sentenceHorizontalDeleteHandler()
                 val clearRadical = service.uiState.value.isRadicalLookupMode && service.schemaController.hasRadicalInput()
                 val move = when {
                     clearSentence != null -> {
@@ -91,6 +93,15 @@ internal fun rememberImeKeyboardCallbacks(
                 }
                 DeleteDragSession(move) { service.finishDeleteDrag(generation) }
             },
+            undo = UndoCallbacks(
+                startDeleteHold = {
+                    val held = ImeHeldBackspace(service, state.inputSessionId)
+                    held.start()
+                    DeleteHoldSession(held::finish)
+                },
+                onUndoForget = { service.keyRouter.undoForgetCandidate() },
+                onToggleAuxCode = { service.keyRouter.toggleAuxCode() },
+            ),
             isDeleteDragging = { service.deleteDragActive.value },
             onLetterNeighbors = { schema, encoded -> service.keyRouter.letterNeighbors = schema to encoded },
             onGlideWord = service.keyRouter::commitGlideWord,
@@ -114,11 +125,7 @@ internal fun rememberImeKeyboardCallbacks(
                     ?: null.also { service.noteInputDropped("t9_no_ticket") }
             },
             captureInputContext = service.keyRouter::captureInputContext,
-            t9LeftContext = {
-                if (service.candidateState.value.inputText.isNotEmpty() || service.t9PartialSegments.isNotEmpty() ||
-                    service.isSecretEditor()) null
-                else runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
-            },
+            t9LeftContext = service::t9LeftContext,
             t9GlideComposition = {
                 // 九键的 inputText 是回显的拼音，数字要看引擎原始输入；组合已清空时不用上一次的。
                 if (service.t9PartialSegments.isNotEmpty() || service.candidateState.value.inputText.isEmpty()) ""
@@ -165,7 +172,7 @@ internal fun rememberImeKeyboardCallbacks(
                     return@keyPress
                 }
                 val preeditKey = if (isShifted && key.length == 1 && key[0] in 'a'..'z') key.uppercase() else key
-                if (service.keyboardCallbacks?.onPreeditKeyInput?.invoke(preeditKey) != true) {
+                if (!service.compositionEditHost.handleKeyInput(preeditKey)) {
                     val numberPanel = service.keyboardViewModel.keyboardState.value is com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState.Number
                     val separator = key == "'" && service.candidateState.value.isComposing && !service.uiState.value.isAsciiMode
                     // 微软双拼的 ing 在分号上：分号键交给按键队列，打字中送进 Rime 组码，没在打字时照旧按标点上屏（见 ImeKeyRouter）。
@@ -230,12 +237,23 @@ internal fun rememberImeKeyboardCallbacks(
                 service.keyRouter.selectAssociation(index)
             },
             canForgetAssociation = { word ->
-                com.kingzcheung.xime.settings.EnglishWordMemory.contains(
-                    com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service), word
-                )
+                val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
+                val state = service.candidateState.value
+                val ui = service.uiState.value
+                val englishAssoc = !EmailSuffixes.isSuggestionList(state.associationCandidates) &&
+                    !state.isDigitPhraseList && !state.isDeletionRecovery &&
+                    (state.pendingEnglishText.isNotEmpty() || ui.isAsciiMode || ui.inputProfile.typesLettersDirectly)
+                com.kingzcheung.xime.settings.EnglishWordMemory.contains(rimeDir, word) ||
+                    (englishAssoc && com.kingzcheung.xime.settings.EnglishWordMemory.isDemotable(word))
             },
             onAssociationDelete = { word ->
                 service.keyRouter.deleteEnglishAssociation(word)
+            },
+            englishAssociationPinPlaces = { word ->
+                service.keyRouter.englishAssociationPinPlaces(word)
+            },
+            onEnglishAssociationPin = { word, place ->
+                service.keyRouter.pinEnglishAssociation(word, place)
             },
             onClearAssociation = {
                 service.predictionManager.invalidatePendingPredictions()
@@ -264,6 +282,8 @@ internal fun rememberImeKeyboardCallbacks(
                         candidates = emptyList(),
                         candidateComments = emptyList(),
                         isShowingRecentClipboard = false,
+                        clipboardExtractedCount = 0,
+                        clipboardDualItems = false,
                         clipboardImage = null,
                     )
                 }
@@ -345,20 +365,42 @@ internal fun rememberImeKeyboardCallbacks(
                 }.onFailure { android.widget.Toast.makeText(service, "没有可接收图片的应用", android.widget.Toast.LENGTH_SHORT).show() }
             },
             onClipboardPullRemote = { service.clipboardSyncBridge?.pullOnce() },
-            // 角标、长按、空格两侧标点键和符号面板上屏的符号：第三方方案把它当编码键时同样先交给 Rime（#87）。
-            // 雾凇 26 键打着 Unicode 码（U26）时角标、长按的数字也接进编码（U2603 → ☃）。
+            // 角标、长按、空格两侧标点键和符号面板上屏的符号：
+            // 1) 中文拼音/双拼组码期间输入的半角 ' 统一走 Rime 分词（不论内置/外部方案或所在键位，且不被「标点上屏首选」截断）；
+            // 2) 第三方方案字母表里的编码键先交给 Rime（#87）；
+            // 3) 雾凇 26 键打着 Unicode 码（U26）时角标、长按的数字也接进编码（U2603 → ☃）。
             onCommitText = { text ->
                 if (service.inputReadiness.ticket() != null) {
-                    val schemeCode = if (numberPanelShown(service)) null else service.keyRouter.schemeCodeKey(text)
-                    if (schemeCode != null) service.keyRouter.handleKeyPress(schemeCode, false)
-                    else if (!numberPanelShown(service) && service.keyRouter.unicodeCodeDigit(text)) service.keyRouter.handleKeyPress(text, false)
+                    val numberPanel = numberPanelShown(service)
+                    val pinyinSeparator = !numberPanel &&
+                        text == com.kingzcheung.xime.ui.keyboard.SYLLABLE_SEPARATOR &&
+                        service.candidateState.value.isComposing &&
+                        com.kingzcheung.xime.ui.keyboard.syllableSplitActive(
+                            setting = true,
+                            ascii = service.uiState.value.isAsciiMode,
+                            profile = service.uiState.value.inputProfile,
+                        )
+                    val schemeCode = if (numberPanel) null else service.keyRouter.schemeCodeKey(text)
+                    if (pinyinSeparator) service.keyRouter.handleKeyPress(com.kingzcheung.xime.ui.keyboard.SYLLABLE_SEPARATOR, false)
+                    else if (schemeCode != null) service.keyRouter.handleKeyPress(schemeCode, false)
+                    else if (!numberPanel && service.keyRouter.unicodeCodeDigit(text)) service.keyRouter.handleKeyPress(text, false)
                     else service.textCommit.commitLiteralText(text)
                 }
             },
             onCommitExactText = { text ->
                 if (service.inputReadiness.ticket() != null) {
-                    val schemeCode = if (numberPanelShown(service)) null else service.keyRouter.schemeCodeKey(text)
-                    if (schemeCode != null) service.keyRouter.handleKeyPress(schemeCode, false)
+                    val numberPanel = numberPanelShown(service)
+                    val pinyinSeparator = !numberPanel &&
+                        text == com.kingzcheung.xime.ui.keyboard.SYLLABLE_SEPARATOR &&
+                        service.candidateState.value.isComposing &&
+                        com.kingzcheung.xime.ui.keyboard.syllableSplitActive(
+                            setting = true,
+                            ascii = service.uiState.value.isAsciiMode,
+                            profile = service.uiState.value.inputProfile,
+                        )
+                    val schemeCode = if (numberPanel) null else service.keyRouter.schemeCodeKey(text)
+                    if (pinyinSeparator) service.keyRouter.handleKeyPress(com.kingzcheung.xime.ui.keyboard.SYLLABLE_SEPARATOR, false)
+                    else if (schemeCode != null) service.keyRouter.handleKeyPress(schemeCode, false)
                     else service.textCommit.commitLiteralText(text, preserveWidth = true)
                 }
             },
@@ -514,6 +556,10 @@ internal fun rememberImeKeyboardCallbacks(
                 val state = service.uiState.value
                 if (state.isVoiceMode && state.voiceSticky) service.endVoiceSession()
             },
+            onVoiceHoldEndAutoSend = { autoSend ->
+                val state = service.uiState.value
+                if (state.isVoiceMode && state.voiceSticky) service.endVoiceSession(autoSend = autoSend)
+            },
             onVoiceHoldCancel = {
                 // 按住空格说话上滑后松手：停麦，这次说的字撤掉，不上屏。
                 val state = service.uiState.value
@@ -524,6 +570,35 @@ internal fun rememberImeKeyboardCallbacks(
             },
             onVoiceContinuousLock = {
                 service.enableTemporaryVoiceContinuous()
+            },
+            onFloatingVoicePadChange = { enabled ->
+                service.setFloatingVoicePadMode(enabled)
+            },
+            onFloatingVoicePadContinuousToggle = {
+                val state = service.uiState.value
+                if (state.isVoiceMode && state.voiceSticky) {
+                    service.endVoiceSession()
+                } else if (!state.isVoiceMode && !state.isSttEnabled) {
+                    android.widget.Toast.makeText(service, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
+                } else if (!state.isVoiceMode && !service.editorInputPolicy.field.blocksVoice) {
+                    service.enableTemporaryVoiceContinuous()
+                    service.beginVoiceSessionTracking()
+                    service.feedbackManager.playKeySound("voice_start")
+                    TerminalEditor.voiceActive = true
+                    service.endComposingInputBox()
+                    service.uiState.value = service.uiState.value.copy(
+                        isVoiceMode = true,
+                        voiceSticky = true,
+                        voiceButtonState = VoiceButtonState(bottomActive = true),
+                        voiceRecognizedText = ""
+                    )
+                    service.voiceRecordingStarted = true
+                    service.voiceRecognitionHandler.startDelayedPreStart(0)
+                    service.voiceRecognitionHandler.startRecognition()
+                }
+            },
+            onFloatingVoicePadTouchRegionsChanged = { rects ->
+                service.updateFloatingVoicePadTouchRegions(rects)
             },
             onPageDown = { service.keyRouter.pageDown() },
             onPageUp = { service.keyRouter.pageUp() },
@@ -551,8 +626,9 @@ internal fun rememberImeKeyboardCallbacks(
             },
             onExtendCandidateStrip = { service.extendCandidateStrip() },
             onSingleCharFilterOn = { service.loadSingleCharacterCandidates() },
+            onSyncCompositionEditHost = service.compositionEditHost::attach,
             onCursorMove = { direction ->
-                if (service.keyboardCallbacks?.onPreeditCursorMove?.invoke("preedit_cursor:$direction") == true) {
+                if (service.compositionEditHost.handleCursorMove("preedit_cursor:$direction")) {
                     service.feedbackManager.cursorStepFeedback(view)
                 } else service.schemaController.moveEditorCursor(direction, spaceCursorSelecting(service)) {
                     service.feedbackManager.cursorStepFeedback(view)
@@ -560,7 +636,7 @@ internal fun rememberImeKeyboardCallbacks(
             },
             onCursorMoveVertical = { steps ->
                 val edge = if (steps < 0) "start" else "end"
-                if (service.keyboardCallbacks?.onPreeditCursorMove?.invoke("preedit_cursor:$edge") != true)
+                if (!service.compositionEditHost.handleCursorMove("preedit_cursor:$edge"))
                     service.schemaController.moveEditorCursorVertical(steps, spaceCursorSelecting(service)) {
                         service.feedbackManager.cursorStepFeedback(view)
                     }
@@ -575,7 +651,7 @@ internal fun rememberImeKeyboardCallbacks(
             },
             onOpenToolPanel = { pluginId -> service.openToolPanel(pluginId) },
             onToolPanelClose = { service.closeToolPanel() },
-            onToolPanelItemClick = { item -> service.commitToolPanelItem(item.text) },
+            onToolPanelItemClick = { item -> service.commitToolPanelItem(item) },
             onToolPanelAction = { actionId -> service.dispatchToolPanelAction(actionId) },
             onToolPanelQuickOptions = { pluginId -> service.toolPanelQuickOptions(pluginId) },
             onToolPanelQuickSelect = { pluginId, key, option -> service.toolPanelQuickSelect(pluginId, key, option) },
@@ -584,6 +660,9 @@ internal fun rememberImeKeyboardCallbacks(
             onClipboardTranslate = { text -> service.translateClipboardText(text) },
             clipboardTranslateAvailable = { service.clipboardTranslatePluginId() != null },
             onClipboardSearchClose = { service.closeClipboardSearch(openBoard = true) },
+            onClipboardSearchSplit = { text ->
+                service.openSplitFromClipboardSearch(text)
+            },
             onClipboardSearchSubmit = { service.submitClipboardSearch() },
             onClipboardSearchSelect = { text -> service.selectClipboardSearchResult(text) },
             onClipboardSearchImageSelect = { image ->
@@ -599,6 +678,7 @@ internal fun rememberImeKeyboardCallbacks(
                     if (focused) service.setLiveBarFocus(true)
                 } else {
                     service.uiState.value = ui.copy(toolPanelInputFocused = ui.toolPanelFocusAfter(focused))
+                    service.syncInputTargetGeneration()
                 }
             },
             onKeyboardModeChange = { chineseMode ->
@@ -701,26 +781,7 @@ internal fun rememberImeKeyboardCallbacks(
                     }
                 }
             },
-            onT9RightCommitUndone = { count ->
-                // 右侧候选的 partial commit 只存在于输入法状态的 t9PartialSegments：
-                // 候选栏模式只在候选栏显示，输入框模式写在 composing 区里，**都没有写入正文**。
-                // 历史实现把 C++ 的"撤销段数"当成正文字符数调用 deleteBeforeCursor(count)，
-                // 直接把光标前的正文删掉（2026-09-25 真机实证：选词后退格删掉正文）。
-                if (TerminalEditor.inputTextLocation(service)
-                    == SettingsPreferences.INPUT_TEXT_INPUT_BOX) {
-                    service.endComposingInputBox()
-                }
-                // 只回滚输入法自己的段状态：count 是段数，不是字符数。
-                val removed = service.t9PartialSegments.rollbackPartialSegments(count)
-                // Partial selections have not been learned. Undo must never delete a user phrase.
-                if (removed.isNotEmpty()) {
-                    service.uiState.value = service.uiState.value.copy(
-                        t9RightCandidateSelectedCount =
-                            (service.uiState.value.t9RightCandidateSelectedCount - removed.size).coerceAtLeast(0L),
-                        t9SelectedCandidatePinyin = ""
-                    )
-                }
-            },
+            onT9RightCommitUndone = service::handleT9RightCommitUndone,
             onT9RefreshComposition = { composition, injections ->
                 // composition 由 T9 控制器在 flush 后一次取回并传入，
                 // 避免在此再次 getComposition 造成重复 JNI 往返。
@@ -751,10 +812,30 @@ internal fun rememberImeKeyboardCallbacks(
                 // Overlay 渲染为全屏 clickable Box（吞点击），若不退出，表单会被
                 // 盖在其下——可见但关闭按钮等点击全部失效（openQuickSend 统一处理）。
                 // The floating editor reuses IME input without adding height to the keyboard.
-                service.openQuickSend()
+                service.openQuickSend(kind = QuickSendDraftKind.CLIPBOARD_ADD, returnToFavorites = false)
+            },
+            onShowFavoriteAddForm = { returnToFavorites ->
+                service.openQuickSend(kind = QuickSendDraftKind.FAVORITE_ADD, returnToFavorites = returnToFavorites)
             },
             // 同 onShowQuickSendForm：编辑入口在剪贴板面板内，先退出 Overlay 防表单被盖
-            onQuickSendEditItem = { id, text, code -> service.openQuickSend(itemId = id, text = text, code = code) },
+            onQuickSendEditItem = { id, text, code ->
+                service.openQuickSend(
+                    itemId = id,
+                    text = text,
+                    code = code,
+                    kind = QuickSendDraftKind.CLIPBOARD_EDIT,
+                    returnToFavorites = false,
+                )
+            },
+            onEditFavoriteTextItem = { id, text, code ->
+                service.openQuickSend(
+                    itemId = id,
+                    text = text,
+                    code = code,
+                    kind = QuickSendDraftKind.FAVORITE_EDIT,
+                    returnToFavorites = true,
+                )
+            },
             canEditEnglishWord = { word ->
                 com.kingzcheung.xime.settings.EnglishWordMemory.isEditableCandidate(word) &&
                     (supportsEnglishMemorySchema(service.uiState.value.currentSchemaId) ||
@@ -773,21 +854,27 @@ internal fun rememberImeKeyboardCallbacks(
                 }
                 res
             },
-            onReviewOcrText = { text -> service.openQuickSend(text = text, ocr = true) },
+            onReviewOcrText = { text ->
+                service.openQuickSend(text = text, ocr = true, kind = QuickSendDraftKind.OCR, returnToFavorites = false)
+            },
             onHideQuickSendForm = {
                 android.util.Log.d("QuickSendForm", "onHideQuickSendForm invoked")
-                val wasEnglishWord = service.uiState.value.quickSendEditingEnglishWord != null
+                val current = service.uiState.value
+                val wasEnglishWord = current.quickSendEditingEnglishWord != null
+                val returnToFavorites = current.quickSendReturnToFavorites
                 service.closeQuickSend()
                 if (!wasEnglishWord) {
-                    service.keyboardViewModel.showOverlay(OverlayRoute.Clipboard(0))
+                    service.keyboardViewModel.showOverlay(OverlayRoute.Clipboard(0, favorites = returnToFavorites))
                 }
             },
             // 关闭表单时由 closeQuickSend 统一还原回车键。
             onQuickSendFormFocusChange = { focused: Boolean ->
                 service.uiState.value = QuickSendTransitions.textFocus(service.uiState.value, focused)
+                service.syncInputTargetGeneration()
             },
             onQuickSendCodeFocusChange = { focused: Boolean ->
                 service.uiState.value = QuickSendTransitions.codeFocus(service.uiState.value, focused)
+                service.syncInputTargetGeneration()
             },
         )
     }

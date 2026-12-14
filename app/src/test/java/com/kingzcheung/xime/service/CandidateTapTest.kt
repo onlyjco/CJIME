@@ -74,4 +74,65 @@ class CandidateTapTest {
         assertNull(old.updatedTapIndex(moved.copy(candidateActions = listOf(
             CandidateAction.engine(0), CandidateAction.plugin("你"))), 0, false, 8))
     }
+
+    @Test fun spaceAfterOmissionRefinementRelocatesOrCommitsTopInsteadOfDropping() {
+        val relocated = resolveSelectionRevisionPlan(
+            snapshot = old, index = 0, expanded = false, isT9 = false,
+            fromTap = false, fromSpace = true, refinedRevision = 8L,
+            isRevisionCurrent = { it == 8L },
+            relocateRefined = { 1 },
+            readLiveResult = { error("should not read live result when refined revision is current") },
+        )
+        assertEquals(SelectionRevisionPlan.Refined(8L, globalIndex = 1, fellBackToTop = false), relocated)
+
+        val fallbackTop = resolveSelectionRevisionPlan(
+            snapshot = old, index = 0, expanded = false, isT9 = false,
+            fromTap = false, fromSpace = true, refinedRevision = 8L,
+            isRevisionCurrent = { it == 8L },
+            relocateRefined = { null },
+            readLiveResult = { error("should not read live result when refined revision is current") },
+        )
+        assertEquals(SelectionRevisionPlan.Refined(8L, globalIndex = 0, fellBackToTop = true), fallbackTop)
+
+        // 点选仍然严格保所见即所得：词不在重排菜单里时必须丢弃，不能擅自上屏 0 号词。
+        val droppedTap = resolveSelectionRevisionPlan(
+            snapshot = old, index = 0, expanded = false, isT9 = false,
+            fromTap = true, fromSpace = false, refinedRevision = 8L,
+            isRevisionCurrent = { it == 8L },
+            relocateRefined = { null },
+            readLiveResult = { null },
+        )
+        assertEquals(SelectionRevisionPlan.Dropped, droppedTap)
+    }
+
+    @Test fun spaceWithLaggedRevisionFallsBackToLiveEngineForNonT9Only() {
+        val live = com.kingzcheung.xime.rime.RimeProcessResult(
+            processed = true,
+            committedText = "",
+            inputText = "zongzhi",
+            preeditText = "zong'zhi",
+            candidates = arrayOf(RimeCandidate("总之", "zong zhi"), RimeCandidate("种植", "zhong zhi")),
+            isAsciiMode = false,
+            hasNextPage = false,
+            hasPrevPage = false,
+            engineRevision = 12L,
+        )
+        val nonT9Plan = resolveSelectionRevisionPlan(
+            snapshot = old, index = 0, expanded = false, isT9 = false,
+            fromTap = false, fromSpace = true, refinedRevision = null,
+            isRevisionCurrent = { it == 12L },
+            relocateRefined = { null },
+            readLiveResult = { live },
+        )
+        assertEquals(SelectionRevisionPlan.LiveFallback(live), nonT9Plan)
+
+        val t9Plan = resolveSelectionRevisionPlan(
+            snapshot = old, index = 0, expanded = false, isT9 = true,
+            fromTap = false, fromSpace = true, refinedRevision = null,
+            isRevisionCurrent = { it == 12L },
+            relocateRefined = { null },
+            readLiveResult = { live },
+        )
+        assertEquals(SelectionRevisionPlan.Dropped, t9Plan)
+    }
 }

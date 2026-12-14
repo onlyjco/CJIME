@@ -161,10 +161,6 @@ fun KeyboardLayout(
     // Shared physical frame and bottom-row spacing for 14/26 keys. The paired
     // alphabet keys still occupy their own five-column rows inside that frame.
     val fourteenKey = !isAsciiMode && uiState.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
-    // 逗号键分词（默认关）：中文全拼、双拼时标点键多一个 ' 角标，字母键角标里的 ' 打拼音时也是分词。
-    val syllableSplit = syllableSplitActive(LocalKeyboardInputPreferences.current.syllableSplitKey, isAsciiMode, uiState.inputProfile)
-    // 英文和西、德、法、意语：同一个开关让标点键多一个 ' 角标，打单词时它接进词里（what's），见 apostropheSplitActive。
-    val apostropheKey = apostropheSplitActive(LocalKeyboardInputPreferences.current.syllableSplitKey, isAsciiMode, uiState.inputProfile)
     // Shift 键分词（默认关）：同样只管中文全拼、双拼；关着时 Shift 键原样不动。
     val shiftSplit = syllableSplitActive(LocalKeyboardInputPreferences.current.shiftSyllableSplit, isAsciiMode, uiState.inputProfile)
     // 英文和西、德、法、意语：打单词时 Shift 键写 '，点一下打撇号（what's）；没在打词时照旧是 Shift。
@@ -191,16 +187,8 @@ fun KeyboardLayout(
         candidateState != null) remember(candidateState) {
         androidx.compose.runtime.derivedStateOf { awaitsDoublePinyinFinal(candidateState.value.inputText) }
     } else null
-    // 双拼辅助码（双拼方案 › 辅助码，默认关）：打拼音时 Shift 键变成「辅」，点它再打形码筛候选。
-    // 只认补丁真写进当前方案的（RimeEngine.auxCodeActive，按键队列第一键就读到），14 键、合并键布局没有。
-    val auxOnShift = if (LocalKeyboardInputPreferences.current.doublePinyinAuxCode && doublePinyin && !isAsciiMode &&
-        !fourteenKey && candidateState != null) remember(candidateState, uiState.currentSchemaId) {
-        androidx.compose.runtime.derivedStateOf {
-            val input = candidateState.value.inputText
-            auxCodeKeyShown(input, ingOnShift?.value == true) && com.kingzcheung.xime.rime.RimeEngine.isInitialized() &&
-                com.kingzcheung.xime.rime.RimeEngine.getInstance().auxCodeActive(uiState.currentSchemaId)
-        }
-    } else null
+    // 双拼辅助码入口已统一移至候选栏右侧「辅」按钮（见 auxCodeChipShown），不再抢占 Shift 键，与 Shift 分词/大写共存。
+    val auxOnShift: androidx.compose.runtime.State<Boolean>? = null
     // 注音（大千）：11 列，下面三行 10 键缩进半键，没有 Shift，删除键在第四行末尾。
     val zhuyin = !isAsciiMode && uiState.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.ZHUYIN
     // 数字行（默认关）：字母上方一排，键和顺序在「按键符号 → 数字行」里改；注音不加（见 [numberRowShown]）。
@@ -234,16 +222,18 @@ fun KeyboardLayout(
     val keyLabelPrefs = LocalKeyboardInputPreferences.current.let {
         it.copy(uppercaseKeyLabels = letterLabelsUppercase(it, isAsciiMode, uiState.inputProfile))
     }
+    val spacingColumns = letterKeyboardColumns(keyRows, fourteenKey)
+    val spacingPolicy = if (spacingColumns <= 7f) KeyVisualPolicy.FourteenKey else KeyVisualPolicy.Qwerty
     // 分体两半贴住左右边：不套用居中的键宽上限。
     CompositionLocalProvider(LocalKeyboardExplicitWidth provides (LocalKeyboardExplicitWidth.current || splitKeyboard),
         LocalDoublePinyinKeyHints provides dpKeyHints, LocalKeyboardInputPreferences provides keyLabelPrefs) {
     KeyboardKeySpacingScope(Modifier.fillMaxSize(),
-        columns = letterKeyboardColumns(keyRows, fourteenKey),
+        columns = spacingColumns,
         // 数字行和字母行共用键盘高度：多一排就按多出的份数算每排高度，键高与纵缝跟着变。
         rows = 4f + numberRowWeight,
         widthFraction = if (splitKeyboard) SplitKeyboardGeometry.keyWidthFraction(
             maxWidth.value, splitGapFraction, splitGutterDp) else 1f,
-        policy = KeyVisualPolicy.Qwerty,
+        policy = spacingPolicy,
         allowShrink = uiState.isFloatingMode,
         applyGutter = true,
         growthSpacing = KeysConfigHelper.getKeyboardKeyConfig().spacingFor("qwerty"),
@@ -285,8 +275,10 @@ fun KeyboardLayout(
         SplitKeyboardGeometry.splitStraddlingPairs(keyRows[2], letterSideKeyWeight),
     ) + keyRows.drop(3) else keyRows
     // 按住 !@# 当 Ctrl：俄、韩语键盘的字母键按位置发 26 键同一格的 Ctrl+字母（用户 11-17）。
+    // 键区节点跨方案、中英切换保留：换新的 shiftSlideTargets 不等布局回调就知道键区在哪。
+    val keyboardArea = remember { KeyboardArea() }
     val shiftSlideTargets = remember(uiState.currentSchemaId, isAsciiMode) {
-        ShiftSlideTargets(ctrlLetterOf = KeysConfigHelper::ctrlLetter)
+        ShiftSlideTargets(ctrlLetterOf = KeysConfigHelper::ctrlLetter, area = keyboardArea)
     }
     val dragSpace = LocalKeyDragSpace.current
     val shiftMode by viewModel.shiftMode.collectAsStateWithLifecycle()
@@ -330,20 +322,30 @@ fun KeyboardLayout(
     val context = LocalContext.current
     val kbColors = KeysConfigHelper.getKeyboardColors()
     val longToColor: (Long) -> Color = { if (it > 0xFFFFFF) Color(it) else Color(0xFF000000 or it) }
-    val keyboardBackgroundColor = KeyboardThemes.getKeyboardBackgroundColor(uiState.themeId, uiState.isDarkTheme)
+    val activePalette = com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current
+    val keyboardBackgroundColor = activePalette?.background
+        ?: KeyboardThemes.getKeyboardBackgroundColor(uiState.themeId, uiState.isDarkTheme)
     val themeScheme = KeyboardThemes.getRenderingScheme(uiState.themeId)
-    val themeSpecialKeyColor = KeyboardThemes.getSpecialKeyColor(uiState.themeId, uiState.isDarkTheme)
-    val keyBackgroundColor = KeyboardThemes.getKeyBgColorOverride(uiState.themeId, uiState.isDarkTheme)
+    val themeSpecialKeyColor = activePalette?.function
+        ?: KeyboardThemes.getSpecialKeyColor(uiState.themeId, uiState.isDarkTheme)
+    val keyBackgroundColor = activePalette?.key
+        ?: KeyboardThemes.getKeyBgColorOverride(uiState.themeId, uiState.isDarkTheme)
         ?: if (uiState.isDarkTheme) longToColor(kbColors.keyBgColorDark) else longToColor(kbColors.keyBgColor)
-    val keyTextColor = KeyboardThemes.getKeyTextColorOverride(uiState.themeId, uiState.isDarkTheme)
+    val keyTextColor = activePalette?.text
+        ?: KeyboardThemes.getKeyTextColorOverride(uiState.themeId, uiState.isDarkTheme)
         ?: if (uiState.isDarkTheme) longToColor(kbColors.keyTextColorDark) else longToColor(kbColors.keyTextColor)
-    val specialKeyBackgroundColor = com.kingzcheung.xime.ui.theme.resolvedSpecialKeyColor(
-        themeScheme, uiState.isDarkTheme,
-        (if (uiState.isDarkTheme) kbColors.specialKeyBgColorDark else kbColors.specialKeyBgColor)?.let(longToColor)
-    )
-    val specialKeyTextColor = if (uiState.isDarkTheme) Color.White
+    val specialKeyBackgroundColor = activePalette?.function
+        ?: com.kingzcheung.xime.ui.theme.resolvedSpecialKeyColor(
+            themeScheme, uiState.isDarkTheme,
+            (if (uiState.isDarkTheme) kbColors.specialKeyBgColorDark else kbColors.specialKeyBgColor)?.let(longToColor)
+        )
+    val specialKeyTextColor = activePalette?.functionText
+        ?: if (uiState.isDarkTheme) Color.White
         else KeyboardThemes.getSpecialKeyTextColor(uiState.themeId, false)
-    val bubbleBgColor = if (uiState.isDarkTheme) themeScheme.specialKeyDark
+    val enterKeyBackgroundColor = activePalette?.enter
+        ?: KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme)
+    val bubbleBgColor = activePalette?.function
+        ?: if (uiState.isDarkTheme) themeScheme.specialKeyDark
         else themeScheme.specialKeyLight
     val kbShadow = KeysConfigHelper.getKeyboardShadow()
     val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
@@ -359,11 +361,11 @@ fun KeyboardLayout(
     val onKeyPressDown = callbacks.onKeyPressDown
     val onKeyRelease = callbacks.onKeyRelease
     val onVoiceModeChange = callbacks.onVoiceModeChange
-    // 逗号键分词开着时，角标上屏的 ' 改走按键：打拼音时是分词，没在打拼音时照旧上屏 '。关着时原样不动。
-    val onCommitText: ((String) -> Unit)? = remember<((String) -> Unit)?>(callbacks.onCommitText, onKeyPress, syllableSplit) {
-        val commit = callbacks.onCommitText
-        if (!syllableSplit || commit == null) commit
-        else { text: String -> if (cornerTypesSeparator(true, text)) onKeyPress(SYLLABLE_SEPARATOR) else commit(text) }
+    val preserveEnglishCorners = isAsciiMode || uiState.inputProfile.language.typesLettersDirectly
+    val onCommitText: ((String) -> Unit)? = if (preserveEnglishCorners) {
+        callbacks.onCommitExactText ?: callbacks.onCommitText
+    } else {
+        callbacks.onCommitText
     }
     val onGestureAction: (GestureAction, String) -> Unit = { action, value ->
         when (action) {
@@ -451,12 +453,16 @@ fun KeyboardLayout(
     // 写出现在抬手会出的词；同一时间只算一个，抬手时作废没算完的，不拖慢抬手后的识别。
     val glidePreviewOn = glideEnabled && glidePrefs.glidePreview
     val glidePreview = remember { GlidePreviewJob() }
+    val currentHasCustomLetterWidth by rememberUpdatedState(
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.hasCustomLetterWidth
+    )
     val onGlideProgress: ((() -> Triple<FloatArray, FloatArray, LongArray>) -> Unit)? = if (!glidePreviewOn) null else progress@{ points ->
         val gesture = glideTrail.gesture
         if (glidePreview.gesture != gesture) {
             glidePreview.start(gesture)
             glidePreview.english = if (chineseGlide) null else runCatching { callbacks.glidePreviewer?.invoke() }.getOrNull()
             glidePreview.left = if (chineseGlide) runCatching { callbacks.t9LeftContext() }.getOrNull() else null
+            glidePreview.customWidths = if (chineseGlide) currentHasCustomLetterWidth else false
         }
         glidePreview.points = points
         if (glidePreview.job?.isActive == true) { glidePreview.moved = true; return@progress }
@@ -483,8 +489,7 @@ fun KeyboardLayout(
                     continue
                 }
                 glidePreview.lastDecodeArcLen = arcLen
-                val customWidths = com.kingzcheung.xime.settings.KeyCustomStyleStore.load(glideContext).hasCustomLetterWidth
-                val glideBucket = if (chinese) com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys, customWidths) else "p"
+                val glideBucket = if (chinese) com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys, glidePreview.customWidths) else "p"
                 val preview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     runCatching {
                         val keyboard = com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys)
@@ -566,7 +571,7 @@ fun KeyboardLayout(
         val tsSnapshot = if (chinese) glideTrail.lastTraceTs else LongArray(0)
         val personalLearning = chinese && glidePrefs.personalChineseGlideLearning
         val glideSchemaKey = if (chinese) (doublePinyin?.id ?: "pinyin") else ""
-        val customWidths = com.kingzcheung.xime.settings.KeyCustomStyleStore.load(glideContext).hasCustomLetterWidth
+        val customWidths = if (!chinese) false else if (glideTrail.gesture == glidePreview.gesture) glidePreview.customWidths else currentHasCustomLetterWidth
         val glideBucket = if (chinese) com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys, customWidths) else "p"
         glideScope.launch {
             var handedOff = false
@@ -679,9 +684,11 @@ fun KeyboardLayout(
     // 换了一块新键盘、收起符号页时，从刚才点的切换键扩开（用户 11-22，见 KeyGapLightHandoff）。
     KeyGapLightUncover(gapLight)
 
+    val activeSection = if (!isAsciiMode) KeysConfigHelper.mergedSectionForSchema(uiState.currentSchemaId) else null
     val layoutGeometryScope = when {
         letterLayout != null -> com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_CUSTOM
         fourteenKey -> com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_FOURTEEN
+        activeSection != null -> com.kingzcheung.xime.settings.KeyCustomStyleConfig.sectionScope(activeSection)
         else -> null
     }
     val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
@@ -699,12 +706,13 @@ fun KeyboardLayout(
         LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
         LocalLetterGlide provides glideEnabled,
         LocalKeyCornerRadius provides customKeyStyle.resolveCornerRadius(null, kbKey.cornerRadius.dp),
-        LocalEnterKeyColors provides KeyboardKeyColors(KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme), specialKeyTextColor),
+        LocalEnterKeyColors provides KeyboardKeyColors(enterKeyBackgroundColor, specialKeyTextColor),
         LocalFunctionKeyColors provides KeyboardKeyColors(specialKeyBackgroundColor, specialKeyTextColor),
         LocalKeyVisualPadding provides PaddingValues(
             horizontal = kbKey.spacingFor("qwerty").first?.dp ?: 2.dp,
             vertical = kbKey.spacingFor("qwerty").second?.dp ?: 2.dp,
         ),
+        LocalKeyboardPunctuation provides if (preserveEnglishCorners) null else LocalKeyboardPunctuation.current,
     ) {
     Box(
         modifier = bodyModifier
@@ -713,7 +721,7 @@ fun KeyboardLayout(
                 val width = coordinates.size.width.toFloat()
                 if (keyboardWidthPx != width) keyboardWidthPx = width
                 liveKeyboardBounds.coordinates = coordinates
-                shiftSlideTargets.keyboardBounds = dragSpace.bounds(coordinates)
+                shiftSlideTargets.track(coordinates, dragSpace)
             }
             // 轨迹原点与键位同用键盘卡片坐标（未旋转时与 boundsInRoot 相同），旋转的悬浮键盘滑行落在手指下的键。
             .glideTyping(glideEnabled, geometry, { shiftSlideTargets.keyboardBounds.topLeft }, glideTrail, onGlideTrace, onGlideProgress,
@@ -737,18 +745,37 @@ fun KeyboardLayout(
                 // first row and below the last letter row (five equal rows share the height).
                 val honeycombOverhang = if (honeycomb) (keyboardHeight - 8.dp) / 32 else 0.dp
 
-                // 删除键：26 键在第三行末尾，注音在第四行末尾。
+                // 删除键：26 键在第三行末尾，注音在第四行末尾。同步支持按住 Ctrl 另指点按与滑到删除键松手。
                 val deleteKey: @Composable (Modifier) -> Unit = { keyModifier ->
+                    val deleteTargetId = remember { Any() }
+                    var deleteBounds by remember { mutableStateOf(Rect.Zero) }
+                    val deleteCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+                        "delete", LocalKeyboardInputPreferences.current.ctrlBindings
+                    )
+                    val deleteCtrlEnabled = deleteCtrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
+                    val deleteCtrlLabel = if (shiftSlideTargets.ctrlFaces && deleteCtrlEnabled) {
+                        com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(deleteCtrlBinding)
+                    } else null
+                    DisposableEffect(shiftSlideTargets) { onDispose { shiftSlideTargets.remove(deleteTargetId) } }
+                    androidx.compose.runtime.SideEffect {
+                        if (deleteCtrlEnabled && deleteBounds != Rect.Zero) {
+                            shiftSlideTargets.putBackspace(deleteTargetId, deleteBounds)
+                        } else {
+                            shiftSlideTargets.remove(deleteTargetId)
+                        }
+                    }
                     SwipeableIconKeyButton(
                         icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
-                        onClick = { if (!shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
+                        onClick = { if (!(deleteCtrlEnabled && shiftSlideTargets.ctrlBackspace())) onKeyPress("delete") },
                         backgroundColor = specialKeyBackgroundColor,
                         iconColor = specialKeyTextColor,
                         modifier = keyModifier
-                            .fillMaxHeight().testTag("qwerty-delete-key").semantics { contentDescription = "删除" },
+                            .fillMaxHeight()
+                            .onGloballyPositioned { deleteBounds = dragSpace.bounds(it) }
+                            .testTag("qwerty-delete-key").semantics { contentDescription = "删除" },
                         swipeText = "清空",
                         onSwipe = { onKeyPress("clear_composition") },
-                        onLongClick = { if (!shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
+                        onLongClick = { if (!(deleteCtrlEnabled && shiftSlideTargets.ctrlBackspace())) onKeyPress("delete") },
                         onPress = { onKeyPressDown?.invoke("delete") },
                         onRelease = { onKeyRelease?.invoke("delete") },
                         followSymbolSwipeDirection = true,
@@ -768,6 +795,7 @@ fun KeyboardLayout(
                         shadowEnabled = shadowEnabled,
                         shadowElevation = shadowElevation,
                         shadowShapeRadius = shadowShapeRadius,
+                        ctrlFaceLabel = deleteCtrlLabel,
                     )
                 }
 
@@ -861,8 +889,11 @@ fun KeyboardLayout(
 
                     // 第二行
                     val row1Raw = renderRows.getOrElse(1) { listOf("a", "s", "d", "f", "g", "h", "j", "k", "l") }
-                    val standardRow2GapEligible = !splitKeyboard && !fourteenKey && !zhuyin &&
-                        LocalCustomLayout.current == null && row1Raw.size == 9
+                    val customRow1Spans = renderSpans?.getOrNull(1)
+                    val isStandardNineKeyRow1 = row1Raw.size == 9 &&
+                        row1Raw.all { it.length == 1 } &&
+                        (customRow1Spans == null || customRow1Spans.all { it == 1f })
+                    val standardRow2GapEligible = !splitKeyboard && !fourteenKey && !zhuyin && isStandardNineKeyRow1
                     val row2LeftGap = if (standardRow2GapEligible) {
                         customKeyStyle.effectiveRow2LeftGapMode()
                     } else com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP
@@ -1086,7 +1117,7 @@ fun KeyboardLayout(
                                         isAsciiMode = isAsciiMode,
                                         isShifted = isShifted,
                                         letterLongPressMenuEnabled = inputPrefs.letterLongPressMenu,
-                                        letterBindings = if (inputActions.englishLetters) inputPrefs.englishLetterSwipes else inputPrefs.chineseLetterSwipes,
+                                        letterBindings = if (inputActions.englishLetters) inputPrefs.englishLetterSwipes else inputPrefs.chineseSwipesFor(customKeyStyle.geometryScope),
                                         onLetterSwipeAction = inputActions.onLetterSwipeAction,
                                         swipeUpLabel = swipeUpText ?: rawSwipeUpLabel,
                                         swipeUpAction = swipeUpAction,
@@ -1235,8 +1266,9 @@ fun KeyboardLayout(
                     val commaOnLeft = bottomPrefs.qwertyCommaKey && !customKeyStyle.isKeyHidden("comma")
                     val periodOnRight = bottomPrefs.qwertyPeriodKey && !customKeyStyle.isKeyHidden("period")
                     val punctuationFull = LocalKeyboardPunctuation.current?.full ?: !isAsciiMode
+                    val englishBottomPunct = isAsciiMode || uiState.inputProfile.language.typesLettersDirectly
                     val (leftPunctuation, rightPunctuation) = spacePunctuationKeys(commaOnLeft, periodOnRight,
-                        punctuationFull, english = isAsciiMode || uiState.inputProfile.language.typesLettersDirectly,
+                        punctuationFull, english = englishBottomPunct,
                         japanese = LocalKeyboardPunctuation.current?.japanese == true)
                     val punctuationCount = (if (commaOnLeft) 1 else 0) + (if (periodOnRight) 1 else 0)
                     val symbolAligned = !splitKeyboard && !symbolHidden && customKeyStyle.isAlignedToPanelColumn("symbol")
@@ -1320,11 +1352,9 @@ fun KeyboardLayout(
                     // 键面写什么就上屏什么：只有与当前宽度一致的全角标点走普通按键；
                     // 半角模式下滑的全角标点、中文状态的半角标点都原样上屏，避免被宽度设置转回去。
                     val commitPunctuation: (String) -> Unit = { text ->
-                        if (isAsciiMode || (punctuationFull && text.any { it.code > 0x7E })) onKeyPress(text)
+                        if ((isAsciiMode && text.all { it.code <= 0x7E }) || (punctuationFull && text.any { it.code > 0x7E })) onKeyPress(text)
                         else (callbacks.onCommitExactText ?: onCommitText ?: onKeyPress)(text)
                     }
-                    // 逗号键分词：有逗号键放逗号键左下角，只开句号键放句号键。
-                    val (leftSplit, rightSplit) = syllableSplitOnPunctuation(syllableSplit || apostropheKey, leftPunctuation, rightPunctuation)
                     // 注音键盘长按逗号出配置里的标点气泡；气泡里写什么就原样上屏什么。
                     val commaLongPress = zhuyinCommaLongPressItems(zhuyin, isAsciiMode, KeysConfigHelper.getKeyGesture("'", isAsciiMode))
                     @Composable
@@ -1332,33 +1362,42 @@ fun KeyboardLayout(
                         key: SpacePunctuationKey,
                         punctId: String,
                         tag: String,
-                        split: Boolean = false,
                         longPress: List<String>? = null,
                     ) {
-                        val (customUp, customDown) = KeysConfigHelper.bottomPunctuationCustom(punctId, isAsciiMode)
-                        val primaryText = KeysConfigHelper.bottomPunctuationTap(punctId, isAsciiMode)
-                            ?.takeIf { it.isNotEmpty() } ?: key.primary
+                        val punctCfgVer by KeysConfigHelper.configVersion.collectAsState()
+                        val (customUp, customDown) = remember(punctCfgVer, punctId, englishBottomPunct) {
+                            KeysConfigHelper.bottomPunctuationCustom(punctId, englishBottomPunct)
+                        }
+                        val primaryText = remember(punctCfgVer, punctId, englishBottomPunct, key.primary) {
+                            KeysConfigHelper.bottomPunctuationTap(punctId, englishBottomPunct)
+                                ?.takeIf { it.isNotEmpty() } ?: key.primary
+                        }
                         val upText = (customUp ?: key.alternate).ifEmpty { null }
-                        val downText = (customDown ?: if (split) SYLLABLE_SEPARATOR else null)?.ifEmpty { null }
+                        val downText = customDown?.ifEmpty { null }
                         // 主副字符已按全角/半角写定并原样上屏；键面不能再转一次，否则角标与副字符的宽度相反。
                         CompositionLocalProvider(LocalKeyboardPunctuation provides null) {
                         SwipeableKeyButton(
                             layoutMode = KeysConfigHelper.getButtonLayout(isAsciiMode),
-                            // 带分词的标点键不跟角标方向翻：' 画在左下角就下滑分词、副标点上滑。
-                            followSymbolSwipeDirection = !split,
-                            keepSymbolSwipeOnLongPress = false,
+                            // 逗号/句号与全盘其他按键统一遵循上下滑方向设置（默认下拉出上角标、上滑出下角标）。
+                            followSymbolSwipeDirection = true,
                             text = primaryText,
+                            styleKeyIdOverride = punctId,
                             onClick = { commitPunctuation(primaryText) },
                             backgroundColor = keyBackgroundColor,
                             textColor = keyTextColor,
                             modifier = Modifier.weight(
                                 if (punctId == com.kingzcheung.xime.settings.QwertySwipeSymbols.COMMA_KEY) commaKeyWeight else periodKeyWeight
                             ).testTag(tag),
-                            swipeText = upText,
+                            swipeText = upText?.takeIf { swipeUpHintsEnabled },
                             symbolInputText = upText,
-                            onSwipe = upText?.let { text -> { _ -> commitPunctuation(text) } },
+                            onSwipe = upText?.let { text ->
+                                { _ ->
+                                    if (text == SYLLABLE_SEPARATOR) onKeyPress(SYLLABLE_SEPARATOR)
+                                    else commitPunctuation(text)
+                                }
+                            },
                             swipeDownText = downText,
-                            symbolInputDownText = downText,
+                            symbolInputDownText = downText?.takeUnless { it == SYLLABLE_SEPARATOR },
                             swipeDownKeyLabel = downText?.takeIf { swipeDownHintsEnabled },
                             onSwipeDown = downText?.let { text ->
                                 { _ ->
@@ -1381,6 +1420,136 @@ fun KeyboardLayout(
                         }
                     }
                     // 第四行（控制行）
+                    val languageOnLeft = LocalKeyboardInputPreferences.current.languageKeyOnLeft
+                    @Composable
+                    fun RowScope.EarthLanguageKey() {
+                        if (languageHidden) return
+                        if (isVoiceMode && !isVoiceSticky) {
+                            DummyKeyButton(
+                                backgroundColor = keyBackgroundColor.copy(alpha = 0.5f),
+                                modifier = Modifier.weight(languageKeyWeight.coerceAtLeast(0.1f))
+                            )
+                            return
+                        }
+                        val k4KeyGesture = KeysConfigHelper.getKeyGesture("earth", isAsciiMode)
+                        val k4TapAction = k4KeyGesture?.tap?.action
+                        // 无 tap 手势配置时回退地球键默认语义：地球图标 + 中英切换。
+                        // 否则键面空白（label=""/icon=null）且点击发出空键值——空键值在
+                        // 中文模式会触发 ImeKeyRouter lowercase()[0] 越界崩溃（2026-09-14 实证）。
+                        val isEarthDefaultTap = k4KeyGesture?.tap == null
+                        val k4TapValue = k4KeyGesture?.tap?.value?.takeIf { it.isNotEmpty() } ?: "ime_switch"
+                        val k4TapLabel = k4KeyGesture?.tap?.label?.takeIf { it.isNotEmpty() } ?: "中"
+                        val k4Icon: Painter? = k4KeyGesture?.tap?.icon?.takeIf { it.isNotEmpty() }?.let { iconName ->
+                            val iv = when (iconName) {
+                                "language", "globe" -> Icons.Default.Language
+                                else -> null
+                            }
+                            iv?.let { rememberVectorPainter(it) }
+                        } ?: if (isEarthDefaultTap) rememberVectorPainter(Icons.Default.Language) else null
+                        val k4SwipeUpRaw = k4KeyGesture?.swipeUp
+                        val k4SwipeUpLabel = if (isAsciiMode)
+                            (k4SwipeUpRaw?.value?.takeIf { it.isNotEmpty() } ?: "")
+                            else (k4SwipeUpRaw?.label?.takeIf { it.isNotEmpty() } ?: k4SwipeUpRaw?.value?.takeIf { it.isNotEmpty() } ?: "")
+                        val k4SwipeUpValue = k4SwipeUpRaw?.value?.takeIf { it.isNotEmpty() }
+                            ?: k4SwipeUpRaw?.label?.takeIf { it.isNotEmpty() }
+                        val k4SwipeUpAction = k4SwipeUpRaw?.action
+                        val k4SwipeDownRaw = k4KeyGesture?.swipeDown
+                        val k4SwipeDownLabel = k4SwipeDownRaw?.label?.takeIf { it.isNotEmpty() }
+                        val k4SwipeDownAction = k4SwipeDownRaw?.action
+                        val k4SwipeDownValue = k4SwipeDownRaw?.value
+                        val k4SwipeDownDisplay = k4SwipeDownRaw?.display ?: DisplayMode.BOTH
+                        val k4SwipeDownBubbleText = if (k4SwipeDownDisplay != DisplayMode.KEY) k4SwipeDownLabel else null
+                        val k4LongPressConfig = k4KeyGesture?.longPress
+                        val k4LongPressDisplay = k4LongPressConfig?.display ?: "key"
+                        val k4LongPressLabels = if (k4LongPressDisplay == "bubble") {
+                            k4LongPressConfig?.values?.map { it.label }?.filter { it.isNotEmpty() }
+                                ?.ifEmpty { null }
+                        } else null
+                        val k4LongPressGestureMap = if (k4LongPressDisplay == "bubble") {
+                            k4LongPressConfig?.values?.associateBy { it.label }
+                        } else null
+                        val k4OnClick: () -> Unit = remember(k4TapAction, k4TapValue, onKeyPress, onGestureAction) {
+                            {
+                                if (k4TapAction != null && k4TapAction != GestureAction.COMMIT) {
+                                    onGestureAction?.invoke(k4TapAction, k4TapValue)
+                                } else {
+                                    onKeyPress(k4TapValue)
+                                }
+                            }
+                        }
+                        val k4OnSwipe: ((String) -> Unit)? = if (k4SwipeUpValue != null && k4SwipeUpAction != GestureAction.NONE) {
+                            remember(k4SwipeUpValue, onKeyPress) { { onKeyPress(k4SwipeUpValue) } }
+                        } else null
+                        val k4OnSwipeDown: ((String) -> Unit)? = if (k4SwipeDownAction != null && k4SwipeDownLabel != null) {
+                            remember(k4SwipeDownAction, k4SwipeDownValue, k4SwipeDownLabel, onKeyPress, onGestureAction, onCommitText) {
+                                val label = k4SwipeDownLabel
+                                { _: String ->
+                                    if (k4SwipeDownAction == GestureAction.COMMIT) {
+                                        (onCommitText ?: onKeyPress)(k4SwipeDownValue?.ifEmpty { label } ?: label)
+                                    } else {
+                                        onGestureAction.invoke(k4SwipeDownAction, k4SwipeDownValue?.ifEmpty { label } ?: label)
+                                    }
+                                    Unit
+                                }
+                            }
+                        } else null
+                        val k4OnLongPressSelect: ((String) -> Unit)? = remember(k4LongPressGestureMap, onGestureAction, onCommitText, onKeyPress) {
+                            { selectedLabel: String ->
+                                val gesture = k4LongPressGestureMap?.get(selectedLabel)
+                                if (gesture != null && gesture.action != GestureAction.COMMIT) {
+                                    onGestureAction.invoke(gesture.action!!, gesture.value.ifEmpty { selectedLabel })
+                                } else {
+                                    commitLongPressChoice(selectedLabel, onCommitText, onKeyPress)
+                                }
+                                Unit
+                            }
+                        }
+                        if ((k4TapAction == GestureAction.TOGGLE_ASCII && k4Icon != null || isEarthDefaultTap) && k4LongPressLabels == null) {
+                            LanguageKeyButton(
+                                icon = k4Icon ?: rememberVectorPainter(Icons.Default.Language),
+                                onClick = k4OnClick,
+                                backgroundColor = specialKeyBackgroundColor,
+                                iconColor = specialKeyTextColor,
+                                modifier = Modifier.weight(languageKeyWeight),
+                                onPress = { onKeyPressDown?.invoke(k4TapValue) },
+                                onRelease = { onKeyRelease?.invoke(k4TapValue) },
+                                swipeText = k4SwipeUpLabel.takeIf { it.isNotEmpty() },
+                                swipeDownText = k4SwipeDownBubbleText,
+                                swipeDownKeyLabel = if (k4SwipeDownDisplay != DisplayMode.BUBBLE) k4SwipeDownLabel else null,
+                                onSwipe = k4OnSwipe,
+                                onSwipeDown = k4OnSwipeDown,
+                                onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                shadowEnabled = shadowEnabled,
+                                shadowElevation = shadowElevation,
+                                shadowShapeRadius = shadowShapeRadius,
+                            )
+                        } else {
+                            LanguageKeyButton(
+                                layoutMode = KeysConfigHelper.getButtonLayout(isAsciiMode),
+                                text = k4TapLabel,
+                                onClick = k4OnClick,
+                                backgroundColor = specialKeyBackgroundColor,
+                                textColor = specialKeyTextColor,
+                                modifier = Modifier.weight(languageKeyWeight),
+                                icon = k4Icon,
+                                swipeText = k4SwipeUpLabel.takeIf { it.isNotEmpty() },
+                                swipeDownText = k4SwipeDownBubbleText,
+                                swipeDownKeyLabel = if ((k4SwipeDownDisplay == DisplayMode.KEY || k4SwipeDownDisplay == DisplayMode.BOTH)) k4SwipeDownLabel else null,
+                                onSwipe = k4OnSwipe,
+                                onSwipeDown = k4OnSwipeDown,
+                                onSwipeStateChange = { state, bounds ->
+                                    processSwipeState(state, bounds)
+                                },
+                                onPress = { onKeyPressDown?.invoke(k4TapValue) },
+                                onRelease = { onKeyRelease?.invoke(k4TapValue) },
+                                onLongPressSelect = k4OnLongPressSelect,
+                                longPressItems = k4LongPressLabels,
+                                shadowEnabled = shadowEnabled,
+                                shadowElevation = shadowElevation,
+                                shadowShapeRadius = shadowShapeRadius,
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1391,6 +1560,7 @@ fun KeyboardLayout(
                                 backgroundColor = specialKeyBackgroundColor.copy(alpha = 0.5f),
                                 modifier = Modifier.weight((symbolKeyWeight + numberKeyWeight).coerceAtLeast(0.5f))
                             )
+                            if (languageOnLeft) EarthLanguageKey()
                             if (commaOnLeft) DummyKeyButton(
                                 backgroundColor = specialKeyBackgroundColor.copy(alpha = 0.5f),
                                 modifier = Modifier.weight(commaKeyWeight.coerceAtLeast(0.1f))
@@ -1431,8 +1601,9 @@ fun KeyboardLayout(
                                     allowMergedCtrlDrag = mergedCtrlOnNumber,
                                 )
                             }
+                            if (languageOnLeft) EarthLanguageKey()
 
-                            if (leftPunctuation != null) PunctuationKey(leftPunctuation, com.kingzcheung.xime.settings.QwertySwipeSymbols.COMMA_KEY, "qwerty-punctuation-key", leftSplit, commaLongPress)
+                            if (leftPunctuation != null) PunctuationKey(leftPunctuation, com.kingzcheung.xime.settings.QwertySwipeSymbols.COMMA_KEY, "qwerty-punctuation-key", commaLongPress)
                             else if (commaOnLeft) {
                             // 逗号 — 从配置读取 "'"
                             val k2KeyGesture = KeysConfigHelper.getKeyGesture("'", isAsciiMode)
@@ -1549,7 +1720,8 @@ fun KeyboardLayout(
 
                         // 分体时空格在中线处分成左右两块，两块都是完整的空格键。
                         val leftFixedWeight = bottom.mode * modeSlots.size +
-                            if (commaOnLeft) bottom.punctuation else 0f
+                            (if (!languageHidden && languageOnLeft) bottom.language else 0f) +
+                            (if (commaOnLeft) bottom.punctuation else 0f)
                         val spaceParts = if (splitKeyboard) SplitKeyboardGeometry.spaceSplit(bottom, bottomSpaceWeight,
                             leftFixedWeight).toList()
                             else listOf(bottomSpaceWeight)
@@ -1578,141 +1750,17 @@ fun KeyboardLayout(
                             if (isVoiceMode && !isVoiceSticky) DummyKeyButton(
                                 backgroundColor = keyBackgroundColor.copy(alpha = 0.5f),
                                 modifier = Modifier.weight(periodKeyWeight.coerceAtLeast(0.1f))
-                            ) else PunctuationKey(rightPunctuation, com.kingzcheung.xime.settings.QwertySwipeSymbols.PERIOD_KEY, "qwerty-period-key", rightSplit)
+                            ) else PunctuationKey(rightPunctuation, com.kingzcheung.xime.settings.QwertySwipeSymbols.PERIOD_KEY, "qwerty-period-key")
                         }
 
                         // 中/英切换 + 回车（硬编码 + 配置驱动）
+                        if (!languageOnLeft) EarthLanguageKey()
                         if (isVoiceMode && !isVoiceSticky) {
-                            if (!languageHidden) DummyKeyButton(
-                                backgroundColor = keyBackgroundColor.copy(alpha = 0.5f),
-                                modifier = Modifier.weight(languageKeyWeight.coerceAtLeast(0.1f))
-                            )
                             DummyKeyButton(
                                 backgroundColor = specialKeyBackgroundColor.copy(alpha = 0.5f),
                                 modifier = Modifier.weight(enterKeyWeight)
                             )
                         } else {
-                            // earth — 从配置读取（精简底排开关开启或用户隐藏语言键时不显示）
-                            if (!languageHidden) {
-                            val k4KeyGesture = KeysConfigHelper.getKeyGesture("earth", isAsciiMode)
-                            val k4TapAction = k4KeyGesture?.tap?.action
-                            // 无 tap 手势配置时回退地球键默认语义：地球图标 + 中英切换。
-                            // 否则键面空白（label=""/icon=null）且点击发出空键值——空键值在
-                            // 中文模式会触发 ImeKeyRouter lowercase()[0] 越界崩溃（2026-09-14 实证）。
-                            val isEarthDefaultTap = k4KeyGesture?.tap == null
-                            val k4TapValue = k4KeyGesture?.tap?.value?.takeIf { it.isNotEmpty() } ?: "ime_switch"
-                            val k4TapLabel = k4KeyGesture?.tap?.label?.takeIf { it.isNotEmpty() } ?: "中"
-                            val k4Icon: Painter? = k4KeyGesture?.tap?.icon?.takeIf { it.isNotEmpty() }?.let { iconName ->
-                                val iv = when (iconName) {
-                                    "language", "globe" -> Icons.Default.Language
-                                    else -> null
-                                }
-                                iv?.let { rememberVectorPainter(it) }
-                            } ?: if (isEarthDefaultTap) rememberVectorPainter(Icons.Default.Language) else null
-                            val k4SwipeUpRaw = k4KeyGesture?.swipeUp
-                            val k4SwipeUpLabel = if (isAsciiMode)
-                                (k4SwipeUpRaw?.value?.takeIf { it.isNotEmpty() } ?: "")
-                                else (k4SwipeUpRaw?.label?.takeIf { it.isNotEmpty() } ?: k4SwipeUpRaw?.value?.takeIf { it.isNotEmpty() } ?: "")
-                            val k4SwipeUpValue = k4SwipeUpRaw?.value?.takeIf { it.isNotEmpty() }
-                                ?: k4SwipeUpRaw?.label?.takeIf { it.isNotEmpty() }
-                            val k4SwipeUpAction = k4SwipeUpRaw?.action
-                            val k4SwipeDownRaw = k4KeyGesture?.swipeDown
-                            val k4SwipeDownLabel = k4SwipeDownRaw?.label?.takeIf { it.isNotEmpty() }
-                            val k4SwipeDownAction = k4SwipeDownRaw?.action
-                            val k4SwipeDownValue = k4SwipeDownRaw?.value
-                            val k4SwipeDownDisplay = k4SwipeDownRaw?.display ?: DisplayMode.BOTH
-                            val k4SwipeDownBubbleText = if (k4SwipeDownDisplay != DisplayMode.KEY) k4SwipeDownLabel else null
-                            val k4LongPressConfig = k4KeyGesture?.longPress
-                            val k4LongPressDisplay = k4LongPressConfig?.display ?: "key"
-                            val k4LongPressLabels = if (k4LongPressDisplay == "bubble") {
-                                k4LongPressConfig?.values?.map { it.label }?.filter { it.isNotEmpty() }
-                                    ?.ifEmpty { null }
-                            } else null
-                            val k4LongPressGestureMap = if (k4LongPressDisplay == "bubble") {
-                                k4LongPressConfig?.values?.associateBy { it.label }
-                            } else null
-                            val k4OnClick: () -> Unit = remember(k4TapAction, k4TapValue, onKeyPress, onGestureAction) {
-                                {
-                                    if (k4TapAction != null && k4TapAction != GestureAction.COMMIT) {
-                                        onGestureAction?.invoke(k4TapAction, k4TapValue)
-                                    } else {
-                                        onKeyPress(k4TapValue)
-                                    }
-                                }
-                            }
-                            val k4OnSwipe: ((String) -> Unit)? = if (k4SwipeUpValue != null && k4SwipeUpAction != GestureAction.NONE) {
-                                remember(k4SwipeUpValue, onKeyPress) { { onKeyPress(k4SwipeUpValue) } }
-                            } else null
-                            val k4OnSwipeDown: ((String) -> Unit)? = if (k4SwipeDownAction != null && k4SwipeDownLabel != null) {
-                                remember(k4SwipeDownAction, k4SwipeDownValue, k4SwipeDownLabel, onKeyPress, onGestureAction, onCommitText) {
-                                    val label = k4SwipeDownLabel
-                                    { _: String ->
-                                        if (k4SwipeDownAction == GestureAction.COMMIT) {
-                                            (onCommitText ?: onKeyPress)(k4SwipeDownValue?.ifEmpty { label } ?: label)
-                                        } else {
-                                            onGestureAction.invoke(k4SwipeDownAction, k4SwipeDownValue?.ifEmpty { label } ?: label)
-                                        }
-                                        Unit
-                                    }
-                                }
-                            } else null
-                            val k4OnLongPressSelect: ((String) -> Unit)? = remember(k4LongPressGestureMap, onGestureAction, onCommitText, onKeyPress) {
-                                { selectedLabel: String ->
-                                    val gesture = k4LongPressGestureMap?.get(selectedLabel)
-                                    if (gesture != null && gesture.action != GestureAction.COMMIT) {
-                                        onGestureAction.invoke(gesture.action!!, gesture.value.ifEmpty { selectedLabel })
-                                    } else {
-                                        commitLongPressChoice(selectedLabel, onCommitText, onKeyPress)
-                                    }
-                                    Unit
-                                }
-                            }
-                            if ((k4TapAction == GestureAction.TOGGLE_ASCII && k4Icon != null || isEarthDefaultTap) && k4LongPressLabels == null) {
-                                LanguageKeyButton(
-                                    icon = k4Icon ?: rememberVectorPainter(Icons.Default.Language),
-                                    onClick = k4OnClick,
-                                    backgroundColor = specialKeyBackgroundColor,
-                                    iconColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(languageKeyWeight),
-                                    onPress = { onKeyPressDown?.invoke(k4TapValue) },
-                                    onRelease = { onKeyRelease?.invoke(k4TapValue) },
-                                    swipeText = k4SwipeUpLabel.takeIf { it.isNotEmpty() },
-                                    swipeDownText = k4SwipeDownBubbleText,
-                                    swipeDownKeyLabel = if (k4SwipeDownDisplay != DisplayMode.BUBBLE) k4SwipeDownLabel else null,
-                                    onSwipe = k4OnSwipe,
-                                    onSwipeDown = k4OnSwipeDown,
-                                    onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
-                                    shadowEnabled = shadowEnabled,
-                                    shadowElevation = shadowElevation,
-                                    shadowShapeRadius = shadowShapeRadius,
-                                )
-                            } else {
-                                LanguageKeyButton(
-                                    layoutMode = KeysConfigHelper.getButtonLayout(isAsciiMode),
-                                    text = k4TapLabel,
-                                    onClick = k4OnClick,
-                                    backgroundColor = specialKeyBackgroundColor,
-                                    textColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(languageKeyWeight),
-                                    icon = k4Icon,
-                                    swipeText = k4SwipeUpLabel.takeIf { it.isNotEmpty() },
-                                    swipeDownText = k4SwipeDownBubbleText,
-                                    swipeDownKeyLabel = if ((k4SwipeDownDisplay == DisplayMode.KEY || k4SwipeDownDisplay == DisplayMode.BOTH)) k4SwipeDownLabel else null,
-                                    onSwipe = k4OnSwipe,
-                                    onSwipeDown = k4OnSwipeDown,
-                                    onSwipeStateChange = { state, bounds ->
-                                        processSwipeState(state, bounds)
-                                    },
-                                    onPress = { onKeyPressDown?.invoke(k4TapValue) },
-                                    onRelease = { onKeyRelease?.invoke(k4TapValue) },
-                                    onLongPressSelect = k4OnLongPressSelect,
-                                    longPressItems = k4LongPressLabels,
-                                    shadowEnabled = shadowEnabled,
-                                    shadowElevation = shadowElevation,
-                                    shadowShapeRadius = shadowShapeRadius,
-                                )
-                            }
-                            }
 
                             // 回车 — 硬编码。按住 !@# 时另一根手指点回车、或从 !@# 拖到回车上松手：Ctrl+回车，发送（用户 11-03）。
                             // 按住 Shift 点回车、或从 Shift 拖到回车上松手：Shift+回车，换行（用户 11-04）。
@@ -1724,9 +1772,16 @@ fun KeyboardLayout(
                             val shiftEnter: () -> Unit = {
                                 onGestureAction(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.SHIFT_ENTER_COMMAND)
                             }
+                            val enterCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+                                "enter", LocalKeyboardInputPreferences.current.ctrlBindings
+                            )
+                            val enterCtrlEnabled = enterCtrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
+                            val enterCtrlLabel = com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(enterCtrlBinding)
                             DisposableEffect(shiftSlideTargets) { onDispose { shiftSlideTargets.remove(enterTargetId) } }
                             androidx.compose.runtime.SideEffect {
-                                if (enterBounds != Rect.Zero) shiftSlideTargets.putEnter(enterTargetId, enterBounds, shiftEnter)
+                                if (enterBounds != Rect.Zero) {
+                                    shiftSlideTargets.putEnter(enterTargetId, enterBounds, ctrlEnabled = enterCtrlEnabled, shiftEnter = shiftEnter)
+                                }
                             }
                             // 仅在持续按住 Shift（>= 180ms）时才将回车图标切为换行提示，避免普通点按 Shift 时发送图标闪一下回车。
                             val isShiftHeld = shiftMode == ShiftMode.HELD
@@ -1739,14 +1794,10 @@ fun KeyboardLayout(
                                     shiftEnterHint = false
                                 }
                             }
-                            val enterCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
-                                "enter", LocalKeyboardInputPreferences.current.ctrlBindings
-                            )
-                            val enterCtrlLabel = com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(enterCtrlBinding)
                             ActionKeyButton(
-                                text = heldEnterText(enterKeyText, shiftSlideTargets.ctrlFaces, shiftEnterHint, enterCtrlLabel),
+                                text = heldEnterText(enterKeyText, shiftSlideTargets.ctrlFaces && enterCtrlEnabled, shiftEnterHint, enterCtrlLabel),
                                 onClick = {
-                                    if (!shiftSlideTargets.ctrlEnter()) {
+                                    if (!(enterCtrlEnabled && shiftSlideTargets.ctrlEnter())) {
                                         if (viewModel.shiftMode.value == ShiftMode.HELD) {
                                             // 算用过 Shift：松开 Shift 不再当点按切大小写。
                                             viewModel.onCharacterTyped()
@@ -1764,7 +1815,7 @@ fun KeyboardLayout(
                                 shadowElevation = shadowElevation,
                                 shadowShapeRadius = shadowShapeRadius,
                                 // 「回车发送」时长按换行（#169）；按着 !@# 时照旧 Ctrl+回车。
-                                onLongClick = enterLongPressNewline(enterKeyText) { if (!shiftSlideTargets.ctrlEnter()) shiftEnter() },
+                                onLongClick = enterLongPressNewline(enterKeyText) { if (!(enterCtrlEnabled && shiftSlideTargets.ctrlEnter())) shiftEnter() },
                             )
                         }
                     }
@@ -2004,7 +2055,7 @@ fun KeyboardRowWithConfig(
                 isAsciiMode = isAsciiMode,
                 isShifted = isShifted,
                 letterLongPressMenuEnabled = inputPrefs.letterLongPressMenu,
-                letterBindings = if (inputActions.englishLetters) inputPrefs.englishLetterSwipes else inputPrefs.chineseLetterSwipes,
+                letterBindings = if (inputActions.englishLetters) inputPrefs.englishLetterSwipes else inputPrefs.chineseSwipesFor(customKeyStyle.geometryScope),
                 onLetterSwipeAction = inputActions.onLetterSwipeAction,
                 swipeUpLabel = swipeUpText ?: rawSwipeUpLabel,
                 swipeUpAction = swipeUpAction,
@@ -2150,8 +2201,14 @@ internal fun ShiftCapsKeyButton(
     val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
     val customSkin = customStyle.resolveSkinColors("shift", customStyleDark, backgroundColor, iconColor)
     val shiftSkinImageFile = customStyle.resolveKeyImageFile("shift", customStyleDark)
-    val shiftSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(shiftSkinImageFile)
+    val shiftSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        shiftSkinImageFile,
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
     val shiftSkinImageAlpha = customStyle.resolveKeyImageAlpha("shift", customStyleDark)
+    val shiftUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "shift")
+    val shiftUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val shiftLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg("shift", customStyleDark, backgroundColor)
     val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius("shift", LocalKeyCornerRadius.current)
     val shiftPadding = customStyle.resolveVisualPadding("shift", scaledKeyVisualPadding())
     val honeycombEdge = LocalHoneycombEdge.current
@@ -2188,9 +2245,9 @@ internal fun ShiftCapsKeyButton(
         } else customSkin.second
         baseColors.copy(background = bg, foreground = fg)
     } else baseColors
-    val shiftCapVisible = shiftSkinImage != null || (customSkin?.first ?: colors.background).alpha > 0.01f
-    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, colors.background, frostedGlass.enabled, shiftCapVisible, shiftSkinImage) {
-        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && shiftCapVisible && shiftSkinImage == null) {
+    val shiftCapVisible = shiftUnifiedOverlayImage != null || shiftSkinImage != null || (customSkin?.first ?: colors.background).alpha > 0.01f
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, colors.background, frostedGlass.enabled, shiftCapVisible, shiftSkinImage, shiftUnifiedOverlayImage) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && shiftCapVisible && shiftSkinImage == null && shiftUnifiedOverlayImage == null) {
             val offsetPx = with(density) { shadowElevation.toPx() }
             val cornerPx = with(density) { keyCornerRadius.toPx() }
             val color = crispShadowColor(colors.background)
@@ -2288,25 +2345,17 @@ internal fun ShiftCapsKeyButton(
             }
             .padding(shiftPadding)
             // 键缝动效：Shift 自己按下不画线，只登记位置，大写出现时从它扩开。
-            .then(keyGapLightSource(GapLightKind.NONE, caseAnchor = true))
+            .then(keyGapLightSource(GapLightKind.NONE, caseAnchor = true, visualPadding = shiftPadding))
             .then(run {
-                val capFill = Modifier.background(colors.background).then(if (shiftSkinImage != null) {
-                    Modifier.drawBehind {
-                        val srcW = shiftSkinImage.width.toFloat().coerceAtLeast(1f)
-                        val srcH = shiftSkinImage.height.toFloat().coerceAtLeast(1f)
-                        val fillScale = maxOf(size.width / srcW, size.height / srcH)
-                        val drawW = (srcW * fillScale).toInt().coerceAtLeast(1)
-                        val drawH = (srcH * fillScale).toInt().coerceAtLeast(1)
-                        val dx = ((size.width - drawW) / 2f).toInt()
-                        val dy = ((size.height - drawH) / 2f).toInt()
-                        drawImage(
-                            image = shiftSkinImage,
-                            dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy),
-                            dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
-                            alpha = (shiftSkinImageAlpha * (if (isPressed) 0.78f else 1f)).coerceIn(0f, 1f),
-                        )
-                    }
-                } else Modifier)
+                val capFill = Modifier.background(colors.background).drawKeyCapSkinImage(
+                    unifiedOverlayImage = shiftUnifiedOverlayImage,
+                    unifiedOverlayAlpha = shiftUnifiedOverlayAlpha,
+                    singleKeyImage = shiftSkinImage,
+                    singleKeyAlpha = shiftSkinImageAlpha,
+                    isPressed = isPressed,
+                    singleKeyBgOverlay = shiftLayeredSingleKeyBg,
+                    singleKeyCrop = customStyle.resolveKeyImageCrop("shift", customStyleDark),
+                )
                 when {
                     KeyShapes.current.isBorderless || !shiftCapVisible ->
                         (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
@@ -2334,186 +2383,6 @@ internal fun ShiftCapsKeyButton(
             tint = colors.foreground,
             modifier = Modifier.size(22.dp)
         )
-    }
-}
-
-/**
- * 横屏紧凑版按键 — 主字符和上滑字符垂直堆叠居中
- */
-@Composable
-fun SwipeableKeyButtonLandscape(
-    text: String,
-    onClick: () -> Unit,
-    letterGroup: String? = null,
-    onLetterSelection: ((String) -> Unit)? = null,
-    backgroundColor: Color,
-    textColor: Color,
-    modifier: Modifier = Modifier,
-    swipeText: String? = null,
-    symbolInputText: String? = null,
-    symbolInputDownText: String? = null,
-    swipeDownText: String? = null,
-    swipeUpKeyLabel: String? = null,
-    swipeDownKeyLabel: String? = null,
-    onSwipe: ((String) -> Unit)? = null,
-    onSwipeDown: ((String) -> Unit)? = null,
-    onPress: (() -> Unit)? = null,
-    onRelease: (() -> Unit)? = null,
-    onLongPressSelect: ((String) -> Unit)? = null,
-    longPressItems: List<String>? = null,
-    longPressDefaultIndex: Int = -1,
-    fontSize: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified,
-    swipeFontSize: androidx.compose.ui.unit.TextUnit = 10.sp,
-    onSwipeStateChange: ((SwipeState, Rect) -> Unit)? = null,
-    shadowEnabled: Boolean = true,
-    shadowElevation: Dp = 1.dp,
-    shadowShapeRadius: Dp = 8.dp,
-) {
-
-    SwipeableKeyButton(text = text, onClick = onClick, letterGroup = letterGroup, onLetterSelection = onLetterSelection, backgroundColor = backgroundColor,
-        followSymbolSwipeDirection = true,
-        textColor = textColor, modifier = modifier, swipeText = swipeText, swipeDownText = swipeDownText,
-        symbolInputText = symbolInputText, symbolInputDownText = symbolInputDownText,
-        swipeUpKeyLabel = swipeUpKeyLabel, swipeDownKeyLabel = swipeDownKeyLabel,
-        onSwipe = onSwipe, onSwipeDown = onSwipeDown, onPress = onPress, onRelease = onRelease,
-        onLongPressSelect = onLongPressSelect, longPressItems = longPressItems,
-        longPressDefaultIndex = longPressDefaultIndex,
-        fontSize = if (fontSize == TextUnit.Unspecified) 14.sp else fontSize, swipeFontSize = swipeFontSize,
-        onSwipeStateChange = onSwipeStateChange, shadowEnabled = shadowEnabled,
-        shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
-}
-
-@Composable
-fun CompactKeyboardRowWithConfig(
-    keys: List<String>,
-    onKeyPress: (String) -> Unit,
-    config: KeyboardRowConfig,
-    isShifted: Boolean,
-    isAsciiMode: Boolean = false,
-    modifier: Modifier = Modifier,
-    onKeyPressDown: ((String) -> Unit)? = null,
-    onKeyRelease: ((String) -> Unit)? = null,
-    swipeDownHintsEnabled: Boolean = true,
-    swipeUpHintsEnabled: Boolean = true,
-    onCommitText: ((String) -> Unit)? = null,
-    onGestureAction: ((GestureAction, String) -> Unit)? = null,
-    onSwipeStateChange: ((SwipeState, Rect) -> Unit)? = null,
-    configVersion: Int = 0,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxSize(),
-    ) {
-        keys.forEach { key ->
-            // 「按键符号」给这个键设的上下滑动作（如 Z X C V 预设）：角标写动作名，动作由 SwipeableKeyButton 套用。
-            val (boundUpLabel, boundDownLabel) = letterSwipeCornerLabels(key)
-            val rawSwipeUpLabel = boundUpLabel ?: KeysConfigHelper.getSwipeUpLabel(key, isAsciiMode)
-            val swipeUpText = if (swipeUpHintsEnabled) rawSwipeUpLabel else null
-            val swipeUpAction = KeysConfigHelper.getSwipeUpAction(key, isAsciiMode)
-            val swipeUpDisplay = if (boundUpLabel != null) DisplayMode.BOTH else KeysConfigHelper.getSwipeUpDisplay(key, isAsciiMode)
-            val swipeUpKeyLabel =
-                if (swipeUpDisplay != DisplayMode.BUBBLE && swipeUpHintsEnabled) swipeUpText else ""
-            val swipeUpCommitValue = KeysConfigHelper.getSwipeUpCommitValue(key, isAsciiMode)
-            val swipeDownRaw = KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.swipeDown
-            val swipeDownLabel = swipeDownRaw?.label?.takeIf { it.isNotEmpty() }
-            val swipeDownAction = swipeDownRaw?.action
-            val swipeDownValue = swipeDownRaw?.value
-            val swipeDownDisplay = swipeDownRaw?.display ?: DisplayMode.BOTH
-            val swipeDownBubbleText =
-                if (swipeDownDisplay != DisplayMode.KEY && swipeDownHintsEnabled) swipeDownLabel else null
-            val swipeDownKeyLabel = boundDownLabel?.takeIf { swipeDownHintsEnabled }
-                ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && swipeDownHintsEnabled) swipeDownLabel else null
-
-            val inputActions = LocalKeyboardInputActions.current
-            val inputPrefs = LocalKeyboardInputPreferences.current
-            val longPressMenu = resolveLetterKeyLongPressMenu(
-                key = key,
-                isAsciiMode = isAsciiMode,
-                isShifted = isShifted,
-                letterLongPressMenuEnabled = inputPrefs.letterLongPressMenu,
-                letterBindings = if (inputActions.englishLetters) inputPrefs.englishLetterSwipes else inputPrefs.chineseLetterSwipes,
-                onLetterSwipeAction = inputActions.onLetterSwipeAction,
-                swipeUpLabel = swipeUpText ?: rawSwipeUpLabel,
-                swipeUpAction = swipeUpAction,
-                swipeUpCommitValue = swipeUpCommitValue,
-                swipeDownLabel = swipeDownLabel,
-                swipeDownAction = swipeDownAction,
-                swipeDownValue = swipeDownValue,
-                onCommitText = onCommitText,
-                onKeyPress = onKeyPress,
-                onGestureAction = onGestureAction,
-                letterLongPressDefault = inputPrefs.letterLongPressDefault,
-                hideVowelAccents = inputPrefs.letterLongPressHideVowelAccents,
-            )
-            val longPressLabels = longPressMenu?.items
-
-            val rawCommitValue = KeysConfigHelper.getKeyCommitValue(key, isAsciiMode)
-            val activeMergedGroups = if (LocalFourteenKeyLayout.current) com.kingzcheung.xime.rime.MergedLetterInput.groups
-                else LocalCustomLayout.current?.mergedGroups.orEmpty()
-            val commitValue = com.kingzcheung.xime.rime.MergedLetterInput.tapValue(
-                key, rawCommitValue, !isAsciiMode && activeMergedGroups.isNotEmpty(), isShifted, activeMergedGroups)
-            val compactDisplayText = KeysConfigHelper.getKeyDisplayLabel(key, isAsciiMode,
-                isShifted || inputPrefs.uppercaseKeyLabels).let { semicolonKeyLabel(key, isAsciiMode, it) }
-            val compactOnClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
-            val compactOnPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
-            val compactOnRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
-            val disableHiddenUpCorner = inputPrefs.hideCornerDisablesSwipe && !swipeUpHintsEnabled
-            val disableHiddenDownCorner = inputPrefs.hideCornerDisablesSwipe && !swipeDownHintsEnabled
-            val compactOnSwipeDown: ((String) -> Unit)? = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
-                remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
-                    val label = swipeDownLabel
-                    { _: String ->
-                        if (swipeDownAction == GestureAction.COMMIT) {
-                            (onCommitText ?: onKeyPress)(swipeDownValue?.ifEmpty { label } ?: label)
-                        } else {
-                            onGestureAction?.invoke(
-                                swipeDownAction,
-                                swipeDownValue?.ifEmpty { label } ?: label!!)
-                        }
-                        Unit
-                    }
-                }
-            } else null
-            val compactOnLongPressSelect = longPressMenu?.onSelect
-
-            SwipeableKeyButtonLandscape(
-                text = compactDisplayText,
-                letterGroup = if (isShifted) key.uppercase() else key,
-                onLetterSelection = onKeyPress,
-                onClick = compactOnClick,
-                backgroundColor = config.keyBackgroundColor,
-                textColor = config.keyTextColor,
-                modifier = Modifier.weight(LocalCustomLayout.current?.widths?.get(key)
-                    ?: if (LocalCustomLayout.current != null) key.length.toFloat() else 1f),
-                swipeText = swipeUpText,
-                symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction)
-                    .takeUnless { longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty() },
-                symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
-                swipeDownText = swipeDownBubbleText,
-                swipeUpKeyLabel = swipeUpKeyLabel,
-                swipeDownKeyLabel = swipeDownKeyLabel,
-                onSwipe = if (!disableHiddenUpCorner && swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
-                    if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
-                        (onCommitText ?: onKeyPress)(swipeUpCommitValue)
-                    } else {
-                        onGestureAction?.invoke(swipeUpAction, swipeUpCommitValue)
-                    }
-                    Unit
-                } } else null,
-                onSwipeDown = compactOnSwipeDown,
-                onSwipeStateChange = onSwipeStateChange,
-                onPress = compactOnPress,
-                onRelease = compactOnRelease,
-                onLongPressSelect = compactOnLongPressSelect,
-                longPressItems = longPressLabels,
-                longPressDefaultIndex = longPressMenu?.defaultIndex ?: -1,
-                fontSize = config.fontSize,
-                swipeFontSize = config.swipeFontSize,
-                shadowEnabled = config.shadowEnabled,
-                shadowElevation = config.shadowElevation,
-                shadowShapeRadius = config.shadowShapeRadius,
-            )
-        }
     }
 }
 

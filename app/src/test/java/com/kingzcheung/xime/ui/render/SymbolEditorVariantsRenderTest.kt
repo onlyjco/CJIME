@@ -49,8 +49,8 @@ class SymbolEditorVariantsRenderTest {
         crop.recycle(); bitmap.recycle()
     }
 
-    private fun waitForVariant(variant: CornerVariant) = rule.waitUntil(10_000) {
-        rule.onAllNodesWithText(variant.label, substring = true).fetchSemanticsNodes().isNotEmpty() &&
+    private fun waitForLabel(text: String) = rule.waitUntil(10_000) {
+        rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() &&
             rule.onAllNodesWithTag("symbol-row-input").fetchSemanticsNodes().isNotEmpty() &&
             runCatching { rule.onNodeWithTag("symbol-row-input").assertIsEnabled() }.isSuccess
     }
@@ -64,25 +64,22 @@ class SymbolEditorVariantsRenderTest {
                 Surface(Modifier.requiredSize(400.dp, 1300.dp).testTag("settings-root")) { QwertySymbolEditor(onBack = {}) }
             }
         }
-        waitForVariant(CornerVariant.BOTH)
+        waitForLabel("上下角标都显示")
         shot("symbol-editor-both")
 
-        // 打开数字行：换到另一套，第一排上方不再是数字。
+        // 打开数字行：角标继续共用同一套，不切换或丢弃用户自定义角标。
         rule.onNodeWithTag("symbol-switch-number-row").performScrollTo().performClick()
-        waitForVariant(CornerVariant.NR_BOTH)
+        rule.waitUntil(10_000) { SettingsPreferences.isNumberRowEnabled(app) }
         assertTrue(SettingsPreferences.isNumberRowEnabled(app))
-        assertTrue(rule.onAllNodesWithText("“", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        waitForLabel("上下角标都显示")
         shot("symbol-editor-number-row-both")
 
-        // 关掉下方角标：保留开数字行那一套符号表，仅更新显示说明并隐藏下角标。
+        // 关掉下方角标：仍共用同一套符号表，仅更新显示说明并隐藏下角标。
         rule.onNodeWithTag("symbol-switch-down").performScrollTo().performClick()
-        rule.waitUntil(10_000) {
-            rule.onAllNodesWithText("仅显示上角标", substring = true).fetchSemanticsNodes().isNotEmpty()
-        }
+        waitForLabel("仅显示上角标")
         shot("symbol-editor-number-row-up")
 
-        // 只换了设置页看的那一套，没有往任何一套里写东西。
+        // 只切了开关，没有往存储里写入多余覆盖。
         for (variant in CornerVariant.entries) assertEquals(emptyMap<String, String>(), QwertySwipeSymbols.load(app, false, variant))
-        // 弹框（整排输入、单键修改）在这个测试环境里等不到空闲，不在这里点；整排文字的读写见 CornerVariantSymbolsTest。
     }
 }

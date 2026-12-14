@@ -13,12 +13,13 @@ internal data class ImportedClip(
     val code: String = "",
     val timestamp: Long = 0,
     val group: String? = null,
+    val favorite: Boolean = false,
 )
 
 /**
  * Reads back the files [ClipboardExport] writes (user 2026-10-31: 只能导出没有再导入). JSON and
- * Markdown keep fixed records, their codes and groups; TXT holds only the text, so its records come
- * back as history. The format is told from the content, not the file name.
+ * Markdown keep fixed records, favorites, their codes and groups; TXT holds only the text, so its
+ * records come back as history. The format is told from the content, not the file name.
  */
 internal object ClipboardImport {
     /** Larger files are refused before reading: the whole clipboard holds about 2 MB of text. */
@@ -28,6 +29,7 @@ internal object ClipboardImport {
     private const val MD_TITLE = "# CJIME 剪贴板"
     private const val LEGACY_MD_TITLE = "# CyIME 剪贴板"
     private val FENCE = Regex("^`{3,}$")
+    private val PINNED_SUFFIX = Regex("（固定）$")
     private val GROUP_SUFFIX = Regex("（分组 (.+)）$")
     private val CODE_SUFFIX = Regex("（编码 (.+)）$")
 
@@ -47,41 +49,65 @@ internal object ClipboardImport {
     }
 
     private fun parseText(content: String): List<ImportedClip> =
-        content.split(TXT_SEPARATOR).filter { it.isNotBlank() }.map { ImportedClip(it) }
+        content.split(TXT_SEPARATOR).filter { it.isNotEmpty() }.map { ImportedClip(it) }
 
     /** Null when this is not JSON at all (a TXT file whose first record starts with a brace). */
     private fun parseJson(content: String): List<ImportedClip>? {
-        val array = try {
-            if (content.startsWith("[")) JSONArray(content) else JSONObject(content).optJSONArray("items")
+        val pair: Pair<JSONArray?, JSONArray?> = try {
+            if (content.startsWith("[")) {
+                JSONArray(content) to null
+            } else {
+                val obj = JSONObject(content)
+                obj.optJSONArray("items") to obj.optJSONArray("favorites")
+            }
         } catch (_: org.json.JSONException) {
             return null
-        } ?: return emptyList()
-        return (0 until array.length()).mapNotNull { i ->
-            val item = array.optJSONObject(i) ?: return@mapNotNull null
-            val text = item.opt("text") as? String ?: return@mapNotNull null
-            if (text.isBlank()) return@mapNotNull null
-            ImportedClip(
-                text = text,
-                pinned = item.optBoolean("pinned", false),
-                code = (item.opt("code") as? String).orEmpty().trim(),
-                timestamp = item.optLong("timestamp", 0).coerceAtLeast(0),
-                group = (item.opt("group") as? String)?.trim()?.takeIf { it.isNotEmpty() },
-            )
         }
+        val (itemsArray, favoritesArray) = pair
+        if (itemsArray == null && favoritesArray == null) return emptyList()
+        fun parseArray(array: JSONArray, favorite: Boolean): List<ImportedClip> {
+            return (0 until array.length()).mapNotNull { i ->
+                val item = array.optJSONObject(i) ?: return@mapNotNull null
+                val text = item.opt("text") as? String ?: return@mapNotNull null
+                if (text.isEmpty()) return@mapNotNull null
+                ImportedClip(
+                    text = text,
+                    pinned = item.optBoolean("pinned", false),
+                    code = (item.opt("code") as? String).orEmpty().trim(),
+                    timestamp = item.optLong("timestamp", 0).coerceAtLeast(0),
+                    group = if (favorite) null else (item.opt("group") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                    favorite = favorite,
+                )
+            }
+        }
+        return (itemsArray?.let { parseArray(it, favorite = false) }.orEmpty()) +
+            (favoritesArray?.let { parseArray(it, favorite = true) }.orEmpty())
     }
 
     private fun parseMarkdown(content: String): List<ImportedClip> {
         val lines = content.split("\n")
         val clips = mutableListOf<ImportedClip>()
+        var inFavorites = false
         var pinned = false
         var i = 0
         while (i < lines.size) {
             val line = lines[i]
             when {
-                line == "## 固定内容" -> pinned = true
-                line == "## 历史记录" -> pinned = false
+                line == "## 常用语" -> {
+                    inFavorites = true
+                    pinned = false
+                }
+                line == "## 固定内容" -> {
+                    inFavorites = false
+                    pinned = true
+                }
+                line == "## 历史记录" -> {
+                    inFavorites = false
+                    pinned = false
+                }
                 line.startsWith("### ") -> {
                     var heading = line.removePrefix("### ").trim()
+                    val headingPinned = PINNED_SUFFIX.find(heading)?.also { heading = heading.substring(0, it.range.first) } != null
                     val group = GROUP_SUFFIX.find(heading)?.also { heading = heading.substring(0, it.range.first) }?.groupValues?.get(1)
                     val code = CODE_SUFFIX.find(heading)?.also { heading = heading.substring(0, it.range.first) }?.groupValues?.get(1).orEmpty()
                     var j = i + 1
@@ -92,7 +118,16 @@ internal object ClipboardImport {
                         var end = start
                         while (end < lines.size && lines[end] != fence) end++
                         val text = lines.subList(start, end).joinToString("\n")
-                        if (text.isNotBlank()) clips += ImportedClip(text, pinned, code.trim(), time(heading.trim()), group?.trim())
+                        if (text.isNotEmpty()) {
+                            clips += ImportedClip(
+                                text = text,
+                                pinned = if (inFavorites) headingPinned else pinned,
+                                code = code.trim(),
+                                timestamp = time(heading.trim()),
+                                group = if (inFavorites) null else group?.trim(),
+                                favorite = inFavorites,
+                            )
+                        }
                         i = end
                     }
                 }
@@ -114,15 +149,46 @@ internal object ClipboardImport {
     }
 }
 
-/** What an import did: records added (of them fixed), already there, and not saved for lack of room. */
-internal data class ClipboardImportResult(val added: Int, val pinned: Int, val existing: Int, val notSaved: Int,
+/** What an import did: records added (of them fixed), already there, not saved for lack of room, plus favorites stats. */
+internal data class ClipboardImportResult(
+    val added: Int,
+    val pinned: Int,
+    val existing: Int,
+    val notSaved: Int,
     /** History removed afterwards by 「数量上限」 or 「保留时间」. */
-    val trimmed: Int = 0) {
+    val trimmed: Int = 0,
+    val favoritesAdded: Int = 0,
+    val favoritesExisting: Int = 0,
+) {
     val message: String get() = buildString {
-        if (added == 0 && existing == 0 && notSaved == 0) { append("文件里没有能导入的记录"); return@buildString }
-        append("已导入 $added 条")
-        if (pinned > 0) append("（其中固定 $pinned 条）")
-        if (existing > 0) append("，$existing 条已经有了，没再加")
+        val totalAdded = added + favoritesAdded
+        val totalExisting = existing + favoritesExisting
+        if (totalAdded == 0 && totalExisting == 0 && notSaved == 0) {
+            append("文件里没有能导入的记录")
+            return@buildString
+        }
+        if (favoritesAdded == 0 && favoritesExisting == 0) {
+            append("已导入 $added 条")
+            if (pinned > 0) append("（其中固定 $pinned 条）")
+            if (existing > 0) append("，$existing 条已经有了，没再加")
+            if (notSaved > 0) append("，还有 $notSaved 条剪贴板放不下，没有导入")
+            if (trimmed > 0) append("，按数量上限和保留时间删掉了较早的 $trimmed 条")
+            return@buildString
+        }
+        val parts = mutableListOf<String>()
+        if (added > 0 || existing > 0 || notSaved > 0) {
+            val clipPart = buildString {
+                append("剪贴板 $added 条")
+                if (pinned > 0) append("（固定 $pinned 条）")
+            }
+            parts += clipPart
+        }
+        if (favoritesAdded > 0 || favoritesExisting > 0) {
+            parts += "常用语 $favoritesAdded 条"
+        }
+        append("已导入 ")
+        append(parts.joinToString("、"))
+        if (totalExisting > 0) append("，$totalExisting 条已经有了，没再加")
         if (notSaved > 0) append("，还有 $notSaved 条剪贴板放不下，没有导入")
         if (trimmed > 0) append("，按数量上限和保留时间删掉了较早的 $trimmed 条")
     }

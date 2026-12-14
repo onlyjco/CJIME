@@ -162,13 +162,11 @@ class KeyCustomStyleStoreTest {
                     keyboardBgArgb = 0xE6F4F6FA.toInt(),
                     bottomBarBgArgb = 0xCCDDEEFF.toInt(),
                     candidateBarBgArgb = 0xF0FFFFFF.toInt(),
-                    inputBoxBgArgb = 0xFFEDEFF4.toInt(),
-                    inputBoxTextArgb = 0xFF1A202C.toInt(),
                     keyBgArgb = 0xFFFFFFFF.toInt(),
-                    keyTextArgb = 0xFF111827.toInt(),
+                    keyTextArgb = 0xCC111827.toInt(),
                     keySubTextArgb = 0x994B5563.toInt(),
                     functionKeyBgArgb = 0xFFDBEAFE.toInt(),
-                    functionKeyTextArgb = 0xFF1D4ED8.toInt(),
+                    functionKeyTextArgb = 0xB31D4ED8.toInt(),
                     enterKeyBgArgb = 0xFF2563EB.toInt(),
                     candidateTextArgb = 0xFF334155.toInt(),
                     candidateSelectedTextArgb = 0xFF1D4ED8.toInt(),
@@ -188,6 +186,7 @@ class KeyCustomStyleStoreTest {
                     commentTextScale = 0.9f,
                     globalFontFile = "MiSans.ttf",
                     candidateFontFile = "LXGW.otf",
+                    overrideColorFont = true,
                 )
             }
 
@@ -197,8 +196,8 @@ class KeyCustomStyleStoreTest {
         assertEquals(0xE6F4F6FA.toInt(), lp.keyboardBgArgb)
         assertEquals(0xCCDDEEFF.toInt(), lp.bottomBarBgArgb)
         assertEquals(0xF0FFFFFF.toInt(), lp.candidateBarBgArgb)
-        assertEquals(0xFFEDEFF4.toInt(), lp.inputBoxBgArgb)
-        assertEquals(0xFF1A202C.toInt(), lp.inputBoxTextArgb)
+        assertEquals(0xCC111827.toInt(), lp.keyTextArgb)
+        assertEquals(0xB31D4ED8.toInt(), lp.functionKeyTextArgb)
         assertEquals(0x994B5563.toInt(), lp.keySubTextArgb)
         assertTrue(decoded.paletteFor(isDark = true).isEmpty)
 
@@ -208,6 +207,7 @@ class KeyCustomStyleStoreTest {
         assertEquals("MiSans.ttf", typo.resolvedKeyFont())
         assertEquals("LXGW.otf", typo.resolvedCandidateFont())
         assertEquals("MiSans.ttf", typo.resolvedCommentFont())
+        assertTrue(typo.overrideColorFont)
 
         val paused = decoded.copy(enabled = false)
         assertTrue(paused.paletteFor(isDark = false).isEmpty)
@@ -231,35 +231,61 @@ class KeyCustomStyleStoreTest {
     }
 
     @Test
-    fun skinImagesRoundTripAndFallbackPriorityWork() {
+    fun skinImagesRoundTripAndUnifiedOverlayPauseWork() {
         val cfg = KeyCustomStyleConfig.EMPTY
             .withSkinImages {
                 it.copy(
-                    keyboardBgLightFile = "kb_light_1.webp",
-                    keyboardBgVeilLight = 0.30f,
-                    keyboardBgVeilDark = 0.50f,
-                    letterKeyImageFile = "letter_1.webp",
-                    functionKeyImageFile = "fn_1.webp",
-                    spaceKeyImageFile = "space_1.webp",
-                    enterKeyImageFile = "enter_1.webp",
+                    unifiedKeyOverlayEnabled = true,
+                    unifiedKeyOverlayDarkEnabled = true,
+                    unifiedKeyOverlayLightFile = "ov_light_1.webp",
+                    unifiedKeyOverlayDarkFile = "ov_dark_1.webp",
+                    unifiedKeyOverlayAlpha = 0.85f,
                     keyImageAlpha = 0.9f,
                 )
             }
-            .withSkin("a", isDark = false) { it.copy(imageFile = "single_a.webp") }
+            .withSkin("a", isDark = false) {
+                it.copy(
+                    bgColorArgb = 0xFF112233.toInt(),
+                    textColorArgb = 0xAAFFEEDD.toInt(),
+                    imageFile = "single_a.webp",
+                )
+            }
 
         val decoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(cfg))
         assertTrue(decoded.isActive)
-        // Dark keyboard background falls back to light file when dark file is null
-        assertEquals("kb_light_1.webp", decoded.activeSkinImages().keyboardBgFileFor(isDark = false))
-        assertEquals("kb_light_1.webp", decoded.activeSkinImages().keyboardBgFileFor(isDark = true))
-        assertEquals(0.30f, decoded.activeSkinImages().keyboardBgVeilFor(isDark = false), 0.001f)
-        assertEquals(0.50f, decoded.activeSkinImages().keyboardBgVeilFor(isDark = true), 0.001f)
-        // Single-key image takes precedence over group image
-        assertEquals("single_a.webp", decoded.resolveKeyImageFile("a", isDark = false))
-        assertEquals("letter_1.webp", decoded.resolveKeyImageFile("b", isDark = false))
-        assertEquals("fn_1.webp", decoded.resolveKeyImageFile("delete", isDark = false))
-        assertEquals("space_1.webp", decoded.resolveKeyImageFile("space", isDark = false))
-        assertEquals("enter_1.webp", decoded.resolveKeyImageFile("enter", isDark = false))
+        // Unified key overlay uses separate dark image only when unifiedKeyOverlayDarkEnabled is true
+        assertTrue(decoded.isUnifiedKeyOverlayEnabled)
+        assertTrue(decoded.isUnifiedKeyOverlayActive(isDark = false))
+        assertTrue(decoded.isUnifiedKeyOverlayActive(isDark = true))
+        assertEquals("ov_light_1.webp", decoded.resolveUnifiedKeyOverlayFile(isDark = false))
+        assertEquals("ov_dark_1.webp", decoded.resolveUnifiedKeyOverlayFile(isDark = true))
+        val sharedMode = decoded.withSkinImages { it.copy(unifiedKeyOverlayDarkEnabled = false) }
+        assertEquals("ov_light_1.webp", sharedMode.resolveUnifiedKeyOverlayFile(isDark = true))
+        assertEquals(0.85f, decoded.resolveUnifiedKeyOverlayAlpha(), 0.001f)
+        assertNull(decoded.resolveKeyImageFile("a", isDark = false))
+        val resolvedPaused = decoded.resolveSkinColors("a", isDark = false, Color.White, Color.Black)
+        // Per-key bg is paused under unified overlay, while theme baseBg is preserved so transparent PNG overlays keep keycaps visible
+        assertEquals(Color.White, resolvedPaused?.first)
+        assertEquals(Color(0xAAFFEEDD.toInt()), resolvedPaused?.second)
+        // Explicit transparentKeys still makes keycaps transparent beneath the unified overlay
+        val transparentOverlay = decoded.withTransparentKeys(true)
+        assertEquals(Color.Transparent, transparentOverlay.resolveSkinColors("a", isDark = false, Color.White, Color.Black)?.first)
+
+        // Turning off unified key overlay immediately restores per-key bg & image without losing saved data
+        val resumed = decoded.withSkinImages { it.copy(unifiedKeyOverlayEnabled = false) }
+        assertFalse(resumed.isUnifiedKeyOverlayActive(isDark = false))
+        assertNull(resumed.resolveUnifiedKeyOverlayFile(isDark = false))
+        assertEquals("single_a.webp", resumed.resolveKeyImageFile("a", isDark = false))
+        val resolvedResumed = resumed.resolveSkinColors("a", isDark = false, Color.White, Color.Black)
+        assertEquals(Color(0xFF112233.toInt()), resolvedResumed?.first)
+        assertEquals(Color(0xAAFFEEDD.toInt()), resolvedResumed?.second)
+
+        // unifiedKeyOverlayOnTop defaults to false and round-trips through JSON cleanly
+        assertFalse(decoded.skinImages.unifiedKeyOverlayOnTop)
+        val onTopCfg = decoded.withSkinImages { it.copy(unifiedKeyOverlayAllowSingleKey = true, unifiedKeyOverlayOnTop = true) }
+        val onTopDecoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(onTopCfg))
+        assertTrue(onTopDecoded.skinImages.unifiedKeyOverlayAllowSingleKey)
+        assertTrue(onTopDecoded.skinImages.unifiedKeyOverlayOnTop)
     }
 
     @Test
@@ -280,6 +306,49 @@ class KeyCustomStyleStoreTest {
     }
 
     @Test
+    fun nineGridTypographyIsIndependentFromLetterKeyboardAndRoundTrips() {
+        val config = KeyCustomStyleConfig.EMPTY.withTypography {
+            it.copy(
+                keyTextScale = 1.25f,
+                keyTextWeight = 700,
+                keySubTextScale = 1.15f,
+                keySubTextWeight = 600,
+                t9KeyTextScale = 0.85f,
+                t9KeyTextWeight = 500,
+                t9KeySubTextScale = 0.90f,
+                t9KeySubTextWeight = 400,
+                globalFontFile = "MiSans.ttf",
+            )
+        }
+        val decoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(config))
+
+        // Letter keyboards (26-key default null scope and 14-key) keep their own scales & weights.
+        for (scope in listOf(null, KeyCustomStyleConfig.SCOPE_FOURTEEN)) {
+            val letterTypo = decoded.withGeometryScope(scope).activeTypography()
+            assertEquals(1.25f, letterTypo.keyTextScale!!, 0.001f)
+            assertEquals(700, letterTypo.keyTextWeight)
+            assertEquals(1.15f, letterTypo.keySubTextScale!!, 0.001f)
+            assertEquals(600, letterTypo.keySubTextWeight)
+            assertEquals("MiSans.ttf", letterTypo.resolvedKeyFont())
+        }
+
+        // T9 and Stroke read the independent nine-grid scales & weights while sharing global font.
+        for (scope in listOf(KeyCustomStyleConfig.SCOPE_T9, KeyCustomStyleConfig.SCOPE_STROKE)) {
+            val nineTypo = decoded.withGeometryScope(scope).activeTypography()
+            assertEquals(0.85f, nineTypo.keyTextScale!!, 0.001f)
+            assertEquals(500, nineTypo.keyTextWeight)
+            assertEquals(0.90f, nineTypo.keySubTextScale!!, 0.001f)
+            assertEquals(400, nineTypo.keySubTextWeight)
+            assertEquals("MiSans.ttf", nineTypo.resolvedKeyFont())
+        }
+
+        // Setting only letter scale must NOT blow up T9 (stays null -> default 1.0x).
+        val letterOnly = KeyCustomStyleConfig.EMPTY.withTypography { it.copy(keyTextScale = 1.35f) }
+        assertNull(letterOnly.withGeometryScope(KeyCustomStyleConfig.SCOPE_T9).activeTypography().keyTextScale)
+        assertEquals(1.35f, letterOnly.withGeometryScope(null).activeTypography().keyTextScale!!, 0.001f)
+    }
+
+    @Test
     fun skinPackageZipRoundTripHandlesFontsGeometryAndRejectsZipSlip() {
         val tempRoot = java.nio.file.Files.createTempDirectory("cjime_skin_pkg_test_").toFile()
         try {
@@ -289,7 +358,14 @@ class KeyCustomStyleStoreTest {
 
             val original = KeyCustomStyleConfig.EMPTY
                 .withGlobalCorner(12f)
-                .withSkinImages { it.copy(keyboardBgLightFile = "bg_light.webp", spaceKeyImageFile = "space_cute.webp") }
+                .withSkinImages {
+                    it.copy(
+                        unifiedKeyOverlayEnabled = true,
+                        unifiedKeyOverlayDarkEnabled = true,
+                        unifiedKeyOverlayLightFile = "bg_light.webp",
+                        unifiedKeyOverlayDarkFile = "space_cute.webp",
+                    )
+                }
                 .withTypography { it.copy(keyLabelFontFile = "rime:tiger_radicals.ttf") }
             val appearance = SkinPackageAppearance(
                 themeId = "soft_blue",
@@ -517,20 +593,13 @@ class KeyCustomStyleStoreTest {
         assertEquals(0f, cfg.resolveSkinColors("expand", false, baseFnBg, baseText, isFunctionKey = true)!!.first.alpha, 0.0001f)
         assertEquals(0f, cfg.resolveSkinColors("_symbol_category", false, baseFnBg, baseText, isFunctionKey = true)!!.first.alpha, 0.0001f)
         // Side symbol rail (Number / T9 / Stroke)
-        assertEquals(0f, cfg.resolveSideRailBackground(false, baseBg, baseText)!!.alpha, 0.0001f)
+        assertEquals(0f, cfg.resolveSideRailSkin(null, false, baseBg, baseText)!!.first.alpha, 0.0001f)
 
         // Resetting a single letter key "a" must leave "a" at default (not hijacked by wildcard group skin)
         val resetA = cfg.applySkinToKeys(listOf("a"), isDark = false, skin = null)
         assertNull(resetA.resolveSkinColors("a", false, baseBg, baseText))
         // Custom symbol keys still keep transparent group skin
         assertEquals(0f, resetA.resolveSkinColors(null, false, baseBg, baseText)!!.first.alpha, 0.0001f)
-
-        // 2. Legacy config compatibility: all 26 letters have identical alpha=0f WITHOUT _group_letter key
-        val legacyMap = KeyCustomStyleConfig.ALL_LETTER_IDS.associateWith { transparentSkin }
-        val legacyCfg = KeyCustomStyleConfig(enabled = true, lightSkins = legacyMap)
-        assertEquals(0f, legacyCfg.resolveSkinColors(null, false, baseBg, baseText)!!.first.alpha, 0.0001f)
-        assertEquals(0f, legacyCfg.resolveSkinColors("7", false, baseBg, baseText)!!.first.alpha, 0.0001f)
-        assertEquals(0f, legacyCfg.resolveSideRailBackground(false, baseBg, baseText)!!.alpha, 0.0001f)
     }
 
     @Test
@@ -564,6 +633,8 @@ class KeyCustomStyleStoreTest {
                     darkTextArgb = 0xFFF8FAFC.toInt(),
                     darkBgArgb = 0xFF0F172A.toInt(),
                     bgAlpha = 0.75f,
+                    bgImageLightFile = "preedit_float_main.webp",
+                    bgImageDarkEnabled = true,
                     bgImageDarkFile = "preedit_float_dark.webp",
                     bgImageAlpha = 0.85f,
                 )
@@ -587,7 +658,11 @@ class KeyCustomStyleStoreTest {
         assertEquals("FloatFont.otf", flt.fontFile)
         assertEquals(0xFF0F172A.toInt(), flt.bgArgbFor(isDark = true))
         assertNull(flt.bgArgbFor(isDark = false))
+        assertTrue(flt.bgImageDarkEnabled)
+        assertEquals("preedit_float_main.webp", flt.bgImageFileFor(isDark = false))
         assertEquals("preedit_float_dark.webp", flt.bgImageFileFor(isDark = true))
+        // Closing dark-separate switch falls back to shared main image even in dark mode
+        assertEquals("preedit_float_main.webp", flt.copy(bgImageDarkEnabled = false).bgImageFileFor(isDark = true))
 
         // Skin package manager must discover both preedit images and fonts
         val imgs = StudioSkinPackageManager.referencedSkinImageNames(decoded)
@@ -600,23 +675,19 @@ class KeyCustomStyleStoreTest {
         // Legacy left preedit mode migrates cleanly to docked adaptive bar; compact in-bar line stays supported
         assertEquals(
             SettingsPreferences.PREEDIT_STYLE_DOCKED,
-            SettingsPreferences.resolvePreeditStyle(SettingsPreferences.PREEDIT_STYLE_LEFT, null),
+            SettingsPreferences.resolvePreeditStyle(SettingsPreferences.PREEDIT_STYLE_LEFT),
         )
         assertEquals(
             SettingsPreferences.PREEDIT_STYLE_DOCKED,
-            SettingsPreferences.resolvePreeditStyle(SettingsPreferences.PREEDIT_STYLE_DOCKED, null),
+            SettingsPreferences.resolvePreeditStyle(SettingsPreferences.PREEDIT_STYLE_DOCKED),
         )
         assertEquals(
             SettingsPreferences.PREEDIT_STYLE_LINE,
-            SettingsPreferences.resolvePreeditStyle(SettingsPreferences.PREEDIT_STYLE_LINE, null),
-        )
-        assertEquals(
-            SettingsPreferences.PREEDIT_STYLE_LINE,
-            SettingsPreferences.resolvePreeditStyle(null, true),
+            SettingsPreferences.resolvePreeditStyle(SettingsPreferences.PREEDIT_STYLE_LINE),
         )
         assertEquals(
             SettingsPreferences.PREEDIT_STYLE_BUBBLE,
-            SettingsPreferences.resolvePreeditStyle(null, false),
+            SettingsPreferences.resolvePreeditStyle(null),
         )
     }
 
@@ -688,8 +759,6 @@ class KeyCustomStyleStoreTest {
             .withKeyHidden("language", true)
             .withSpaceStyle(
                 label = "晨语输入",
-                colorArgb = 0xFF336699.toInt(),
-                alpha = 0.75f,
                 showIcon = false,
             )
             .withCornerAlign(
@@ -707,8 +776,6 @@ class KeyCustomStyleStoreTest {
         assertTrue(decoded.isActive)
         assertEquals(setOf("symbol", "language"), decoded.hiddenKeys)
         assertEquals("晨语输入", decoded.customSpaceLabel)
-        assertEquals(0xFF336699.toInt(), decoded.spaceLabelColorArgb)
-        assertEquals(0.75f, decoded.spaceLabelAlpha!!, 0.001f)
         assertFalse(decoded.showSpaceIcon)
         assertEquals(KeyCustomStyleConfig.CORNER_ALIGN_START, decoded.upCornerAlign)
         assertEquals(KeyCustomStyleConfig.CORNER_ALIGN_END, decoded.downCornerAlign)
@@ -760,6 +827,7 @@ class KeyCustomStyleStoreTest {
         val blue = Color(0xFF3B82F6).toArgb()
         val yellow = Color(0xFFFACC15).toArgb()
         val cfg = KeyCustomStyleConfig.EMPTY
+            .withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN)
             .withSkin("q", isDark = false) { it.copy(bgColorArgb = pink, bgAlpha = 0.8f) }
             .withSkin("qw", isDark = false) { it.copy(textColorArgb = yellow) }
 
@@ -768,8 +836,9 @@ class KeyCustomStyleStoreTest {
         assertEquals(Color(pink).copy(alpha = 0.8f), resolved!!.first)
         assertEquals(Color(yellow), resolved.second)
 
+        val fourteenLetterIds = listOf("qw", "er", "ty", "ui", "op", "as", "df", "gh", "jk", "l", "zx", "cv", "bn", "m")
         val bulkUpdated = cfg.applySkinToKeys(
-            KeyCustomStyleConfig.ALL_LETTER_IDS,
+            fourteenLetterIds,
             isDark = false,
             skin = KeySkinOverride(bgColorArgb = blue, bgAlpha = 1f, textColorArgb = Color.White.toArgb()),
         )
@@ -801,11 +870,17 @@ class KeyCustomStyleStoreTest {
         val k14View = decoded.withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN)
         assertEquals(1f, k14View.widthScaleFor("shift"), 0.0001f)
 
-        // 清除自定义布局 Shift 几何不影响 26 键写入的值
+        // 清除自定义布局 Shift 几何不影响 26 键写入的值；未单独设 custom:shift 时自定义布局回退继承 26 键键宽
         val both = decoded.withGeometry("shift") { it.copy(widthScale = 1.3f) }
+        assertEquals(0.7f, both.withGeometryScope(KeyCustomStyleConfig.SCOPE_CUSTOM).widthScaleFor("shift"), 0.0001f)
         val clearedCustom = both.withGeometryScope(KeyCustomStyleConfig.SCOPE_CUSTOM).clearGeometry("shift")
         assertEquals(1.3f, clearedCustom.withGeometryScope(null).widthScaleFor("shift"), 0.0001f)
-        assertEquals(1f, clearedCustom.withGeometryScope(KeyCustomStyleConfig.SCOPE_CUSTOM).widthScaleFor("shift"), 0.0001f)
+        assertEquals(1.3f, clearedCustom.withGeometryScope(KeyCustomStyleConfig.SCOPE_CUSTOM).widthScaleFor("shift"), 0.0001f)
+        // 自定义布局显式设为 1.0x 时仍可覆盖 26 键的 1.3x
+        val resetToUnit = both.withGeometryScope(KeyCustomStyleConfig.SCOPE_CUSTOM)
+            .withGeometry("shift") { it.copy(widthScale = 1f) }
+        assertEquals(1f, resetToUnit.withGeometryScope(KeyCustomStyleConfig.SCOPE_CUSTOM).widthScaleFor("shift"), 0.0001f)
+        assertEquals(1.3f, resetToUnit.withGeometryScope(null).widthScaleFor("shift"), 0.0001f)
     }
 
     @Test
@@ -895,35 +970,29 @@ class KeyCustomStyleStoreTest {
     }
 
     @Test
-    fun spaceZeroAlphaAndDeleteLabelAlphaRoundTrip() {
+    fun spaceAndDeleteLabelsAndIconTogglesRoundTrip() {
         val cfg = KeyCustomStyleConfig.EMPTY
-            .withSpaceStyle(label = "我的空格", englishLabel = "EN Space", alpha = 0f, showIcon = false)
-            .withDeleteStyle(label = "退格", alpha = 0f, showIcon = false)
+            .withSpaceStyle(label = "我的空格", englishLabel = "EN Space", showIcon = false)
+            .withDeleteStyle(label = "退格", showIcon = false)
 
         assertTrue(cfg.hasAnyOverride)
-        assertEquals(0f, cfg.spaceLabelAlpha!!, 0.0001f)
         assertEquals("EN Space", cfg.customEnglishSpaceLabel)
         assertEquals("退格", cfg.customDeleteLabel)
-        assertEquals(0f, cfg.deleteLabelAlpha!!, 0.0001f)
         assertFalse(cfg.showDeleteIcon)
 
         val decoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(cfg))
         assertEquals("我的空格", decoded.customSpaceLabel)
         assertEquals("EN Space", decoded.customEnglishSpaceLabel)
-        assertEquals(0f, decoded.spaceLabelAlpha!!, 0.0001f)
         assertFalse(decoded.showSpaceIcon)
         assertEquals("退格", decoded.customDeleteLabel)
-        assertEquals(0f, decoded.deleteLabelAlpha!!, 0.0001f)
         assertFalse(decoded.showDeleteIcon)
 
         val restored = decoded
-            .withSpaceStyle(englishLabel = "", alpha = 1f)
-            .withDeleteStyle(label = "", alpha = 0.45f, showIcon = true)
+            .withSpaceStyle(englishLabel = "")
+            .withDeleteStyle(label = "", showIcon = true)
         val decodedRestored = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(restored))
-        assertNull(decodedRestored.spaceLabelAlpha)
         assertNull(decodedRestored.customEnglishSpaceLabel)
         assertNull(decodedRestored.customDeleteLabel)
-        assertEquals(0.45f, decodedRestored.deleteLabelAlpha!!, 0.0001f)
         assertTrue(decodedRestored.showDeleteIcon)
     }
 
@@ -972,12 +1041,20 @@ class KeyCustomStyleStoreTest {
 
         val appearance = SkinPackageAppearance(
             themeId = "material_light",
-            visualStyle = "FLAT",
+            visualStyle = "NEON",
             keyShape = "ROUNDED",
+            frostedEnabled = true,
+            frostedLightEnabled = true,
+            frostedDarkEnabled = false,
+            liquidGlass = true,
+            liquidGlassStrength = "strong",
         )
         val roundTripped = SkinPackageAppearance.fromJson(appearance.toJson())
-        assertEquals("FLAT", roundTripped?.visualStyle)
+        assertEquals("NEON", roundTripped?.visualStyle)
         assertEquals("ROUNDED", roundTripped?.keyShape)
+        assertEquals(true, roundTripped?.frostedLightEnabled)
+        assertEquals(false, roundTripped?.frostedDarkEnabled)
+        assertEquals("strong", roundTripped?.liquidGlassStrength)
     }
 
     @Test
@@ -1004,5 +1081,218 @@ class KeyCustomStyleStoreTest {
             right = KeyCustomStyleConfig.ROW2_GAP_KEEP,
         )
         assertFalse(restored.hasAnyOverride)
+    }
+
+    @Test
+    fun globalPaletteKeyTextColorTakesEffectOverSingleKeyBackgroundAutoContrast() {
+        val pink = Color(0xFFE91E63)
+        val blue = Color(0xFF2196F3)
+        val singleKeyBgOnly = KeyCustomStyleConfig.EMPTY
+            .withSkin("a", isDark = false) { it.copy(bgColorArgb = 0xFFFFFFFF.toInt(), bgAlpha = 1f) }
+            .withPalette(isDark = false) { it.copy(keyTextArgb = 0xFFE91E63.toInt()) }
+
+        // 有全局按键主字色时，单键仅设背景色不得用自动黑白反色覆盖掉全局主字色
+        val resolvedA = singleKeyBgOnly.resolveSkinColors("a", isDark = false, baseBg = Color.Gray, baseText = pink)
+        assertEquals(pink, resolvedA?.second)
+
+        // 若单键显式设置了独立文字色，单键文字色优先级仍高于全局主字色
+        val withExplicitSingleText = singleKeyBgOnly.withSkin("a", isDark = false) {
+            it.copy(textColorArgb = 0xFF2196F3.toInt())
+        }
+        val resolvedExplicit = withExplicitSingleText.resolveSkinColors("a", isDark = false, baseBg = Color.Gray, baseText = pink)
+        assertEquals(blue, resolvedExplicit?.second)
+
+        // 若没有设置全局按键主字色，单键仅设白色底色时仍保留自动深色反色兜底
+        val withoutGlobalText = KeyCustomStyleConfig.EMPTY
+            .withSkin("a", isDark = false) { it.copy(bgColorArgb = 0xFFFFFFFF.toInt(), bgAlpha = 1f) }
+        val resolvedFallback = withoutGlobalText.resolveSkinColors("a", isDark = false, baseBg = Color.Gray, baseText = Color.White)
+        assertEquals(Color(0xFF1F1F1F), resolvedFallback?.second)
+    }
+
+    @Test
+    fun studioImageCropTransformComputeBoundsAndNormalization() {
+        assertNull(StudioImageCropTransform.DEFAULT.normalized())
+        assertNull(StudioImageCropTransform(scale = 1.0001f, panX = 0.0002f, panY = -0.0002f).normalized())
+
+        val clamped = StudioImageCropTransform(scale = 5f, panX = -2.5f, panY = 3.2f).normalized()!!
+        assertEquals(3f, clamped.scale, 0.001f)
+        assertEquals(-1f, clamped.panX, 0.001f)
+        assertEquals(1f, clamped.panY, 0.001f)
+
+        assertNull(StudioImageCropTransform(scale = Float.NaN, panX = Float.POSITIVE_INFINITY, panY = Float.NEGATIVE_INFINITY).normalized())
+
+        // 400x200 source into 200x200 target -> baseScale = 1.0 -> drawW = 400, drawH = 200, extraX = 100
+        val center = StudioImageCropTransform.DEFAULT.computeDrawBounds(400f, 200f, 200f, 200f)
+        assertEquals(-100f, center.left, 0.01f)
+        assertEquals(0f, center.top, 0.01f)
+        assertEquals(400f, center.width, 0.01f)
+        assertEquals(200f, center.height, 0.01f)
+
+        val panRight = StudioImageCropTransform(scale = 1f, panX = 1f, panY = 0f).computeDrawBounds(400f, 200f, 200f, 200f)
+        assertEquals(0f, panRight.left, 0.01f)
+
+        val panLeft = StudioImageCropTransform(scale = 1f, panX = -1f, panY = 0f).computeDrawBounds(400f, 200f, 200f, 200f)
+        assertEquals(-200f, panLeft.left, 0.01f)
+
+        // Zoom 2x -> drawW = 800, drawH = 400, extraX = 300, extraY = 100
+        val zoomed = StudioImageCropTransform(scale = 2f, panX = 0.5f, panY = -0.5f).computeDrawBounds(400f, 200f, 200f, 200f)
+        assertEquals(800f, zoomed.width, 0.01f)
+        assertEquals(400f, zoomed.height, 0.01f)
+        assertEquals(-300f + 150f, zoomed.left, 0.01f)
+        assertEquals(-100f - 50f, zoomed.top, 0.01f)
+
+        // Shrunk below 1x: 200x200 square GIF placed into 560x160 spacebar
+        val fitScale = StudioImageCropTransform.fitInsideScale(200f, 200f, 560f, 160f)
+        assertEquals(160f / 560f, fitScale, 0.001f)
+        val fitCenter = StudioImageCropTransform(scale = fitScale, panX = 0f, panY = 0f).computeDrawBounds(200f, 200f, 560f, 160f)
+        assertEquals(160f, fitCenter.width, 0.05f)
+        assertEquals(160f, fitCenter.height, 0.05f)
+        assertEquals(200f, fitCenter.left, 0.05f)
+        assertEquals(0f, fitCenter.top, 0.05f)
+
+        // Shrunk image can pan freely from left edge (0) to right edge (560 - 160 = 400)
+        val fitLeft = StudioImageCropTransform(scale = fitScale, panX = -1f, panY = 0f).computeDrawBounds(200f, 200f, 560f, 160f)
+        assertEquals(0f, fitLeft.left, 0.05f)
+        val fitRight = StudioImageCropTransform(scale = fitScale, panX = 1f, panY = 0f).computeDrawBounds(200f, 200f, 560f, 160f)
+        assertEquals(400f, fitRight.left, 0.05f)
+
+        // Minimum scale clamps to 0.05f and survives normalization
+        val tiny = StudioImageCropTransform(scale = 0.01f, panX = 0.5f, panY = -0.5f).normalized()!!
+        assertEquals(0.05f, tiny.scale, 0.001f)
+        assertEquals(0.5f, tiny.panX, 0.001f)
+        assertEquals(-0.5f, tiny.panY, 0.001f)
+    }
+
+    @Test
+    fun animatedCropTransformsRoundTripAcrossOverlaySingleKeyAndPreedit() {
+        val ovLightCrop = StudioImageCropTransform(scale = 1.75f, panX = -0.4f, panY = 0.6f)
+        val ovDarkCrop = StudioImageCropTransform(scale = 2.2f, panX = 0.25f, panY = -0.3f)
+        val spaceCrop = StudioImageCropTransform(scale = 1.5f, panX = 0.8f, panY = -0.2f)
+        val preeditCrop = StudioImageCropTransform(scale = 2.0f, panX = -0.5f, panY = 0.5f)
+
+        val cfg = KeyCustomStyleConfig.EMPTY
+            .withSkinImages {
+                it.copy(
+                    unifiedKeyOverlayEnabled = true,
+                    unifiedKeyOverlayAllowSingleKey = true,
+                    unifiedKeyOverlayDarkEnabled = true,
+                    unifiedKeyOverlayLightFile = "ov_light.gif",
+                    unifiedKeyOverlayLightCrop = ovLightCrop,
+                    unifiedKeyOverlayDarkFile = "ov_dark.webp",
+                    unifiedKeyOverlayDarkCrop = ovDarkCrop,
+                )
+            }
+            .withSkin("space", isDark = false) {
+                it.copy(imageFile = "space_anim.gif", imageCrop = spaceCrop)
+            }
+            .withDockedPreedit {
+                it.copy(
+                    bgImageLightFile = "preedit_anim.gif",
+                    bgImageLightCrop = preeditCrop,
+                )
+            }
+
+        val json = KeyCustomStyleStore.encode(cfg)
+        val decoded = KeyCustomStyleStore.decode(json)
+
+        assertEquals(ovLightCrop.normalized(), decoded.resolveUnifiedKeyOverlayCrop(isDark = false))
+        assertEquals(ovDarkCrop.normalized(), decoded.resolveUnifiedKeyOverlayCrop(isDark = true))
+        assertEquals(spaceCrop.normalized(), decoded.resolveKeyImageCrop("space", isDark = false))
+        assertEquals(preeditCrop.normalized(), decoded.dockedPreedit.bgImageCropFor(isDark = false))
+        assertEquals(preeditCrop.normalized(), decoded.dockedPreedit.bgImageCropFor(isDark = true))
+
+        // Clearing image file drops stale crop transform
+        val cleared = decoded
+            .withSkinImages { it.copy(unifiedKeyOverlayLightFile = null) }
+            .withSkin("space", isDark = false) { it.copy(imageFile = null) }
+            .withDockedPreedit { it.copy(bgImageLightFile = null) }
+        assertNull(cleared.skinImages.unifiedKeyOverlayLightCrop)
+        assertNull(cleared.resolveKeyImageCrop("space", isDark = false))
+        assertNull(cleared.dockedPreedit.bgImageLightCrop)
+
+        // Default crop omits crop JSON fields
+        val defaultOnly = KeyCustomStyleConfig.EMPTY
+            .withSkin("space", isDark = false) {
+                it.copy(imageFile = "space_static.webp", imageCrop = StudioImageCropTransform.DEFAULT)
+            }
+        val defaultJson = KeyCustomStyleStore.encode(defaultOnly)
+        assertFalse(defaultJson.contains("\"ic\""))
+
+        // mergeSettingsPreservingLocalMedia keeps local animated crops intact
+        val merged = KeyCustomStyleStore.mergeSettingsPreservingLocalMedia(
+            incoming = KeyCustomStyleConfig.EMPTY.withGlobalCorner(10f),
+            current = decoded,
+        )
+        assertEquals(ovLightCrop.normalized(), merged.skinImages.unifiedKeyOverlayLightCrop)
+        assertEquals(spaceCrop.normalized(), merged.skinsFor(false)["space"]?.imageCrop)
+        assertEquals(preeditCrop.normalized(), merged.dockedPreedit.bgImageLightCrop)
+    }
+
+    @Test
+    fun sectionAndCustomLayoutSkinsDoNotLeakFromQwertyWhileFunctionKeysShare() {
+        val qwertyRed = 0xFFE11D48.toInt()
+        val lxsqBlue = 0xFF2563EB.toInt()
+        val spaceGreen = 0xFF10B981.toInt()
+        val cfg = KeyCustomStyleConfig.EMPTY
+            .withSkin("a", isDark = false) { it.copy(bgColorArgb = qwertyRed) }
+            .withSkin("z", isDark = false) { it.copy(bgColorArgb = qwertyRed) }
+            .withSkin("space", isDark = false) { it.copy(bgColorArgb = spaceGreen) }
+            .withGeometryScope(KeyCustomStyleConfig.sectionScope("qwerty_lxsq17"))
+            .withSkin("a", isDark = false) { it.copy(bgColorArgb = lxsqBlue) }
+
+        val decoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(cfg))
+
+        // 26 键仍保持红色
+        val qwerty = decoded.withGeometryScope(null)
+        assertEquals(qwertyRed, qwerty.skinFor("a", isDark = false)?.bgColorArgb)
+        assertEquals(spaceGreen, qwerty.skinFor("space", isDark = false)?.bgColorArgb)
+
+        // 乱序 17 键读到自己的蓝色 a，合并键 zx 不串读 26 键的 z，空格共享绿色
+        val lxsq = decoded.withGeometryScope(KeyCustomStyleConfig.sectionScope("qwerty_lxsq17"))
+        assertEquals(lxsqBlue, lxsq.skinFor("a", isDark = false)?.bgColorArgb)
+        assertNull(lxsq.skinFor("z", isDark = false))
+        assertNull(lxsq.skinFor("zx", isDark = false))
+        assertEquals(spaceGreen, lxsq.skinFor("space", isDark = false)?.bgColorArgb)
+
+        // 自定义布局与 14 键同样不串读 26 键单字母皮肤
+        val custom = decoded.withGeometryScope(KeyCustomStyleConfig.SCOPE_CUSTOM)
+        assertNull(custom.skinFor("a", isDark = false))
+        assertNull(custom.skinFor("zx", isDark = false))
+        assertEquals(spaceGreen, custom.skinFor("space", isDark = false)?.bgColorArgb)
+    }
+
+    @Test
+    fun panelUniqueKeysStayUnprefixedWhileT9AndNumberDigitsIsolate() {
+        val t9Color = 0xFF0EA5E9.toInt()
+        val numColor = 0xFFF59E0B.toInt()
+        val railColor = 0xFF8B5CF6.toInt()
+        val strokeColor = 0xFF14B8A6.toInt()
+
+        val cfg = KeyCustomStyleConfig.EMPTY
+            .withGeometryScope(KeyCustomStyleConfig.SCOPE_T9)
+            .withSkin("1", isDark = false) { it.copy(bgColorArgb = t9Color) }
+            .withSkin("side_t9", isDark = false) { it.copy(bgColorArgb = railColor) }
+            .withGeometryScope(KeyCustomStyleConfig.SCOPE_NUMBER)
+            .withSkin("1", isDark = false) { it.copy(bgColorArgb = numColor) }
+            .withSkin("side_number", isDark = false) { it.copy(bgColorArgb = railColor) }
+            .withGeometryScope(KeyCustomStyleConfig.SCOPE_STROKE)
+            .withSkin("stroke_h", isDark = false) { it.copy(bgColorArgb = strokeColor) }
+            .withGeometryScope(KeyCustomStyleConfig.SCOPE_SYMBOL)
+            .withSkin("_symbol_cell", isDark = false) { it.copy(bgColorArgb = strokeColor) }
+
+        // 自身已带面板命名空间的专用键不产生 t9:side_t9 / stroke:stroke_h 冗余双前缀
+        assertTrue("side_t9" in cfg.lightSkins)
+        assertTrue("side_number" in cfg.lightSkins)
+        assertTrue("stroke_h" in cfg.lightSkins)
+        assertTrue("_symbol_cell" in cfg.lightSkins)
+        assertFalse("t9:side_t9" in cfg.lightSkins)
+        assertFalse("stroke:stroke_h" in cfg.lightSkins)
+        assertFalse("symbol:_symbol_cell" in cfg.lightSkins)
+
+        // 九键与数字键盘的数字键 1 各自按作用域隔离
+        assertTrue("t9:1" in cfg.lightSkins)
+        assertTrue("number:1" in cfg.lightSkins)
+        assertEquals(t9Color, cfg.withGeometryScope(KeyCustomStyleConfig.SCOPE_T9).skinFor("1", false)?.bgColorArgb)
+        assertEquals(numColor, cfg.withGeometryScope(KeyCustomStyleConfig.SCOPE_NUMBER).skinFor("1", false)?.bgColorArgb)
     }
 }

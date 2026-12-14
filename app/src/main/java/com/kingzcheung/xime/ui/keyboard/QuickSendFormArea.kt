@@ -4,6 +4,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,13 +51,11 @@ fun QuickSendFormArea(
     draftKey: Any? = editingItemId,
     placeholder: String = if (onRetake == null) "输入剪贴板内容" else "",
     singleLine: Boolean = false,
+    saving: Boolean = false,
 ) {
-    val glass = LocalKeyboardInputPreferences.current.frostedGlass.enabled
-    // Drafts overlay other content, so they need their own opaque theme surface and matching text.
-    val solidCardBg = cardBgColor.takeUnless { it == Color.Unspecified || it.alpha == 0f }?.copy(alpha = 1f)
-    val popupBackground = if (glass) solidCardBg ?: MaterialTheme.colorScheme.surface.copy(alpha = 1f)
-        else if (backgroundColor.alpha > 0f) backgroundColor else cardBgColor
-    val popupText = if (glass && solidCardBg == null) MaterialTheme.colorScheme.onSurface.copy(alpha = 1f) else textColor
+    // 与拆字内容框保持一致的背景色与文字色，在任意宿主应用上方都清晰可读。
+    val popupBackground = MaterialTheme.colorScheme.surface
+    val popupText = MaterialTheme.colorScheme.onSurface
     val currentOnFocusChange by rememberUpdatedState(onFocusChange)
     val currentOnCodeFocusChange by rememberUpdatedState(onCodeFocusChange)
     val density = LocalDensity.current
@@ -83,16 +82,19 @@ fun QuickSendFormArea(
     val editorMaxHeight = (maxHeight - (if (title == null) 60.dp else 92.dp) - if (showCode) 44.dp else 0.dp).coerceAtLeast(24.dp)
     // The popup is a sub-window where Android offers no text menu; the editor reports when the
     // footer should show selection actions instead.
-    var selectionActions by remember(editingItemId) { mutableStateOf(false) }
+    var selectionActions by remember(draftKey) { mutableStateOf(false) }
     val selectableEditor = remember { arrayOfNulls<PopupSelectableEditText>(1) }
     val save: () -> Unit = {
-        val editor = QuickSendFormEditTextHolder.editText
-        val text = editor?.text?.toString().orEmpty()
-        val code = if (showCode) QuickSendFormCodeEditTextHolder.editText?.text?.toString().orEmpty() else ""
-        if (text.isBlank()) {
-            editor?.error = ClipboardDraftSaveResult.EMPTY_TEXT.errorMessage
-            editor?.requestFocus()
-        } else onClose(text, code)
+        if (!saving) {
+            val editor = QuickSendFormEditTextHolder.editText
+            val text = editor?.text?.toString().orEmpty()
+            // 编码输入框未显示时保留原编码 initialCode，绝不把已有编码静默清空为 ""。
+            val code = if (showCode) QuickSendFormCodeEditTextHolder.editText?.text?.toString().orEmpty() else initialCode
+            if (text.isEmpty()) {
+                editor?.error = ClipboardDraftSaveResult.EMPTY_TEXT.errorMessage
+                editor?.requestFocus()
+            } else onClose(text, code)
+        }
     }
     val currentSave by rememberUpdatedState(save)
     DisposableEffect(singleLine) {
@@ -113,16 +115,15 @@ fun QuickSendFormArea(
         Popup(popupPositionProvider = position,
             properties = PopupProperties(focusable = false, dismissOnBackPress = false,
                 dismissOnClickOutside = false, clippingEnabled = false)) {
-            Column(Modifier.width(width).clip(RoundedCornerShape(16.dp))
-                // Gradient/image themes paint the theme backdrop like the keyboard panels; a solid
-                // theme keeps its colour. Never glass: the editor floats over the app without a
-                // blur window, so it stays opaque and readable.
-                .keyboardPanelBackground(popupBackground, com.kingzcheung.xime.settings.FrostedGlassConfig(enabled = false))
+            val popupShape = RoundedCornerShape(16.dp)
+            Column(Modifier.width(width).clip(popupShape)
+                .background(popupBackground)
+                .border(0.5.dp, popupText.copy(alpha = 0.12f), popupShape)
                 .testTag("clipboard-text-editor")
                 .padding(12.dp)) {
                 if (title != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, color = popupText.copy(alpha = .75f), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                    IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onCancel, enabled = !saving, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Close, "关闭", tint = popupText, modifier = Modifier.size(20.dp))
                     }
                 }
@@ -163,6 +164,7 @@ fun QuickSendFormArea(
                                 }
                             },
                             update = { editText ->
+                                editText.isEnabled = !saving
                                 editText.setTextColor(popupText.toArgb())
                                 editText.setHintTextColor(popupText.copy(alpha = 0.4f).toArgb())
                                 editText.handleColor = accentColor.toArgb()
@@ -207,6 +209,7 @@ fun QuickSendFormArea(
                                 }
                             },
                             update = { editText ->
+                                editText.isEnabled = !saving
                                 editText.setTextColor(popupText.toArgb())
                                 editText.setHintTextColor(popupText.copy(alpha = 0.4f).toArgb())
                             },
@@ -233,8 +236,8 @@ fun QuickSendFormArea(
                             TextButton(onClick = retake) { Text("重拍", color = popupText) }
                             Spacer(Modifier.weight(1f))
                         }
-                        TextButton(onClick = onCancel) { Text("取消", color = popupText) }
-                        TextButton(onClick = save) { Text("保存", color = accentColor) }
+                        TextButton(onClick = onCancel, enabled = !saving) { Text("取消", color = popupText) }
+                        TextButton(onClick = save, enabled = !saving) { Text(if (saving) "保存中…" else "保存", color = accentColor) }
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.rime
 
+import com.kingzcheung.xime.service.shownCode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -57,10 +58,86 @@ class Merged14CaretEditTest {
         val root = generateSequence(File("").absoluteFile) { it.parentFile }
             .first { File(it, "app/src/main/java").isDirectory }
         val editor = File(root, "app/src/main/java/com/kingzcheung/xime/service/ImePreeditEditor.kt").readText()
-        assertTrue(editor.contains("?: keys?.takeIf { it.length == text.length } ?: text"))
+        assertTrue(editor.contains("val rawEngineBody = keys?.takeIf { it.length == text.length } ?: text"))
+        assertTrue(!editor.contains("CustomKeyboardLayouts.find(session.schemaId)?.encode("))
         assertTrue(editor.contains("keys = keys?.removeRange(caret - 1, caret)"))
         val view = File(root, "app/src/main/java/com/kingzcheung/xime/ui/keyboard/KeyboardView.kt").readText().replace("\r\n", "\n")
-        assertTrue(view.contains("com.kingzcheung.xime.rime.MergedLetterInput.isGroup(key,\n" +
-            "                        state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14"))
+        assertTrue(view.contains("com.kingzcheung.xime.rime.MergedLetterInput.isGroup("))
+        assertTrue(view.contains("com.kingzcheung.xime.rime.MergedLetterInput.activeGroupsFor(state.inputProfile.layout, state.currentSchemaId)"))
+    }
+
+    @Test
+    fun automaticDisplaySeparatorsAreNotHardenedIntoEngineCodeOnDeleteAndReinsert() {
+        // 14 键：wo'gan'jue（引擎原码 QOGABJUE 无显式 '）删 g 后，送入 Rime 应为 QOABJUE 而非 QO'AB'JUE，
+        // 且光标保留在分词符右侧（wo'|an'jie）；无论光标在 ' 左侧还是右侧补打 G，送入 Rime 均为 QOGABJUE 组回 gan。
+        val text = "wo'gan'jue"
+        val keys = merged14KeysOf(text, "QOGABJUE")!!
+        val mask = explicitSeparatorMask(text, "QOGABJUE")
+        assertTrue(mask.none { it })
+
+        // 删掉索引 3 的 g（caret = 4 -> 3）
+        val deletedText = text.removeRange(3, 4)
+        val deletedKeys = keys.removeRange(3, 4)
+        val deletedMask = BooleanArray(mask.size - 1) { i -> mask[if (i < 3) i else i + 1] }
+        assertEquals("wo'an'jue", deletedText)
+        assertEquals("QOABJUE", stripAutomaticSeparators(deletedKeys, deletedMask))
+
+        // Rime 重切为 wo'an'jie，mapCodeOffset 保持光标在 ' 右侧（3）而非跳回左侧（2）
+        val caretAfterRefresh = mapCodeOffset(deletedText, "wo'an'jie", 3)
+        assertEquals(3, caretAfterRefresh)
+
+        // 无论在 ' 右侧（3）还是左侧（2）补打 G，剔除自动分词符后送入 Rime 都是 QOGABJUE
+        val keysAfterRightInsert = merged14KeysOf("wo'an'jie", "QOABJUE")!!.let { it.take(3) + "G" + it.drop(3) }
+        val maskAfterRightInsert = BooleanArray(keysAfterRightInsert.length) { false }
+        assertEquals("QOGABJUE", stripAutomaticSeparators(keysAfterRightInsert, maskAfterRightInsert))
+
+        val keysAfterLeftInsert = merged14KeysOf("wo'an'jie", "QOABJUE")!!.let { it.take(2) + "G" + it.drop(2) }
+        val maskAfterLeftInsert = BooleanArray(keysAfterLeftInsert.length) { false }
+        assertEquals("QOGABJUE", stripAutomaticSeparators(keysAfterLeftInsert, maskAfterLeftInsert))
+    }
+
+    @Test
+    fun explicitSeparatorsFromEngineCodeArePreservedAcrossEdits() {
+        // 用户手打 xi'an（原码本身带 '）以及 26 键全拼自动分词：显式 ' 必须保留，自动 ' 必须剔除。
+        val explicitText = "xi'an'shi"
+        val explicitEngine = "xi'anshi"
+        val mask = explicitSeparatorMask(explicitText, explicitEngine)
+        assertEquals("xi'anshi", stripAutomaticSeparators(explicitText, mask))
+
+        val (merged, mergedMask, mergedCaret) = PinyinEditBuffer.mergeSeparatorsWithMask(
+            "xi''an",
+            booleanArrayOf(false, false, false, true, false, false),
+            4,
+        )
+        assertEquals("xi'an", merged)
+        assertEquals(3, mergedCaret)
+        assertEquals("xi'an", stripAutomaticSeparators(merged, mergedMask))
+    }
+
+    @Test
+    fun preeditEditorPanelAndEditorDoNotDropMerged14GroupsOrMultiTapSingleLetters() {
+        val root = generateSequence(File("").absoluteFile) { it.parentFile }
+            .first { File(it, "app/src/main/java").isDirectory }
+        val panel = File(root, "app/src/main/java/com/kingzcheung/xime/ui/keyboard/PreeditEditorPanel.kt").readText()
+        assertTrue(panel.contains("isMerged14 = isMerged14, groups = groups"))
+        val editor = File(root, "app/src/main/java/com/kingzcheung/xime/service/ImePreeditEditor.kt").readText()
+        assertTrue(!editor.contains("multiTap.press"))
+        val session = com.kingzcheung.xime.service.SentenceEditSession(
+            inputSessionId = 1L,
+            schema = "pinyin_14jian",
+            snapshot = RimeEngine.SentenceEditSnapshot(
+                input = "QOGAODAJUAGAO",
+                sentence = "我好大家好",
+                boundaries = listOf(0, 2, 5, 7, 10, 13),
+                revision = 1L,
+                readings = listOf("wo", "hao", "da", "jia", "hao"),
+            ),
+            start = 1,
+            end = 2,
+        )
+        // 未改原码时显示原读音，新打 14 键合并码时转成可读小写而非裸露大写内部码。
+        assertEquals("hao", session.shownCode("GAO", "", mergedKeys = true))
+        assertEquals("gao", session.shownCode("GAO", "A", mergedKeys = true))
+        assertEquals("da'jua", session.shownCode("DA'JUA", "", mergedKeys = true))
     }
 }

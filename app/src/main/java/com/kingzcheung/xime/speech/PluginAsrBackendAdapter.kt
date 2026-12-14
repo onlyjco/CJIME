@@ -5,7 +5,6 @@ import com.kingzcheung.xime.plugin.core.api.AsrPluginListener
 import com.kingzcheung.xime.plugin.core.api.AsrPluginState
 import com.kingzcheung.xime.plugin.core.model.PluginCapabilities
 import com.kingzcheung.xime.settings.InputLanguage
-import java.io.ByteArrayOutputStream
 
 /**
  * 语音插件 → 宿主语音后端。按插件的能力声明（manifest capabilities.speech）多做三件事：
@@ -30,6 +29,7 @@ class PluginAsrBackendAdapter(
     /** 只有插件自己的结果带标点；本地模型补识别的那段没有。 */
     @Volatile private var keepsPunctuation = false
     override val resultKeepsPunctuation: Boolean get() = keepsPunctuation
+    override val partialKeepsPunctuation: Boolean get() = capabilities.keepsPunctuation
 
     private var resultCallback: ((String) -> Unit)? = null
     private var partialResultCallback: ((String) -> Unit)? = null
@@ -37,7 +37,7 @@ class PluginAsrBackendAdapter(
     private var errorCallback: ((String) -> Unit)? = null
 
     /** 当前这一句的录音缓存，供收尾失败（batch 与 streaming）时本地补识别。 */
-    private val audio = ByteArrayOutputStream()
+    private val audio = BoundedPcmFallbackBuffer(MAX_FALLBACK_AUDIO_BYTES)
     private val fallbackLock = Any()
     private var language = InputLanguage.CHINESE
     @Volatile private var stopping = false
@@ -123,13 +123,11 @@ class PluginAsrBackendAdapter(
         return pluginBackend.start(language.id)
     }
 
+    override fun canContinueIn(language: InputLanguage): Boolean =
+        capabilities.anyLanguage && language != InputLanguage.UNSPECIFIED
+
     override fun processAudioChunk(buffer: ByteArray) {
-        synchronized(fallbackLock) {
-            val remaining = MAX_FALLBACK_AUDIO_BYTES - audio.size()
-            if (remaining > 0) {
-                audio.write(buffer, 0, minOf(buffer.size, remaining))
-            }
-        }
+        audio.append(buffer)
         pluginBackend.processAudioChunk(buffer)
     }
 
@@ -162,33 +160,21 @@ class PluginAsrBackendAdapter(
     }
 
     private fun fallbackOrReportError(failure: String, pcm: ByteArray) {
-        if (recognizeLocally(pcm)) {
-            onNotice("$pluginName 没识别出来（$failure），这次已改用本地模型")
-        } else {
-            errorCallback?.invoke("$pluginName：$failure；本地模型也没能识别")
-            stateCallback?.invoke(RecognitionState.ERROR)
-        }
-    }
-
-    /** 把这段录音交给本地模型识别；本地也不可用时返回 false。 */
-    private fun recognizeLocally(pcm: ByteArray): Boolean {
-        if (pcm.isEmpty()) return false
-        val local = runCatching { localFallback() }.getOrNull() ?: return false
-        return try {
-            var text: String? = null
-            local.setCallbacks(onResult = { text = (text.orEmpty() + it) }, onPartialResult = null,
-                onStateChange = {}, onError = {})
-            if (!local.initialize(language) || !local.start(language)) return false
-            pcm.asList().chunked(3200).forEach { local.processAudioChunk(it.toByteArray()) }
-            local.stop()
-            keepsPunctuation = false
-            resultCallback?.invoke(text.orEmpty())
-            stateCallback?.invoke(RecognitionState.IDLE)
-            true
-        } catch (_: Exception) {
-            false
-        } finally {
-            runCatching { local.release() }
+        when (val fallback = runLocalSpeechFallback(pcm, language, localFallback)) {
+            is LocalFallbackResult.Recognized -> {
+                keepsPunctuation = false
+                resultCallback?.invoke(fallback.text)
+                stateCallback?.invoke(RecognitionState.IDLE)
+                onNotice("$pluginName 没识别出来（$failure），这次已改用本地模型")
+            }
+            LocalFallbackResult.SilentEmpty -> {
+                // 本地模型也未检测到任何有效人声（如误触秒松静音）：静默结束，不再误报“已改用本地模型”。
+                stateCallback?.invoke(RecognitionState.IDLE)
+            }
+            LocalFallbackResult.Unavailable -> {
+                errorCallback?.invoke("$pluginName：$failure；本地模型也没能识别")
+                stateCallback?.invoke(RecognitionState.ERROR)
+            }
         }
     }
 
@@ -219,7 +205,7 @@ class PluginAsrBackendAdapter(
         audio.reset()
     }
 
-    private fun takeAudioLocked(): ByteArray = audio.toByteArray().also { audio.reset() }
+    private fun takeAudioLocked(): ByteArray = audio.takeAndReset()
 
     private fun AsrPluginState.toRecognitionState(): RecognitionState = when (this) {
         AsrPluginState.IDLE -> RecognitionState.IDLE
@@ -230,7 +216,7 @@ class PluginAsrBackendAdapter(
 
     private companion object {
         const val BATCH_FINISH_TIMEOUT_MS = 30_000L
-        /** 兜底录音缓冲上限（16 kHz / 16-bit / mono 约 60 秒），避免超长单句无限涨内存。 */
-        const val MAX_FALLBACK_AUDIO_BYTES = 16000 * 2 * 60
+        /** 兜底录音缓冲上限（16 kHz / 16-bit / mono 约 120 秒），避免超长单句无限涨内存。 */
+        const val MAX_FALLBACK_AUDIO_BYTES = 16000 * 2 * 120
     }
 }

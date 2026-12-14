@@ -3,6 +3,7 @@ package com.kingzcheung.xime.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,10 +36,13 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
+import kotlin.math.roundToInt
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.keyboard.LocalKeyCornerRadius
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
@@ -118,94 +123,68 @@ internal fun ThemeKeyboardPreview(
             ) {
                 CandidateBarPreview(accent, candidateTextColor, selectedTextColor, candidateTextSize)
 
-                Column(
+                val inputSettings = LocalKeyboardInputPreferences.current
+                val customStyle = rememberKeyCustomStyleConfig()
+                val activeForm = remember(context) { detectActiveFormChip(context) }
+                val bodyMetrics = rememberStudioKeyBodyMetrics(context, inputSettings)
+                val outlineCells = remember(activeForm, customStyle, inputSettings, bodyMetrics) {
+                    buildStudioKeyboardOutlineCells(
+                        form = activeForm,
+                        customStyle = customStyle,
+                        inputSettings = inputSettings,
+                        bodyMetrics = bodyMetrics,
+                    )
+                }
+                val shiftPainter = rememberVectorPainter(com.kingzcheung.xime.ui.keyboard.ShiftKeyIcons.Off)
+                val deletePainter = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace)
+                val langPainter = rememberVectorPainter(Icons.Default.Language)
+
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                 ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(keyGap),
-                        ) {
-                            QWERTY_ROW0.forEach { key ->
-                                PreviewKey(key, keyColor, textColor, 1f, extraModifier = keyPad)
-                            }
+                    val density = LocalDensity.current
+                    val areaW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                    val areaH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                    val gapX = if (seamless) 0f else with(density) { 4.dp.toPx() }
+                    val gapY = if (seamless) 0f else with(density) { 4.dp.toPx() }
+                    outlineCells.forEach { cell ->
+                        val leftPx = (cell.xFraction * areaW + gapX * 0.5f).roundToInt()
+                        val topPx = (cell.yFraction * areaH + gapY * 0.5f).roundToInt()
+                        val wDp = with(density) { (cell.widthFraction * areaW - gapX).coerceAtLeast(2f).toDp() }
+                        val hDp = with(density) { (cell.heightFraction * areaH - gapY).coerceAtLeast(2f).toDp() }
+                        val cellBg = when {
+                            cell.isEnter -> enterKeyColor
+                            cell.isSpecial -> specialKeyColor
+                            else -> keyColor
                         }
-                    }
-
-                    Box(modifier = Modifier.weight(1f)) {
-                        Row(
+                        val cellFg = if (cell.isSpecial || cell.isEnter) specialTextColor else textColor
+                        val cellIcon = when (cell.keyId) {
+                            "shift" -> shiftPainter
+                            "delete" -> deletePainter
+                            "language" -> langPainter
+                            else -> null
+                        }
+                        val cellFontSize = when {
+                            cell.keyId == "space" || cell.label.length >= 3 -> 9.sp
+                            cell.label.length == 2 -> 11.sp
+                            else -> 13.sp
+                        }
+                        Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = if (seamless) 0.dp else 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(keyGap),
+                                .offset { IntOffset(leftPx, topPx) }
+                                .size(wDp, hDp),
                         ) {
-                            QWERTY_ROW1.forEachIndexed { index, key ->
-                                val w = if (seamless && (index == 0 || index == QWERTY_ROW1.lastIndex)) 1.5f else 1f
-                                PreviewKey(key, keyColor, textColor, w, extraModifier = keyPad)
-                            }
+                            PreviewKeyCell(
+                                label = if (cellIcon != null) "" else if (cell.isEnter) "确定" else cell.label,
+                                color = cellBg,
+                                textColor = cellFg,
+                                icon = cellIcon,
+                                fontSize = cellFontSize,
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .fillMaxHeight(),
-                        horizontalArrangement = Arrangement.spacedBy(keyGap),
-                    ) {
-                        PreviewKey(
-                            label = "",
-                            icon = rememberVectorPainter(com.kingzcheung.xime.ui.keyboard.ShiftKeyIcons.Off),
-                            color = specialKeyColor,
-                            textColor = specialTextColor,
-                            weight = 1.4f,
-                            extraModifier = keyPad,
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .weight(7f)
-                                .fillMaxHeight(),
-                            horizontalArrangement = Arrangement.spacedBy(keyGap),
-                        ) {
-                            QWERTY_ROW2.forEach { key ->
-                                PreviewKey(key, keyColor, textColor, 1f, extraModifier = keyPad)
-                            }
-                        }
-
-                        PreviewKey(
-                            label = "",
-                            icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
-                            color = specialKeyColor,
-                            textColor = specialTextColor,
-                            weight = 1.4f,
-                            extraModifier = keyPad,
-                        )
-                    }
-
-                    val bottom = com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights.Standard
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(keyGap),
-                    ) {
-                        PreviewKey("!@#", specialKeyColor, specialTextColor, bottom.mode, extraModifier = keyPad)
-                        PreviewKey("123", specialKeyColor, specialTextColor, bottom.mode, extraModifier = keyPad)
-                        PreviewKey("，", keyColor, textColor, bottom.punctuation, extraModifier = keyPad)
-                        PreviewKey("空格", keyColor, textColor, bottom.space - bottom.punctuation, fontSize = 9.sp, extraModifier = keyPad)
-                        PreviewKey("。", keyColor, textColor, bottom.punctuation, extraModifier = keyPad)
-                        PreviewKey(
-                            "",
-                            specialKeyColor,
-                            specialTextColor,
-                            bottom.language,
-                            icon = rememberVectorPainter(Icons.Default.Language),
-                            extraModifier = keyPad,
-                        )
-                        PreviewKey("确定", enterKeyColor, specialTextColor, bottom.enter, extraModifier = keyPad)
                     }
                 }
             }
@@ -264,14 +243,13 @@ private fun PreviewCandidate(
 }
 
 @Composable
-private fun RowScope.PreviewKey(
+private fun PreviewKeyCell(
     label: String,
     color: Color,
     textColor: Color,
-    weight: Float,
     icon: Painter? = null,
-    fontSize: androidx.compose.ui.unit.TextUnit = 14.sp,
-    extraModifier: Modifier = Modifier,
+    fontSize: androidx.compose.ui.unit.TextUnit = 13.sp,
+    modifier: Modifier = Modifier,
 ) {
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
     val shadow = KeysConfigHelper.getKeyboardShadow()
@@ -292,10 +270,7 @@ private fun RowScope.PreviewKey(
     }
 
     Box(
-        modifier = extraModifier
-            .weight(weight)
-            .fillMaxHeight()
-            .fillMaxWidth()
+        modifier = modifier
             .then(shadowModifier)
             .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
             .background(frostedKeyColor(color, textColor, glass))
@@ -307,7 +282,7 @@ private fun RowScope.PreviewKey(
                 painter = icon,
                 contentDescription = null,
                 tint = textColor,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(16.dp),
             )
         } else {
             Text(

@@ -223,6 +223,8 @@ android {
     // 九键长句重排已停用（t9_pinyin.schema.yaml），两种包都不再带这个模型；源文件只留给电脑回放对照。
     // Keep vocabulary and licenses; both editions offer the large grammar separately.
     androidResources.ignoreAssetsPatterns.add("t9_sentence.onnx")
+    // 英文直输 Trie 运行时直接复用 rime_ice/cyime_english.dict.yaml 并缓存到 cacheDir，不再打包冗余的 english_trie.bin。
+    androidResources.ignoreAssetsPatterns.add("english_trie.bin")
     // 语音引擎 libsherpa-onnx-jni.so（arm64 约 8.6 MB）：轻量版和语音模型一起下载（模型目录 speech-engine，
     // speech/SherpaLibrary.kt；sherpa 类里的加载调用在 tasks-speech.gradle.kts 改写），带模型的安装包照旧内置。
     if (providers.gradleProperty("bundleModels").orNull != "true")

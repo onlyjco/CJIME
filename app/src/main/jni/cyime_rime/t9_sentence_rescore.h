@@ -3,6 +3,8 @@
 #ifndef CYIME_T9_SENTENCE_RESCORE_H_
 #define CYIME_T9_SENTENCE_RESCORE_H_
 
+#include <unordered_map>
+
 #include <rime/common.h>
 #include <rime/gear/poet.h>
 
@@ -48,6 +50,15 @@ class Sentence;
 // through a fuzzy spelling; each costs `fuzzy_penalty`. When such a sentence leads, the one that leads without them
 // follows it, before the typed choice.
 // T9InitialsOnly: every letter of `input` is a consonant (no key of it can be a whole syllable of pinyin letters).
+struct T9KvRescoreOptions {
+  string model;
+  double weight = 1.45;
+  double margin = 4.605170185988091;
+  int min_syllables = 5;
+  int max_candidates = 16;
+  bool use_context = false;
+};
+
 bool T9InitialsOnly(const string& input);
 
 void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool ngram_sentence_start,
@@ -61,7 +72,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
                         const deque<an<Sentence>>* built = nullptr, double built_rime_weight = 0.0,
                         bool* stray_decided = nullptr, const vector<int>* built_fuzzy = nullptr,
                         double fuzzy_penalty = 0.0, const string& left_context = string(),
-                        double context_weight = 0.5);
+                        double context_weight = 0.5, const T9KvRescoreOptions* kv_opts = nullptr);
 
 // 14-key: a whole-input word read through the initial of the final merged key (都是 for DOUA, the A key read
 // as s) normally follows the sentence of the typed letters (都啊). With the word model it goes first when its

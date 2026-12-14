@@ -16,15 +16,27 @@ data class CandidateState(
     val pendingEnglishText: String = "",
     /** Hold the idle toolbar until the first English completion lookup finishes. */
     val englishFirstCompletionPending: Boolean = false,
+    /** Hold the previous English candidate bar during an in-flight completion/correction lookup to prevent 1-frame un-scored flashes. */
+    val englishCompletionUpdating: Boolean = false,
+    /** Hold the previous candidate bar while English next-word suggestions are loading so the toolbar does not flash. */
+    val englishNextWordsPending: Boolean = false,
     /** 刚由滑行整词上屏的词；光标仍紧跟它时，下一个点按字母先补空格。 */
     val glidedWord: String = "",
     val isShowingRecentClipboard: Boolean = false,
-    /** 显示剪贴板时 [candidates] 开头有几项是提取出来的链接、长数字（前面的短胶囊），其余是原文。 */
+    /** 显示剪贴板时 [candidates] 开头有几项放在左胶囊（拆分模式为提取项数，连续双胶囊为 1），其余放右胶囊。 */
     val clipboardExtractedCount: Int = 0,
+    /** 是否为 12 秒内连续复制的两条独立胶囊（左新右旧），区别于单条拆分胶囊。 */
+    val clipboardDualItems: Boolean = false,
     /** 当前宿主是否支持英文候选的"回删替换"（终端等受限宿主为 false，不展示英文候选）。 */
     val englishReplaceSupported: Boolean = true,
     /** 英文直接输入打这个词时「智能联想」关着：不补词，原词也不单独放上候选栏，见 [showsTypedEnglishWord]。 */
     val englishCompletionOff: Boolean = false,
+    /** 开启「英文空格自动纠正」且当前输入存在高把握纠错词时，首位展示该纠错词、次位展示原输入词（Gboard 风格）。 */
+    val englishAutoCorrectionWord: String? = null,
+    /** 当前英文直输候选中由拼写纠错产出的词集合，供候选栏红字标出被改动字母。 */
+    val englishCorrectionWords: Set<String> = emptySet(),
+    /** 当前英文直输前缀下用户手动固定的候选槽位（[com.kingzcheung.xime.settings.EnglishCandidatePins]）。 */
+    val englishPins: List<com.kingzcheung.xime.settings.EnglishCandidatePins.PinEntry> = emptyList(),
     /** 候选词变换映射（插件 candidate_transform 能力）：与 [candidates] 平行；
      *  空列表 = 纯引擎语义（显示 index 即引擎 index）。见 CandidateAction。 */
     val candidateActions: List<CandidateAction> = emptyList(),
@@ -65,6 +77,39 @@ data class CandidateState(
 internal val CandidateState.showsTypedEnglishWord: Boolean
     get() = pendingEnglishText.isNotEmpty() && englishReplaceSupported &&
         !(englishCompletionOff && associationCandidates.isEmpty())
+
+/**
+ * 英文直接输入时候选栏的展示顺序：
+ * - 开启空格自动纠正且存在高把握纠错词（[CandidateState.englishAutoCorrectionWord]）时：
+ *   第 0 项为纠错首选，第 1 项为原输入词，其余候选排在后面（去重）；
+ * - 否则：第 0 项为原输入词，后面接补全/纠错候选。
+ */
+internal fun CandidateState.englishDisplayAssociations(fallback: List<String> = associationCandidates): List<String> {
+    if (!showsTypedEnglishWord) return fallback
+    val autoWord = englishAutoCorrectionWord?.takeIf {
+        it.isNotEmpty() && !it.equals(pendingEnglishText, ignoreCase = false)
+    }
+    val base = if (autoWord != null) {
+        val rest = associationCandidates.filterNot { it == autoWord || it == pendingEnglishText }
+        listOf(autoWord, pendingEnglishText) + rest
+    } else {
+        listOf(pendingEnglishText) + associationCandidates
+    }
+    return com.kingzcheung.xime.settings.EnglishCandidatePins.applyPins(base, englishPins)
+}
+
+/** 英文直接输入时候选栏中原输入词所在位置（未展示原词为 -1，自动随自动纠错或手动固定同步）。 */
+internal val CandidateState.typedEnglishWordIndex: Int
+    get() = if (!showsTypedEnglishWord) -1 else englishDisplayAssociations().indexOf(pendingEnglishText)
+
+/** 英文直输第 0 位是否确实为即将随空格/标点自动替换的纠错词（保证视觉高亮与提交承诺完全一致）。 */
+internal val CandidateState.hasActiveEnglishAutoCorrection: Boolean
+    get() {
+        val auto = englishAutoCorrectionWord?.takeIf {
+            it.isNotEmpty() && !it.equals(pendingEnglishText, ignoreCase = false)
+        } ?: return false
+        return showsTypedEnglishWord && englishDisplayAssociations().firstOrNull() == auto
+    }
 
 /** 候选栏上现在是删字后放回的那一组：不挡退格、不被空格上屏、不进九键选词。 */
 internal val CandidateState.isDeletionRecovery: Boolean

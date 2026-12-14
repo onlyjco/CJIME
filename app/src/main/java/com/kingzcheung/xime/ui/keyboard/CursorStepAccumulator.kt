@@ -22,6 +22,10 @@ internal class CursorStepAccumulator(stepPx: Float) {
 
     private var remainder = 0f
 
+    fun reset() {
+        remainder = 0f
+    }
+
     fun move(deltaPx: Float): Int {
         if (!deltaPx.isFinite()) return 0
         if (remainder * deltaPx < 0f) remainder = 0f

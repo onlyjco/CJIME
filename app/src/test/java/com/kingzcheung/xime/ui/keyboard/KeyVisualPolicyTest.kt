@@ -34,7 +34,11 @@ class KeyVisualPolicyTest {
     }
 
     @Test fun wideKeysApplyTheSameRuleToFourteenAndNineKey() {
-        for ((policy, columns) in listOf(KeyVisualPolicy.FourteenKey to 5f, KeyVisualPolicy.T9 to (5f * 3f / 3.4f))) {
+        for ((policy, columns) in listOf(
+            KeyVisualPolicy.FourteenKey to 5f,
+            KeyVisualPolicy.FourteenKey to 6f,
+            KeyVisualPolicy.T9 to (5f * 3f / 3.4f),
+        )) {
             val normal = keyVisualMetrics(policy, 360f, 260f, columns)
             val wide = keyVisualMetrics(policy.widened(), 360f, 260f, columns)
             assertEquals(3f, wide.gutterX, tolerance)

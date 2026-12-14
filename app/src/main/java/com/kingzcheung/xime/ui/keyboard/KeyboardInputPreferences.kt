@@ -18,6 +18,54 @@ enum class LetterLongPressDefault(val label: String) {
     BOTTOM_CORNER("下角标"),
 }
 
+enum class DeleteSwipeAction(
+    val id: String,
+    val label: String,
+    val keyCapHint: String?,
+    val letterActionId: String? = null,
+) {
+    CLEAR("clear", "清空", "清空"),
+    UNDO("undo", "撤回", "撤回"),
+    NONE("none", "不触发", null),
+    SELECT_ALL("select_all", "全选", "全选", "select_all"),
+    CUT("cut", "剪切", "剪切", "cut"),
+    COPY("copy", "复制", "复制", "copy"),
+    PASTE("paste", "粘贴", "粘贴", "paste"),
+    CLIPBOARD("clipboard", "展开/收起剪贴板", "剪贴板", "clipboard"),
+    FAVORITES("favorites", "展开/收起常用语", "常用语", "favorites");
+
+    companion object {
+        fun fromId(id: String?, fallback: DeleteSwipeAction): DeleteSwipeAction =
+            entries.firstOrNull { it.id == id } ?: fallback
+    }
+}
+
+enum class EnterSwipeAction(
+    val id: String,
+    val label: String,
+    val keyCapHint: String?,
+    val letterActionId: String? = null,
+) {
+    NONE("none", "不触发", null),
+    SEND("send", "发送", "发送", "send"),
+    NEWLINE("newline", "换行", "换行", "newline"),
+    CLIPBOARD("clipboard", "展开/收起剪贴板", "剪贴板", "clipboard"),
+    FAVORITES("favorites", "展开/收起常用语", "常用语", "favorites"),
+    HIDE_KEYBOARD("hide_keyboard", "收起键盘", "收起", "hide_keyboard"),
+    EXPAND_CANDIDATES("expand_candidates", "展开候选", "展开", "expand_candidates"),
+    CLEAR("clear", "清空", "清空", "clear_all"),
+    UNDO("undo", "撤销", "撤销", "undo"),
+    SELECT_ALL("select_all", "全选", "全选", "select_all"),
+    CUT("cut", "剪切", "剪切", "cut"),
+    COPY("copy", "复制", "复制", "copy"),
+    PASTE("paste", "粘贴", "粘贴", "paste");
+
+    companion object {
+        fun fromId(id: String?, fallback: EnterSwipeAction = NONE): EnterSwipeAction =
+            entries.firstOrNull { it.id == id } ?: fallback
+    }
+}
+
 private const val DEFAULT_KEY_TEXT_SCALE = 1.2f
 
 internal fun normalizeHandwritingPause(value: Float): Float =
@@ -94,6 +142,7 @@ data class KeyboardInputPreferences(
     /** 像搜狗：中文时字母键显示大写，英文时照 Shift 显示（平时小写），只改显示（默认关）。 */
     val chineseUppercaseKeyLabels: Boolean = false,
     val fixedSymbols: String = "",
+    val numberRowSlotConfigs: List<com.kingzcheung.xime.settings.NumberRowSlotConfig> = emptyList(),
     val keyGlowEnabled: Boolean = false,
     val keyAnimationEnabled: Boolean = false,
     /** 键缝动效（默认关）；各项细调见 [com.kingzcheung.xime.settings.KeyGapLightConfig]。 */
@@ -111,6 +160,8 @@ data class KeyboardInputPreferences(
     /** 拼音气泡和拼音编辑条底色的不透明度，见 [SettingsPreferences.preeditBubbleOpacity]。 */
     val preeditBubbleOpacity: Float = SettingsPreferences.DEFAULT_PREEDIT_BUBBLE_OPACITY,
     val chineseLetterSwipes: Map<String, String> = emptyMap(),
+    /** 非 26 键布局（14 键、自定义布局、导入/方案自带 section 如乱序17键）各自独立的字母上下滑快捷动作。 */
+    val scopedChineseLetterSwipes: Map<String, Map<String, String>> = emptyMap(),
     val englishLetterSwipes: Map<String, String> = emptyMap(),
     /** 九键数字键下方角标那一滑的动作（#297），见 [com.kingzcheung.xime.settings.LetterSwipeBindings.T9]。默认空。 */
     val t9Swipes: Map<String, String> = emptyMap(),
@@ -131,12 +182,8 @@ data class KeyboardInputPreferences(
     /** 空格左侧逗号键、右侧句号键。 */
     val qwertyCommaKey: Boolean = true,
     val qwertyPeriodKey: Boolean = true,
-    /** 空格两侧标点键、数字键盘点键的角标固定上滑/长按（11-09 起默认开：键在屏幕底边，往下滑不出去）。 */
-    val bottomPunctuationSwipeUp: Boolean = true,
     val handwritingWubiHints: Boolean = false,
     val englishSentenceCaps: Boolean = false,
-    /** 逗号键分词（默认关）：空格旁的标点键左下角放 '，打拼音时它和字母键角标里的 ' 都是分词，见 [syllableSplitActive]。 */
-    val syllableSplitKey: Boolean = false,
     /** Shift 键分词（默认关）：打拼音时点 Shift 插入 '，键面写「分词」；没在打拼音时照旧大小写。 */
     val shiftSyllableSplit: Boolean = false,
     /**
@@ -152,8 +199,6 @@ data class KeyboardInputPreferences(
     val doublePinyinCorrection: Boolean = false,
     /** 双拼 26 键每个键上写出翘舌声母和韵母（双拼键位提示），默认关；见 DoublePinyinKeyHints。 */
     val doublePinyinKeyHints: Boolean = false,
-    /** 双拼键位提示和上下角标一起显示（声母、上角标在上，韵母、下角标在下），默认关；开着时两者不再互锁。 */
-    val doublePinyinKeyHintsWithCorners: Boolean = false,
     /**
      * 上方、下方角标提示（主题与外观 › 角标与气泡）。只读：由 SettingsPreferences 自己保存，[save] 不写；
      * 放在这里是为了设置互锁（InputGestureLocks：和双拼键位提示占同一块键面）。
@@ -219,8 +264,16 @@ data class KeyboardInputPreferences(
     val swipeDistanceDelete: Boolean = true,
     /** 按住删除键连删的快慢，振动间隔跟着换档；默认「标准」即原来的手感（11-03 别人提的需求）。 */
     val deleteRepeatSpeed: com.kingzcheung.xime.keyboard.DeleteRepeatSpeed = com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.DEFAULT,
-    /** 删除键单独反向：在「反转上下滑方向」给的方向上再把删除键的清空、撤回对调，角标不动，默认关（11-05 别人提的需求）。实际方向看 [deleteSwipeReversed]。 */
+    /** 兼容旧版「删除键单独反向」标记（现已拆为 [deleteSwipeTop] / [deleteSwipeBottom] 独立动作配置）。 */
     val reverseDeleteSwipe: Boolean = false,
+    /** 删除键上方动作（默认「清空」；默认下拉触发，开启「反转上下滑方向」时上滑触发）。 */
+    val deleteSwipeTop: DeleteSwipeAction = DeleteSwipeAction.CLEAR,
+    /** 删除键下方动作（默认「撤回」；默认上滑触发，开启「反转上下滑方向」时下滑触发）。 */
+    val deleteSwipeBottom: DeleteSwipeAction = DeleteSwipeAction.UNDO,
+    /** 回车键上方自定义动作（默认不触发；与角标共用「反转上下滑方向」规则）。 */
+    val enterSwipeTop: EnterSwipeAction = EnterSwipeAction.NONE,
+    /** 回车键下方自定义动作（默认不触发；与角标共用「反转上下滑方向」规则）。 */
+    val enterSwipeBottom: EnterSwipeAction = EnterSwipeAction.NONE,
     /** 删除键上下滑清空、撤回要滑多远，按原来距离的百分比，见 [normalizeClearSwipePercent]；默认 100% 不变（11-05 别人提的需求）。 */
     val clearSwipePercent: Float = 100f,
     val cursorHoldSeconds: Float = 0.2f,
@@ -232,7 +285,6 @@ data class KeyboardInputPreferences(
     val fourteenLetterSwipeDp: Float = 24f,
     /** 上下滑输入符号要滑多远（#426，dp）；新加，默认 50 和原来写死的一样。 */
     val symbolSwipeDp: Float = DEFAULT_SYMBOL_SWIPE_DP,
-    val kanaDirectionHints: Boolean = false,
     /**
      * 拂动时在按键上方显示四向圆盘并在键上显示方向箭头（日语假名、九键拂动、14 键字母对）；关闭时与 26 键一样在键内渐变提示。
      * 默认开（2026-10-16 用户要求恢复日语拂动浮窗；10.11 曾改为默认关）。
@@ -264,6 +316,8 @@ data class KeyboardInputPreferences(
     val cornerSymbolInput: Boolean = true,
     /** 隐藏上/下角标时是否同步关闭对应方向的角标滑动触发（默认 false，隐藏后仍可盲滑出符号）。 */
     val hideCornerDisablesSwipe: Boolean = false,
+    /** 全局开关：开启后按键角标与数字行绑定的快捷功能以图标显示，关闭则显示文字（启动应用始终显示应用图标）。 */
+    val shortcutActionShowIcons: Boolean = false,
     /** 九键拂动选字母（左上右下），数字改为长按。 */
     val t9FlickLetters: Boolean = false,
     val t9GlideTyping: Boolean = false,
@@ -278,6 +332,8 @@ data class KeyboardInputPreferences(
     val languageMenuHoldSeconds: Float = 0.15f,
     /** 长按语言键弹出系统的输入法选择框，不弹语言列表（GitHub #60 #68，别人的需求，默认关）。 */
     val languageKeyImePicker: Boolean = false,
+    /** 中/英切换键位置：false = 回车左侧（默认），true = 空格左侧（紧跟数字键 123 右侧）。 */
+    val languageKeyOnLeft: Boolean = false,
     /** 是否启用符号键 (!@#) 按住当 Ctrl 快捷键；关闭后符号键只打开符号面板（默认开）。 */
     val symbolKeyCtrlEnabled: Boolean = true,
     /** 是否启用数字键 (123) 按住当 Ctrl 快捷键；关闭后数字键只打开数字键盘（默认关）。 */
@@ -298,10 +354,14 @@ data class KeyboardInputPreferences(
     val bottomLiftCursor: Boolean = false,
     /** 固定键盘底部留白移动光标增强：在留白空白区长按满 1 秒触发拖选模式，默认开。 */
     val bottomLiftCursorLongPressSelect: Boolean = true,
-    /** 有候选时从空格键滑动起笔触发笔画筛选；默认关（仅新用户预设，不覆盖老用户已保存开关）。 */
+    /** 未展开候选时从空格键滑动起笔触发笔画筛选；默认关（仅新用户预设，不覆盖老用户已保存开关）。 */
     val spaceStrokeFilter: Boolean = false,
-    /** 有候选时直接在按键区画笔画筛选候选；默认关，与中文/九键滑行、键盘面板滑动光标、九键拂动互锁。 */
+    /** 未展开候选时直接在按键区画笔画筛选候选；默认关，与中文/九键滑行、九键拂动互锁，与键盘面板滑动光标按有无候选共存。 */
     val keyboardStrokeFilter: Boolean = false,
+    /** 展开候选页后从顶部横向候选栏起笔划笔画筛选；默认开。 */
+    val expandedBarStrokeFilter: Boolean = true,
+    /** 展开候选页后直接在下方候选词区域画笔画筛选（开启后列表翻页改用右侧翻页键）；默认关。 */
+    val expandedGridStrokeFilter: Boolean = false,
     /** 固定键盘底部留白达到一定高度时显示左右快捷按钮；默认开。 */
     val bottomLiftActions: Boolean = true,
     /** 固定键盘底部留白左侧按钮功能，默认语言切换。 */
@@ -310,8 +370,6 @@ data class KeyboardInputPreferences(
     val bottomLiftRightAction: BottomLiftAction = BottomLiftAction.CLIPBOARD,
     /** 数字键盘左下角互换「主键盘/返回」和「!@#」符号按钮位置；默认关。 */
     val numberKeyboardSwapSymbolReturn: Boolean = false,
-    /** 按住空格说话时上滑取消：手指往上滑出空格约一个键高再松手，这次说的话不上屏（默认关，别人提的需求，11-02）。 */
-    val voiceSwipeCancel: Boolean = true,
     /** 固定键盘按键区左右两边不触发系统边缘手势（返回、侧边栏），默认关（11-20 荣耀用户：边缘手势吞掉贴边按键）。 */
     val edgeGestureExclusion: Boolean = false,
     /** 候选栏首候选支持左右拖选部分字进行句内局部修改；默认开。 */
@@ -319,6 +377,12 @@ data class KeyboardInputPreferences(
     /** Emoji 面板显示大小缩放倍率（0.75..1.45，默认 1.0）。 */
     val emojiSizeScale: Float = DEFAULT_EMOJI_SIZE_SCALE,
 ) {
+    /** 读取指定布局作用域的中文字母上下滑快捷动作：26 键（scope=null）读全局表，其他布局读各自作用域，互不串键。 */
+    fun chineseSwipesFor(scope: String?): Map<String, String> {
+        val clean = scope?.trim()?.takeIf { it.isNotEmpty() } ?: return chineseLetterSwipes
+        return scopedChineseLetterSwipes[clean].orEmpty()
+    }
+
     internal val showCodeInCandidateBar: Boolean get() = showPreeditPreview &&
         com.kingzcheung.xime.service.TerminalEditor.inputTextLocation(showPreeditPreview) { inputTextLocation } == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR
     /** 平时关闭编码预览时，是否在展开候选页临时显示编码。 */
@@ -329,16 +393,27 @@ data class KeyboardInputPreferences(
         showsPreeditInCandidateBar(candidatePageExpanded) && preeditStyle == SettingsPreferences.PREEDIT_STYLE_LINE
     internal fun usesPreeditDocked(candidatePageExpanded: Boolean = false): Boolean =
         showsPreeditInCandidateBar(candidatePageExpanded) && preeditStyle == SettingsPreferences.PREEDIT_STYLE_DOCKED
-    /** 旧的「候选栏左侧」编码显示已移除，始终返回 false。 */
-    val inlinePreeditPreview: Boolean get() = false
     /** 候选栏内极简小行：编码藏在 44dp 候选栏顶部的一行极简小字内。 */
     internal val preeditInsideKeyboard: Boolean get() = showCodeInCandidateBar && preeditStyle == SettingsPreferences.PREEDIT_STYLE_LINE
     /** 候选栏内极简小行。 */
     internal val preeditOnTopLine: Boolean get() = showCodeInCandidateBar && preeditStyle == SettingsPreferences.PREEDIT_STYLE_LINE
     /** 贴边一体（候选上方）：无圆角紧贴候选栏上沿、宽度随编码长度自适应伸缩并默认继承键盘皮肤。 */
     internal val preeditDocked: Boolean get() = showCodeInCandidateBar && preeditStyle == SettingsPreferences.PREEDIT_STYLE_DOCKED
-    /** 删除键实际是否「上滑清空、下滑撤回」：跟「反转上下滑方向」走，「删除键单独反向」打开再对调一次。 */
-    val deleteSwipeReversed: Boolean get() = reverseSymbolSwipe != reverseDeleteSwipe
+    /** 删除键实际生效的上方动作（兼容内存构造旧版 reverseDeleteSwipe = true）。 */
+    val effectiveDeleteSwipeTop: DeleteSwipeAction
+        get() = if (reverseDeleteSwipe && deleteSwipeTop == DeleteSwipeAction.CLEAR && deleteSwipeBottom == DeleteSwipeAction.UNDO)
+            DeleteSwipeAction.UNDO else deleteSwipeTop
+    /** 删除键实际生效的下方动作（兼容内存构造旧版 reverseDeleteSwipe = true）。 */
+    val effectiveDeleteSwipeBottom: DeleteSwipeAction
+        get() = if (reverseDeleteSwipe && deleteSwipeTop == DeleteSwipeAction.CLEAR && deleteSwipeBottom == DeleteSwipeAction.UNDO)
+            DeleteSwipeAction.CLEAR else deleteSwipeBottom
+    /** 删除键实际是否「上滑清空、下滑撤回」：兼容旧单测与技巧页说明。 */
+    val deleteSwipeReversed: Boolean
+        get() = when {
+            effectiveDeleteSwipeTop == DeleteSwipeAction.CLEAR -> reverseSymbolSwipe
+            effectiveDeleteSwipeBottom == DeleteSwipeAction.CLEAR -> !reverseSymbolSwipe
+            else -> reverseSymbolSwipe != reverseDeleteSwipe
+        }
     /** 删除键上下滑清空、撤回的触发距离（dp）。 */
     val clearSwipeDistanceDp: Float get() = CLEAR_SWIPE_BASE_DP * normalizeClearSwipePercent(clearSwipePercent) / 100f
     val effectiveSpaceHold: SpaceHoldAction get() = if (cursorGesture == CursorGestureMode.SPACE) SpaceHoldAction.CURSOR
@@ -396,8 +471,12 @@ data class KeyboardInputPreferences(
         const val CLEAR_BEFORE_CURSOR_ONLY_KEY = "clear_before_cursor_only"
         /** 删除键左右滑动删除；键盘界面读它决定删除键接不接横滑删字（KeyboardView）。 */
         const val SWIPE_DISTANCE_DELETE_KEY = "swipe_distance_delete"
-        /** 删除键单独反向、清空滑动距离；键盘界面读（KeyButton）。 */
+        /** 删除键单独反向（旧键兼容）、上下滑独立动作与清空滑动距离；键盘界面读（KeyButton）。 */
         const val REVERSE_DELETE_SWIPE_KEY = "reverse_delete_swipe"
+        const val DELETE_SWIPE_TOP_KEY = "delete_swipe_top"
+        const val DELETE_SWIPE_BOTTOM_KEY = "delete_swipe_bottom"
+        const val ENTER_SWIPE_TOP_KEY = "enter_swipe_top"
+        const val ENTER_SWIPE_BOTTOM_KEY = "enter_swipe_bottom"
         const val CLEAR_SWIPE_PERCENT_KEY = "clear_swipe_percent"
         /** 字母键帽显示大写。 */
         const val UPPERCASE_KEY_LABELS_KEY = "uppercase_key_labels"
@@ -413,8 +492,6 @@ data class KeyboardInputPreferences(
         const val CORNER_SYMBOL_INPUT_KEY = "corner_symbol_input"
         /** 双拼键位提示开关；设置在「双拼方案」页。 */
         const val DOUBLE_PINYIN_KEY_HINTS_KEY = "double_pinyin_key_hints"
-        /** 双拼键位提示和角标一起显示；设置在「双拼方案」页。新键，读不到就是关。 */
-        const val DOUBLE_PINYIN_KEY_HINTS_WITH_CORNERS_KEY = "double_pinyin_key_hints_with_corners"
         /** ing 放在 Shift 键上开关；设置在「双拼方案」页的微软双拼一栏。新键，读不到就是关。 */
         const val DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY = "double_pinyin_semicolon_on_shift"
         /** 英文选词后自动加空格开关；输入法选词时读它，改了下一次选词就生效。 */
@@ -446,6 +523,10 @@ data class KeyboardInputPreferences(
         const val SPACE_STROKE_FILTER_KEY = "space_stroke_filter"
         /** 按键区笔画筛选，见 [keyboardStrokeFilter]。 */
         const val KEYBOARD_STROKE_FILTER_KEY = "keyboard_stroke_filter"
+        /** 展开时顶部候选栏笔画筛选，见 [expandedBarStrokeFilter]。 */
+        const val EXPANDED_BAR_STROKE_FILTER_KEY = "expanded_bar_stroke_filter"
+        /** 展开候选区直接画笔画筛选，见 [expandedGridStrokeFilter]。 */
+        const val EXPANDED_GRID_STROKE_FILTER_KEY = "expanded_grid_stroke_filter"
         /** 底部留白显示左右快捷按钮，见 [bottomLiftActions]。 */
         const val BOTTOM_LIFT_ACTIONS_KEY = "bottom_lift_actions"
         /** 底部留白左侧按键功能，见 [bottomLiftLeftAction]。 */
@@ -459,14 +540,13 @@ data class KeyboardInputPreferences(
         /** 底部留白左右槽位各自最近一次需要提醒的代数/动作标记。 */
         const val BOTTOM_LIFT_LEFT_HINT_GEN_KEY = "bottom_lift_left_hint_gen"
         const val BOTTOM_LIFT_RIGHT_HINT_GEN_KEY = "bottom_lift_right_hint_gen"
-        /** 按住说话上滑取消，见 [voiceSwipeCancel]。 */
-        const val VOICE_SWIPE_CANCEL_KEY = "voice_swipe_cancel"
         /** 按键区挡住屏幕边缘手势，见 [edgeGestureExclusion]。新键（11-20），读不到就是关。 */
         const val EDGE_GESTURE_EXCLUSION_KEY = "keyboard_edge_gesture_exclusion"
         /** 首候选拖动局部修改开关，见 [sentencePartialEditEnabled]。 */
         const val SENTENCE_PARTIAL_EDIT_KEY = "sentence_partial_edit_enabled"
         const val HANDWRITING_RECOGNIZE_EARLY_KEY = "handwriting_recognize_while_writing"
         const val LANGUAGE_KEY_IME_PICKER_KEY = "language_key_ime_picker"
+        const val LANGUAGE_KEY_ON_LEFT_KEY = "language_key_on_left"
         const val SYMBOL_KEY_CTRL_ENABLED_KEY = "symbol_key_ctrl_enabled"
         const val NUMBER_KEY_CTRL_ENABLED_KEY = "number_key_ctrl_enabled"
         /** 九键去掉 0 键合并大回车，见 [t9MergeZeroIntoEnter]。新键（11-15），读不到就是关。 */
@@ -478,6 +558,7 @@ data class KeyboardInputPreferences(
         /** 角标不透明度；新键，读不到就是 1（原样）。 */
         const val CORNER_HINT_OPACITY_KEY = "corner_hint_opacity"
         const val HIDE_CORNER_DISABLES_SWIPE_KEY = "hide_corner_disables_swipe"
+        const val SHORTCUT_ACTION_SHOW_ICONS_KEY = "shortcut_action_show_icons"
         const val HIDE_FUNCTION_KEY_HINTS_KEY = "hide_function_key_hints"
         const val LETTER_LONG_PRESS_MENU_V2_KEY = "letter_long_press_menu_v2"
         const val LETTER_LONG_PRESS_DEFAULT_KEY = "letter_long_press_default"
@@ -489,24 +570,261 @@ data class KeyboardInputPreferences(
         fun normalizeEmojiSizeScale(value: Float): Float =
             value.takeIf { it.isFinite() }?.coerceIn(MIN_EMOJI_SIZE_SCALE, MAX_EMOJI_SIZE_SCALE) ?: DEFAULT_EMOJI_SIZE_SCALE
         internal val watchedKeys: Set<String> by lazy {
-            setOf(CORNER_SYMBOL_INPUT_KEY, HIDE_CORNER_DISABLES_SWIPE_KEY, KeyEffectPreferences.GLOW, KeyEffectPreferences.ANIMATION, SettingsPreferences.KEY_SHOW_PRESS_BUBBLE,
-                SettingsPreferences.KEY_SHOW_PREEDIT_PREVIEW, SettingsPreferences.KEY_SHOW_PREEDIT_ON_EXPANDED_CANDIDATES, SettingsPreferences.KEY_INLINE_PREEDIT_PREVIEW, SettingsPreferences.KEY_PREEDIT_STYLE, SettingsPreferences.KEY_INPUT_TEXT_LOCATION,
+            setOf(CORNER_SYMBOL_INPUT_KEY, HIDE_CORNER_DISABLES_SWIPE_KEY, SHORTCUT_ACTION_SHOW_ICONS_KEY, KeyEffectPreferences.GLOW, KeyEffectPreferences.ANIMATION, SettingsPreferences.KEY_SHOW_PRESS_BUBBLE,
+                SettingsPreferences.KEY_SHOW_PREEDIT_PREVIEW, SettingsPreferences.KEY_SHOW_PREEDIT_ON_EXPANDED_CANDIDATES, SettingsPreferences.KEY_PREEDIT_STYLE, SettingsPreferences.KEY_INPUT_TEXT_LOCATION,
                 SettingsPreferences.KEY_PREEDIT_BUBBLE_OPACITY,
-                com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE, com.kingzcheung.xime.settings.LetterSwipeBindings.ENGLISH,
+                com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE,
+                com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE_SCOPED,
+                com.kingzcheung.xime.settings.LetterSwipeBindings.ENGLISH,
                 com.kingzcheung.xime.settings.LetterSwipeBindings.T9,
                 SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, CHINESE_GLIDE_KEY, "personal_chinese_glide_learning", DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
                 "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, CHINESE_ENGLISH_CANDIDATES_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", EMOJI_SIZE_SCALE_KEY, CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
                 JAPANESE_KANJI_KEY, KOREAN_HANJA_KEY, CANTONESE_CHARACTERS_KEY,
-                "fourteen_letter_swipe", "fourteen_letter_swipe_dp", SYMBOL_SWIPE_DP_KEY, "reverse_symbol_swipe", CLEAR_ALL_WHILE_COMPOSING_KEY, CLEAR_BEFORE_CURSOR_ONLY_KEY, SWIPE_DISTANCE_DELETE_KEY, com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, REVERSE_DELETE_SWIPE_KEY, CLEAR_SWIPE_PERCENT_KEY, "syllable_split_key", "shift_syllable_split", SHIFT_TAP_LOCKS_KEY, "kana_direction_hints", "flick_direction_disc", "flick_direction_disc_v2",
-                "glide_typing", "glide_typing_v2", "letter_long_press_menu", LETTER_LONG_PRESS_MENU_V2_KEY, LETTER_LONG_PRESS_DEFAULT_KEY, LETTER_LONG_PRESS_HIDE_VOWEL_ACCENTS_KEY, "t9_flick_letters", "t9_glide_typing", "language_key_hold_seconds", "language_key_hold_seconds_v2", LANGUAGE_KEY_IME_PICKER_KEY, SYMBOL_KEY_CTRL_ENABLED_KEY, NUMBER_KEY_CTRL_ENABLED_KEY, "symbol_key_hold_seconds", com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY, com.kingzcheung.xime.keyboard.CtrlShortcuts.T9_OVERRIDES_PREF_KEY, "t9_candidate_drag_percent", T9_MERGE_ZERO_ENTER_KEY, STROKE_MERGE_ZERO_ENTER_KEY,
-                SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, "qwerty_comma_key", "qwerty_period_key", "qwerty_period_key_v2", "bottom_punctuation_swipe_up_v3", com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS,
-                DOUBLE_PINYIN_KEY_HINTS_KEY, DOUBLE_PINYIN_KEY_HINTS_WITH_CORNERS_KEY, DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY,
+                "fourteen_letter_swipe", "fourteen_letter_swipe_dp", SYMBOL_SWIPE_DP_KEY, "reverse_symbol_swipe", CLEAR_ALL_WHILE_COMPOSING_KEY, CLEAR_BEFORE_CURSOR_ONLY_KEY, SWIPE_DISTANCE_DELETE_KEY, com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, REVERSE_DELETE_SWIPE_KEY, DELETE_SWIPE_TOP_KEY, DELETE_SWIPE_BOTTOM_KEY, ENTER_SWIPE_TOP_KEY, ENTER_SWIPE_BOTTOM_KEY, CLEAR_SWIPE_PERCENT_KEY, "shift_syllable_split", SHIFT_TAP_LOCKS_KEY, "flick_direction_disc_v2",
+                "glide_typing_v2", "letter_long_press_menu", LETTER_LONG_PRESS_MENU_V2_KEY, LETTER_LONG_PRESS_DEFAULT_KEY, LETTER_LONG_PRESS_HIDE_VOWEL_ACCENTS_KEY, "t9_flick_letters", "t9_glide_typing", "language_key_hold_seconds", "language_key_hold_seconds_v2", LANGUAGE_KEY_IME_PICKER_KEY, LANGUAGE_KEY_ON_LEFT_KEY, SYMBOL_KEY_CTRL_ENABLED_KEY, NUMBER_KEY_CTRL_ENABLED_KEY, "symbol_key_hold_seconds", com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY, com.kingzcheung.xime.keyboard.CtrlShortcuts.T9_OVERRIDES_PREF_KEY, "t9_candidate_drag_percent", T9_MERGE_ZERO_ENTER_KEY, STROKE_MERGE_ZERO_ENTER_KEY,
+                SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, "qwerty_comma_key", "qwerty_period_key", "qwerty_period_key_v2", com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS,
+                DOUBLE_PINYIN_KEY_HINTS_KEY, DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY,
                 com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY,
+                com.kingzcheung.xime.settings.CustomAuxCodeManager.PREF_KEY,
                 SettingsPreferences.KEY_SWIPE_UP_HINTS_ENABLED, SettingsPreferences.KEY_SWIPE_DOWN_HINTS_ENABLED,
                 *SideSymbolTarget.entries.map { it.prefKey }.toTypedArray(),
-                BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, SPACE_STROKE_FILTER_KEY, KEYBOARD_STROKE_FILTER_KEY, BOTTOM_LIFT_ACTIONS_KEY, BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY, NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, VOICE_SWIPE_CANCEL_KEY, EDGE_GESTURE_EXCLUSION_KEY, SENTENCE_PARTIAL_EDIT_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY,
+                com.kingzcheung.xime.settings.NumberRowBindings.PREF_KEY,
+                BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, SPACE_STROKE_FILTER_KEY, KEYBOARD_STROKE_FILTER_KEY, EXPANDED_BAR_STROKE_FILTER_KEY, EXPANDED_GRID_STROKE_FILTER_KEY, BOTTOM_LIFT_ACTIONS_KEY, BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY, NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, EDGE_GESTURE_EXCLUSION_KEY, SENTENCE_PARTIAL_EDIT_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY,
                 "handwriting_pause_seconds", "handwriting_pause_seconds_v2", "handwriting_formula_delimiter") + FrostedGlassPreferences.keys +
                 com.kingzcheung.xime.settings.KeyGapLightPreferences.keys
+        }
+
+        private val writeLock = Any()
+
+        /**
+         * 串行增量更新偏好：在锁内读取磁盘最新状态，应用 [transform]，只把本次真正变化的键写入单个 Editor，
+         * 彻底避免多页面并发或旧对象快照覆盖其他设置，同时不再把未改动的默认值刷进磁盘。
+         */
+        fun update(
+            context: Context,
+            transform: KeyboardInputPreferences.() -> KeyboardInputPreferences,
+        ): KeyboardInputPreferences = synchronized(writeLock) {
+            val current = read(context)
+            val next = current.transform()
+            val prefs = SettingsPreferences.getPrefsPublic(context)
+            val editor = prefs.edit()
+            if (writeChangedKeys(prefs, editor, current, next)) {
+                editor.apply()
+            }
+            next
+        }
+
+        private fun writeChangedKeys(
+            prefs: android.content.SharedPreferences,
+            editor: android.content.SharedPreferences.Editor,
+            before: KeyboardInputPreferences,
+            after: KeyboardInputPreferences,
+        ): Boolean {
+            var changed = false
+            fun <T> ifChanged(old: T, new: T, write: (T) -> Unit) {
+                if (old != new) {
+                    write(new)
+                    changed = true
+                }
+            }
+            if (before.spaceHold != after.spaceHold || before.cursorGesture != after.cursorGesture) {
+                if (before.spaceHold != after.spaceHold) {
+                    editor.putString("space_hold_action", after.spaceHold.name)
+                    changed = true
+                }
+                // cursor_gesture_mode 未落盘时会从 space_hold_action 推导默认值，修改任一者时同步固定另一个。
+                if (before.cursorGesture != after.cursorGesture || !prefs.contains("cursor_gesture_mode")) {
+                    editor.putString("cursor_gesture_mode", after.cursorGesture.name)
+                    changed = true
+                }
+            }
+            val oldCursorHold = normalizeCursorHoldSeconds(before.cursorHoldSeconds)
+            val newCursorHold = normalizeCursorHoldSeconds(after.cursorHoldSeconds)
+            if (oldCursorHold != newCursorHold || after.cursorHoldSeconds != newCursorHold) {
+                editor.putFloat("cursor_hold_seconds", newCursorHold)
+                changed = true
+            }
+            ifChanged(normalizeLanguageMenuHoldSeconds(before.languageMenuHoldSeconds), normalizeLanguageMenuHoldSeconds(after.languageMenuHoldSeconds)) {
+                editor.putFloat("language_key_hold_seconds_v2", it)
+                editor.putFloat("language_key_hold_seconds", it)
+            }
+            ifChanged(before.languageKeyImePicker, after.languageKeyImePicker) { editor.putBoolean(LANGUAGE_KEY_IME_PICKER_KEY, it) }
+            ifChanged(before.languageKeyOnLeft, after.languageKeyOnLeft) { editor.putBoolean(LANGUAGE_KEY_ON_LEFT_KEY, it) }
+            ifChanged(before.symbolKeyCtrlEnabled, after.symbolKeyCtrlEnabled) { editor.putBoolean(SYMBOL_KEY_CTRL_ENABLED_KEY, it) }
+            ifChanged(before.numberKeyCtrlEnabled, after.numberKeyCtrlEnabled) { editor.putBoolean(NUMBER_KEY_CTRL_ENABLED_KEY, it) }
+            ifChanged(normalizeSymbolKeyHoldSeconds(before.symbolKeyHoldSeconds), normalizeSymbolKeyHoldSeconds(after.symbolKeyHoldSeconds)) {
+                editor.putFloat("symbol_key_hold_seconds", it)
+            }
+            ifChanged(before.ctrlBindings, after.ctrlBindings) {
+                editor.putString(com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY,
+                    com.kingzcheung.xime.keyboard.CtrlShortcuts.encodeBindings(it))
+            }
+            ifChanged(before.t9CtrlShortcuts, after.t9CtrlShortcuts) {
+                editor.putString(com.kingzcheung.xime.keyboard.CtrlShortcuts.T9_OVERRIDES_PREF_KEY,
+                    com.kingzcheung.xime.keyboard.CtrlShortcuts.encodeT9Overrides(it))
+            }
+            ifChanged(normalizeCandidateDragPercent(before.candidateDragPercent), normalizeCandidateDragPercent(after.candidateDragPercent)) {
+                editor.putFloat("t9_candidate_drag_percent", it)
+            }
+            ifChanged(before.neighborCorrection, after.neighborCorrection) { editor.putBoolean("neighbor_correction", it) }
+            ifChanged(before.doublePinyinCorrection, after.doublePinyinCorrection) {
+                editor.putBoolean(com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, it)
+            }
+            ifChanged(before.doublePinyinKeyHints, after.doublePinyinKeyHints) { editor.putBoolean(DOUBLE_PINYIN_KEY_HINTS_KEY, it) }
+            ifChanged(before.doublePinyinSemicolonOnShift, after.doublePinyinSemicolonOnShift) {
+                editor.putBoolean(DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, it)
+            }
+            ifChanged(before.mixedInput, after.mixedInput) { editor.putBoolean(MIXED_INPUT_KEY, it) }
+            ifChanged(normalizeChineseEnglishMode(before.chineseEnglishCandidates), normalizeChineseEnglishMode(after.chineseEnglishCandidates)) {
+                editor.putString(CHINESE_ENGLISH_CANDIDATES_KEY, it)
+            }
+            ifChanged(before.rareCharacters, after.rareCharacters) { editor.putBoolean(RARE_CHARACTERS_KEY, it) }
+            ifChanged(before.japaneseKanji, after.japaneseKanji) { editor.putBoolean(JAPANESE_KANJI_KEY, it) }
+            ifChanged(before.koreanHanja, after.koreanHanja) { editor.putBoolean(KOREAN_HANJA_KEY, it) }
+            ifChanged(before.cantoneseCharacters, after.cantoneseCharacters) { editor.putBoolean(CANTONESE_CHARACTERS_KEY, it) }
+            ifChanged(before.traditionalOutput, after.traditionalOutput) {
+                editor.putBoolean(TRADITIONAL_OUTPUT_KEY, it)
+                editor.remove(LEGACY_ZHUYIN_SIMPLIFIED_KEY)
+            }
+            ifChanged(before.datetimeCandidates, after.datetimeCandidates) { editor.putBoolean(DATETIME_CANDIDATES_KEY, it) }
+            ifChanged(before.englishAutoSpace, after.englishAutoSpace) { editor.putBoolean(ENGLISH_AUTO_SPACE_KEY, it) }
+            ifChanged(before.englishPunctuationSpace, after.englishPunctuationSpace) { editor.putBoolean(ENGLISH_PUNCTUATION_SPACE_KEY, it) }
+            ifChanged(before.emailSuffixes, after.emailSuffixes) { editor.putBoolean(EMAIL_SUFFIXES_KEY, it) }
+            ifChanged(before.addressFieldsEnglish, after.addressFieldsEnglish) { editor.putBoolean(ADDRESS_FIELDS_ENGLISH_KEY, it) }
+            ifChanged(before.candidateEmoji, after.candidateEmoji) { editor.putBoolean(CANDIDATE_EMOJI_KEY, it) }
+            ifChanged(before.symbolNames, after.symbolNames) { editor.putBoolean(SYMBOL_NAMES_KEY, it) }
+            ifChanged(before.greekLetters, after.greekLetters) { editor.putBoolean(GREEK_LETTERS_KEY, it) }
+            ifChanged(before.cylmLongAlternative, after.cylmLongAlternative) { editor.putBoolean(CYLM_LONG_ALTERNATIVE_KEY, it) }
+            ifChanged(before.fourteenLetterSwipe, after.fourteenLetterSwipe) { editor.putBoolean("fourteen_letter_swipe", it) }
+            ifChanged(normalizeLetterSwipeDistance(before.fourteenLetterSwipeDp), normalizeLetterSwipeDistance(after.fourteenLetterSwipeDp)) {
+                editor.putFloat("fourteen_letter_swipe_dp", it)
+            }
+            ifChanged(normalizeSymbolSwipeDistance(before.symbolSwipeDp), normalizeSymbolSwipeDistance(after.symbolSwipeDp)) {
+                editor.putFloat(SYMBOL_SWIPE_DP_KEY, it)
+            }
+            if (before.symbolInputMode != after.symbolInputMode || before.letterLongPressDefault != after.letterLongPressDefault) {
+                if (before.symbolInputMode != after.symbolInputMode) {
+                    editor.putString("symbol_input_mode", after.symbolInputMode.name)
+                    changed = true
+                }
+                if (before.letterLongPressDefault != after.letterLongPressDefault || !prefs.contains(LETTER_LONG_PRESS_DEFAULT_KEY)) {
+                    editor.putString(LETTER_LONG_PRESS_DEFAULT_KEY, after.letterLongPressDefault.name)
+                    changed = true
+                }
+            }
+            ifChanged(normalizeSymbolLongPressSeconds(before.symbolLongPressSeconds), normalizeSymbolLongPressSeconds(after.symbolLongPressSeconds)) {
+                editor.putFloat("symbol_long_press_seconds_v2", it)
+            }
+            ifChanged(before.reverseSymbolSwipe, after.reverseSymbolSwipe) { editor.putBoolean("reverse_symbol_swipe", it) }
+            ifChanged(before.clearAllWhileComposing, after.clearAllWhileComposing) { editor.putBoolean(CLEAR_ALL_WHILE_COMPOSING_KEY, it) }
+            ifChanged(before.clearBeforeCursorOnly, after.clearBeforeCursorOnly) { editor.putBoolean(CLEAR_BEFORE_CURSOR_ONLY_KEY, it) }
+            ifChanged(before.swipeDistanceDelete, after.swipeDistanceDelete) { editor.putBoolean(SWIPE_DISTANCE_DELETE_KEY, it) }
+            ifChanged(before.deleteRepeatSpeed, after.deleteRepeatSpeed) {
+                editor.putString(com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, it.name)
+            }
+            if (before.reverseDeleteSwipe != after.reverseDeleteSwipe ||
+                before.deleteSwipeTop != after.deleteSwipeTop ||
+                before.deleteSwipeBottom != after.deleteSwipeBottom) {
+                // 删除键上下动作在未落盘时由 reverseDeleteSwipe 派生默认值，任一变化时成对落盘。
+                editor.putBoolean(REVERSE_DELETE_SWIPE_KEY, after.reverseDeleteSwipe)
+                editor.putString(DELETE_SWIPE_TOP_KEY, after.deleteSwipeTop.id)
+                editor.putString(DELETE_SWIPE_BOTTOM_KEY, after.deleteSwipeBottom.id)
+                changed = true
+            }
+            ifChanged(before.enterSwipeTop, after.enterSwipeTop) { editor.putString(ENTER_SWIPE_TOP_KEY, it.id) }
+            ifChanged(before.enterSwipeBottom, after.enterSwipeBottom) { editor.putString(ENTER_SWIPE_BOTTOM_KEY, it.id) }
+            ifChanged(normalizeClearSwipePercent(before.clearSwipePercent), normalizeClearSwipePercent(after.clearSwipePercent)) {
+                editor.putFloat(CLEAR_SWIPE_PERCENT_KEY, it)
+            }
+            ifChanged(before.flickDirectionDisc, after.flickDirectionDisc) {
+                editor.putBoolean("flick_direction_disc_v2", it)
+            }
+            ifChanged(before.glideTyping, after.glideTyping) {
+                editor.putBoolean("glide_typing_v2", it)
+            }
+            ifChanged(before.letterLongPressMenu, after.letterLongPressMenu) {
+                editor.putBoolean("letter_long_press_menu", it)
+                editor.putBoolean(LETTER_LONG_PRESS_MENU_V2_KEY, it)
+            }
+            ifChanged(before.letterLongPressHideVowelAccents, after.letterLongPressHideVowelAccents) {
+                editor.putBoolean(LETTER_LONG_PRESS_HIDE_VOWEL_ACCENTS_KEY, it)
+            }
+            ifChanged(before.cornerSymbolInput, after.cornerSymbolInput) { editor.putBoolean(CORNER_SYMBOL_INPUT_KEY, it) }
+            ifChanged(before.hideCornerDisablesSwipe, after.hideCornerDisablesSwipe) { editor.putBoolean(HIDE_CORNER_DISABLES_SWIPE_KEY, it) }
+            ifChanged(before.shortcutActionShowIcons, after.shortcutActionShowIcons) { editor.putBoolean(SHORTCUT_ACTION_SHOW_ICONS_KEY, it) }
+            ifChanged(before.chineseGlideTyping, after.chineseGlideTyping) { editor.putBoolean(CHINESE_GLIDE_KEY, it) }
+            ifChanged(before.personalChineseGlideLearning, after.personalChineseGlideLearning) {
+                editor.putBoolean("personal_chinese_glide_learning", it)
+            }
+            ifChanged(before.deleteChineseGlideCharacter, after.deleteChineseGlideCharacter) {
+                editor.putBoolean(DELETE_CHINESE_GLIDE_CHARACTER_KEY, it)
+            }
+            ifChanged(before.externalGlideEncodings, after.externalGlideEncodings) {
+                editor.putString(com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY,
+                    com.kingzcheung.xime.glide.ExternalGlideEncodings.format(it))
+                com.kingzcheung.xime.settings.InputProfiles.updateExternalGlideEncodings(it.keys)
+            }
+            ifChanged(before.glidePreview, after.glidePreview) { editor.putBoolean(GLIDE_PREVIEW_KEY, it) }
+            ifChanged(before.t9FlickLetters, after.t9FlickLetters) { editor.putBoolean("t9_flick_letters", it) }
+            ifChanged(before.t9GlideTyping, after.t9GlideTyping) { editor.putBoolean("t9_glide_typing", it) }
+            ifChanged(before.t9MergeZeroIntoEnter, after.t9MergeZeroIntoEnter) { editor.putBoolean(T9_MERGE_ZERO_ENTER_KEY, it) }
+            ifChanged(before.strokeMergeZeroIntoEnter, after.strokeMergeZeroIntoEnter) { editor.putBoolean(STROKE_MERGE_ZERO_ENTER_KEY, it) }
+            ifChanged(before.cursorStepDp.coerceIn(6f, 24f), after.cursorStepDp.coerceIn(6f, 24f)) {
+                editor.putFloat("cursor_step_dp", it)
+            }
+            ifChanged(normalizeCursorSwipeLines(before.cursorSwipeLines), normalizeCursorSwipeLines(after.cursorSwipeLines)) {
+                editor.putFloat("cursor_swipe_lines", it)
+            }
+            ifChanged(before.cursorStepHaptic, after.cursorStepHaptic) { editor.putBoolean("cursor_step_haptic", it) }
+            ifChanged(before.cursorStepSound, after.cursorStepSound) { editor.putBoolean("cursor_step_sound", it) }
+            ifChanged(before.bottomLiftCursor, after.bottomLiftCursor) { editor.putBoolean(BOTTOM_LIFT_CURSOR_KEY, it) }
+            ifChanged(before.bottomLiftCursorLongPressSelect, after.bottomLiftCursorLongPressSelect) {
+                editor.putBoolean(BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, it)
+            }
+            ifChanged(before.spaceStrokeFilter, after.spaceStrokeFilter) { editor.putBoolean(SPACE_STROKE_FILTER_KEY, it) }
+            ifChanged(before.keyboardStrokeFilter, after.keyboardStrokeFilter) { editor.putBoolean(KEYBOARD_STROKE_FILTER_KEY, it) }
+            ifChanged(before.expandedBarStrokeFilter, after.expandedBarStrokeFilter) { editor.putBoolean(EXPANDED_BAR_STROKE_FILTER_KEY, it) }
+            ifChanged(before.expandedGridStrokeFilter, after.expandedGridStrokeFilter) { editor.putBoolean(EXPANDED_GRID_STROKE_FILTER_KEY, it) }
+            ifChanged(before.bottomLiftActions, after.bottomLiftActions) { editor.putBoolean(BOTTOM_LIFT_ACTIONS_KEY, it) }
+            ifChanged(before.bottomLiftLeftAction, after.bottomLiftLeftAction) { editor.putString(BOTTOM_LIFT_LEFT_ACTION_KEY, it.id) }
+            ifChanged(before.bottomLiftRightAction, after.bottomLiftRightAction) { editor.putString(BOTTOM_LIFT_RIGHT_ACTION_KEY, it.id) }
+            ifChanged(before.numberKeyboardSwapSymbolReturn, after.numberKeyboardSwapSymbolReturn) {
+                editor.putBoolean(NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, it)
+            }
+            ifChanged(before.edgeGestureExclusion, after.edgeGestureExclusion) { editor.putBoolean(EDGE_GESTURE_EXCLUSION_KEY, it) }
+            ifChanged(before.sentencePartialEditEnabled, after.sentencePartialEditEnabled) { editor.putBoolean(SENTENCE_PARTIAL_EDIT_KEY, it) }
+            ifChanged(before.keyTextScale.coerceIn(0.8f, 1.6f), after.keyTextScale.coerceIn(0.8f, 1.6f)) {
+                editor.putFloat("key_text_scale", it)
+            }
+            ifChanged(normalizeEmojiSizeScale(before.emojiSizeScale), normalizeEmojiSizeScale(after.emojiSizeScale)) {
+                editor.putFloat(EMOJI_SIZE_SCALE_KEY, it)
+            }
+            ifChanged(normalizeCornerHintOpacity(before.cornerHintOpacity), normalizeCornerHintOpacity(after.cornerHintOpacity)) {
+                editor.putFloat(CORNER_HINT_OPACITY_KEY, it)
+            }
+            ifChanged(before.hideFunctionKeyHints, after.hideFunctionKeyHints) { editor.putBoolean(HIDE_FUNCTION_KEY_HINTS_KEY, it) }
+            ifChanged(before.uppercaseKeyLabels, after.uppercaseKeyLabels) { editor.putBoolean(UPPERCASE_KEY_LABELS_KEY, it) }
+            ifChanged(before.chineseUppercaseKeyLabels, after.chineseUppercaseKeyLabels) { editor.putBoolean(CHINESE_UPPERCASE_KEY_LABELS_KEY, it) }
+            ifChanged(normalizeHandwritingPause(before.handwritingPauseSeconds), normalizeHandwritingPause(after.handwritingPauseSeconds)) {
+                editor.putFloat("handwriting_pause_seconds_v2", it)
+                editor.putFloat("handwriting_pause_seconds", it)
+            }
+            ifChanged(before.handwritingRecognizeWhileWriting, after.handwritingRecognizeWhileWriting) {
+                editor.putBoolean(HANDWRITING_RECOGNIZE_EARLY_KEY, it)
+            }
+            ifChanged(before.formulaDelimiter, after.formulaDelimiter) { editor.putString("handwriting_formula_delimiter", it.name) }
+            ifChanged(before.fixedSymbols, after.fixedSymbols) { editor.putString("fixed_symbols", it) }
+            ifChanged(before.englishSentenceCaps, after.englishSentenceCaps) {
+                editor.putBoolean(com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS, it)
+            }
+            ifChanged(before.qwertyCommaKey, after.qwertyCommaKey) { editor.putBoolean("qwerty_comma_key", it) }
+            ifChanged(before.qwertyPeriodKey, after.qwertyPeriodKey) {
+                editor.putBoolean("qwerty_period_key_v2", it)
+                editor.putBoolean("qwerty_period_key", it)
+            }
+            ifChanged(before.shiftSyllableSplit, after.shiftSyllableSplit) { editor.putBoolean("shift_syllable_split", it) }
+            ifChanged(before.shiftTapLocks, after.shiftTapLocks) { editor.putBoolean(SHIFT_TAP_LOCKS_KEY, it) }
+            return changed
         }
 
         fun read(context: Context, isDark: Boolean = FrostedGlassPreferences.isDark(context)): KeyboardInputPreferences {
@@ -520,8 +838,6 @@ data class KeyboardInputPreferences(
             val hold = SpaceHoldAction.entries.firstOrNull { it.name == prefs.getString("space_hold_action", "CURSOR") }
                 ?: SpaceHoldAction.CURSOR
             val numberRow = SettingsPreferences.isNumberRowEnabled(context)
-            // 数字行或上下角标提示的开关一变，26 键的角标换成那一套（见 CornerVariant）；键盘随后按新设置重画。
-            com.kingzcheung.xime.settings.KeysConfigHelper.refreshCornerVariant(context)
             return KeyboardInputPreferences(
                 keyGlowEnabled = KeyEffectPreferences.glowEnabled(prefs),
                 keyAnimationEnabled = KeyEffectPreferences.animationEnabled(prefs),
@@ -536,6 +852,7 @@ data class KeyboardInputPreferences(
                 preeditStyle = SettingsPreferences.preeditStyle(context),
                 preeditBubbleOpacity = SettingsPreferences.preeditBubbleOpacity(context),
                 chineseLetterSwipes = com.kingzcheung.xime.settings.LetterSwipeBindings.load(context, false),
+                scopedChineseLetterSwipes = com.kingzcheung.xime.settings.LetterSwipeBindings.loadAllScopedChinese(context),
                 englishLetterSwipes = com.kingzcheung.xime.settings.LetterSwipeBindings.load(context, true),
                 t9Swipes = com.kingzcheung.xime.settings.LetterSwipeBindings.loadT9(context),
                 splitKeyboardEnabled = SettingsPreferences.isSplitKeyboardEnabled(context),
@@ -546,15 +863,12 @@ data class KeyboardInputPreferences(
                 numberRow = numberRow,
                 splitGapPortrait = SettingsPreferences.getSplitGapFraction(context, false),
                 splitGapLandscape = SettingsPreferences.getSplitGapFraction(context, true),
-                // 11-09 起默认开。旧键 v2 会被 save() 连同其他设置写成旧默认 false，分不出是不是用户自己关的，只认新键。
-                bottomPunctuationSwipeUp = prefs.getBoolean("bottom_punctuation_swipe_up_v3", true),
                 handwritingWubiHints = prefs.getBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, false),
                 englishSentenceCaps = prefs.getBoolean(com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS, false),
                 qwertyCommaKey = prefs.getBoolean("qwerty_comma_key", true),
                 // 句号键 10-19 起默认开。旧键会被 save() 连同其他设置一起写成旧默认 false，
                 // 分不出是不是用户自己关的，所以只认新键；没有新键就是默认开。
                 qwertyPeriodKey = prefs.getBoolean("qwerty_period_key_v2", true),
-                syllableSplitKey = prefs.getBoolean("syllable_split_key", false),
                 shiftSyllableSplit = prefs.getBoolean("shift_syllable_split", false),
                 shiftTapLocks = prefs.getBoolean(SHIFT_TAP_LOCKS_KEY, false),
                 sideSymbols = SideSymbolTarget.entries.mapNotNull { target ->
@@ -572,17 +886,19 @@ data class KeyboardInputPreferences(
                 bottomLiftCursorLongPressSelect = prefs.getBoolean(BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, true),
                 spaceStrokeFilter = prefs.getBoolean(SPACE_STROKE_FILTER_KEY, false),
                 keyboardStrokeFilter = prefs.getBoolean(KEYBOARD_STROKE_FILTER_KEY, false),
+                expandedBarStrokeFilter = prefs.getBoolean(EXPANDED_BAR_STROKE_FILTER_KEY, true),
+                expandedGridStrokeFilter = prefs.getBoolean(EXPANDED_GRID_STROKE_FILTER_KEY, false),
                 bottomLiftActions = prefs.getBoolean(BOTTOM_LIFT_ACTIONS_KEY, true),
                 bottomLiftLeftAction = BottomLiftAction.fromId(
                     prefs.getString(BOTTOM_LIFT_LEFT_ACTION_KEY, null), BottomLiftAction.LANGUAGE),
                 bottomLiftRightAction = BottomLiftAction.fromId(
                     prefs.getString(BOTTOM_LIFT_RIGHT_ACTION_KEY, null), BottomLiftAction.CLIPBOARD),
                 numberKeyboardSwapSymbolReturn = prefs.getBoolean(NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, false),
-                voiceSwipeCancel = true,
                 edgeGestureExclusion = prefs.getBoolean(EDGE_GESTURE_EXCLUSION_KEY, false),
                 sentencePartialEditEnabled = prefs.getBoolean(SENTENCE_PARTIAL_EDIT_KEY, true),
                 languageMenuHoldSeconds = normalizeLanguageMenuHoldSeconds(languageHold),
                 languageKeyImePicker = prefs.getBoolean(LANGUAGE_KEY_IME_PICKER_KEY, false),
+                languageKeyOnLeft = prefs.getBoolean(LANGUAGE_KEY_ON_LEFT_KEY, false),
                 symbolKeyCtrlEnabled = prefs.getBoolean(SYMBOL_KEY_CTRL_ENABLED_KEY, true),
                 numberKeyCtrlEnabled = prefs.getBoolean(NUMBER_KEY_CTRL_ENABLED_KEY, false),
                 symbolKeyHoldSeconds = normalizeSymbolKeyHoldSeconds(prefs.getFloat("symbol_key_hold_seconds", 1f)),
@@ -594,12 +910,10 @@ data class KeyboardInputPreferences(
                 neighborCorrection = prefs.getBoolean("neighbor_correction", true),
                 doublePinyinCorrection = prefs.getBoolean(com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, false),
                 doublePinyinKeyHints = prefs.getBoolean(DOUBLE_PINYIN_KEY_HINTS_KEY, false),
-                doublePinyinKeyHintsWithCorners = prefs.getBoolean(DOUBLE_PINYIN_KEY_HINTS_WITH_CORNERS_KEY, false),
                 swipeUpHints = SettingsPreferences.isSwipeUpHintsEnabled(context),
                 swipeDownHints = SettingsPreferences.isSwipeDownHintsEnabled(context),
                 doublePinyinSemicolonOnShift = prefs.getBoolean(DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, false),
-                doublePinyinAuxCode = com.kingzcheung.xime.settings.SpellingPatches.AuxCode.of(
-                    prefs.getString(com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY, null)) != null,
+                doublePinyinAuxCode = com.kingzcheung.xime.settings.SpellingPatches.isAuxCodeEnabled(context),
                 mixedInput = prefs.getBoolean(MIXED_INPUT_KEY, false),
                 chineseEnglishCandidates = normalizeChineseEnglishMode(prefs.getString(CHINESE_ENGLISH_CANDIDATES_KEY, CHINESE_ENGLISH_COMMON)),
                 rareCharacters = prefs.getBoolean(RARE_CHARACTERS_KEY, false),
@@ -632,8 +946,19 @@ data class KeyboardInputPreferences(
                 deleteRepeatSpeed = com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.fromName(
                     prefs.getString(com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, null)),
                 reverseDeleteSwipe = prefs.getBoolean(REVERSE_DELETE_SWIPE_KEY, false),
+                deleteSwipeTop = if (prefs.contains(DELETE_SWIPE_TOP_KEY) || prefs.contains(DELETE_SWIPE_BOTTOM_KEY)) {
+                    DeleteSwipeAction.fromId(prefs.getString(DELETE_SWIPE_TOP_KEY, null), DeleteSwipeAction.CLEAR)
+                } else if (prefs.getBoolean(REVERSE_DELETE_SWIPE_KEY, false)) {
+                    DeleteSwipeAction.UNDO
+                } else DeleteSwipeAction.CLEAR,
+                deleteSwipeBottom = if (prefs.contains(DELETE_SWIPE_TOP_KEY) || prefs.contains(DELETE_SWIPE_BOTTOM_KEY)) {
+                    DeleteSwipeAction.fromId(prefs.getString(DELETE_SWIPE_BOTTOM_KEY, null), DeleteSwipeAction.UNDO)
+                } else if (prefs.getBoolean(REVERSE_DELETE_SWIPE_KEY, false)) {
+                    DeleteSwipeAction.CLEAR
+                } else DeleteSwipeAction.UNDO,
+                enterSwipeTop = EnterSwipeAction.fromId(prefs.getString(ENTER_SWIPE_TOP_KEY, null), EnterSwipeAction.NONE),
+                enterSwipeBottom = EnterSwipeAction.fromId(prefs.getString(ENTER_SWIPE_BOTTOM_KEY, null), EnterSwipeAction.NONE),
                 clearSwipePercent = normalizeClearSwipePercent(prefs.getFloat(CLEAR_SWIPE_PERCENT_KEY, 100f)),
-                kanaDirectionHints = prefs.getBoolean("kana_direction_hints", false),
                 // 10.11 的默认关已写进旧键；v2 一次性恢复为开，之后用户手动关闭的保留。
                 flickDirectionDisc = prefs.getBoolean("flick_direction_disc_v2", true),
                 // 滑行输入 10-19 起默认关。旧键会被 save() 连同其他设置一起写成旧默认 true，
@@ -643,9 +968,7 @@ data class KeyboardInputPreferences(
                 personalChineseGlideLearning = prefs.getBoolean("personal_chinese_glide_learning", true),
                 deleteChineseGlideCharacter = prefs.getBoolean(DELETE_CHINESE_GLIDE_CHARACTER_KEY, false),
                 externalGlideEncodings = com.kingzcheung.xime.glide.ExternalGlideEncodings.parse(
-                    prefs.getString(com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, null)).also {
-                    com.kingzcheung.xime.settings.InputProfiles.updateExternalGlideEncodings(it.keys)
-                },
+                    prefs.getString(com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, null)),
                 glidePreview = prefs.getBoolean(GLIDE_PREVIEW_KEY, false),
                 letterLongPressMenu = if (prefs.contains(LETTER_LONG_PRESS_MENU_V2_KEY)) {
                     prefs.getBoolean(LETTER_LONG_PRESS_MENU_V2_KEY, true)
@@ -662,6 +985,7 @@ data class KeyboardInputPreferences(
                 letterLongPressHideVowelAccents = prefs.getBoolean(LETTER_LONG_PRESS_HIDE_VOWEL_ACCENTS_KEY, false),
                 cornerSymbolInput = prefs.getBoolean(CORNER_SYMBOL_INPUT_KEY, true),
                 hideCornerDisablesSwipe = prefs.getBoolean(HIDE_CORNER_DISABLES_SWIPE_KEY, false),
+                shortcutActionShowIcons = prefs.getBoolean(SHORTCUT_ACTION_SHOW_ICONS_KEY, false),
                 t9FlickLetters = prefs.getBoolean("t9_flick_letters", false),
                 t9GlideTyping = prefs.getBoolean("t9_glide_typing", false),
                 t9MergeZeroIntoEnter = prefs.getBoolean(T9_MERGE_ZERO_ENTER_KEY, false),
@@ -678,116 +1002,24 @@ data class KeyboardInputPreferences(
                 formulaDelimiter = FormulaDelimiter.entries.firstOrNull { it.name == prefs.getString("handwriting_formula_delimiter", null) }
                     ?: FormulaDelimiter.DOLLAR,
                 fixedSymbols = prefs.getString("fixed_symbols", "").orEmpty(),
+                numberRowSlotConfigs = com.kingzcheung.xime.settings.NumberRowBindings.loadSlotConfigs(context),
             )
         }
     }
 
+    /**
+     * 兼容保留接口：对比当前磁盘值只写入差异键，避免每次调用无差别覆写 100+ 默认键。
+     * 新代码及并发设置页面请优先使用 [KeyboardInputPreferences.update]（在锁内基于最新磁盘状态增量更新）。
+     */
     fun save(context: Context) {
-        SettingsPreferences.getPrefsPublic(context).edit()
-            .putString("space_hold_action", spaceHold.name)
-            .putString("cursor_gesture_mode", cursorGesture.name)
-            .putFloat("cursor_hold_seconds", normalizeCursorHoldSeconds(cursorHoldSeconds))
-            .putFloat("language_key_hold_seconds_v2", normalizeLanguageMenuHoldSeconds(languageMenuHoldSeconds))
-            .putFloat("language_key_hold_seconds", normalizeLanguageMenuHoldSeconds(languageMenuHoldSeconds))
-            .putBoolean(LANGUAGE_KEY_IME_PICKER_KEY, languageKeyImePicker)
-            .putBoolean(SYMBOL_KEY_CTRL_ENABLED_KEY, symbolKeyCtrlEnabled)
-            .putBoolean(NUMBER_KEY_CTRL_ENABLED_KEY, numberKeyCtrlEnabled)
-            .putFloat("symbol_key_hold_seconds", normalizeSymbolKeyHoldSeconds(symbolKeyHoldSeconds))
-            .putString(com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY,
-                com.kingzcheung.xime.keyboard.CtrlShortcuts.encodeBindings(ctrlBindings))
-            .putString(com.kingzcheung.xime.keyboard.CtrlShortcuts.T9_OVERRIDES_PREF_KEY,
-                com.kingzcheung.xime.keyboard.CtrlShortcuts.encodeT9Overrides(t9CtrlShortcuts))
-            .putFloat("t9_candidate_drag_percent", normalizeCandidateDragPercent(candidateDragPercent))
-            .putBoolean("neighbor_correction", neighborCorrection)
-            .putBoolean(com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, doublePinyinCorrection)
-            .putBoolean(DOUBLE_PINYIN_KEY_HINTS_KEY, doublePinyinKeyHints)
-            .putBoolean(DOUBLE_PINYIN_KEY_HINTS_WITH_CORNERS_KEY, doublePinyinKeyHintsWithCorners)
-            .putBoolean(DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, doublePinyinSemicolonOnShift)
-            .putBoolean(MIXED_INPUT_KEY, mixedInput)
-            .putString(CHINESE_ENGLISH_CANDIDATES_KEY, normalizeChineseEnglishMode(chineseEnglishCandidates))
-            .putBoolean(RARE_CHARACTERS_KEY, rareCharacters)
-            .putBoolean(JAPANESE_KANJI_KEY, japaneseKanji)
-            .putBoolean(KOREAN_HANJA_KEY, koreanHanja)
-            .putBoolean(CANTONESE_CHARACTERS_KEY, cantoneseCharacters)
-            .putBoolean(TRADITIONAL_OUTPUT_KEY, traditionalOutput)
-            .remove(LEGACY_ZHUYIN_SIMPLIFIED_KEY)
-            .putBoolean(DATETIME_CANDIDATES_KEY, datetimeCandidates)
-            .putBoolean(ENGLISH_AUTO_SPACE_KEY, englishAutoSpace)
-            .putBoolean(ENGLISH_PUNCTUATION_SPACE_KEY, englishPunctuationSpace)
-            .putBoolean(EMAIL_SUFFIXES_KEY, emailSuffixes)
-            .putBoolean(ADDRESS_FIELDS_ENGLISH_KEY, addressFieldsEnglish)
-            .putBoolean(CANDIDATE_EMOJI_KEY, candidateEmoji)
-            .putBoolean(SYMBOL_NAMES_KEY, symbolNames)
-            .putBoolean(GREEK_LETTERS_KEY, greekLetters)
-            .putBoolean(CYLM_LONG_ALTERNATIVE_KEY, cylmLongAlternative)
-            .putBoolean("fourteen_letter_swipe", fourteenLetterSwipe)
-            .putFloat("fourteen_letter_swipe_dp", normalizeLetterSwipeDistance(fourteenLetterSwipeDp))
-            .putFloat(SYMBOL_SWIPE_DP_KEY, normalizeSymbolSwipeDistance(symbolSwipeDp))
-            .putString("symbol_input_mode", symbolInputMode.name)
-            .putFloat("symbol_long_press_seconds_v2", normalizeSymbolLongPressSeconds(symbolLongPressSeconds))
-            .putBoolean("reverse_symbol_swipe", reverseSymbolSwipe)
-            .putBoolean(CLEAR_ALL_WHILE_COMPOSING_KEY, clearAllWhileComposing)
-            .putBoolean(CLEAR_BEFORE_CURSOR_ONLY_KEY, clearBeforeCursorOnly)
-            .putBoolean(SWIPE_DISTANCE_DELETE_KEY, swipeDistanceDelete)
-            .putString(com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, deleteRepeatSpeed.name)
-            .putBoolean(REVERSE_DELETE_SWIPE_KEY, reverseDeleteSwipe)
-            .putFloat(CLEAR_SWIPE_PERCENT_KEY, normalizeClearSwipePercent(clearSwipePercent))
-            .putBoolean("kana_direction_hints", kanaDirectionHints)
-            .putBoolean("flick_direction_disc_v2", flickDirectionDisc)
-            .putBoolean("flick_direction_disc", flickDirectionDisc)
-            .putBoolean("glide_typing_v2", glideTyping)
-            .putBoolean("letter_long_press_menu", letterLongPressMenu)
-            .putBoolean(LETTER_LONG_PRESS_MENU_V2_KEY, letterLongPressMenu)
-            .putString(LETTER_LONG_PRESS_DEFAULT_KEY, letterLongPressDefault.name)
-            .putBoolean(LETTER_LONG_PRESS_HIDE_VOWEL_ACCENTS_KEY, letterLongPressHideVowelAccents)
-            .putBoolean(CORNER_SYMBOL_INPUT_KEY, cornerSymbolInput)
-            .putBoolean(HIDE_CORNER_DISABLES_SWIPE_KEY, hideCornerDisablesSwipe)
-            .putBoolean("glide_typing", glideTyping)
-            .putBoolean(CHINESE_GLIDE_KEY, chineseGlideTyping)
-            .putBoolean("personal_chinese_glide_learning", personalChineseGlideLearning)
-            .putBoolean(DELETE_CHINESE_GLIDE_CHARACTER_KEY, deleteChineseGlideCharacter)
-            .putString(com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY,
-                com.kingzcheung.xime.glide.ExternalGlideEncodings.format(externalGlideEncodings))
-            .also { com.kingzcheung.xime.settings.InputProfiles.updateExternalGlideEncodings(externalGlideEncodings.keys) }
-            .putBoolean(GLIDE_PREVIEW_KEY, glidePreview)
-            .putBoolean("t9_flick_letters", t9FlickLetters)
-            .putBoolean("t9_glide_typing", t9GlideTyping)
-            .putBoolean(T9_MERGE_ZERO_ENTER_KEY, t9MergeZeroIntoEnter)
-            .putBoolean(STROKE_MERGE_ZERO_ENTER_KEY, strokeMergeZeroIntoEnter)
-            .putFloat("cursor_step_dp", cursorStepDp.coerceIn(6f, 24f))
-            .putFloat("cursor_swipe_lines", normalizeCursorSwipeLines(cursorSwipeLines))
-            .putBoolean("cursor_step_haptic", cursorStepHaptic)
-            .putBoolean("cursor_step_sound", cursorStepSound)
-            .putBoolean(BOTTOM_LIFT_CURSOR_KEY, bottomLiftCursor)
-            .putBoolean(BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, bottomLiftCursorLongPressSelect)
-            .putBoolean(SPACE_STROKE_FILTER_KEY, spaceStrokeFilter)
-            .putBoolean(KEYBOARD_STROKE_FILTER_KEY, keyboardStrokeFilter)
-            .putBoolean(BOTTOM_LIFT_ACTIONS_KEY, bottomLiftActions)
-            .putString(BOTTOM_LIFT_LEFT_ACTION_KEY, bottomLiftLeftAction.id)
-            .putString(BOTTOM_LIFT_RIGHT_ACTION_KEY, bottomLiftRightAction.id)
-            .putBoolean(NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, numberKeyboardSwapSymbolReturn)
-            .putBoolean(VOICE_SWIPE_CANCEL_KEY, true)
-            .putBoolean(EDGE_GESTURE_EXCLUSION_KEY, edgeGestureExclusion)
-            .putBoolean(SENTENCE_PARTIAL_EDIT_KEY, sentencePartialEditEnabled)
-            .putFloat("key_text_scale", keyTextScale.coerceIn(0.8f, 1.6f))
-            .putFloat(EMOJI_SIZE_SCALE_KEY, normalizeEmojiSizeScale(emojiSizeScale))
-            .putFloat(CORNER_HINT_OPACITY_KEY, normalizeCornerHintOpacity(cornerHintOpacity))
-            .putBoolean(HIDE_FUNCTION_KEY_HINTS_KEY, hideFunctionKeyHints)
-            .putBoolean(UPPERCASE_KEY_LABELS_KEY, uppercaseKeyLabels)
-            .putBoolean(CHINESE_UPPERCASE_KEY_LABELS_KEY, chineseUppercaseKeyLabels)
-            .putFloat("handwriting_pause_seconds_v2", normalizeHandwritingPause(handwritingPauseSeconds))
-            .putFloat("handwriting_pause_seconds", normalizeHandwritingPause(handwritingPauseSeconds))
-            .putBoolean(HANDWRITING_RECOGNIZE_EARLY_KEY, handwritingRecognizeWhileWriting)
-            .putString("handwriting_formula_delimiter", formulaDelimiter.name)
-            .putString("fixed_symbols", fixedSymbols)
-            .putBoolean("bottom_punctuation_swipe_up_v3", bottomPunctuationSwipeUp)
-            .putBoolean(com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS, englishSentenceCaps)
-            .putBoolean("qwerty_comma_key", qwertyCommaKey)
-            .putBoolean("qwerty_period_key_v2", qwertyPeriodKey)
-            .putBoolean("syllable_split_key", syllableSplitKey)
-            .putBoolean("shift_syllable_split", shiftSyllableSplit)
-            .putBoolean(SHIFT_TAP_LOCKS_KEY, shiftTapLocks)
-            .putBoolean("qwerty_period_key", qwertyPeriodKey).apply()
+        synchronized(writeLock) {
+            val current = read(context)
+            val prefs = SettingsPreferences.getPrefsPublic(context)
+            val editor = prefs.edit()
+            if (writeChangedKeys(prefs, editor, current, this)) {
+                editor.apply()
+            }
+        }
     }
 
     /** 某个固定栏的自定义内容；该栏未单独设置时沿用旧的共用列表，都没有则为 null（用默认）。 */
@@ -830,6 +1062,8 @@ data class KeyboardInputActions(
     /** 当前是否存在未上屏编码/候选（按需读取，避免触发整盘重组）；用于空格锁定语音期间有候选时优先选词不断开语音。 */
     val hasActiveComposition: () -> Boolean = { false },
     val onCommitExactText: ((String) -> Unit)? = null,
+    val onToolbarAction: ((String) -> Unit)? = null,
+    val onLaunchApp: ((String, String) -> Unit)? = null,
 )
 
 /** 固定键盘底部留白左右两个快捷按钮可选功能（兼容原有 4 项并开放工具栏各常用功能）。 */
@@ -879,6 +1113,10 @@ fun rememberKeyboardInputPreferences(isDark: Boolean? = null): KeyboardInputPref
         val prefs = SettingsPreferences.getPrefsPublic(context)
         val relevantKeys = KeyboardInputPreferences.watchedKeys
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == SettingsPreferences.KEY_NUMBER_ROW ||
+                key == SettingsPreferences.KEY_SWIPE_UP_HINTS_ENABLED || key == SettingsPreferences.KEY_SWIPE_DOWN_HINTS_ENABLED) {
+                com.kingzcheung.xime.settings.KeysConfigHelper.refreshCornerVariant(context)
+            }
             if (key == null || key in relevantKeys) settings = readSettings()
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)

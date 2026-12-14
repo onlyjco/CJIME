@@ -11,6 +11,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -26,21 +27,34 @@ internal val LocalClipboardPanelExpansion = compositionLocalOf<ClipboardPanelExp
 internal class ClipboardPanelExpansion(
     private val bounds: ClipboardPanelBounds,
     private val scope: CoroutineScope,
+    initiallyExpanded: Boolean = false,
     private val onExpandedChange: (Boolean) -> Unit,
 ) {
+    private val initialHeight = if (initiallyExpanded) bounds.expanded else bounds.collapsed
     val collapsedHeight: Int get() = bounds.collapsed
     val canExpand: Boolean get() = bounds.expanded > bounds.collapsed
-    var height by mutableFloatStateOf(bounds.collapsed.toFloat())
+    var height by mutableFloatStateOf(initialHeight.toFloat())
         private set
-    // Only endpoint changes resize fixed cards; intermediate drag heights resize the viewport.
-    var contentHeight by mutableIntStateOf(bounds.collapsed)
+    // Only settle changes resize fixed cards; intermediate drag heights resize via viewport offset.
+    var contentHeight by mutableIntStateOf(initialHeight)
         private set
+    // 拖动或动画期间预撑到最高避免逐帧改 IME 窗口；松手定格后收束到真实停留高度 contentHeight。
     val settledOrExpandedHeight: Int
-        get() = if (isInMotion || contentHeight > bounds.collapsed) bounds.expanded else bounds.collapsed
+        get() = if (isInMotion) bounds.expanded else contentHeight
+    /**
+     * 宿主容器当前实际已完成布局的可用卡片高度（dp）。
+     * 在 Android View 异步 `requestLayout()` 生效前保持旧高度，避免首帧提前下移把工具栏推出屏外并污染屏幕坐标与速度估计。
+     */
+    var measuredHostHeightDp by mutableFloatStateOf(Float.POSITIVE_INFINITY)
+        internal set
+    /** 当前帧实际应向下偏移的隐藏高度（dp），始终与已生效的容器高度对齐。 */
+    val visualDropDp: Float
+        get() = (minOf(settledOrExpandedHeight.toFloat(), measuredHostHeightDp) - height).coerceAtLeast(0f)
     var isInMotion by mutableStateOf(false)
         private set
     private var motionGeneration = 0L
-    private var expandedTarget = false
+    private var targetHeightDp = initialHeight
+    private var expandedTarget = initiallyExpanded && bounds.expanded > bounds.collapsed
     private var animation: Job? = null
     private var drag: ClipboardPanelDrag? = null
 
@@ -56,11 +70,13 @@ internal class ClipboardPanelExpansion(
     }
 
     fun finishDrag(cancelled: Boolean = false, velocityY: Float = 0f) {
-        val finishedDrag = drag ?: return
+        if (drag == null) return
         drag = null
-        val expand = if (cancelled) expandedTarget else
-            bounds.shouldExpand(height, finishedDrag.startHeight, expandedTarget, velocityY)
-        setExpanded(expand)
+        val settledDp = if (cancelled) targetHeightDp
+            else bounds.settleHeight(height, velocityY).roundToInt().coerceIn(bounds.collapsed, bounds.expanded)
+        val expanded = settledDp > bounds.collapsed
+        animateToHeight(settledDp)
+        onExpandedChange(expanded)
     }
 
     fun setExpanded(expanded: Boolean) {
@@ -68,21 +84,36 @@ internal class ClipboardPanelExpansion(
         onExpandedChange(expanded)
     }
 
+    /** 响应外部布尔状态同步（如点击工具栏展开/收起）；若已处于同侧自由停留高度则不强行改写。 */
+    fun syncExpanded(expanded: Boolean) {
+        if (drag != null || expandedTarget == expanded) return
+        animateTo(expanded)
+    }
+
     fun animateTo(expanded: Boolean) {
-        if (drag != null || (expandedTarget == expanded && animation?.isActive == true)) return
-        expandedTarget = expanded
+        val targetDp = if (expanded) bounds.expanded else bounds.collapsed
+        animateToHeight(targetDp)
+    }
+
+    private fun animateToHeight(targetDp: Int) {
+        val clampedDp = targetDp.coerceIn(bounds.collapsed, bounds.expanded)
+        if (drag != null || (targetHeightDp == clampedDp && animation?.isActive == true)) return
+        targetHeightDp = clampedDp
+        expandedTarget = clampedDp > bounds.collapsed
         val generation = ++motionGeneration
         animation?.cancel()
-        contentHeight = if (expanded) bounds.expanded else bounds.collapsed
-        val target = contentHeight.toFloat()
-        if (height == target) {
+        contentHeight = clampedDp
+        val target = clampedDp.toFloat()
+        if (abs(height - target) < 0.5f) {
+            height = target
             isInMotion = false
             return
         }
+        val expanding = target > height
         isInMotion = true
         animation = scope.launch {
             try {
-                animate(height, target, animationSpec = keyboardPanelMotion(expanded)) { value, _ -> height = bounds.clamp(value) }
+                animate(height, target, animationSpec = keyboardPanelMotion(expanding)) { value, _ -> height = bounds.clamp(value) }
             } finally {
                 // An interrupted animation must not unfreeze a new drag or settling animation.
                 if (generation == motionGeneration && drag == null) isInMotion = false
@@ -109,53 +140,75 @@ internal fun rememberClipboardPanelExpansion(
     val scope = rememberCoroutineScope()
     val latestChange by rememberUpdatedState(onExpandedChange)
     val panel = remember(enabled, sessionId, bounds) {
-        if (enabled) ClipboardPanelExpansion(bounds, scope) { latestChange(it) } else null
+        if (enabled) ClipboardPanelExpansion(bounds, scope, initiallyExpanded = expanded) { latestChange(it) } else null
     }
     DisposableEffect(panel) { onDispose { panel?.dispose() } }
     LaunchedEffect(panel, expanded) {
         if (panel == null) {
             if (expanded) latestChange(false)
-        } else panel.animateTo(expanded)
+        } else panel.syncExpanded(expanded)
     }
     return panel
 }
 
-/** Header dragging uses screen coordinates even while the IME window changes height. */
+/**
+ * Header dragging uses screen coordinates even while the IME window changes height.
+ * Observe Initial without consuming until vertical intent is confirmed, so toolbar button taps,
+ * long-press menus, and horizontal scrolling keep ownership, while vertical drags cannot be
+ * stolen mid-flight by inner horizontalScroll containers.
+ */
 internal fun Modifier.clipboardPanelExpandGesture(): Modifier = composed {
     val currentPanel by rememberUpdatedState(LocalClipboardPanelExpansion.current)
+    val currentBarScale by rememberUpdatedState(LocalCandidateBarScale.current.takeIf { it > 0f } ?: 1f)
+    val currentFloatingScale by rememberUpdatedState(LocalFloatingContentScale.current.takeIf { it > 0f } ?: 1f)
     val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
     // 保持 Modifier 节点链在切进/切出剪贴板时结构不变，避免 CandidateBar 及左侧三点/返回按钮在多窗口切换时重建闪动。
     onGloballyPositioned { coordinates[0] = it }.pointerInput(Unit) {
-        fun screenY(localY: Float): Float? = coordinates[0]
-            ?.takeIf { it.isAttached }?.positionOnScreen()?.y?.let { (it + localY) / density }
+        fun screenDensity(): Float = (density / (currentBarScale * currentFloatingScale)).coerceAtLeast(0.1f)
+        fun screenPoint(local: Offset): Offset? = coordinates[0]
+            ?.takeIf { it.isAttached }?.positionOnScreen()?.let { (it + local) / screenDensity() }
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val panel = currentPanel ?: return@awaitEachGesture
-            val startY = screenY(down.position.y) ?: return@awaitEachGesture
+            val start = screenPoint(down.position) ?: return@awaitEachGesture
             // Keep the samples before touch slop too: a short flick may have only
             // one move left after activation, which is insufficient for velocity fitting.
-            val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, Offset(0f, startY)) }
+            val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, start) }
             var dragging = false
             var finished = false
             try {
                 while (true) {
-                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    if (change.isConsumed) break
-                    val y = screenY(change.position.y) ?: break
-                    velocity.addPosition(change.uptimeMillis, Offset(0f, y))
-                    if (!dragging && change.pressed && abs(y - startY) > viewConfiguration.touchSlop / density) {
-                        panel.beginDrag(startY)
-                        dragging = true
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.any { it.id != down.id && it.pressed }) break
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed || ToolbarPressMenuGate.open) break
+                    val point = screenPoint(change.position) ?: break
+                    velocity.addPosition(change.uptimeMillis, point)
+                    if (!dragging && change.pressed) {
+                        val delta = point - start
+                        val slop = viewConfiguration.touchSlop / screenDensity()
+                        val absX = abs(delta.x)
+                        val absY = abs(delta.y)
+                        // 明显横向滑动时让位给横向滚动条；自然拇指微斜上拉/下拉照常触发面板高度拖动。
+                        if (absX > slop * 1.5f && absX > absY * 1.6f) break
+                        if (absY > slop && absY >= absX * 0.75f) {
+                            panel.beginDrag(start.y)
+                            dragging = true
+                        }
                     }
                     if (dragging) {
-                        panel.dragTo(y)
+                        panel.dragTo(point.y)
                         change.consume()
                     }
                     if (!change.pressed) { finished = true; break }
                     if (!dragging) {
                         val finalChange = awaitPointerEvent(PointerEventPass.Final)
                             .changes.firstOrNull { it.id == down.id }
-                        if (finalChange == null || finalChange.isConsumed) break
+                        if (finalChange == null) break
+                        if (finalChange.isConsumed) {
+                            val delta = point - start
+                            if (abs(delta.x) > abs(delta.y)) break
+                        }
                     }
                 }
             } finally {
@@ -174,11 +227,13 @@ internal fun Modifier.clipboardPanelCollapseGesture(enabled: Boolean, atTop: () 
     val panel = LocalClipboardPanelExpansion.current
     val currentEnabled by rememberUpdatedState(enabled)
     val currentAtTop by rememberUpdatedState(atTop)
+    val currentFloatingScale by rememberUpdatedState(LocalFloatingContentScale.current.takeIf { it > 0f } ?: 1f)
     if (panel == null) this else {
         val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
         onGloballyPositioned { coordinates[0] = it }.pointerInput(panel) {
+            fun screenDensity(): Float = (density / currentFloatingScale).coerceAtLeast(0.1f)
             fun screenPoint(local: Offset): Offset? = coordinates[0]?.takeIf { it.isAttached }
-                ?.positionOnScreen()?.let { (it + local) / density }
+                ?.positionOnScreen()?.let { (it + local) / screenDensity() }
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 if (!currentEnabled || !currentAtTop() || panel.height <= panel.collapsedHeight) return@awaitEachGesture
@@ -198,7 +253,7 @@ internal fun Modifier.clipboardPanelCollapseGesture(enabled: Boolean, atTop: () 
                             // A shown long-press menu belongs to the card even if the finger later moves.
                             if (change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) break
                             val delta = point - start
-                            val slop = viewConfiguration.touchSlop / density
+                            val slop = viewConfiguration.touchSlop / screenDensity()
                             if (abs(delta.x) > slop || abs(delta.y) > slop) {
                                 if (delta.y <= slop || delta.y <= abs(delta.x) * 1.1f || !currentAtTop()) break
                                 panel.beginDrag(start.y)

@@ -64,7 +64,8 @@ engine:
     - uniquifier
 
 speller:
-  alphabet: zyxwvutsrqponmlkjihgfedcbaQETUOADGJZCB
+  alphabet: zyxwvutsrqponmlkjihgfedcbaQETUOADGJZCB`
+  initials: zyxwvutsrqponmlkjihgfedcbaQETUOADGJZCB
   delimiter: " '"
   algebra:
     # 词库里的单个大写字母音节（A–Z，供 26 键直接打出字母）与合并键的大写编码同形，
@@ -171,6 +172,7 @@ punctuator:
 
 key_binder:
   import_preset: default
+  search: "`"
 
 recognizer:
   import_preset: default
@@ -228,9 +230,16 @@ t9:
   ngram_model: t9_ngram
   ngram_sentence_start: false
   rescore_rime_weight: 0
-  model_sentences: 4
+  context_weight: 0.5
+  model_sentences: 18
   model_sentences_on_pause: true
   model_sentences_rime_weight: 0.15
+  sentence_model: t9_rerank
+  sentence_weight: 2.05
+  sentence_margin: 1.40
+  sentence_min_syllables: 4
+  sentence_max_candidates: 24
+  sentence_use_context: true
   joint_requires_ngram: true
   source_budget: 16
   pool_budget: 16

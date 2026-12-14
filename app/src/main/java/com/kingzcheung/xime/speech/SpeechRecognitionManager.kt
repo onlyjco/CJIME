@@ -26,11 +26,24 @@ class SpeechRecognitionManager(
     private val backendFactory: ((Context) -> AsrBackend?)? = null,
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
     private val audioRecordFactory: (() -> AudioRecord?)? = null,
+    private val releaseTailMs: Long = RELEASE_TAIL_MS,
 ) {
 
     companion object {
         private const val TAG = "SpeechRecognitionManager"
         private const val SAMPLE_RATE = 16000
+        private val spectrumConsumers = java.util.concurrent.atomic.AtomicInteger(0)
+
+        /** 可见频谱面板（如语音键盘波形）挂载/卸载时登记；无消费者时跳过每块频谱分析。 */
+        fun acquireSpectrumConsumer() {
+            spectrumConsumers.incrementAndGet()
+        }
+
+        fun releaseSpectrumConsumer() {
+            spectrumConsumers.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+        }
+
+        internal fun hasSpectrumConsumer(): Boolean = spectrumConsumers.get() > 0
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
         private const val BUFFER_SIZE_SECONDS = 0.1f
@@ -41,10 +54,10 @@ class SpeechRecognitionManager(
 
         /**
          * 停止后延迟释放后端的窗口：在线插件 stop() 只发送结束信号，最终结果由
-         * 服务端处理完尾点后经 WebSocket 异步回调（1~2s），需比
-         * VoiceRecognitionHandler.FINISH_TIMEOUT_MS 更长，保证回调通道存活。
+         * 服务端处理完尾点后经 WebSocket 异步回调，需比
+         * VoiceRecognitionHandler.FINISH_TIMEOUT_MS（6s）更长，保证回调通道存活。
          */
-        private const val BACKEND_RELEASE_DELAY_MS = 3500L
+        internal const val BACKEND_RELEASE_DELAY_MS = 7000L
         // 覆盖按需加载本地模型的等待（实测约 2 秒）再留余量
         private const val PRE_START_BUFFER_SECS = 6f
         /** 加载中停止时，松手之后再多留这么长的音，最后一个字的尾音不被剪掉。 */
@@ -57,9 +70,16 @@ class SpeechRecognitionManager(
 
     @Volatile private var backend: AsrBackend? = null
     @Volatile private var backendConfiguration: String? = null
-    private fun selectedBackendConfiguration(): String =
-        if (SettingsPreferences.isSttUseLocal(context)) "local:${AsrSupport.generation}"
-        else "online:${SettingsPreferences.getSttOnlinePluginId(context)}"
+    private fun selectedBackendConfiguration(): String {
+        if (SettingsPreferences.isSttUseLocal(context)) return "local:${AsrSupport.generation}"
+        val pluginId = SettingsPreferences.getSttOnlinePluginId(context)
+        return if (OnlineSpeechApi.isSelected(context)) {
+            val cfg = OnlineSpeechApi.config(context)
+            "online:$pluginId:${cfg.hashCode()}:${AsrSupport.generation}"
+        } else {
+            "online:$pluginId:${AsrSupport.generation}"
+        }
+    }
     @Volatile private var recordingThread: RecordingThread? = null
     // 屏蔽外放音：开麦时压低或暂停别的应用的声音，关麦恢复（本地和在线语音都从这里的录音线程取音）
     private val audioFocus by lazy { VoiceAudioFocus(context) }
@@ -294,8 +314,8 @@ class SpeechRecognitionManager(
             return
         }
         if (thread.stopRequested || thread.stopDeadlineNs != 0L) return
-        // 正常松手保留 120 ms 尾音避免吞掉末尾音节（取消或切框走 cancelRecognition 立即停录）。
-        thread.requestGracefulStop(RELEASE_TAIL_MS)
+        // 正常松手保留尾音（默认 120 ms）避免吞掉末尾音节（取消或切框走 cancelRecognition 立即停录）。
+        thread.requestGracefulStop(releaseTailMs)
     }
 
     fun cancelRecognition() {
@@ -472,11 +492,11 @@ class SpeechRecognitionManager(
 
     private fun createBackend(): AsrBackend? {
         backendFactory?.let { return it(context) }
-        // 用户开启"本地识别"时才使用离线后端，否则走在线插件
-        // 默认一律本地模型；只有选了「优先使用在线接口」（测试通过才有这个选项）才先走在线，失败时这段改用本地。
+        // 选「本地离线」时严格只用本地离线模型，绝不静默回退到在线接口；
+        // 只有选了「在线优先」才先走在线，在线不可用或识别失败时这段改用本地模型。
         val useLocal = SettingsPreferences.isSttUseLocal(context)
         return if (useLocal) {
-            AsrBackendFactory.create(context) ?: createOnlineAsrBackend()
+            AsrBackendFactory.create(context)
         } else {
             // 优先在线：内置在线语音或选中的语音插件。整段上传失败时，这段录音改用本地模型并提示。
             createOnlineAsrBackend() ?: AsrBackendFactory.create(context)
@@ -484,8 +504,6 @@ class SpeechRecognitionManager(
     }
 
     private fun createOnlineAsrBackend(): AsrBackend? {
-        // 1.15.40～1.15.50 装过「在线语音」插件的人：设置搬回内置（只搬一次）。
-        OnlineSpeechApi.migrateFromPlugin(context)
         if (OnlineSpeechApi.isSelected(context) && OnlineSpeechApi.isConfigured(context)) {
             return OnlineApiAsrBackend(
                 context,
@@ -639,7 +657,8 @@ class SpeechRecognitionManager(
             @Volatile var reportedError: String? = null
             fun receive(text: String, partial: Boolean) {
                 if (!active) return
-                val segment = SpeechSegment(text.trim(), language, !partial && currentBackend.resultKeepsPunctuation)
+                val serverPunctuation = if (partial) currentBackend.partialKeepsPunctuation else currentBackend.resultKeepsPunctuation
+                val segment = SpeechSegment(text.trim(), language, serverPunctuation)
                 val result = if (segment.text.isEmpty()) prefix else prefix + segment
                 parts = result
                 if (switching) return
@@ -802,13 +821,15 @@ class SpeechRecognitionManager(
                             val abs = if (s < 0) -s else s
                             if (abs > peak) peak = abs
                         }
-                        // 归一化振幅（0~1）与频段频谱，驱动频谱可视化
+                        // 归一化振幅（0~1）与按需频段频谱：仅存在可见频谱消费者时才做频谱分析，工具栏纯音量模式零频谱开销。
                         val normalized = (peak / 32768f).coerceIn(0f, 1f)
-                        val spectrum = spectrumAnalyzer.analyze(buffer, nread)
+                        val spectrum = if (spectrumCallback != null && hasSpectrumConsumer()) {
+                            spectrumAnalyzer.analyze(buffer, nread)
+                        } else null
                         mainHandler.post {
                             if (!released && session == sessionId) {
                                 amplitudeCallback?.invoke(normalized)
-                                spectrumCallback?.invoke(spectrum)
+                                if (spectrum != null) spectrumCallback?.invoke(spectrum)
                             }
                         }
                         val chunk = CapturedAudio(byteBuffer.copyOf(nread * 2), requestedLanguage)

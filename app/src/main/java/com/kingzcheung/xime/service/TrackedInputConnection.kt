@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.service
 
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.inputmethod.CompletionInfo
@@ -7,13 +8,15 @@ import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputContentInfo
+import android.view.inputmethod.TextAttribute
+import androidx.annotation.RequiresApi
 
 /**
  * 宿主输入连接外面包的一层，所有调用照原样转给宿主，只有一处不同：
  * 问光标前文字（getTextBeforeCursor，不带样式）时，[memory] 里有确定的答案就直接给，不再同步等宿主。
  *
  * 为此每个会改宿主文字的调用都先记进 [memory]：commitText(…, 1) 接到已知文字后面，其余一律让它作废。
- * 带 TextAttribute 的重载、replaceText、手写手势本输入法不调用，未单独处理（会原样转给宿主，不更新 [memory]）。
+ * 带 TextAttribute 的其他重载、手写手势本输入法不调用，未单独处理（会原样转给宿主，不更新 [memory]）。
  */
 internal class TrackedInputConnection(internal val base: InputConnection) : InputConnectionWrapper(base, false) {
     internal val memory = EditorTextMemory()
@@ -52,6 +55,18 @@ internal class TrackedInputConnection(internal val base: InputConnection) : Inpu
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
         memory.edited()
         return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun replaceText(
+        start: Int,
+        end: Int,
+        text: CharSequence,
+        newCursorPosition: Int,
+        textAttribute: TextAttribute?,
+    ): Boolean {
+        memory.edited()
+        return super.replaceText(start, end, text, newCursorPosition, textAttribute)
     }
 
     override fun sendKeyEvent(event: KeyEvent?): Boolean {

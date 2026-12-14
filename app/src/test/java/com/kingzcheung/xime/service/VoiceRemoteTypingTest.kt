@@ -58,6 +58,8 @@ class VoiceRemoteTypingTest {
         whenever(mockInputConnection.setComposingText(any(), anyInt())).thenAnswer {
             composing = it.getArgument<CharSequence>(0).toString(); true
         }
+        whenever(mockInputConnection.finishComposingText()).thenReturn(true)
+        whenever(mockInputConnection.commitText(any(), anyInt())).thenReturn(true)
 
         handler = VoiceRecognitionHandler(
             context = mockContext,
@@ -125,5 +127,37 @@ class VoiceRemoteTypingTest {
         onResult("你好世界")
         assertTrue(sent.isEmpty())
         verify(mockInputConnection).commitText(eq("世界"), anyInt())
+    }
+
+    @Test fun `B8 remote preview skips composing when phone host has active selection`() {
+        whenever(mockInputConnection.getSelectedText(anyInt())).thenReturn("保留原文")
+        start(toolbar = false)
+        onPartial("你好")
+        verify(mockInputConnection, never()).setComposingText(any(), anyInt())
+        handler.commitPendingOnRelease()
+        onResult("你好")
+        assertEquals(listOf("你好"), sent)
+        assertEquals(null, handler.consumeLocalWriteReceipt())
+    }
+
+    @Test fun `B5 隔空预览 setComposingText 拒写时不置 preview 且取消时不调用空 composing 清选区`() {
+        whenever(mockInputConnection.setComposingText(any(), anyInt())).thenReturn(false)
+        start(toolbar = false)
+        onPartial("你好")
+        handler.discardSession()
+        // 除了失败的那次 "你好" 预览外，取消时绝不得再写空串清选区
+        verify(mockInputConnection, never()).setComposingText(eq(""), anyInt())
+    }
+
+    @Test fun `B5 隔空已有预览后宿主新选区出现时后续 partial 与清理绝不删除新选区`() {
+        start(toolbar = false)
+        onPartial("你好")
+        assertEquals("你好", composing)
+        // 宿主自行结束 composing 后用户重新选中了一段正文
+        whenever(mockInputConnection.getSelectedText(anyInt())).thenReturn("重要正文")
+        onPartial("你好世界")
+        handler.discardSession()
+        verify(mockInputConnection, never()).setComposingText(eq("你好世界"), anyInt())
+        verify(mockInputConnection, never()).setComposingText(eq(""), anyInt())
     }
 }

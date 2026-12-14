@@ -4,13 +4,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Rect
 import com.kingzcheung.xime.keyboard.LetterKeyRect
 import com.kingzcheung.xime.keyboard.encodeLetterNeighbors
+import com.kingzcheung.xime.keyboard.encodeMergedLetterNeighbors
 
 /**
  * Main-thread layout collector. Only immutable encoded maps cross into the input queue.
  *
  * [spreadMergedKeys]：自建布局里的合并键（a、s 合一个键）。以前只认一个字母的键，合并键不登记，凑不齐 26 个字母，
  * 邻键表交空的，「邻键纠错」开着也不纠（「按到旁边的键时也能出想打的词」做不到）。开了这个时合并键上的每个字母
- * 都记在这个键的位置：同一个键上的字母距离为 0，不互为邻键；按偏到旁边的键照常纠。只给邻键表用，滑行与落点键位（[snapshot]）不变。
+ * 都记在这个键的位置：同一个键上的字母距离为 0，不互为邻键；按偏到旁边的键照常纠，并同步发布合并键大写协议码
+ * 邻接项（与原生 NearSearchCorrector 大写点按码域对齐）。只给邻键表用，滑行与落点键位（[snapshot]）不变。
  * 14 键有自己固定的邻键表，不开。
  */
 class LetterGeometry(
@@ -19,6 +21,7 @@ class LetterGeometry(
 ) {
     private val keys = mutableMapOf<Char, LetterKeyRect>()
     private val mergedKeys = mutableMapOf<Char, LetterKeyRect>()
+    private val mergedGroups = linkedSetOf<String>()
 
     /** [group]：这个键上的字母（合并键是整组，如 "as"），没有时按 [text]。 */
     fun place(text: String, rect: Rect, group: String? = null) {
@@ -29,12 +32,19 @@ class LetterGeometry(
             return
         }
         val letters = group?.lowercase()?.takeIf { spreadMergedKeys && it.length > 1 && it.all { c -> c in 'a'..'z' } } ?: return
-        var changed = false
+        var changed = mergedGroups.add(letters)
         for (letter in letters) if (mergedKeys.put(letter, measured) != measured) changed = true
         if (changed) publishNeighbors()
     }
 
-    private fun publishNeighbors() = publish(encodeLetterNeighbors(if (mergedKeys.isEmpty()) keys else mergedKeys + keys))
+    private fun publishNeighbors() {
+        val encoded = if (mergedKeys.isEmpty()) {
+            encodeLetterNeighbors(keys)
+        } else {
+            encodeMergedLetterNeighbors(mergedKeys + keys, mergedGroups)
+        }
+        publish(encoded)
+    }
 
     /** 当前各字母键的根坐标矩形（滑行与触控落点识别用）。 */
     fun snapshot(): Map<Char, LetterKeyRect> = keys.toMap()

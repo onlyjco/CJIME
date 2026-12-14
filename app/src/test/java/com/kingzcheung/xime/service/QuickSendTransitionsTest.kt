@@ -41,7 +41,42 @@ class QuickSendTransitionsTest {
         assertEquals(InputTarget.Host, fromOcr.inputTarget)
         assertFalse(fromOcr.showQuickSendForm || fromOcr.ocrDraft)
         assertNull(fromOcr.quickSendEditingItemId)
+        assertEquals(QuickSendDraftKind.CLIPBOARD_ADD, fromOcr.quickSendDraftKind)
+        assertFalse(fromOcr.quickSendReturnToFavorites)
         assertEquals("搜索", fromOcr.enterKeyText)
+    }
+
+    @Test fun hidingWindowAfterFavoriteDraftNeverCrossWritesSubsequentClipboardEdit() {
+        val favDraft = QuickSendTransitions.open(
+            InputUIState(),
+            itemId = -12L,
+            text = "常用语 A",
+            kind = QuickSendDraftKind.FAVORITE_EDIT,
+            returnToFavorites = true,
+        )
+        assertEquals(QuickSendDraftKind.FAVORITE_EDIT, favDraft.quickSendDraftKind)
+        assertTrue(favDraft.quickSendReturnToFavorites)
+        assertEquals(1L, favDraft.quickSendDraftGeneration)
+
+        // 模拟窗口隐藏仅走 closeQuickSend：清空草稿类型与返回来源，保留单调递增代次。
+        val afterHide = QuickSendTransitions.close(favDraft, "发送")
+        assertFalse(afterHide.showQuickSendForm)
+        assertEquals(QuickSendDraftKind.CLIPBOARD_ADD, afterHide.quickSendDraftKind)
+        assertFalse(afterHide.quickSendReturnToFavorites)
+        assertNull(afterHide.quickSendEditingItemId)
+
+        // 随后打开普通剪贴板编辑，目标与返回来源完全独立，绝不串写常用语 A。
+        val clipboardEdit = QuickSendTransitions.open(
+            afterHide,
+            itemId = 42L,
+            text = "普通条目 B",
+            kind = QuickSendDraftKind.CLIPBOARD_EDIT,
+            returnToFavorites = false,
+        )
+        assertEquals(QuickSendDraftKind.CLIPBOARD_EDIT, clipboardEdit.quickSendDraftKind)
+        assertEquals(42L, clipboardEdit.quickSendEditingItemId)
+        assertFalse(clipboardEdit.quickSendReturnToFavorites)
+        assertEquals(2L, clipboardEdit.quickSendDraftGeneration)
     }
 
     @Test fun focusMovesBetweenTextAndCode() {
@@ -60,11 +95,15 @@ class QuickSendTransitionsTest {
 
     @Test fun dismissingQuickSendFormViaBackReturnsToClipboard() {
         val service = mock<XimeInputMethodService>()
-        val uiState = androidx.compose.runtime.mutableStateOf(QuickSendTransitions.open(InputUIState()))
+        val uiState = androidx.compose.runtime.mutableStateOf(
+            QuickSendTransitions.open(
+                InputUIState(),
+                kind = QuickSendDraftKind.FAVORITE_ADD,
+                returnToFavorites = true,
+            )
+        )
         val viewModel = mock<com.kingzcheung.xime.viewmodel.KeyboardViewModel>()
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
-        val favoriteStore = com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.getInstance(app)
-        favoriteStore.beginAdd(returnToFavorites = true)
         XimeInputMethodService::class.java.getDeclaredField("uiState").apply {
             isAccessible = true
             set(service, uiState)
@@ -76,8 +115,68 @@ class QuickSendTransitionsTest {
         doCallRealMethod().whenever(service).dismissQuickSendFormToClipboard()
         service.dismissQuickSendFormToClipboard()
         assertFalse(uiState.value.showQuickSendForm)
-        assertNull(favoriteStore.peekPendingForm())
-        assertTrue(favoriteStore.consumeReturnToFavorites())
-        verify(viewModel).showOverlay(com.kingzcheung.xime.keyboard.OverlayRoute.Clipboard(0))
+        assertFalse(uiState.value.quickSendReturnToFavorites)
+        verify(viewModel).showOverlay(com.kingzcheung.xime.keyboard.OverlayRoute.Clipboard(0, favorites = true))
+    }
+
+    @Test fun internalReplaceSelectionHandlesReversedSelectionAndUnmountedEditor() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val editor = android.widget.EditText(app)
+        try {
+            QuickSendFormEditTextHolder.editText = null
+            // Unmounted internal editor never falls back or crashes.
+            assertFalse(InputTarget.QuickSend(code = false).replaceSelectionInEditor("X"))
+
+            QuickSendFormEditTextHolder.editText = editor
+            editor.setText("abcd")
+            // Reversed selection (start=3, end=1) must replace "bc", not insert at 3.
+            editor.setSelection(3, 1)
+            assertTrue(InputTarget.QuickSend(code = false).replaceSelectionInEditor("Z"))
+            assertEquals("aZd", editor.text.toString())
+            assertEquals(2, editor.selectionStart)
+            assertEquals(2, editor.selectionEnd)
+        } finally {
+            QuickSendFormEditTextHolder.editText = null
+        }
+    }
+
+    @Test fun internalDeleteHandlesReversedSelectionAndFlagEmoji() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val editor = android.widget.EditText(app)
+        try {
+            ToolPanelEditTextHolder.editText = editor
+            editor.setText("ab\uD83C\uDDE8\uD83C\uDDF3")
+            editor.setSelection(editor.text.length)
+            assertTrue(InputTarget.ClipboardSearch.deleteSelectionOrCharInEditor())
+            assertEquals("ab", editor.text.toString())
+
+            editor.setText("hello")
+            editor.setSelection(4, 1)
+            assertTrue(InputTarget.ClipboardSearch.deleteSelectionOrCharInEditor())
+            assertEquals("ho", editor.text.toString())
+        } finally {
+            ToolPanelEditTextHolder.editText = null
+        }
+    }
+
+    @Test fun editorTargetSnapshotRejectsReplacedEditTextInstance() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val first = android.widget.EditText(app)
+        val second = android.widget.EditText(app)
+        try {
+            ToolPanelEditTextHolder.editText = first
+            val state = InputUIState(inputSessionId = 2L, toolPanelInputFocused = true, clipboardSearchVisible = true)
+            val snapshot = EditorTargetSnapshot(
+                sessionId = 2L,
+                target = state.inputTarget,
+                targetGeneration = 1L,
+                editText = first,
+            )
+            assertTrue(snapshot.matches(state, 1L))
+            ToolPanelEditTextHolder.editText = second
+            assertFalse(snapshot.matches(state, 1L))
+        } finally {
+            ToolPanelEditTextHolder.editText = null
+        }
     }
 }

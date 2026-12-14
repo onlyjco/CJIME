@@ -367,10 +367,22 @@ data class DoublePinyinScheme(
             ) + merged.joinToString("") { "    - \"$it\"\n" },
         )
         if (upperReps.isNotEmpty()) {
+            val semi = if (usesSemicolon) ";" else ""
             spellerBlock = spellerBlock.replaceFirst(
                 Regex("(?m)^  alphabet:.*$"),
-                "  alphabet: zyxwvutsrqponmlkjihgfedcba${if (usesSemicolon) ";" else ""}$upperReps",
+                "  alphabet: zyxwvutsrqponmlkjihgfedcba$semi$upperReps`",
             )
+            if (Regex("(?m)^  initials:.*$").containsMatchIn(spellerBlock)) {
+                spellerBlock = spellerBlock.replaceFirst(
+                    Regex("(?m)^  initials:.*$"),
+                    "  initials: zyxwvutsrqponmlkjihgfedcba$upperReps",
+                )
+            } else {
+                spellerBlock = spellerBlock.replaceFirst(
+                    Regex("(?m)^  alphabet:.*$"),
+                    "  alphabet: zyxwvutsrqponmlkjihgfedcba$semi$upperReps`\n  initials: zyxwvutsrqponmlkjihgfedcba$upperReps",
+                )
+            }
         }
         text = text.replaceRange(speller.range, spellerBlock)
         val translator = Regex("(?ms)^translator:\\n.*?(?=^[a-zA-Z_][a-zA-Z_0-9]*:|\\z)").find(text) ?: error("双拼方案缺少 translator 段")

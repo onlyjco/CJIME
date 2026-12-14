@@ -76,43 +76,6 @@ class FrostedGlassPreferencesTest {
         assertEquals(light.copy(keyOpacity = 0.76f), FrostedGlassPreferences.read(context))
     }
 
-    @Test fun `old shared opacity pair splits into the two appearances it rendered`() {
-        values["frosted_glass_paired_dark_background_opacity"] = 0.66f
-        values["frosted_glass_paired_dark_key_opacity"] = 0.27f
-        assertEquals(FrostedGlassConfig(false, 10f, 0.66f, 0.27f), FrostedGlassPreferences.read(context, true))
-        assertEquals(FrostedGlassConfig(false, 10f, 0.27f, 0.66f), FrostedGlassPreferences.read(context, false))
-        assertEquals(true, values[FrostedGlassPreferences.KEY_OPACITY_SPLIT])
-        assertEquals(0.66f, values["frosted_glass_paired_dark_background_opacity"])
-        FrostedGlassPreferences.save(context, FrostedGlassConfig(false, 10f, 0.4f, 0.9f), false)
-        assertEquals(FrostedGlassConfig(false, 10f, 0.66f, 0.27f), FrostedGlassPreferences.read(context, true))
-        assertEquals(FrostedGlassConfig(false, 10f, 0.4f, 0.9f), FrostedGlassPreferences.read(context, false))
-    }
-
-    @Test fun `conflicting old appearance pairs migrate from active appearance`() {
-        for (activeDark in listOf(false, true)) {
-            values.clear()
-            SettingsPreferences.setDarkMode(context, if (activeDark) 1 else 0)
-            val old = mapOf(
-                FrostedGlassPreferences.KEY_BACKGROUND_OPACITY + "_dark" to 0.67f,
-                FrostedGlassPreferences.KEY_KEY_OPACITY + "_dark" to 0.23f,
-                FrostedGlassPreferences.KEY_BACKGROUND_OPACITY + "_light" to 0.34f,
-                FrostedGlassPreferences.KEY_KEY_OPACITY + "_light" to 0.81f,
-            )
-            values.putAll(old)
-            val expected = if (activeDark) 0.67f to 0.23f else 0.81f to 0.34f
-            assertEquals(expected.first, FrostedGlassPreferences.read(context, true).backgroundOpacity)
-            assertEquals(expected.second, FrostedGlassPreferences.read(context, true).keyOpacity)
-            // 正在显示的两套写进各自的键（浅色是深色那对互换），之后各存各的。
-            assertEquals(expected.first, values[FrostedGlassPreferences.KEY_BACKGROUND_OPACITY + "_dark"])
-            assertEquals(expected.second, values[FrostedGlassPreferences.KEY_BACKGROUND_OPACITY + "_light"])
-            assertEquals(expected.second, FrostedGlassPreferences.read(context, false).backgroundOpacity)
-            assertEquals(expected.first, FrostedGlassPreferences.read(context, false).keyOpacity)
-            SettingsPreferences.setDarkMode(context, if (activeDark) 0 else 1)
-            assertEquals(expected.first, FrostedGlassPreferences.read(context, true).backgroundOpacity)
-            assertEquals(expected.second, FrostedGlassPreferences.read(context, true).keyOpacity)
-        }
-    }
-
     @Test fun `explicit rendered appearance overrides global light mode`() {
         values["dark_mode"] = 0
         assertEquals(FrostedGlassConfig.defaults(false), FrostedGlassPreferences.read(context))
@@ -130,47 +93,6 @@ class FrostedGlassPreferencesTest {
         FrostedGlassPreferences.save(context, dark.copy(enabled = false), true)
         assertEquals(FrostedGlassProfiles(light.copy(enabled = false), dark.copy(enabled = false)),
             FrostedGlassPreferences.readProfiles(context))
-    }
-
-    @Test fun `legacy dark preset does not contaminate light mode`() {
-        values["dark_mode"] = 0
-        legacy(FrostedGlassConfig.defaults(true))
-        assertEquals(FrostedGlassConfig.defaults(false), FrostedGlassPreferences.read(context, false))
-        assertEquals(FrostedGlassConfig.defaults(true), FrostedGlassPreferences.read(context, true))
-        assertEquals(0.8f, values[FrostedGlassPreferences.KEY_BACKGROUND_OPACITY])
-    }
-
-    @Test fun `legacy dark custom values migrate once without losing original keys`() {
-        val custom = FrostedGlassConfig(false, 19f, 0.63f, 0.34f)
-        values["dark_mode"] = 1
-        legacy(custom)
-        assertEquals(custom, FrostedGlassPreferences.read(context, true))
-        assertEquals(FrostedGlassConfig.defaults(false).copy(backgroundOpacity = 0.34f, keyOpacity = 0.63f),
-            FrostedGlassPreferences.read(context, false))
-        values["dark_mode"] = 0
-        assertEquals(custom, FrostedGlassPreferences.read(context, true))
-        assertEquals(FrostedGlassConfig.defaults(false).copy(backgroundOpacity = 0.34f, keyOpacity = 0.63f),
-            FrostedGlassPreferences.read(context))
-        assertEquals(19f, values[FrostedGlassPreferences.KEY_BLUR_RADIUS])
-    }
-
-    @Test fun `legacy light customization stays light when appearance changes`() {
-        values["dark_mode"] = 0
-        val custom = FrostedGlassConfig(false, 16f, 0.31f, 0.87f)
-        legacy(custom)
-        assertEquals(custom, FrostedGlassPreferences.read(context, false))
-        values["dark_mode"] = 1
-        assertEquals(custom, FrostedGlassPreferences.read(context, false))
-        assertEquals(FrostedGlassConfig.defaults(true).copy(backgroundOpacity = 0.87f, keyOpacity = 0.31f),
-            FrostedGlassPreferences.read(context, true))
-    }
-
-    @Test fun `existing appearance settings win over legacy fallback`() {
-        legacy(FrostedGlassConfig(false, 19f, 0.63f, 0.34f))
-        values[FrostedGlassPreferences.KEY_BLUR_RADIUS + "_dark"] = 7f
-        values[FrostedGlassPreferences.KEY_BACKGROUND_OPACITY + "_dark"] = 0.7f
-        values[FrostedGlassPreferences.KEY_KEY_OPACITY + "_dark"] = 0.25f
-        assertEquals(FrostedGlassConfig(false, 7f, 0.7f, 0.25f), FrostedGlassPreferences.read(context, true))
     }
 
     @Test fun `normalization uses the matching appearance defaults and leaves unrelated settings alone`() {
@@ -259,7 +181,7 @@ class FrostedGlassPreferencesTest {
             assertTrue(FrostedGlassPreferences.keys.contains(FrostedGlassPreferences.KEY_BACKGROUND_OPACITY + suffix))
             assertTrue(FrostedGlassPreferences.keys.contains(FrostedGlassPreferences.KEY_KEY_OPACITY + suffix))
         }
-        assertTrue(FrostedGlassPreferences.keys.contains(FrostedGlassPreferences.KEY_OPACITY_SPLIT))
+        assertTrue(FrostedGlassPreferences.keys.contains(FrostedGlassPreferences.KEY_LIGHT_PANEL_CUSTOM))
         assertTrue(FrostedGlassPreferences.keys.contains("dark_mode"))
     }
 

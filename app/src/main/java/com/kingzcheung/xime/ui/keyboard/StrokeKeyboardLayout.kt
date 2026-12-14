@@ -418,6 +418,9 @@ private fun StrokeKeyboardContent(
     val railSkinImageFile = customStyleForRail.resolveKeyImageFile("side_stroke", customStyleDarkForRail)
     val railSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(railSkinImageFile)
     val railSkinImageAlpha = customStyleForRail.resolveKeyImageAlpha("side_stroke", customStyleDarkForRail)
+    val railUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyleForRail, customStyleDarkForRail, "side_stroke")
+    val railUnifiedOverlayAlpha = customStyleForRail.resolveUnifiedKeyOverlayAlpha()
+    val railLayeredSingleKeyBg = customStyleForRail.resolveUnifiedLayeredSingleKeyBg("side_stroke", customStyleDarkForRail, keyBackgroundColor)
     val railCorner = if (KeyShapes.current.isSeamless) 0.dp else customStyleForRail.resolveCornerRadius("side_stroke", LocalKeyCornerRadius.current)
     val effectiveRailShadowBase = railSkinBg ?: keyBackgroundColor
     val symbolPanelShadowModifier = remember(shadowEnabled, shadowElevation, railCorner, KeyShapes.current, density, effectiveRailShadowBase, frostedGlass.enabled) {
@@ -436,13 +439,16 @@ private fun StrokeKeyboardContent(
         } else Modifier
     }
 
+    val strokeHideCornerDisablesSwipe = LocalKeyboardInputPreferences.current.hideCornerDisablesSwipe
     fun swipesFor(id: String, fallbackDigit: String): StrokeKeySwipes {
         val gesture = KeysConfigHelper.getStrokeKeyGesture(id)
+        val disableHiddenUp = strokeHideCornerDisablesSwipe && !swipeHints.up
+        val disableHiddenDown = strokeHideCornerDisablesSwipe && !swipeHints.down
         if (gesture == null || (gesture.swipeUp == null && gesture.swipeDown == null)) {
             // 回退行为与内置默认（display: "key"）一致：仅键面提示，无滑动气泡
             return StrokeKeySwipes(
-                symbolInputText = fallbackDigit,
-                onSwipeUp = { onKeyPress(fallbackDigit) },
+                symbolInputText = if (disableHiddenUp) null else fallbackDigit,
+                onSwipeUp = if (disableHiddenUp) null else ({ onKeyPress(fallbackDigit) }),
                 swipeUpKeyLabel = if (swipeHints.up && hintsActive) fallbackDigit else null,
             )
         }
@@ -457,10 +463,10 @@ private fun StrokeKeyboardContent(
             else -> hint(gesture.swipeUp)
         }
         return StrokeKeySwipes(
-            symbolInputText = gesture.swipeUp?.let { symbolInputValue(it.value.ifEmpty { it.label }, it.action) },
-            symbolInputDownText = gesture.swipeDown?.let { symbolInputValue(it.value.ifEmpty { it.label }, it.action) },
-            onSwipeUp = swipeHandlerFor(gesture.swipeUp, onKeyPress, onGestureAction),
-            onSwipeDown = swipeHandlerFor(gesture.swipeDown, onKeyPress, onGestureAction),
+            symbolInputText = if (disableHiddenUp) null else gesture.swipeUp?.let { symbolInputValue(it.value.ifEmpty { it.label }, it.action) },
+            symbolInputDownText = if (disableHiddenDown) null else gesture.swipeDown?.let { symbolInputValue(it.value.ifEmpty { it.label }, it.action) },
+            onSwipeUp = if (disableHiddenUp) null else swipeHandlerFor(gesture.swipeUp, onKeyPress, onGestureAction),
+            onSwipeDown = if (disableHiddenDown) null else swipeHandlerFor(gesture.swipeDown, onKeyPress, onGestureAction),
             swipeUpText = if (swipeHints.up && hintsActive &&
                 gesture.swipeUp?.display != DisplayMode.KEY) hint(gesture.swipeUp) else null,
             swipeDownText = if (swipeHints.down && hintsActive &&
@@ -473,6 +479,10 @@ private fun StrokeKeyboardContent(
         )
     }
 
+    val strokeSymbolHidden = customStyleForRail.isKeyHidden("symbol")
+    val strokeNumberHidden = customStyleForRail.isKeyHidden("number")
+    val strokeLanguageHidden = customStyleForRail.isKeyHidden("language")
+
     Row(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.Start
@@ -482,34 +492,25 @@ private fun StrokeKeyboardContent(
             modifier = Modifier.fillMaxHeight().weight(NineGridFrame.SIDE),
             verticalArrangement = Arrangement.Top
         ) {
-            val railBorderless = railSkinImage == null && railSkinBg != null && railSkinBg.alpha < 0.05f
+            val railBorderless = railUnifiedOverlayImage == null && railSkinImage == null && railSkinBg != null && railSkinBg.alpha < 0.05f
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .weight(NineGridFrame.SIDE_PANEL_ROWS)
+                    .weight(if (strokeSymbolHidden) 1f else NineGridFrame.SIDE_PANEL_ROWS)
                     .padding(scaledKeyVisualPadding())
                     // 键缝动效：左栏不是键，按它不画；登记位置是为了线能绕着它走。
                     .then(keyGapLightSource(GapLightKind.NONE))
                     .then(if (railBorderless) Modifier else symbolPanelShadowModifier)
                     .clip(RoundedCornerShape(railCorner))
                     .background(railSkinBg ?: frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
-                    .then(if (railSkinImage != null) {
-                        Modifier.drawBehind {
-                            val srcW = railSkinImage.width.toFloat().coerceAtLeast(1f)
-                            val srcH = railSkinImage.height.toFloat().coerceAtLeast(1f)
-                            val fillScale = maxOf(size.width / srcW, size.height / srcH)
-                            val drawW = (srcW * fillScale).toInt().coerceAtLeast(1)
-                            val drawH = (srcH * fillScale).toInt().coerceAtLeast(1)
-                            val dx = ((size.width - drawW) / 2f).toInt()
-                            val dy = ((size.height - drawH) / 2f).toInt()
-                            drawImage(
-                                image = railSkinImage,
-                                dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy),
-                                dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
-                                alpha = railSkinImageAlpha.coerceIn(0f, 1f),
-                            )
-                        }
-                    } else Modifier)
+                    .drawKeyCapSkinImage(
+                        unifiedOverlayImage = railUnifiedOverlayImage,
+                        unifiedOverlayAlpha = railUnifiedOverlayAlpha,
+                        singleKeyImage = railSkinImage,
+                        singleKeyAlpha = railSkinImageAlpha,
+                        singleKeyBgOverlay = railLayeredSingleKeyBg,
+                        singleKeyCrop = customStyleForRail.resolveKeyImageCrop("side_stroke", customStyleDarkForRail),
+                    )
                     .then(if (!railBorderless && KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(railTextColor)) else Modifier)
             ) {
                 // 和九键左栏一样：一屏四格，多出的上下滑，右缘有滚动条；末尾一格「编辑」打开「按键符号 → 笔画侧栏」（11-18 贡献者）。
@@ -542,12 +543,14 @@ private fun StrokeKeyboardContent(
                     }
                 }
             }
-            KeyboardModeKey(
-                slot = 1, onKeyPress = onKeyPress,
-                backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
-                modifier = Modifier.fillMaxWidth().weight(1f), onKeyPressDown = onKeyPressDown,
-                shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
-            )
+            if (!strokeSymbolHidden) {
+                KeyboardModeKey(
+                    slot = 1, onKeyPress = onKeyPress,
+                    backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
+                    modifier = Modifier.fillMaxWidth().weight(1f), onKeyPressDown = onKeyPressDown,
+                    shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                )
+            }
         }
 
         // ── 第2列：笔画键区 ──
@@ -563,6 +566,8 @@ private fun StrokeKeyboardContent(
                     row.forEach { key ->
                         val tap = strokeTapFor(key, KeysConfigHelper.getStrokeKeyGesture(key.id)?.tap)
                         val strokeStyleId = com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(text = tap.label)
+                            ?: com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(text = key.id)
+                            ?: tap.value
                         val keyWeight = if (customKeyStyle.isActive) customKeyStyle.widthScaleFor(strokeStyleId) else 1f
                         val onClick: () -> Unit = {
                             when (val action = tap.action) {
@@ -574,7 +579,7 @@ private fun StrokeKeyboardContent(
                                 else -> onGestureAction?.invoke(action, tap.value)
                             }
                         }
-                        val onPress: () -> Unit = { onKeyPressDown?.invoke(tap.value) }
+                        val onPress: () -> Unit = { onKeyPressDown?.invoke(strokeStyleId) }
                         if (key in strokeKeys) StrokeKeyItem(
                             mainLabel = tap.label,
                             swipeDigit = key.swipeDigit,
@@ -610,31 +615,44 @@ private fun StrokeKeyboardContent(
             Row(
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) {
-                KeyboardModeKey(
-                    slot = 2, onKeyPress = onKeyPress,
-                    backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
-                    modifier = Modifier.weight(NineGridFrame.BOTTOM_MODE * customKeyStyle.widthScaleFor("number")), onKeyPressDown = onKeyPressDown,
-                    shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
-                )
+                val languageOnLeft = LocalKeyboardInputPreferences.current.languageKeyOnLeft
+                val spaceBonusWeight = (if (strokeNumberHidden) NineGridFrame.BOTTOM_MODE else 0f) +
+                    (if (strokeLanguageHidden) NineGridFrame.BOTTOM_LANGUAGE else 0f)
+                @Composable
+                fun StrokeLanguageKey() {
+                    if (!strokeLanguageHidden) {
+                        LanguageKeyButton(
+                            icon = rememberVectorPainter(Icons.Default.Language),
+                            onClick = { onKeyPress("ime_switch") },
+                            backgroundColor = specialKeyBackgroundColor, iconColor = specialKeyTextColor,
+                            modifier = Modifier.weight(NineGridFrame.BOTTOM_LANGUAGE * customKeyStyle.widthScaleFor("language")),
+                            onPress = { onKeyPressDown?.invoke("ime_switch") },
+                            shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                        )
+                    }
+                }
+                if (!strokeNumberHidden) {
+                    KeyboardModeKey(
+                        slot = 2, onKeyPress = onKeyPress,
+                        backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
+                        modifier = Modifier.weight(NineGridFrame.BOTTOM_MODE * customKeyStyle.widthScaleFor("number")), onKeyPressDown = onKeyPressDown,
+                        shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                        allowMergedCtrlDrag = strokeSymbolHidden,
+                    )
+                }
+                if (languageOnLeft) StrokeLanguageKey()
                 StrokeSpaceButton(
                     onKeyPress = onKeyPress,
                     onKeyPressDown = onKeyPressDown,
                     backgroundColor = keyBackgroundColor,
                     textColor = keyTextColor,
-                    modifier = Modifier.weight(NineGridFrame.BOTTOM_SPACE * customKeyStyle.widthScaleFor("space")),
+                    modifier = Modifier.weight(NineGridFrame.BOTTOM_SPACE * customKeyStyle.widthScaleFor("space") + spaceBonusWeight),
                     shadowEnabled = shadowEnabled,
                     shadowElevation = shadowElevation,
                     shadowShapeRadius = shadowShapeRadius,
                 )
                 // 与九键底排同位：原来这里是半角「.」（上游遗留），语言键原在第 3 行占着 9 的位置。
-                LanguageKeyButton(
-                    icon = rememberVectorPainter(Icons.Default.Language),
-                    onClick = { onKeyPress("ime_switch") },
-                    backgroundColor = specialKeyBackgroundColor, iconColor = specialKeyTextColor,
-                    modifier = Modifier.weight(NineGridFrame.BOTTOM_LANGUAGE * customKeyStyle.widthScaleFor("language")),
-                    onPress = { onKeyPressDown?.invoke("ime_switch") },
-                    shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
-                )
+                if (!languageOnLeft) StrokeLanguageKey()
             }
         }
 
@@ -687,6 +705,12 @@ private fun StrokeKeyboardContent(
                     state != null && inputProfile != null && callbacks != null && state.usesT9CandidateNavigation(inputProfile)
                 }
             }
+            val strokeComposing by remember(candidateState) {
+                androidx.compose.runtime.derivedStateOf {
+                    val state = candidateState?.value
+                    state != null && state.isComposing && state.inputText.isNotEmpty()
+                }
+            }
             if (!mergeZero) NineKeyButton(
                 digit = "", letters = if (nextCandidate) "下一项" else "0",
                 icon = if (nextCandidate) rememberVectorPainter(Icons.AutoMirrored.Filled.KeyboardArrowRight) else null,
@@ -721,8 +745,8 @@ private fun StrokeKeyboardContent(
             if (mergeZero) T9MergedEnterKey(
                 text = "确定", onClick = { onKeyPress("enter") },
                 // 往角标方向滑打 0，和 1～9 的上滑数字同一条路；关了「上下滑输入符号」就不接，键上也不画 0。
-                // 和九键一样，打着笔画时不接（那时原来的 0 键是「下一项」）。
-                onZero = if (cornerSymbolInput && !nextCandidate) ({ onKeyPress("0") }) else null,
+                // 仅正在组码打笔画时不接；输入框已有内容触发联想时照常可滑出 0。
+                onZero = if (cornerSymbolInput && !strokeComposing) ({ onKeyPress("0") }) else null,
                 showZeroHint = hintsActive && swipeHints.up && cornerSymbolInput,
                 backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
                 modifier = Modifier.weight(2f).testTag("stroke-enter-key"),
@@ -771,7 +795,7 @@ private fun StrokeSymbolItem(
     // 圆角/阴影由外层面板统一负责
     val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
-    val railSkinBg = customStyle.resolveSideRailBackground(customStyleDark, backgroundColor, textColor)
+    val railSkinBg = customStyle.resolveSideRailSkin("side_stroke", customStyleDark, backgroundColor, textColor)?.first
     val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
     BoxWithConstraints(
         modifier = modifier

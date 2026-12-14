@@ -218,7 +218,7 @@ local function init(env)
         if text:match("^%a+$") and not (text:find("%u") and has_exact_word(text)) then
             undemote(text)
         end
-        if #text >= 2 and #text <= 40 and text:match("^%a+$") and text:find("%u") and text:lower() == input:lower() then
+        if #text >= 2 and #text <= 40 and text:match("^%a+$") and text:find("%u") and #input >= 2 and input:match("^%a+$") and text:lower():sub(1, #input) == input:lower() then
             remember(text)
             bump_freq(text)
         elseif #text >= 2 and #text <= 52 and text:match("^%a+%d*$") then

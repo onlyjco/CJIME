@@ -152,7 +152,7 @@ private fun liquidLens33(radius: Dp, dark: Boolean, held: androidx.compose.runti
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val bitmap = image?.asAndroidBitmap()
         val imageShader = bitmap?.let {
-            BitmapShader(it, android.graphics.Shader.TileMode.DECAL, android.graphics.Shader.TileMode.DECAL)
+            BitmapShader(it, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
                 .apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
         }
         val heldFill = Color.White.copy(alpha = if (dark) .04f else .08f)
@@ -350,7 +350,7 @@ private fun Modifier.liquidRefraction33(radius: Dp, strength: LiquidGlassStrengt
     onGloballyPositioned { origin = it.positionInRoot() }.then(motionRedrawIsolation(backdrop.motion)).drawWithCache {
         val bitmap = image.asAndroidBitmap()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val imageShader = BitmapShader(bitmap, android.graphics.Shader.TileMode.DECAL, android.graphics.Shader.TileMode.DECAL)
+        val imageShader = BitmapShader(bitmap, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
             .apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
         onDrawBehind {
             val at = origin ?: return@onDrawBehind

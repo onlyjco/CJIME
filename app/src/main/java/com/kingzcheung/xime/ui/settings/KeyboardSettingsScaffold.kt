@@ -31,6 +31,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -305,8 +307,25 @@ private fun TypingTrialOverlay(onReady: () -> Unit, onClose: () -> Unit) {
         }
     }
     val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
-    Box(Modifier.fillMaxSize().testTag("typing-trial")
-        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f))) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .testTag("typing-trial")
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)),
+    ) {
+        // 拦截遮罩上所有点击与拖动（边距、状态栏、悬浮键盘周边等），避免透传误触底层设置；放在 EditText 之下以免影响试打区本身交互。
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            event.changes.forEach { it.consume() }
+                        }
+                    }
+                },
+        )
         AndroidView(
             factory = { ctx ->
                 object : EditText(ctx) {

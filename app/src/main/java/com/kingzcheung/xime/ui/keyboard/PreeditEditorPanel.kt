@@ -120,6 +120,7 @@ internal fun PreeditEditorContent(
     preedit: String = session.text,
     floatingColor: Color? = null,
     textShadow: Shadow? = null,
+    preserveTextColor: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     if (LocalOnBackPressedDispatcherOwner.current != null) BackHandler(onBack = onClose)
@@ -127,9 +128,12 @@ internal fun PreeditEditorContent(
     val scroll = rememberScrollState()
     val currentCaret by rememberUpdatedState(onCaret)
     // 保持与预览气泡一致的自动音节分隔符，避免点开编辑条时尾部编码间距变化导致位移。
-    val display = remember(session.text, session.isT9, session.protectedText, preedit) {
+    val display = remember(session.text, session.isT9, session.schemaId, session.protectedText, preedit) {
+        val encoding = if (session.isT9) null else com.kingzcheung.xime.settings.InputEncodingResolver.resolve(session.schemaId)
+        val isMerged14 = encoding?.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
+        val groups = encoding?.mergedSpec?.groups.orEmpty()
         PinyinEditDisplay(session.text, preedit.removePrefix(session.protectedText).trim(), session.isT9,
-            includeAutomaticBoundaries = true)
+            includeAutomaticBoundaries = true, isMerged14 = isMerged14, groups = groups)
     }
     val code = display.text.ifEmpty { " " }
     val displayCaret = display.displayOffset(session.caret)
@@ -140,7 +144,9 @@ internal fun PreeditEditorContent(
                 scroll.scrollTo((it.right - scroll.viewportSize + 16).toInt().coerceAtLeast(0))
         }
     }
-    val codeColor = floatingColor?.let { readableThemeText(textColor, it.copy(alpha = 1f)) } ?: textColor.copy(alpha = 0.9f)
+    val codeColor = floatingColor?.let {
+        if (preserveTextColor) textColor.copy(alpha = 1f) else readableThemeText(textColor, it.copy(alpha = 1f))
+    } ?: textColor.copy(alpha = 0.9f)
     val iconColor = floatingColor?.let { codeColor } ?: textColor
     val textStyle = LocalTextStyle.current.copy(shadow = if (floatingColor != null) null else textShadow)
     val lineHeight = PreeditStyle.FontSize * 1.35f

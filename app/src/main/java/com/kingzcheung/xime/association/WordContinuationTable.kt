@@ -30,6 +30,9 @@ class WordContinuationTable private constructor(
 
     val contextCount: Int get() = contextStart.size - 1
 
+    fun hasContext(word: String): Boolean =
+        word.length in MIN_CONTEXT_LENGTH..MAX_CONTEXT_LENGTH && find(word, 0) >= 0
+
     /** The longest word (4 down to 2 characters) the context ends with that has a row, and what follows it. */
     fun lookup(context: String, topK: Int = MAX_PER_CONTEXT): Match? {
         if (topK <= 0) return null

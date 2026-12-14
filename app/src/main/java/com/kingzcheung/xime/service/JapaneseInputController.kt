@@ -192,7 +192,7 @@ internal class JapaneseInputController(private val service: XimeInputMethodServi
                 if (moved || old == null) show()
                 return true
             }
-            "delete", "clear_composition", "clear_all" -> conversion = null
+            "delete", "clear_composition", "clear_all", "clear_candidates_and_associations" -> conversion = null
             "space" -> if (confirmSegment()) return true
             "enter" -> if (commit()) return true
             // 只挪过光标时不上屏，先收起光标再交给原来的按键处理。

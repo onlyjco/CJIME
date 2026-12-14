@@ -184,8 +184,19 @@ data class CustomKeyboardLayout(
             var spellerBlock = typoRulesAsFuzz(speller.value)
             spellerBlock = spellerBlock.replaceFirst(
                 Regex("(?m)^  alphabet:.*$"),
-                "  alphabet: zyxwvutsrqponmlkjihgfedcba$upperReps",
+                "  alphabet: zyxwvutsrqponmlkjihgfedcba$upperReps`",
             )
+            if (Regex("(?m)^  initials:.*$").containsMatchIn(spellerBlock)) {
+                spellerBlock = spellerBlock.replaceFirst(
+                    Regex("(?m)^  initials:.*$"),
+                    "  initials: zyxwvutsrqponmlkjihgfedcba$upperReps",
+                )
+            } else {
+                spellerBlock = spellerBlock.replaceFirst(
+                    Regex("(?m)^  alphabet:.*$"),
+                    "  alphabet: zyxwvutsrqponmlkjihgfedcba$upperReps`\n  initials: zyxwvutsrqponmlkjihgfedcba$upperReps",
+                )
+            }
             if (!spellerBlock.contains("erase/^[A-Z]$/")) {
                 spellerBlock = spellerBlock.replaceFirst(
                     Regex("(?m)^  algebra:[^\\r\\n]*\\r?\\n"),

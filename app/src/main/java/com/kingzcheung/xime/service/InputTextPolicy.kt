@@ -31,11 +31,26 @@ internal fun isLiteralPunctuation(key: String): Boolean = key.length == 1 && whe
 }
 
 /**
- * 「标点上屏首选」管的标点：断句用的逗号、句号、问号、感叹号、顿号、分号、冒号和省略号，全角半角都算。
- * 括号、引号、@、# 这些不管，照旧先上屏打的字母。
+ * 断句标点判定（保留供兼容调用）。
  */
 internal fun isSentencePunctuation(text: String): Boolean =
     text.isNotEmpty() && text.all { it in ",.?!;:，。？！、；：…" }
+
+/**
+ * 「标点上屏首选」开启时覆盖所有标点与符号（断句标点、成对符号、滑动角标符号等），
+ * 不含字母/数字混排串（如 `.com`），避免误提交编码。
+ */
+internal fun isPunctuationOrSymbol(text: String): Boolean =
+    text.isNotEmpty() && text.all { isLiteralPunctuation(it.toString()) }
+
+/**
+ * 是否按中文方案规则处理标点宽度、智能标点与「标点/数字上屏首选」：
+ * 除显式标记为中文的内置方案外，导入的自定义 Rime 方案未手动指定语言时（UNSPECIFIED + EXTERNAL）也默认按中文方案放通。
+ */
+internal fun supportsChinesePunctuationPolicy(profile: com.kingzcheung.xime.settings.InputProfile): Boolean =
+    profile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE ||
+        (profile.language == com.kingzcheung.xime.settings.InputLanguage.UNSPECIFIED &&
+            profile.scheme == com.kingzcheung.xime.settings.InputScheme.EXTERNAL)
 
 /**
  * 屏幕键盘输入数字或符号时，是否先上屏高亮/第一候选再接字面内容（而非把拼音编码原样上屏）。

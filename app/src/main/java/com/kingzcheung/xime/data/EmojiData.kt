@@ -275,6 +275,7 @@ object EmojiData {
     val drawableCategories: List<EmojiCategory> by lazy { drawable(categories, ::canDraw) }
 
     private val glyphPaint by lazy { runCatching { android.graphics.Paint() }.getOrNull() }
+    private val defaultTonesCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 
     /** 系统字体画不画得出来；判断不了时当画得出。 */
     fun canDraw(emoji: String): Boolean =
@@ -283,7 +284,10 @@ object EmojiData {
     /**
      * 长按的肤色：系统字体有这些肤色才给（👯、🤼 的肤色是 Emoji 17.0 才有的，旧字体画成表情加方块）。
      */
-    fun drawableTones(emoji: String, canDraw: (String) -> Boolean = ::canDraw): List<String> =
+    fun drawableTones(emoji: String): List<String> =
+        defaultTonesCache.getOrPut(emoji) { drawableTones(emoji, ::canDraw) }
+
+    fun drawableTones(emoji: String, canDraw: (String) -> Boolean): List<String> =
         EmojiSkinTone.variants(emoji).takeIf { tones -> tones.drop(1).all(canDraw) }.orEmpty()
 
     internal fun drawable(categories: List<EmojiCategory>, canDraw: (String) -> Boolean): List<EmojiCategory> =

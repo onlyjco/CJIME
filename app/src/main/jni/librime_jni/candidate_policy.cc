@@ -687,6 +687,21 @@ class PolicyTranslation : public Translation {
       // (2026-11-09's「a learned mixed word comes first」was removed on 2026-11-11: a pick raises its weight in the
       // user dictionary like any learned word, and the weight decides.)
     }
+    // 九键 2～3 键未学习纯英文词（如 44 -> hi）：当输入仅匹配中文简拼（如 44 -> 哈哈/胡歌/嘿嘿）时，
+    // 简拼质量分可能低于 t9_english 的 initial_quality(0.2)，需把未学习短英文移到中文候选之后，避免抢占首选；
+    // 用户主动选过一次后（commit_count > 0）照常按学习词频排位。
+    if (numeric) {
+      auto short_unlearned_t9_en = [&](const an<Candidate>& c) {
+        const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
+        if (!p || !p->language() || c->end() != end_ || p->entry().commit_count > 0 ||
+            (p->type() != "table" && p->type() != "user_table")) return false;
+        return p->language()->name() == "cyime_t9_english" &&
+            (c->end() - c->start()) < 4 && HanCharacters(p->text()).empty();
+      };
+      std::stable_partition(head_.begin(), head_.end(), [&](const an<Candidate>& c) {
+        return !short_unlearned_t9_en(c);
+      });
+    }
     // 2026-11-27 GitHub #539「部分中英混合词优先级高于更常用的中文词」(26 keys without a word model: sx gave S形
     // before 实现, xg X光 before 效果). cn_en's quality is that of a pinyin word typed in full (2.2, 2026-11-11), so the
     // weight decides between B站 and 霸占 for bzhan. Typed only in part (sx of sxing) the mixed word is a completion and
@@ -1164,8 +1179,21 @@ class PolicyTranslation : public Translation {
   }
   static bool HiddenByEnglishSetting(const an<Candidate>& c, bool hide_all, bool common_only) {
     if (!hide_all && !common_only) return false;
-    const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
-    if (!p || As<Sentence>(p) || !p->language()) return false;
+    const auto genuine = Candidate::GetGenuineCandidate(c);
+    const auto p = As<Phrase>(genuine);
+    if (!p) {
+      // Lua cyime_mixed_input emits SimpleCandidate("mixed", ...) for both mixed sentences and
+      // custom merged-key standalone English words. Only standalone Latin/ASCII candidates obey
+      // the Chinese-keyboard English candidate setting (sentence mixed input has its own switch).
+      if (!c || c->type() != "mixed") return false;
+      const auto& text = c->text();
+      if (!HanCharacters(text).empty()) return false;
+      if (std::none_of(text.begin(), text.end(), [](unsigned char ch) { return std::isalpha(ch); })) return false;
+      if (hide_all) return true;
+      const double* weight = EnglishWeight(text);
+      return weight && *weight < english_common;
+    }
+    if (As<Sentence>(p) || !p->language()) return false;
     const auto& name = p->language()->name();
     if (name.find("custom_phrase") != std::string::npos || name.rfind("user_cyime_cells", 0) == 0) return false;
     const auto& text = p->text();
@@ -1276,9 +1304,13 @@ class CandidatePolicy : public Filter {
     {
       int count = 0;
       bool on_pause = false, rescore = false;
-      pause_sentences_ = engine_->schema()->config()->GetInt("t9/model_sentences", &count) && count > 0 &&
-                         engine_->schema()->config()->GetBool("t9/model_sentences_on_pause", &on_pause) && on_pause &&
-                         engine_->schema()->config()->GetBool("t9/sentence_rescore", &rescore) && rescore;
+      string kv_model;
+      const bool has_rescore = engine_->schema()->config()->GetBool("t9/sentence_rescore", &rescore) && rescore;
+      const bool has_kv = engine_->schema()->config()->GetString("t9/sentence_model", &kv_model) && !kv_model.empty();
+      pause_sentences_ = has_rescore &&
+                         ((engine_->schema()->config()->GetInt("t9/model_sentences", &count) && count > 0 &&
+                           engine_->schema()->config()->GetBool("t9/model_sentences_on_pause", &on_pause) && on_pause) ||
+                          has_kv);
     }
     // Registered for RefineOmission when there is anything to look up after a pause.
     if (engine_->schema()->config()->GetString("cyime_edit_schema", &edit_id_) || !omission_id_.empty() ||
@@ -1626,6 +1658,17 @@ bool RefineOmission(rime::Context* context) {
       auto second = menu->GetCandidateAt(1);
       keep = second && Candidate::GetGenuineCandidate(second)->type() == "sentence" && second->end() == after->end() &&
              (!second_before || second_before->text() != second->text());
+    }
+    if (!keep) {
+      for (size_t i = 1; i < 5; ++i) {
+        auto b_i = original.menu->GetCandidateAt(i);
+        auto a_i = menu->GetCandidateAt(i);
+        if (a_i && Candidate::GetGenuineCandidate(a_i)->type() == "sentence" &&
+            (!b_i || b_i->text() != a_i->text() || b_i->end() != a_i->end())) {
+          keep = true;
+          break;
+        }
+      }
     }
   }
   if (!keep) context->composition().back() = original;

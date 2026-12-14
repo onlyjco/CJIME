@@ -13,10 +13,14 @@ class PhraseImportTest {
     }
 
     @Test fun phraseThenCodeWithTabsOrCommas() {
-        val text = "﻿B超\tbchao\t5\r\nC罗,cluo\n# 注释\n赛博朋克2077\tsaibo2077\n维生素C\n\n"
+        val text = "﻿B超\tbchao\t5\r\nC罗,cluo\n# 注释\n赛博朋克2077\tsaibo2077\n坏码\tsaibo@!\n维生素C\n\n"
         val result = PhraseImport.parse(text)
-        assertEquals(listOf(DictEntry("B超", "bchao", 5), DictEntry("C罗", "cluo")), result.entries)
-        assertEquals(listOf("赛博朋克2077\tsaibo2077", "维生素C"), result.skipped)
+        assertEquals(listOf(
+            DictEntry("B超", "bchao", 5),
+            DictEntry("C罗", "cluo"),
+            DictEntry("赛博朋克2077", "saibo2077"),
+        ), result.entries)
+        assertEquals(listOf("坏码\tsaibo@!", "维生素C"), result.skipped)
     }
 
     @Test fun codesAreLowercasedAndExistingPhrasesNotAddedTwice() {
@@ -81,6 +85,23 @@ class PhraseImportTest {
         assertEquals(entries, result.entries)
         assertEquals(entries.map { places[it.code] }, result.lines.map { it.place })
         assertEquals(emptyList<String>(), result.skipped)
+    }
+
+    @Test fun hashPhraseAndNumericCodesRoundTripWithoutLeakingEscape() {
+        val entries = listOf(
+            DictEntry(PhraseLineBreaks.stored("#R"), "rr", 10),
+            DictEntry("公司地址", "12"),
+            DictEntry("常用邮箱", "dz1"),
+        )
+        val exported = PhraseImport.export(entries) { if (it.code == "rr") 1 else null }
+        assertEquals(
+            "# 短语\t编码\t排序\t固定在第几位\n#R\trr\t10\t1\n公司地址\t12\n常用邮箱\tdz1\n",
+            exported,
+        )
+        val reimported = PhraseImport.parse("# 普通注释\n" + exported)
+        assertEquals(entries, reimported.entries)
+        assertEquals(listOf(1, null, null), reimported.lines.map { it.place })
+        assertEquals(emptyList<String>(), reimported.skipped)
     }
 
     @Test fun messageListsTheFirstSkippedLines() {

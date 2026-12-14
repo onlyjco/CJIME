@@ -23,7 +23,9 @@ object OnlineSpeechPlugin {
         language == InputLanguage.CHINESE || OnlineSpeechApi.isSelected(context) ||
             selected(context)?.second?.getCapabilities()?.anyLanguage == true
 
-    /** 录完整段上传（收尾要等接口返回）：内置在线语音都是；插件看能力声明。 */
-    fun isBatch(context: Context): Boolean = OnlineSpeechApi.isSelected(context) ||
-        selected(context)?.second?.getCapabilities()?.isBatch == true
+    /** 录完整段上传（收尾要等接口返回）：火山流式 2.0 走实时流不算批处理，其余内置在线语音和批处理插件返回 true。 */
+    fun isBatch(context: Context): Boolean = when {
+        OnlineSpeechApi.isSelected(context) -> !VolcengineSpeechApi.isLive(OnlineSpeechApi.config(context).baseUrl)
+        else -> selected(context)?.second?.getCapabilities()?.isBatch == true
+    }
 }

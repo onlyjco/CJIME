@@ -167,7 +167,7 @@ internal fun KeyboardResizeOverlay(
         hostView.performKeyboardHaptic(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
     })
     val roundedBottom = rememberRoundedKeyboardBottom()
-    val roundedTop = rememberRoundedKeyboardTop()
+    val roundedTop = false
     val cornerGlass = LocalKeyboardInputPreferences.current.frostedGlass.enabled
     val opacityEditingState = LocalKeyboardResizeOpacityEditing.current ?: remember { mutableStateOf(false) }
     var editingOpacity by opacityEditingState
@@ -229,8 +229,8 @@ internal fun KeyboardResizeOverlay(
             currentOnDragActiveChange(activelyDragging)
         }
         DisposableEffect(Unit) { onDispose { currentOnDragActiveChange(false) } }
-        // 调节界面里拖边、拖角、拖着移动时按屏幕最高刷新率跟手（用户 11-19）。
-        HighRefreshWhile(liveDragRectState.value != null)
+        // 调节界面里拖边、拖角、拖着移动时按屏幕最高刷新率跟手（用户 11-19）；只读 activelyDragging，避免高频 Rect 触发根重组。
+        HighRefreshWhile(activelyDragging)
         var dragEdge by remember { mutableStateOf(ResizeHandle.NONE) }
         // 悬浮键盘转着时，边框、把手和按钮跟键盘一起绕键盘中心转；手势在键盘自己的（未旋转）坐标里算。
         // 手势进行中以按下时的中心为轴：手势坐标 = 把真实矩形的中心绕轴转回去，写回时再转过来。
@@ -294,22 +294,40 @@ internal fun KeyboardResizeOverlay(
             ).minOrNull()?.let { it - overlayOrigin.y }
         }
         val bottomHandleClearancePx = BOTTOM_HANDLE_GESTURE_CLEARANCE_DP * density.density
-        // 左右边把手常贴着屏幕边，从边上往里拖会被系统当成返回手势，直接退出调节（11-05 平板）。
-        // 把两条边中间一段（系统每边最多认 200dp）从系统手势里排除；分体时外侧边不可拖，不排除。
-        val edgeExclusionHitPx = RESIZE_EDGE_HIT_DP * density.density
-        val edgeExclusionHalfPx = minOf(frame.height, RESIZE_EDGE_GESTURE_EXCLUSION_DP * density.density) / 2f
+        // 左右边与四角把手常贴着屏幕边，从边上往里拖会被系统当成返回手势，直接退出调节（11-05 平板）。
+        // 系统每条边最多认 200dp：高度 <= 200dp 时整条边全包；更高时把 200dp 预算拆给顶角、中段边条与底角，
+        // 避免拉满屏宽的悬浮键盘四角落在排除区外抓不住。
+        val edgeExclusionHitPx = maxOf(RESIZE_EDGE_HIT_DP, RESIZE_CORNER_HIT_DP) * density.density
+        val edgeExclusionBudgetPx = RESIZE_EDGE_GESTURE_EXCLUSION_DP * density.density
         LaunchedEffect(hostView, frame, overlayOrigin, splitActive, editingOpacity, activelyDragging) {
             if (!AndroidPlatform.gestureExclusion || activelyDragging) return@LaunchedEffect
             val viewInWindow = IntArray(2).also { hostView.getLocationInWindow(it) }
             val dx = overlayOrigin.x - viewInWindow[0]
             val dy = overlayOrigin.y - viewInWindow[1]
-            hostView.systemGestureExclusionRects = if (splitActive || editingOpacity) emptyList() else
-                listOf(frame.left, frame.right).map { x ->
-                    android.graphics.Rect((x - edgeExclusionHitPx + dx).roundToInt(),
-                        (frame.centerY - edgeExclusionHalfPx + dy).roundToInt(),
-                        (x + edgeExclusionHitPx + dx).roundToInt(),
-                        (frame.centerY + edgeExclusionHalfPx + dy).roundToInt())
+            hostView.systemGestureExclusionRects = if (splitActive || editingOpacity) emptyList() else {
+                listOf(frame.left, frame.right).flatMap { x ->
+                    val l = (x - edgeExclusionHitPx + dx).roundToInt()
+                    val r = (x + edgeExclusionHitPx + dx).roundToInt()
+                    if (frame.height <= edgeExclusionBudgetPx) {
+                        listOf(
+                            android.graphics.Rect(
+                                l,
+                                (frame.top + dy).roundToInt(),
+                                r,
+                                (frame.bottom + dy).roundToInt(),
+                            )
+                        )
+                    } else {
+                        val cornerBand = (edgeExclusionBudgetPx * 0.30f)
+                        val midHalf = (edgeExclusionBudgetPx * 0.20f)
+                        listOf(
+                            android.graphics.Rect(l, (frame.top + dy).roundToInt(), r, (frame.top + cornerBand + dy).roundToInt()),
+                            android.graphics.Rect(l, (frame.centerY - midHalf + dy).roundToInt(), r, (frame.centerY + midHalf + dy).roundToInt()),
+                            android.graphics.Rect(l, (frame.bottom - cornerBand + dy).roundToInt(), r, (frame.bottom + dy).roundToInt()),
+                        )
+                    }
                 }
+            }
         }
         DisposableEffect(hostView) {
             onDispose {
@@ -419,9 +437,9 @@ internal fun KeyboardResizeOverlay(
                 }
             }
             androidx.compose.runtime.DisposableEffect(undockFollow) {
-                val finish = { currentPreviewState.onDragEnd() }
-                undockFollow.onFinish = finish
-                onDispose { if (undockFollow.onFinish === finish) undockFollow.onFinish = null }
+                val token = Any()
+                undockFollow.registerFinish(token) { currentPreviewState.onDragEnd() }
+                onDispose { undockFollow.unregisterFinish(token) }
             }
         }
 
@@ -439,7 +457,8 @@ internal fun KeyboardResizeOverlay(
         val minExpandedHeightPx = frame.height + 16f * density.density
         // 容器已按全屏高度测量（viewRect.height > minExpandedHeightPx）且窗口高度就绪时首帧直接呈现，
         // 不再额外等一帧 onGloballyPositioned，避免按钮栏跳动也避免露出底层裸键盘。
-        val viewportReady = onPreviewControlsPositioned != null || (
+        val viewportReady = onPreviewControlsPositioned != null ||
+            (previewState.rect == null && previewState.rectState == null) || (
             viewRect.height > minExpandedHeightPx &&
             (floatingMode || laidOutWindowHeight > 0)
         )
@@ -823,7 +842,14 @@ internal fun KeyboardResizeOverlay(
                                         })
 
                                         liveDragRectState.value = snapped
-                                        currentOnPreviewRectChange(snapped)
+                                        val liveSink = currentPreviewState.liveRectState
+                                        if (liveSink != null) {
+                                            liveSink.value = snapped
+                                            pendingFloatingCommit = snapped
+                                            floatingCommitTick++
+                                        } else {
+                                            currentOnPreviewRectChange(snapped)
+                                        }
                                         currentHeightDp = workingRect.height / density.density - workingPadding
                                     }
                                     ResizeHandle.BOTTOM -> {
@@ -837,7 +863,14 @@ internal fun KeyboardResizeOverlay(
                                         workingRect = fixedMove.move(amount.x)
                                         snapFeedback(if (fixedMove.snapped) "center" else null)
                                         liveDragRectState.value = workingRect
-                                        currentOnPreviewRectChange(workingRect)
+                                        val liveSink = currentPreviewState.liveRectState
+                                        if (liveSink != null) {
+                                            liveSink.value = workingRect
+                                            pendingFloatingCommit = workingRect
+                                            floatingCommitTick++
+                                        } else {
+                                            currentOnPreviewRectChange(workingRect)
+                                        }
                                         // 拖键盘内部空白往上拉，和顶上「拖动移动」胶囊一样过阻力后变悬浮。
                                         if (morphTarget != null) {
                                             pull += amount
@@ -929,9 +962,17 @@ internal fun KeyboardResizeOverlay(
         // 滑条的触摸区域比文字和轨道高，计算视觉留白时扣掉它自带的上下空隙。
         val labelHeight = with(density) { (18.sp * controlScale).toDp() }
         val sliderSlack = ((opacityHeight - maxOf(18.dp * controlScale, labelHeight)) / 2).coerceAtLeast(0.dp)
+        val entryBottomPaddingDp = remember(floatingMode) { currentBottomPaddingDp }
         val controlIconSize = 18.dp * controlScale
-        val showButtonLabels = panelWidth - panelInset * 2 >=
-            (155f + 135f * density.fontScale).dp * controlScale
+        // 按钮文字常态化显示：按面板可用宽自适应字号与图标，避免拉高键盘时 controlScale 增大反而把文字藏掉；
+        // 仅在极端窄屏（< 180dp）连 5 个图标加 2 字都放不下时才回退纯图标；滑条本身继续用 controlScale 保持对齐。
+        val innerPanelWidthDp = (panelWidth - panelInset * 2).value.coerceAtLeast(1f)
+        val showButtonLabels = innerPanelWidthDp >= 180f
+        val buttonLabelScale = minOf(
+            controlScale,
+            (innerPanelWidthDp / (155f + 135f * density.fontScale)).coerceIn(0.68f, controlScale),
+        )
+        val effectiveButtonIconSize = 18.dp * buttonLabelScale
         // 按钮和键盘上的键同一个圆角；面板圆角 = 按键圆角 + 边距，和按钮同心；直角按键时面板也是直角。
         val panelRadius = if (keyRadius > 0.dp) keyRadius + panelInset else 0.dp
         val toolShape = RoundedCornerShape(panelRadius)
@@ -954,7 +995,8 @@ internal fun KeyboardResizeOverlay(
             opacityHeight = opacityHeight,
             buttonHeight = buttonHeight,
             controlScale = controlScale,
-            controlIconSize = controlIconSize,
+            buttonLabelScale = buttonLabelScale,
+            controlIconSize = effectiveButtonIconSize,
             showButtonLabels = showButtonLabels,
             panelRadius = panelRadius,
             toolShape = toolShape,
@@ -995,9 +1037,10 @@ internal fun KeyboardResizeOverlay(
                         currentHeightDp = reset.height / density.density - footerDp
                     } else currentOnPreviewRectChange(initial)
                 } else {
-                    currentBottomPaddingDpState = defaultBottomPaddingDp.toFloat()
-                    previewState.onBottomPaddingChange(defaultBottomPaddingDp)
-                    currentOnPaddingEdited(defaultBottomPaddingDp)
+                    // 方案 A：固定键盘「重置」只恢复高度、宽度、居中、透明度与分体，保留用户进入调节前的底部留白。
+                    val keepPaddingDp = entryBottomPaddingDp
+                    currentBottomPaddingDpState = keepPaddingDp.toFloat()
+                    previewState.onBottomPaddingChange(keepPaddingDp)
                     val range = previewState.fixedHeightRange ?:
                         keyboardHeightBounds(configuration.screenHeightDp, isLandscape)
                     val availableWidth = (viewRect.width / density.density).roundToInt()
@@ -1005,7 +1048,7 @@ internal fun KeyboardResizeOverlay(
                         defaultHeightDp.coerceIn(range), 0, previewState.aspectLimits)
                     val height = size.height
                     currentOnPreviewRectChange(fixedKeyboardRect(
-                        viewRect.width, viewRect.height, height * density.density, defaultBottomPaddingDp * density.density,
+                        viewRect.width, viewRect.height, height * density.density, keepPaddingDp * density.density,
                         previewState.fixedBottomInsetDp * density.density,
                         widthPx = if (splitActive) viewRect.width else size.width * density.density,
                         density = density.density,
@@ -1306,6 +1349,7 @@ private fun ResizeControlsPanel(
     opacityHeight: Dp,
     buttonHeight: Dp,
     controlScale: Float,
+    buttonLabelScale: Float = controlScale,
     controlIconSize: Dp,
     showButtonLabels: Boolean,
     panelRadius: Dp,
@@ -1454,7 +1498,7 @@ private fun ResizeControlsPanel(
             ) {
                 ResizeEqualActionButton(
                     modifier = Modifier.weight(1f), text = "重置", description = "重置",
-                    buttonHeight = buttonHeight, controlScale = controlScale, showButtonLabels = showButtonLabels,
+                    buttonHeight = buttonHeight, controlScale = buttonLabelScale, showButtonLabels = showButtonLabels,
                     actionShape = actionShape, panelColor = panelColor, toggleOnColor = toggleOnColor,
                     enterColor = enterColor, functionColor = functionColor, functionTextColor = functionTextColor,
                     icon = { Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
@@ -1463,7 +1507,7 @@ private fun ResizeControlsPanel(
                 ResizeEqualActionButton(
                     modifier = Modifier.weight(1f).testTag("keyboard-resize-floating-button"),
                     enabled = floatingEnabled, text = "悬浮", description = "悬浮键盘", selected = floatingMode,
-                    buttonHeight = buttonHeight, controlScale = controlScale, showButtonLabels = showButtonLabels,
+                    buttonHeight = buttonHeight, controlScale = buttonLabelScale, showButtonLabels = showButtonLabels,
                     actionShape = actionShape, panelColor = panelColor, toggleOnColor = toggleOnColor,
                     enterColor = enterColor, functionColor = functionColor, functionTextColor = functionTextColor,
                     icon = { Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
@@ -1472,7 +1516,7 @@ private fun ResizeControlsPanel(
                 ResizeEqualActionButton(
                     modifier = Modifier.weight(1f).testTag("keyboard-resize-split-button"),
                     enabled = splitEnabled, text = "分体", description = "分体键盘", selected = splitMode,
-                    buttonHeight = buttonHeight, controlScale = controlScale, showButtonLabels = showButtonLabels,
+                    buttonHeight = buttonHeight, controlScale = buttonLabelScale, showButtonLabels = showButtonLabels,
                     actionShape = actionShape, panelColor = panelColor, toggleOnColor = toggleOnColor,
                     enterColor = enterColor, functionColor = functionColor, functionTextColor = functionTextColor,
                     icon = { Icon(Icons.Default.VerticalSplit, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
@@ -1481,7 +1525,7 @@ private fun ResizeControlsPanel(
                 ResizeEqualActionButton(
                     modifier = Modifier.weight(1f).testTag("keyboard-resize-cancel-button"),
                     text = "取消", description = "取消",
-                    buttonHeight = buttonHeight, controlScale = controlScale, showButtonLabels = showButtonLabels,
+                    buttonHeight = buttonHeight, controlScale = buttonLabelScale, showButtonLabels = showButtonLabels,
                     actionShape = actionShape, panelColor = panelColor, toggleOnColor = toggleOnColor,
                     enterColor = enterColor, functionColor = functionColor, functionTextColor = functionTextColor,
                     icon = { Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
@@ -1489,7 +1533,7 @@ private fun ResizeControlsPanel(
                 )
                 ResizeEqualActionButton(
                     modifier = Modifier.weight(1f), text = "确认", description = "确认", emphasized = true,
-                    buttonHeight = buttonHeight, controlScale = controlScale, showButtonLabels = showButtonLabels,
+                    buttonHeight = buttonHeight, controlScale = buttonLabelScale, showButtonLabels = showButtonLabels,
                     actionShape = actionShape, panelColor = panelColor, toggleOnColor = toggleOnColor,
                     enterColor = enterColor, functionColor = functionColor, functionTextColor = functionTextColor,
                     icon = { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(controlIconSize)) },

@@ -110,6 +110,14 @@ class VolcengineLiveSessionTest {
         assertFalse(server.connected.await(300, TimeUnit.MILLISECONDS))
     }
 
+    @Test fun `调用 preconnect 会在首块音频到达前并行建连`() {
+        val session = VolcengineSpeechApi.LiveSession(client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel_async", "", "key", "x",
+            { code, _ -> "HTTP $code" }) { }
+        session.preconnect()
+        assertTrue("preconnect 应提前触发握手", server.connected.await(3, TimeUnit.SECONDS))
+        session.cancel()
+    }
+
     @Test fun `二遍定稿支持中途改字和顺滑缩短，首帧携带二遍与顺滑开关`() {
         val partials = CopyOnWriteArrayList<String>()
         server.replies = { index, last ->

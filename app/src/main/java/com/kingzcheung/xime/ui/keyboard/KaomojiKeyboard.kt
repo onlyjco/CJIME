@@ -36,6 +36,7 @@ internal fun KaomojiGrid(
     textColor: Color,
     onPick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    backgroundColor: Color = Color.Unspecified,
 ) {
     if (faces.isEmpty()) {
         PanelEmptyHint("暂无颜文字记录", textColor, modifier.fillMaxSize())
@@ -52,30 +53,46 @@ internal fun KaomojiGrid(
         val gridWidth = with(density) { (maxWidth - 8.dp).toPx() }
         val gap = with(density) { 4.dp.toPx() }
         val padding = with(density) { 14.dp.toPx() }
-        LazyVerticalGrid(
-            GridCells.Adaptive(112.dp),
-            Modifier.fillMaxSize().testTag("kaomoji-grid"),
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            items(faces, key = { it }, span = { face ->
-                val cell = (gridWidth - gap * (maxLineSpan - 1)) / maxLineSpan
-                val needed = (widths[face] ?: 0) + padding
-                GridItemSpan(ceil((needed + gap) / (cell + gap)).toInt().coerceIn(1, maxLineSpan))
-            }) { face ->
-                Box(
-                    Modifier.fillMaxWidth().heightIn(min = 40.dp)
-                        .clip(RoundedCornerShape(KeyShapes.current.radius(8.dp)))
-                        .background(textColor.copy(alpha = .08f))
-                        .testTag("kaomoji:$face")
-                        .clickable { onPick(face) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(face, color = textColor, fontSize = 16.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
+        val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        val scrollHintTouch = rememberScrollHintTouchState()
+        Box(Modifier.fillMaxSize().observeScrollHintTouch(scrollHintTouch)) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(112.dp),
+                state = gridState,
+                modifier = Modifier.fillMaxSize().testTag("kaomoji-grid"),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(faces, key = { it }, span = { face ->
+                    val cell = (gridWidth - gap * (maxLineSpan - 1)) / maxLineSpan
+                    val needed = (widths[face] ?: 0) + padding
+                    GridItemSpan(ceil((needed + gap) / (cell + gap)).toInt().coerceIn(1, maxLineSpan))
+                }) { face ->
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(KeyShapes.current.radius(8.dp)))
+                            .background(textColor.copy(alpha = .08f))
+                            .testTag("kaomoji:$face")
+                            .clickable { onPick(face) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(face, color = textColor, fontSize = 16.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
+                    }
                 }
             }
+            VerticalScrollEdgeHints(
+                canScrollBackward = gridState.canScrollBackward,
+                canScrollForward = gridState.canScrollForward,
+                fadeColor = backgroundColor,
+                textColor = textColor,
+                pageKey = faces.firstOrNull().orEmpty(),
+                layoutReady = gridState.layoutInfo.totalItemsCount > 0,
+                initialCanScrollForward = faces.size > 6,
+                gridState = gridState,
+                touchState = scrollHintTouch,
+            )
         }
     }
 }

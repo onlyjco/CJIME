@@ -5,6 +5,7 @@ import com.kingzcheung.xime.plugin.SecureValueCipher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -143,6 +144,63 @@ internal class WebDavClient(private val config: WebDav.Config, private val http:
             val status = request("MKCOL", "$current/").status
             // 201 新建；405 已存在；重定向也当已存在。
             if (status !in 200..299 && status != 405 && status !in 301..308) throw DavException(davStatusMessage(status), status)
+        }
+    }
+
+    /** PUT 一个本地文件（流式上传，不整包进堆）；父目录不在就建好再放一次。 */
+    fun putFile(relative: String, file: java.io.File, contentType: String): DavResponse {
+        val url = config.resolve(relative)
+        val first = sendFilePut(url, file, contentType)
+        if (first.ok || (first.status != 409 && first.status != 404)) return first
+        ensureFolder(relative.substringBeforeLast('/', ""))
+        return sendFilePut(url, file, contentType)
+    }
+
+    private fun sendFilePut(url: String, file: java.io.File, contentType: String): DavResponse {
+        val builder = Request.Builder().url(url)
+        if (config.user.isNotEmpty() || config.password.isNotEmpty())
+            builder.header("Authorization", okhttp3.Credentials.basic(config.user, config.password, Charsets.UTF_8))
+        builder.method("PUT", file.asRequestBody(contentType.toMediaType()))
+        return try {
+            http.newCall(builder.build()).execute().use { response ->
+                DavResponse(response.code, ByteArray(0), response.header("ETag"))
+            }
+        } catch (error: java.io.IOException) {
+            throw DavException("连不上服务器：${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    /** 流式 GET 到本地文件，边读边限制最大体积，避免超大备份在校验前整包进入堆内存。 */
+    fun downloadToFile(url: String, target: java.io.File, maxBytes: Long): Int {
+        val builder = Request.Builder().url(url)
+        if (config.user.isNotEmpty() || config.password.isNotEmpty())
+            builder.header("Authorization", okhttp3.Credentials.basic(config.user, config.password, Charsets.UTF_8))
+        builder.get()
+        return try {
+            http.newCall(builder.build()).execute().use { response ->
+                val code = response.code
+                if (code !in 200..299) return code
+                val declared = response.body.contentLength()
+                if (declared > maxBytes) {
+                    throw IllegalArgumentException("备份文件过大")
+                }
+                response.body.byteStream().use { input ->
+                    target.outputStream().buffered().use { output ->
+                        val buf = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            total += read
+                            require(total <= maxBytes) { "备份文件过大" }
+                            output.write(buf, 0, read)
+                        }
+                    }
+                }
+                code
+            }
+        } catch (error: java.io.IOException) {
+            throw DavException("连不上服务器：${error.message ?: error.javaClass.simpleName}")
         }
     }
 

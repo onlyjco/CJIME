@@ -10,11 +10,10 @@ import kotlin.math.roundToInt
  */
 internal const val FLOATING_RESIZE_MIN_WIDTH_DP = 400
 /**
- * 固定与悬浮共用的面板下限：44dp 工具栏 + 四行各 48dp（Material 最小触控高度）+ 上下 8dp 边距，
- * 键面约 43dp，九键退格「清空」、重输的文字放得下。原 228dp 每行只有 44dp，文字压到图标上（用户 2026-10-30）。
- * 再高会让小手机横屏的默认键盘挤掉剪贴板搜索结果区（ClipboardPanelMatrixTest）。
+ * 固定与悬浮共用的面板下限：统一总高度下限 220dp（含 44dp 工具栏与全部按键排），
+ * 无论是否开启数字行、无论何种布局均所见即所存，不再按数字行额外抬高下限。
  */
-internal const val FLOATING_RESIZE_MIN_HEIGHT_DP = 244
+internal const val FLOATING_RESIZE_MIN_HEIGHT_DP = 220
 
 /**
  * 悬浮调节专用高度范围。

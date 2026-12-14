@@ -9,11 +9,12 @@ import android.widget.EditText
  */
 internal sealed interface InputTarget {
     object Host : InputTarget
-    data class QuickSend(val code: Boolean) : InputTarget
+    data class QuickSend(val code: Boolean, val englishMemory: Boolean = false) : InputTarget
     object ToolPanel : InputTarget
     object ClipboardSearch : InputTarget
 
     val isInternal: Boolean get() = this !== Host
+    val usesToolPanelField: Boolean get() = this === ToolPanel || this === ClipboardSearch
 
     /** The keyboard's own editor for this target; null for the host or a panel not composed yet. */
     fun editText(): EditText? = when (this) {
@@ -24,6 +25,77 @@ internal sealed interface InputTarget {
 }
 
 /**
+ * Snapshot of the active editor target captured at enqueue time (Main thread).
+ * Switching between internal editors within the same host session bumps [targetGeneration],
+ * ensuring stale queued actions from a previous internal editor never leak into the new one.
+ */
+internal data class EditorTargetSnapshot(
+    val sessionId: Long,
+    val target: InputTarget,
+    val targetGeneration: Long,
+    val editText: EditText? = null,
+    val toolPanelEpoch: Long = 0L,
+) {
+    fun matches(state: InputUIState, currentGeneration: Long): Boolean {
+        if (state.inputSessionId != sessionId || state.inputTarget != target || currentGeneration != targetGeneration) {
+            return false
+        }
+        if (target === InputTarget.ToolPanel && state.toolPanelRequestEpoch != toolPanelEpoch) {
+            return false
+        }
+        if (target.isInternal && editText != null && target.editText() !== editText) {
+            return false
+        }
+        return true
+    }
+}
+
+/**
+ * Replaces the active selection (normal or reversed) in this internal editor on the Main thread.
+ * Returns false if this target is not internal or its editor is not mounted (never falls back to host).
+ */
+internal fun InputTarget.replaceSelectionInEditor(
+    text: CharSequence,
+    clearToolComposing: Boolean = usesToolPanelField,
+    editorOverride: EditText? = null,
+): Boolean {
+    if (!isInternal) return false
+    val editor = editorOverride ?: editText() ?: return false
+    if (clearToolComposing && editor === ToolPanelEditTextHolder.editText) {
+        ToolPanelEditTextHolder.clearInlineComposing(editor)
+    }
+    val editable = editor.text ?: return false
+    val rawStart = editor.selectionStart.coerceIn(0, editable.length)
+    val rawEnd = editor.selectionEnd.coerceIn(0, editable.length)
+    val from = minOf(rawStart, rawEnd)
+    val to = maxOf(rawStart, rawEnd)
+    editable.replace(from, to, text)
+    try {
+        editor.setSelection((from + text.length).coerceIn(0, editable.length))
+    } catch (_: Exception) {}
+    return true
+}
+
+/**
+ * Deletes the active selection or one complete grapheme cluster before the caret in this internal editor.
+ * Returns false if this target is not internal or its editor is not mounted.
+ */
+internal fun InputTarget.deleteSelectionOrCharInEditor(editorOverride: EditText? = null): Boolean {
+    if (!isInternal) return false
+    val editor = editorOverride ?: editText() ?: return false
+    if (usesToolPanelField && editor === ToolPanelEditTextHolder.editText) {
+        ToolPanelEditTextHolder.clearInlineComposing(editor)
+    }
+    val editable = editor.text ?: return false
+    val range = internalBackspaceRange(editable, editor.selectionStart, editor.selectionEnd) ?: return true
+    editable.delete(range.first, range.last + 1)
+    try {
+        editor.setSelection(range.first.coerceIn(0, editable.length))
+    } catch (_: Exception) {}
+    return true
+}
+
+/**
  * The tool-panel focus flag after its field gains or loses view focus. While clipboard search is
  * open its field is the only place keys go, so a lost view focus (switching layout from the
  * toolbar, 10-30) must not send typing to the app behind it; only closing search ends it.
@@ -31,7 +103,10 @@ internal sealed interface InputTarget {
 internal fun InputUIState.toolPanelFocusAfter(viewFocused: Boolean): Boolean = viewFocused || clipboardSearchVisible
 
 internal val InputUIState.inputTarget: InputTarget get() = when {
-    quickSendFormFocused -> InputTarget.QuickSend(code = quickSendCodeFocused)
+    quickSendFormFocused -> InputTarget.QuickSend(
+        code = quickSendCodeFocused && quickSendEditingEnglishWord == null,
+        englishMemory = quickSendEditingEnglishWord != null,
+    )
     toolPanelInputFocused -> if (clipboardSearchVisible) InputTarget.ClipboardSearch else InputTarget.ToolPanel
     else -> InputTarget.Host
 }

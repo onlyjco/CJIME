@@ -237,28 +237,92 @@ class EnglishWordMemoryTest {
     fun threeLetterLowercaseWordPromotesOnSecondEnterAndIgnoresTwoLetter() {
         val dir = tempDir.root
         val memFile = File(dir, EnglishWordMemory.FILE_NAME)
-        val obsFile = File(dir, EnglishWordMemory.OBSERVED_FILE_NAME)
 
         // Two-letter lowercase words are still ignored to avoid jianpin slips.
         EnglishWordMemory.remember(dir, "ab")
         EnglishWordMemory.remember(dir, "ab")
         assertFalse(memFile.exists())
-        assertFalse(obsFile.exists())
 
-        // First Enter on 3-letter lowercase `sku` goes to observed pool only (not promoted yet).
+        // First Enter on 3-letter lowercase `sku` goes to memory-only observed pool (no disk file created).
         EnglishWordMemory.remember(dir, "sku")
         assertFalse(memFile.exists())
-        assertTrue(obsFile.isFile)
-        assertEquals(listOf("sku"), obsFile.readLines())
 
         // Second Enter on `sku` promotes it to permanent memory and records frequency.
         EnglishWordMemory.remember(dir, "sku")
         assertEquals(listOf("sku"), words(dir))
         assertEquals(1, EnglishWordMemory.frequencyOf(dir, "sku"))
-        assertEquals(emptyList<String>(), obsFile.readLines().filter { it.isNotBlank() })
 
         // Third Enter refreshes frequency.
         EnglishWordMemory.remember(dir, "sku")
         assertEquals(2, EnglishWordMemory.frequencyOf(dir, "sku"))
+    }
+
+    @Test
+    fun observedTypoDoesNotPolluteCompletionsAndCanBeDiscarded() {
+        val dir = tempDir.root
+        // Single sighting goes to observed pool only, not surfaced in default completions.
+        assertEquals(EnglishWordMemory.RecordOutcome.OBSERVED, EnglishWordMemory.recordTypedWord(dir, "hellp"))
+        assertEquals(emptyList<String>(), EnglishWordMemory.completions(dir, "hel", 5))
+        // Auto-correct cleanup removes it from observed pool so a future slip won't promote it.
+        assertTrue(EnglishWordMemory.discardObserved(dir, "hellp"))
+        assertEquals(EnglishWordMemory.RecordOutcome.OBSERVED, EnglishWordMemory.recordTypedWord(dir, "hellp"))
+        // Genuine custom word confirmed a second time promotes into completions.
+        assertEquals(EnglishWordMemory.RecordOutcome.OBSERVED, EnglishWordMemory.recordTypedWord(dir, "Kaelen"))
+        assertEquals(emptyList<String>(), EnglishWordMemory.completions(dir, "kae", 5))
+        assertEquals(EnglishWordMemory.RecordOutcome.PROMOTED, EnglishWordMemory.recordTypedWord(dir, "Kaelen"))
+        assertEquals(listOf("Kaelen"), EnglishWordMemory.completions(dir, "kae", 5))
+    }
+
+    @Test
+    fun builtinTypedAndPickedWordsTrackFrequencyWithoutPollutingCustomMemory() {
+        val dir = tempDir.root
+        val memFile = File(dir, EnglishWordMemory.FILE_NAME)
+        val freqFile = File(dir, EnglishWordMemory.FREQ_FILE_NAME)
+
+        assertEquals(
+            EnglishWordMemory.RecordOutcome.REFRESHED,
+            EnglishWordMemory.recordTypedWord(dir, "Meta", builtinKnown = true),
+        )
+        assertEquals(
+            EnglishWordMemory.RecordOutcome.REFRESHED,
+            EnglishWordMemory.recordPickedWord(dir, "meeting", builtinKnown = true),
+        )
+        // Built-in words must NOT pollute custom memory file, yet immediately surface in frequentCompletions.
+        assertFalse(memFile.exists())
+        assertEquals(listOf("meeting", "Meta"), EnglishWordMemory.frequentCompletions(dir, "me", 5))
+        assertEquals(listOf("Meta"), EnglishWordMemory.frequentCompletions(dir, "met", 5))
+        assertEquals(listOf("Meta"), EnglishWordMemory.frequentCompletions(dir, "meta", 5))
+        assertEquals(1, EnglishWordMemory.frequencyOf(dir, "Meta"))
+
+        // Flushing persists lazy typed built-in frequencies to disk.
+        EnglishWordMemory.flush(dir)
+        assertTrue(freqFile.isFile)
+        assertTrue(freqFile.readText().contains("Meta\t1"))
+
+        // Demoting a built-in word clears it from frequentCompletions immediately.
+        assertTrue(EnglishWordMemory.demote(dir, "Meta"))
+        assertEquals(listOf("meeting"), EnglishWordMemory.frequentCompletions(dir, "me", 5))
+    }
+
+    @Test
+    fun allWordsReturnsImmutableSnapshotSafeAcrossDeleteAndExternalEditPrunesOrphans() {
+        val dir = tempDir.root
+        EnglishWordMemory.addWord(dir, "AlphaOne")
+        EnglishWordMemory.addWord(dir, "BetaTwo")
+        EnglishWordMemory.recordPickedWord(dir, "BetaTwo", builtinKnown = false)
+
+        val snapshot = EnglishWordMemory.allWords(dir)
+        assertEquals(listOf("BetaTwo", "AlphaOne"), snapshot)
+        // Mutating underlying memoryWords via forget() must NOT mutate or crash the previously returned snapshot.
+        assertTrue(EnglishWordMemory.forget(dir, "BetaTwo", exactCase = true))
+        assertEquals(listOf("BetaTwo", "AlphaOne"), snapshot)
+        assertEquals(listOf("AlphaOne"), EnglishWordMemory.allWords(dir))
+
+        // Orphan non-builtin custom words left in frequency file are filtered out when isBuiltinWord is provided.
+        EnglishWordMemory.setFrequency(dir, "GhostWord", 3)
+        assertEquals(
+            emptyList<String>(),
+            EnglishWordMemory.frequentCompletions(dir, "gho", 5, isBuiltinWord = { false }),
+        )
     }
 }

@@ -24,7 +24,24 @@ internal class DoublePinyinCaretMap private constructor(
         (points.firstOrNull { it.second == raw } ?: points.lastOrNull { it.second < raw } ?: points.first()).first
 
     companion object {
-        fun build(display: String, raw: String, scheme: DoublePinyinScheme): DoublePinyinCaretMap? {
+        fun build(
+            display: String,
+            raw: String,
+            scheme: DoublePinyinScheme,
+            groups: List<String> = emptyList(),
+        ): DoublePinyinCaretMap? {
+            fun keyMatches(a: Char, b: Char): Boolean {
+                val la = a.lowercaseChar()
+                val lb = b.lowercaseChar()
+                return la == lb || (groups.isNotEmpty() && groupRepresentative(la, groups) == groupRepresentative(lb, groups))
+            }
+            fun codeMatchesAt(code: String, start: Int): Boolean {
+                if (start + code.length > raw.length) return false
+                for (i in code.indices) {
+                    if (!keyMatches(raw[start + i], code[i])) return false
+                }
+                return true
+            }
             val shown = display.lowercase().replace('ü', 'v')
             val points = mutableListOf(0 to 0)
             var d = 0
@@ -47,7 +64,7 @@ internal class DoublePinyinCaretMap private constructor(
                 for (end in chunkEnd downTo d + 1) {
                     val syllable = shown.substring(d, end)
                     val code = scheme.code(syllable) ?: continue
-                    if (!raw.startsWith(code, r)) continue
+                    if (!codeMatchesAt(code, r)) continue
                     val initial = DoublePinyinScheme.SPECIAL_INITIALS.firstOrNull { syllable.startsWith(it) }?.length ?: 1
                     if (code.length == 2 && initial < syllable.length) points += (d + initial) to (r + 1)
                     d = end
@@ -59,8 +76,8 @@ internal class DoublePinyinCaretMap private constructor(
                     val initialKey = DoublePinyinScheme.SPECIAL_INITIALS.firstOrNull { shown.startsWith(it, d) }
                         ?.let { scheme.initials[it] }
                     when {
-                        initialKey != null && raw[r] == initialKey -> { d += 2; r++ }
-                        shown[d] == raw[r] -> { d++; r++ }
+                        initialKey != null && keyMatches(raw[r], initialKey) -> { d += 2; r++ }
+                        keyMatches(shown[d], raw[r]) -> { d++; r++ }
                         else -> return null
                     }
                 }
@@ -107,6 +124,56 @@ internal fun snapDoublePinyinCaret(raw: String, reading: String, scheme: DoubleP
     if (direction == 0 && ((before > 0 && raw[before - 1] == '\'') || (after < raw.length && raw[after] == '\''))) {
         return position
     }
+    return when {
+        direction > 0 -> after
+        direction < 0 -> before
+        position - before < after - position -> before
+        else -> after
+    }
+}
+
+/** 九键的数字键：字母按手机键盘分组；ing 在分号上的方案，分号和 L 同在 5 键。 */
+internal fun t9KeyOf(c: Char): Char = when (c) {
+    in 'a'..'c' -> '2'; in 'd'..'f' -> '3'; in 'g'..'i' -> '4'; in 'j'..'l', ';' -> '5'
+    in 'm'..'o' -> '6'; in 'p'..'s' -> '7'; in 't'..'v' -> '8'; in 'w'..'z' -> '9'; else -> c
+}
+
+/**
+ * 九键双拼（GitHub #615）：引擎回显的读音是全拼（qi shi ying），一个字却只按两个键。编辑条按「一个字母一个键」
+ * 在光标处删键、插键，拿全拼字母换回数字就多出键来（shi 变成 744，实际按的是 84），光标跳到最后、接着删就乱了。
+ * 这里把读音换成本方案的双拼键字母（qi'ui'yy），每个字母正好对 [keys] 里的一个数字键，和 26 键双拼编辑栏显示双拼键一样。
+ * 光标后原样回显的数字照抄；最后只按了一个键的半个音节取它的第一个键。对不上（模糊音、选过拼音的字母等）时 null。
+ */
+internal fun t9DoublePinyinEditKeys(keys: String, reading: String, scheme: DoublePinyinScheme?): String? {
+    if (scheme == null) return null
+    val digits = keys.filter { it != '\'' && !it.isWhitespace() }
+    if (digits.isEmpty() || digits.any { it !in '2'..'9' }) return null
+    val out = StringBuilder()
+    var used = 0
+    for (token in reading.lowercase().replace('ü', 'v').split(' ', '\'').filter { it.isNotEmpty() }) {
+        if (used >= digits.length) return null
+        val code = if (token.all { it in '2'..'9' }) token
+            else scheme.code(token)?.let { if (used + it.length > digits.length) it.take(digits.length - used) else it } ?: return null
+        if (used + code.length > digits.length || code.indices.any { t9KeyOf(code[it]) != digits[used + it] }) return null
+        if (out.isNotEmpty()) out.append('\'')
+        out.append(code)
+        used += code.length
+    }
+    return if (used == digits.length) out.toString() else null
+}
+
+/**
+ * 九键双拼的编辑栏一个字两个键：点在一个字的两个键中间时落到字的分界（同 [snapDoublePinyinCaret]）。
+ * 编辑栏里有分隔符就按分隔符算分界，没有（只显示数字）就两个键一组。[direction] 0 取最近（一样近取后面），1 往后，-1 往前。
+ */
+internal fun snapT9DoublePinyinCaret(text: String, caret: Int, direction: Int = 0): Int {
+    val position = caret.coerceIn(0, text.length)
+    val boundaries = sortedSetOf(0, text.length)
+    if ('\'' in text) text.forEachIndexed { i, c -> if (c == '\'') { boundaries += i; boundaries += i + 1 } }
+    else for (k in 2 until codeKeysBefore(text, text.length) step 2) boundaries += offsetAfterCodeKeys(text, k)
+    if (position in boundaries) return position
+    val before = boundaries.floor(position) ?: 0
+    val after = boundaries.ceiling(position) ?: return position
     return when {
         direction > 0 -> after
         direction < 0 -> before

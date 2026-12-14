@@ -35,12 +35,17 @@ internal fun pauseLookupWanted(
 }
 
 /**
- * 停顿纠错/整句补算查的输入：26 键为小写字母（双拼滑行含音节分隔符 ' 也允许进入语言模型整句补算）；
- * 14 键只有合并键的大写代表字母（QETUOADGJZCB）和 l、m。
- * 14 键里选过拼音后出现的单个精确字母（小写 a、s 等）纠错索引不认，这时不查。
+ * 停顿纠错/整句补算查的输入：按当前布局的真实编码能力校验，避免把任意自建合并布局当成固定内置 14 键白名单。
  */
+internal fun pauseInputLetters(
+    input: String,
+    encoding: com.kingzcheung.xime.settings.InputEncodingCapability,
+    allowSeparator: Boolean = false,
+): Boolean = encoding.matchesPauseTapInput(input, allowSeparator)
+
+/** 兼容旧三参数单测调用。 */
 internal fun pauseInputLetters(input: String, merged14: Boolean, allowSeparator: Boolean = false): Boolean =
-    if (merged14) input.all { it in "QETUOADGJZCBlm" }
+    if (merged14) input.all { it in com.kingzcheung.xime.settings.MergedKeySpec.BUILTIN_14.upperTapAlphabet }
     else if (allowSeparator) input.all { it in 'a'..'z' || it == '\'' } && input.count { it in 'a'..'z' } >= 4
     else input.all { it in 'a'..'z' }
 
@@ -210,6 +215,11 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         private set
     private val t9DigitPreeditLog = T9DigitPreeditLog()
 
+    internal fun cancelOmissionRefinement() {
+        omissionJob?.cancel()
+        omissionJob = null
+    }
+
     private fun scheduleOmission(ascii: Boolean) {
         val state = service.candidateState.value
         if (state.engineRevision == omissionRevision) return
@@ -220,25 +230,19 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         val profile = ui.inputProfile
         // 双拼 26 键（11-16）停一下后也补：少打一个键、同一个键多按一下、两个键打反。
         val doublePinyin = profile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN
-        // 每个键只出一个字母的合并键盘（乱序十七的 17 键）：编码和 26 键双拼一样是一个个字母，停一下后照样补。
-        fun singleLetterKeys(layout: com.kingzcheung.xime.settings.InputLayout) =
-            layout.kind == com.kingzcheung.xime.settings.LayoutKind.MERGED &&
-                com.kingzcheung.xime.settings.KeysConfigHelper.isSingleLetterSection(layout.id)
-        // 14 键全拼（11-20）停一下后也补，三种同双拼；输入是合并键的大写代表字母（QETUOADGJZCB），l、m 单独。
-        val merged14 = profile.scheme == com.kingzcheung.xime.settings.InputScheme.PINYIN &&
-            profile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.MERGED
+        val encoding = com.kingzcheung.xime.settings.InputEncodingResolver.resolve(profile, ui.currentSchemaId)
+        val exactLetterLayout = encoding.protocol == com.kingzcheung.xime.settings.InputEncodingProtocol.EXACT_LETTERS
+        // 内置 14 键全拼与 14 键双拼均挂载了停顿整句补算与 t9_rerank 神经重排；自建异构合并键不误套固定 14 键白名单。
+        val merged14 = (profile.scheme == com.kingzcheung.xime.settings.InputScheme.PINYIN || doublePinyin) &&
+            encoding.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
         if (ascii || !service.isChineseMode || !state.isComposing || state.hasPrevPage ||
             profile.language != InputLanguage.CHINESE ||
             (profile.scheme != com.kingzcheung.xime.settings.InputScheme.PINYIN && !doublePinyin) ||
-            (profile.layout.kind != com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC && !merged14 &&
-                !(doublePinyin && singleLetterKeys(profile.layout))) ||
+            (!exactLetterLayout && !merged14) ||
             profile.mode != com.kingzcheung.xime.settings.InputMode.KEYBOARD ||
-            state.inputText.length !in 4..80 || !pauseInputLetters(state.inputText, merged14, allowSeparator = doublePinyin)) return
-        // 停顿后只补漏键和打反两种读法（双拼、14 键还有多键）：都关了就不再算一遍（引擎也不查，这里省掉这次调用）。
-        // 14 键全拼和 26 键双拼停一下后引擎还要拿词组模型拼的整句和首选比一次（方案里的 t9/model_sentences_on_pause），纠错都关了也要算。
-        if (!merged14 && !doublePinyin && !pauseLookupWanted(doublePinyin || merged14, SettingsPreferences.getPrefsPublic(service).getBoolean("neighbor_correction", true)) {
-                com.kingzcheung.xime.settings.SpellingPatches.typo(service, it)
-            }) return
+            state.inputText.length !in 4..80 || !pauseInputLetters(state.inputText, encoding, allowSeparator = doublePinyin)) return
+        // 26 键全拼/双拼与内置 14 键全拼/双拼均配置了停顿整句补算（t9/model_sentences_on_pause）与树注意力重排（t9/sentence_model），
+        // 即使关闭纠错开关仍需触发停顿补算（底层若未安装模型或无规则会直接零开销返回）。
         val length = state.inputText.length
         omissionJob = service.serviceScope.launch(Dispatchers.Main.immediate) {
             // 停顿按自己的打字节奏算，打字途中不补算；补算占着引擎时退格和下一键都得等（见 OmissionPause）。
@@ -249,7 +253,9 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 return@launch
             var elapsedMs = -1L
             val changed = withContext(service.keyProcessingDispatcher) {
-                if (service.rimeEngine.hasLockedPinyinSyllables()) return@withContext false
+                if (service.inputCommands.hasPendingCommands || service.rimeEngine.hasLockedPinyinSyllables()) {
+                    return@withContext false
+                }
                 val started = android.os.SystemClock.uptimeMillis()
                 service.rimeEngine.refineOmission(state.engineRevision).also {
                     elapsedMs = android.os.SystemClock.uptimeMillis() - started
@@ -260,28 +266,167 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 if (KeyLatencyProbe.enabled) android.util.Log.d(KeyLatencyProbe.TAG, "refine len=$length ms=$elapsedMs changed=$changed")
             }
             if (changed && service.uiState.value.inputSessionId == ui.inputSessionId &&
-                service.candidateState.value.engineRevision == state.engineRevision) {
+                service.candidateState.value.engineRevision == state.engineRevision &&
+                !service.inputCommands.hasPendingCommands) {
                 omissionRevision = state.engineRevision + 1
                 service.updateUI()
             }
         }
     }
 
-    internal fun applyComposition(
-        composition: com.kingzcheung.xime.rime.RimeComposition,
-        pluginActions: List<CandidateAction> = emptyList(),
-        t9PluginInjections: List<T9CandidateInjection> = emptyList(),
-    ) {
-        if (suppressFieldComposition()) return
-        val inputText = composition.input
-        val codeInInputBox = TerminalEditor.inputTextLocation(service) == SettingsPreferences.INPUT_TEXT_INPUT_BOX
-        val preeditText = service.japaneseInputController.normalizePreedit(inputText, composition.preedit)
-        val candidatesWithComments = composition.candidates.toList()
-        val isAsciiMode = composition.isAsciiMode
-        val hasNextPage = composition.hasNextPage
-        val hasPrevPage = composition.hasPrevPage
+    private data class CompositionSnapshotInput(
+        val inputText: String,
+        val rawPreedit: String,
+        val candidates: List<com.kingzcheung.xime.rime.RimeCandidate>,
+        val isAsciiMode: Boolean,
+        val hasNextPage: Boolean,
+        val hasPrevPage: Boolean,
+        val engineRevision: Long,
+        val traceEventId: Int?,
+        val pluginActions: List<CandidateAction>,
+        val t9PluginInjections: List<T9CandidateInjection>,
+        val includeT9Actions: Boolean,
+        val writeAsciiModeToUiState: Boolean,
+        val collapseEmptyCandidatePage: Boolean,
+        val updateInputBoxComposition: Boolean,
+        val preserveInlineCaret: Boolean,
+        val forceResetInlineCaret: Boolean,
+    )
 
-        val pendingEnglish = service.candidateState.value.pendingEnglishText
+    private data class PublishedDisplay(
+        val displayText: String,
+        val candidates: List<String>,
+        val comments: List<String>,
+        val actions: List<CandidateAction>,
+        val isComposing: Boolean,
+    )
+
+    private fun resolvePublishedDisplay(
+        inputText: String,
+        preeditText: String,
+        candidatesWithComments: List<com.kingzcheung.xime.rime.RimeCandidate>,
+        filteredTexts: List<String>,
+        filteredComments: List<String>,
+        isT9Schema: Boolean,
+        pluginActions: List<CandidateAction>,
+        t9PluginInjections: List<T9CandidateInjection>,
+        includeT9Actions: Boolean,
+    ): PublishedDisplay {
+        if (!isT9Schema) {
+            // 非 T9 方案：preeditText 用引擎回显（带音节分隔符，如全拼 ni'hao）供候选栏展示；
+            // inputText 保留原始键入串（无分隔）——空格/切模式等提交路径会把它直接上屏，
+            // 不能混入回显字符。
+            return PublishedDisplay(
+                displayText = preeditText.ifEmpty { inputText },
+                candidates = filteredTexts,
+                comments = filteredComments,
+                actions = pluginActions,
+                isComposing = inputText.isNotEmpty(),
+            )
+        }
+        // T9 编码显示永不回退原始数字 input：preedit 缺失，或含未转换数字
+        //（合成切不出词时引擎把原始输入当编码回退，如全拼+简拼混合态）时，
+        // 仅在上一帧归属同一会话且同一方案时才保留上一帧字母编码，防止跨方案借用旧编码。
+        val ui = service.uiState.value
+        val owner = ui.inputSessionId to ui.currentSchemaId
+        val previous = service.candidateState.value
+        val rawPreedit = com.kingzcheung.xime.rime.t9RawPreedit(
+            preeditText,
+            inputText,
+            previous.preeditText,
+            previous.isComposing,
+            t9PreeditOwner == owner,
+        )
+        t9PreeditOwner = if (inputText.isEmpty()) null else owner
+        if (inputText.isNotEmpty() && preeditText.any { it.isDigit() }) {
+            t9DigitPreeditLog.note(
+                inputText.length,
+                preeditText.count { it.isDigit() },
+                candidatesWithComments.size,
+                candidatesWithComments.firstOrNull()?.comment?.count { it != ' ' && it != '\'' } ?: 0,
+                rawPreedit.isNotEmpty(),
+            )
+        }
+        FileLogger.i(XimeInputMethodService.TAG) {
+            "T9 display: enginePreedit='$preeditText' rawPreedit='$rawPreedit' input='$inputText' partials=${service.t9PartialSegments.size}"
+        }
+        // preedit 转换由 C++ t9_filter 完成，Kotlin 侧直接使用引擎输出的 preedit
+        val display = buildT9DisplayState(
+            service.t9PartialSegments.map { it.text },
+            rawPreedit,
+            inputText,
+            filteredTexts,
+            filteredComments,
+        )
+        if (!includeT9Actions && t9PluginInjections.isEmpty()) {
+            return PublishedDisplay(
+                displayText = display.displayText,
+                candidates = display.displayCandidates,
+                comments = display.displayComments,
+                actions = emptyList(),
+                isComposing = display.isComposing,
+            )
+        }
+        // T9 插件候选按引擎锚点插入（transformForT9 已把插件输出顺序折叠为
+        // anchorEngineIndex；编码命中→锚 0→第二候选位，内容命中→跟随对应候选；
+        // 无锚点追加末尾）。引擎段 actions 用平行 index 引用（T9 点击走引擎分支，
+        // 不实际消费 engineIndex，仅用于插件候选分流）
+        val baseCands = display.displayCandidates
+        val baseComments = display.displayComments
+        val byAnchor = t9PluginInjections.filter { it.contactName == null && it.glideInput == null }
+            .groupBy { it.anchorEngineIndex }
+        val mergedCands = ArrayList<String>(baseCands.size + t9PluginInjections.size)
+        val mergedComments = ArrayList<String>(mergedCands.size)
+        val mergedActions = ArrayList<CandidateAction>(mergedCands.size)
+        for ((idx, cand) in baseCands.withIndex()) {
+            byAnchor[idx]?.forEach { inj ->
+                mergedCands.add(inj.snapshot.text)
+                mergedComments.add(inj.snapshot.comment)
+                mergedActions.add(CandidateAction.plugin(inj.snapshot.text))
+            }
+            mergedCands.add(cand)
+            mergedComments.add(baseComments.getOrElse(idx) { "" })
+            mergedActions.add(CandidateAction.engine(idx))
+        }
+        byAnchor[null]?.forEach { inj ->
+            mergedCands.add(inj.snapshot.text)
+            mergedComments.add(inj.snapshot.comment)
+            mergedActions.add(CandidateAction.plugin(inj.snapshot.text))
+        }
+        // 九键滑行的备选（#214）：插在首选之后；已经分段上屏了一部分时不给（这一笔已不是整个组合）。
+        if (service.t9PartialSegments.isEmpty() && mergedCands.isNotEmpty()) {
+            val glide = t9PluginInjections.filter { it.glideInput != null && it.snapshot.text !in mergedCands }
+            glide.forEachIndexed { i, inj ->
+                mergedCands.add(1 + i, inj.snapshot.text)
+                mergedComments.add(1 + i, inj.snapshot.comment)
+                mergedActions.add(1 + i, CandidateAction.glide(inj.snapshot.text, inj.glideInput!!))
+            }
+        }
+        // 通讯录的人名、号码（不学习）：已经分段上屏了一部分时不给，免得只上屏名字丢了前面的字。
+        val contacts = if (service.t9PartialSegments.isNotEmpty()) emptyList() else t9PluginInjections.mapNotNull { inj ->
+            inj.contactName?.let { com.kingzcheung.xime.contacts.ContactItem(inj.snapshot.text, inj.snapshot.comment, it) }
+        }
+        val rows = com.kingzcheung.xime.contacts.ContactCandidates.merge(
+            com.kingzcheung.xime.contacts.CandidateRows(mergedCands, mergedComments, mergedActions),
+            contacts,
+        )
+        return PublishedDisplay(
+            displayText = display.displayText,
+            candidates = rows.texts,
+            comments = rows.comments,
+            actions = rows.actions,
+            isComposing = display.isComposing,
+        )
+    }
+
+    private fun publishCompositionSnapshot(snapshot: CompositionSnapshotInput) {
+        if (suppressFieldComposition()) return
+        val inputText = snapshot.inputText
+        val isAsciiMode = snapshot.isAsciiMode
+        val candidatesWithComments = snapshot.candidates
+        val preeditText = service.japaneseInputController.normalizePreedit(inputText, snapshot.rawPreedit)
+        val previousState = service.candidateState.value
+        val pendingEnglish = previousState.pendingEnglishText
 
         val (filteredTexts, filteredComments) = if (isAsciiMode) {
             val filtered = candidatesWithComments.filterNot { candidate ->
@@ -292,158 +437,126 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             candidatesWithComments.map { it.text } to candidatesWithComments.map { it.comment }
         }
 
-        val isT9Schema = isT9Schema(service.uiState.value.currentSchemaId)
-        // T9 候选词过滤：根据左侧选择历史过滤不匹配的候选词
-        val (t9FilteredTexts, t9FilteredComments) = if (isT9Schema) {
-            service.keyboardCallbacks?.onFilterT9Candidates?.invoke(filteredTexts, filteredComments)
-                ?: (filteredTexts to filteredComments)
-        } else {
-            filteredTexts to filteredComments
-        }
-        var displayText: String
-        val displayCandidates: List<String>
-        val displayComments: List<String>
-        val isComposing: Boolean
-        var t9CandidateActions: List<CandidateAction> = emptyList()
-        if (isT9Schema) {
-            // T9 编码显示永不回退原始数字 input：preedit 缺失，或含未转换数字
-            //（合成切不出词时引擎把原始输入当编码回退，如全拼+简拼混合态）时，
-            // 保留上一帧字母编码，用户看到的编码必须是字母
-            val ui = service.uiState.value
-            val owner = ui.inputSessionId to ui.currentSchemaId
-            val previous = service.candidateState.value
-            val rawPreedit = com.kingzcheung.xime.rime.t9RawPreedit(preeditText, inputText,
-                previous.preeditText, previous.isComposing, t9PreeditOwner == owner)
-            t9PreeditOwner = if (inputText.isEmpty()) null else owner
-            if (inputText.isNotEmpty() && preeditText.any { it.isDigit() }) t9DigitPreeditLog.note(
-                inputText.length, preeditText.count { it.isDigit() }, candidatesWithComments.size,
-                candidatesWithComments.firstOrNull()?.comment?.count { it != ' ' && it != '\'' } ?: 0,
-                rawPreedit.isNotEmpty())
-            FileLogger.i(XimeInputMethodService.TAG) {
-                "T9 display: enginePreedit='$preeditText' rawPreedit='$rawPreedit' input='$inputText' partials=${service.t9PartialSegments.size}"
-            }
-            // preedit 转换由 C++ t9_filter 完成，Kotlin 侧直接使用引擎输出的 preedit
-            val display = buildT9DisplayState(
-                service.t9PartialSegments.map { it.text }, rawPreedit, inputText, t9FilteredTexts, t9FilteredComments
-            )
-            displayText = display.displayText
-            // T9 插件候选按引擎锚点插入（transformForT9 已把插件输出顺序折叠为
-            // anchorEngineIndex；编码命中→锚 0→第二候选位，内容命中→跟随对应候选；
-            // 无锚点追加末尾）。引擎段 actions 用平行 index 引用（T9 点击走引擎分支，
-            // 不实际消费 engineIndex，仅用于插件候选分流）
-            val baseCands = display.displayCandidates
-            val baseComments = display.displayComments
-            val byAnchor = t9PluginInjections.filter { it.contactName == null && it.glideInput == null }.groupBy { it.anchorEngineIndex }
-            val mergedCands = ArrayList<String>(baseCands.size + t9PluginInjections.size)
-            val mergedComments = ArrayList<String>(mergedCands.size)
-            val mergedActions = ArrayList<CandidateAction>(mergedCands.size)
-            for ((idx, cand) in baseCands.withIndex()) {
-                byAnchor[idx]?.forEach { inj ->
-                    mergedCands.add(inj.snapshot.text)
-                    mergedComments.add(inj.snapshot.comment)
-                    mergedActions.add(CandidateAction.plugin(inj.snapshot.text))
-                }
-                mergedCands.add(cand)
-                mergedComments.add(baseComments.getOrElse(idx) { "" })
-                mergedActions.add(CandidateAction.engine(idx))
-            }
-            byAnchor[null]?.forEach { inj ->
-                mergedCands.add(inj.snapshot.text)
-                mergedComments.add(inj.snapshot.comment)
-                mergedActions.add(CandidateAction.plugin(inj.snapshot.text))
-            }
-            // 九键滑行的备选（#214）：插在首选之后；已经分段上屏了一部分时不给（这一笔已不是整个组合）。
-            if (service.t9PartialSegments.isEmpty() && mergedCands.isNotEmpty()) {
-                val glide = t9PluginInjections.filter { it.glideInput != null && it.snapshot.text !in mergedCands }
-                glide.forEachIndexed { i, inj ->
-                    mergedCands.add(1 + i, inj.snapshot.text)
-                    mergedComments.add(1 + i, inj.snapshot.comment)
-                    mergedActions.add(1 + i, CandidateAction.glide(inj.snapshot.text, inj.glideInput!!))
-                }
-            }
-            // 通讯录的人名、号码（不学习）：已经分段上屏了一部分时不给，免得只上屏名字丢了前面的字。
-            val contacts = if (service.t9PartialSegments.isNotEmpty()) emptyList() else t9PluginInjections.mapNotNull { inj ->
-                inj.contactName?.let { com.kingzcheung.xime.contacts.ContactItem(inj.snapshot.text, inj.snapshot.comment, it) }
-            }
-            val rows = com.kingzcheung.xime.contacts.ContactCandidates.merge(
-                com.kingzcheung.xime.contacts.CandidateRows(mergedCands, mergedComments, mergedActions), contacts,
-            )
-            displayCandidates = rows.texts
-            displayComments = rows.comments
-            isComposing = display.isComposing
-            t9CandidateActions = rows.actions
-        } else {
-            // 非 T9 方案：preeditText 用引擎回显（带音节分隔符，如全拼 ni'hao）供候选栏展示；
-            // inputText 保留原始键入串（无分隔）——空格/切模式等提交路径会把它直接上屏，
-            // 不能混入回显字符。历史上曾整体用 input 规避自装双拼插件的展开编码显示，
-            // 代价是全拼丢失分隔符；现仅显示层恢复 librime 标准回显。
-            displayText = if (preeditText.isNotEmpty()) preeditText else inputText
-            displayCandidates = filteredTexts
-            displayComments = filteredComments
-            isComposing = inputText.isNotEmpty()
-        }
-
-        displayText = com.kingzcheung.xime.rime.editablePreeditText(displayText, service.uiState.value.currentSchemaId, isAsciiMode)
+        val currentSchemaId = service.uiState.value.currentSchemaId
+        val isT9Schema = isT9Schema(currentSchemaId)
+        val published = resolvePublishedDisplay(
+            inputText = inputText,
+            preeditText = preeditText,
+            candidatesWithComments = candidatesWithComments,
+            filteredTexts = filteredTexts,
+            filteredComments = filteredComments,
+            isT9Schema = isT9Schema,
+            pluginActions = snapshot.pluginActions,
+            t9PluginInjections = snapshot.t9PluginInjections,
+            includeT9Actions = snapshot.includeT9Actions,
+        )
+        val displayText = com.kingzcheung.xime.rime.editablePreeditText(
+            published.displayText,
+            currentSchemaId,
+            isAsciiMode,
+        )
         // 用户开始实际输入时，清除候选栏中残留的 inline suggestions
-        if (displayText.isNotEmpty() || displayCandidates.isNotEmpty()) {
+        if (displayText.isNotEmpty() || published.candidates.isNotEmpty()) {
             service.dismissInlineSuggestions()
         }
 
-        val glideRanges = syncGlideUnderlineRanges(if (isT9Schema) inputText else inputText, displayText, isComposing)
+        val glideRanges = syncGlideUnderlineRanges(inputText, displayText, published.isComposing)
         engineInput = inputText
-        service.candidateState.value = service.candidateState.value.copy(
-            traceEventId = composition.traceEventId,
-            engineRevision = composition.engineRevision,
+        val latestBeforeWrite = service.candidateState.value
+        val nextAssociations = if ((isAsciiMode || !service.isChineseMode) && pendingEnglish.isEmpty() &&
+            !EmailSuffixes.isSuggestionList(latestBeforeWrite.associationCandidates)
+        ) {
+            emptyList()
+        } else {
+            latestBeforeWrite.associationCandidates
+        }
+        service.candidateState.value = latestBeforeWrite.copy(
+            traceEventId = snapshot.traceEventId ?: latestBeforeWrite.traceEventId,
+            engineRevision = snapshot.engineRevision,
             // T9 保持合成显示态同源；非 T9 仅显示层用 preedit 回显，inputText 保留原始键入串
             inputText = if (isT9Schema) displayText else inputText,
             preeditText = displayText,
-            candidates = displayCandidates,
-            candidateComments = displayComments,
+            candidates = published.candidates,
+            candidateComments = published.comments,
             learnedCandidates = candidatesWithComments.filter { it.learned }.mapTo(HashSet()) { it.text },
             correctedCandidates = candidatesWithComments.filter { it.correction.isNotEmpty() }.associate { it.text to it.correction },
-            isComposing = isComposing,
+            isComposing = published.isComposing,
             glideUnderlineRanges = glideRanges,
-            // 刚打 @ 给的邮箱后缀（默认关）不是英文补全，跟着这次刷新留着。
-            associationCandidates = if ((isAsciiMode || !service.isChineseMode) && pendingEnglish.isEmpty() &&
-                !EmailSuffixes.isSuggestionList(service.candidateState.value.associationCandidates)) emptyList()
-                else service.candidateState.value.associationCandidates,
+            associationCandidates = nextAssociations,
             isShowingRecentClipboard = false,
-            hasNextPage = hasNextPage,
-            hasPrevPage = hasPrevPage,
-            // 候选词变换映射（全键盘 pluginActions / T9 平行 actions；防御空）
-            candidateActions = if (isT9Schema) t9CandidateActions else pluginActions
+            hasNextPage = snapshot.hasNextPage,
+            hasPrevPage = snapshot.hasPrevPage,
+            candidateActions = published.actions,
         )
-        if (isAsciiMode != service.uiState.value.isAsciiMode) {
+        if (snapshot.writeAsciiModeToUiState) {
+            service.uiState.value = service.uiState.value.copy(isAsciiMode = isAsciiMode)
+        } else if (isAsciiMode != service.uiState.value.isAsciiMode) {
             FileLogger.i(XimeInputMethodService.TAG, "applyComposition: ascii ${service.uiState.value.isAsciiMode}->$isAsciiMode")
         }
         // 展开态时刷新跨页全量候选并重置页码（编码已变化）
         scheduleOmission(isAsciiMode)
         service.refreshExpandedCandidates()
+        if (snapshot.collapseEmptyCandidatePage) {
+            // 候选展开页：编码删空（候选与联想均空）时自动收起，不留空页
+            service.maybeCollapseCandidatePage()
+        }
         // composing 快照 → 插件（input_changed 事件；T9 与候选栏同源显示态）
         service.pluginEvents.dispatchInputChanged(if (isT9Schema) displayText else inputText)
 
         if (pendingEnglish.isNotEmpty() && !service.isSecretEditor() && service.supportsEnglishCandidateReplace() &&
-            !EmailSuffixes.isSuggestionList(service.candidateState.value.associationCandidates)) {
+            !EmailSuffixes.isSuggestionList(service.candidateState.value.associationCandidates)
+        ) {
             service.keyRouter.requestEnglishCompletions(service.candidateState.value)
         }
 
-        if (codeInInputBox && !service.uiState.value.toolPanelInputFocused) {
-            val ic = service.currentInputConnection
-            if (isComposing && displayText.isNotEmpty()) {
-                showInputBoxComposition(ic, displayText)
-            } else {
-                service.endComposingInputBox()
-            }
+        // 在键盘自己的输入栏里打字（翻译栏等）：编码在栏里，不去动应用输入框（翻译栏写在那里的译文是组合区，
+        // 这里收尾会把它定下来，下一次译文就接在后面了）。
+        if (snapshot.updateInputBoxComposition && !service.uiState.value.inputTarget.isInternal) {
+            syncInputBoxComposition(
+                ic = service.currentInputConnection,
+                isComposing = published.isComposing,
+                displayText = displayText,
+                isT9Schema = isT9Schema,
+                preserveInlineCaret = snapshot.preserveInlineCaret,
+                forceCaretEnd = snapshot.forceResetInlineCaret,
+            )
         }
     }
 
-    /** 九键「下一项」换了高亮：输入框模式里的编码跟着换成高亮候选的拼音。 */
-    internal fun refreshInputBoxComposition() {
+    internal fun applyComposition(
+        composition: com.kingzcheung.xime.rime.RimeComposition,
+        pluginActions: List<CandidateAction> = emptyList(),
+        t9PluginInjections: List<T9CandidateInjection> = emptyList(),
+    ) = publishCompositionSnapshot(
+        CompositionSnapshotInput(
+            inputText = composition.input,
+            rawPreedit = composition.preedit,
+            candidates = composition.candidates.toList(),
+            isAsciiMode = composition.isAsciiMode,
+            hasNextPage = composition.hasNextPage,
+            hasPrevPage = composition.hasPrevPage,
+            engineRevision = composition.engineRevision,
+            traceEventId = composition.traceEventId,
+            pluginActions = pluginActions,
+            t9PluginInjections = t9PluginInjections,
+            includeT9Actions = true,
+            writeAsciiModeToUiState = false,
+            collapseEmptyCandidatePage = false,
+            updateInputBoxComposition = true,
+            preserveInlineCaret = true,
+            forceResetInlineCaret = false,
+        )
+    )
+
+    /** 九键「下一项」换了高亮或局部修改结束后：刷新输入框编码，必要时将光标强制归回编码尾部。 */
+    internal fun refreshInputBoxComposition(forceCaretEnd: Boolean = false) {
         if (TerminalEditor.inputTextLocation(service) != SettingsPreferences.INPUT_TEXT_INPUT_BOX ||
-            service.uiState.value.toolPanelInputFocused) return
+            service.uiState.value.inputTarget.isInternal) return
         val state = service.candidateState.value
         val text = state.shownPreedit(service.uiState.value.inputProfile)
-        if (state.isComposing && text.isNotEmpty()) showInputBoxComposition(service.currentInputConnection, text)
+        if (state.isComposing && text.isNotEmpty()) {
+            showInputBoxComposition(service.currentInputConnection, text, forceCaretEnd = forceCaretEnd)
+        }
     }
 
     /** 按字母记录输入来源（true = 滑行，false = 点按），用于给混合输入里的滑行片段精准加下划线。 */
@@ -489,36 +602,148 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         return sentenceCodeHighlight(text, 0, 0, ranges, errorRanges)
     }
 
+    /**
+     * 同步宿主输入框组合显示：
+     * - 「编码显示在输入框」开启时显示完整编码（含滑行下划线与纠错标红）；
+     * - 关闭「显示编码预览」时保持输入框不出现任何拼音字母，但在长句分步选词后将已选定的汉字前缀实时显示到输入框，
+     *   避免关编码用户看不到已选段；整句上屏或退格撤销时自动替换/清理，保留完整退格撤销与整句学习。
+     */
+    private fun syncInputBoxComposition(
+        ic: android.view.inputmethod.InputConnection?,
+        isComposing: Boolean,
+        displayText: String,
+        isT9Schema: Boolean,
+        forceCaretEnd: Boolean = false,
+        preserveInlineCaret: Boolean = false,
+    ) {
+        if (TerminalEditor.inputTextLocation(service) == SettingsPreferences.INPUT_TEXT_INPUT_BOX) {
+            if (isComposing && displayText.isNotEmpty()) {
+                showInputBoxComposition(
+                    ic,
+                    displayText,
+                    forceCaretEnd = forceCaretEnd,
+                    preserveInlineCaret = preserveInlineCaret,
+                )
+            } else {
+                service.endComposingInputBox()
+            }
+            return
+        }
+        if (!SettingsPreferences.showPreeditPreview(service) &&
+            !TerminalEditor.active &&
+            !TerminalEditor.voiceActive &&
+            !service.uiState.value.isRadicalLookupMode &&
+            !service.uiState.value.isAsciiMode
+        ) {
+            val confirmedPrefix = if (isComposing) {
+                if (isT9Schema) {
+                    service.t9PartialSegments.joinToString("") { it.text }
+                } else {
+                    extractConfirmedPreeditPrefix(displayText)
+                }
+            } else {
+                ""
+            }
+            if (confirmedPrefix.isNotEmpty()) {
+                showConfirmedPrefixInInputBox(ic, confirmedPrefix)
+            } else {
+                service.endComposingInputBox()
+            }
+        }
+    }
+
+    /** 关闭编码预览时仅把已选定的汉字前缀写入输入框组合区（纯文本，无下划线/标红），隐藏剩余拼音编码。 */
+    private fun showConfirmedPrefixInInputBox(ic: android.view.inputmethod.InputConnection?, confirmedPrefix: String) {
+        if (ic == null || service.uiState.value.inputTarget.isInternal) return
+        if (service.inlinePinyinText() == confirmedPrefix) return
+        if (ic.setComposingText(confirmedPrefix, 1)) service.markInputBoxComposing(confirmedPrefix)
+    }
+
     /** 在输入框模式向编辑器写入编码文本。 */
-    private fun showInputBoxComposition(ic: android.view.inputmethod.InputConnection?, displayText: String) {
+    private fun showInputBoxComposition(
+        ic: android.view.inputmethod.InputConnection?,
+        displayText: String,
+        forceCaretEnd: Boolean = false,
+        preserveInlineCaret: Boolean = false,
+    ) {
         // Android may detach the editor while a queued candidate snapshot is being delivered.
         if (ic == null) return
         // Typing into the keyboard's own field (clipboard search, tool panel, quick send): the pinyin
         // belongs there, never in the app behind it. 26-key search wrote it into the app's field and it
         // stayed after search closed (10-30 device check); all three callers pass through here.
         if (service.uiState.value.inputTarget.isInternal) return
-        if (service.keepInlineEditCaret(displayText)) return
+        if (!forceCaretEnd && service.keepInlineEditCaret(displayText)) return
+        // 停顿补算（scheduleOmission / updateUI）在编码中间编辑时刷新了新读音：
+        // 按键位映射保留原中间光标，防止光标突然被弹回编码末尾导致下一键打偏。
+        if (!forceCaretEnd && preserveInlineCaret && service.hasInlinePinyinCaretInside()) {
+            val previous = service.inlinePinyinText()
+            if (previous != null && previous != displayText) {
+                val mappedCaret = com.kingzcheung.xime.rime.mapCodeOffset(previous, displayText, service.inlinePinyinCaret())
+                showInputBoxCompositionWithCaret(ic, displayText, mappedCaret)
+                return
+            }
+        }
         // 第二参数为 1：光标相对编码起始偏移 1 个字符，使光标落在编码末尾，
         // 避免传 displayText.length 时被 AOSP 钳制到整段文本末尾（光标跑到最右边）。
         // 标记输入框存在 composing 区域：endComposingInputBox 仅在此标记下执行 setComposingText("") 清空，
         // 否则该调用会在光标处插入空串，光标处有选中文字时等于删除选区。
         val styled = styledInputBoxComposing(displayText, glideTracker.currentRanges())
-        if (ic.setComposingText(styled, 1)) service.markInputBoxComposing(displayText)
+        val prelocatedStart = if (forceCaretEnd && service.hasInlinePinyinCaretInside()) {
+            service.resolveInlineCompositionSpanStart()
+        } else {
+            null
+        }
+        if (prelocatedStart != null) {
+            ic.beginBatchEdit()
+            try {
+                if (ic.setComposingText(styled, 1)) {
+                    service.markInputBoxComposing(displayText)
+                    val endPos = prelocatedStart + displayText.length
+                    if (endPos >= 0) ic.setSelection(endPos, endPos)
+                }
+            } finally {
+                ic.endBatchEdit()
+            }
+        } else {
+            if (ic.setComposingText(styled, 1)) service.markInputBoxComposing(displayText)
+        }
     }
 
-    /** 写读音后把输入框光标挪到读音里第 [caret] 个字后面（setComposingText 只能把光标放在两头）；放进同一批编辑避免光标在末尾闪一下。 */
+    /** 写读音后把输入框光标挪到读音里第 [caret] 个字后面（setComposingText 只能把光标放在两头）；批前预定位起点再同批提交，兼顾无闪烁与缓冲型连接。 */
     private fun showInputBoxCompositionWithCaret(ic: android.view.inputmethod.InputConnection, text: String, caret: Int) {
         val styled = styledInputBoxComposing(text, glideTracker.currentRanges())
-        ic.beginBatchEdit()
-        try {
+        val prelocatedStart = service.resolveInlineCompositionSpanStart() ?: run {
+            if (service.inlinePinyinText() != null) null
+            else runCatching { ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0) }.getOrNull()
+                ?.takeIf { it.startOffset >= 0 && it.selectionStart >= 0 && it.selectionStart == it.selectionEnd }
+                ?.let { it.startOffset + it.selectionStart }
+        }
+        var written = false
+        var placed = false
+        if (prelocatedStart != null) {
+            ic.beginBatchEdit()
+            try {
+                if (!ic.setComposingText(styled, 1)) return
+                written = true
+                service.markInputBoxComposing(text)
+                val position = prelocatedStart + caret
+                if (position >= 0 && ic.setSelection(position, position)) {
+                    service.moveInlineCompositionCaret(caret)
+                    placed = true
+                }
+            } finally {
+                ic.endBatchEdit()
+            }
+        } else {
             if (!ic.setComposingText(styled, 1)) return
+            written = true
             service.markInputBoxComposing(text)
+        }
+        if (written && !placed) {
             val value = runCatching { ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0) }.getOrNull() ?: return
             if (value.startOffset < 0 || value.selectionStart != value.selectionEnd) return
             val position = value.startOffset + value.selectionStart - (text.length - caret)
             if (position >= 0 && ic.setSelection(position, position)) service.moveInlineCompositionCaret(caret)
-        } finally {
-            ic.endBatchEdit()
         }
     }
 
@@ -526,115 +751,27 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         result: com.kingzcheung.xime.rime.RimeProcessResult,
         pluginActions: List<CandidateAction> = emptyList(),
         updateInputBoxComposition: Boolean = true,
-    ) {
-        if (suppressFieldComposition()) return
-        val isAsciiMode = result.isAsciiMode
-        val candidatesWithComments = result.candidates
-        val preeditText = service.japaneseInputController.normalizePreedit(result.inputText, result.preeditText)
-
-        val pendingEnglish = service.candidateState.value.pendingEnglishText
-
-        val (filteredTexts, filteredComments) = if (isAsciiMode) {
-            val filtered = candidatesWithComments.filterNot { candidate ->
-                candidate.text.any { it.code in 0x4E00..0x9FFF }
-            }
-            filtered.map { it.text } to filtered.map { it.comment }
-        } else {
-            candidatesWithComments.map { it.text } to candidatesWithComments.map { it.comment }
-        }
-
-        // 非 T9 方案（如双拼）使用原始输入文本显示，
-        // 避免显示 rime speller 展开后的编码（如双拼 i → ch）
-        val isT9Schema = isT9Schema(service.uiState.value.currentSchemaId)
-        // T9 候选词过滤：根据左侧选择历史（全拼/简拼）过滤不匹配的候选词
-        val (t9FilteredTexts, t9FilteredComments) = if (isT9Schema) {
-            service.keyboardCallbacks?.onFilterT9Candidates?.invoke(filteredTexts, filteredComments)
-                ?: (filteredTexts to filteredComments)
-        } else {
-            filteredTexts to filteredComments
-        }
-        var displayText: String
-        val displayCandidates: List<String>
-        val displayComments: List<String>
-        val isComposing: Boolean
-        if (isT9Schema) {
-            // 同 applyComposition：T9 编码显示永不回退原始数字 input，
-            // preedit 缺失或含未转换数字时保留上一帧字母编码
-            val rawPreedit = when {
-                preeditText.isNotEmpty() && preeditText.none { it.isDigit() } -> preeditText
-                result.inputText.isEmpty() -> ""
-                else -> service.candidateState.value.preeditText
-            }
-            val display = buildT9DisplayState(
-                service.t9PartialSegments.map { it.text }, rawPreedit, result.inputText, t9FilteredTexts, t9FilteredComments
-            )
-            displayText = display.displayText
-            displayCandidates = display.displayCandidates
-            displayComments = display.displayComments
-            isComposing = display.isComposing
-        } else {
-            // 非 T9 方案：preeditText 用引擎回显（带音节分隔符，如全拼 ni'hao），空则回退 input；
-            // inputText 保留原始键入串供提交路径直接上屏（见 applyComposition 注释）。
-            displayText = if (preeditText.isNotEmpty()) preeditText else result.inputText
-            displayCandidates = filteredTexts
-            displayComments = filteredComments
-            isComposing = result.inputText.isNotEmpty()
-        }
-
-        displayText = com.kingzcheung.xime.rime.editablePreeditText(displayText, service.uiState.value.currentSchemaId, isAsciiMode)
-        // 用户开始实际输入时，清除候选栏中残留的 inline suggestions
-        if (displayText.isNotEmpty() || displayCandidates.isNotEmpty()) {
-            service.dismissInlineSuggestions()
-        }
-
-        val glideRanges = syncGlideUnderlineRanges(result.inputText, displayText, isComposing)
-        engineInput = result.inputText
-        service.candidateState.value = service.candidateState.value.copy(
-            engineRevision = result.engineRevision,
-            inputText = if (isT9Schema) displayText else result.inputText,
-            preeditText = displayText,
-            candidates = displayCandidates,
-            candidateComments = displayComments,
-            learnedCandidates = candidatesWithComments.filter { it.learned }.mapTo(HashSet()) { it.text },
-            correctedCandidates = candidatesWithComments.filter { it.correction.isNotEmpty() }.associate { it.text to it.correction },
-            isComposing = isComposing,
-            glideUnderlineRanges = glideRanges,
-            // 刚打 @ 给的邮箱后缀（默认关）不是英文补全，跟着这次刷新留着。
-            associationCandidates = if ((isAsciiMode || !service.isChineseMode) && pendingEnglish.isEmpty() &&
-                !EmailSuffixes.isSuggestionList(service.candidateState.value.associationCandidates)) emptyList()
-                else service.candidateState.value.associationCandidates,
-            isShowingRecentClipboard = false,
+        forceResetInlineCaret: Boolean = false,
+    ) = publishCompositionSnapshot(
+        CompositionSnapshotInput(
+            inputText = result.inputText,
+            rawPreedit = result.preeditText,
+            candidates = result.candidates.toList(),
+            isAsciiMode = result.isAsciiMode,
             hasNextPage = result.hasNextPage,
             hasPrevPage = result.hasPrevPage,
-            // 候选词变换映射（T9 不接入变换，防御清空；ascii 时调用方不产生 actions）
-            candidateActions = if (isT9Schema) emptyList() else pluginActions
+            engineRevision = result.engineRevision,
+            traceEventId = null,
+            pluginActions = pluginActions,
+            t9PluginInjections = emptyList(),
+            includeT9Actions = false,
+            writeAsciiModeToUiState = true,
+            collapseEmptyCandidatePage = true,
+            updateInputBoxComposition = updateInputBoxComposition,
+            preserveInlineCaret = false,
+            forceResetInlineCaret = forceResetInlineCaret,
         )
-        service.uiState.value = service.uiState.value.copy(isAsciiMode = isAsciiMode)
-        // 展开态时刷新跨页全量候选并重置页码（编码已变化）
-        scheduleOmission(isAsciiMode)
-        service.refreshExpandedCandidates()
-        // 候选展开页：编码删空（候选与联想均空）时自动收起，不留空页
-        service.maybeCollapseCandidatePage()
-        // composing 快照 → 插件（input_changed 事件；空编码表示本轮输入结束）
-        service.pluginEvents.dispatchInputChanged(if (isT9Schema) displayText else result.inputText)
-
-        if (pendingEnglish.isNotEmpty() && !service.isSecretEditor() && service.supportsEnglishCandidateReplace() &&
-            !EmailSuffixes.isSuggestionList(service.candidateState.value.associationCandidates)) {
-            service.keyRouter.requestEnglishCompletions(service.candidateState.value)
-        }
-
-        // 在键盘自己的输入栏里打字（翻译栏等）：编码在栏里，不去动应用输入框（翻译栏写在那里的译文是组合区，
-        // 这里收尾会把它定下来，下一次译文就接在后面了）。
-        if (updateInputBoxComposition && !service.uiState.value.toolPanelInputFocused &&
-            TerminalEditor.inputTextLocation(service) == SettingsPreferences.INPUT_TEXT_INPUT_BOX) {
-            val ic = service.currentInputConnection
-            if (isComposing && displayText.isNotEmpty()) {
-                showInputBoxComposition(ic, displayText)
-            } else {
-                service.endComposingInputBox()
-            }
-        }
-    }
+    )
 
     private val schemaRefreshRevision = java.util.concurrent.atomic.AtomicLong()
 
@@ -805,6 +942,12 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         if (!RimeEngine.isInitialized()) return false
         val prefs = SettingsPreferences.getPrefsPublic(service)
         val traditional = prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false)
+        // 繁体输出时学词、减学习按简体对词条（#698）。仅对词库是简体、靠 traditionalization 显示繁体的中文方案生效。
+        service.rimeEngine.learnAsSimplified = traditional &&
+            service.uiState.value.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+            scheme in setOf(
+                InputScheme.PINYIN, InputScheme.DOUBLE_PINYIN, InputScheme.WUBI, InputScheme.WUBI_PINYIN, InputScheme.STROKE,
+            )
         val chineseEnglishMode = KeyboardInputPreferences.normalizeChineseEnglishMode(
             prefs.getString(KeyboardInputPreferences.CHINESE_ENGLISH_CANDIDATES_KEY, KeyboardInputPreferences.CHINESE_ENGLISH_COMMON)
         )
@@ -940,6 +1083,32 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         return true
     }
 
+}
+
+/**
+ * 从 Rime 组合态 [preeditText] 开头提取已选定的非编码前缀（如 `我现在 qu chi fan` -> `我现在`）。
+ * 遇到拼音编码字符（ASCII 字母、分词符 `'`、双拼 `;`、`ü`）立即截断，确保关闭编码预览时绝不泄漏任何未选拼音字母；
+ * 若开头全是拼音或纯 ASCII 字符，返回空串。
+ */
+internal fun extractConfirmedPreeditPrefix(preeditText: String): String {
+    if (preeditText.isEmpty()) return ""
+    fun isCodeChar(ch: Char): Boolean =
+        ch in 'a'..'z' || ch in 'A'..'Z' || ch == '\'' || ch == ';' || ch == 'ü' || ch == 'Ü'
+    var end = 0
+    var hasNonAscii = false
+    while (end < preeditText.length) {
+        val ch = preeditText[end]
+        if (isCodeChar(ch)) break
+        if (ch.isWhitespace()) {
+            var look = end
+            while (look < preeditText.length && preeditText[look].isWhitespace()) look++
+            if (look < preeditText.length && isCodeChar(preeditText[look])) break
+        }
+        if (ch.code > 0x7F) hasNonAscii = true
+        end++
+    }
+    if (!hasNonAscii || end <= 0) return ""
+    return preeditText.substring(0, end).trimEnd()
 }
 
 /**

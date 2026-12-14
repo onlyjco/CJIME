@@ -28,8 +28,6 @@ class SettingsRoundTripTest {
     private val S = SettingsPreferences
     private val cases: List<Case<*>> = listOf(
         Case("底部圆角", true, false, S::setRoundedKeyboardBottom, S::roundedKeyboardBottom),
-        Case("顶部圆角", false, true, S::setRoundedKeyboardTop, S::roundedKeyboardTop),
-        Case("玻璃柔化顶部边缘", true, false, S::setGlassSoftTopEdge, S::glassSoftTopEdge),
         Case("液态玻璃", true, false, S::setGlassLiquid, S::glassLiquid),
         Case("液态玻璃强度", "strong", "strongest", S::setGlassLiquidStrength, S::glassLiquidStrength),
         Case("数字框自动数字键盘", false, true, S::setAutoNumberKeyboardEnabled, S::isAutoNumberKeyboardEnabled),
@@ -86,7 +84,7 @@ class SettingsRoundTripTest {
             spaceHold = SpaceHoldAction.VOICE_TOGGLE, cursorGesture = CursorGestureMode.KEYBOARD,
             cursorHoldSeconds = 0.5f, languageMenuHoldSeconds = 0.3f, symbolKeyHoldSeconds = 1.5f, candidateDragPercent = 30f, neighborCorrection = false,
             fourteenLetterSwipe = false, fourteenLetterSwipeDp = 30f, symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = 0.45f,
-            reverseSymbolSwipe = true, clearAllWhileComposing = true, clearBeforeCursorOnly = true, kanaDirectionHints = true, flickDirectionDisc = false, glideTyping = true,
+            reverseSymbolSwipe = true, clearAllWhileComposing = true, clearBeforeCursorOnly = true, flickDirectionDisc = false, glideTyping = true,
             t9FlickLetters = true, letterLongPressMenu = false,
             letterLongPressDefault = LetterLongPressDefault.TOP_CORNER, letterLongPressHideVowelAccents = true,
             cursorStepDp = 14f, cursorSwipeLines = 1.75f, keyTextScale = 1.3f, handwritingPauseSeconds = 0.8f,

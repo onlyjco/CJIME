@@ -27,6 +27,10 @@
         <intent>
             <action android:name="android.view.InputMethod" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
     <!-- 本应用组件统一使用全限定类名：applicationId（com.onlyjco.cjime）与 namespace
          （com.kingzcheung.xime）不同，相对类名的解析结果取决于 AGP 版本，
@@ -250,6 +254,11 @@
             android:name="com.kingzcheung.xime.service.AsrInferenceService"
             android:exported="false"
             android:process=":asr" />
+
+        <service
+            android:name="com.kingzcheung.xime.webdav.WebDavAutoBackupJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         
     </application>
 

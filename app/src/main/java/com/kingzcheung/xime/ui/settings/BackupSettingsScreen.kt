@@ -18,9 +18,12 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.twotone.ContentPaste
 import androidx.compose.material.icons.twotone.Download
+import androidx.compose.material.icons.twotone.MenuBook
+import androidx.compose.material.icons.twotone.Palette
 import androidx.compose.material.icons.twotone.Person
 import androidx.compose.material.icons.twotone.Sync
 import androidx.compose.material.icons.twotone.Upload
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,6 +80,14 @@ fun BackupSettingsContent(
     var importPkgPreview by remember { mutableStateOf<SkinImportPreview?>(null) }
     var pkgBusy by remember { mutableStateOf(false) }
     var pkgMessage by remember { mutableStateOf<String?>(null) }
+    var busyOp by remember { mutableStateOf<String?>(null) }
+    val busy = busyOp != null
+    var message by remember { mutableStateOf<String?>(null) }
+    val pendingImportState = remember { mutableStateOf<Pair<java.io.File, BackupManager.BackupArchivePreview>?>(null) }
+    var pendingImport by pendingImportState
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { BackupManager.discardStagedBackup(pendingImportState.value?.first) }
+    }
 
     val savePkgLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
@@ -118,28 +129,49 @@ fun BackupSettingsContent(
                 val res = withContext(Dispatchers.IO) {
                     StudioSkinPackageManager.inspectUri(context, uri)
                 }
-                pkgBusy = false
-                res.onSuccess { preview ->
+                if (res.isSuccess) {
+                    pkgBusy = false
+                    val preview = res.getOrThrow()
                     StudioSkinPackageManager.discardPreview(importPkgPreview)
                     importPkgPreview = preview
-                }.onFailure { err ->
-                    pkgMessage = "无法读取配置包：${err.message ?: "格式错误"}"
+                    return@launch
+                }
+                // 用户若在配置包入口误选了完整备份 ZIP，自动分流到完整备份恢复弹窗。
+                val backupRes = withContext(Dispatchers.IO) {
+                    BackupManager.stageBackup(context, uri).mapCatching { file ->
+                        try {
+                            file to BackupManager.inspectArchive(file)
+                        } catch (e: Throwable) {
+                            BackupManager.discardStagedBackup(file)
+                            throw e
+                        }
+                    }
+                }
+                pkgBusy = false
+                if (backupRes.isSuccess) {
+                    val staged = backupRes.getOrThrow()
+                    BackupManager.discardStagedBackup(pendingImport?.first)
+                    pendingImport = staged
+                    message = "已识别为「完整备份包」，请选择要恢复的项"
+                } else {
+                    val err = res.exceptionOrNull()
+                    pkgMessage = "无法读取配置包：${err?.message ?: "格式错误"}"
                     Toast.makeText(context, pkgMessage, Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
     // 和其他开关一样记住选择（以前只存在页面状态里，退出再进来就变回关）。
+    var includeAppearanceMedia by remember { mutableStateOf(BackupChoices.includeAppearanceMedia(context)) }
+    var includeCellDictionaries by remember { mutableStateOf(BackupChoices.includeCellDictionaries(context)) }
     var includePersonal by remember { mutableStateOf(BackupChoices.includePersonal(context)) }
     var includeClipboardHistory by remember { mutableStateOf(BackupChoices.includeClipboardHistory(context)) }
-    // 当前操作（"export"/"import"）：loading 只出现在触发它的按钮上，其余按钮仅禁用
-    var busyOp by remember { mutableStateOf<String?>(null) }
-    val busy = busyOp != null
-    var message by remember { mutableStateOf<String?>(null) }
-    val pendingImportState = remember { mutableStateOf<java.io.File?>(null) }
-    var pendingImport by pendingImportState
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { BackupManager.discardStagedBackup(pendingImportState.value) }
+    var localSizes by remember { mutableStateOf<BackupManager.BackupSizeSummary?>(null) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            BackupManager.cleanupStalePendingBackups(context.cacheDir)
+            localSizes = BackupManager.estimateLocalSizes(context.filesDir)
+        }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -148,12 +180,25 @@ fun BackupSettingsContent(
         if (uri == null) return@rememberLauncherForActivityResult
         busyOp = "export"
         message = null
+        val options = BackupManager.BackupOptions(
+            includeSettings = true,
+            includeAppearanceMedia = includeAppearanceMedia,
+            includeCellDictionaries = includeCellDictionaries,
+            includePersonal = includePersonal,
+            includeClipboard = true,
+            includeClipboardHistory = includeClipboardHistory,
+        )
         scope.launch {
-            val result = withContext(Dispatchers.IO) { BackupManager.exportTo(context, uri, includePersonal, includeClipboardHistory) }
+            val result = withContext(Dispatchers.IO) { BackupManager.exportTo(context, uri, options) }
             busyOp = null
             message = result.fold(
                 onSuccess = { report ->
-                    val base = "备份已导出" + if (includePersonal) "(含个人词库与学习数据)" else ""
+                    val extras = buildList {
+                        if (includeAppearanceMedia) add("皮肤字体音效")
+                        if (includeCellDictionaries) add("分类词库")
+                        if (includePersonal) add("个人词库与学习数据")
+                    }
+                    val base = "备份已导出" + if (extras.isNotEmpty()) "（含${extras.joinToString("、")}）" else "（精简设置包）"
                     if (report.clipboardWarning != null) "$base；${report.clipboardWarning}" else base
                 },
                 onFailure = { "导出失败：${it.message ?: "未知错误"}" }
@@ -168,70 +213,66 @@ fun BackupSettingsContent(
         busyOp = "import"
         message = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) { BackupManager.stageBackup(context, uri) }
+            val result = withContext(Dispatchers.IO) {
+                BackupManager.stageBackup(context, uri).mapCatching { file ->
+                    try {
+                        file to BackupManager.inspectArchive(file)
+                    } catch (e: Throwable) {
+                        BackupManager.discardStagedBackup(file)
+                        throw e
+                    }
+                }
+            }
+            if (result.isSuccess) {
+                busyOp = null
+                val staged = result.getOrThrow()
+                BackupManager.discardStagedBackup(pendingImport?.first)
+                pendingImport = staged
+                return@launch
+            }
+            // 用户若在完整备份恢复入口误选了皮肤/布局配置包 ZIP，自动识别并分流到配置包导入弹窗。
+            val skinPkgRes = withContext(Dispatchers.IO) {
+                StudioSkinPackageManager.inspectUri(context, uri)
+            }
             busyOp = null
-            result.fold(
-                onSuccess = { file ->
-                    BackupManager.discardStagedBackup(pendingImport)
-                    pendingImport = file
-                },
-                onFailure = { message = "无法导入：${it.message ?: "未知错误"}" }
-            )
+            if (skinPkgRes.isSuccess) {
+                val preview = skinPkgRes.getOrThrow()
+                StudioSkinPackageManager.discardPreview(importPkgPreview)
+                importPkgPreview = preview
+                message = "已识别为「皮肤与布局配置包」，请选择要套用的项"
+            } else {
+                val err = result.exceptionOrNull()
+                message = "无法导入：${err?.message ?: "未知错误"}"
+            }
         }
     }
 
-    pendingImport?.let { archiveFile ->
-        AlertDialog(
-            onDismissRequest = {
+    pendingImport?.let { (archiveFile, preview) ->
+        BackupRestoreSelectDialog(
+            archiveFile = archiveFile,
+            preview = preview,
+            onDismiss = {
                 BackupManager.discardStagedBackup(archiveFile)
                 pendingImport = null
             },
-            title = { Text("从备份恢复") },
-            text = { Text("备份里的设置和词库会覆盖现在的，剪贴板记录会合并。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingImport = null
-                    busyOp = "import"
-                    message = null
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) { BackupManager.importBackup(context, archiveFile) }
-                        busyOp = null
-                        message = result.fold(
-                            onSuccess = { report ->
-                                when (val clip = report.clipboardStatus) {
-                                    BackupManager.ClipboardRestoreStatus.Absent -> "恢复完成，设置已生效"
-                                    BackupManager.ClipboardRestoreStatus.TooLarge ->
-                                        "设置已恢复，但备份中的剪贴板数据过大未导入，请保留原备份"
-                                    is BackupManager.ClipboardRestoreStatus.Failed ->
-                                        "设置已恢复，但剪贴板恢复失败，请保留原备份"
-                                    is BackupManager.ClipboardRestoreStatus.Imported -> {
-                                        if (clip.notSaved == 0 && clip.trimmed == 0) {
-                                            if (clip.added > 0 || clip.existing > 0) {
-                                                "恢复完成，设置已生效（剪贴板新增 ${clip.added} 条，已有 ${clip.existing} 条）"
-                                            } else {
-                                                "恢复完成，设置已生效"
-                                            }
-                                        } else {
-                                            val extra = buildList {
-                                                if (clip.notSaved > 0) add("未保存 ${clip.notSaved} 条")
-                                                if (clip.trimmed > 0) add("超上限清理 ${clip.trimmed} 条")
-                                            }.joinToString("，")
-                                            "设置已恢复，但剪贴板部分记录未保存（新增 ${clip.added} 条，已有 ${clip.existing} 条，$extra），请保留原备份"
-                                        }
-                                    }
-                                }
-                            },
-                            onFailure = { "恢复失败：${it.message ?: "未知错误"}" }
-                        )
+            onConfirm = { restoreOptions ->
+                pendingImport = null
+                busyOp = "import"
+                message = null
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        BackupManager.importBackup(context, archiveFile, restoreOptions)
                     }
-                }) { Text("覆盖并恢复") }
+                    busyOp = null
+                    message = result.fold(
+                        onSuccess = { report ->
+                            onThemeChanged()
+                            formatBackupRestoreResult(report)
+                        },
+                        onFailure = { "恢复失败：${it.message ?: "未知错误"}" }
+                    )
+                }
             },
-            dismissButton = {
-                TextButton(onClick = {
-                    BackupManager.discardStagedBackup(archiveFile)
-                    pendingImport = null
-                }) { Text("取消") }
-            }
         )
     }
 
@@ -239,7 +280,7 @@ fun BackupSettingsContent(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
-                title = { Text("备份与配置包", modifier = Modifier.settingsSearchTitleAnchor("备份与恢复")) },
+                title = { Text("备份与配置包", modifier = Modifier.settingsSearchTitleAnchor("备份与配置包")) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -314,10 +355,27 @@ fun BackupSettingsContent(
             SettingsSection(
                 title = "整机备份与恢复（换机与完整迁移）",
                 content = {
+                    val mediaSizeText = localSizes?.let { "（约 ${formatBackupBytes(it.appearanceMediaBytes)}）" }.orEmpty()
+                    val cellSizeText = localSizes?.let { "（约 ${formatBackupBytes(it.cellDictionariesBytes)}）" }.orEmpty()
+                    val personalSizeText = localSizes?.let { "（约 ${formatBackupBytes(it.personalBytes)}）" }.orEmpty()
+                    SettingsToggleItem(
+                        icon = Icons.TwoTone.Palette,
+                        title = "包含皮肤、字体与按键音效",
+                        subtitle = "自定义皮肤贴图、已存槽位、字体文件与音效包$mediaSizeText，关闭可显著减小备份体积",
+                        checked = includeAppearanceMedia,
+                        onCheckedChange = { includeAppearanceMedia = it; BackupChoices.setIncludeAppearanceMedia(context, it) }
+                    )
+                    SettingsToggleItem(
+                        icon = Icons.TwoTone.MenuBook,
+                        title = "包含分类词库",
+                        subtitle = "已下载或导入的分类词库$cellSizeText",
+                        checked = includeCellDictionaries,
+                        onCheckedChange = { includeCellDictionaries = it; BackupChoices.setIncludeCellDictionaries(context, it) }
+                    )
                     SettingsToggleItem(
                         icon = Icons.TwoTone.Person,
                         title = "包含个人词库与学习数据",
-                        subtitle = "自造词、词频、个人词库及在线语音配置（含接口密钥，请注意妥善保管备份）",
+                        subtitle = "自造词、英文词库/固定词、词频及在线语音配置$personalSizeText（含接口密钥，请妥善保管）",
                         checked = includePersonal,
                         onCheckedChange = { includePersonal = it; BackupChoices.setIncludePersonal(context, it) }
                     )
@@ -329,7 +387,7 @@ fun BackupSettingsContent(
                         onCheckedChange = { includeClipboardHistory = it; BackupChoices.setIncludeClipboardHistory(context, it) }
                     )
                     Text(
-                        text = "总会备份设置、主题、布局、常用语、打字统计和固定的剪贴板记录；不含插件、离线模型、最近剪贴板图片与剪贴板密码。仅在勾选上方隐私数据时才带出在线语音密钥。",
+                        text = "基础设置（含悬浮语音键盘）、自定义布局、双拼与自定义辅助码、外部方案配置、打字统计、常用语与固定剪贴板总会导出（通常不到 1 MB）；不含插件、离线模型、外部方案本体、剪贴板图片与密码。上方开关同时作用于 WebDAV 云备份，导入时可再次按需勾选。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
@@ -505,4 +563,149 @@ internal object BackupChoices {
         com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).edit()
             .putBoolean(KEY_INCLUDE_CLIPBOARD_HISTORY, include).apply()
     }
+
+    const val KEY_INCLUDE_APPEARANCE_MEDIA = "backup_include_appearance_media"
+    fun includeAppearanceMedia(context: android.content.Context): Boolean =
+        com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_INCLUDE_APPEARANCE_MEDIA, true)
+    fun setIncludeAppearanceMedia(context: android.content.Context, include: Boolean) {
+        com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).edit()
+            .putBoolean(KEY_INCLUDE_APPEARANCE_MEDIA, include).apply()
+    }
+
+    const val KEY_INCLUDE_CELL_DICTIONARIES = "backup_include_cell_dictionaries"
+    fun includeCellDictionaries(context: android.content.Context): Boolean =
+        com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_INCLUDE_CELL_DICTIONARIES, true)
+    fun setIncludeCellDictionaries(context: android.content.Context, include: Boolean) {
+        com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).edit()
+            .putBoolean(KEY_INCLUDE_CELL_DICTIONARIES, include).apply()
+    }
+}
+
+@Composable
+internal fun BackupRestoreSelectDialog(
+    archiveFile: java.io.File,
+    preview: BackupManager.BackupArchivePreview,
+    title: String = "选择要恢复的内容",
+    onDismiss: () -> Unit,
+    onConfirm: (BackupManager.BackupOptions) -> Unit,
+) {
+    var restoreSettings by remember(archiveFile) { mutableStateOf(preview.hasSettings) }
+    var restoreMedia by remember(archiveFile) { mutableStateOf(preview.hasAppearanceMedia) }
+    var restoreCells by remember(archiveFile) { mutableStateOf(preview.hasCellDictionaries) }
+    var restorePersonal by remember(archiveFile) { mutableStateOf(preview.hasPersonal) }
+    var restoreClipboard by remember(archiveFile) { mutableStateOf(preview.hasClipboard) }
+    val anythingSelected = (preview.hasSettings && restoreSettings) ||
+        (preview.hasAppearanceMedia && restoreMedia) ||
+        (preview.hasCellDictionaries && restoreCells) ||
+        (preview.hasPersonal && restorePersonal) ||
+        (preview.hasClipboard && restoreClipboard)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "勾选的项目将覆盖本机对应数据，未勾选的项目保持现状；剪贴板历史按合并导入，常用语随剪贴板模块恢复。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (preview.hasSettings) {
+                    ImportOptionCheckRow(
+                        label = "基础设置与布局（${formatBackupBytes(preview.settingsBytes)}）",
+                        checked = restoreSettings,
+                        onCheckedChange = { restoreSettings = it },
+                    )
+                }
+                if (preview.hasAppearanceMedia) {
+                    ImportOptionCheckRow(
+                        label = "皮肤、字体与按键音效（${formatBackupBytes(preview.appearanceMediaBytes)}）",
+                        checked = restoreMedia,
+                        onCheckedChange = { restoreMedia = it },
+                    )
+                }
+                if (preview.hasCellDictionaries) {
+                    ImportOptionCheckRow(
+                        label = "分类词库（${formatBackupBytes(preview.cellDictionariesBytes)}）",
+                        checked = restoreCells,
+                        onCheckedChange = { restoreCells = it },
+                    )
+                }
+                if (preview.hasPersonal) {
+                    ImportOptionCheckRow(
+                        label = "个人词库与学习数据（${formatBackupBytes(preview.personalBytes)}）",
+                        checked = restorePersonal,
+                        onCheckedChange = { restorePersonal = it },
+                    )
+                }
+                if (preview.hasClipboard) {
+                    ImportOptionCheckRow(
+                        label = "剪贴板与常用语（${formatBackupBytes(preview.clipboardBytes)}）",
+                        checked = restoreClipboard,
+                        onCheckedChange = { restoreClipboard = it },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = anythingSelected,
+                onClick = {
+                    onConfirm(
+                        BackupManager.BackupOptions(
+                            includeSettings = restoreSettings,
+                            includeAppearanceMedia = restoreMedia,
+                            includeCellDictionaries = restoreCells,
+                            includePersonal = restorePersonal,
+                            includeClipboard = restoreClipboard,
+                        )
+                    )
+                },
+            ) { Text("覆盖并恢复") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+internal fun formatBackupRestoreResult(report: BackupManager.BackupImportReport): String =
+    when (val clip = report.clipboardStatus) {
+        BackupManager.ClipboardRestoreStatus.Absent -> "恢复完成，已选项已生效"
+        BackupManager.ClipboardRestoreStatus.TooLarge ->
+            "恢复完成，但备份中的剪贴板数据过大未导入，请保留原备份"
+        is BackupManager.ClipboardRestoreStatus.Failed ->
+            "恢复完成，但剪贴板恢复失败，请保留原备份"
+        is BackupManager.ClipboardRestoreStatus.Imported -> {
+            if (clip.notSaved == 0 && clip.trimmed == 0) {
+                if (clip.added > 0 || clip.existing > 0) {
+                    "恢复完成，已选项已生效（剪贴板新增 ${clip.added} 条，已有 ${clip.existing} 条）"
+                } else {
+                    "恢复完成，已选项已生效"
+                }
+            } else {
+                val extra = buildList {
+                    if (clip.notSaved > 0) add("未保存 ${clip.notSaved} 条")
+                    if (clip.trimmed > 0) add("超上限清理 ${clip.trimmed} 条")
+                }.joinToString("，")
+                "恢复完成，但剪贴板部分记录未保存（新增 ${clip.added} 条，已有 ${clip.existing} 条，$extra），请保留原备份"
+            }
+        }
+    }
+
+@Composable
+private fun ImportOptionCheckRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    }
+}
+
+internal fun formatBackupBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+    bytes > 0L -> "$bytes B"
+    else -> "0 KB"
 }

@@ -312,6 +312,7 @@ fun EmojiKeyboardLayout(
                                     KaomojiGrid(
                                         faces = faces,
                                         textColor = textColor,
+                                        backgroundColor = backgroundColor,
                                         onPick = { face ->
                                             recordRecentKaomoji(face)
                                             onEmojiSelect(face)
@@ -323,15 +324,25 @@ fun EmojiKeyboardLayout(
                     }
 
                     // 底部二级分类滑动条：复用符号键盘的圆角底槽 + 选中底色 + 底部指示条款式
-                    Box(
+                    val tabScrollHintTouch = rememberScrollHintTouchState()
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .padding(scaledKeyVisualPadding())
                             .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-                            .background(categoryColor),
+                            .background(categoryColor)
+                            .observeScrollHintTouch(tabScrollHintTouch),
                         contentAlignment = Alignment.CenterStart,
                     ) {
+                        val emojiSizeScale = KeyboardInputPreferences.normalizeEmojiSizeScale(
+                            LocalKeyboardInputPreferences.current.emojiSizeScale
+                        )
+                        val tabSlotLimitDp = minOf(maxHeight.value, cellWidth.value).coerceAtLeast(24f)
+                        val emojiTabIconSp = (18f * emojiSizeScale)
+                            .coerceIn(13f, (tabSlotLimitDp * 0.74f).coerceAtLeast(22f))
+                        val pluginTabIconDp = (22f * emojiSizeScale)
+                            .coerceIn(16f, (tabSlotLimitDp * 0.78f).coerceAtLeast(24f))
                         when (section) {
                             ExpressionSection.EMOJI -> {
                                 LazyRow(
@@ -366,7 +377,7 @@ fun EmojiKeyboardLayout(
                                             ) {
                                                 AsyncImage(
                                                     asset, category.name,
-                                                    Modifier.size(22.dp),
+                                                    Modifier.size(pluginTabIconDp.dp),
                                                     contentScale = ContentScale.Fit,
                                                 )
                                                 if (isSelected) Box(
@@ -375,6 +386,7 @@ fun EmojiKeyboardLayout(
                                                 )
                                             }
                                         } else {
+                                            val isEmojiIconTab = !isRecent && !(category.isPlugin && samePlugin)
                                             SymbolCategoryTab(
                                                 name = label,
                                                 isSelected = isSelected,
@@ -389,9 +401,10 @@ fun EmojiKeyboardLayout(
                                                 fontSize = when {
                                                     isRecent -> 15.sp
                                                     category.isPlugin && samePlugin -> 14.sp
-                                                    else -> 18.sp
+                                                    else -> emojiTabIconSp.sp
                                                 },
                                                 description = category.name,
+                                                tightVerticalBounds = isEmojiIconTab,
                                                 modifier = Modifier
                                                     .widthIn(min = cellWidth)
                                                     .fillMaxHeight()
@@ -420,6 +433,7 @@ fun EmojiKeyboardLayout(
                                             backgroundColor = Color.Transparent,
                                             textColor = textColor,
                                             selectedBackgroundColor = textColor.copy(alpha = 0.12f),
+                                            showIndicator = false,
                                             fontSize = 15.sp,
                                             modifier = Modifier
                                                 .width(cellWidth)
@@ -440,6 +454,7 @@ fun EmojiKeyboardLayout(
                                             backgroundColor = Color.Transparent,
                                             textColor = textColor,
                                             selectedBackgroundColor = textColor.copy(alpha = 0.12f),
+                                            showIndicator = false,
                                             fontSize = 15.sp,
                                             modifier = Modifier
                                                 .width(cellWidth)
@@ -450,6 +465,20 @@ fun EmojiKeyboardLayout(
                                 }
                             }
                         }
+                        val activeTabList = if (section == ExpressionSection.EMOJI) emojiTabList else kaomojiTabList
+                        val totalTabCount = if (section == ExpressionSection.EMOJI) emojiCategories.size else kaomojiCategories.size + 1
+                        HorizontalScrollEdgeHints(
+                            canScrollBackward = activeTabList.canScrollBackward,
+                            canScrollForward = activeTabList.canScrollForward,
+                            fadeColor = backgroundColor,
+                            textColor = textColor,
+                            pageKey = section,
+                            layoutReady = activeTabList.layoutInfo.totalItemsCount > 0,
+                            initialCanScrollBackward = activeTabList.firstVisibleItemIndex > 0,
+                            initialCanScrollForward = totalTabCount > leftWeight,
+                            listState = activeTabList,
+                            touchState = tabScrollHintTouch,
+                        )
                     }
                 }
 
@@ -577,80 +606,132 @@ private fun EmojiCategoryPage(
     val context = LocalContext.current
     val pluginItems = category.emojiItems
     if (category.isPlugin && pluginItems != null) {
-        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
-            val grid = emojiGridGeometry(maxWidth.value, maxHeight.value)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val contentWidthDp = (maxWidth.value - 8f).coerceAtLeast(1f)
+            val grid = emojiGridGeometry(contentWidthDp, maxHeight.value)
             val hasImages = pluginItems.any { it.imageUrl != null }
             val columns = if (category.layoutColumns > 0) category.layoutColumns
-                else if (hasImages) (maxWidth.value / 64f).toInt().coerceAtLeast(1) else grid.columns
+                else if (hasImages) (contentWidthDp / 64f).toInt().coerceAtLeast(1) else grid.columns
             val itemHeight = if (category.layoutItemHeightDp > 0) category.layoutItemHeightDp
                 else if (hasImages) 60 else 40
+            val viewportHeightDp = maxHeight.value
             val rows = remember(pluginItems, columns) { pluginItems.chunked(columns) }
-            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (hasImages) 6.dp else 2.dp)) {
-                items(rows, key = { it.firstOrNull()?.id ?: it.hashCode() }) { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEach { item ->
-                            PluginEmojiButton(item, onClick = {
-                                val imageUrl = item.imageUrl
-                                when {
-                                    imageUrl != null && onImageEmojiSelect != null -> onImageEmojiSelect(imageUrl)
-                                    imageUrl != null -> {
-                                        val success = clipboardManager.copyImageToSystemClipboard(imageUrl, item.text)
-                                        Toast.makeText(context, if (success) "已复制表情，可粘贴发送" else "复制失败", Toast.LENGTH_SHORT).show()
+            val pluginListState = rememberLazyListState()
+            val pluginScrollHintTouch = rememberScrollHintTouchState()
+            Box(Modifier.fillMaxSize().observeScrollHintTouch(pluginScrollHintTouch)) {
+                LazyColumn(
+                    state = pluginListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (hasImages) 6.dp else 2.dp),
+                ) {
+                    items(rows, key = { it.firstOrNull()?.id ?: it.hashCode() }) { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { item ->
+                                PluginEmojiButton(item, onClick = {
+                                    val imageUrl = item.imageUrl
+                                    when {
+                                        imageUrl != null && onImageEmojiSelect != null -> onImageEmojiSelect(imageUrl)
+                                        imageUrl != null -> {
+                                            val success = clipboardManager.copyImageToSystemClipboard(imageUrl, item.text)
+                                            Toast.makeText(context, if (success) "已复制表情，可粘贴发送" else "复制失败", Toast.LENGTH_SHORT).show()
+                                        }
+                                        else -> onPluginTextPick(item.insertText ?: item.text)
                                     }
-                                    else -> onPluginTextPick(item.insertText ?: item.text)
-                                }
-                            }, defaultHeightDp = itemHeight, backgroundColor = backgroundColor,
-                                textColor = textColor, modifier = Modifier.weight(1f))
+                                }, defaultHeightDp = itemHeight, backgroundColor = backgroundColor,
+                                    textColor = textColor, modifier = Modifier.weight(1f))
+                            }
+                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                         }
-                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
+                VerticalScrollEdgeHints(
+                    canScrollBackward = pluginListState.canScrollBackward,
+                    canScrollForward = pluginListState.canScrollForward,
+                    fadeColor = backgroundColor,
+                    textColor = textColor,
+                    pageKey = category.name,
+                    layoutReady = pluginListState.layoutInfo.totalItemsCount > 0,
+                    initialCanScrollForward = rows.size * (itemHeight + if (hasImages) 6 else 2) > viewportHeightDp + 1f,
+                    listState = pluginListState,
+                    touchState = pluginScrollHintTouch,
+                )
             }
         }
     } else if (category.emojis.isEmpty()) {
         PanelEmptyHint("暂无表情记录", textColor, Modifier.fillMaxSize())
     } else {
-        EmojiGridContent(category.emojis, panelCoords, onEmojiPick, onOpenTonePicker)
+        EmojiGridContent(category.emojis, backgroundColor, textColor, panelCoords, onEmojiPick, onOpenTonePicker)
     }
 }
 
 @Composable
 private fun EmojiGridContent(
     emojis: List<String>,
+    backgroundColor: Color,
+    textColor: Color,
     panelCoords: Array<LayoutCoordinates?>,
     onPick: (String) -> Unit,
     onOpenTonePicker: (SkinTonePicker) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val emojiSizeScale = LocalKeyboardInputPreferences.current.emojiSizeScale
-        val grid = emojiGridGeometry(maxWidth.value, maxHeight.value, emojiSizeScale)
-        val cellWidthDp = ((maxWidth.value - 2f * (grid.columns - 1)) / grid.columns).coerceAtLeast(1f)
+        val visualPad = scaledKeyVisualPadding()
+        val horizontalPadDp = maxOf(
+            visualPad.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr).value,
+            visualPad.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr).value,
+            2f,
+        )
+        val contentWidthDp = (maxWidth.value - horizontalPadDp * 2f).coerceAtLeast(1f)
+        val grid = emojiGridGeometry(contentWidthDp, maxHeight.value, emojiSizeScale)
+        val cellWidthDp = ((contentWidthDp - 2f * (grid.columns - 1)) / grid.columns).coerceAtLeast(1f)
+        val viewportHeightDp = maxHeight.value
         val rows = remember(emojis, grid.columns) { emojis.chunked(grid.columns) }
-        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            items(rows) { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    row.forEach { emoji ->
-                        val tones = remember(emoji) { EmojiData.drawableTones(emoji) }
-                        EmojiButton(
-                            emoji = emoji,
-                            onClick = { onPick(emoji) },
-                            modifier = Modifier.weight(1f).height(grid.rowHeightDp.dp),
-                            cellHeightDp = grid.rowHeightDp,
-                            cellWidthDp = cellWidthDp,
-                            sizeScale = emojiSizeScale,
-                            onLongClick = tones.takeIf { it.isNotEmpty() }?.let {
-                                { cell: LayoutCoordinates ->
-                                    val panel = panelCoords[0]
-                                    if (panel != null && panel.isAttached && cell.isAttached) {
-                                        onOpenTonePicker(SkinTonePicker(tones, panel.localBoundingBoxOf(cell, false)))
+        val emojiListState = rememberLazyListState()
+        val emojiScrollHintTouch = rememberScrollHintTouchState()
+        Box(Modifier.fillMaxSize().observeScrollHintTouch(emojiScrollHintTouch)) {
+            LazyColumn(
+                state = emojiListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = horizontalPadDp.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items(rows) { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        row.forEach { emoji ->
+                            val tones = remember(emoji) { EmojiData.drawableTones(emoji) }
+                            EmojiButton(
+                                emoji = emoji,
+                                onClick = { onPick(emoji) },
+                                modifier = Modifier.weight(1f).height(grid.rowHeightDp.dp),
+                                cellHeightDp = grid.rowHeightDp,
+                                cellWidthDp = cellWidthDp,
+                                sizeScale = emojiSizeScale,
+                                onLongClick = tones.takeIf { it.isNotEmpty() }?.let {
+                                    { cell: LayoutCoordinates ->
+                                        val panel = panelCoords[0]
+                                        if (panel != null && panel.isAttached && cell.isAttached) {
+                                            onOpenTonePicker(SkinTonePicker(tones, panel.localBoundingBoxOf(cell, false)))
+                                        }
                                     }
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
+                        repeat(grid.columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    repeat(grid.columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+            VerticalScrollEdgeHints(
+                canScrollBackward = emojiListState.canScrollBackward,
+                canScrollForward = emojiListState.canScrollForward,
+                fadeColor = backgroundColor,
+                textColor = textColor,
+                pageKey = emojis.firstOrNull().orEmpty(),
+                layoutReady = emojiListState.layoutInfo.totalItemsCount > 0,
+                initialCanScrollForward = rows.size * (grid.rowHeightDp + 2f) > viewportHeightDp + 1f,
+                listState = emojiListState,
+                touchState = emojiScrollHintTouch,
+            )
         }
     }
 }
@@ -714,13 +795,15 @@ fun EmojiButton(
     onLongClick: ((LayoutCoordinates) -> Unit)? = null,
 ) {
     val cell = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val density = LocalDensity.current
     val scale = KeyboardInputPreferences.normalizeEmojiSizeScale(sizeScale)
-    val emojiFontSp = emojiIconFontSp(cellHeightDp, scale, cellWidthDp)
+    val emojiFontDp = emojiIconFontSp(cellHeightDp, scale, cellWidthDp)
+    val emojiFontSp = with(density) { emojiFontDp.dp.toSp() }
+    val emojiLineHeightSp = with(density) { (emojiFontDp * 1.06f).dp.toSp() }
     Box(
         modifier = modifier
             .then(if (cellHeightDp == null) Modifier.aspectRatio(1f) else Modifier)
             .then(if (onLongClick != null) Modifier.onPlaced { cell[0] = it } else Modifier)
-            .clip(RoundedCornerShape(4.dp))
             .tolerantClick(onLongClick = onLongClick?.let { callback -> { cell[0]?.let(callback) } },
                 onClick = onClick)
             .keyGlow(Modifier.clip(RoundedCornerShape(4.dp)), liquid = false),
@@ -728,10 +811,11 @@ fun EmojiButton(
     ) {
         Text(
             text = emoji,
-            fontSize = emojiFontSp.sp,
-            lineHeight = (emojiFontSp * 1.02f).sp,
+            fontSize = emojiFontSp,
+            lineHeight = emojiLineHeightSp,
             maxLines = 1,
             softWrap = false,
+            modifier = Modifier.wrapContentSize(Alignment.Center, unbounded = true),
             style = androidx.compose.ui.text.TextStyle(
                 platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
             ),
@@ -740,7 +824,7 @@ fun EmojiButton(
     }
 }
 
-/** 仅按缩放比例调整 Emoji 图标字号，单元格行列与间距保持不变；放大上限可贴近单元格边缘填满间隙。 */
+/** 仅按缩放比例调整 Emoji 图标字号，单元格行列与间距保持不变；上限按 Android Emoji 约 1.25x 字形宽留足安全余量，避免放大后右裁切和左右不对称。 */
 internal fun emojiIconFontSp(
     cellHeightDp: Float?,
     sizeScale: Float,
@@ -750,8 +834,8 @@ internal fun emojiIconFontSp(
     return cellHeightDp?.let { h ->
         val limit = minOf(h, cellWidthDp ?: h)
         val raw = h * 0.45f * scale
-        raw.coerceIn(14f, (limit * 0.96f).coerceAtLeast(18f)).coerceAtMost(52f)
-    } ?: (22f * scale).coerceIn(14f, 48f)
+        raw.coerceIn(14f, (limit * 0.74f).coerceAtLeast(18f)).coerceAtMost(42f)
+    } ?: (22f * scale).coerceIn(14f, 40f)
 }
 
 @Composable

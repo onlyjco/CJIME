@@ -135,6 +135,7 @@ fun Modifier.keyboardBackground(
     if (imageSlot != null && background?.type != "image") SideEffect { imageSlot.update(null, { null }, null) }
     if (background == null) return this.then(Modifier.background(fallbackColor))
 
+    val clipboardExpansion = com.kingzcheung.xime.ui.keyboard.LocalClipboardPanelExpansion.current
     when (background.type) {
         "solid" -> {
             val hex = if (isDark) background.colorDark ?: background.color else background.color
@@ -149,11 +150,18 @@ fun Modifier.keyboardBackground(
                 val (startRatio, endRatio) = angleToFractionalPoints(background.angle ?: 0)
                 return this.then(
                     Modifier.drawWithContent {
-                        val start = Offset(size.width * startRatio.x, size.height * startRatio.y)
-                        val end = Offset(size.width * endRatio.x, size.height * endRatio.y)
+                        val dropPx = clipboardExpansion?.let {
+                            (it.settledOrExpandedHeight - it.height).coerceAtLeast(0f) * density
+                        } ?: 0f
+                        val drawSize = androidx.compose.ui.geometry.Size(
+                            size.width,
+                            (size.height - dropPx).coerceAtLeast(1f),
+                        )
+                        val start = Offset(drawSize.width * startRatio.x, drawSize.height * startRatio.y)
+                        val end = Offset(drawSize.width * endRatio.x, drawSize.height * endRatio.y)
                         drawRect(
                             brush = Brush.linearGradient(colors, start, end),
-                            size = size,
+                            size = drawSize,
                         )
                         drawContent()
                     }
@@ -171,8 +179,12 @@ fun Modifier.keyboardBackground(
             val bitmap = rememberThemeImage(src)
             if (imageSlot != null) SideEffect {
                 val draw: (androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit)? = if (bitmap == null) null else ({
-                    drawImageBackground(bitmap, background, fallbackColor)
-                    drawImageOverlay(background, isDark)
+                    val dropPx = clipboardExpansion?.let {
+                        (it.settledOrExpandedHeight - it.height).coerceAtLeast(0f) * density
+                    } ?: 0f
+                    val visibleH = (size.height - dropPx).coerceAtLeast(1f)
+                    drawImageBackground(bitmap, background, fallbackColor, size.width, visibleH)
+                    drawImageOverlay(background, isDark, androidx.compose.ui.geometry.Size(size.width, visibleH))
                 })
                 imageSlot.update(bitmap, { null }, draw, glass = false)
             }
@@ -180,8 +192,12 @@ fun Modifier.keyboardBackground(
             if (bitmap != null) {
                 return this.then(
                     Modifier.drawWithContent {
-                        drawImageBackground(bitmap, background, fallbackColor)
-                        drawImageOverlay(background, isDark)
+                        val dropPx = clipboardExpansion?.let {
+                            (it.settledOrExpandedHeight - it.height).coerceAtLeast(0f) * density
+                        } ?: 0f
+                        val visibleH = (size.height - dropPx).coerceAtLeast(1f)
+                        drawImageBackground(bitmap, background, fallbackColor, size.width, visibleH)
+                        drawImageOverlay(background, isDark, androidx.compose.ui.geometry.Size(size.width, visibleH))
                         drawContent()
                     }
                 )

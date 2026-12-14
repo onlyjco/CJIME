@@ -29,10 +29,25 @@ class PhraseLineBreaksTest {
 
     @Test
     fun `one line phrases are untouched`() {
-        for (text in listOf("B站", "C:\\new folder", "a\\nb", "↵")) {
+        for (text in listOf("B站", "C:\\new folder", "a\\nb", "↵", "a#b")) {
             assertEquals(text, PhraseLineBreaks.stored(text))
             assertEquals(text, PhraseLineBreaks.typed(text))
             assertEquals(text, PhraseLineBreaks.shown(text))
         }
+    }
+
+    @Test
+    fun `leading hash phrase is escaped idempotently for tabledb and restored everywhere`() {
+        for (text in listOf("#R", "#", "#TODO\n第二行")) {
+            val stored = PhraseLineBreaks.stored(text)
+            assertFalse("tabledb line must not start with #", stored.startsWith('#'))
+            assertEquals("stored must be idempotent", stored, PhraseLineBreaks.stored(stored))
+            assertEquals(text, PhraseLineBreaks.typed(stored))
+            assertEquals(text.replace('\n', PhraseLineBreaks.SHOWN), PhraseLineBreaks.shown(stored))
+        }
+        // M8: 九键分段上屏把前段和 #R 短语拼在一起后，中间的 U+2060 也必须脱壳干净
+        val segmented = "我" + PhraseLineBreaks.stored("#R")
+        assertEquals("我#R", PhraseLineBreaks.typed(segmented))
+        assertEquals("我#R", PhraseLineBreaks.shown(segmented))
     }
 }

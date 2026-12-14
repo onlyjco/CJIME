@@ -197,11 +197,17 @@ class SpeechRecognitionLanguageSessionTest {
                 delayed.removeAll { scheduled -> scheduled.first === runnable }
                 null
             }.whenever(handler).removeCallbacks(any())
-            manager = SpeechRecognitionManager(context, {
-                if (useLocal) backend else if (pluginId == "online-c") anotherOnlineBackend else onlineBackend
-            }, handler) {
-                Microphone().also { microphones += it }.record
-            }
+            manager = SpeechRecognitionManager(
+                context = context,
+                backendFactory = {
+                    if (useLocal) backend else if (pluginId == "online-c") anotherOnlineBackend else onlineBackend
+                },
+                mainHandler = handler,
+                audioRecordFactory = {
+                    Microphone().also { microphones += it }.record
+                },
+                releaseTailMs = 0L,
+            )
             manager.setCallbacks(onResult = { results += it }, onPartialResult = { results += it },
                 onStateChange = {}, onError = { text, _ -> errors += text })
             if (preload) assertTrue(manager.preload())
@@ -563,10 +569,10 @@ class SpeechRecognitionLanguageSessionTest {
         f.manager.startRecognition(InputLanguage.ENGLISH)
         f.session()
         f.manager.stopRecognition()
-        f.await { f.manager.getState() == RecognitionState.IDLE && f.delayed.any { it.second == 3500L } }
+        f.await { f.manager.getState() == RecognitionState.IDLE && f.delayed.any { it.second == SpeechRecognitionManager.BACKEND_RELEASE_DELAY_MS } }
         val initializationCount = f.backend.initializations.size
         f.keepAlive = true
-        f.delayed.filter { it.second == 3500L }.map { it.first }.distinct().forEach(Runnable::run)
+        f.delayed.filter { it.second == SpeechRecognitionManager.BACKEND_RELEASE_DELAY_MS }.map { it.first }.distinct().forEach(Runnable::run)
 
         assertTrue(f.manager.preload())
         assertEquals("An already queued idle release must respect the newly enabled residency setting",

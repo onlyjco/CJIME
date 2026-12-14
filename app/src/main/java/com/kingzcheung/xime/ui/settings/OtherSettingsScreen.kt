@@ -114,7 +114,7 @@ fun OtherSettingsContent(onBack: () -> Unit, onNavigateToRoute: (String) -> Unit
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
-                title = { Text("通用与系统", modifier = Modifier.settingsSearchTitleAnchor("其他设置")) },
+                title = { Text("通用与系统", modifier = Modifier.settingsSearchTitleAnchor("通用与系统")) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -135,7 +135,7 @@ fun OtherSettingsContent(onBack: () -> Unit, onNavigateToRoute: (String) -> Unit
                 .settingsVerticalScroll(),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            SettingsSection(title = stringResource(R.string.section_system), searchKey = "其他设置", content = {
+            SettingsSection(title = stringResource(R.string.section_system), searchKey = "通用与系统", content = {
                 AppLanguageItem()
                 HorizontalDivider(
                     modifier = Modifier.padding(start = 56.dp),

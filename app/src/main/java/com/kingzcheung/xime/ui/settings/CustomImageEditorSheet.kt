@@ -68,6 +68,7 @@ import com.kingzcheung.xime.settings.KeyboardHeightProfiles
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.legibleForTheme
 import com.kingzcheung.xime.ui.keyboard.resolvedFixedKeyboardWidth
 import com.kingzcheung.xime.ui.theme.CustomImageTheme
@@ -296,7 +297,8 @@ private fun CustomImageEditorCanvas(
                         .clip(RoundedCornerShape(12.dp))
                         .background(glassPreviewHost(isDark)),
                 ) {
-                    CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(
+                    val liveInputPrefs = rememberKeyboardInputPreferences()
+                    CompositionLocalProvider(LocalKeyboardInputPreferences provides liveInputPrefs.copy(
                         frostedGlass = previewGlass)) {
                         ThemeKeyboardPreview(theme = previewTheme, isDark = isDark, modifier = Modifier.fillMaxSize(),
                             colorThemeId = colorThemeId)

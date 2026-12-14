@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.kingzcheung.xime.association.AssociationManager
 import com.kingzcheung.xime.association.AssociationService
+import com.kingzcheung.xime.association.TypedPhraseTable
 import com.kingzcheung.xime.BuildConfig
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -133,23 +134,93 @@ class PredictionManager(
     fun suppressNextPredictionOnce() {
         suppressNextPrediction = true
     }
-    
+
+    // 部分宿主在提交和随后的选区回执中都返回提交前的快照。只给这一次回执留一个核对机会。
+    private data class DelayedRead(val before: String, val insertedLength: Int)
+    private var delayedRead: DelayedRead? = null
+    // 误触单字符直输后按退格恢复联想：发出的 KEYCODE_DEL 是异步的，允许紧随其后的一条删前快照回执不清空刚恢复的联想。
+    private var pendingDeletedBefore: String? = null
+
+    internal fun expectAsyncDeletionTo(postBefore: String, preDeleteBefore: String) {
+        replaceCommittedText(postBefore)
+        pendingDeletedBefore = preDeleteBefore.takeLast(MAX_CONTEXT_LENGTH)
+    }
+
+    internal fun committedToEditor(delivered: String, before: String?) {
+        val tail = delivered.takeLast(MAX_CONTEXT_LENGTH)
+        val known = _lastCommittedText
+        // 「哈哈」后再打「哈」，旧快照也以「哈」结尾。旧快照和已知上文相同才按重复字追加。
+        if (before != null && before.endsWith(tail) && before != known) {
+            // 同一输入框内换了位置，即使两个位置最后几个字相同，也不跨位置学习。
+            if (!before.endsWith((known + tail).takeLast(MAX_CONTEXT_LENGTH))) learningHistory.clear()
+            replaceCommittedText(before)
+        } else {
+            // 可能在联想消失后移动过光标。只沿用与回读一致的学习链，草稿仅作显示上下文。
+            if (!before.isNullOrEmpty() && before != _lastCommittedText) {
+                learningHistory.clear()
+                replaceCommittedText(before + tail)
+            } else {
+                appendCommittedText(delivered)
+            }
+            val previous = before?.takeIf { it.isNotEmpty() } ?: known
+            if (previous.isNotEmpty() && delivered.isNotEmpty()) delayedRead = DelayedRead(previous, delivered.length)
+        }
+    }
+
     fun appendCommittedText(text: String) {
+        delayedRead = null
+        pendingDeletedBefore = null
+        learningHistory.contextUpdated()
         _lastCommittedText = (_lastCommittedText + text).takeLast(MAX_CONTEXT_LENGTH)
     }
-    
+
     fun replaceCommittedText(text: String) {
+        delayedRead = null
+        pendingDeletedBefore = null
+        learningHistory.contextUpdated()
         _lastCommittedText = text.takeLast(MAX_CONTEXT_LENGTH)
     }
 
     fun matchesCommittedContext(textBeforeCursor: String): Boolean =
         textBeforeCursor.takeLast(MAX_CONTEXT_LENGTH) == _lastCommittedText
 
-    fun clearCommittedText() {
-        _lastCommittedText = ""
+    internal fun matchesCommittedContext(textBeforeCursor: String, oldCaret: Int, newCaret: Int): Boolean {
+        val pending = delayedRead
+        delayedRead = null
+        val pendingDel = pendingDeletedBefore
+        val actual = textBeforeCursor.takeLast(MAX_CONTEXT_LENGTH)
+        if (actual == _lastCommittedText) {
+            pendingDeletedBefore = null
+            return true
+        }
+        if (pendingDel != null && actual == pendingDel) {
+            pendingDeletedBefore = null
+            return true
+        }
+        pendingDeletedBefore = null
+        if (pending == null || oldCaret < 0 || newCaret - oldCaret != pending.insertedLength ||
+            pending.before.length != minOf(oldCaret, MAX_CONTEXT_LENGTH)) return false
+        if (actual == pending.before) return true
+        // 刚切换到已有草稿的输入框，第一次可读的完整上文可能比本地记住的更长。
+        if (_lastCommittedText.isNotEmpty() && actual.endsWith(_lastCommittedText) &&
+            actual == (pending.before + _lastCommittedText.takeLast(pending.insertedLength)).takeLast(MAX_CONTEXT_LENGTH)) {
+            _lastCommittedText = actual
+            return true
+        }
+        return false
     }
-    
+
+    fun clearCommittedText() {
+        delayedRead = null
+        pendingDeletedBefore = null
+        _lastCommittedText = ""
+        learningHistory.clear()
+    }
+
     fun deleteLastChar() {
+        delayedRead = null
+        pendingDeletedBefore = null
+        learningHistory.clear()
         if (_lastCommittedText.isNotEmpty()) {
             _lastCommittedText = _lastCommittedText.dropLastCharacter()
         }
@@ -211,12 +282,19 @@ class PredictionManager(
         latest.submit(contextText)
     }
     
+    private val learningHistory = LearningHistory()
+
+    /**
+     * 学这次上屏的 [text]。调用方先把它接进联想上下文（[committedToEditor]/[appendCommittedText]/[replaceCommittedText]）
+     * 再调这里，宿主原文只用来验证位置，接续只学本输入法在当前输入框连续、获准学习的上屏。
+     */
     fun recordInput(text: String) {
-        // 无痕只停止学习，联想仍按已有数据给出。
-        if (com.kingzcheung.xime.settings.IncognitoState.active) return
-        if (SettingsPreferences.isSmartPredictionEnabled(context) && AssociationManager.isInitialized()) {
-            learn(text)
+        // 无痕只停止学习，联想仍按已有数据给出；也不拿无痕时打的字去接下一次上屏。
+        if (com.kingzcheung.xime.settings.IncognitoState.active || !SettingsPreferences.isSmartPredictionEnabled(context)) {
+            learningHistory.clear()
+            return
         }
+        learn(text, learningHistory.accept(_lastCommittedText, text))
     }
     
     fun recordPickedChineseAssociation(sessionId: Long, leftContext: String, pickedWord: String, shownWords: List<String>) {
@@ -259,24 +337,13 @@ class PredictionManager(
     fun recordInputPair(lastChar: String, candidate: String, previousContext: String = "") {
         if (com.kingzcheung.xime.settings.IncognitoState.active) return
         // submitText 可能已在回调前把 candidate 拼进 _lastCommittedText，此处务必还原为“本次上屏前的上文”。
+        // 普通接续正分已由 LearningHistory + TypedPhraseTable 统一记录，此处仅保留显式「忽略已展示联想」负反馈，
+        // 避免同一对词在 Booster 与 TypedPhraseTable 重复加分，并防止未核对的宿主草稿污染学习表。
         val prevFullCtx = when {
             previousContext.isNotEmpty() -> previousContext
             candidate.isNotEmpty() && _lastCommittedText.endsWith(candidate) ->
                 _lastCommittedText.dropLast(candidate.length)
             else -> _lastCommittedText
-        }
-        val boundaryPrefix = if (prevFullCtx.isNotEmpty()) prevFullCtx else lastChar
-        if (SettingsPreferences.isSmartPredictionEnabled(context) && AssociationManager.isInitialized() &&
-            boundaryPrefix.isNotEmpty() && candidate.isNotEmpty()
-        ) {
-            val bridge = traditionalBridge()
-            if (bridge == null) {
-                AssociationManager.recordBoundary(boundaryPrefix, candidate)
-            } else {
-                serviceScope.launch(learningLane) {
-                    AssociationManager.recordBoundary(bridge.toSimplified(boundaryPrefix), bridge.toSimplified(candidate))
-                }
-            }
         }
         val shownCtx = lastShownChineseContext
         val shownWords = lastShownChineseWords
@@ -284,19 +351,13 @@ class PredictionManager(
         suppressIgnoreOnce = false
         lastShownChineseContext = ""
         lastShownChineseWords = emptyList()
-        val ctxForLearn = if (prevFullCtx.isNotEmpty()) prevFullCtx else lastChar
-        if (ctxForLearn.isNotEmpty() && candidate.isNotEmpty()) {
+        if (skippedCheck && shownCtx == prevFullCtx && candidate.isNotEmpty()) {
             val bridge = traditionalBridge()
             serviceScope.launch(learningLane) {
-                val sCtx = bridge?.toSimplified?.invoke(ctxForLearn) ?: ctxForLearn
+                val sShownCtx = bridge?.toSimplified?.invoke(shownCtx) ?: shownCtx
                 val sCand = bridge?.toSimplified?.invoke(candidate) ?: candidate
-                if (skippedCheck && shownCtx == prevFullCtx) {
-                    val sShownCtx = bridge?.toSimplified?.invoke(shownCtx) ?: shownCtx
-                    val sShown = if (bridge != null) shownWords.map(bridge.toSimplified) else shownWords
-                    AssociationManager.recordIgnoredAssociation(context, sShownCtx, sShown, sCand)
-                } else {
-                    AssociationManager.recordPersonalContinuation(context, sCtx, sCand)
-                }
+                val sShown = if (bridge != null) shownWords.map(bridge.toSimplified) else shownWords
+                AssociationManager.recordIgnoredAssociation(context, sShownCtx, sShown, sCand)
             }
         }
     }
@@ -324,10 +385,30 @@ class PredictionManager(
     }
 
     /** 学习记录一律存简体，切回简体后繁体时打的也能联想出来。 */
-    private fun learn(text: String) {
+    private fun learn(text: String, neighbours: LearningNeighbours) {
+        val (preceding, previous, wordContext) = neighbours
         val bridge = traditionalBridge()
-        if (bridge == null) AssociationManager.recordInput(text)
-        else serviceScope.launch(learningLane) { AssociationManager.recordInput(bridge.toSimplified(text)) }
+        if (bridge == null && AssociationManager.isInitialized()) {
+            AssociationManager.recordInput(text, preceding, previous, wordContext)
+            return
+        }
+        val generation = AssociationManager.learningGeneration
+        serviceScope.launch(learningLane) {
+            if (!AssociationManager.isInitialized() && !AssociationManager.initialize(context)) return@launch
+            if (generation != AssociationManager.learningGeneration ||
+                com.kingzcheung.xime.settings.IncognitoState.active || !SettingsPreferences.isSmartPredictionEnabled(context)
+            ) return@launch
+            if (bridge == null) {
+                AssociationManager.recordInput(text, preceding, previous, wordContext)
+            } else {
+                AssociationManager.recordInput(
+                    bridge.toSimplified(text),
+                    bridge.toSimplified(preceding),
+                    bridge.toSimplified(previous),
+                    bridge.toSimplified(wordContext),
+                )
+            }
+        }
     }
     
     suspend fun getEnglishAssociations(text: String, limit: Int = MAX_ASSOCIATION_COUNT): List<String> =
@@ -338,35 +419,47 @@ class PredictionManager(
         limit: Int = MAX_ASSOCIATION_COUNT,
         neighborMapEncoded: String? = null,
         previousWord: String? = null,
+        standaloneIAllowed: Boolean = true,
+        sentenceStartAutoCapped: Boolean = false,
     ): com.kingzcheung.xime.association.EnglishSuggestionResult {
         return try {
             val letters = com.kingzcheung.xime.settings.LetterLanguage.of(completionLanguage())
-            val result = if (!SettingsPreferences.isSmartPredictionEnabled(context)) {
-                com.kingzcheung.xime.association.EnglishSuggestionResult(emptyList())
-            } else if (letters != null) {
-                val words = when {
-                    letters == com.kingzcheung.xime.settings.LetterLanguage.MALAY && '\'' !in text ->
-                        com.kingzcheung.xime.association.MalayCompletion.complete(
-                            text,
-                            limit,
-                            { com.kingzcheung.xime.association.WordCompletion.complete(context, letters, it, limit) },
-                            { prefix, count -> AssociationService.getAssociations(context, prefix, true, count) },
-                        )
-                    else -> com.kingzcheung.xime.association.ApostropheCompletion.complete(text, letters.language) {
-                        com.kingzcheung.xime.association.WordCompletion.complete(context, letters, it, limit)
+            val smartPredictionOn = SettingsPreferences.isSmartPredictionEnabled(context)
+            val result = if (letters != null) {
+                if (!smartPredictionOn) {
+                    com.kingzcheung.xime.association.EnglishSuggestionResult(emptyList())
+                } else {
+                    val words = when {
+                        letters == com.kingzcheung.xime.settings.LetterLanguage.MALAY && '\'' !in text ->
+                            com.kingzcheung.xime.association.MalayCompletion.complete(
+                                text,
+                                limit,
+                                { com.kingzcheung.xime.association.WordCompletion.complete(context, letters, it, limit) },
+                                { prefix, count -> AssociationService.getAssociations(context, prefix, true, count) },
+                            )
+                        else -> com.kingzcheung.xime.association.ApostropheCompletion.complete(text, letters.language) {
+                            com.kingzcheung.xime.association.WordCompletion.complete(context, letters, it, limit)
+                        }
                     }
+                    com.kingzcheung.xime.association.EnglishSuggestionResult(words)
                 }
-                com.kingzcheung.xime.association.EnglishSuggestionResult(words)
             } else {
                 val spellEnabled = EnglishAutoCorrect.isSpellCorrectionEnabled(context)
-                AssociationService.getEnglishSuggestions(
-                    context = context,
-                    prefix = text,
-                    topK = limit,
-                    spellCorrectionEnabled = spellEnabled,
-                    neighborMapEncoded = neighborMapEncoded,
-                    previousWord = previousWord,
-                )
+                if (!smartPredictionOn && !spellEnabled) {
+                    com.kingzcheung.xime.association.EnglishSuggestionResult(emptyList())
+                } else {
+                    AssociationService.getEnglishSuggestions(
+                        context = context,
+                        prefix = text,
+                        topK = limit,
+                        prefixCompletionEnabled = smartPredictionOn,
+                        spellCorrectionEnabled = spellEnabled,
+                        neighborMapEncoded = neighborMapEncoded,
+                        previousWord = previousWord,
+                        standaloneIAllowed = standaloneIAllowed,
+                        sentenceStartAutoCapped = sentenceStartAutoCapped,
+                    )
+                }
             }
             // 英文出短语（默认关）：编码正好是这串字母的「我的短语」排在补全词前面，见 EnglishPhrases。
             if (!EnglishPhrases.isEnabled(context)) result
@@ -386,6 +479,50 @@ class PredictionManager(
             com.kingzcheung.xime.association.EnglishSuggestionResult(emptyList())
         }
     }
+
+    /**
+     * 英文直输且词表已在内存就绪时的同步内联查询（在后台 keyProcessingDispatcher 上执行，约 0.5~1.5ms）：
+     * 省去多跳协程调度，让输入字母与带红字的纠错候选在同一帧原子落地。
+     */
+    internal fun getEnglishSuggestionsFast(
+        text: String,
+        limit: Int = MAX_ASSOCIATION_COUNT,
+        neighborMapEncoded: String? = null,
+        previousWord: String? = null,
+        standaloneIAllowed: Boolean = true,
+        sentenceStartAutoCapped: Boolean = false,
+    ): com.kingzcheung.xime.association.EnglishSuggestionResult? {
+        if (!AssociationService.isReady()) return null
+        if (com.kingzcheung.xime.settings.LetterLanguage.of(completionLanguage()) != null) return null
+        val smartPredictionOn = SettingsPreferences.isSmartPredictionEnabled(context)
+        val spellEnabled = EnglishAutoCorrect.isSpellCorrectionEnabled(context)
+        val base = if (!smartPredictionOn && !spellEnabled) {
+            com.kingzcheung.xime.association.EnglishSuggestionResult(emptyList())
+        } else {
+            runCatching {
+                AssociationService.getEnglishSuggestionsFast(
+                    context = context,
+                    prefix = text,
+                    topK = limit,
+                    prefixCompletionEnabled = smartPredictionOn,
+                    spellCorrectionEnabled = spellEnabled,
+                    neighborMapEncoded = neighborMapEncoded,
+                    previousWord = previousWord,
+                    standaloneIAllowed = standaloneIAllowed,
+                    sentenceStartAutoCapped = sentenceStartAutoCapped,
+                )
+            }.getOrNull() ?: return null
+        }
+        if (!EnglishPhrases.isEnabled(context)) return base
+        val phrases = runCatching {
+            EnglishPhrases.matching(text, EnglishPhrases.phrases(context))
+        }.getOrDefault(emptyList())
+        if (phrases.isEmpty()) return base
+        return base.copy(
+            words = EnglishPhrases.merge(phrases, base.words, limit),
+            autoCorrection = null,
+        )
+    }
     
     suspend fun getChineseAssociations(text: String, limit: Int = MAX_ASSOCIATION_COUNT): List<String> {
         return try {
@@ -399,6 +536,48 @@ class PredictionManager(
             Log.e(TAG, "Chinese association failed", e)
             emptyList()
         }
+    }
+}
+
+internal data class LearningNeighbours(val preceding: String, val previous: String, val wordContext: String)
+
+/**
+ * 只保存已允许学习的末两字和最近两个短词。显示用的宿主上文可能来自粘贴、别的输入法或无痕模式，
+ * 只能比对位置，绝不能从中截取学习数据。普通上屏先更新一次显示上下文，随即调用 [accept]。
+ * 粘贴和移动光标只更新显示，下一次更新时须切断此前的接续，即使两段恰好同字结尾。
+ */
+internal class LearningHistory {
+    private var tail = ""
+    private var previousWord = ""
+    private var wordPair = ""
+    private var pending = false
+
+    fun clear() {
+        tail = ""
+        previousWord = ""
+        wordPair = ""
+        pending = false
+    }
+
+    fun contextUpdated() {
+        if (pending) clear()
+        pending = true
+    }
+
+    fun accept(context: String, text: String): LearningNeighbours {
+        val start = context.length - text.length
+        val matches = pending && text.isNotEmpty() && context.endsWith(text) &&
+            context.regionMatches(start - tail.length, tail, 0, tail.length)
+        val preceding = if (matches) tail else ""
+        val previous = if (matches && context.regionMatches(start - previousWord.length, previousWord, 0,
+                previousWord.length)) previousWord else ""
+        val wordContext = if (previous.isNotEmpty() &&
+            context.regionMatches(start - wordPair.length, wordPair, 0, wordPair.length)) wordPair else ""
+        pending = false
+        tail = if (text.length >= 2) text.takeLast(2) else (preceding + text).takeLast(2)
+        previousWord = if (text.length <= 2 * TypedPhraseTable.MAX_LENGTH) text else ""
+        wordPair = TypedPhraseTable.wordContext(previous, previousWord)
+        return LearningNeighbours(preceding, previous, wordContext)
     }
 }
 

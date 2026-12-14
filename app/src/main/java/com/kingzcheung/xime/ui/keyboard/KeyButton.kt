@@ -162,9 +162,21 @@ fun KeyButton(
     shadowShapeRadius: Dp = 8.dp,
     /** 手势由外层接管时（符号键按住当 Ctrl），按下的样子由外层给。 */
     externalPressed: Boolean = false,
+    /** 外层接管手势时关掉内层手势监听，避免双层抢事件。 */
+    ownGestureEnabled: Boolean = true,
     styleKeyIdOverride: String? = null,
+    /** 居中显示的矢量图标（例如数字行绑定的按键功能 / 工具栏功能）。 */
+    centerVectorIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    /** 居中显示的位图图标（例如数字行绑定的启动应用图标 / 插件图标，保留原色）。 */
+    centerBitmapIcon: androidx.compose.ui.graphics.ImageBitmap? = null,
 ) {
     var ownPressed by remember { mutableStateOf(false) }
+    val underlayCovered = LocalKeyboardUnderlayCovered.current
+    LaunchedEffect(underlayCovered) {
+        if (underlayCovered) {
+            ownPressed = false
+        }
+    }
     val isPressed = ownPressed || externalPressed
     val release = keyReleaseOrShared(onRelease, onPress != null)
     var flickPreview by remember { mutableStateOf<KeyFlickPreview?>(null) }
@@ -196,8 +208,14 @@ fun KeyButton(
         explicitId = styleKeyIdOverride, text = text) else null
     val customSkin = customStyle.resolveSkinColors(styleKeyId, customStyleDark, backgroundColor, textColor)
     val keySkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, customStyleDark)
-    val keySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(keySkinImageFile)
+    val keySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        keySkinImageFile,
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
     val keySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, customStyleDark)
+    val unifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, styleKeyId)
+    val unifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val layeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(styleKeyId, customStyleDark, backgroundColor)
     val effectiveTextColor = customSkin?.second ?: textColor
     val effectiveBgBase = customSkin?.first ?: backgroundColor
     val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
@@ -228,7 +246,8 @@ fun KeyButton(
             alpha = color.alpha
         )
     }
-    val keyBgFill = if (customSkin != null) {
+    val hasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, customStyleDark)
+    val keyBgFill = if (hasCustomBg) {
         customSkinStateFill(effectiveBgBase, effectiveTextColor, isPressed = isPressed, isHighlighted = isHighlighted, darkenFactor = 0.2f)
     } else frostedKeyColor(
         backgroundColor, textColor, frostedGlass,
@@ -239,38 +258,37 @@ fun KeyButton(
         opacityScale = glassFunctionKeyScale(backgroundColor),
         functionDepth = glassFunctionKeyDepth(backgroundColor),
     )
-    val applyCapMaterial = keySkinImage != null || effectiveBgBase.alpha > 0.01f
+    val applyCapMaterial = unifiedOverlayImage != null || keySkinImage != null || effectiveBgBase.alpha > 0.01f
     
+        LaunchedEffect(underlayCovered) {
+            if (underlayCovered) flickPreview = null
+        }
         BoxWithConstraints(
             modifier = modifier
                 .fillMaxHeight()
                 .fillMaxWidth()
-                .pointerInput(Unit) { detectExclusiveKeyGestures { currentActions } }
+                .pointerInput(underlayCovered, ownGestureEnabled) {
+                    if (!underlayCovered && ownGestureEnabled) detectExclusiveKeyGestures { currentActions }
+                }
             .padding(keyPadding)
             .keyGlow(Modifier.then(shadowModifier)
             .clip(keyClipShape)
             .background(keyBgFill)
-            .then(if (keySkinImage != null) {
-                Modifier.drawBehind {
-                    val srcW = keySkinImage.width.toFloat().coerceAtLeast(1f)
-                    val srcH = keySkinImage.height.toFloat().coerceAtLeast(1f)
-                    val fillScale = maxOf(size.width / srcW, size.height / srcH)
-                    val drawW = (srcW * fillScale).toInt().coerceAtLeast(1)
-                    val drawH = (srcH * fillScale).toInt().coerceAtLeast(1)
-                    val dx = ((size.width - drawW) / 2f).toInt()
-                    val dy = ((size.height - drawH) / 2f).toInt()
-                    drawImage(
-                        image = keySkinImage,
-                        dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy),
-                        dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
-                        alpha = (keySkinImageAlpha * (if (isPressed) 0.78f else 1f)).coerceIn(0f, 1f),
-                    )
-                }
-            } else Modifier).keyHeldHighlight(isPressed),
+            .drawKeyCapSkinImage(
+                unifiedOverlayImage = unifiedOverlayImage,
+                unifiedOverlayAlpha = unifiedOverlayAlpha,
+                singleKeyImage = keySkinImage,
+                singleKeyAlpha = keySkinImageAlpha,
+                isPressed = isPressed,
+                singleKeyBgOverlay = layeredSingleKeyBg,
+                singleKeyCrop = customStyle.resolveKeyImageCrop(styleKeyId, customStyleDark),
+            ).keyHeldHighlight(isPressed),
                 applyMaterial = applyCapMaterial,
                 // 键缝动效的长按进度：这个键有长按动作才画。
                 gapLightHoldMillis = keyActions.longPressDelayMillis(
-                    androidx.compose.ui.platform.LocalViewConfiguration.current.longPressTimeoutMillis)),
+                    androidx.compose.ui.platform.LocalViewConfiguration.current.longPressTimeoutMillis),
+                cornerRadiusOverride = keyCornerRadius,
+                gapLightPadding = keyPadding),
         contentAlignment = Alignment.Center
     ) {
         val studioTypo = customStyle.activeTypography()
@@ -287,15 +305,28 @@ fun KeyButton(
             fontSize?.takeUnless { it == androidx.compose.ui.unit.TextUnit.Unspecified }?.value
                 ?: KeyboardKeyMetrics.LabelSize.value,
             maxWidth.value, maxHeight.value, density.fontScale,
-            LocalKeyboardInputPreferences.current.keyTextScale) * (studioTypo.keyTextScale ?: 1f)
+            LocalKeyboardInputPreferences.current.keyTextScale * (studioTypo.keyTextScale ?: 1f))
+        val keyColorFont = AppFonts.keyFontIsColor
+        val keyColorFontPreserve = keyColorFont && !studioTypo.overrideColorFont
+        val keyColorFontMonochrome = keyColorFont && studioTypo.overrideColorFont
+        val keyDrawColor = when {
+            keyColorFontPreserve -> textColor
+            keyColorFontMonochrome -> effectiveTextColor.copy(alpha = 1f)
+            else -> effectiveTextColor
+        }
+        val labelColorFontMonochrome = AppFonts.keyLabelFontIsColor && studioTypo.overrideColorFont
+        val keyWidth = maxWidth
         val keyHeight = maxHeight
         Box(Modifier.fillMaxSize().graphicsLayer {
             alpha = 1f - (flickPreview?.progress ?: 0f)
         }, contentAlignment = Alignment.Center) {
             Text(
                 text = punctuationKeyLabel(text),
-                modifier = Modifier.fillMaxWidth().offset(y = if (!swipeText.isNullOrEmpty() && keyHeight >= 40.dp) 2.dp else 0.dp),
-                color = effectiveTextColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset(y = if (!swipeText.isNullOrEmpty() && keyHeight >= 40.dp) 2.dp else 0.dp)
+                    .colorFontTint(effectiveTextColor, keyColorFontMonochrome),
+                color = keyDrawColor,
                 fontSize = labelSize.sp,
                 lineHeight = (labelSize * 1.2f).sp,
                 fontWeight = studioTypo.keyWeightOr(if (text.length > 2) FontWeight.Medium else FontWeight.Normal),
@@ -306,23 +337,30 @@ fun KeyButton(
 
             if (flickPreview?.fromTop != true && !swipeText.isNullOrEmpty() && swipeText != badgeText) {
                 val displayText = if (swipeText.length <= 4) swipeText else swipeText.take(4)
+                val upColor = studioSubColor ?: keyHintColor(effectiveTextColor, frostedGlass, 0.5f, cornerOpacity)
                 Text(
                     text = punctuationKeyLabel(displayText),
-                    color = studioSubColor ?: keyHintColor(effectiveTextColor, frostedGlass, 0.5f, cornerOpacity),
+                    color = if (labelColorFontMonochrome) upColor.copy(alpha = 1f) else upColor,
                     fontSize = hintSize.sp,
                     lineHeight = (hintSize * 1.2f).sp,
                     fontWeight = studioTypo.keySubWeightOr(FontWeight.Normal),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 5.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = if (keyHeight < 48.dp) 1.5.dp else 2.dp, end = if (keyWidth < 46.dp) 2.5.dp else 4.dp)
+                        .colorFontTint(upColor, labelColorFontMonochrome),
                     fontFamily = keyLabelFontFamily
                 )
             }
 
-            if (badgeText != null && !(flickPreview?.fromTop == true && flickPreview?.text == badgeText)) {
+            // 「上方角标提示」关闭时不绘制九键 1～9 的数字角标，上滑输入数字照常保留（#830）。
+            if (badgeText != null && LocalKeyboardInputPreferences.current.swipeUpHints &&
+                !(flickPreview?.fromTop == true && flickPreview?.text == badgeText)) {
+                val badgeColor = studioSubColor ?: keyHintColor(effectiveTextColor, frostedGlass, 0.5f, cornerOpacity)
                 Text(
                     text = badgeText,
-                    color = studioSubColor ?: keyHintColor(effectiveTextColor, frostedGlass, 0.5f, cornerOpacity),
+                    color = if (labelColorFontMonochrome) badgeColor.copy(alpha = 1f) else badgeColor,
                     fontSize = (10f * hintScale * (studioTypo.keySubTextScale ?: 1f)).sp,
                     lineHeight = (12f * hintScale * (studioTypo.keySubTextScale ?: 1f)).sp,
                     fontWeight = studioTypo.keySubWeightOr(FontWeight.Normal),
@@ -330,7 +368,8 @@ fun KeyButton(
                     maxLines = 1,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 6.dp, end = 6.dp),
+                        .padding(top = 6.dp, end = 6.dp)
+                        .colorFontTint(badgeColor, labelColorFontMonochrome),
                     fontFamily = keyLabelFontFamily
                 )
             }
@@ -359,8 +398,6 @@ fun SwipeableKeyButton(
     swipeUpKeyLabel: String? = null,
     /** All corner-symbol keys use the same preference; dedicated icon actions are separate. */
     followSymbolSwipeDirection: Boolean = true,
-    /** 角标固定上滑且长按也输入（「底排标点固定上滑」）；不跟全局「长按输入/滑动输入」走。 */
-    keepSymbolSwipeOnLongPress: Boolean = false,
     /** 长按先出 [longPressItems] 的菜单，不让「长按输入角标」顶掉（注音逗号键的标点菜单）；角标照旧能滑出来。 */
     longPressMenuFirst: Boolean = false,
     /** Literal upper-hint input, independent of whether its visual hint is enabled. */
@@ -388,6 +425,10 @@ fun SwipeableKeyButton(
     longPressItems: List<String>? = null,
     longPressDefaultIndex: Int = -1,
     longPressDrawableIds: List<Int>? = null,
+    /** 直接长按回调（不弹菜单，例如数字行自定义长按功能；仅在 [longPressItems] 为空时生效）。 */
+    onDirectLongPress: (() -> Unit)? = null,
+    /** 直接长按气泡显示的文字。 */
+    directLongPressLabel: String? = null,
     /** 拂动选字母：依次为左、上、右、下（缺的方向保留原手势），长按执行 [onFlickLongPress]。 */
     flickLetters: List<String>? = null,
     onFlickLetter: ((String) -> Unit)? = null,
@@ -410,6 +451,10 @@ fun SwipeableKeyButton(
      */
     ctrlShortcutLetter: Char? = null,
     styleKeyIdOverride: String? = null,
+    /** 居中显示的矢量图标（例如数字行绑定的按键功能 / 工具栏功能）。 */
+    centerVectorIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    /** 居中显示的位图图标（例如数字行绑定的启动应用图标 / 插件图标，保留原色）。 */
+    centerBitmapIcon: androidx.compose.ui.graphics.ImageBitmap? = null,
 ) {
     val customLayout = LocalCustomLayout.current
     val letterGeometry = LocalLetterGeometry.current
@@ -530,6 +575,7 @@ fun SwipeableKeyButton(
             keyboard?.width, with(density) { KeyboardKeyMetrics.LongPressMenuMargin.toPx() }, longPressDefaultIndex)
         cells.copy(left = cells.left - keyLeft)
     }
+    val hasDirectLongPress = onDirectLongPress != null && longPressItems.isNullOrEmpty()
     val gestureActions = if (flick != null) KeyGestureActions(
         // 拂动：方向固定对应字母，不随角标方向反转；数字等改为长按。
         text = text,
@@ -554,7 +600,7 @@ fun SwipeableKeyButton(
         onLongPressSelect = if (flickLongPressNow) null else { _ -> onFlickLongPress?.invoke() },
         onLongPress = if (flickLongPressNow) { { onFlickLongPress?.invoke() } } else null,
         longPressBubbleText = flickLongPressLabel?.takeIf { flickLongPressNow },
-        longPressTimeoutMillis = if (flickLongPressNow) inputPreferences.symbolLongPressMs else 300L,
+        longPressTimeoutMillis = inputPreferences.symbolLongPressMs,
         onLongPressFeedback = { view.performKeyboardHaptic(android.view.HapticFeedbackConstants.LONG_PRESS) },
     ) else KeyGestureActions(
         text = text,
@@ -591,33 +637,42 @@ fun SwipeableKeyButton(
         keyWidth = keyWidthPx,
         longPressMenuCells = longPressMenuCells,
         onLongPressSelect = onLongPressSelect,
-        longPressTimeoutMillis = longPressTimeoutMillis ?: inputPreferences.symbolLongPressMs.takeIf { !longPressItems.isNullOrEmpty() },
+        onLongPress = onDirectLongPress.takeIf { hasDirectLongPress },
+        longPressBubbleText = directLongPressLabel?.takeIf { hasDirectLongPress && it.isNotEmpty() },
+        longPressTimeoutMillis = longPressTimeoutMillis ?: inputPreferences.symbolLongPressMs.takeIf { !longPressItems.isNullOrEmpty() || hasDirectLongPress },
         onLongPressFeedback = { view.performKeyboardHaptic(android.view.HapticFeedbackConstants.LONG_PRESS) },
     ).let { actions ->
-        // 只要已有长按菜单（如字母键长按气泡、注音逗号标点菜单），一律保持松手确认的悬浮菜单，不再被旧长按立刻上屏覆盖。
-        if (!longPressItems.isNullOrEmpty()) actions
+        // 只要已有长按菜单或直接长按动作，一律保持现有长按语义，不再被旧长按立刻上屏覆盖。
+        if (!longPressItems.isNullOrEmpty() || hasDirectLongPress) actions
         else if (!cornerSymbols) actions
         else if (longPressMenuFirst && !longPressItems.isNullOrEmpty()) actions
         // 26 键滑行开着时字母键若未开字母菜单且处于旧长按模式：长按弹出上下两个角标，挪过去松手选。
         else if (letterGlideOwnsDrag && symbolInputMode == SymbolInputMode.LONG_PRESS)
             actions.withGlideCornerMenu(symbolInputText, symbolInputDownText,
                 inputPreferences.symbolLongPressMs, topRowDigitSwipe = glideTopRow && symbolInputText?.singleOrNull()?.isDigit() == true)
-        // 底排标点固定上滑（空格两侧标点、数字键盘点键）：仅角标上下滑开着时生效。
-        else actions.withSymbolInput(if (keepSymbolSwipeOnLongPress) SymbolInputMode.LONG_PRESS else symbolInputMode,
-            symbolInputText, keepSymbolSwipeOnLongPress, inputPreferences.symbolLongPressMs)
+        else actions.withSymbolInput(symbolInputMode, symbolInputText, false, inputPreferences.symbolLongPressMs)
     }.let {
         if (followSymbolSwipeDirection) it.withSymbolSwipeDirection(inputPreferences.reverseSymbolSwipe) else it
     }
     val inputActions = LocalKeyboardInputActions.current
-    val bindings = if (inputActions.englishLetters) inputPreferences.englishLetterSwipes else inputPreferences.chineseLetterSwipes
+    val activeStyleConfig = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val activeStyleScope = activeStyleConfig.geometryScope
+    val bindings = if (inputActions.englishLetters) inputPreferences.englishLetterSwipes else inputPreferences.chineseSwipesFor(activeStyleScope)
     val effectiveActions = if (bindings.isEmpty() || flick != null ||
         letterGroup == null || letterGroup.length !in 1..2 || inputActions.onLetterSwipeAction == null) gestureActions
     else {
         val lowerGroup = letterGroup.lowercase()
-        // 14 键与自定义合键布局的左右滑保留给选字母，只套用上下滑自定义动作。
-        val activeBindings = if (letterSwipeLayout || lowerGroup.length == 2) {
-            bindings.filterKeys { it == "$lowerGroup.up" || it == "$lowerGroup.down" }
-        } else bindings
+        // 14 键与自定义合键布局的左右滑保留给选字母，只套用上下滑自定义动作；
+        // 关闭/隐藏角标上下滑（!cornerSymbols）时不再装回自定义上下滑，避免绕过角标禁用开关。
+        val activeBindings = bindings.filterKeys { key ->
+            val isVertical = key == "$lowerGroup.up" || key == "$lowerGroup.down"
+            val isHorizontal = key == "$lowerGroup.left" || key == "$lowerGroup.right"
+            when {
+                isVertical -> cornerSymbols
+                isHorizontal -> !(letterSwipeLayout || lowerGroup.length == 2)
+                else -> false
+            }
+        }
         if (activeBindings.isEmpty()) gestureActions
         else gestureActions.withLetterSwipes(lowerGroup, activeBindings, inputActions.onLetterSwipeAction)
     }
@@ -631,8 +686,16 @@ fun SwipeableKeyButton(
             val card = dragSpace.card
             if (outer != null && outer.isAttached && (card == null || card.isAttached)) {
                 val pt = dragSpace.point(outer, downPos)
+                val snap = letterGeometry.snapshot()
+                val bucket = com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(
+                    snap,
+                    customWidths = activeStyleConfig.hasCustomLetterWidth,
+                )
+                val tapOffsets = com.kingzcheung.xime.keyboard.PersonalTapCalibration.snapshotOffsets(bucket)
                 com.kingzcheung.xime.keyboard.TapSpatialModel.computeSample(
-                    tapSpatialLetter, pt.x, pt.y, letterGeometry.snapshot(),
+                    tapSpatialLetter, pt.x, pt.y, snap,
+                    personalOffsets = tapOffsets,
+                    bucket = bucket,
                 )
             } else null
         },
@@ -764,7 +827,7 @@ fun SwipeableKeyButton(
     // 开着上方或下方角标提示时，角标不藏，和键位提示分层排开，由 DoublePinyinCornerFace 一起画（用户 11-01 去掉了
     // 「和角标一起显示」开关；以前打开过它的照旧分层）。紧凑键面不支持，照旧藏角标。
     val dpWithCorners = dpHidesCorners && layoutMode != ButtonLayout.COMPACT &&
-        LocalKeyboardInputPreferences.current.let { it.doublePinyinKeyHintsWithCorners || it.swipeUpHints || it.swipeDownHints }
+        LocalKeyboardInputPreferences.current.let { it.swipeUpHints || it.swipeDownHints }
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val hexagonal = LocalHoneycombKeys.current && (letterGroup ?: text).let { it.length == 1 && it[0].lowercaseChar() in 'a'..'z' }
@@ -785,10 +848,18 @@ fun SwipeableKeyButton(
             }
         } else Modifier
     }
-    val swipeKeySkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current)
-    val swipeKeySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(swipeKeySkinImageFile)
-    val swipeKeySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current)
-    val swipeBgFill = if (customSkin != null) {
+    val swipeCustomDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val swipeKeySkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, swipeCustomDark)
+    val swipeKeySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        swipeKeySkinImageFile,
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
+    val swipeKeySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, swipeCustomDark)
+    val swipeUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, swipeCustomDark, styleKeyId)
+    val swipeUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val swipeLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(styleKeyId, swipeCustomDark, backgroundColor)
+    val swipeHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, swipeCustomDark)
+    val swipeBgFill = if (swipeHasCustomBg) {
         customSkinStateFill(resolvedBackground, resolvedText, isPressed = pressedLook, isHighlighted = isHighlighted, useAlphaFade = true)
     } else frostedKeyColor(
         resolvedBackground, if (frostedGlass.enabled) textColor else resolvedText, frostedGlass,
@@ -799,28 +870,39 @@ fun SwipeableKeyButton(
         opacityScale = glassFunctionKeyScale(resolvedBackground),
         functionDepth = glassFunctionKeyDepth(resolvedBackground),
     )
-    val applySwipeMaterial = swipeKeySkinImage != null || resolvedBackground.alpha > 0.01f
+    val applySwipeMaterial = swipeUnifiedOverlayImage != null || swipeKeySkinImage != null || resolvedBackground.alpha > 0.01f
     val keyLabelFontFamily = AppFonts.keyLabelFontFamily
     val keyFontFamily = AppFonts.keyFontFamily
     val effectiveEdgePadding = if (KeyShapes.current.isSeamless) PaddingValues(0.dp) else edgeContentPadding
     val swipeVisualPadding = customStyle.resolveVisualPadding(styleKeyId, scaledKeyVisualPadding())
+    val underlayCovered = LocalKeyboardUnderlayCovered.current
+    LaunchedEffect(underlayCovered) {
+        if (underlayCovered) {
+            isPressed = false
+            flickPreview = null
+            longPressShown = false
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
             .fillMaxWidth()
+            // 留白区放在手势与动效之前：A/L 两侧留白不误触输入，且点按键帽时触摸区与发光/按压动效完全一致。
+            .padding(effectiveEdgePadding)
             .onGloballyPositioned { coordinates -> outerCoordinates[0] = coordinates }
-            .then(if (shiftLetters?.length == 2) Modifier.pointerInput(Unit) {
+            .then(if (shiftLetters?.length == 2) Modifier.pointerInput(underlayCovered) {
+                if (underlayCovered) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     ctrlTapFraction[0] = if (size.width > 0) down.position.x / size.width else 0.5f
                 }
             } else Modifier)
-            .pointerInput(reserveDragForGlide, letterGlideOwnsDrag) {
+            .pointerInput(reserveDragForGlide, letterGlideOwnsDrag, underlayCovered) {
+                if (underlayCovered) return@pointerInput
                 // 滑行没接管的拖动抬手仍算点按（用户 11-10：快打一句吞一半的键）。
                 detectExclusiveKeyGestures(reserveDragForGlide, letterGlide = letterGlideOwnsDrag) { currentActions }
             }
-            .padding(effectiveEdgePadding)
             .onGloballyPositioned { coordinates ->
                 val rootBounds = coordinates.boundsInRoot()
                 buttonBounds[0] = rootBounds
@@ -828,9 +910,8 @@ fun SwipeableKeyButton(
                 if (keyWidthPx != width) keyWidthPx = width
                 liveBounds.coordinates = coordinates
                 if (shiftTargets != null) dragBounds = if (dragSpace.card == null) rootBounds else dragSpace.bounds(coordinates)
-                // 手势里的坐标从加 edgeContentPadding 之前的外框量起：减掉左、上边距才是键盘坐标的原点。
-                slideOrigin[0] = dragBounds.left - with(density) { effectiveEdgePadding.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr).toPx() }
-                slideOrigin[1] = dragBounds.top - with(density) { effectiveEdgePadding.calculateTopPadding().toPx() }
+                slideOrigin[0] = dragBounds.left
+                slideOrigin[1] = dragBounds.top
                 // 滑行的键位与轨迹同在键盘卡片坐标里：悬浮键盘旋转后 boundsInRoot 是斜放键的外接框，滑行会落到别的键。
                 letterGeometry?.place(text, if (dragSpace.card == null) rootBounds else dragSpace.bounds(coordinates), letterGroup)
             }
@@ -839,29 +920,22 @@ fun SwipeableKeyButton(
             .keyGlow(Modifier.then(shadowModifier)
             .clip(keyClipShape)
             .background(swipeBgFill)
-            .then(if (swipeKeySkinImage != null) {
-                Modifier.drawBehind {
-                    val srcW = swipeKeySkinImage.width.toFloat().coerceAtLeast(1f)
-                    val srcH = swipeKeySkinImage.height.toFloat().coerceAtLeast(1f)
-                    val fillScale = maxOf(size.width / srcW, size.height / srcH)
-                    val drawW = (srcW * fillScale).toInt().coerceAtLeast(1)
-                    val drawH = (srcH * fillScale).toInt().coerceAtLeast(1)
-                    val dx = ((size.width - drawW) / 2f).toInt()
-                    val dy = ((size.height - drawH) / 2f).toInt()
-                    drawImage(
-                        image = swipeKeySkinImage,
-                        dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy),
-                        dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
-                        alpha = (swipeKeySkinImageAlpha * (if (pressedLook) 0.78f else 1f)).coerceIn(0f, 1f),
-                    )
-                }
-            } else Modifier).keyHeldHighlight(pressedLook),
+            .drawKeyCapSkinImage(
+                unifiedOverlayImage = swipeUnifiedOverlayImage,
+                unifiedOverlayAlpha = swipeUnifiedOverlayAlpha,
+                singleKeyImage = swipeKeySkinImage,
+                singleKeyAlpha = swipeKeySkinImageAlpha,
+                isPressed = pressedLook,
+                singleKeyBgOverlay = swipeLayeredSingleKeyBg,
+                singleKeyCrop = customStyle.resolveKeyImageCrop(styleKeyId, swipeCustomDark),
+            ).keyHeldHighlight(pressedLook),
                 applyMaterial = applySwipeMaterial,
                 // 键缝动效的长按进度：按这个键实际生效的那套手势算（角标长按、长按菜单、九键数字），没有长按就不画。
                 gapLightHoldMillis = effectiveActions.longPressDelayMillis(
                     androidx.compose.ui.platform.LocalViewConfiguration.current.longPressTimeoutMillis),
                 slideLit = slideGlow,
-                cornerRadiusOverride = keyCornerRadius)
+                cornerRadiusOverride = keyCornerRadius,
+                gapLightPadding = swipeVisualPadding)
             .then(if (hexagonal) Modifier.honeycombLabelArea() else Modifier),
         contentAlignment = if (layoutMode == ButtonLayout.COMPACT) Alignment.TopStart else Alignment.Center
     ) {
@@ -873,28 +947,59 @@ fun SwipeableKeyButton(
         }
         val contentScale = keyContentScale(maxWidth.value, maxHeight.value)
         val defaultFontSize = KeyboardKeyMetrics.LabelSize.value
+        val badgeClearanceDp = if (badgeText != null && text.length >= 2) 12f else 0f
         val labelSize = keyLabelSizeSp(text,
             if (fontSize != androidx.compose.ui.unit.TextUnit.Unspecified) fontSize.value else defaultFontSize,
-            maxWidth.value, maxHeight.value, density.fontScale,
-            LocalKeyboardInputPreferences.current.keyTextScale) * (studioTypo.keyTextScale ?: 1f)
+            (maxWidth.value - badgeClearanceDp).coerceAtLeast(14f), maxHeight.value, density.fontScale,
+            LocalKeyboardInputPreferences.current.keyTextScale * (studioTypo.keyTextScale ?: 1f))
         val hintScale = adaptiveHintScale(contentScale)
         val effectiveSwipeFontSize = (swipeHintFontSp(swipeFontSize.value, contentScale) * (studioTypo.keySubTextScale ?: 1f)).sp
         // 实际键帽太小时只留主字符，灰色上下滑提示不再挤在键面上。
         val hintsVisible = showKeyHints(maxWidth.value, maxHeight.value, LocalDpPerMillimeter.current)
         val compactIconSize = keyIconSizeDp(maxWidth.value, maxHeight.value, 16f).dp
         val mainIconSize = keyIconSizeDp(maxWidth.value, maxHeight.value, iconSizeDp).dp
+        val keyWidth = maxWidth
         val keyHeight = maxHeight
         // 快捷键键面画在里层 Box 里，那里拿不到 BoxWithConstraints 的 maxWidth，先取出来。
         val keyWidthDp = maxWidth.value
+        // 全局「快捷功能显示为图标」开关：统一在此解析，紧凑键帽、标准键帽与双拼同显三条路径共享同一结果。
+        val (resolvedUpCornerIcon, resolvedDownCornerIcon) = if (!inputPreferences.shortcutActionShowIcons) {
+            null to null
+        } else when {
+            letterGroup != null && letterGroup.length in 1..2 -> {
+                val (upActId, downActId) = com.kingzcheung.xime.settings.LetterSwipeBindings.cornerActionIds(
+                    bindings, letterGroup, inputPreferences.reverseSymbolSwipe,
+                )
+                ShortcutActionIcons.keyActionIcon(upActId) to ShortcutActionIcons.keyActionIcon(downActId)
+            }
+            badgeText != null && badgeText in com.kingzcheung.xime.settings.LetterSwipeBindings.t9Digits -> {
+                null to ShortcutActionIcons.keyActionIcon(inputPreferences.t9Swipes["$badgeText.lower"])
+            }
+            else -> null to null
+        }
+        val cornerIconSize = (effectiveSwipeFontSize.value * 1.2f).coerceIn(10f, 16f).dp
+        val cornerMonoColorFont = AppFonts.keyLabelFontIsColor && studioTypo.overrideColorFont
         // 和角标一起显示时键面实际写的上下角标（截短规则同下面单独画角标时）。
         val dpUpCorner = upCornerLabel?.takeIf { it.isNotEmpty() && it != badgeText }
             ?.let { punctuationKeyLabel(if (it.length <= 4) it else it.take(4)) }
         val dpDownCorner = downCornerLabel?.takeIf { it.isNotEmpty() }
             ?.let { punctuationKeyLabel(if (it.length <= 4) it else it.take(4)) }
+        // 图标宽度约 1em（比「粘贴/剪切」两字更省宽度），测量排版时按单方块占位，避免窄键误判放不下。
+        val dpUpMeasure = if (dpUpCorner != null && resolvedUpCornerIcon != null) "口" else dpUpCorner
+        val dpDownMeasure = if (dpDownCorner != null && resolvedDownCornerIcon != null) "口" else dpDownCorner
+        // 合并键布局（14 键、自建合并布局、乱序十七等 section）同一排同时存在单字母键和双字母键，
+        // 统一按 2 字母占位预算排布，防止悬浮变窄时单字母键和双字母键的上下角标字号分裂（如 ( 与 )、《 与 》大小不一）。
+        val isMergedLetterLayout = pairedLetterKeys ||
+            activeStyleScope == com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_FOURTEEN ||
+            activeStyleScope == com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_CUSTOM ||
+            activeStyleScope?.startsWith("section:") == true
+        val dpLabelChars = if (isMergedLetterLayout) 2 else text.length.coerceAtLeast(1)
         // 放不下（键太小）时为 null：这个键退回只画键位提示、不画角标，不让两者重叠。
         val dpCornerLayout = if (dpWithCorners && hintsVisible) fitDoublePinyinWithCorners(
-            doublePinyinHint?.initial, doublePinyinHint?.finals.orEmpty(), dpUpCorner, dpDownCorner,
-            maxWidth.value, maxHeight.value, effectiveSwipeFontSize.value, labelSize, density.fontScale) else null
+            doublePinyinHint?.initial, doublePinyinHint?.finals.orEmpty(), dpUpMeasure, dpDownMeasure,
+            maxWidth.value, maxHeight.value, effectiveSwipeFontSize.value, labelSize, density.fontScale,
+            labelChars = dpLabelChars,
+            respectHintSize = studioTypo.keySubTextScale != null) else null
         val dpHint = doublePinyinHint?.takeIf { hintsVisible && dpCornerLayout == null }
         val dpFinals = dpHint?.let { fitDoublePinyinFinals(it.finals, maxWidth.value - 6f, maxHeight.value * 0.42f,
             effectiveSwipeFontSize.value, density.fontScale) }
@@ -944,14 +1049,18 @@ fun SwipeableKeyButton(
                         val swipeUpHint = upCornerLabel
                         if (hintsVisible && !dpHidesCorners && flickPreview?.fromTop != true && !swipeUpHint.isNullOrEmpty()) {
                             val displayText = if (swipeUpHint.length <= 2) swipeUpHint else swipeUpHint.take(2)
-                            Text(
+                            KeyCornerSlot(
                                 text = punctuationKeyLabel(displayText),
+                                icon = resolvedUpCornerIcon,
                                 color = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.6f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
                                 fontSize = effectiveSwipeFontSize,
+                                lineHeight = 1.sp,
                                 fontWeight = studioTypo.keySubWeightOr(FontWeight.Medium),
+                                fontFamily = keyLabelFontFamily,
                                 textAlign = TextAlign.End,
-                                maxLines = 1,
-                                lineHeight = 1.sp
+                                opticalAlign = Alignment.End,
+                                monoColorFont = cornerMonoColorFont,
+                                iconSize = cornerIconSize,
                             )
                         }
 
@@ -966,22 +1075,41 @@ fun SwipeableKeyButton(
                                 contentAlignment = Alignment.BottomStart
                             ) {
                                 val displayText = if (swipeDownHint.length <= 12) swipeDownHint else swipeDownHint.take(12)
-                                Text(
+                                KeyCornerSlot(
                                     text = punctuationKeyLabel(displayText),
+                                    icon = resolvedDownCornerIcon,
                                     color = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.7f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
                                     fontSize = adjustedFontSize,
-                                    fontWeight = studioTypo.keySubWeightOr(FontWeight.Medium),
-                                    textAlign = TextAlign.Start,
-                                    maxLines = 3,
                                     lineHeight = adjustedFontSize,
-                                    fontFamily = keyLabelFontFamily
+                                    fontWeight = studioTypo.keySubWeightOr(FontWeight.Medium),
+                                    fontFamily = keyLabelFontFamily,
+                                    textAlign = TextAlign.Start,
+                                    opticalAlign = Alignment.Start,
+                                    maxLines = 3,
+                                    monoColorFont = cornerMonoColorFont,
+                                    iconSize = cornerIconSize,
                                 )
                             }
                         }
                     }
                 }
             } else {
-                if (icon != null) {
+                if (centerBitmapIcon != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = centerBitmapIcon,
+                        contentDescription = text,
+                        modifier = Modifier
+                            .size(mainIconSize)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                } else if (centerVectorIcon != null) {
+                    Icon(
+                        imageVector = centerVectorIcon,
+                        contentDescription = text,
+                        tint = resolvedText,
+                        modifier = Modifier.size(mainIconSize)
+                    )
+                } else if (icon != null) {
                     Icon(
                         painter = icon,
                         contentDescription = text,
@@ -989,33 +1117,76 @@ fun SwipeableKeyButton(
                         modifier = Modifier.size(mainIconSize)
                     )
                 } else {
+                    val keyColorFont = AppFonts.keyFontIsColor
+                    val keyColorFontPreserve = keyColorFont && !studioTypo.overrideColorFont
+                    val keyColorFontMonochrome = keyColorFont && studioTypo.overrideColorFont
+                    val labelColorFontMonochrome = AppFonts.keyLabelFontIsColor && studioTypo.overrideColorFont
                     val mainLabel = customLayoutLabel(
                         customLayout, punctuationKeyLabel(text), glassLabelSurface ?: resolvedBackground,
-                        customAccent, resolvedText,
-                        letterColors = mergedLetterColors,
-                        overrideVowelTint = hasDirectTextOverride,
+                        customAccent, if (keyColorFontPreserve) textColor else resolvedText,
+                        letterColors = if (keyColorFontPreserve) null else mergedLetterColors,
+                        overrideVowelTint = hasDirectTextOverride || keyColorFontPreserve,
                     )
                     // 笔画键 一丨丿丶乛 按同一线宽自己画，不随手机字体变细、粗细不一（见 [keycapStrokeLabel]）。
                     val strokeLabel = keycapStrokeLabel(mainLabel)
-                    Text(
-                        text = strokeLabel ?: mainLabel,
-                        inlineContent = if (strokeLabel != null) keycapStrokeInlineContent(mainLabel.text, resolvedText) else emptyMap(),
-                        // 双拼键位提示的韵母在字母下面：同一排所有字母键统一上移，保证有无注音、单双行韵母的字母齐平。
-                        modifier = Modifier.fillMaxWidth().offset(y = if (dpCornerLayout != null) dpCornerLayout.letterOffsetDp.dp
-                            else if (dpHidesCorners && hintsVisible) doublePinyinUniformLetterOffsetDp(effectiveSwipeFontSize.value, density.fontScale).dp
-                            else if (hintsVisible && !upCornerLabel.isNullOrEmpty() && keyHeight >= 40.dp) 2.dp else 0.dp)
-                            // 和角标一起显示：字母框固定为 1.2 倍字号高、居中、超出裁掉，备用字体（全角分号等）不会伸进上下层。
-                            .then(if (dpCornerLayout != null) Modifier
-                                .height((dpCornerLayout.letterSp * 1.2f * density.fontScale).dp)
-                                .clipToBounds().wrapContentHeight(unbounded = true) else Modifier),
-                        color = resolvedText,
-                        fontSize = (dpCornerLayout?.letterSp ?: labelSize).sp,
-                        lineHeight = ((dpCornerLayout?.letterSp ?: labelSize) * 1.2f).sp,
-                        fontWeight = studioTypo.keyWeightOr(if (text.length > 2) FontWeight.Medium else FontWeight.Normal),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        fontFamily = keyFontFamily
-                    )
+                    val mainTextModifier = Modifier.fillMaxWidth().offset(y = if (dpCornerLayout != null) dpCornerLayout.letterOffsetDp.dp
+                        else if (dpHidesCorners && hintsVisible) doublePinyinUniformLetterOffsetDp(effectiveSwipeFontSize.value, density.fontScale).dp
+                        else if (hintsVisible && !upCornerLabel.isNullOrEmpty() && downCornerLabel.isNullOrEmpty() && keyHeight >= 40.dp) 2.dp else 0.dp)
+                        // 和角标一起显示：字母框固定为 1.2 倍字号高、居中、超出裁掉，备用字体（全角分号等）不会伸进上下层。
+                        .then(if (dpCornerLayout != null) Modifier
+                            .height((dpCornerLayout.letterSp * 1.2f * density.fontScale).dp)
+                            .clipToBounds().wrapContentHeight(unbounded = true) else Modifier)
+                    val mainFontSize = (dpCornerLayout?.letterSp ?: labelSize).sp
+                    val mainLineHeight = ((dpCornerLayout?.letterSp ?: labelSize) * 1.2f).sp
+                    val mainWeight = studioTypo.keyWeightOr(if (text.length > 2) FontWeight.Medium else FontWeight.Normal)
+                    if (keyColorFontMonochrome && strokeLabel == null && mergedLetterColors != null && mainLabel.text.length == 2) {
+                        val leftTint = mergedLetterColors.first ?: resolvedText
+                        val rightTint = mergedLetterColors.second ?: resolvedText
+                        Row(
+                            modifier = mainTextModifier,
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = mainLabel.text[0].toString(),
+                                modifier = Modifier.colorFontTint(leftTint, true),
+                                color = leftTint.copy(alpha = 1f),
+                                fontSize = mainFontSize,
+                                lineHeight = mainLineHeight,
+                                fontWeight = mainWeight,
+                                maxLines = 1,
+                                fontFamily = keyFontFamily,
+                            )
+                            Text(
+                                text = mainLabel.text[1].toString(),
+                                modifier = Modifier.colorFontTint(rightTint, true),
+                                color = rightTint.copy(alpha = 1f),
+                                fontSize = mainFontSize,
+                                lineHeight = mainLineHeight,
+                                fontWeight = mainWeight,
+                                maxLines = 1,
+                                fontFamily = keyFontFamily,
+                            )
+                        }
+                    } else {
+                        val drawTextColor = when {
+                            keyColorFontPreserve -> textColor
+                            keyColorFontMonochrome -> resolvedText.copy(alpha = 1f)
+                            else -> resolvedText
+                        }
+                        Text(
+                            text = strokeLabel ?: mainLabel,
+                            inlineContent = if (strokeLabel != null) keycapStrokeInlineContent(mainLabel.text, resolvedText) else emptyMap(),
+                            modifier = mainTextModifier.colorFontTint(resolvedText, keyColorFontMonochrome && strokeLabel == null),
+                            color = drawTextColor,
+                            fontSize = mainFontSize,
+                            lineHeight = mainLineHeight,
+                            fontWeight = mainWeight,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            fontFamily = keyFontFamily
+                        )
+                    }
                 }
 
                 // 上滑提示与角标文字相同（如九键/笔画上滑输入键面数字）时不再重复渲染提示，
@@ -1028,21 +1199,31 @@ fun SwipeableKeyButton(
                         com.kingzcheung.xime.settings.KeyCustomStyleConfig.CORNER_ALIGN_CENTER -> Alignment.TopCenter
                         else -> Alignment.TopEnd
                     }
+                    val cornerPadH = if (keyWidthDp < 46f) 2.5.dp else 4.dp
+                    val cornerPadV = if (keyHeight < 48.dp) 1.5.dp else 2.dp
                     val upPadMod = when (upAlign) {
-                        Alignment.TopStart -> Modifier.padding(top = 2.dp, start = 5.dp)
-                        Alignment.TopCenter -> Modifier.padding(top = 2.dp)
-                        else -> Modifier.padding(top = 2.dp, end = 5.dp)
+                        Alignment.TopStart -> Modifier.padding(top = cornerPadV, start = cornerPadH)
+                        Alignment.TopCenter -> Modifier.padding(top = cornerPadV)
+                        else -> Modifier.padding(top = cornerPadV, end = cornerPadH)
                     }
-                    Text(
+                    val upColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.6f, LocalKeyboardInputPreferences.current.cornerHintOpacity)
+                    val upOpticalAlign = when (upAlign) {
+                        Alignment.TopStart -> Alignment.Start
+                        Alignment.TopCenter -> Alignment.CenterHorizontally
+                        else -> Alignment.End
+                    }
+                    KeyCornerSlot(
                         text = punctuationKeyLabel(displayText),
-                        color = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.6f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
+                        icon = resolvedUpCornerIcon,
+                        color = upColor,
                         fontSize = effectiveSwipeFontSize,
                         lineHeight = (effectiveSwipeFontSize.value * 1.2f).sp,
                         fontWeight = studioTypo.keySubWeightOr(FontWeight.Medium),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
+                        fontFamily = keyLabelFontFamily,
                         modifier = Modifier.align(upAlign).then(upPadMod),
-                        fontFamily = keyLabelFontFamily
+                        opticalAlign = upOpticalAlign,
+                        monoColorFont = cornerMonoColorFont,
+                        iconSize = cornerIconSize,
                     )
                 }
 
@@ -1053,36 +1234,51 @@ fun SwipeableKeyButton(
                         com.kingzcheung.xime.settings.KeyCustomStyleConfig.CORNER_ALIGN_END -> Alignment.BottomEnd
                         else -> Alignment.BottomStart
                     }
+                    val cornerPadH = if (keyWidthDp < 46f) 2.5.dp else 4.dp
+                    val cornerPadV = if (keyHeight < 48.dp) 1.5.dp else 2.dp
                     val downPadMod = when (downAlign) {
-                        Alignment.BottomCenter -> Modifier.padding(bottom = 2.dp)
-                        Alignment.BottomEnd -> Modifier.padding(bottom = 2.dp, end = 5.dp)
-                        else -> Modifier.padding(bottom = 2.dp, start = 5.dp)
+                        Alignment.BottomCenter -> Modifier.padding(bottom = cornerPadV)
+                        Alignment.BottomEnd -> Modifier.padding(bottom = cornerPadV, end = cornerPadH)
+                        else -> Modifier.padding(bottom = cornerPadV, start = cornerPadH)
                     }
-                    Text(
+                    val downColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity)
+                    val downOpticalAlign = when (downAlign) {
+                        Alignment.BottomCenter -> Alignment.CenterHorizontally
+                        Alignment.BottomEnd -> Alignment.End
+                        else -> Alignment.Start
+                    }
+                    KeyCornerSlot(
                         text = punctuationKeyLabel(displayText),
-                        color = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
+                        icon = resolvedDownCornerIcon,
+                        color = downColor,
                         fontSize = effectiveSwipeFontSize,
                         lineHeight = (effectiveSwipeFontSize.value * 1.2f).sp,
                         fontWeight = studioTypo.keySubWeightOr(FontWeight.Normal),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
+                        fontFamily = keyLabelFontFamily,
                         modifier = Modifier.align(downAlign).then(downPadMod),
-                        fontFamily = keyLabelFontFamily
+                        opticalAlign = downOpticalAlign,
+                        monoColorFont = cornerMonoColorFont,
+                        iconSize = cornerIconSize,
                     )
                 }
 
-                if (badgeText != null && !(flickPreview?.fromTop == true && flickPreview?.text == badgeText)) {
+                // 「上方角标提示」关闭时不绘制九键 1～9 的数字角标，上滑输入数字照常保留（#830）。
+            if (badgeText != null && LocalKeyboardInputPreferences.current.swipeUpHints &&
+                !(flickPreview?.fromTop == true && flickPreview?.text == badgeText)) {
+                    val badgeColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity)
                     Text(
                         text = badgeText,
-                        color = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
-                        fontSize = (10f * hintScale).sp,
+                        color = if (cornerMonoColorFont) badgeColor.copy(alpha = 1f) else badgeColor,
+                        fontSize = (10f * hintScale * (studioTypo.keySubTextScale ?: 1f)).sp,
                         fontWeight = studioTypo.keySubWeightOr(FontWeight.Normal),
                         textAlign = TextAlign.End,
                         maxLines = 1,
                         lineHeight = 1.sp,
+                        fontFamily = keyLabelFontFamily,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 6.dp, end = 6.dp)
+                            .colorFontTint(badgeColor, cornerMonoColorFont)
                     )
                 }
             }
@@ -1092,10 +1288,21 @@ fun SwipeableKeyButton(
                 initialColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.7f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
                 finalsColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.6f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
                 upColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.6f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
-                downColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity), fontFamily = keyLabelFontFamily)
+                downColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
+                fontFamily = keyLabelFontFamily,
+                upCornerIcon = resolvedUpCornerIcon?.takeIf { flickPreview?.fromTop != true },
+                downCornerIcon = resolvedDownCornerIcon?.takeIf { flickPreview?.fromTop != false },
+                monoColorFont = cornerMonoColorFont,
+                initialWeight = studioTypo.keySubWeightOr(FontWeight.Medium),
+                finalsWeight = studioTypo.keySubWeightOr(FontWeight.Normal),
+                upWeight = studioTypo.keySubWeightOr(FontWeight.Medium),
+                downWeight = studioTypo.keySubWeightOr(FontWeight.Normal))
             if (dpHint != null) DoublePinyinKeyHintFace(dpHint, dpFinals, effectiveSwipeFontSize,
                 initialColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.7f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
-                finalsColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.6f, LocalKeyboardInputPreferences.current.cornerHintOpacity), fontFamily = keyLabelFontFamily)
+                finalsColor = studioSubColor ?: keyHintColor(resolvedText, frostedGlass, 0.6f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
+                fontFamily = keyLabelFontFamily,
+                initialWeight = studioTypo.keySubWeightOr(FontWeight.Medium),
+                finalsWeight = studioTypo.keySubWeightOr(FontWeight.Normal))
         }
         if (ctrlLetter != null) Box(Modifier.matchParentSize().graphicsLayer { alpha = ctrlFade.value }) {
             CtrlShortcutFace(
@@ -1123,46 +1330,96 @@ fun SwipeableKeyButton(
     }
 }
 
+internal fun isFullwidthCornerPunctuation(c: Char): Boolean =
+    c in '\u3000'..'\u303F' || c in '\uFF01'..'\uFF60' || c in '\u2018'..'\u201F'
+
+/**
+ * 单字符全角标点的光学水平对齐补偿（像素）：
+ * 中文字体里的全角标点（如 `！`、`；`、`、`、`【`、`】`）常在一整格内明显偏左或偏右，
+ * 导致靠右/靠左对齐时与其他半角角标位置对不上，甚至撞到小写 `q` 的竖笔。
+ * 仅在留白不对称超过 18% 字宽时按对齐边把墨迹归位，只影响显示形态，不改变上屏字符。
+ */
+internal fun cornerOpticalHorizontalShiftPx(
+    advancePx: Float,
+    inkLeftPx: Float,
+    inkRightPx: Float,
+    align: Alignment.Horizontal,
+): Float {
+    if (advancePx <= 0f || inkRightPx <= inkLeftPx) return 0f
+    val leftBlank = inkLeftPx.coerceAtLeast(0f)
+    val rightBlank = (advancePx - inkRightPx).coerceAtLeast(0f)
+    val imbalance = rightBlank - leftBlank
+    if (kotlin.math.abs(imbalance) <= advancePx * 0.18f) return 0f
+    return when (align) {
+        Alignment.End -> if (imbalance > 0f) imbalance else 0f
+        Alignment.Start -> if (imbalance < 0f) imbalance else 0f
+        else -> imbalance * 0.5f
+    }
+}
+
+private fun measureCornerOpticalShiftPx(
+    text: String,
+    textSizePx: Float,
+    align: Alignment.Horizontal,
+): Float {
+    if (text.length != 1 || textSizePx <= 0f || !isFullwidthCornerPunctuation(text[0])) return 0f
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = textSizePx
+        typeface = runCatching { AppFonts.keyLabelTypeface }.getOrDefault(android.graphics.Typeface.DEFAULT)
+    }
+    val advance = paint.measureText(text)
+    if (advance <= 0f) return 0f
+    val bounds = android.graphics.Rect()
+    paint.getTextBounds(text, 0, 1, bounds)
+    if (bounds.width() <= 0) return 0f
+    return cornerOpticalHorizontalShiftPx(advance, bounds.left.toFloat(), bounds.right.toFloat(), align)
+}
+
+/** 统一按键角标内容槽位：开启图标模式且有图标时画矢量图标，否则按统一文字样式与单色染色规则渲染。 */
 @Composable
-fun KeyboardRow(
-    keys: List<String>,
-    onKeyPress: (String) -> Unit,
-    keyBackgroundColor: Color,
-    keyTextColor: Color,
-    isShifted: Boolean,
+internal fun KeyCornerSlot(
+    text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    lineHeight: androidx.compose.ui.unit.TextUnit,
+    fontWeight: FontWeight,
+    fontFamily: androidx.compose.ui.text.font.FontFamily?,
     modifier: Modifier = Modifier,
-    swipeKeys: List<String>? = null,
-    swipeDownKeys: List<String>? = null,
-    onSwipeKey: ((String) -> Unit)? = null,
-    onSwipeDownKey: ((String) -> Unit)? = null,
-    onSwipeStateChange: ((SwipeState, Rect) -> Unit)? = null,
-    onKeyPressDown: ((String) -> Unit)? = null,
-    onKeyRelease: ((String) -> Unit)? = null
+    textAlign: TextAlign = TextAlign.Center,
+    opticalAlign: Alignment.Horizontal = Alignment.CenterHorizontally,
+    maxLines: Int = 1,
+    softWrap: Boolean = true,
+    monoColorFont: Boolean = false,
+    iconSize: Dp = (fontSize.value * 1.2f).coerceIn(10f, 16f).dp,
+    textModifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        keys.forEachIndexed { index, key ->
-            val swipeText = swipeKeys?.getOrNull(index)
-            val swipeDownText = swipeDownKeys?.getOrNull(index)
-            val rowOnClick = remember(key, onKeyPress) { { onKeyPress(key) } }
-            val rowOnPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
-            val rowOnRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
-            SwipeableKeyButton(
-                text = if (isShifted) key.uppercase() else key,
-                onClick = rowOnClick,
-                backgroundColor = keyBackgroundColor,
-                textColor = keyTextColor,
-                modifier = Modifier.weight(1f),
-                swipeText = swipeText,
-                swipeDownText = swipeDownText,
-                onSwipe = onSwipeKey,
-                onSwipeDown = onSwipeDownKey,
-                onSwipeStateChange = onSwipeStateChange,
-                onPress = rowOnPress,
-                onRelease = rowOnRelease
-            )
+    if (icon != null) {
+        Icon(
+            imageVector = icon,
+            contentDescription = text,
+            tint = color,
+            modifier = modifier.size(iconSize),
+        )
+    } else {
+        val density = LocalDensity.current
+        val textSizePx = with(density) { fontSize.toPx() }
+        val opticalShiftPx = remember(text, textSizePx, fontFamily, opticalAlign) {
+            measureCornerOpticalShiftPx(text, textSizePx, opticalAlign)
         }
+        val opticalMod = if (opticalShiftPx != 0f) Modifier.graphicsLayer { translationX = opticalShiftPx } else Modifier
+        Text(
+            text = text,
+            color = if (monoColorFont) color.copy(alpha = 1f) else color,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            fontWeight = fontWeight,
+            textAlign = textAlign,
+            maxLines = maxLines,
+            softWrap = softWrap,
+            fontFamily = fontFamily,
+            modifier = modifier.then(textModifier).then(opticalMod).colorFontTint(color, monoColorFont),
+        )
     }
 }
 
@@ -1186,8 +1443,16 @@ fun IconKeyButton(
     /** 长按做的事；为空时长按松手照旧算点一下（和以前一样）。 */
     onLongClick: (() -> Unit)? = null,
     styleKeyIdOverride: String? = null,
+    /** 居中显示的矢量图标（例如数字行绑定的按键功能 / 工具栏功能）。 */
+    centerVectorIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    /** 居中显示的位图图标（例如数字行绑定的启动应用图标 / 插件图标，保留原色）。 */
+    centerBitmapIcon: androidx.compose.ui.graphics.ImageBitmap? = null,
 ) {
     var isPressed by remember { mutableStateOf(false) }
+    val iconUnderlayCovered = LocalKeyboardUnderlayCovered.current
+    LaunchedEffect(iconUnderlayCovered) {
+        if (iconUnderlayCovered) isPressed = false
+    }
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnPress by rememberUpdatedState(onPress)
     val currentOnRelease by rememberUpdatedState(keyReleaseOrShared(onRelease, onPress != null))
@@ -1204,8 +1469,14 @@ fun IconKeyButton(
         explicitId = styleKeyIdOverride, contentDescription = contentDescription) else null
     val customSkin = customStyle.resolveSkinColors(styleKeyId, customStyleDark, backgroundColor, iconColor, isFunctionKey = true)
     val iconSkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, customStyleDark)
-    val iconSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(iconSkinImageFile)
+    val iconSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        iconSkinImageFile,
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
     val iconSkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, customStyleDark)
+    val iconUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, styleKeyId)
+    val iconUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val iconLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(styleKeyId, customStyleDark, backgroundColor)
     val effectiveIconBg = customSkin?.first ?: backgroundColor
     val effectiveIconTint = customSkin?.second ?: iconColor
     val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
@@ -1236,7 +1507,8 @@ fun IconKeyButton(
             alpha = color.alpha
         )
     }
-    val iconBgFill = if (customSkin != null) {
+    val iconHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, customStyleDark, isFunctionKey = true)
+    val iconBgFill = if (iconHasCustomBg) {
         customSkinStateFill(effectiveIconBg, effectiveIconTint, isPressed = isPressed, isHighlighted = isHighlighted, darkenFactor = 0.12f)
     } else frostedKeyColor(
         backgroundColor, iconColor, frostedGlass,
@@ -1252,7 +1524,8 @@ fun IconKeyButton(
         modifier = modifier
             .fillMaxHeight()
             .fillMaxWidth()
-            .pointerInput(hasLongClick) {
+            .pointerInput(hasLongClick, iconUnderlayCovered) {
+                if (iconUnderlayCovered) return@pointerInput
                 detectTapGestures(
                     onPress = {
                         isPressed = true
@@ -1274,32 +1547,25 @@ fun IconKeyButton(
             .keyGlow(Modifier.then(shadowModifier)
             .clip(keyClipShape)
             .background(iconBgFill)
-            .then(if (iconSkinImage != null) {
-                Modifier.drawBehind {
-                    val srcW = iconSkinImage.width.toFloat().coerceAtLeast(1f)
-                    val srcH = iconSkinImage.height.toFloat().coerceAtLeast(1f)
-                    val fillScale = maxOf(size.width / srcW, size.height / srcH)
-                    val drawW = (srcW * fillScale).toInt().coerceAtLeast(1)
-                    val drawH = (srcH * fillScale).toInt().coerceAtLeast(1)
-                    val dx = ((size.width - drawW) / 2f).toInt()
-                    val dy = ((size.height - drawH) / 2f).toInt()
-                    drawImage(
-                        image = iconSkinImage,
-                        dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy),
-                        dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
-                        alpha = (iconSkinImageAlpha * (if (isPressed) 0.78f else 1f)).coerceIn(0f, 1f),
-                    )
-                }
-            } else Modifier),
+            .drawKeyCapSkinImage(
+                unifiedOverlayImage = iconUnifiedOverlayImage,
+                unifiedOverlayAlpha = iconUnifiedOverlayAlpha,
+                singleKeyImage = iconSkinImage,
+                singleKeyAlpha = iconSkinImageAlpha,
+                isPressed = isPressed,
+                singleKeyBgOverlay = iconLayeredSingleKeyBg,
+                singleKeyCrop = customStyle.resolveKeyImageCrop(styleKeyId, customStyleDark),
+            ),
                 materialLevel = com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED,
-                applyMaterial = iconSkinImage != null || effectiveIconBg.alpha > 0.01f,
+                applyMaterial = iconUnifiedOverlayImage != null || iconSkinImage != null || effectiveIconBg.alpha > 0.01f,
                 gapLight = gapLight,
-                gapLightTrigger = gapLightTrigger),
+                gapLightTrigger = gapLightTrigger,
+                cornerRadiusOverride = keyCornerRadius,
+                gapLightPadding = iconPadding),
         contentAlignment = Alignment.Center
     ) {
         val isDeleteStyle = styleKeyId == "delete"
         val showIcon = !isDeleteStyle || customStyle.showDeleteIcon
-        val deleteAlpha = if (isDeleteStyle) (customStyle.deleteLabelAlpha ?: 1f).coerceIn(0f, 1f) else 1f
         val deleteCustomLabel = if (isDeleteStyle) customStyle.customDeleteLabel?.takeIf { it.isNotBlank() } else null
         if (showIcon) {
             Icon(
@@ -1308,10 +1574,12 @@ fun IconKeyButton(
                 tint = effectiveIconTint,
                 modifier = Modifier.size(keyIconSizeDp(maxWidth.value, maxHeight.value, iconSize.value).dp)
             )
-        } else if (deleteCustomLabel != null && deleteAlpha > 0.001f) {
-            val fgColor = effectiveIconTint.copy(alpha = (effectiveIconTint.alpha * deleteAlpha).coerceIn(0f, 1f))
+        } else if (deleteCustomLabel != null) {
+            val fgColor = effectiveIconTint
             val inputPrefs = LocalKeyboardInputPreferences.current
             val studioTypo = customStyle.activeTypography()
+            val delMono = AppFonts.keyFontIsColor && studioTypo.overrideColorFont
+            val delPreserve = AppFonts.keyFontIsColor && !studioTypo.overrideColorFont
             val labelSp = minOf(
                 keyLabelSizeSp(
                     deleteCustomLabel,
@@ -1325,7 +1593,11 @@ fun IconKeyButton(
             ).coerceAtLeast(1f) * (studioTypo.keyTextScale ?: 1f)
             Text(
                 text = deleteCustomLabel,
-                color = fgColor,
+                color = when {
+                    delPreserve -> iconColor
+                    delMono -> fgColor.copy(alpha = 1f)
+                    else -> fgColor
+                },
                 fontSize = labelSp.sp,
                 lineHeight = (labelSp * 1.2f).sp,
                 fontWeight = studioTypo.keyWeightOr(FontWeight.Medium),
@@ -1333,9 +1605,11 @@ fun IconKeyButton(
                 maxLines = 1,
                 softWrap = false,
                 fontFamily = AppFonts.keyFontFamily,
-                modifier = Modifier.semantics {
-                    if (contentDescription != null) this.contentDescription = contentDescription
-                },
+                modifier = Modifier
+                    .semantics {
+                        if (contentDescription != null) this.contentDescription = contentDescription
+                    }
+                    .colorFontTint(fgColor, delMono),
             )
         } else if (contentDescription != null) {
             Box(Modifier.semantics { this.contentDescription = contentDescription })
@@ -1389,6 +1663,20 @@ fun SwipeableIconKeyButton(
     /** 键缝动效：删除键往里收，其余功能键按下亮；九键合并的大回车传 SWEEP，和普通回车一样。 */
     gapLight: GapLightKind = if (deleteKey) GapLightKind.PULL else GapLightKind.PRESS,
     styleKeyIdOverride: String? = null,
+    /** 居中显示的矢量图标（例如数字行绑定的按键功能 / 工具栏功能）。 */
+    centerVectorIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    /** 居中显示的位图图标（例如数字行绑定的启动应用图标 / 插件图标，保留原色）。 */
+    centerBitmapIcon: androidx.compose.ui.graphics.ImageBitmap? = null,
+    /** 是否跟随「功能键仅显示图标」隐藏上方提示字；九键/笔画合并大回车的数字角标 `0` 传 false。 */
+    hideHintWithFunctionKeys: Boolean = true,
+    /** 非删除键的下方提示字（如回车键自定义下滑动作提示）。 */
+    swipeBottomText: String? = null,
+    /** 长按后是否持续连发；回车等单次长按功能传 false。 */
+    repeatOnLongPress: Boolean = true,
+    /** 上下滑生效距离覆盖；null 时删除键沿用清空距离，其余 80dp。 */
+    actionDistanceDpOverride: Float? = null,
+    /** 按住 Ctrl 亮起键面时居中展示的快捷动作短名（例如删除键显示「删词」或自定义动作名）。 */
+    ctrlFaceLabel: String? = null,
 ) {
     // Gesture coroutines survive recomposition; route to the current editor/input callbacks.
     val currentOnClick by rememberUpdatedState(onClick)
@@ -1400,18 +1688,32 @@ fun SwipeableIconKeyButton(
     val currentOnSwipeDown by rememberUpdatedState(onSwipeDown)
     val currentOnSwipeLeft by rememberUpdatedState(onSwipeLeft)
     val startDeleteDrag by rememberUpdatedState(LocalDeleteDrag.current.takeIf { distanceDelete })
+    // 按住连删记撤回：所有布局的删除键（含手写、符号、数字面板）都是这个键，一处接上就全有。
+    val startDeleteHold by rememberUpdatedState(LocalDeleteHold.current.takeIf { deleteKey })
     val repeatIntervalMs by rememberUpdatedState(if (deleteKey) LocalKeyboardInputPreferences.current.deleteRepeatSpeed.intervalMs else 30L)
-    // 删除键的清空、撤回按「清空滑动距离」，其他功能键照旧 80dp。
-    val actionDistanceDp by rememberUpdatedState(if (deleteKey) LocalKeyboardInputPreferences.current.clearSwipeDistanceDp else 80f)
+    // 删除键的清空、撤回按「清空滑动距离」，显式覆盖优先，其他功能键照旧 80dp。
+    val actionDistanceDp by rememberUpdatedState(actionDistanceDpOverride ?: if (deleteKey) LocalKeyboardInputPreferences.current.clearSwipeDistanceDp else 80f)
     val currentOnSwipeStateChange by rememberUpdatedState(onSwipeStateChange)
     val currentSwipeText by rememberUpdatedState(swipeText)
     val currentSwipeUpLabel by rememberUpdatedState(swipeUpLabel)
     val currentSwipeDownLabel by rememberUpdatedState(swipeDownLabel)
+    val inputPrefsNow = LocalKeyboardInputPreferences.current
+    val letterSwipeExecutor by rememberUpdatedState(LocalKeyboardInputActions.current.onLetterSwipeAction)
+    val isSpecialClearSwipe = deleteKey && swipeText != null && swipeText != "清空"
+    val useCustomDeleteSwipe = deleteKey && !isSpecialClearSwipe
+    val deleteTopAction = inputPrefsNow.effectiveDeleteSwipeTop
+    val deleteBottomAction = inputPrefsNow.effectiveDeleteSwipeBottom
+    val currentUseCustomDeleteSwipe by rememberUpdatedState(useCustomDeleteSwipe)
+    val currentDeleteTopAction by rememberUpdatedState(deleteTopAction)
+    val currentDeleteBottomAction by rememberUpdatedState(deleteBottomAction)
     val strokeDeleteRelease by rememberUpdatedState(if (deleteKey) LocalStrokeDeleteRelease.current else null)
-    // 删除键另有「删除键单独反向」，实际方向见 deleteSwipeReversed；其他键只跟「反转上下滑方向」。
-    val swapVertical by rememberUpdatedState(followSymbolSwipeDirection &&
-        !LocalKeyboardInputPreferences.current.let { if (deleteKey) it.deleteSwipeReversed else it.reverseSymbolSwipe })
+    // 删除键的上下槽位动作已直接配置为 deleteSwipeTop / deleteSwipeBottom，方向与其他按键统一跟「反转上下滑方向」走。
+    val swapVertical by rememberUpdatedState(followSymbolSwipeDirection && !inputPrefsNow.reverseSymbolSwipe)
     var isPressed by remember { mutableStateOf(false) }
+    val deleteUnderlayCovered = LocalKeyboardUnderlayCovered.current
+    LaunchedEffect(deleteUnderlayCovered) {
+        if (deleteUnderlayCovered) isPressed = false
+    }
     var flickPreview by remember { mutableStateOf<KeyFlickPreview?>(null) }
     val buttonBounds = remember { arrayOf(Rect.Zero) }
     val liveBounds = remember { LiveBounds() }
@@ -1424,8 +1726,14 @@ fun SwipeableIconKeyButton(
     val styleKeyId = if (customStyle.isActive) (styleKeyIdOverride ?: if (deleteKey) "delete" else null) else null
     val customSkin = customStyle.resolveSkinColors(styleKeyId, customStyleDark, backgroundColor, iconColor, isFunctionKey = true)
     val keySkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, customStyleDark)
-    val keySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(keySkinImageFile)
+    val keySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        keySkinImageFile,
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
     val keySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, customStyleDark)
+    val repeatUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, styleKeyId)
+    val repeatUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val repeatLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(styleKeyId, customStyleDark, backgroundColor)
     val effectiveBgBase = customSkin?.first ?: backgroundColor
     val effectiveIconColor = customSkin?.second ?: iconColor
     val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
@@ -1460,9 +1768,17 @@ fun SwipeableIconKeyButton(
     }
     
     // 预览从原提示所在一侧移入（上方 = 原上滑动作），颜色按该动作取，与手指方向无关。
-    val feedback = flickPreview?.let { if (it.fromTop) upFeedback else downFeedback }
+    fun feedbackForDeleteAction(action: DeleteSwipeAction): KeyFlickFeedback = when (action) {
+        DeleteSwipeAction.CLEAR -> KeyFlickFeedback.DELETE
+        DeleteSwipeAction.UNDO -> KeyFlickFeedback.UNDO
+        else -> KeyFlickFeedback.NORMAL
+    }
+    val resolvedUpFeedback = if (useCustomDeleteSwipe) feedbackForDeleteAction(deleteTopAction) else upFeedback
+    val resolvedDownFeedback = if (useCustomDeleteSwipe) feedbackForDeleteAction(deleteBottomAction) else downFeedback
+    val feedback = flickPreview?.let { if (it.fromTop) resolvedUpFeedback else resolvedDownFeedback }
         ?: KeyFlickFeedback.NORMAL
-    val baseFill = if (customSkin != null) {
+    val repeatHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, customStyleDark, isFunctionKey = true)
+    val baseFill = if (repeatHasCustomBg) {
         customSkinStateFill(effectiveBgBase, effectiveIconColor, isPressed = isPressed, isHighlighted = isHighlighted, darkenFactor = 0.2f)
     } else frostedKeyColor(backgroundColor, iconColor, frostedGlass,
         legacyStateColor = if (isPressed) darkenColor(backgroundColor, .2f)
@@ -1473,30 +1789,40 @@ fun SwipeableIconKeyButton(
     val feedbackColors = keyFlickFeedbackColors(baseFill, effectiveIconColor,
         com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.accent ?: androidx.compose.material3.MaterialTheme.colorScheme.primary,
         feedback, flickPreview?.progress ?: 0f, frostedGlass.enabled)
-    val applyRepeatMaterial = keySkinImage != null || effectiveBgBase.alpha > 0.01f || (flickPreview?.progress ?: 0f) > 0.01f
+    val applyRepeatMaterial = repeatUnifiedOverlayImage != null || keySkinImage != null || effectiveBgBase.alpha > 0.01f || (flickPreview?.progress ?: 0f) > 0.01f
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
             .fillMaxWidth()
             .semantics { onClick { currentOnClick(); true } }
-            .pointerInput(Unit) {
+            .pointerInput(deleteUnderlayCovered) {
+                if (deleteUnderlayCovered) return@pointerInput
+                fun resolveDeleteAction(action: DeleteSwipeAction): (() -> Unit)? = when (action) {
+                    DeleteSwipeAction.CLEAR -> currentOnSwipeUp ?: currentOnSwipe
+                    DeleteSwipeAction.UNDO -> currentOnSwipeDown
+                    DeleteSwipeAction.NONE -> null
+                    else -> action.letterActionId?.let { id -> letterSwipeExecutor?.let { exec -> { exec(id) } } }
+                }
                 detectRepeatingKeyGestures {
+                    val customDel = currentUseCustomDeleteSwipe
+                    val resolvedUp = if (customDel) resolveDeleteAction(currentDeleteTopAction) else (currentOnSwipeUp ?: currentOnSwipe)
+                    val resolvedDown = if (customDel) resolveDeleteAction(currentDeleteBottomAction) else currentOnSwipeDown
                     RepeatingKeyActions(
                         onTap = { currentOnClick() },
                         onPress = { isPressed = true; currentOnPress?.invoke() },
                         onRelease = { isPressed = false; strokeDeleteRelease?.invoke(); currentOnRelease?.invoke() },
                         onRepeat = currentOnLongClick?.let { { currentOnLongClick?.invoke(); Unit } },
-                        onUp = (currentOnSwipeUp ?: currentOnSwipe)?.let {
-                            { (currentOnSwipeUp ?: currentOnSwipe)?.invoke(); Unit }
-                        },
-                        onDown = currentOnSwipeDown?.let { { currentOnSwipeDown?.invoke(); Unit } },
+                        onUp = resolvedUp?.let { fn -> { fn(); Unit } },
+                        onDown = resolvedDown?.let { fn -> { fn(); Unit } },
                         onLeft = currentOnSwipeLeft?.let { { currentOnSwipeLeft?.invoke(); Unit } },
-                        upLabel = currentSwipeUpLabel ?: currentSwipeText,
-                        downLabel = currentSwipeDownLabel,
+                        upLabel = if (customDel) currentDeleteTopAction.keyCapHint?.let { "上滑$it" } else (currentSwipeUpLabel ?: currentSwipeText),
+                        downLabel = if (customDel) currentDeleteBottomAction.keyCapHint?.let { "下滑$it" } else currentSwipeDownLabel,
                         startDeleteDrag = startDeleteDrag,
+                        startDeleteHold = startDeleteHold,
                         repeatIntervalMs = repeatIntervalMs,
                         actionDistanceDp = actionDistanceDp,
+                        repeatOnLongPress = repeatOnLongPress,
                         onPreview = { state ->
                             flickPreview = state.keyFlick
                             currentOnSwipeStateChange?.invoke(state, liveBounds.current(buttonBounds[0], "function key"))
@@ -1513,32 +1839,28 @@ fun SwipeableIconKeyButton(
             .keyGlow(Modifier.then(if (honeycombEdge != null) Modifier else shadowModifier)
             .clip(keyClipShape)
             .background(feedbackColors.background)
-            .then(if (keySkinImage != null && feedback == KeyFlickFeedback.NORMAL) {
-                Modifier.drawBehind {
-                    val srcW = keySkinImage.width.toFloat().coerceAtLeast(1f)
-                    val srcH = keySkinImage.height.toFloat().coerceAtLeast(1f)
-                    val fillScale = maxOf(size.width / srcW, size.height / srcH)
-                    val drawW = (srcW * fillScale).toInt().coerceAtLeast(1)
-                    val drawH = (srcH * fillScale).toInt().coerceAtLeast(1)
-                    val dx = ((size.width - drawW) / 2f).toInt()
-                    val dy = ((size.height - drawH) / 2f).toInt()
-                    drawImage(
-                        image = keySkinImage,
-                        dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy),
-                        dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
-                        alpha = (keySkinImageAlpha * (if (isPressed) 0.78f else 1f)).coerceIn(0f, 1f),
-                    )
-                }
+            .then(if (feedback == KeyFlickFeedback.NORMAL) {
+                Modifier.drawKeyCapSkinImage(
+                    unifiedOverlayImage = repeatUnifiedOverlayImage,
+                    unifiedOverlayAlpha = repeatUnifiedOverlayAlpha,
+                    singleKeyImage = keySkinImage,
+                    singleKeyAlpha = keySkinImageAlpha,
+                    isPressed = isPressed,
+                    singleKeyBgOverlay = repeatLayeredSingleKeyBg,
+                    singleKeyCrop = customStyle.resolveKeyImageCrop(styleKeyId, customStyleDark),
+                )
             } else Modifier)
             .keyHeldHighlight(isPressed && feedback == KeyFlickFeedback.NORMAL), materialLevel = com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED,
                 applyMaterial = applyRepeatMaterial,
                 glowVisibility = if (feedback == KeyFlickFeedback.NORMAL) 1f else 1f - (flickPreview?.progress ?: 0f),
-                gapLight = gapLight)
+                gapLight = gapLight,
+                cornerRadiusOverride = keyCornerRadius,
+                gapLightPadding = effectivePadding)
             .then(if (honeycombEdge != null) Modifier.honeycombLabelArea(half = true) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         val contentScale = keyContentScale(maxWidth.value, maxHeight.value)
-        val hintSize = 10f * adaptiveHintScale(contentScale)
+        val hintSize = 10f * adaptiveHintScale(contentScale) * (customStyle.activeTypography().keySubTextScale ?: 1f)
         val renderedIconSize = keyIconSizeDp(maxWidth.value, maxHeight.value, iconSize.value).dp
         val hintOffset = KeyboardKeyMetrics.hintOffsetDp(maxHeight.value, hintSize, density.fontScale, contentScale).dp
         val hintFits = KeyboardKeyMetrics.hintClearsIcon(hintOffset.value, hintSize, density.fontScale, renderedIconSize.value)
@@ -1546,11 +1868,37 @@ fun SwipeableIconKeyButton(
             alpha = 1f - (flickPreview?.progress ?: 0f)
         }, contentAlignment = Alignment.Center) {
         val isDeleteStyle = styleKeyId == "delete"
+        val isDeleteActionKey = deleteKey || isDeleteStyle
         val showIcon = !isDeleteStyle || customStyle.showDeleteIcon
-        val deleteAlpha = if (isDeleteStyle) (customStyle.deleteLabelAlpha ?: 1f).coerceIn(0f, 1f) else 1f
-        val hideDeleteLabel = isDeleteStyle && deleteAlpha <= 0.001f
-        val deleteCustomLabel = if (isDeleteStyle) customStyle.customDeleteLabel?.takeIf { it.isNotBlank() } else null
-        if (showIcon) {
+        val deleteCustomLabel = if (isDeleteStyle) customStyle.customDeleteLabel?.takeIf { it.isNotEmpty() } else null
+        val hideDeleteLabel = isDeleteStyle && deleteCustomLabel?.isBlank() == true
+        val topDefaultHint = if (useCustomDeleteSwipe) deleteTopAction.keyCapHint else swipeText
+        val bottomDefaultHint = if (useCustomDeleteSwipe) deleteBottomAction.keyCapHint else null
+        val activeCtrlFace = ctrlFaceLabel?.takeIf { it.isNotBlank() }
+        if (activeCtrlFace != null) {
+            val ctrlSp = minOf(
+                keyLabelSizeSp(
+                    activeCtrlFace,
+                    14f,
+                    this@BoxWithConstraints.maxWidth.value,
+                    this@BoxWithConstraints.maxHeight.value,
+                    density.fontScale,
+                    inputPrefsNow.keyTextScale,
+                ),
+                this@BoxWithConstraints.maxHeight.value / (density.fontScale * 1.4f),
+            ).coerceAtLeast(1f)
+            Text(
+                text = activeCtrlFace,
+                color = feedbackColors.foreground,
+                fontSize = ctrlSp.sp,
+                lineHeight = (ctrlSp * 1.2f).sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        } else if (showIcon) {
             Icon(
                 painter = icon,
                 contentDescription = null,
@@ -1558,12 +1906,14 @@ fun SwipeableIconKeyButton(
                 modifier = Modifier.size(renderedIconSize)
             )
         } else if (!hideDeleteLabel) {
-            // 关闭删除图标时，若有自定义文字或默认提示字则居中展示，不透明度由删除文字滑条控制。
+            // 关闭删除图标时，若有自定义文字或默认提示字则居中展示，颜色与不透明度统一由单键皮肤控制。
             val soloText = deleteCustomLabel
-                ?: swipeText?.takeIf { !LocalKeyboardInputPreferences.current.hideFunctionKeyHints }
-            if (!soloText.isNullOrEmpty() && flickPreview?.text != swipeText) {
+                ?: topDefaultHint?.takeIf { !inputPrefsNow.hideFunctionKeyHints }
+            if (!soloText.isNullOrEmpty() && flickPreview?.text != soloText) {
                 val inputPrefs = LocalKeyboardInputPreferences.current
                 val studioTypo = customStyle.activeTypography()
+                val delMono = AppFonts.keyFontIsColor && studioTypo.overrideColorFont
+                val delPreserve = AppFonts.keyFontIsColor && !studioTypo.overrideColorFont
                 val labelSp = minOf(
                     keyLabelSizeSp(
                         soloText,
@@ -1577,14 +1927,20 @@ fun SwipeableIconKeyButton(
                 ).coerceAtLeast(1f) * (studioTypo.keyTextScale ?: 1f)
                 Text(
                     text = if (deleteCustomLabel != null) deleteCustomLabel else punctuationKeyLabel(soloText),
-                    color = feedbackColors.foreground.copy(alpha = (feedbackColors.foreground.alpha * deleteAlpha).coerceIn(0f, 1f)),
+                    color = when {
+                        delPreserve -> iconColor
+                        delMono -> feedbackColors.foreground.copy(alpha = 1f)
+                        else -> feedbackColors.foreground
+                    },
                     fontSize = labelSp.sp,
                     lineHeight = (labelSp * 1.2f).sp,
                     fontWeight = studioTypo.keyWeightOr(FontWeight.Medium),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     fontFamily = AppFonts.keyFontFamily,
+                    modifier = Modifier.colorFontTint(feedbackColors.foreground, delMono),
                 )
             }
         }
@@ -1593,36 +1949,55 @@ fun SwipeableIconKeyButton(
         // A half-hexagon edge key has no corner left for it, and a short key has no room above
         // the icon; the swipe still works.
         // 「功能键不显示提示字」只藏这行字，滑动和滑动时的预览照旧（GitHub #60）。
-        // 删除键启用图标时，上方「清空」提示字支持自定义文字与不透明度（0% 直接隐藏不渲染）。
-        val topHintText = if (isDeleteStyle) {
+        // 删除键启用图标时，上方提示字支持自定义文字（输空格隐藏），下方同步显示下方滑动动作文字。
+        val topHintText = if (isDeleteActionKey) {
             if (!showIcon || hideDeleteLabel) null
-            else deleteCustomLabel ?: swipeText?.takeIf { !LocalKeyboardInputPreferences.current.hideFunctionKeyHints }
+            else deleteCustomLabel ?: topDefaultHint?.takeIf { !hideHintWithFunctionKeys || !inputPrefsNow.hideFunctionKeyHints }
         } else {
-            swipeText?.takeIf { !LocalKeyboardInputPreferences.current.hideFunctionKeyHints }
+            swipeText?.takeIf { !hideHintWithFunctionKeys || !inputPrefsNow.hideFunctionKeyHints }
         }
-        if (!topHintText.isNullOrEmpty() && flickPreview?.text != swipeText && honeycombEdge == null && hintFits) {
-            val iconCornerOpacity = LocalKeyboardInputPreferences.current.cornerHintOpacity
+        val bottomHintText = if (isDeleteActionKey) {
+            if (showIcon && !hideDeleteLabel && !inputPrefsNow.hideFunctionKeyHints) bottomDefaultHint else null
+        } else {
+            swipeBottomText?.takeIf { !inputPrefsNow.hideFunctionKeyHints }
+        }
+        if (activeCtrlFace == null && honeycombEdge == null && hintFits && (!topHintText.isNullOrEmpty() || !bottomHintText.isNullOrEmpty())) {
+            val iconCornerOpacity = inputPrefsNow.cornerHintOpacity
             val iconSubColor = customStyle.paletteFor(customStyleDark).keySubTextArgb?.let {
                 val c = Color(it)
                 c.copy(alpha = (c.alpha * iconCornerOpacity).coerceIn(0f, 1f))
             }
-            val baseHintColor = iconSubColor ?: keyHintColor(effectiveIconColor, frostedGlass, 0.5f, iconCornerOpacity)
-            val finalHintColor = if (isDeleteStyle && customStyle.deleteLabelAlpha != null) {
-                baseHintColor.copy(alpha = (baseHintColor.alpha * deleteAlpha).coerceIn(0f, 1f))
-            } else {
-                baseHintColor
+            val finalHintColor = iconSubColor ?: keyHintColor(effectiveIconColor, frostedGlass, 0.5f, iconCornerOpacity)
+            val hintMono = AppFonts.keyLabelFontIsColor && customStyle.activeTypography().overrideColorFont
+            val hintColor = if (hintMono) finalHintColor.copy(alpha = 1f) else finalHintColor
+            val hintWeight = customStyle.activeTypography().keySubWeightOr(FontWeight.Normal)
+            if (!topHintText.isNullOrEmpty() && flickPreview?.text != topHintText) {
+                Text(
+                    text = if (isDeleteStyle && deleteCustomLabel != null) deleteCustomLabel else punctuationKeyLabel(topHintText),
+                    color = hintColor,
+                    fontSize = hintSize.sp,
+                    lineHeight = (hintSize * 1.2f).sp,
+                    fontWeight = hintWeight,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.offset(y = -hintOffset).colorFontTint(finalHintColor, hintMono),
+                    fontFamily = keyLabelFontFamily
+                )
             }
-            Text(
-                text = if (isDeleteStyle && deleteCustomLabel != null) deleteCustomLabel else punctuationKeyLabel(topHintText),
-                color = finalHintColor,
-                fontSize = hintSize.sp,
-                lineHeight = (hintSize * 1.2f).sp,
-                fontWeight = customStyle.activeTypography().keySubWeightOr(FontWeight.Normal),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier.offset(y = -hintOffset),
-                fontFamily = keyLabelFontFamily
-            )
+            if (!bottomHintText.isNullOrEmpty() && flickPreview?.text != bottomHintText) {
+                Text(
+                    text = punctuationKeyLabel(bottomHintText),
+                    color = hintColor,
+                    fontSize = hintSize.sp,
+                    lineHeight = (hintSize * 1.2f).sp,
+                    fontWeight = hintWeight,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.offset(y = hintOffset).colorFontTint(finalHintColor, hintMono),
+                    fontFamily = keyLabelFontFamily
+                )
+            }
         }
         }
         flickPreview?.let {

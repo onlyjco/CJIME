@@ -201,7 +201,7 @@ internal fun FloatingKeyboardContainer(
 ) {
     val density = LocalDensity.current
     val footerDp = LocalConfiguration.current.floatingFooterHeightDp
-    val roundedTop = rememberRoundedKeyboardTop()
+    val roundedTop = false
     val roundedBottom = rememberRoundedKeyboardBottom()
     val fixedCardShape = keyboardPanelShape(false, roundedBottom, roundedTop)
     val fixedTopCorner = if (roundedTop) FloatingKeyboardCardCorner else 0.dp
@@ -236,7 +236,7 @@ internal fun FloatingKeyboardContainer(
 
     val clipboardExpansion = LocalClipboardPanelExpansion.current
     fun clipboardDropPx(): Float = clipboardExpansion?.let {
-        (it.settledOrExpandedHeight - it.height).coerceAtLeast(0f) * density.density
+        it.visualDropDp * density.density
     } ?: 0f
 
     // 调节模式下固定键盘也放进稳定的全屏宿主里，previewRect 直接决定它的真实区域。
@@ -244,13 +244,14 @@ internal fun FloatingKeyboardContainer(
     if (!isFloatingMode) {
         if (previewRect == null) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                // 宽度按整 dp 存，屏幕宽多半不是整 dp（1080px / 2.625 = 411.43dp → 411dp = 1079px）：
+                // 宽度按整 dp 存，屏幕宽多半不是整 dp（1080px / 2.625 = 411.43dp -> 411dp = 1079px）：
                 // 差不到 1dp 时卡片居中会把多出的 1px 放在左边，透出后面的应用，看着像左边一条缝、右边没有。
-                // 差不到 1dp 就是要铺满整宽。
+                // 首帧偶发 0dp 测量时保底 1dp 且 travel >= 0，避免 coerceIn(-travel, travel) 崩溃。
+                val hostWidth = maxWidth.coerceAtLeast(1.dp)
                 val width = (resolvedWidthDp.takeIf { it > 0 }
-                    ?: resolvedFixedKeyboardWidth(maxWidth.value.roundToInt(), fixedWidthDp)).dp.coerceAtMost(maxWidth)
-                    .let { if (maxWidth - it < 1.dp) maxWidth else it }
-                val travel = ((maxWidth - width) / 2f).value
+                    ?: resolvedFixedKeyboardWidth(hostWidth.value.roundToInt(), fixedWidthDp)).dp.coerceAtMost(hostWidth)
+                    .let { if (hostWidth - it < 1.dp) hostWidth else it }
+                val travel = ((hostWidth - width) / 2f).value.coerceAtLeast(0f)
                 val shift = fixedOffsetX.toFloat().coerceIn(-travel, travel)
                 val touchesLeft = shift <= -travel + 0.5f
                 val touchesRight = shift >= travel - 0.5f
@@ -264,7 +265,7 @@ internal fun FloatingKeyboardContainer(
                     with(density) { cutout.getLeft(density, direction).toDp() }.value, cardLeft).dp
                 val cutoutEnd = fixedCardCutoutOverlapDp(
                     with(density) { cutout.getRight(density, direction).toDp() }.value,
-                    maxWidth.value - cardLeft - width.value).dp
+                    (hostWidth.value - cardLeft - width.value).coerceAtLeast(0f)).dp
                 val undockPull = remember { UndockPullState() }
                 val outerClip = if (clipboardExpansion != null && roundedBottom) {
                     if (!sidesFilled) FixedKeyboardBottomRoundedShape
@@ -345,8 +346,21 @@ internal fun FloatingKeyboardContainer(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .absoluteOffset { IntOffset(previewRect.left.roundToInt(), previewRect.top.roundToInt()) }
+                        .absoluteOffset {
+                            val visual = livePreviewRectState?.value ?: previewRect
+                            IntOffset(
+                                (visual.centerX - previewRect.width / 2f).roundToInt(),
+                                (visual.centerY - previewRect.height / 2f).roundToInt(),
+                            )
+                        }
                         .size(previewWidth, previewHeight)
+                        .graphicsLayer {
+                            val visual = livePreviewRectState?.value ?: previewRect
+                            val w0 = previewRect.width
+                            val h0 = previewRect.height
+                            scaleX = if (w0 > 0f) visual.width / w0 else 1f
+                            scaleY = if (h0 > 0f) visual.height / h0 else 1f
+                        }
                         .clip(cardShape(touchesLeft, touchesRight))
                         .testTag("fixed-keyboard-resize-preview")
                         .onGloballyPositioned { coords ->
@@ -422,7 +436,7 @@ internal fun FloatingKeyboardContainer(
         val dragAreaHeight = floatingDragAreaHeightDp((bottomContentPaddingDp * contentScale).roundToInt(),
             bottomKeyClearance?.value ?: 0f, cardTotalHeight.value, footerDp).dp
         val horizontalTravel = ((maxWidth.value - normalRect.width / density.density) / 2f).coerceAtLeast(0f)
-        val minimumY = minOffsetY.coerceIn(0, maxHeight.value.roundToInt()).toFloat()
+        val minimumY = minOffsetY.coerceIn(0, maxHeight.value.roundToInt().coerceAtLeast(0)).toFloat()
         val maxOffsetY = (maxHeight.value - cardTotalHeight.value).coerceAtLeast(minimumY)
         val safeOffsetY = (maxHeight.value - baseRect.bottom / density.density)
         val safeOffsetX = (baseRect.centerX / density.density - maxWidth.value / 2f)
@@ -439,7 +453,7 @@ internal fun FloatingKeyboardContainer(
         // 固定键盘上拉刚变成悬浮：卡片跟着那根手指走（只在摆放阶段读手指位置，不重组键盘）。
         val undockFollow = LocalKeyboardUndockFollow.current?.takeIf { !geometryLocked && previewRect == null && rotatedRect == null }
         // 拖着走、拖角调大小、上拉变悬浮跟手指时，窗口按屏幕最高刷新率画（用户 11-19）。
-        HighRefreshWhile(isDragging || cornerResizing || externalDragging || undockFollow != null)
+        HighRefreshWhile(isDragging || cornerResizing || externalDragging || undockFollow?.finger != null)
         val followBounds = floatingViewportBounds(maxWidth.value * density.density, maxHeight.value * density.density,
             minOffsetY.coerceAtLeast(0) * density.density)
         fun followShiftPx(): Offset {
@@ -471,9 +485,9 @@ internal fun FloatingKeyboardContainer(
                 highlight.trigger()
             }
             DisposableEffect(undockFollow) {
-                val finish = { finishFollow() }
-                undockFollow.onFinish = finish
-                onDispose { if (undockFollow.onFinish === finish) undockFollow.onFinish = null }
+                val token = Any()
+                undockFollow.registerFinish(token) { finishFollow() }
+                onDispose { undockFollow.unregisterFinish(token) }
             }
         }
         TrackDockHold(dockGesture)
@@ -613,6 +627,8 @@ internal fun FloatingKeyboardContainer(
             }
         }
         val cornersLit = !suppressCornerHint && (highlight.lit || highlight.held)
+        val containerWidthPx = maxWidth.value * density.density
+        val containerHeightPx = maxHeight.value * density.density
         if (previewRect == null && !geometryLocked && !suppressCornerHint) Box(
             Modifier.align(Alignment.TopStart)
                 .absoluteOffset {
@@ -620,14 +636,21 @@ internal fun FloatingKeyboardContainer(
                     val visual = visualCardRect()
                     val drop = clipboardDropPx()
                     val gap = PositionHighlightGap.toPx()
-                    IntOffset((visual.left + shift.x - gap).roundToInt(), (visual.top + drop + shift.y - gap).roundToInt())
+                    val leftPx = (visual.left + shift.x - gap).coerceIn(0f, (containerWidthPx - 1f).coerceAtLeast(0f))
+                    val topPx = (visual.top + drop + shift.y - gap).coerceIn(0f, (containerHeightPx - 1f).coerceAtLeast(0f))
+                    IntOffset(leftPx.roundToInt(), topPx.roundToInt())
                 }
                 .layout { measurable, _ ->
+                    val shift = liveShiftPx()
                     val visual = visualCardRect()
                     val drop = clipboardDropPx()
                     val gap = PositionHighlightGap.toPx()
-                    val w = (visual.width + gap * 2f).roundToInt().coerceAtLeast(1)
-                    val h = ((visual.height - drop).coerceAtLeast(1f) + gap * 2f).roundToInt().coerceAtLeast(1)
+                    val leftPx = (visual.left + shift.x - gap).coerceAtLeast(0f)
+                    val rightPx = (visual.left + shift.x + visual.width + gap).coerceAtMost(containerWidthPx)
+                    val topPx = (visual.top + drop + shift.y - gap).coerceAtLeast(0f)
+                    val bottomPx = (visual.top + shift.y + visual.height + gap).coerceAtMost(containerHeightPx)
+                    val w = (rightPx - leftPx).roundToInt().coerceAtLeast(1)
+                    val h = (bottomPx - topPx).roundToInt().coerceAtLeast(1)
                     val placeable = measurable.measure(Constraints.fixed(w, h))
                     layout(w, h) { placeable.place(0, 0) }
                 }
@@ -637,8 +660,7 @@ internal fun FloatingKeyboardContainer(
                 .semantics { stateDescription = if (cornersLit) "lit" else "off" },
         )
         val floatingOverhangPx = with(density) { topOverhangDp.coerceAtLeast(0).dp.toPx() }
-        val floatingVisualRect = visualCardRect()
-        val floatingContentH = (floatingVisualRect.height - with(density) { footerDp.dp.toPx() }).coerceAtLeast(1f)
+        val floatingCardContentH = (cardRect.height - with(density) { footerDp.dp.toPx() }).coerceAtLeast(1f)
         if (previewRect == null && topOverhangDp > 0 && behindOverhangOverlay != null) {
             Box(
                 Modifier.align(Alignment.TopStart)
@@ -646,20 +668,28 @@ internal fun FloatingKeyboardContainer(
                         val shift = liveShiftPx()
                         val visual = visualCardRect()
                         val drop = clipboardDropPx()
-                        IntOffset((visual.left + shift.x).roundToInt(), (visual.top + drop + shift.y - floatingOverhangPx).roundToInt())
+                        val scaleYNow = if (cardRect.height > 0f) visual.height / cardRect.height else 1f
+                        val scaledOverhang = floatingOverhangPx * scaleYNow
+                        IntOffset(
+                            (visual.centerX - cardRect.width / 2f + shift.x).roundToInt(),
+                            (visual.top + drop + shift.y - scaledOverhang).roundToInt(),
+                        )
                     }
                     .size(
-                        with(density) { floatingVisualRect.width.toDp() },
-                        with(density) { (floatingOverhangPx + floatingContentH).toDp() },
+                        with(density) { cardRect.width.toDp() },
+                        with(density) { (floatingOverhangPx + floatingCardContentH).toDp() },
                     )
                     .graphicsLayer {
-                        val totalH = (floatingOverhangPx + floatingContentH).coerceAtLeast(1f)
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, (floatingOverhangPx + floatingVisualRect.height / 2f) / totalH)
+                        val visual = visualCardRect()
+                        val totalH = (floatingOverhangPx + floatingCardContentH).coerceAtLeast(1f)
+                        scaleX = if (cardRect.width > 0f) visual.width / cardRect.width else 1f
+                        scaleY = if (cardRect.height > 0f) visual.height / cardRect.height else 1f
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, (floatingOverhangPx + cardRect.height / 2f) / totalH)
                         rotationZ = previewRotationState?.value ?: restingRotation
                         alpha = opacity.coerceIn(0.3f, 1f)
                     },
             ) {
-                behindOverhangOverlay(floatingVisualRect.width, floatingContentH, floatingOverhangPx)
+                behindOverhangOverlay(cardRect.width, floatingCardContentH, floatingOverhangPx)
             }
         }
         Box(
@@ -794,20 +824,28 @@ internal fun FloatingKeyboardContainer(
                         val shift = liveShiftPx()
                         val visual = visualCardRect()
                         val drop = clipboardDropPx()
-                        IntOffset((visual.left + shift.x).roundToInt(), (visual.top + drop + shift.y - floatingOverhangPx).roundToInt())
+                        val scaleYNow = if (cardRect.height > 0f) visual.height / cardRect.height else 1f
+                        val scaledOverhang = floatingOverhangPx * scaleYNow
+                        IntOffset(
+                            (visual.centerX - cardRect.width / 2f + shift.x).roundToInt(),
+                            (visual.top + drop + shift.y - scaledOverhang).roundToInt(),
+                        )
                     }
                     .size(
-                        with(density) { floatingVisualRect.width.toDp() },
-                        with(density) { (floatingOverhangPx + floatingContentH).toDp() },
+                        with(density) { cardRect.width.toDp() },
+                        with(density) { (floatingOverhangPx + floatingCardContentH).toDp() },
                     )
                     .graphicsLayer {
-                        val totalH = (floatingOverhangPx + floatingContentH).coerceAtLeast(1f)
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, (floatingOverhangPx + floatingVisualRect.height / 2f) / totalH)
+                        val visual = visualCardRect()
+                        val totalH = (floatingOverhangPx + floatingCardContentH).coerceAtLeast(1f)
+                        scaleX = if (cardRect.width > 0f) visual.width / cardRect.width else 1f
+                        scaleY = if (cardRect.height > 0f) visual.height / cardRect.height else 1f
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, (floatingOverhangPx + cardRect.height / 2f) / totalH)
                         rotationZ = previewRotationState?.value ?: restingRotation
                         alpha = opacity.coerceIn(0.3f, 1f)
                     },
             ) {
-                frontOverhangOverlay(floatingVisualRect.width, floatingContentH, floatingOverhangPx)
+                frontOverhangOverlay(cardRect.width, floatingCardContentH, floatingOverhangPx)
             }
         }
 
@@ -816,18 +854,61 @@ internal fun FloatingKeyboardContainer(
         val cornersActive = cornersEnabled && (cornersLit || cornerResizing)
         val handleOutsidePx = FLOATING_CORNER_HANDLE_OUTSIDE_DP * density.density
         val handleInsidePx = FLOATING_CORNER_HANDLE_INSIDE_DP * density.density
+        val handleEdgeExtraInsidePx = FLOATING_CORNER_HANDLE_EDGE_EXTRA_INSIDE_DP * density.density
         val currentOnCornerHandles by rememberUpdatedState(onCornerHandlesPositioned)
         // 拖动中整段手势已经归输入法窗口，触摸区不必每帧跟着改；松手后按新卡片报一次。
         if (!cornerResizing) {
             val windowRects = if (!cornersActive) emptyList() else FLOATING_CORNER_HANDLES.mapNotNull { handle ->
-                cardRect.cornerHandleRect(handle, handleOutsidePx, handleInsidePx)?.let {
+                cardRect.cornerHandleRect(
+                    handle = handle,
+                    outsidePx = handleOutsidePx,
+                    insidePx = handleInsidePx,
+                    hostWidthPx = containerWidthPx,
+                    hostHeightPx = containerHeightPx,
+                    maxExtraInsidePx = handleEdgeExtraInsidePx,
+                )?.let {
                     android.graphics.Rect((hostOrigin.x + it.left).roundToInt(), (hostOrigin.y + it.top).roundToInt(),
                         (hostOrigin.x + it.right).roundToInt(), (hostOrigin.y + it.bottom).roundToInt())
                 }
             }
             SideEffect { currentOnCornerHandles(windowRects) }
         }
-        DisposableEffect(Unit) { onDispose { currentOnCornerHandles(emptyList()) } }
+        // 悬浮四角把手亮起且未进入调节界面时，为贴边四角注册系统侧滑返回排除区，避免拉满屏宽后触发系统返回。
+        LaunchedEffect(hostView, cornersActive, cornerResizing, previewRect, cardRect, hostOrigin, containerWidthPx, containerHeightPx) {
+            if (!com.kingzcheung.xime.platform.AndroidPlatform.gestureExclusion || previewRect != null || cornerResizing) return@LaunchedEffect
+            if (!cornersActive) {
+                hostView.systemGestureExclusionRects = emptyList()
+                return@LaunchedEffect
+            }
+            val viewInWindow = IntArray(2).also { hostView.getLocationInWindow(it) }
+            val dx = hostOrigin.x - viewInWindow[0]
+            val dy = hostOrigin.y - viewInWindow[1]
+            hostView.systemGestureExclusionRects = FLOATING_CORNER_HANDLES.mapNotNull { handle ->
+                cardRect.cornerHandleRect(
+                    handle = handle,
+                    outsidePx = handleOutsidePx,
+                    insidePx = handleInsidePx,
+                    hostWidthPx = containerWidthPx,
+                    hostHeightPx = containerHeightPx,
+                    maxExtraInsidePx = handleEdgeExtraInsidePx,
+                )?.let {
+                    android.graphics.Rect(
+                        (it.left + dx).roundToInt(),
+                        (it.top + dy).roundToInt(),
+                        (it.right + dx).roundToInt(),
+                        (it.bottom + dy).roundToInt(),
+                    )
+                }
+            }
+        }
+        DisposableEffect(hostView) {
+            onDispose {
+                currentOnCornerHandles(emptyList())
+                if (com.kingzcheung.xime.platform.AndroidPlatform.gestureExclusion && previewRect == null) {
+                    hostView.systemGestureExclusionRects = emptyList()
+                }
+            }
+        }
         if (cornersActive) {
             val configuration = LocalConfiguration.current
             val currentCardRect by rememberUpdatedState(baseRect)
@@ -835,12 +916,19 @@ internal fun FloatingKeyboardContainer(
             val currentOnCornerTap by rememberUpdatedState(onCornerTap)
             val currentAspect by rememberUpdatedState(cornerResizeAspect)
             val currentHeightOnly by rememberUpdatedState(cornerResizeHeightOnly)
-            val hostWidthPx = maxWidth.value * density.density
-            val hostHeightPx = maxHeight.value * density.density
+            val hostWidthPx = containerWidthPx
+            val hostHeightPx = containerHeightPx
             val bottomInsetPx = minOffsetY.coerceAtLeast(0) * density.density
             FLOATING_CORNER_HANDLES.forEach { handle ->
                 // 把手按拖之前的卡片摆，拖动中不跟着卡片走：节点一动，手指在它里面的位移就会被抵消。
-                val box = baseRect.cornerHandleRect(handle, handleOutsidePx, handleInsidePx) ?: return@forEach
+                val box = baseRect.cornerHandleRect(
+                    handle = handle,
+                    outsidePx = handleOutsidePx,
+                    insidePx = handleInsidePx,
+                    hostWidthPx = hostWidthPx,
+                    hostHeightPx = hostHeightPx,
+                    maxExtraInsidePx = handleEdgeExtraInsidePx,
+                ) ?: return@forEach
                 Box(
                     Modifier.align(Alignment.TopStart)
                         .absoluteOffset { IntOffset(box.left.roundToInt(), box.top.roundToInt()) }

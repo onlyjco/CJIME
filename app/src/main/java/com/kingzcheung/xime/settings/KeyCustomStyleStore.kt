@@ -34,10 +34,6 @@ data class StudioPaletteOverride(
     val bottomBarBgArgb: Int? = null,
     /** 候选栏背景色。 */
     val candidateBarBgArgb: Int? = null,
-    /** 拼音预编辑条 / 键盘内嵌输入框底色。 */
-    val inputBoxBgArgb: Int? = null,
-    /** 拼音预编辑条 / 键盘内嵌输入框文字色。 */
-    val inputBoxTextArgb: Int? = null,
     /** 普通按键（字母/数字）底色。 */
     val keyBgArgb: Int? = null,
     /** 普通按键主字色。 */
@@ -61,8 +57,6 @@ data class StudioPaletteOverride(
         get() = keyboardBgArgb == null &&
             bottomBarBgArgb == null &&
             candidateBarBgArgb == null &&
-            inputBoxBgArgb == null &&
-            inputBoxTextArgb == null &&
             keyBgArgb == null &&
             keyTextArgb == null &&
             keySubTextArgb == null &&
@@ -79,14 +73,22 @@ data class StudioPaletteOverride(
  * 字体路径为相对于应用私有目录 `studio_fonts/` 的文件名（或绝对私有路径）。
  */
 data class StudioTypographyConfig(
-    /** 按键主字大小倍率（0.70f..1.50f）。 */
+    /** 按键主字大小倍率（0.70f..1.50f，字母/数字/符号键盘）。 */
     val keyTextScale: Float? = null,
-    /** 按键主字字重（100..900，步进 100）。 */
+    /** 按键主字字重（100..900，步进 100，字母/数字/符号键盘）。 */
     val keyTextWeight: Int? = null,
-    /** 按键角标 / 上滑副字大小倍率（0.70f..1.60f）。 */
+    /** 按键角标 / 上滑副字大小倍率（0.70f..1.60f，字母/数字/符号键盘）。 */
     val keySubTextScale: Float? = null,
-    /** 按键角标 / 上滑副字字重（100..900）。 */
+    /** 按键角标 / 上滑副字字重（100..900，字母/数字/符号键盘）。 */
     val keySubTextWeight: Int? = null,
+    /** 九键 / 笔画按键主字大小倍率（0.70f..1.50f，独立于 26/14 键）。 */
+    val t9KeyTextScale: Float? = null,
+    /** 九键 / 笔画按键主字字重（100..900）。 */
+    val t9KeyTextWeight: Int? = null,
+    /** 九键 / 笔画按键角标大小倍率（0.70f..1.60f）。 */
+    val t9KeySubTextScale: Float? = null,
+    /** 九键 / 笔画按键角标字重（100..900）。 */
+    val t9KeySubTextWeight: Int? = null,
     /** 候选词大小倍率（0.70f..1.50f）。 */
     val candidateTextScale: Float? = null,
     /** 候选词字重（100..900）。 */
@@ -107,12 +109,18 @@ data class StudioTypographyConfig(
     val candidateFontFile: String? = null,
     /** 注释独立字体（为空时继承 [globalFontFile]）。 */
     val commentFontFile: String? = null,
+    /** 彩色字体（COLR/CPAL/SVG/CBDT/sbix）配色模式：false=保留字体原色（默认），true=使用自定义文字色单色化覆盖。 */
+    val overrideColorFont: Boolean = false,
 ) {
     val isEmpty: Boolean
         get() = keyTextScale == null &&
             keyTextWeight == null &&
             keySubTextScale == null &&
             keySubTextWeight == null &&
+            t9KeyTextScale == null &&
+            t9KeyTextWeight == null &&
+            t9KeySubTextScale == null &&
+            t9KeySubTextWeight == null &&
             candidateTextScale == null &&
             candidateTextWeight == null &&
             preeditTextScale == null &&
@@ -122,9 +130,18 @@ data class StudioTypographyConfig(
             keyFontFile.isNullOrBlank() &&
             keyLabelFontFile.isNullOrBlank() &&
             candidateFontFile.isNullOrBlank() &&
-            commentFontFile.isNullOrBlank()
+            commentFontFile.isNullOrBlank() &&
+            !overrideColorFont
 
     fun resolvedKeyFont(): String? = keyFontFile?.takeIf { it.isNotBlank() } ?: globalFontFile?.takeIf { it.isNotBlank() }
+
+    /** 返回九键 / 笔画布局生效的排版视角：按键主字与角标独立取九键套，候选/预编辑/字体仍共享全局。 */
+    fun forNineGrid(): StudioTypographyConfig = copy(
+        keyTextScale = t9KeyTextScale,
+        keyTextWeight = t9KeyTextWeight,
+        keySubTextScale = t9KeySubTextScale,
+        keySubTextWeight = t9KeySubTextWeight,
+    )
     fun resolvedKeyLabelFont(): String? = keyLabelFontFile?.takeIf { it.isNotBlank() }
     fun resolvedCandidateFont(): String? = candidateFontFile?.takeIf { it.isNotBlank() } ?: globalFontFile?.takeIf { it.isNotBlank() }
     fun resolvedCommentFont(): String? = commentFontFile?.takeIf { it.isNotBlank() } ?: globalFontFile?.takeIf { it.isNotBlank() }
@@ -171,59 +188,143 @@ data class KeyGeometryOverride(
 }
 
 /**
- * 视觉工坊自定义图片皮肤配置（键盘背景图与按键贴图，文件存放在隔离目录 `filesDir/studio_skins/`）。
+ * 动图/非破坏性皮肤贴图的显示裁剪变换（与简易裁剪编辑器坐标语义完全一致）：
+ * - [scale]：附加缩放倍率（0.05f..3f，1f 表示 center-crop 恰好铺满目标框，小于 1f 可缩小并在框内自由摆放）；
+ * - [panX] / [panY]：水平/垂直平移占可移动余量的比例（-1f..1f，0f 为居中）。
+ */
+data class StudioImageCropTransform(
+    val scale: Float = 1f,
+    val panX: Float = 0f,
+    val panY: Float = 0f,
+) {
+    val isDefault: Boolean
+        get() = kotlin.math.abs(scale - 1f) < 0.001f &&
+            kotlin.math.abs(panX) < 0.001f &&
+            kotlin.math.abs(panY) < 0.001f
+
+    fun normalized(): StudioImageCropTransform? {
+        val s = scale.takeIf { it.isFinite() }?.coerceIn(MIN_SCALE, MAX_SCALE) ?: 1f
+        val x = panX.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+        val y = panY.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+        val rounded = StudioImageCropTransform(
+            scale = (s * 1000f).roundToInt() / 1000f,
+            panX = (x * 1000f).roundToInt() / 1000f,
+            panY = (y * 1000f).roundToInt() / 1000f,
+        )
+        return rounded.takeUnless { it.isDefault }
+    }
+
+    /** 计算源图在目标区域内的绘制起点与宽高（px）。 */
+    fun computeDrawBounds(
+        srcWidth: Float,
+        srcHeight: Float,
+        dstWidth: Float,
+        dstHeight: Float,
+    ): DrawBounds {
+        val sw = srcWidth.coerceAtLeast(1f)
+        val sh = srcHeight.coerceAtLeast(1f)
+        val dw = dstWidth.coerceAtLeast(1f)
+        val dh = dstHeight.coerceAtLeast(1f)
+        val baseScale = maxOf(dw / sw, dh / sh)
+        val safeScale = scale.takeIf { it.isFinite() }?.coerceIn(MIN_SCALE, MAX_SCALE) ?: 1f
+        val finalScale = baseScale * safeScale
+        val drawW = sw * finalScale
+        val drawH = sh * finalScale
+        val panRangeX = kotlin.math.abs(drawW - dw) / 2f
+        val panRangeY = kotlin.math.abs(drawH - dh) / 2f
+        val px = panX.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+        val py = panY.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+        val dx = (dw - drawW) / 2f + px * panRangeX
+        val dy = (dh - drawH) / 2f + py * panRangeY
+        return DrawBounds(left = dx, top = dy, width = drawW, height = drawH)
+    }
+
+    data class DrawBounds(
+        val left: Float,
+        val top: Float,
+        val width: Float,
+        val height: Float,
+    )
+
+    companion object {
+        const val MIN_SCALE = 0.05f
+        const val MAX_SCALE = 3f
+        val DEFAULT = StudioImageCropTransform()
+
+        fun fitInsideScale(
+            srcWidth: Float,
+            srcHeight: Float,
+            dstWidth: Float,
+            dstHeight: Float,
+        ): Float {
+            val sw = srcWidth.coerceAtLeast(1f)
+            val sh = srcHeight.coerceAtLeast(1f)
+            val dw = dstWidth.coerceAtLeast(1f)
+            val dh = dstHeight.coerceAtLeast(1f)
+            val coverScale = maxOf(dw / sw, dh / sh)
+            val containScale = minOf(dw / sw, dh / sh)
+            return (containScale / coverScale).coerceIn(MIN_SCALE, MAX_SCALE)
+        }
+
+        fun computeDefaultBounds(
+            srcWidth: Float,
+            srcHeight: Float,
+            dstWidth: Float,
+            dstHeight: Float,
+        ): DrawBounds = DEFAULT.computeDrawBounds(srcWidth, srcHeight, dstWidth, dstHeight)
+    }
+}
+
+/**
+ * 视觉工坊自定义图片皮肤配置（整图按键皮肤与单键贴图不透明度，文件存放在隔离目录 `filesDir/studio_skins/`）。
  */
 data class StudioSkinImagesConfig(
-    /** 浅色键盘背景图文件名。 */
-    val keyboardBgLightFile: String? = null,
-    /** 深色键盘背景图文件名；为空时自动复用浅色图。 */
-    val keyboardBgDarkFile: String? = null,
-    /** 浅色背景图遮罩强度（0f..0.9f，越大文字越清晰）。 */
-    val keyboardBgVeilLight: Float = DEFAULT_VEIL_LIGHT,
-    /** 深色背景图遮罩强度（0f..0.9f）。 */
-    val keyboardBgVeilDark: Float = DEFAULT_VEIL_DARK,
-    /** 全体普通按键（字母/数字）通用贴图。 */
-    val letterKeyImageFile: String? = null,
-    /** 全体功能键（Shift / 删除 / 符号 / 语言 / 标点）通用贴图。 */
-    val functionKeyImageFile: String? = null,
-    /** 空格键贴图。 */
-    val spaceKeyImageFile: String? = null,
-    /** 回车/发送键贴图。 */
-    val enterKeyImageFile: String? = null,
-    /** 按键贴图不透明度（0.1f..1f）。 */
+    /** 开启「整图覆盖按键皮肤」：用一张整图按实时坐标无缝铺满全部键帽。 */
+    val unifiedKeyOverlayEnabled: Boolean = false,
+    /** 允许个别按键的单键背景色与单键贴图叠加/覆盖在全局整图之上（默认关，关闭时保持纯整图且保留原有单键数据）。 */
+    val unifiedKeyOverlayAllowSingleKey: Boolean = false,
+    /** 允许单键叠加时，整图绘制在单键贴图之上（默认关=整图在单键下方；开启后适合把透明 PNG 装饰整图盖在单键贴图上）。 */
+    val unifiedKeyOverlayOnTop: Boolean = false,
+    /** 是否开启「深色模式单独使用另一张整图按键皮肤」（默认关，浅/深共用主图）。 */
+    val unifiedKeyOverlayDarkEnabled: Boolean = false,
+    /** 主整图覆盖按键皮肤文件名（默认浅/深共用）。 */
+    val unifiedKeyOverlayLightFile: String? = null,
+    /** 主整图覆盖按键皮肤的非破坏性裁剪变换（动图取景用）。 */
+    val unifiedKeyOverlayLightCrop: StudioImageCropTransform? = null,
+    /** 深色模式专用整图覆盖按键皮肤文件名（仅开启深色独立开关时生效）。 */
+    val unifiedKeyOverlayDarkFile: String? = null,
+    /** 深色模式专用整图覆盖按键皮肤的非破坏性裁剪变换（动图取景用）。 */
+    val unifiedKeyOverlayDarkCrop: StudioImageCropTransform? = null,
+    /** 整图覆盖按键皮肤不透明度（0.1f..1f）。 */
+    val unifiedKeyOverlayAlpha: Float = 1.0f,
+    /** 单键贴图默认不透明度（0.1f..1f）。 */
     val keyImageAlpha: Float = 1.0f,
 ) {
     val isEmpty: Boolean
-        get() = keyboardBgLightFile.isNullOrBlank() &&
-            keyboardBgDarkFile.isNullOrBlank() &&
-            letterKeyImageFile.isNullOrBlank() &&
-            functionKeyImageFile.isNullOrBlank() &&
-            spaceKeyImageFile.isNullOrBlank() &&
-            enterKeyImageFile.isNullOrBlank()
+        get() = !unifiedKeyOverlayEnabled &&
+            !unifiedKeyOverlayAllowSingleKey &&
+            !unifiedKeyOverlayOnTop &&
+            !unifiedKeyOverlayDarkEnabled &&
+            unifiedKeyOverlayLightFile.isNullOrBlank() &&
+            unifiedKeyOverlayDarkFile.isNullOrBlank()
 
-    fun keyboardBgFileFor(isDark: Boolean): String? =
-        if (isDark) keyboardBgDarkFile?.takeIf { it.isNotBlank() } ?: keyboardBgLightFile?.takeIf { it.isNotBlank() }
-        else keyboardBgLightFile?.takeIf { it.isNotBlank() }
-
-    fun keyboardBgVeilFor(isDark: Boolean): Float =
-        (if (isDark) keyboardBgVeilDark else keyboardBgVeilLight).coerceIn(0f, MAX_VEIL)
-
-    fun groupKeyImageFor(keyId: String?): String? {
-        if (keyId == null) return null
-        return when (keyId) {
-            "space" -> spaceKeyImageFile?.takeIf { it.isNotBlank() } ?: letterKeyImageFile?.takeIf { it.isNotBlank() }
-            "enter" -> enterKeyImageFile?.takeIf { it.isNotBlank() } ?: functionKeyImageFile?.takeIf { it.isNotBlank() }
-            "shift", "delete", "symbol", "number", "language", "comma", "period", "reset" ->
-                functionKeyImageFile?.takeIf { it.isNotBlank() }
-            else -> letterKeyImageFile?.takeIf { it.isNotBlank() }
+    fun unifiedKeyOverlayFileFor(isDark: Boolean): String? =
+        if (isDark && unifiedKeyOverlayDarkEnabled) {
+            unifiedKeyOverlayDarkFile?.takeIf { it.isNotBlank() } ?: unifiedKeyOverlayLightFile?.takeIf { it.isNotBlank() }
+        } else {
+            unifiedKeyOverlayLightFile?.takeIf { it.isNotBlank() }
         }
-    }
+
+    fun unifiedKeyOverlayCropFor(isDark: Boolean): StudioImageCropTransform? =
+        if (isDark && unifiedKeyOverlayDarkEnabled) {
+            if (!unifiedKeyOverlayDarkFile.isNullOrBlank()) unifiedKeyOverlayDarkCrop
+            else unifiedKeyOverlayLightCrop
+        } else {
+            unifiedKeyOverlayLightCrop
+        }
 
     companion object {
         val EMPTY = StudioSkinImagesConfig()
-        const val DEFAULT_VEIL_LIGHT = 0.25f
-        const val DEFAULT_VEIL_DARK = 0.40f
-        const val MAX_VEIL = 0.90f
     }
 }
 
@@ -241,9 +342,13 @@ data class KeySkinOverride(
     val imageFile: String? = null,
     /** 单键独立贴图不透明度（0.1f..1f），与纯色背景透明度 [bgAlpha] 解耦，避免 0% 透明底压暗贴图。 */
     val imageAlpha: Float? = null,
+    /** 单键独立贴图的非破坏性裁剪变换（动图取景用）。 */
+    val imageCrop: StudioImageCropTransform? = null,
+    /** 在开启「允许单键皮肤叠加/覆盖」时，单独隐藏这颗键上的全局整图（仅显示此键自身底色/贴图或透出底层背景）。 */
+    val hideUnifiedOverlay: Boolean = false,
 ) {
     val hasColorOverride: Boolean get() = bgColorArgb != null || textColorArgb != null || bgAlpha != null
-    val isEmpty: Boolean get() = !hasColorOverride && imageFile.isNullOrBlank() && imageAlpha == null
+    val isEmpty: Boolean get() = !hasColorOverride && imageFile.isNullOrBlank() && imageAlpha == null && imageCrop == null && !hideUnifiedOverlay
 }
 
 /**
@@ -275,10 +380,16 @@ data class StudioPreeditStyleConfig(
     val darkBgArgb: Int? = null,
     /** 背景不透明度（0f..1f）；为空时贴边跟键盘，悬浮按气泡不透明度。 */
     val bgAlpha: Float? = null,
-    /** 浅色模式背景图文件名（位于 studio_skins/）。 */
+    /** 主背景图文件名（默认浅/深共用，位于 studio_skins/）。 */
     val bgImageLightFile: String? = null,
-    /** 深色模式背景图文件名；为空时自动复用浅色图。 */
+    /** 主背景图的非破坏性裁剪变换（动图取景用）。 */
+    val bgImageLightCrop: StudioImageCropTransform? = null,
+    /** 是否开启「深色模式单独使用另一张背景图」（默认关，浅/深共用主图）。 */
+    val bgImageDarkEnabled: Boolean = false,
+    /** 深色模式专用背景图文件名（仅开启深色独立开关时生效）。 */
     val bgImageDarkFile: String? = null,
+    /** 深色模式专用背景图的非破坏性裁剪变换（动图取景用）。 */
+    val bgImageDarkCrop: StudioImageCropTransform? = null,
     /** 背景图不透明度（0.1f..1f）。 */
     val bgImageAlpha: Float? = null,
     /** 浅色模式边框颜色 ARGB。 */
@@ -302,6 +413,7 @@ data class StudioPreeditStyleConfig(
             darkBgArgb == null &&
             bgAlpha == null &&
             bgImageLightFile.isNullOrBlank() &&
+            !bgImageDarkEnabled &&
             bgImageDarkFile.isNullOrBlank() &&
             bgImageAlpha == null &&
             lightBorderArgb == null &&
@@ -313,8 +425,19 @@ data class StudioPreeditStyleConfig(
     fun borderArgbFor(isDark: Boolean): Int? = if (isDark) darkBorderArgb else lightBorderArgb
 
     fun bgImageFileFor(isDark: Boolean): String? =
-        if (isDark) bgImageDarkFile?.takeIf { it.isNotBlank() } ?: bgImageLightFile?.takeIf { it.isNotBlank() }
-        else bgImageLightFile?.takeIf { it.isNotBlank() }
+        if (isDark && bgImageDarkEnabled) {
+            bgImageDarkFile?.takeIf { it.isNotBlank() } ?: bgImageLightFile?.takeIf { it.isNotBlank() }
+        } else {
+            bgImageLightFile?.takeIf { it.isNotBlank() }
+        }
+
+    fun bgImageCropFor(isDark: Boolean): StudioImageCropTransform? =
+        if (isDark && bgImageDarkEnabled) {
+            if (!bgImageDarkFile.isNullOrBlank()) bgImageDarkCrop
+            else bgImageLightCrop
+        } else {
+            bgImageLightCrop
+        }
 
     fun normalizedAlign(): String = when (align) {
         ALIGN_CENTER, ALIGN_RIGHT -> align
@@ -328,6 +451,8 @@ data class StudioPreeditStyleConfig(
         fun cleanName(s: String?) = s?.trim()?.takeIf { it.isNotEmpty() }
         fun normStep(v: Float?, min: Float, max: Float, step: Float): Float? =
             v?.takeIf { it.isFinite() }?.let { (it.coerceIn(min, max) / step).roundToInt() * step }
+        val cleanLightImg = cleanName(bgImageLightFile)
+        val cleanDarkImg = cleanName(bgImageDarkFile)
         return StudioPreeditStyleConfig(
             heightDp = normStep(heightDp, MIN_HEIGHT_DP, MAX_HEIGHT_DP, 1f),
             horizontalPaddingDp = normStep(horizontalPaddingDp, MIN_H_PADDING_DP, MAX_H_PADDING_DP, 1f),
@@ -341,8 +466,11 @@ data class StudioPreeditStyleConfig(
             lightBgArgb = lightBgArgb,
             darkBgArgb = darkBgArgb,
             bgAlpha = normStep(bgAlpha, 0f, 1f, 0.05f),
-            bgImageLightFile = cleanName(bgImageLightFile),
-            bgImageDarkFile = cleanName(bgImageDarkFile),
+            bgImageLightFile = cleanLightImg,
+            bgImageLightCrop = if (cleanLightImg != null) bgImageLightCrop?.normalized() else null,
+            bgImageDarkEnabled = bgImageDarkEnabled,
+            bgImageDarkFile = cleanDarkImg,
+            bgImageDarkCrop = if (cleanDarkImg != null) bgImageDarkCrop?.normalized() else null,
             bgImageAlpha = normStep(bgImageAlpha, 0.1f, 1f, 0.05f),
             lightBorderArgb = lightBorderArgb,
             darkBorderArgb = darkBorderArgb,
@@ -455,16 +583,10 @@ data class KeyCustomStyleConfig(
     val customSpaceLabel: String? = null,
     /** 自定义英文空格键显示文字（非空时替代默认「英文」，与中文独立控制）。 */
     val customEnglishSpaceLabel: String? = null,
-    /** 自定义空格键文字颜色（ARGB，可覆盖默认文字色）。 */
-    val spaceLabelColorArgb: Int? = null,
-    /** 自定义空格键文字透明度（0.0..1.0，0 表示隐藏）。 */
-    val spaceLabelAlpha: Float? = null,
     /** 是否显示空格键上的空格小符号图标（默认 true）。 */
     val showSpaceIcon: Boolean = true,
     /** 自定义删除键上方文字（非空时替代默认「清空」提示字）。 */
     val customDeleteLabel: String? = null,
-    /** 删除键上方文字不透明度（0.0..1.0，0 表示隐藏；不影响删除图标）。 */
-    val deleteLabelAlpha: Float? = null,
     /** 是否显示删除键上的退格图标（默认 true）。 */
     val showDeleteIcon: Boolean = true,
     /** 按键上方角标水平对齐："start" / "center" / "end"（null 默认靠右 end）。 */
@@ -495,11 +617,8 @@ data class KeyCustomStyleConfig(
             hiddenKeys.isNotEmpty() ||
             !customSpaceLabel.isNullOrEmpty() ||
             !customEnglishSpaceLabel.isNullOrEmpty() ||
-            spaceLabelColorArgb != null ||
-            spaceLabelAlpha != null ||
             !showSpaceIcon ||
             !customDeleteLabel.isNullOrEmpty() ||
-            deleteLabelAlpha != null ||
             !showDeleteIcon ||
             upCornerAlign != null ||
             downCornerAlign != null ||
@@ -509,36 +628,36 @@ data class KeyCustomStyleConfig(
     /** 只有总开关开启且确实存在至少一项覆盖时才介入生产渲染。 */
     val isActive: Boolean get() = enabled && hasAnyOverride
 
-    fun isKeyHidden(keyId: String): Boolean = isActive && keyId in hiddenKeys
+    private fun hiddenKeyStorageId(keyId: String): String = when (geometryScope) {
+        SCOPE_T9, SCOPE_STROKE -> "$geometryScope:$keyId"
+        else -> keyId
+    }
+
+    fun isKeyHidden(keyId: String): Boolean = isActive && hiddenKeyStorageId(keyId) in hiddenKeys
 
     fun withKeyHidden(keyId: String, hidden: Boolean): KeyCustomStyleConfig {
-        val next = if (hidden) hiddenKeys + keyId else hiddenKeys - keyId
+        val storageId = hiddenKeyStorageId(keyId)
+        val next = if (hidden) hiddenKeys + storageId else hiddenKeys - storageId
         return copy(enabled = true, hiddenKeys = next)
     }
 
     fun withSpaceStyle(
         label: String? = customSpaceLabel,
         englishLabel: String? = customEnglishSpaceLabel,
-        colorArgb: Int? = spaceLabelColorArgb,
-        alpha: Float? = spaceLabelAlpha,
         showIcon: Boolean = showSpaceIcon,
     ): KeyCustomStyleConfig = copy(
         enabled = true,
-        customSpaceLabel = label?.take(24)?.takeIf { it.isNotEmpty() },
-        customEnglishSpaceLabel = englishLabel?.take(24)?.takeIf { it.isNotEmpty() },
-        spaceLabelColorArgb = colorArgb,
-        spaceLabelAlpha = alpha?.coerceIn(0f, 1f)?.takeIf { it < 0.999f },
+        customSpaceLabel = label?.take(48)?.takeIf { it.isNotEmpty() },
+        customEnglishSpaceLabel = englishLabel?.take(48)?.takeIf { it.isNotEmpty() },
         showSpaceIcon = showIcon,
     )
 
     fun withDeleteStyle(
         label: String? = customDeleteLabel,
-        alpha: Float? = deleteLabelAlpha,
         showIcon: Boolean = showDeleteIcon,
     ): KeyCustomStyleConfig = copy(
         enabled = true,
-        customDeleteLabel = label?.take(12)?.takeIf { it.isNotEmpty() },
-        deleteLabelAlpha = alpha?.coerceIn(0f, 1f)?.takeIf { it < 0.999f },
+        customDeleteLabel = label?.take(24)?.takeIf { it.isNotEmpty() },
         showDeleteIcon = showIcon,
     )
 
@@ -611,11 +730,115 @@ data class KeyCustomStyleConfig(
                 .map { it.normalized() },
         )
 
-    fun resolveKeyImageFile(keyId: String?, isDark: Boolean): String? {
+    /** 「整图覆盖按键皮肤」开关是否已开启（含尚未选图状态，用于单键皮肤设置页自动暂停并隐藏背景/贴图项）。 */
+    val isUnifiedKeyOverlayEnabled: Boolean
+        get() = isActive && skinImages.unifiedKeyOverlayEnabled
+
+    /** 「整图覆盖按键皮肤」是否处于实际生效状态（开关打开且已配置覆盖图）。 */
+    fun isUnifiedKeyOverlayActive(isDark: Boolean): Boolean =
+        isActive && skinImages.unifiedKeyOverlayEnabled && skinImages.unifiedKeyOverlayFileFor(isDark) != null
+
+    /** 单键皮肤编辑页是否应暂停并隐藏背景色与单键贴图（仅整图生效且未允许单键叠加时暂停）。 */
+    fun isUnifiedOverlayPausedForSingleKey(isDark: Boolean): Boolean =
+        isUnifiedKeyOverlayActive(isDark) && !skinImages.unifiedKeyOverlayAllowSingleKey
+
+    /** 指定按键是否应绘制全局整图（关闭允许叠加时全盘绘制；开启允许叠加时，若该键显式隐藏全局整图则跳过）。 */
+    fun shouldDrawUnifiedOverlayForKey(keyId: String?, isDark: Boolean): Boolean {
+        if (!isUnifiedKeyOverlayActive(isDark)) return false
+        if (!skinImages.unifiedKeyOverlayAllowSingleKey) return true
+        return skinFor(keyId, isDark)?.hideUnifiedOverlay != true
+    }
+
+    fun resolveUnifiedKeyOverlayFile(isDark: Boolean, keyId: String? = null): String? {
+        if (!isActive || !skinImages.unifiedKeyOverlayEnabled) return null
+        if (keyId != null && !shouldDrawUnifiedOverlayForKey(keyId, isDark)) return null
+        return skinImages.unifiedKeyOverlayFileFor(isDark)
+    }
+
+    fun resolveUnifiedKeyOverlayCrop(isDark: Boolean, keyId: String? = null): StudioImageCropTransform? {
+        if (!isActive || !skinImages.unifiedKeyOverlayEnabled) return null
+        if (keyId != null && !shouldDrawUnifiedOverlayForKey(keyId, isDark)) return null
+        return skinImages.unifiedKeyOverlayCropFor(isDark)?.normalized()
+    }
+
+    fun resolveUnifiedKeyOverlayAlpha(): Float =
+        skinImages.unifiedKeyOverlayAlpha.coerceIn(0.1f, 1f)
+
+    /**
+     * 在全局整图之上叠加绘制的单键背景色（用于开启「允许单键皮肤叠加/覆盖」且该键未隐藏全局整图时）：
+     * 实色直接覆盖替换整图，半透明色自然叠在整图之上；未配置单键背景色/不透明度时返回 null。
+     */
+    fun resolveUnifiedLayeredSingleKeyBg(keyId: String?, isDark: Boolean, baseBg: Color): Color? {
+        if (!skinImages.unifiedKeyOverlayAllowSingleKey || !shouldDrawUnifiedOverlayForKey(keyId, isDark)) return null
+        val skin = resolvedSingleKeySkin(keyId, isDark) ?: return null
+        if (skin.bgColorArgb == null && skin.bgAlpha == null) return null
+        val raw = skin.bgColorArgb?.let(::Color) ?: baseBg
+        val alpha = skin.bgAlpha?.coerceIn(0f, 1f) ?: raw.alpha
+        return raw.copy(alpha = alpha)
+    }
+
+    private fun isUnscopedSkinKey(keyId: String): Boolean {
+        val bare = keyId.substringAfterLast(':')
+        return bare in ALL_FUNCTION_IDS ||
+            bare in EXTRA_FUNCTION_IDS ||
+            bare.startsWith("numrow_") ||
+            bare == GROUP_FUNCTION_SKIN_ID ||
+            bare.startsWith("side_") ||
+            bare.startsWith("stroke_") ||
+            bare.startsWith("_symbol_") ||
+            bare == "at"
+    }
+
+    /**
+     * 按布局作用域隔离跨布局会重名的单键皮肤：
+     * - 跨布局共享的功能键/数字行，以及自身已带面板命名空间的专用键（side_* / stroke_* / _symbol_* / at）统一使用裸 key；
+     * - 字母/合并键（26 键裸键，14 键/自建/扩展 section 各自隔离）与数字键（t9 / number 各自隔离）按 `<scope>:<keyId>` 存储。
+     */
+    fun scopedSkinKey(keyId: String, scope: String? = geometryScope): String {
+        if (keyId.contains(':') || isUnscopedSkinKey(keyId)) return keyId
+        val cleanScope = scope?.trim()?.takeIf { it.isNotEmpty() } ?: return keyId
+        return "$cleanScope:$keyId"
+    }
+
+    /** 忽略 enabled 总开关读取当前作用域下单键皮肤（供编辑面板回显）。 */
+    fun rawSkinFor(keyId: String?, isDark: Boolean): KeySkinOverride? =
+        keyId?.let { skinsFor(isDark)[scopedSkinKey(it)] }
+
+    private fun resolvedSingleKeySkin(keyId: String?, isDark: Boolean): KeySkinOverride? {
         if (!isActive || keyId == null) return null
-        val single = skinFor(keyId, isDark)?.imageFile?.takeIf { it.isNotBlank() }
-        if (single != null) return single
-        return skinImages.groupKeyImageFor(keyId)
+        if (isMergedKeyId(keyId)) {
+            val direct = rawSkinFor(keyId, isDark)
+            val bgSrc = if (direct != null && (direct.bgColorArgb != null || direct.bgAlpha != null)) {
+                direct
+            } else {
+                keyId.firstNotNullOfOrNull { ch ->
+                    rawSkinFor(ch.toString(), isDark)?.takeIf { it.bgColorArgb != null || it.bgAlpha != null }
+                }
+            }
+            val merged = KeySkinOverride(
+                bgColorArgb = direct?.bgColorArgb ?: bgSrc?.bgColorArgb,
+                textColorArgb = direct?.textColorArgb,
+                bgAlpha = direct?.bgAlpha ?: bgSrc?.bgAlpha,
+                imageFile = direct?.imageFile ?: bgSrc?.imageFile,
+                imageAlpha = direct?.imageAlpha ?: bgSrc?.imageAlpha,
+                imageCrop = if (direct?.imageFile != null) direct.imageCrop else bgSrc?.imageCrop,
+                hideUnifiedOverlay = direct?.hideUnifiedOverlay == true || bgSrc?.hideUnifiedOverlay == true,
+            )
+            return merged.takeUnless { it.isEmpty }
+        }
+        return skinFor(keyId, isDark)
+    }
+
+    fun resolveKeyImageFile(keyId: String?, isDark: Boolean): String? {
+        if (!isActive || keyId == null || isUnifiedOverlayPausedForSingleKey(isDark)) return null
+        return skinFor(keyId, isDark)?.imageFile?.takeIf { it.isNotBlank() }
+    }
+
+    fun resolveKeyImageCrop(keyId: String?, isDark: Boolean): StudioImageCropTransform? {
+        if (!isActive || keyId == null || isUnifiedOverlayPausedForSingleKey(isDark)) return null
+        val skin = skinFor(keyId, isDark) ?: return null
+        if (skin.imageFile.isNullOrBlank()) return null
+        return skin.imageCrop?.normalized()
     }
 
     fun resolveKeyImageAlpha(keyId: String?, isDark: Boolean): Float {
@@ -627,15 +850,18 @@ data class KeyCustomStyleConfig(
     fun withSkinImages(update: (StudioSkinImagesConfig) -> StudioSkinImagesConfig): KeyCustomStyleConfig {
         val raw = update(skinImages)
         fun cleanName(s: String?) = s?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanLight = cleanName(raw.unifiedKeyOverlayLightFile)
+        val cleanDark = cleanName(raw.unifiedKeyOverlayDarkFile)
         val normalized = StudioSkinImagesConfig(
-            keyboardBgLightFile = cleanName(raw.keyboardBgLightFile),
-            keyboardBgDarkFile = cleanName(raw.keyboardBgDarkFile),
-            keyboardBgVeilLight = raw.keyboardBgVeilLight.coerceIn(0f, StudioSkinImagesConfig.MAX_VEIL),
-            keyboardBgVeilDark = raw.keyboardBgVeilDark.coerceIn(0f, StudioSkinImagesConfig.MAX_VEIL),
-            letterKeyImageFile = cleanName(raw.letterKeyImageFile),
-            functionKeyImageFile = cleanName(raw.functionKeyImageFile),
-            spaceKeyImageFile = cleanName(raw.spaceKeyImageFile),
-            enterKeyImageFile = cleanName(raw.enterKeyImageFile),
+            unifiedKeyOverlayEnabled = raw.unifiedKeyOverlayEnabled,
+            unifiedKeyOverlayAllowSingleKey = raw.unifiedKeyOverlayAllowSingleKey,
+            unifiedKeyOverlayOnTop = raw.unifiedKeyOverlayOnTop,
+            unifiedKeyOverlayDarkEnabled = raw.unifiedKeyOverlayDarkEnabled,
+            unifiedKeyOverlayLightFile = cleanLight,
+            unifiedKeyOverlayLightCrop = if (cleanLight != null) raw.unifiedKeyOverlayLightCrop?.normalized() else null,
+            unifiedKeyOverlayDarkFile = cleanDark,
+            unifiedKeyOverlayDarkCrop = if (cleanDark != null) raw.unifiedKeyOverlayDarkCrop?.normalized() else null,
+            unifiedKeyOverlayAlpha = raw.unifiedKeyOverlayAlpha.coerceIn(0.1f, 1f),
             keyImageAlpha = raw.keyImageAlpha.coerceIn(0.1f, 1f),
         )
         return copy(enabled = true, skinImages = normalized)
@@ -646,7 +872,14 @@ data class KeyCustomStyleConfig(
 
     fun rawPaletteFor(isDark: Boolean): StudioPaletteOverride = if (isDark) darkPalette else lightPalette
 
-    fun activeTypography(): StudioTypographyConfig = if (isActive) typography else StudioTypographyConfig.EMPTY
+    fun activeTypography(): StudioTypographyConfig {
+        if (!isActive) return StudioTypographyConfig.EMPTY
+        return if (geometryScope == SCOPE_T9 || geometryScope == SCOPE_STROKE) {
+            typography.forNineGrid()
+        } else {
+            typography
+        }
+    }
 
     fun withPalette(isDark: Boolean, update: (StudioPaletteOverride) -> StudioPaletteOverride): KeyCustomStyleConfig {
         val next = update(rawPaletteFor(isDark))
@@ -669,6 +902,10 @@ data class KeyCustomStyleConfig(
             keyTextWeight = normWeight(raw.keyTextWeight),
             keySubTextScale = normScale(raw.keySubTextScale, StudioTypographyConfig.MAX_SUB_TEXT_SCALE),
             keySubTextWeight = normWeight(raw.keySubTextWeight),
+            t9KeyTextScale = normScale(raw.t9KeyTextScale, StudioTypographyConfig.MAX_TEXT_SCALE),
+            t9KeyTextWeight = normWeight(raw.t9KeyTextWeight),
+            t9KeySubTextScale = normScale(raw.t9KeySubTextScale, StudioTypographyConfig.MAX_SUB_TEXT_SCALE),
+            t9KeySubTextWeight = normWeight(raw.t9KeySubTextWeight),
             candidateTextScale = normScale(raw.candidateTextScale, StudioTypographyConfig.MAX_TEXT_SCALE),
             candidateTextWeight = normWeight(raw.candidateTextWeight),
             preeditTextScale = normScale(raw.preeditTextScale, StudioTypographyConfig.MAX_SUB_TEXT_SCALE),
@@ -679,6 +916,7 @@ data class KeyCustomStyleConfig(
             keyLabelFontFile = raw.keyLabelFontFile?.trim()?.takeIf { it.isNotEmpty() },
             candidateFontFile = raw.candidateFontFile?.trim()?.takeIf { it.isNotEmpty() },
             commentFontFile = raw.commentFontFile?.trim()?.takeIf { it.isNotEmpty() },
+            overrideColorFont = raw.overrideColorFont,
         )
         return copy(enabled = true, typography = clean)
     }
@@ -704,27 +942,30 @@ data class KeyCustomStyleConfig(
 
     fun directSkinFor(keyId: String?, isDark: Boolean): KeySkinOverride? {
         if (!isActive || keyId == null) return null
-        return skinsFor(isDark)[keyId]
+        return rawSkinFor(keyId, isDark)
     }
 
     fun skinFor(keyId: String?, isDark: Boolean): KeySkinOverride? {
         if (!isActive || keyId == null) return null
-        val map = skinsFor(isDark)
-        val resolved = mergedFallbackId(keyId) { it in map } ?: return null
-        return map[resolved]
+        rawSkinFor(keyId, isDark)?.let { return it }
+        if (isMergedKeyId(keyId)) {
+            for (ch in keyId) {
+                rawSkinFor(ch.toString(), isDark)?.let { return it }
+            }
+        }
+        return null
     }
 
     /**
      * 合并键（两字母，如 qw/er/as）左右字母各自的文字色覆盖：
      * - 若合并键自身（如 "er"）显式设置了文字色，则整键统一用该色，此处返回 null；
-     * - 否则分别读取左字母与右字母的单键文字色，避免修改左字母时短路右字母或误染另一侧。
+     * - 否则仅在当前布局作用域下分别读取左字母与右字母的单键文字色，绝不串读 26 键字母色。
      */
     fun resolveMergedLetterColors(keyId: String?, isDark: Boolean): Pair<Color?, Color?>? {
         if (!isActive || keyId == null || keyId.length != 2 || !keyId.all { it in 'a'..'z' || it == ';' }) return null
-        val map = skinsFor(isDark)
-        if (map[keyId]?.textColorArgb != null) return null
-        val left = map[keyId[0].toString()]?.textColorArgb?.let(::Color)
-        val right = map[keyId[1].toString()]?.textColorArgb?.let(::Color)
+        if (rawSkinFor(keyId, isDark)?.textColorArgb != null) return null
+        val left = rawSkinFor(keyId[0].toString(), isDark)?.textColorArgb?.let(::Color)
+        val right = rawSkinFor(keyId[1].toString(), isDark)?.textColorArgb?.let(::Color)
         return if (left != null || right != null) left to right else null
     }
 
@@ -770,7 +1011,10 @@ data class KeyCustomStyleConfig(
     fun widthScaleFor(keyId: String?, scope: String? = geometryScope): Float {
         if (!isActive || keyId == null) return 1f
         val scoped = scopedGeometryKey(keyId, scope)
-        return (geometry[scoped]?.widthScale ?: 1f).coerceIn(MIN_WIDTH_SCALE, MAX_WIDTH_SCALE)
+        val direct = geometry[scoped]?.widthScale
+        // 自定义布局未单独设该键宽度时回退到 26 键全局键宽，避免用户在 26 键调整宽窄后中文自定义布局不生效。
+        val fallback = if (direct == null && scope == SCOPE_CUSTOM) geometry[keyId]?.widthScale else null
+        return (direct ?: fallback ?: 1f).coerceIn(MIN_WIDTH_SCALE, MAX_WIDTH_SCALE)
     }
 
     fun isAlignedToPanelColumn(keyId: String?, scope: String? = geometryScope): Boolean {
@@ -782,10 +1026,11 @@ data class KeyCustomStyleConfig(
     /** 是否对任意字母键（单字母、分号或合并字母键，排除 shift/space/delete/enter/tab 等功能键）启用了非 1.0 的自定义宽度缩放。 */
     val hasCustomLetterWidth: Boolean
         get() = isActive && geometry.any { (id, g) ->
+            val bare = id.substringAfterLast(':')
             g.widthScale != null && kotlin.math.abs(g.widthScale - 1f) > 0.01f &&
-                id != "tab" &&
-                id.length in 1..3 &&
-                id.all { it in 'a'..'z' || it == ';' }
+                bare != "tab" &&
+                bare.length in 1..3 &&
+                bare.all { it in 'a'..'z' || it == ';' }
         }
 
     fun rowHeightWeight(rowId: String, baseWeight: Float = 1f): Float {
@@ -796,23 +1041,16 @@ data class KeyCustomStyleConfig(
 
     fun groupSkinFor(isDark: Boolean, isFunctionKey: Boolean): KeySkinOverride? {
         if (!isActive) return null
-        val map = skinsFor(isDark)
-        val groupId = if (isFunctionKey) GROUP_FUNCTION_SKIN_ID else GROUP_LETTER_SKIN_ID
-        map[groupId]?.takeIf { it.hasColorOverride }?.let { return it }
-        // 兼容旧版仅通过「套用到全部字母键/功能键」逐键写入的配置：若整组共享同一配色/透明度，自动回退给自定义符号、数字、手写符号等键。
-        val members = if (isFunctionKey) ALL_FUNCTION_IDS else ALL_LETTER_IDS
-        val first = map[members.first()]?.takeIf { it.hasColorOverride } ?: return null
-        val uniform = members.all { id ->
-            val s = map[id]
-            s != null &&
-                s.bgColorArgb == first.bgColorArgb &&
-                s.bgAlpha == first.bgAlpha &&
-                s.textColorArgb == first.textColorArgb
-        }
-        return if (uniform) first.copy(imageFile = null, imageAlpha = null) else null
+        val key = if (isFunctionKey) GROUP_FUNCTION_SKIN_ID else scopedSkinKey(GROUP_LETTER_SKIN_ID)
+        return skinsFor(isDark)[key]?.takeIf { it.hasColorOverride }
     }
 
-    private fun applyColorOverride(skin: KeySkinOverride, baseBg: Color, baseText: Color): Pair<Color, Color> {
+    private fun applyColorOverride(
+        skin: KeySkinOverride,
+        baseBg: Color,
+        baseText: Color,
+        globalTextOverrideArgb: Int? = null,
+    ): Pair<Color, Color> {
         val hasCustomBg = skin.bgColorArgb != null || skin.bgAlpha != null
         val rawBg = when {
             skin.bgColorArgb != null -> Color(skin.bgColorArgb)
@@ -823,11 +1061,50 @@ data class KeyCustomStyleConfig(
         val finalBg = rawBg.copy(alpha = alpha)
         val finalText = when {
             skin.textColorArgb != null -> Color(skin.textColorArgb)
+            // 用户在自由调色板显式设置了全局按键主字色/功能键字色时，直接使用调色板目标色，
+            // 不依赖调用方传入的 baseText，也避免被单键底色的自动黑白反色覆盖。
+            globalTextOverrideArgb != null -> Color(globalTextOverrideArgb)
             skin.bgColorArgb != null && alpha >= 0.35f ->
                 if (rawBg.luminance() > 0.52f) Color(0xFF1F1F1F) else Color(0xFFF5F5F5)
             else -> baseText
         }
         return finalBg to finalText
+    }
+
+    /** 判断指定按键是否显式覆盖了背景色/透明度（只改文字色时返回 false，避免毛玻璃按键退回实色填充）。 */
+    fun hasExplicitBgOverride(
+        keyId: String?,
+        isDark: Boolean,
+        isFunctionKey: Boolean = false,
+    ): Boolean {
+        if (isTransparentKeysActive) return true
+        val fnKey = isFunctionKey || (keyId != null && (keyId in ALL_FUNCTION_IDS || keyId in EXTRA_FUNCTION_IDS))
+        val p = paletteFor(isDark)
+        val paletteBgArgb = when {
+            keyId == "enter" -> p.enterKeyBgArgb ?: p.functionKeyBgArgb
+            fnKey -> p.functionKeyBgArgb
+            else -> p.keyBgArgb
+        }
+        // 整图覆盖生效时，单键背景由 drawKeyCapSkinImage 叠画；底层键帽仅在调色板显式半透明/全透明时覆盖，否则保留主题/毛玻璃底色，避免透明 PNG 整图让键帽底色消失、暗色文字隐身。
+        if (shouldDrawUnifiedOverlayForKey(keyId, isDark)) {
+            return paletteBgArgb != null && Color(paletteBgArgb).alpha < 0.99f
+        }
+        if (!isActive) return false
+        val direct = skinFor(keyId, isDark)
+        if (direct != null && (direct.bgColorArgb != null || direct.bgAlpha != null)) return true
+        if (keyId != null && isMergedKeyId(keyId)) {
+            if (keyId.any { ch -> rawSkinFor(ch.toString(), isDark)?.let { it.bgColorArgb != null || it.bgAlpha != null } == true }) {
+                return true
+            }
+        }
+        val uncataloguedKey = keyId == null || (keyId !in ALL_LETTER_IDS && keyId !in ALL_FUNCTION_IDS)
+        if (uncataloguedKey) {
+            groupSkinFor(isDark, fnKey)?.let { groupSkin ->
+                if (groupSkin.bgColorArgb != null || groupSkin.bgAlpha != null) return true
+            }
+        }
+        if (paletteBgArgb == null) return false
+        return Color(paletteBgArgb).alpha < 0.99f
     }
 
     /**
@@ -841,52 +1118,59 @@ data class KeyCustomStyleConfig(
         baseText: Color,
         isFunctionKey: Boolean = false,
     ): Pair<Color, Color>? {
-        val isMergedKey = isActive && isMergedKeyId(keyId)
-        val skin = if (isMergedKey && keyId != null) {
-            val map = skinsFor(isDark)
-            val direct = map[keyId]
-            // 合并键未单独设背景/透明度时，回退左右字母的背景与透明度；若只设了文字色也不丢弃继承的背景。
-            val bgSrc = if (direct != null && (direct.bgColorArgb != null || direct.bgAlpha != null)) {
-                direct
-            } else {
-                keyId.firstNotNullOfOrNull { ch ->
-                    map[ch.toString()]?.takeIf { it.bgColorArgb != null || it.bgAlpha != null }
-                }
+        val p = paletteFor(isDark)
+        val usesSpecialTextSlot = isFunctionKey || (keyId != null && keyId in SPECIAL_TEXT_FUNCTION_IDS)
+        val globalTextOverrideArgb = if (usesSpecialTextSlot) p.functionKeyTextArgb else p.keyTextArgb
+        // 开启「整图覆盖按键皮肤」且该键未隐藏全局整图时：
+        // 底层键帽保留主题/调色板底色（实色整图直接盖住；透明 PNG 整图则露出键帽底色，避免暗字和数字隐身）；
+        // 仅当用户显式开启「全键透明无边框」或调色板底色透明度为 0 时才透明。
+        if (shouldDrawUnifiedOverlayForKey(keyId, isDark)) {
+            val fnKey = isFunctionKey || (keyId != null && (keyId in ALL_FUNCTION_IDS || keyId in EXTRA_FUNCTION_IDS))
+            val paletteBgArgb = when {
+                keyId == "enter" -> p.enterKeyBgArgb ?: p.functionKeyBgArgb
+                fnKey -> p.functionKeyBgArgb
+                else -> p.keyBgArgb
             }
-            val merged = KeySkinOverride(
-                bgColorArgb = direct?.bgColorArgb ?: bgSrc?.bgColorArgb,
-                textColorArgb = direct?.textColorArgb,
-                bgAlpha = direct?.bgAlpha ?: bgSrc?.bgAlpha,
-                imageFile = direct?.imageFile ?: bgSrc?.imageFile,
-                imageAlpha = direct?.imageAlpha ?: bgSrc?.imageAlpha,
-            )
-            merged.takeIf { it.hasColorOverride }
-        } else {
-            skinFor(keyId, isDark)
+            val underlyingBg = when {
+                isTransparentKeysActive -> Color.Transparent
+                paletteBgArgb != null -> Color(paletteBgArgb)
+                else -> baseBg
+            }
+            if (!skinImages.unifiedKeyOverlayAllowSingleKey) {
+                val fgOverride = skinFor(keyId, isDark)?.textColorArgb?.let(::Color)
+                return underlyingBg to (fgOverride ?: globalTextOverrideArgb?.let(::Color) ?: baseText)
+            }
+            val skin = resolvedSingleKeySkin(keyId, isDark)
+            val finalText = if (skin != null && skin.hasColorOverride) {
+                applyColorOverride(skin, underlyingBg, baseText, globalTextOverrideArgb).second
+            } else {
+                globalTextOverrideArgb?.let(::Color) ?: baseText
+            }
+            return underlyingBg to finalText
         }
+        val skin = resolvedSingleKeySkin(keyId, isDark)?.takeIf { it.hasColorOverride }
         if (skin != null && skin.hasColorOverride) {
-            return applyColorOverride(skin, baseBg, baseText)
+            return applyColorOverride(skin, baseBg, baseText, globalTextOverrideArgb)
         }
         if (isTransparentKeysActive) {
-            return Color.Transparent to baseText
+            return Color.Transparent to (globalTextOverrideArgb?.let(::Color) ?: baseText)
         }
         if (!isActive) return null
         val fnKey = isFunctionKey || (keyId != null && (keyId in ALL_FUNCTION_IDS || keyId in EXTRA_FUNCTION_IDS))
         val uncataloguedKey = keyId == null || (keyId !in ALL_LETTER_IDS && keyId !in ALL_FUNCTION_IDS)
         if (uncataloguedKey) {
             groupSkinFor(isDark, fnKey)?.let { groupSkin ->
-                return applyColorOverride(groupSkin, baseBg, baseText)
+                return applyColorOverride(groupSkin, baseBg, baseText, globalTextOverrideArgb)
             }
         }
         // 全局调色板显式设定了半透明/全透明背景时，优先尊重该透明度，避免被毛玻璃默认按键不透明度强行盖回。
-        val p = paletteFor(isDark)
         val paletteBgArgb = when {
             keyId == "enter" -> p.enterKeyBgArgb ?: p.functionKeyBgArgb
             fnKey -> p.functionKeyBgArgb
             else -> p.keyBgArgb
         } ?: return null
         val paletteBg = Color(paletteBgArgb)
-        return if (paletteBg.alpha < 0.99f) paletteBg to baseText else null
+        return if (paletteBg.alpha < 0.99f) paletteBg to (globalTextOverrideArgb?.let(::Color) ?: baseText) else null
     }
 
     /** 侧栏符号条（数字/九键/笔画左侧栏）实际背景色与文字色：支持独立单键皮肤、全键透明、批量按键底色及自动高对比反色。 */
@@ -898,10 +1182,6 @@ data class KeyCustomStyleConfig(
         if (isTransparentKeysActive) return Color.Transparent to baseText
         return resolveSkinColors(null, isDark, baseBg, baseText, isFunctionKey = false)
     }
-
-    /** 侧栏符号条（数字/九键/笔画左侧栏）实际底色：保留兼容旧调用方。 */
-    fun resolveSideRailBackground(isDark: Boolean, baseBg: Color, baseText: Color): Color? =
-        resolveSideRailSkin(null, isDark, baseBg, baseText)?.first
 
     fun withGlobalCorner(dp: Float?): KeyCustomStyleConfig {
         val clean = dp?.coerceIn(MIN_CORNER_DP, MAX_CORNER_DP)?.roundToInt()?.toFloat()
@@ -922,9 +1202,10 @@ data class KeyCustomStyleConfig(
         val targetKey = scopedGeometryKey(keyId, scope)
         val prev = geometry[targetKey] ?: KeyGeometryOverride()
         val raw = update(prev)
+        val preserveUnitWidth = scope == SCOPE_CUSTOM && geometry[keyId]?.widthScale != null
         val normalized = KeyGeometryOverride(
             widthScale = raw.widthScale?.let { (it.coerceIn(MIN_WIDTH_SCALE, MAX_WIDTH_SCALE) * 10f).roundToInt() / 10f }
-                ?.takeUnless { it == 1f },
+                ?.takeUnless { it == 1f && !preserveUnitWidth },
             visualInsetDp = raw.visualInsetDp?.let { (it.coerceIn(MIN_INSET_DP, MAX_INSET_DP) * 2f).roundToInt() / 2f }
                 ?.takeUnless { it == 0f },
             cornerRadiusDp = raw.cornerRadiusDp?.coerceIn(MIN_CORNER_DP, MAX_CORNER_DP)?.roundToInt()?.toFloat(),
@@ -941,16 +1222,20 @@ data class KeyCustomStyleConfig(
 
     fun withSkin(keyId: String, isDark: Boolean, update: (KeySkinOverride) -> KeySkinOverride): KeyCustomStyleConfig {
         val currentMap = skinsFor(isDark)
-        val prev = currentMap[keyId] ?: KeySkinOverride()
+        val targetKey = scopedSkinKey(keyId)
+        val prev = currentMap[targetKey] ?: KeySkinOverride()
         val raw = update(prev)
+        val cleanImg = raw.imageFile?.trim()?.takeIf { it.isNotEmpty() }
         val normalized = KeySkinOverride(
             bgColorArgb = raw.bgColorArgb,
             textColorArgb = raw.textColorArgb,
             bgAlpha = raw.bgAlpha?.let { (it.coerceIn(0f, 1f) * 20f).roundToInt() / 20f },
-            imageFile = raw.imageFile?.trim()?.takeIf { it.isNotEmpty() },
+            imageFile = cleanImg,
             imageAlpha = raw.imageAlpha?.let { (it.coerceIn(0.1f, 1f) * 20f).roundToInt() / 20f },
+            imageCrop = if (cleanImg != null) raw.imageCrop?.normalized() else null,
+            hideUnifiedOverlay = raw.hideUnifiedOverlay,
         )
-        val nextMap = if (normalized.isEmpty) currentMap - keyId else currentMap + (keyId to normalized)
+        val nextMap = if (normalized.isEmpty) currentMap - targetKey else currentMap + (targetKey to normalized)
         return if (isDark) copy(enabled = true, darkSkins = nextMap) else copy(enabled = true, lightSkins = nextMap)
     }
 
@@ -958,17 +1243,19 @@ data class KeyCustomStyleConfig(
         val nextMap = skinsFor(isDark).toMutableMap()
         val clear = skin == null || skin.isEmpty
         for (id in keyIds) {
-            if (clear) nextMap.remove(id) else nextMap[id] = skin!!
+            val targetKey = scopedSkinKey(id)
+            if (clear) nextMap.remove(targetKey) else nextMap[targetKey] = skin
         }
-        val colorOnlyGroup = skin?.copy(imageFile = null, imageAlpha = null)?.takeIf { it.hasColorOverride }
-        if (keyIds.containsAll(ALL_LETTER_IDS)) {
-            if (clear || colorOnlyGroup == null) nextMap.remove(GROUP_LETTER_SKIN_ID)
-            else nextMap[GROUP_LETTER_SKIN_ID] = colorOnlyGroup
-            // 同步覆盖或清除已存在的合并键条目，避免「套用到全部字母键」跳过已编辑过的合并键。
-            val existingMerged = nextMap.keys.filter { isMergedKeyId(it) }
-            for (mergedId in existingMerged) {
-                if (clear) nextMap.remove(mergedId) else nextMap[mergedId] = skin!!
-            }
+        val colorOnlyGroup = skin?.copy(imageFile = null, imageAlpha = null, imageCrop = null)?.takeIf { it.hasColorOverride }
+        val isBulkLetters = keyIds.containsAll(ALL_LETTER_IDS) || (
+            !geometryScope.isNullOrBlank() &&
+                keyIds.size >= 8 &&
+                keyIds.all { it.length in 1..2 && it.all { ch -> ch in 'a'..'z' || ch == ';' } }
+            )
+        if (isBulkLetters) {
+            val groupKey = scopedSkinKey(GROUP_LETTER_SKIN_ID)
+            if (clear || colorOnlyGroup == null) nextMap.remove(groupKey)
+            else nextMap[groupKey] = colorOnlyGroup
         }
         if (keyIds.containsAll(ALL_FUNCTION_IDS)) {
             if (clear || colorOnlyGroup == null) nextMap.remove(GROUP_FUNCTION_SKIN_ID)
@@ -977,11 +1264,14 @@ data class KeyCustomStyleConfig(
         return if (isDark) copy(enabled = true, darkSkins = nextMap) else copy(enabled = true, lightSkins = nextMap)
     }
 
-    fun resetKey(keyId: String): KeyCustomStyleConfig = copy(
-        geometry = geometry - scopedGeometryKey(keyId),
-        lightSkins = lightSkins - keyId,
-        darkSkins = darkSkins - keyId,
-    )
+    fun resetKey(keyId: String): KeyCustomStyleConfig {
+        val targetSkin = scopedSkinKey(keyId)
+        return copy(
+            geometry = geometry - scopedGeometryKey(keyId),
+            lightSkins = lightSkins - targetSkin,
+            darkSkins = darkSkins - targetSkin,
+        )
+    }
 
     companion object {
         val EMPTY = KeyCustomStyleConfig()
@@ -1010,6 +1300,8 @@ data class KeyCustomStyleConfig(
         val ALL_NUMBER_ROW_IDS: List<String> = (1..9).map { "numrow_$it" } + "numrow_0"
         val ALL_FUNCTION_IDS: List<String> = listOf("shift", "delete", "symbol", "number", "comma", "space", "period", "language", "enter", "reset")
         val EXTRA_FUNCTION_IDS: Set<String> = setOf("back", "expand", "lock", "more")
+        /** 实盘接收 specialKeyTextColor（功能键字/图标色）而非 keyTextColor（按键主字色）的键位集合。 */
+        private val SPECIAL_TEXT_FUNCTION_IDS: Set<String> = setOf("shift", "delete", "symbol", "number", "language", "enter", "reset", "back", "expand", "lock", "more")
         const val GROUP_LETTER_SKIN_ID = "_group_letter"
         const val GROUP_FUNCTION_SKIN_ID = "_group_function"
         const val SCOPE_CUSTOM = "custom"
@@ -1017,6 +1309,10 @@ data class KeyCustomStyleConfig(
         const val SCOPE_T9 = "t9"
         const val SCOPE_NUMBER = "number"
         const val SCOPE_STROKE = "stroke"
+        const val SCOPE_SYMBOL = "symbol"
+
+        /** 方案自带或导入的扩展键盘 section（如乱序17键 qwerty_lxsq17）独立作用域，与 26 键完全隔离。 */
+        fun sectionScope(section: String): String = "section:${section.trim()}"
         val ALL_STROKE_IDS: List<String> = listOf("stroke_h", "stroke_s", "stroke_p", "stroke_n", "stroke_z", "stroke_star", "stroke_split", "comma", "period")
 
         /** 数字行单键稳定样式 ID（数字 0-9 用 `numrow_<digit>`，自定义符号槽位用 `numrow_slot_<index>`）。 */
@@ -1051,20 +1347,120 @@ val LocalKeyCustomStyleDark = staticCompositionLocalOf { false }
 object KeyCustomStyleStore {
     const val PREF_KEY = "key_custom_styles_v1"
 
-    fun load(context: Context): KeyCustomStyleConfig =
-        decode(SettingsPreferences.getPrefsPublic(context).getString(PREF_KEY, null))
+    @Volatile private var cachedRawJson: String? = null
+    @Volatile private var cachedConfig: KeyCustomStyleConfig = KeyCustomStyleConfig.EMPTY
+
+    fun load(context: Context): KeyCustomStyleConfig {
+        val raw = SettingsPreferences.getPrefsPublic(context).getString(PREF_KEY, null)
+        if (raw.isNullOrBlank()) {
+            cachedRawJson = null
+            cachedConfig = KeyCustomStyleConfig.EMPTY
+            return KeyCustomStyleConfig.EMPTY
+        }
+        if (raw == cachedRawJson) return cachedConfig
+        val decoded = decode(raw)
+        cachedRawJson = raw
+        cachedConfig = decoded
+        return decoded
+    }
 
     fun save(context: Context, config: KeyCustomStyleConfig) {
         val prefs = SettingsPreferences.getPrefsPublic(context)
-        if (!config.hasAnyOverride && !config.enabled) {
-            prefs.edit().remove(PREF_KEY).apply()
-        } else {
-            prefs.edit().putString(PREF_KEY, encode(config)).apply()
+        val effective = if (!config.hasAnyOverride && !config.enabled) KeyCustomStyleConfig.EMPTY else config
+        val encoded = encode(effective)
+        cachedRawJson = encoded
+        cachedConfig = effective
+        // 显式写入空 JSON 而非删键，确保源机重置工坊后经整机备份恢复到目标机时能可靠清除旧样式。
+        prefs.edit().putString(PREF_KEY, encoded).apply()
+    }
+
+    /** 事务型同步落盘：仅当 SharedPreferences commit() 确已写入磁盘后才更新内存缓存并返回 true。 */
+    internal fun saveSync(context: Context, config: KeyCustomStyleConfig): Boolean {
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        val effective = if (!config.hasAnyOverride && !config.enabled) KeyCustomStyleConfig.EMPTY else config
+        val encoded = encode(effective)
+        val committed = prefs.edit().putString(PREF_KEY, encoded).commit()
+        if (committed) {
+            cachedRawJson = encoded
+            cachedConfig = effective
         }
+        return committed
     }
 
     fun resetAll(context: Context) {
-        SettingsPreferences.getPrefsPublic(context).edit().remove(PREF_KEY).apply()
+        val encoded = encode(KeyCustomStyleConfig.EMPTY)
+        cachedRawJson = encoded
+        cachedConfig = KeyCustomStyleConfig.EMPTY
+        SettingsPreferences.getPrefsPublic(context).edit().putString(PREF_KEY, encoded).apply()
+    }
+
+    /**
+     * 仅恢复「基础设置」而未勾选「外观媒体」时使用：
+     * 恢复调色、几何、圆角、角标、文案与开关等纯配置，同时保留目标机当前的贴图、贴纸与字体文件引用，避免引用悬空失效。
+     */
+    internal fun mergeSettingsPreservingLocalMedia(
+        incoming: KeyCustomStyleConfig,
+        current: KeyCustomStyleConfig,
+    ): KeyCustomStyleConfig {
+        fun mergeSkins(
+            inc: Map<String, KeySkinOverride>,
+            cur: Map<String, KeySkinOverride>,
+        ): Map<String, KeySkinOverride> {
+            val out = linkedMapOf<String, KeySkinOverride>()
+            val allKeys = linkedSetOf<String>().apply {
+                addAll(inc.keys)
+                addAll(cur.keys)
+            }
+            for (k in allKeys) {
+                val iSkin = inc[k]
+                val cSkin = cur[k]
+                val merged = when {
+                    iSkin != null -> iSkin.copy(
+                        imageFile = cSkin?.imageFile,
+                        imageAlpha = cSkin?.imageAlpha,
+                        imageCrop = cSkin?.imageCrop,
+                    )
+                    cSkin != null && cSkin.imageFile != null -> KeySkinOverride(
+                        imageFile = cSkin.imageFile,
+                        imageAlpha = cSkin.imageAlpha,
+                        imageCrop = cSkin.imageCrop,
+                    )
+                    else -> null
+                }
+                if (merged != null && !merged.isEmpty) out[k] = merged
+            }
+            return out
+        }
+
+        fun mergePreedit(
+            inc: StudioPreeditStyleConfig,
+            cur: StudioPreeditStyleConfig,
+        ): StudioPreeditStyleConfig = inc.copy(
+            fontFile = cur.fontFile,
+            bgImageLightFile = cur.bgImageLightFile,
+            bgImageLightCrop = cur.bgImageLightCrop,
+            bgImageDarkEnabled = cur.bgImageDarkEnabled,
+            bgImageDarkFile = cur.bgImageDarkFile,
+            bgImageDarkCrop = cur.bgImageDarkCrop,
+            bgImageAlpha = cur.bgImageAlpha,
+        )
+
+        val mergedTypography = incoming.typography.copy(
+            globalFontFile = current.typography.globalFontFile,
+            keyFontFile = current.typography.keyFontFile,
+            keyLabelFontFile = current.typography.keyLabelFontFile,
+            candidateFontFile = current.typography.candidateFontFile,
+            commentFontFile = current.typography.commentFontFile,
+        )
+        return incoming.copy(
+            typography = mergedTypography,
+            skinImages = current.skinImages,
+            stickers = current.stickers,
+            lightSkins = mergeSkins(incoming.lightSkins, current.lightSkins),
+            darkSkins = mergeSkins(incoming.darkSkins, current.darkSkins),
+            dockedPreedit = mergePreedit(incoming.dockedPreedit, current.dockedPreedit),
+            floatingPreedit = mergePreedit(incoming.floatingPreedit, current.floatingPreedit),
+        )
     }
 
     fun encode(config: KeyCustomStyleConfig): String {
@@ -1078,11 +1474,8 @@ object KeyCustomStyleStore {
         }
         config.customSpaceLabel?.takeIf { it.isNotEmpty() }?.let { root.put("spaceLabel", it) }
         config.customEnglishSpaceLabel?.takeIf { it.isNotEmpty() }?.let { root.put("englishSpaceLabel", it) }
-        config.spaceLabelColorArgb?.let { root.put("spaceLabelFg", it) }
-        config.spaceLabelAlpha?.let { root.put("spaceLabelAlpha", it.toDouble()) }
         if (!config.showSpaceIcon) root.put("showSpaceIcon", false)
         config.customDeleteLabel?.takeIf { it.isNotEmpty() }?.let { root.put("deleteLabel", it) }
-        config.deleteLabelAlpha?.let { root.put("deleteLabelAlpha", it.toDouble()) }
         if (!config.showDeleteIcon) root.put("showDeleteIcon", false)
         config.upCornerAlign?.let { root.put("upCornerAlign", it) }
         config.downCornerAlign?.let { root.put("downCornerAlign", it) }
@@ -1108,6 +1501,14 @@ object KeyCustomStyleStore {
             }
             root.put("geometry", geo)
         }
+        fun encodeCrop(c: StudioImageCropTransform?): JSONObject? {
+            val n = c?.normalized() ?: return null
+            return JSONObject().apply {
+                put("s", n.scale.toDouble())
+                put("x", n.panX.toDouble())
+                put("y", n.panY.toDouble())
+            }
+        }
         fun encodeSkins(map: Map<String, KeySkinOverride>): JSONObject {
             val out = JSONObject()
             map.forEach { (k, s) ->
@@ -1118,6 +1519,8 @@ object KeyCustomStyleStore {
                     s.bgAlpha?.let { obj.put("a", it.toDouble()) }
                     s.imageFile?.let { obj.put("img", it) }
                     s.imageAlpha?.let { obj.put("ia", it.toDouble()) }
+                    if (s.imageFile != null) encodeCrop(s.imageCrop)?.let { obj.put("ic", it) }
+                    if (s.hideUnifiedOverlay) obj.put("hUOv", true)
                     out.put(k, obj)
                 }
             }
@@ -1130,8 +1533,6 @@ object KeyCustomStyleStore {
             p.keyboardBgArgb?.let { out.put("kbBg", it) }
             p.bottomBarBgArgb?.let { out.put("botBg", it) }
             p.candidateBarBgArgb?.let { out.put("candBg", it) }
-            p.inputBoxBgArgb?.let { out.put("inBg", it) }
-            p.inputBoxTextArgb?.let { out.put("inFg", it) }
             p.keyBgArgb?.let { out.put("keyBg", it) }
             p.keyTextArgb?.let { out.put("keyFg", it) }
             p.keySubTextArgb?.let { out.put("subFg", it) }
@@ -1152,6 +1553,10 @@ object KeyCustomStyleStore {
             t.keyTextWeight?.let { out.put("kW", it) }
             t.keySubTextScale?.let { out.put("sScale", it.toDouble()) }
             t.keySubTextWeight?.let { out.put("sW", it) }
+            t.t9KeyTextScale?.let { out.put("t9KScale", it.toDouble()) }
+            t.t9KeyTextWeight?.let { out.put("t9KW", it) }
+            t.t9KeySubTextScale?.let { out.put("t9SScale", it.toDouble()) }
+            t.t9KeySubTextWeight?.let { out.put("t9SW", it) }
             t.candidateTextScale?.let { out.put("cScale", it.toDouble()) }
             t.candidateTextWeight?.let { out.put("cW", it) }
             t.preeditTextScale?.let { out.put("pScale", it.toDouble()) }
@@ -1162,19 +1567,21 @@ object KeyCustomStyleStore {
             t.keyLabelFontFile?.let { out.put("lFont", it) }
             t.candidateFontFile?.let { out.put("cFont", it) }
             t.commentFontFile?.let { out.put("mFont", it) }
+            if (t.overrideColorFont) out.put("ovColF", true)
             root.put("typography", out)
         }
         if (!config.skinImages.isEmpty) {
             val s = config.skinImages
             val out = JSONObject()
-            s.keyboardBgLightFile?.let { out.put("kbL", it) }
-            s.keyboardBgDarkFile?.let { out.put("kbD", it) }
-            out.put("veilL", s.keyboardBgVeilLight.toDouble())
-            out.put("veilD", s.keyboardBgVeilDark.toDouble())
-            s.letterKeyImageFile?.let { out.put("kLet", it) }
-            s.functionKeyImageFile?.let { out.put("kFn", it) }
-            s.spaceKeyImageFile?.let { out.put("kSp", it) }
-            s.enterKeyImageFile?.let { out.put("kEnt", it) }
+            if (s.unifiedKeyOverlayEnabled) out.put("uOvEn", true)
+            if (s.unifiedKeyOverlayAllowSingleKey) out.put("uOvSk", true)
+            if (s.unifiedKeyOverlayOnTop) out.put("uOvTop", true)
+            if (s.unifiedKeyOverlayDarkEnabled) out.put("uOvDEn", true)
+            s.unifiedKeyOverlayLightFile?.let { out.put("uOvL", it) }
+            if (s.unifiedKeyOverlayLightFile != null) encodeCrop(s.unifiedKeyOverlayLightCrop)?.let { out.put("uOvLC", it) }
+            s.unifiedKeyOverlayDarkFile?.let { out.put("uOvD", it) }
+            if (s.unifiedKeyOverlayDarkFile != null) encodeCrop(s.unifiedKeyOverlayDarkCrop)?.let { out.put("uOvDC", it) }
+            out.put("uOvA", s.unifiedKeyOverlayAlpha.toDouble())
             out.put("kAlpha", s.keyImageAlpha.toDouble())
             root.put("skinImages", out)
         }
@@ -1192,7 +1599,10 @@ object KeyCustomStyleStore {
             p.darkBgArgb?.let { put("db", it) }
             p.bgAlpha?.let { put("ba", it.toDouble()) }
             p.bgImageLightFile?.let { put("il", it) }
+            if (p.bgImageLightFile != null) encodeCrop(p.bgImageLightCrop)?.let { put("ilC", it) }
+            if (p.bgImageDarkEnabled) put("idEn", true)
             p.bgImageDarkFile?.let { put("id", it) }
+            if (p.bgImageDarkFile != null) encodeCrop(p.bgImageDarkCrop)?.let { put("idC", it) }
             p.bgImageAlpha?.let { put("ia", it.toDouble()) }
             p.lightBorderArgb?.let { put("lbd", it) }
             p.darkBorderArgb?.let { put("dbd", it) }
@@ -1228,25 +1638,30 @@ object KeyCustomStyleStore {
 
     fun decode(raw: String?): KeyCustomStyleConfig {
         if (raw.isNullOrBlank()) return KeyCustomStyleConfig.EMPTY
-        return runCatching {
-            val root = JSONObject(raw)
-            val enabled = root.optBoolean("enabled", false)
-            val transparentKeys = root.optBoolean("tKeys", false)
-            val globalCorner = if (root.has("globalCorner")) root.optDouble("globalCorner").toFloat()
-                .takeIf { it.isFinite() }?.coerceIn(KeyCustomStyleConfig.MIN_CORNER_DP, KeyCustomStyleConfig.MAX_CORNER_DP) else null
-            val rowHeights = buildMap {
-                root.optJSONObject("rowHeights")?.let { obj ->
-                    val it = obj.keys()
-                    while (it.hasNext()) {
-                        val k = it.next()
-                        val v = obj.optDouble(k, 1.0).toFloat()
-                        if (v.isFinite()) put(k, v.coerceIn(KeyCustomStyleConfig.MIN_ROW_HEIGHT_SCALE, KeyCustomStyleConfig.MAX_ROW_HEIGHT_SCALE))
-                    }
+        return runCatching { decodeStrict(raw) }.getOrDefault(KeyCustomStyleConfig.EMPTY)
+    }
+
+    /** 严格解码：供皮肤包导入校验使用，JSON 损坏直接抛异常而不静默回退为空样式。 */
+    internal fun decodeStrict(raw: String): KeyCustomStyleConfig {
+        require(raw.isNotBlank()) { "style.json 内容为空" }
+        val root = JSONObject(raw)
+        val enabled = root.optBoolean("enabled", false)
+        val transparentKeys = root.optBoolean("tKeys", false)
+        val globalCorner = if (root.has("globalCorner")) root.optDouble("globalCorner").toFloat()
+            .takeIf { it.isFinite() }?.coerceIn(KeyCustomStyleConfig.MIN_CORNER_DP, KeyCustomStyleConfig.MAX_CORNER_DP) else null
+        val rowHeights = buildMap {
+            root.optJSONObject("rowHeights")?.let { obj ->
+                val it = obj.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val v = obj.optDouble(k, 1.0).toFloat()
+                    if (v.isFinite()) put(k, v.coerceIn(KeyCustomStyleConfig.MIN_ROW_HEIGHT_SCALE, KeyCustomStyleConfig.MAX_ROW_HEIGHT_SCALE))
                 }
             }
-            val geometry = buildMap {
-                root.optJSONObject("geometry")?.let { obj ->
-                    val it = obj.keys()
+        }
+        val geometry = buildMap {
+            root.optJSONObject("geometry")?.let { obj ->
+                val it = obj.keys()
                     while (it.hasNext()) {
                         val k = it.next()
                         val item = obj.optJSONObject(k) ?: continue
@@ -1263,20 +1678,30 @@ object KeyCustomStyleStore {
                     }
                 }
             }
+            fun decodeCrop(obj: JSONObject?): StudioImageCropTransform? {
+                if (obj == null) return null
+                val s = obj.optDouble("s", 1.0).toFloat()
+                val x = obj.optDouble("x", 0.0).toFloat()
+                val y = obj.optDouble("y", 0.0).toFloat()
+                return StudioImageCropTransform(scale = s, panX = x, panY = y).normalized()
+            }
             fun decodeSkins(obj: JSONObject?): Map<String, KeySkinOverride> = buildMap {
                 if (obj == null) return@buildMap
                 val it = obj.keys()
                 while (it.hasNext()) {
                     val k = it.next()
                     val item = obj.optJSONObject(k) ?: continue
+                    val imgFile = if (item.has("img")) item.optString("img").trim().takeIf { it.isNotEmpty() } else null
                     val s = KeySkinOverride(
                         bgColorArgb = if (item.has("bg")) item.optInt("bg") else null,
                         textColorArgb = if (item.has("fg")) item.optInt("fg") else null,
                         bgAlpha = if (item.has("a")) item.optDouble("a").toFloat().takeIf { f -> f.isFinite() }
                             ?.coerceIn(0f, 1f) else null,
-                        imageFile = if (item.has("img")) item.optString("img").trim().takeIf { it.isNotEmpty() } else null,
+                        imageFile = imgFile,
                         imageAlpha = if (item.has("ia")) item.optDouble("ia").toFloat().takeIf { f -> f.isFinite() }
                             ?.coerceIn(0.1f, 1f) else null,
+                        imageCrop = if (imgFile != null) decodeCrop(item.optJSONObject("ic")) else null,
+                        hideUnifiedOverlay = item.optBoolean("hUOv", false),
                     )
                     if (!s.isEmpty) put(k, s)
                 }
@@ -1288,8 +1713,6 @@ object KeyCustomStyleStore {
                     keyboardBgArgb = optArgb("kbBg"),
                     bottomBarBgArgb = optArgb("botBg"),
                     candidateBarBgArgb = optArgb("candBg"),
-                    inputBoxBgArgb = optArgb("inBg"),
-                    inputBoxTextArgb = optArgb("inFg"),
                     keyBgArgb = optArgb("keyBg"),
                     keyTextArgb = optArgb("keyFg"),
                     keySubTextArgb = optArgb("subFg"),
@@ -1315,6 +1738,10 @@ object KeyCustomStyleStore {
                     keyTextWeight = optWeight("kW"),
                     keySubTextScale = optScale("sScale", StudioTypographyConfig.MAX_SUB_TEXT_SCALE),
                     keySubTextWeight = optWeight("sW"),
+                    t9KeyTextScale = optScale("t9KScale", StudioTypographyConfig.MAX_TEXT_SCALE),
+                    t9KeyTextWeight = optWeight("t9KW"),
+                    t9KeySubTextScale = optScale("t9SScale", StudioTypographyConfig.MAX_SUB_TEXT_SCALE),
+                    t9KeySubTextWeight = optWeight("t9SW"),
                     candidateTextScale = optScale("cScale", StudioTypographyConfig.MAX_TEXT_SCALE),
                     candidateTextWeight = optWeight("cW"),
                     preeditTextScale = optScale("pScale", StudioTypographyConfig.MAX_SUB_TEXT_SCALE),
@@ -1325,24 +1752,25 @@ object KeyCustomStyleStore {
                     keyLabelFontFile = optStr("lFont"),
                     candidateFontFile = optStr("cFont"),
                     commentFontFile = optStr("mFont"),
+                    overrideColorFont = obj.optBoolean("ovColF", false),
                 )
             }
             fun decodeSkinImages(obj: JSONObject?): StudioSkinImagesConfig {
                 if (obj == null) return StudioSkinImagesConfig.EMPTY
                 fun optStr(k: String) = if (obj.has(k)) obj.optString(k).trim().takeIf { it.isNotEmpty() } else null
+                val lightFile = optStr("uOvL")
+                val darkFile = optStr("uOvD")
                 return StudioSkinImagesConfig(
-                    keyboardBgLightFile = optStr("kbL"),
-                    keyboardBgDarkFile = optStr("kbD"),
-                    keyboardBgVeilLight = obj.optDouble("veilL", StudioSkinImagesConfig.DEFAULT_VEIL_LIGHT.toDouble())
-                        .toFloat().takeIf { it.isFinite() }?.coerceIn(0f, StudioSkinImagesConfig.MAX_VEIL)
-                        ?: StudioSkinImagesConfig.DEFAULT_VEIL_LIGHT,
-                    keyboardBgVeilDark = obj.optDouble("veilD", StudioSkinImagesConfig.DEFAULT_VEIL_DARK.toDouble())
-                        .toFloat().takeIf { it.isFinite() }?.coerceIn(0f, StudioSkinImagesConfig.MAX_VEIL)
-                        ?: StudioSkinImagesConfig.DEFAULT_VEIL_DARK,
-                    letterKeyImageFile = optStr("kLet"),
-                    functionKeyImageFile = optStr("kFn"),
-                    spaceKeyImageFile = optStr("kSp"),
-                    enterKeyImageFile = optStr("kEnt"),
+                    unifiedKeyOverlayEnabled = obj.optBoolean("uOvEn", false),
+                    unifiedKeyOverlayAllowSingleKey = obj.optBoolean("uOvSk", false),
+                    unifiedKeyOverlayOnTop = obj.optBoolean("uOvTop", false),
+                    unifiedKeyOverlayDarkEnabled = if (obj.has("uOvDEn")) obj.optBoolean("uOvDEn", false) else !darkFile.isNullOrBlank(),
+                    unifiedKeyOverlayLightFile = lightFile,
+                    unifiedKeyOverlayLightCrop = if (lightFile != null) decodeCrop(obj.optJSONObject("uOvLC")) else null,
+                    unifiedKeyOverlayDarkFile = darkFile,
+                    unifiedKeyOverlayDarkCrop = if (darkFile != null) decodeCrop(obj.optJSONObject("uOvDC")) else null,
+                    unifiedKeyOverlayAlpha = obj.optDouble("uOvA", 1.0).toFloat().takeIf { it.isFinite() }
+                        ?.coerceIn(0.1f, 1f) ?: 1f,
                     keyImageAlpha = obj.optDouble("kAlpha", 1.0).toFloat().takeIf { it.isFinite() }
                         ?.coerceIn(0.1f, 1f) ?: 1f,
                 )
@@ -1352,6 +1780,8 @@ object KeyCustomStyleStore {
                 fun optFloat(k: String) = if (obj.has(k)) obj.optDouble(k).toFloat().takeIf { it.isFinite() } else null
                 fun optInt(k: String) = if (obj.has(k)) obj.optInt(k) else null
                 fun optStr(k: String) = if (obj.has(k)) obj.optString(k).trim().takeIf { it.isNotEmpty() } else null
+                val lightImg = optStr("il")
+                val darkImg = optStr("id")
                 return StudioPreeditStyleConfig(
                     heightDp = optFloat("h"),
                     horizontalPaddingDp = optFloat("hp"),
@@ -1365,8 +1795,11 @@ object KeyCustomStyleStore {
                     lightBgArgb = optInt("lb"),
                     darkBgArgb = optInt("db"),
                     bgAlpha = optFloat("ba"),
-                    bgImageLightFile = optStr("il"),
-                    bgImageDarkFile = optStr("id"),
+                    bgImageLightFile = lightImg,
+                    bgImageLightCrop = if (lightImg != null) decodeCrop(obj.optJSONObject("ilC")) else null,
+                    bgImageDarkEnabled = if (obj.has("idEn")) obj.optBoolean("idEn", false) else !darkImg.isNullOrBlank(),
+                    bgImageDarkFile = darkImg,
+                    bgImageDarkCrop = if (darkImg != null) decodeCrop(obj.optJSONObject("idC")) else null,
                     bgImageAlpha = optFloat("ia"),
                     lightBorderArgb = optInt("lbd"),
                     darkBorderArgb = optInt("dbd"),
@@ -1382,21 +1815,14 @@ object KeyCustomStyleStore {
                 }
             }
             val customSpaceLabel = if (root.has("spaceLabel")) {
-                root.optString("spaceLabel").take(24).takeIf { it.isNotEmpty() }
+                root.optString("spaceLabel").take(48).takeIf { it.isNotEmpty() }
             } else null
             val customEnglishSpaceLabel = if (root.has("englishSpaceLabel")) {
-                root.optString("englishSpaceLabel").take(24).takeIf { it.isNotEmpty() }
-            } else null
-            val spaceLabelColorArgb = if (root.has("spaceLabelFg")) root.optInt("spaceLabelFg") else null
-            val spaceLabelAlpha = if (root.has("spaceLabelAlpha")) {
-                root.optDouble("spaceLabelAlpha").toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                root.optString("englishSpaceLabel").take(48).takeIf { it.isNotEmpty() }
             } else null
             val showSpaceIcon = root.optBoolean("showSpaceIcon", true)
             val customDeleteLabel = if (root.has("deleteLabel")) {
-                root.optString("deleteLabel").take(12).takeIf { it.isNotEmpty() }
-            } else null
-            val deleteLabelAlpha = if (root.has("deleteLabelAlpha")) {
-                root.optDouble("deleteLabelAlpha").toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                root.optString("deleteLabel").take(24).takeIf { it.isNotEmpty() }
             } else null
             val showDeleteIcon = root.optBoolean("showDeleteIcon", true)
             val upCornerAlign = if (root.has("upCornerAlign")) {
@@ -1445,7 +1871,7 @@ object KeyCustomStyleStore {
                     }
                 }
             }
-            KeyCustomStyleConfig(
+            return KeyCustomStyleConfig(
                 enabled = enabled,
                 globalCornerRadiusDp = globalCorner,
                 rowHeightWeights = rowHeights,
@@ -1463,18 +1889,14 @@ object KeyCustomStyleStore {
                 hiddenKeys = hiddenSet,
                 customSpaceLabel = customSpaceLabel,
                 customEnglishSpaceLabel = customEnglishSpaceLabel,
-                spaceLabelColorArgb = spaceLabelColorArgb,
-                spaceLabelAlpha = spaceLabelAlpha,
                 showSpaceIcon = showSpaceIcon,
                 customDeleteLabel = customDeleteLabel,
-                deleteLabelAlpha = deleteLabelAlpha,
                 showDeleteIcon = showDeleteIcon,
                 upCornerAlign = upCornerAlign,
                 downCornerAlign = downCornerAlign,
                 row2LeftGapMode = row2LeftGapMode,
                 row2RightGapMode = row2RightGapMode,
             )
-        }.getOrDefault(KeyCustomStyleConfig.EMPTY)
     }
 
     /** 根据按键标签或语义推算稳定 keyId，避免改坏生产组件调用签名。 */

@@ -58,6 +58,12 @@ class VoiceTargetTest {
         whenever(mockPrefs.getBoolean(eq(SettingsPreferences.KEY_STT_USE_LOCAL), any<Boolean>())).thenReturn(true)
         whenever(mockManager.finishTimeoutMs).thenReturn(8000L)
         whenever(mockMainHandler.postDelayed(any<Runnable>(), anyLong())).thenReturn(true)
+        listOf(hostConnection, barConnection).forEach { ic ->
+            whenever(ic.setComposingText(any(), anyInt())).thenReturn(true)
+            whenever(ic.finishComposingText()).thenReturn(true)
+            whenever(ic.commitText(any(), anyInt())).thenReturn(true)
+            whenever(ic.deleteSurroundingText(anyInt(), anyInt())).thenReturn(true)
+        }
         target = VoiceTarget(
             focusedInternal = { focused },
             connectionFor = { box -> if (box == "bar" && barConnected) barConnection else null },
@@ -146,5 +152,56 @@ class VoiceTargetTest {
         focused = null
         start(toolbar = false)
         assertFalse(target.internal)
+    }
+
+    @Test fun `P0-11 内部目标逻辑激活但 EditText 尚未挂载时仍锁定内部绝不回落宿主`() {
+        var internalActive = true
+        val strictTarget = VoiceTarget(
+            focusedInternal = { null },
+            connectionFor = { null },
+            host = { hostConnection },
+            isInternalActive = { internalActive },
+        )
+        strictTarget.begin()
+        assertTrue(strictTarget.internal)
+        assertNull(strictTarget.editor)
+        assertNull(strictTarget.connection())
+
+        internalActive = false
+        strictTarget.begin()
+        assertFalse(strictTarget.internal)
+        assertSame(hostConnection, strictTarget.connection())
+    }
+
+    @Test fun `M6 内部编辑器销毁或解绑后不再返回旧连接且绝不回落宿主`() {
+        var alive = true
+        val managedTarget = VoiceTarget(
+            focusedInternal = { "bar" },
+            connectionFor = { barConnection },
+            host = { hostConnection },
+            isInternalActive = { true },
+            isEditorAlive = { alive },
+        )
+        managedTarget.begin()
+        assertSame(barConnection, managedTarget.connection())
+        alive = false
+        assertNull(managedTarget.connection())
+        managedTarget.clearIf("bar")
+        assertNull(managedTarget.editor)
+        // 解绑后仍必须保持内部会话锁定，迟到 final 绝不能回落到 hostConnection
+        assertTrue(managedTarget.internal)
+        assertNull(managedTarget.connection())
+    }
+
+    @Test fun `M6 内部框语音收尾期间关闭面板后迟到 final 绝不写入宿主`() {
+        focused = "bar"
+        start(toolbar = true)
+        handler.finishRecognition()
+        // 模拟 restoreAfterVoiceFinish 已将 isVoiceMode 清为 false，随后面板关闭解绑 bar
+        currentState = currentState.copy(isVoiceMode = false)
+        target.clearIf("bar")
+        onResult("迟到的内部框语音")
+        verify(hostConnection, never()).commitText(any(), anyInt())
+        verify(hostConnection, never()).setComposingText(any(), anyInt())
     }
 }

@@ -35,8 +35,6 @@ object OnlineSpeechApi {
     const val BUILTIN_ID = "builtin:online_speech"
     const val DEFAULT_BASE_URL = "https://api.openai.com/v1"
     const val DEFAULT_MODEL = "whisper-1"
-    /** 1.15.40～1.15.50 的「在线语音」插件；装过的人第一次打开语音页或说话时，把它的设置搬回来。 */
-    private const val OLD_PLUGIN_ID = "com.kingzcheung.xime.plugin.online_asr"
     private const val PREFS = "online_speech_api"
     private const val KEY_BASE_URL = "base_url"
     private const val KEY_API_KEY = "api_key"
@@ -44,14 +42,17 @@ object OnlineSpeechApi {
     /** 火山引擎旧版鉴权的 App ID；新版控制台 API Key 不用填。 */
     private const val KEY_APP_ID = "app_id"
     private const val KEY_STATUS = "status"
-    private const val KEY_PLUGIN_MIGRATED = "plugin_migrated"
     private const val KEY_ENABLE_DDC = "enable_ddc"
     private const val KEY_USE_HOTWORDS = "use_hotwords"
     private const val KEY_USE_DIALOG_CONTEXT = "use_dialog_context"
+    /** 本机持久化随机匿名标识（仅用于火山请求 user.uid，避免全部设备共用写死常量）。 */
+    private const val KEY_ANON_UID = "anon_uid"
     private const val SAMPLE_RATE = 16000
     internal const val MAX_ONLINE_HOTWORDS = 16
     internal const val MAX_ONLINE_HOTWORD_TOKENS = 72
     internal const val MAX_DIALOG_CONTEXT_CODEPOINTS = 64
+    /** 在线语音本地兜底录音缓存上限（10 MB 约 5 分钟 16kHz 单声道 PCM），防止连续听写无限涨内存。 */
+    internal const val MAX_FALLBACK_AUDIO_BYTES = 10 * 1024 * 1024
 
     data class Config(
         val baseUrl: String,
@@ -166,31 +167,6 @@ object OnlineSpeechApi {
         return status
     }
 
-    /**
-     * 「在线语音」插件 → 内置：插件里填过密钥、内置还没填时，把地址、密钥、模型搬过来；
-     * 原来选的是这个插件的，改选内置（「优先使用在线语音」照旧）。只搬一次，插件本身不动。
-     */
-    fun migrateFromPlugin(context: Context) {
-        val prefs = prefs(context) ?: return
-        if (prefs.getBoolean(KEY_PLUGIN_MIGRATED, false)) return
-        val app = context.applicationContext as? Application ?: return
-        runCatching {
-            val store = PluginConfigStoreImpl(app, OLD_PLUGIN_ID)
-            val apiKey = store.get("apiKey")?.trim().orEmpty()
-            if (apiKey.isNotEmpty() && !isConfigured(context)) {
-                save(context, Config(store.get("baseUrl")?.trim().orEmpty().ifEmpty { DEFAULT_BASE_URL }, apiKey,
-                    store.get("model")?.trim().orEmpty().ifEmpty { DEFAULT_MODEL }))
-            }
-            val selected = SettingsPreferences.getSttOnlinePluginId(context)
-            // 选的是这个插件，或 1.15.33～1.15.39 用内置接口时打开过「优先使用在线接口」：改选内置。
-            val preferredOnline = !SettingsPreferences.getPrefsPublic(context).getBoolean(SettingsPreferences.KEY_STT_USE_LOCAL, true)
-            if (isConfigured(context) && (selected == OLD_PLUGIN_ID || selected.isBlank() && preferredOnline)) {
-                SettingsPreferences.setSttOnlinePluginId(context, BUILTIN_ID)
-            }
-        }
-        prefs.edit().putBoolean(KEY_PLUGIN_MIGRATED, true).apply()
-    }
-
     /** 腾讯 TokenHub 的同步识别地址。 */
     internal fun isTokenHub(url: String): Boolean = url.contains("/asrproxy/") || url.endsWith("sync_transcribe")
 
@@ -274,15 +250,21 @@ object OnlineSpeechApi {
             return@runCatching post(config.baseUrl, config, wav(pcm), language)
         }
         if (VolcengineSpeechApi.isVolcengine(config.baseUrl)) {
-            val opts = volcengineOptions(config, speechContext)
+            val opts = volcengineOptions(config, speechContext, anonUid(context))
             return@runCatching VolcengineSpeechApi.transcribe(client, config.baseUrl, config.appId, config.apiKey,
                 config.model, pcm, ::httpError, options = opts)
         }
         val url = endpoint(config.baseUrl, config.model)
         val wav = wav(pcm)
+        val prompt = if (!url.endsWith("/chat/completions") && !isTokenHub(url) && !isDeepSeekAsr(url)) {
+            buildTranscriptionPrompt(config, speechContext)
+        } else null
         try {
-            post(url, config, wav, language)
+            post(url, config, wav, language, prompt)
         } catch (e: HttpFailure) {
+            if (e.code == 400 && !prompt.isNullOrBlank()) {
+                return@runCatching post(url, config, wav, language, prompt = null)
+            }
             // 不认识的服务商：OpenAI 式地址 404，换成对话接口再试一次；还不行就把两个地址都写出来。
             // 服务商明说是模型名不对（Groq：The model `x` does not exist）时不换接口，直接说模型名。
             if (e.modelMissing) error("模型名不对（404）：${config.model}" + (e.detail?.let { "（$it）" } ?: ""))
@@ -310,11 +292,23 @@ object OnlineSpeechApi {
     ): VolcengineSpeechApi.LiveSession? {
         val config = config(context)
         if (config.bodyTemplate.isNotBlank() || config.apiKey.isBlank() || !config.apiKey.all { it in '!'..'~' } || !VolcengineSpeechApi.isLive(config.baseUrl)) return null
-        val opts = volcengineOptions(config, speechContext)
+        val opts = volcengineOptions(config, speechContext, anonUid(context))
         return VolcengineSpeechApi.LiveSession(client, config.baseUrl, config.appId, config.apiKey, config.model, ::httpError, opts, onPartial)
     }
 
-    internal fun volcengineOptions(config: Config, speechContext: SpeechContextSnapshot?): VolcengineSpeechApi.RequestOptions {
+    internal fun anonUid(context: Context): String {
+        val sp = prefs(context) ?: return "cyime"
+        sp.getString(KEY_ANON_UID, null)?.takeIf { it.isNotBlank() }?.let { return it }
+        val generated = "cyime-" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        sp.edit().putString(KEY_ANON_UID, generated).apply()
+        return generated
+    }
+
+    internal fun volcengineOptions(
+        config: Config,
+        speechContext: SpeechContextSnapshot?,
+        userId: String = "cyime",
+    ): VolcengineSpeechApi.RequestOptions {
         val allowPersonal = speechContext != null && !speechContext.sensitive
         val hotwords = if (allowPersonal && config.useHotwords) speechContext!!.hotwords else emptyList()
         val dialogCtx = if (allowPersonal && config.useDialogContext) speechContext!!.dialogContext else ""
@@ -323,8 +317,21 @@ object OnlineSpeechApi {
             enableDdc = config.enableDdc,
             hotwords = hotwords,
             dialogContext = dialogCtx,
+            userId = userId,
         )
     }
+
+    private data class HotwordCacheKey(
+        val rimeDirPath: String,
+        val rulesHash: Int,
+        val rulesLen: Int,
+        val enMtime: Long,
+        val enLen: Long,
+        val zhMtime: Long,
+        val zhLen: Long,
+    )
+
+    @Volatile private var cachedHotwords: Pair<HotwordCacheKey, List<String>>? = null
 
     private val COMMON_ZH_STOPWORDS = setOf(
         "我们", "你们", "他们", "她们", "这个", "那个", "什么", "怎么", "可以", "没有",
@@ -334,6 +341,18 @@ object OnlineSpeechApi {
         "今天", "明天", "昨天", "这里", "那里", "这样", "那样", "的话", "一下", "一些",
     )
 
+    internal fun buildTranscriptionPrompt(config: Config, speechContext: SpeechContextSnapshot?): String? {
+        if (speechContext == null || speechContext.sensitive) return null
+        val hotwords = if (config.useHotwords) speechContext.hotwords else emptyList()
+        val dialogCtx = if (config.useDialogContext) speechContext.dialogContext.trim() else ""
+        if (hotwords.isEmpty() && dialogCtx.isEmpty()) return null
+        val parts = ArrayList<String>(2)
+        if (hotwords.isNotEmpty()) parts += hotwords.joinToString("，")
+        if (dialogCtx.isNotEmpty()) parts += dialogCtx
+        val joined = parts.joinToString("。")
+        return if (joined.length <= 200) joined else joined.takeLast(200)
+    }
+
     internal fun captureSpeechContext(
         context: Context,
         textBeforeCursor: String,
@@ -341,7 +360,10 @@ object OnlineSpeechApi {
     ): SpeechContextSnapshot {
         if (privateSession) return SpeechContextSnapshot(sensitive = true)
         val cfg = config(context)
-        if (!VolcengineSpeechApi.isVolcengine(cfg.baseUrl) || !VolcengineSpeechApi.isOfficialHost(cfg.baseUrl)) {
+        if (cfg.bodyTemplate.isNotBlank() || isDeepSeekAsr(cfg.baseUrl) || isTokenHub(cfg.baseUrl)) {
+            return SpeechContextSnapshot()
+        }
+        if (VolcengineSpeechApi.isVolcengine(cfg.baseUrl) && !VolcengineSpeechApi.isOfficialHost(cfg.baseUrl)) {
             return SpeechContextSnapshot()
         }
         val rimeDir = java.io.File((context.applicationContext ?: context).filesDir, "rime")
@@ -370,34 +392,43 @@ object OnlineSpeechApi {
         privateSession: Boolean,
     ): Pair<List<String>, String> {
         if (privateSession) return emptyList<String>() to ""
-        val hotwords = ArrayList<String>(MAX_ONLINE_HOTWORDS)
-        if (useHotwords) {
-            val seen = HashSet<String>()
-            var estTokens = 0
-            fun tryAdd(raw: String) {
-                if (hotwords.size >= MAX_ONLINE_HOTWORDS) return
-                val word = raw.trim()
-                if (word.length < 2 || word.length > 20) return
-                if (word.any { it.isISOControl() || it == '\n' || it == '\r' || it == '\t' }) return
-                if (word in COMMON_ZH_STOPWORDS) return
-                val key = word.lowercase(Locale.US)
-                if (!seen.add(key)) return
-                val tok = estimateHotwordTokens(word)
-                if (estTokens + tok > MAX_ONLINE_HOTWORD_TOKENS) return
-                hotwords.add(word)
-                estTokens += tok
-            }
+        val hotwords: List<String> = if (useHotwords) {
+            val enFile = rimeUserDir?.let { java.io.File(it, "cyime_en_memory.txt") }
+            val zhFile = rimeUserDir?.let { java.io.File(it, "cyime_zh_word_freq.txt") }
+            val cacheKey = HotwordCacheKey(
+                rimeDirPath = rimeUserDir?.absolutePath.orEmpty(),
+                rulesHash = voiceCorrectionRules.hashCode(),
+                rulesLen = voiceCorrectionRules.length,
+                enMtime = if (enFile?.isFile == true) enFile.lastModified() else -1L,
+                enLen = if (enFile?.isFile == true) enFile.length() else -1L,
+                zhMtime = if (zhFile?.isFile == true) zhFile.lastModified() else -1L,
+                zhLen = if (zhFile?.isFile == true) zhFile.length() else -1L,
+            )
+            cachedHotwords?.takeIf { it.first == cacheKey }?.second ?: run {
+                val built = ArrayList<String>(MAX_ONLINE_HOTWORDS)
+                val seen = HashSet<String>()
+                var estTokens = 0
+                fun tryAdd(raw: String) {
+                    if (built.size >= MAX_ONLINE_HOTWORDS) return
+                    val word = raw.trim()
+                    if (word.length < 2 || word.length > 20) return
+                    if (word.any { it.isISOControl() || it == '\n' || it == '\r' || it == '\t' }) return
+                    if (word in COMMON_ZH_STOPWORDS) return
+                    val key = word.lowercase(Locale.US)
+                    if (!seen.add(key)) return
+                    val tok = estimateHotwordTokens(word)
+                    if (estTokens + tok > MAX_ONLINE_HOTWORD_TOKENS) return
+                    built.add(word)
+                    estTokens += tok
+                }
 
-            // 1. 最高优先级：用户明确添加的语音纠错词正确侧（如 首道双拼、CJIME）。
-            if (voiceCorrectionRules.isNotBlank()) {
-                voiceCorrectionRules.lineSequence()
-                    .mapNotNull { com.kingzcheung.xime.service.VoiceCorrections.parseLine(it)?.second }
-                    .forEach(::tryAdd)
-            }
-            // 2. 次优先级：本地英文个人记忆（cyime_en_memory.txt，最新在前，保留大小写）。
-            if (rimeUserDir != null && hotwords.size < MAX_ONLINE_HOTWORDS) {
-                val enFile = java.io.File(rimeUserDir, "cyime_en_memory.txt")
-                if (enFile.isFile) {
+                // 1. 最高优先级：用户明确添加的语音专属词与纠错词正确侧（如 首道双拼、CJIME）。
+                if (voiceCorrectionRules.isNotBlank()) {
+                    com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(voiceCorrectionRules)
+                        .forEach(::tryAdd)
+                }
+                // 2. 次优先级：本地英文个人记忆（cyime_en_memory.txt，最新在前，保留大小写）。
+                if (enFile != null && enFile.isFile && built.size < MAX_ONLINE_HOTWORDS) {
                     runCatching {
                         enFile.readLines(Charsets.UTF_8).asReversed().forEach { line ->
                             val w = line.trim()
@@ -407,11 +438,8 @@ object OnlineSpeechApi {
                         }
                     }
                 }
-            }
-            // 3. 补位：本地中文个人词频（cyime_zh_word_freq.txt，按频次降序选 2..4 字词）。
-            if (rimeUserDir != null && hotwords.size < MAX_ONLINE_HOTWORDS) {
-                val zhFile = java.io.File(rimeUserDir, "cyime_zh_word_freq.txt")
-                if (zhFile.isFile) {
+                // 3. 补位：本地中文个人词频（cyime_zh_word_freq.txt，按频次降序选 2..4 字词）。
+                if (zhFile != null && zhFile.isFile && built.size < MAX_ONLINE_HOTWORDS) {
                     runCatching {
                         zhFile.readLines(Charsets.UTF_8)
                             .mapNotNull { line ->
@@ -427,8 +455,9 @@ object OnlineSpeechApi {
                             .forEach { (w, _) -> tryAdd(w) }
                     }
                 }
+                built.toList().also { cachedHotwords = cacheKey to it }
             }
-        }
+        } else emptyList()
         val dialogCtx = if (useDialogContext) extractDialogContext(textBeforeCursor, MAX_DIALOG_CONTEXT_CODEPOINTS) else ""
         return hotwords to dialogCtx
     }
@@ -478,7 +507,7 @@ object OnlineSpeechApi {
     }
 
     /** 发一次识别请求，返回文字。HTTP 失败抛 [HttpFailure]。 */
-    private fun post(url: String, config: Config, wav: ByteArray, language: InputLanguage): String {
+    private fun post(url: String, config: Config, wav: ByteArray, language: InputLanguage, prompt: String? = null): String {
         val chat = url.endsWith("/chat/completions")
         val body = when {
             config.bodyTemplate.isNotBlank() -> {
@@ -499,7 +528,10 @@ object OnlineSpeechApi {
             else -> MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("model", config.model)
                 .addFormDataPart("response_format", "json")
-                .apply { if (language != InputLanguage.UNSPECIFIED) addFormDataPart("language", language.id) }
+                .apply {
+                    if (language != InputLanguage.UNSPECIFIED) addFormDataPart("language", language.id)
+                    if (!prompt.isNullOrBlank()) addFormDataPart("prompt", prompt)
+                }
                 .addFormDataPart("file", "speech.wav", wav.toRequestBody("audio/wav".toMediaType()))
                 .build()
         }
@@ -620,15 +652,18 @@ class OnlineApiAsrBackend(
     /** 接口给的文字自带标点；本地补识别的那段没有。 */
     @Volatile private var keepsPunctuation = false
     override val resultKeepsPunctuation: Boolean get() = keepsPunctuation
+    override val partialKeepsPunctuation: Boolean get() = live != null
 
     private var onResult: ((String) -> Unit)? = null
     private var onPartial: ((String) -> Unit)? = null
     /** 这次录音的豆包双向流式连接；为 null 时录完整段上传。 */
     @Volatile private var live: VolcengineSpeechApi.LiveSession? = null
+    /** 正在 stop() 里同步等待收尾的流式连接，供重按语音时 abandonFinishing() 立即打断。 */
+    @Volatile private var finishingLive: VolcengineSpeechApi.LiveSession? = null
     @Volatile private var activeContext: OnlineSpeechApi.SpeechContextSnapshot? = null
     private var onState: ((RecognitionState) -> Unit)? = null
     private var onError: ((String) -> Unit)? = null
-    private val audio = ByteArrayOutputStream()
+    private val audio = BoundedPcmFallbackBuffer()
     private var language = InputLanguage.CHINESE
 
     override fun setCallbacks(
@@ -645,11 +680,13 @@ class OnlineApiAsrBackend(
 
     override fun start(language: InputLanguage): Boolean {
         this.language = language
-        synchronized(audio) { audio.reset() }
+        audio.reset()
         live?.cancel()
         val snapshot = contextProvider()
         activeContext = snapshot
         live = OnlineSpeechApi.liveSession(context, snapshot) { text -> onPartial?.invoke(text) }
+        // 并行预建立 WebSocket 握手，与开麦前缓冲重叠以降低首字延迟。
+        live?.preconnect()
         onState?.invoke(RecognitionState.LISTENING)
         return true
     }
@@ -657,52 +694,91 @@ class OnlineApiAsrBackend(
     override fun canContinueIn(language: InputLanguage): Boolean = language != InputLanguage.UNSPECIFIED
 
     override fun processAudioChunk(buffer: ByteArray) {
-        // 整段留一份：流式出错时这段录音还能交给本地模型。
-        synchronized(audio) { audio.write(buffer) }
+        // 整段留一份：流式出错时这段录音还能交给本地模型（带上限避免长段连续听写无限涨堆）。
+        audio.append(buffer)
         live?.feed(buffer)
     }
 
     override fun stop() {
-        val pcm = synchronized(audio) { audio.toByteArray().also { audio.reset() } }
+        val pcm = audio.takeAndReset()
         val session = live.also { live = null }
         val snapshot = activeContext.also { activeContext = null }
         if (pcm.isEmpty()) { session?.cancel(); onState?.invoke(RecognitionState.IDLE); return }
         onState?.invoke(RecognitionState.PROCESSING)
-        (session?.let { runCatching { it.finish() } } ?: OnlineSpeechApi.transcribe(context, pcm, language, snapshot))
+        finishingLive = session
+        val outcome = try {
+            session?.let { runCatching { it.finish() } } ?: OnlineSpeechApi.transcribe(context, pcm, language, snapshot)
+        } finally {
+            if (finishingLive === session) finishingLive = null
+        }
+        outcome
             .onSuccess { keepsPunctuation = true; onResult?.invoke(it); onState?.invoke(RecognitionState.IDLE) }
             .onFailure { error ->
-                if (recognizeLocally(pcm)) onNotice("在线语音没识别出来（${error.message}），这次已改用本地模型")
-                else { onError?.invoke("在线语音：${error.message}；本地模型也没能识别"); onState?.invoke(RecognitionState.ERROR) }
+                when (val fallback = runLocalSpeechFallback(pcm, language, localFallback)) {
+                    is LocalFallbackResult.Recognized -> {
+                        keepsPunctuation = false
+                        onResult?.invoke(fallback.text)
+                        onState?.invoke(RecognitionState.IDLE)
+                        onNotice("在线语音没识别出来（${error.message}），这次已改用本地模型")
+                    }
+                    LocalFallbackResult.SilentEmpty -> onState?.invoke(RecognitionState.IDLE)
+                    LocalFallbackResult.Unavailable -> {
+                        val partialBackup = session?.latestText()?.trim().orEmpty()
+                        if (partialBackup.isNotEmpty()) {
+                            keepsPunctuation = true
+                            onResult?.invoke(partialBackup)
+                            onState?.invoke(RecognitionState.IDLE)
+                        } else {
+                            onError?.invoke("在线语音：${error.message}；本地模型也没能识别")
+                            onState?.invoke(RecognitionState.ERROR)
+                        }
+                    }
+                }
             }
     }
 
-    /** 把这段录音交给本地模型识别；本地也不可用时返回 false。 */
-    private fun recognizeLocally(pcm: ByteArray): Boolean {
-        val local = runCatching { localFallback() }.getOrNull() ?: return false
-        return try {
-            var text: String? = null
-            local.setCallbacks(onResult = { text = (text.orEmpty() + it) }, onPartialResult = null,
-                onStateChange = {}, onError = {})
-            if (!local.initialize(language) || !local.start(language)) return false
-            pcm.asList().chunked(3200).forEach { local.processAudioChunk(it.toByteArray()) }
-            local.stop()
-            keepsPunctuation = false
-            onResult?.invoke(text.orEmpty()); onState?.invoke(RecognitionState.IDLE)
-            true
-        } catch (_: Exception) {
-            false
-        } finally {
-            runCatching { local.release() }
-        }
+    override fun abandonFinishing() {
+        finishingLive?.cancel()
+        live?.cancel()
     }
 
     override fun cancel() {
         live?.cancel()
         live = null
-        synchronized(audio) { audio.reset() }
+        audio.reset()
         onState?.invoke(RecognitionState.IDLE)
     }
 
     override fun release() = cancel()
     override fun isAvailable(): Boolean = OnlineSpeechApi.isConfigured(context)
+}
+
+/**
+ * 判断 16kHz 16-bit mono PCM 录音是否包含有效人声能量（而非瞬时误触秒松或纯静音）。
+ * 用于区分「误触秒松/没说话」（静默回到 IDLE，不误报错误）与
+ * 「确实说了话但在线/插件失败且本地未出字」（把真实错误展示给用户）。
+ */
+internal fun hasMeaningfulSpeechAudio(
+    pcm: ByteArray,
+    minBytes: Int = 16_000 * 2 * 280 / 1000,
+    minPeakAmplitude: Int = 500,
+    minRmsAmplitude: Double = 140.0,
+): Boolean {
+    if (pcm.size < minBytes) return false
+    val sampleCount = pcm.size / 2
+    if (sampleCount <= 0) return false
+    var peak = 0
+    var sumSquares = 0.0
+    var i = 0
+    while (i + 1 < pcm.size) {
+        val lo = pcm[i].toInt() and 0xFF
+        val hi = pcm[i + 1].toInt()
+        val sample = (hi shl 8) or lo
+        val abs = kotlin.math.abs(sample)
+        if (abs > peak) peak = abs
+        sumSquares += sample.toDouble() * sample.toDouble()
+        i += 2
+    }
+    val rms = kotlin.math.sqrt(sumSquares / sampleCount)
+    return peak >= minPeakAmplitude && rms >= minRmsAmplitude
 }

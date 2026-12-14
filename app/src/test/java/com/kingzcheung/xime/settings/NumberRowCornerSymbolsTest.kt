@@ -22,34 +22,14 @@ class NumberRowCornerSymbolsTest {
         assertNull(numberRowShiftSymbol("，"))
     }
 
-    @Test fun `first row gets the new symbols and the other rows stay`() {
-        // 用户 11-15：开数字行时 Q 到 P 这一排不能空着。下方照旧是 ! @ # …（位置和不开数字行时一样），上方换成别处没有的符号。
+    @Test fun `number row keeps all 26 corner symbols identical to base layout`() {
         for (english in listOf(false, true)) {
             for (key in letters) {
-                val up = QwertySwipeSymbols.up(english, numberRow = true).getValue(key)
-                val down = QwertySwipeSymbols.down(english, numberRow = true).getValue(key)
-                if (key in firstRow) {
-                    assertTrue("$key 上方不再是数字", up.isNotEmpty() && up.none(Char::isDigit))
-                    assertEquals(QwertySwipeSymbols.down(english).getValue(key), down)
-                } else {
-                    assertEquals(QwertySwipeSymbols.up(english).getValue(key), up)
-                    assertEquals(QwertySwipeSymbols.down(english).getValue(key), down)
-                }
+                assertEquals(QwertySwipeSymbols.up(english, numberRow = false).getValue(key),
+                    QwertySwipeSymbols.up(english, numberRow = true).getValue(key))
+                assertEquals(QwertySwipeSymbols.down(english, numberRow = false).getValue(key),
+                    QwertySwipeSymbols.down(english, numberRow = true).getValue(key))
             }
-        }
-        assertEquals(listOf("“", "”", "‘", "’", "·", "+", "\\", "{", "}", "?"), firstRow.map { QwertySwipeSymbols.up(false, true).getValue(it) })
-        assertEquals("!@#$%^&*()", firstRow.joinToString("") { QwertySwipeSymbols.down(false, true).getValue(it) })
-    }
-
-    @Test fun `first row top symbols are new and every ascii symbol is reachable with the number row`() {
-        for (english in listOf(false, true)) {
-            val corners = letters.flatMap { listOf(QwertySwipeSymbols.up(english, true).getValue(it), QwertySwipeSymbols.down(english, true).getValue(it)) }
-            // 第一排上方不和别的格子重复。
-            for (symbol in firstRow.map { QwertySwipeSymbols.up(english, true).getValue(it) })
-                assertEquals("english=$english $symbol 只出现一次", 1, corners.count { it == symbol })
-            // 逗号、句号在空格两侧的键上，不算。
-            val missing = "!\"#$%&'()*+-/:;<=>?@[\\]^_`{|}~".map(Char::toString).filter { it !in corners }
-            assertEquals("english=$english 缺的半角符号", emptyList<String>(), missing)
         }
     }
 

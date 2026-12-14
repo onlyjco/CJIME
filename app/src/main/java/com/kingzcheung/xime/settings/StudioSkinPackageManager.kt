@@ -103,6 +103,8 @@ data class SkinExportStats(
     val fontCount: Int,
     val fontBytes: Long,
     val layoutCount: Int = 0,
+    val skippedGifBackground: Boolean = false,
+    val skippedSlideCount: Int = 0,
 ) {
     val totalBytes: Long get() = imageBytes + fontBytes
     fun formattedFontSize(): String = formatBytes(fontBytes)
@@ -121,6 +123,8 @@ data class SkinPackageAppearance(
     val visualStyle: String? = null,
     val keyShape: String? = null,
     val frostedEnabled: Boolean? = null,
+    val frostedLightEnabled: Boolean? = null,
+    val frostedDarkEnabled: Boolean? = null,
     val frostedLightBlur: Float? = null,
     val frostedLightBgOpacity: Float? = null,
     val frostedLightKeyOpacity: Float? = null,
@@ -129,6 +133,7 @@ data class SkinPackageAppearance(
     val frostedDarkBgOpacity: Float? = null,
     val frostedDarkKeyOpacity: Float? = null,
     val liquidGlass: Boolean? = null,
+    val liquidGlassStrength: String? = null,
     val keyTextScale: Float? = null,
     val emojiSizeScale: Float? = null,
     val uppercaseKeyLabels: Boolean? = null,
@@ -142,6 +147,13 @@ data class SkinPackageAppearance(
     val bottomLiftRightAction: String? = null,
     val bottomLiftCursor: Boolean? = null,
     val bottomLiftCursorLongPressSelect: Boolean? = null,
+    val customBgLightFile: String? = null,
+    val customBgDarkFile: String? = null,
+    val customBgDarkSeparate: Boolean? = null,
+    val customBgBaseThemeId: String? = null,
+    val customBgPlacement: String? = null,
+    val customBgVeilLight: Float? = null,
+    val customBgVeilDark: Float? = null,
 ) {
     val hasBottomLiftSettings: Boolean
         get() = bottomPosition != null || bottomAdjustmentDp != null ||
@@ -153,6 +165,8 @@ data class SkinPackageAppearance(
         visualStyle?.let { put("visualStyle", it) }
         keyShape?.let { put("keyShape", it) }
         frostedEnabled?.let { put("frostedEnabled", it) }
+        frostedLightEnabled?.let { put("frostedLightEnabled", it) }
+        frostedDarkEnabled?.let { put("frostedDarkEnabled", it) }
         frostedLightBlur?.let { put("frostedLightBlur", it.toDouble()) }
         frostedLightBgOpacity?.let { put("frostedLightBgOpacity", it.toDouble()) }
         frostedLightKeyOpacity?.let { put("frostedLightKeyOpacity", it.toDouble()) }
@@ -161,6 +175,7 @@ data class SkinPackageAppearance(
         frostedDarkBgOpacity?.let { put("frostedDarkBgOpacity", it.toDouble()) }
         frostedDarkKeyOpacity?.let { put("frostedDarkKeyOpacity", it.toDouble()) }
         liquidGlass?.let { put("liquidGlass", it) }
+        liquidGlassStrength?.let { put("liquidGlassStrength", it) }
         keyTextScale?.let { put("keyTextScale", it.toDouble()) }
         emojiSizeScale?.let { put("emojiSizeScale", it.toDouble()) }
         uppercaseKeyLabels?.let { put("uppercaseKeyLabels", it) }
@@ -174,6 +189,13 @@ data class SkinPackageAppearance(
         bottomLiftRightAction?.let { put("bottomLiftRightAction", it) }
         bottomLiftCursor?.let { put("bottomLiftCursor", it) }
         bottomLiftCursorLongPressSelect?.let { put("bottomLiftCursorLongPressSelect", it) }
+        customBgLightFile?.let { put("customBgLightFile", it) }
+        customBgDarkFile?.let { put("customBgDarkFile", it) }
+        customBgDarkSeparate?.let { put("customBgDarkSeparate", it) }
+        customBgBaseThemeId?.let { put("customBgBaseThemeId", it) }
+        customBgPlacement?.let { put("customBgPlacement", it) }
+        customBgVeilLight?.let { put("customBgVeilLight", it.toDouble()) }
+        customBgVeilDark?.let { put("customBgVeilDark", it.toDouble()) }
     }
 
     companion object {
@@ -188,6 +210,8 @@ data class SkinPackageAppearance(
                 visualStyle = optStr("visualStyle"),
                 keyShape = optStr("keyShape"),
                 frostedEnabled = optBool("frostedEnabled"),
+                frostedLightEnabled = optBool("frostedLightEnabled"),
+                frostedDarkEnabled = optBool("frostedDarkEnabled"),
                 frostedLightBlur = optFloat("frostedLightBlur"),
                 frostedLightBgOpacity = optFloat("frostedLightBgOpacity"),
                 frostedLightKeyOpacity = optFloat("frostedLightKeyOpacity"),
@@ -196,6 +220,7 @@ data class SkinPackageAppearance(
                 frostedDarkBgOpacity = optFloat("frostedDarkBgOpacity"),
                 frostedDarkKeyOpacity = optFloat("frostedDarkKeyOpacity"),
                 liquidGlass = optBool("liquidGlass"),
+                liquidGlassStrength = optStr("liquidGlassStrength"),
                 keyTextScale = optFloat("keyTextScale"),
                 emojiSizeScale = optFloat("emojiSizeScale"),
                 uppercaseKeyLabels = optBool("uppercaseKeyLabels"),
@@ -209,17 +234,38 @@ data class SkinPackageAppearance(
                 bottomLiftRightAction = optStr("bottomLiftRightAction"),
                 bottomLiftCursor = optBool("bottomLiftCursor"),
                 bottomLiftCursorLongPressSelect = optBool("bottomLiftCursorLongPressSelect"),
+                customBgLightFile = optStr("customBgLightFile"),
+                customBgDarkFile = optStr("customBgDarkFile"),
+                customBgDarkSeparate = optBool("customBgDarkSeparate"),
+                customBgBaseThemeId = optStr("customBgBaseThemeId"),
+                customBgPlacement = optStr("customBgPlacement"),
+                customBgVeilLight = optFloat("customBgVeilLight"),
+                customBgVeilDark = optFloat("customBgVeilDark"),
             )
         }
 
         fun captureCurrent(context: Context): SkinPackageAppearance {
             val profiles = FrostedGlassPreferences.readProfiles(context)
             val input = KeyboardInputPreferences.read(context)
+            val currentThemeId = SettingsPreferences.getKeyboardTheme(context)
+            val isCustomBgActive = currentThemeId == com.kingzcheung.xime.ui.theme.CustomImageTheme.ID
+            val mainSrc = if (isCustomBgActive) com.kingzcheung.xime.ui.theme.CustomImageTheme.imageSource(context) else null
+            val mainBgFile = mainSrc?.let { com.kingzcheung.xime.ui.theme.CustomImageTheme.resolveFile(context, it) }
+                ?.takeIf { it.length() <= StudioSkinPackageManager.MAX_PACKAGE_ANIMATED_BG_BYTES || !com.kingzcheung.xime.ui.theme.CustomImageTheme.isAnimatedSource(context, mainSrc) }
+            val darkSeparate = isCustomBgActive && com.kingzcheung.xime.ui.theme.CustomImageTheme.isDarkSeparateEnabled(context)
+            val darkSrc = if (darkSeparate) com.kingzcheung.xime.ui.theme.CustomImageTheme.darkImageSource(context) else null
+            val darkBgFile = darkSrc?.let { com.kingzcheung.xime.ui.theme.CustomImageTheme.resolveFile(context, it) }
+                ?.takeIf { it.length() <= StudioSkinPackageManager.MAX_PACKAGE_ANIMATED_BG_BYTES || !com.kingzcheung.xime.ui.theme.CustomImageTheme.isAnimatedSource(context, darkSrc) }
+            val effectiveThemeId = if (isCustomBgActive && mainBgFile == null) {
+                com.kingzcheung.xime.ui.theme.CustomImageTheme.baseFor(context, currentThemeId)
+            } else currentThemeId
             return SkinPackageAppearance(
-                themeId = SettingsPreferences.getKeyboardTheme(context),
+                themeId = effectiveThemeId,
                 visualStyle = SettingsPreferences.getVisualStyle(context).name,
                 keyShape = SettingsPreferences.getKeyShape(context).name,
                 frostedEnabled = profiles.light.enabled || profiles.dark.enabled,
+                frostedLightEnabled = profiles.light.enabled,
+                frostedDarkEnabled = profiles.dark.enabled,
                 frostedLightBlur = profiles.light.blurRadiusDp,
                 frostedLightBgOpacity = profiles.light.backgroundOpacity,
                 frostedLightKeyOpacity = profiles.light.keyOpacity,
@@ -228,6 +274,7 @@ data class SkinPackageAppearance(
                 frostedDarkBgOpacity = profiles.dark.backgroundOpacity,
                 frostedDarkKeyOpacity = profiles.dark.keyOpacity,
                 liquidGlass = SettingsPreferences.glassLiquid(context),
+                liquidGlassStrength = SettingsPreferences.glassLiquidStrength(context),
                 keyTextScale = input.keyTextScale,
                 emojiSizeScale = input.emojiSizeScale,
                 uppercaseKeyLabels = input.uppercaseKeyLabels,
@@ -241,6 +288,167 @@ data class SkinPackageAppearance(
                 bottomLiftRightAction = input.bottomLiftRightAction.id,
                 bottomLiftCursor = input.bottomLiftCursor,
                 bottomLiftCursorLongPressSelect = input.bottomLiftCursorLongPressSelect,
+                customBgLightFile = mainBgFile?.name,
+                customBgDarkFile = darkBgFile?.name,
+                customBgDarkSeparate = if (mainBgFile != null) (darkSeparate && darkBgFile != null) else null,
+                customBgBaseThemeId = if (mainBgFile != null) com.kingzcheung.xime.ui.theme.CustomImageTheme.baseFor(context, currentThemeId) else null,
+                customBgPlacement = if (mainBgFile != null) com.kingzcheung.xime.ui.theme.CustomImageTheme.placement(context).encode() else null,
+                customBgVeilLight = if (mainBgFile != null) com.kingzcheung.xime.ui.theme.CustomImageTheme.veil(context, false) else null,
+                customBgVeilDark = if (mainBgFile != null) com.kingzcheung.xime.ui.theme.CustomImageTheme.veil(context, true) else null,
+            )
+        }
+    }
+}
+
+data class VoicePadSkinPackage(
+    val barCardSkin: VoicePadSlotSkin = VoicePadSlotSkin(),
+    val barDeleteSkin: VoicePadSlotSkin = VoicePadSlotSkin(),
+    val barMicSkin: VoicePadSlotSkin = VoicePadSlotSkin(),
+    val barSendSkin: VoicePadSlotSkin = VoicePadSlotSkin(),
+    val barCornerRadiusDp: Float? = null,
+    val barKeyCornerRadiusDp: Float? = null,
+    val orbSkin: VoicePadSlotSkin = VoicePadSlotSkin(),
+    val orbHideOutline: Boolean? = null,
+) {
+    val isEmpty: Boolean
+        get() = barCardSkin.isEmpty && barDeleteSkin.isEmpty && barMicSkin.isEmpty && barSendSkin.isEmpty &&
+            barCornerRadiusDp == null && barKeyCornerRadiusDp == null && orbSkin.isEmpty && orbHideOutline == null
+
+    fun referencedImageNames(): Set<String> = linkedSetOf<String>().apply {
+        listOf(barCardSkin, barDeleteSkin, barMicSkin, barSendSkin, orbSkin).forEach { slot ->
+            slot.imageFile?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+        }
+    }
+
+    fun remapImages(map: (String) -> String?): VoicePadSkinPackage {
+        fun VoicePadSlotSkin.remapped(): VoicePadSlotSkin {
+            val mapped = imageFile?.trim()?.takeIf { it.isNotEmpty() }?.let(map)
+            return copy(imageFile = mapped, imageCrop = if (mapped != null) imageCrop else null)
+        }
+        return copy(
+            barCardSkin = barCardSkin.remapped(),
+            barDeleteSkin = barDeleteSkin.remapped(),
+            barMicSkin = barMicSkin.remapped(),
+            barSendSkin = barSendSkin.remapped(),
+            orbSkin = orbSkin.remapped(),
+        )
+    }
+
+    fun applyTo(base: FloatingVoicePadConfig): FloatingVoicePadConfig = base.copy(
+        barCardSkin = barCardSkin,
+        barDeleteSkin = barDeleteSkin,
+        barMicSkin = barMicSkin,
+        barSendSkin = barSendSkin,
+        barCornerRadiusDp = barCornerRadiusDp,
+        barKeyCornerRadiusDp = barKeyCornerRadiusDp,
+        orbSkinBgArgb = orbSkin.bgArgb,
+        orbSkinFgArgb = orbSkin.fgArgb,
+        orbSkinImageFile = orbSkin.imageFile,
+        orbSkinImageCrop = orbSkin.imageCrop,
+        orbSkinImageAlpha = orbSkin.imageAlpha,
+        orbHideOutline = orbHideOutline ?: base.orbHideOutline,
+    )
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        fun slotToJson(slot: VoicePadSlotSkin): JSONObject? {
+            if (slot.isEmpty) return null
+            return JSONObject().apply {
+                slot.bgArgb?.let { put("bgArgb", it) }
+                slot.fgArgb?.let { put("fgArgb", it) }
+                slot.imageFile?.takeIf { it.isNotBlank() }?.let { file ->
+                    put("imageFile", file)
+                    slot.imageCrop?.normalized()?.let { c ->
+                        put("imageCrop", "${c.scale},${c.panX},${c.panY}")
+                    }
+                    put("imageAlpha", slot.imageAlpha.coerceIn(0.1f, 1f).toDouble())
+                }
+            }
+        }
+        slotToJson(barCardSkin)?.let { put("barCardSkin", it) }
+        slotToJson(barDeleteSkin)?.let { put("barDeleteSkin", it) }
+        slotToJson(barMicSkin)?.let { put("barMicSkin", it) }
+        slotToJson(barSendSkin)?.let { put("barSendSkin", it) }
+        barCornerRadiusDp?.let { put("barCornerRadiusDp", it.toDouble()) }
+        barKeyCornerRadiusDp?.let { put("barKeyCornerRadiusDp", it.toDouble()) }
+        slotToJson(orbSkin)?.let { put("orbSkin", it) }
+        orbHideOutline?.let { put("orbHideOutline", it) }
+    }
+
+    companion object {
+        private fun parseCrop(raw: String?): StudioImageCropTransform? {
+            if (raw.isNullOrBlank()) return null
+            val parts = raw.split(',')
+            if (parts.size != 3) return null
+            val s = parts[0].toFloatOrNull() ?: return null
+            val x = parts[1].toFloatOrNull() ?: return null
+            val y = parts[2].toFloatOrNull() ?: return null
+            return StudioImageCropTransform(s, x, y).normalized()
+        }
+
+        private fun slotFromJson(obj: JSONObject?): VoicePadSlotSkin {
+            if (obj == null) return VoicePadSlotSkin()
+            val bgArgb = if (obj.has("bgArgb") && !obj.isNull("bgArgb")) obj.optInt("bgArgb") else null
+            val fgArgb = if (obj.has("fgArgb") && !obj.isNull("fgArgb")) obj.optInt("fgArgb") else null
+            val imageFile = if (obj.has("imageFile") && !obj.isNull("imageFile")) {
+                obj.optString("imageFile").trim().takeIf { it.isNotEmpty() }
+            } else null
+            val cropRaw = if (imageFile != null && obj.has("imageCrop") && !obj.isNull("imageCrop")) {
+                obj.optString("imageCrop")
+            } else null
+            val crop = parseCrop(cropRaw)
+            val alpha = if (obj.has("imageAlpha")) obj.optDouble("imageAlpha", 1.0).toFloat() else 1f
+            return VoicePadSlotSkin(
+                bgArgb = bgArgb,
+                fgArgb = fgArgb,
+                imageFile = imageFile,
+                imageCrop = crop,
+                imageAlpha = if (alpha.isFinite()) alpha.coerceIn(0.1f, 1f) else 1f,
+            )
+        }
+
+        fun fromJson(obj: JSONObject?): VoicePadSkinPackage? {
+            if (obj == null) return null
+            val barCorner = if (obj.has("barCornerRadiusDp") && !obj.isNull("barCornerRadiusDp")) {
+                obj.optDouble("barCornerRadiusDp").toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 28f)
+            } else null
+            val barKeyCorner = if (obj.has("barKeyCornerRadiusDp") && !obj.isNull("barKeyCornerRadiusDp")) {
+                obj.optDouble("barKeyCornerRadiusDp").toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 24f)
+            } else null
+            val orbHideOutline = if (obj.has("orbHideOutline") && !obj.isNull("orbHideOutline")) {
+                obj.optBoolean("orbHideOutline")
+            } else null
+            val pkg = VoicePadSkinPackage(
+                barCardSkin = slotFromJson(obj.optJSONObject("barCardSkin")),
+                barDeleteSkin = slotFromJson(obj.optJSONObject("barDeleteSkin")),
+                barMicSkin = slotFromJson(obj.optJSONObject("barMicSkin")),
+                barSendSkin = slotFromJson(obj.optJSONObject("barSendSkin")),
+                barCornerRadiusDp = barCorner,
+                barKeyCornerRadiusDp = barKeyCorner,
+                orbSkin = slotFromJson(obj.optJSONObject("orbSkin")),
+                orbHideOutline = orbHideOutline,
+            )
+            return pkg.takeUnless { it.isEmpty }
+        }
+
+        fun captureCurrent(context: Context): VoicePadSkinPackage {
+            val cfg = FloatingVoicePadPreferences.read(context)
+            val hasAny = cfg.hasCustomBarSkin || cfg.hasCustomOrbSkin || cfg.orbHideOutline
+            if (!hasAny) return VoicePadSkinPackage()
+            return VoicePadSkinPackage(
+                barCardSkin = cfg.barCardSkin,
+                barDeleteSkin = cfg.barDeleteSkin,
+                barMicSkin = cfg.barMicSkin,
+                barSendSkin = cfg.barSendSkin,
+                barCornerRadiusDp = cfg.barCornerRadiusDp,
+                barKeyCornerRadiusDp = cfg.barKeyCornerRadiusDp,
+                orbSkin = VoicePadSlotSkin(
+                    bgArgb = cfg.orbSkinBgArgb,
+                    fgArgb = cfg.orbSkinFgArgb,
+                    imageFile = cfg.orbSkinImageFile,
+                    imageCrop = cfg.orbSkinImageCrop,
+                    imageAlpha = cfg.orbSkinImageAlpha,
+                ),
+                orbHideOutline = cfg.orbHideOutline,
             )
         }
     }
@@ -256,19 +464,21 @@ data class SkinImportPreview(
     val imageFiles: List<String>,
     val fontFiles: List<String>,
     val customLayouts: List<ExportedCustomLayout> = emptyList(),
+    val voicePadSkin: VoicePadSkinPackage? = null,
 ) {
     val hasGeometry: Boolean
         get() = style.globalCornerRadiusDp != null || style.rowHeightWeights.isNotEmpty() || style.geometry.isNotEmpty() ||
             style.row2LeftGapMode != null || style.row2RightGapMode != null ||
             style.upCornerAlign != null || style.downCornerAlign != null
+    val hasVoicePadSkin: Boolean
+        get() = voicePadSkin != null && !voicePadSkin.isEmpty
     val hasPaletteOrSkins: Boolean
         get() = !style.lightPalette.isEmpty || !style.darkPalette.isEmpty ||
             style.lightSkins.isNotEmpty() || style.darkSkins.isNotEmpty() ||
             !style.skinImages.isEmpty || style.stickers.isNotEmpty() || style.transparentKeys ||
             !style.dockedPreedit.isEmpty || !style.floatingPreedit.isEmpty ||
-            !style.customSpaceLabel.isNullOrEmpty() || !style.customEnglishSpaceLabel.isNullOrEmpty() || style.spaceLabelColorArgb != null ||
-            style.spaceLabelAlpha != null || !style.showSpaceIcon ||
-            !style.customDeleteLabel.isNullOrEmpty() || style.deleteLabelAlpha != null || !style.showDeleteIcon
+            !style.customSpaceLabel.isNullOrEmpty() || !style.customEnglishSpaceLabel.isNullOrEmpty() || !style.showSpaceIcon ||
+            !style.customDeleteLabel.isNullOrEmpty() || !style.showDeleteIcon || hasVoicePadSkin
     val hasTypography: Boolean
         get() = !style.typography.isEmpty
     val hasStyle: Boolean
@@ -368,15 +578,17 @@ object StudioSkinPackageManager {
     private const val ENTRY_STYLE = "style.json"
     private const val ENTRY_APPEARANCE = "appearance.json"
     private const val ENTRY_CUSTOM_LAYOUTS = "custom_layouts.json"
+    private const val ENTRY_VOICE_PAD_SKIN = "voice_pad_skin.json"
     private const val DIR_SKINS = "skins/"
     private const val DIR_FONTS = "fonts/"
 
     private const val MAX_ENTRIES = 120
     private const val MAX_JSON_BYTES = 2L * 1024L * 1024L
-    private const val MAX_SINGLE_IMAGE_BYTES = 8L * 1024L * 1024L
-    private const val MAX_TOTAL_IMAGE_BYTES = 32L * 1024L * 1024L
+    private const val MAX_SINGLE_IMAGE_BYTES = 16L * 1024L * 1024L
+    internal const val MAX_PACKAGE_ANIMATED_BG_BYTES = MAX_SINGLE_IMAGE_BYTES
+    private const val MAX_TOTAL_IMAGE_BYTES = 48L * 1024L * 1024L
     private const val MAX_SINGLE_FONT_BYTES = 64L * 1024L * 1024L
-    private const val MAX_TOTAL_BYTES = 96L * 1024L * 1024L
+    private const val MAX_TOTAL_BYTES = 112L * 1024L * 1024L
 
     fun suggestedFileName(skinName: String): String {
         val safe = skinName.trim()
@@ -389,17 +601,56 @@ object StudioSkinPackageManager {
         return "cjime-skin-$safe-$stamp.zip"
     }
 
-    /** 统计当前皮肤实际引用的贴图与字体体积，供导出弹窗显示。 */
+    /** 统计当前皮肤实际引用的贴图与字体体积，供导出弹窗显示（含统一背景图的动图/轮播按需提示信息）。 */
     fun computeExportStats(context: Context, style: KeyCustomStyleConfig): SkinExportStats {
-        val imgs = referencedSkinImageNames(style).mapNotNull { StudioSkinImageManager.resolveFile(context, it) }
+        val voicePadImages = VoicePadSkinPackage.captureCurrent(context).referencedImageNames()
+        val imgs = (referencedSkinImageNames(style) + voicePadImages)
+            .mapNotNull { StudioSkinImageManager.resolveFile(context, it) }
+            .toMutableList()
+        val isCustomBg = SettingsPreferences.getKeyboardTheme(context) == com.kingzcheung.xime.ui.theme.CustomImageTheme.ID
+        var skippedGif = false
+        var skippedSlides = 0
+        if (isCustomBg) {
+            val mainSrc = com.kingzcheung.xime.ui.theme.CustomImageTheme.imageSource(context)
+            val mainFile = com.kingzcheung.xime.ui.theme.CustomImageTheme.resolveFile(context, mainSrc)
+            if (mainFile != null) {
+                if (com.kingzcheung.xime.ui.theme.CustomImageTheme.isAnimatedSource(context, mainSrc) &&
+                    mainFile.length() > MAX_PACKAGE_ANIMATED_BG_BYTES
+                ) {
+                    skippedGif = true
+                } else {
+                    imgs.add(mainFile)
+                }
+            }
+            if (com.kingzcheung.xime.ui.theme.CustomImageTheme.isDarkSeparateEnabled(context)) {
+                val darkSrc = com.kingzcheung.xime.ui.theme.CustomImageTheme.darkImageSource(context)
+                val darkFile = com.kingzcheung.xime.ui.theme.CustomImageTheme.resolveFile(context, darkSrc)
+                if (darkFile != null) {
+                    if (com.kingzcheung.xime.ui.theme.CustomImageTheme.isAnimatedSource(context, darkSrc) &&
+                        darkFile.length() > MAX_PACKAGE_ANIMATED_BG_BYTES
+                    ) {
+                        skippedGif = true
+                    } else {
+                        imgs.add(darkFile)
+                    }
+                }
+            }
+            skippedSlides = com.kingzcheung.xime.ui.theme.CustomImageTheme.activeSlideCount(context)
+        }
         val fonts = referencedFontNames(style).mapNotNull { StudioFontManager.resolveFile(context, it) }
         return SkinExportStats(
             imageCount = imgs.size,
             imageBytes = imgs.sumOf { it.length() },
             fontCount = fonts.size,
             fontBytes = fonts.sumOf { it.length() },
+            skippedGifBackground = skippedGif,
+            skippedSlideCount = skippedSlides,
         )
     }
+
+    private fun resolveExportImageFile(context: Context, name: String): File? =
+        StudioSkinImageManager.resolveFile(context, name)
+            ?: com.kingzcheung.xime.ui.theme.CustomImageTheme.resolveFile(context, name)
 
     fun exportToUri(
         context: Context,
@@ -409,6 +660,7 @@ object StudioSkinPackageManager {
     ): Result<SkinExportStats> = runCatching {
         require(options.hasAnyContent) { "请至少勾选一项要导出的内容" }
         val appearance = if (options.includeAppearance) SkinPackageAppearance.captureCurrent(context) else null
+        val voicePadSkin = if (options.includeStyle) VoicePadSkinPackage.captureCurrent(context).takeUnless { it.isEmpty } else null
         val exportedLayouts = captureSelectedCustomLayouts(context, options.customLayoutIds)
         val out = context.contentResolver.openOutputStream(uri) ?: error("无法写入目标文件")
         out.use { stream ->
@@ -417,9 +669,10 @@ object StudioSkinPackageManager {
                 style = style,
                 appearance = appearance,
                 options = options,
-                resolveSkinFile = { StudioSkinImageManager.resolveFile(context, it) },
+                resolveSkinFile = { resolveExportImageFile(context, it) },
                 resolveFontFile = { StudioFontManager.resolveFile(context, it) },
                 customLayouts = exportedLayouts,
+                voicePadSkin = voicePadSkin,
             )
         }
     }
@@ -437,6 +690,7 @@ object StudioSkinPackageManager {
             ?.forEach { it.delete() }
         val file = File(shareDir, suggestedFileName(options.skinName))
         val appearance = if (options.includeAppearance) SkinPackageAppearance.captureCurrent(context) else null
+        val voicePadSkin = if (options.includeStyle) VoicePadSkinPackage.captureCurrent(context).takeUnless { it.isEmpty } else null
         val exportedLayouts = captureSelectedCustomLayouts(context, options.customLayoutIds)
         val stats = file.outputStream().use { stream ->
             writePackageZip(
@@ -444,9 +698,10 @@ object StudioSkinPackageManager {
                 style = style,
                 appearance = appearance,
                 options = options,
-                resolveSkinFile = { StudioSkinImageManager.resolveFile(context, it) },
+                resolveSkinFile = { resolveExportImageFile(context, it) },
                 resolveFontFile = { StudioFontManager.resolveFile(context, it) },
                 customLayouts = exportedLayouts,
+                voicePadSkin = voicePadSkin,
             )
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -474,27 +729,87 @@ object StudioSkinPackageManager {
         resolveSkinFile: (String) -> File?,
         resolveFontFile: (String) -> File?,
         customLayouts: List<ExportedCustomLayout> = emptyList(),
+        voicePadSkin: VoicePadSkinPackage? = null,
     ): SkinExportStats {
         // 按导出勾选裁剪 style（不污染本地原配置）
         val skinRenameMap = linkedMapOf<String, String>()
         val skinFilesToPack = linkedMapOf<String, File>()
-        if (options.includeStyle) {
-            for (rawName in referencedSkinImageNames(style)) {
-                val file = resolveSkinFile(rawName) ?: continue
-                val safeName = sanitizeLeafName(file.name) ?: continue
-                skinRenameMap[rawName] = safeName
-                skinFilesToPack[safeName] = file
+        val skinArchiveByDigest = linkedMapOf<String, String>()
+        fun registerSkinAsset(file: File): String? {
+            val safeName = sanitizeLeafName(file.name) ?: return null
+            val digest = fileSha256Hex(file)
+            if (digest != null) {
+                skinArchiveByDigest[digest]?.let { return it }
             }
+            val archiveName = if (safeName !in skinFilesToPack) {
+                safeName
+            } else {
+                val ext = safeName.substringAfterLast('.', "webp")
+                val base = safeName.substringBeforeLast('.').take(28)
+                val tag = digest?.take(8) ?: skinFilesToPack.size.toString()
+                var cand = "${base}_$tag.$ext"
+                var seq = 2
+                while (cand in skinFilesToPack) {
+                    cand = "${base}_${tag}_${seq++}.$ext"
+                }
+                cand
+            }
+            skinFilesToPack[archiveName] = file
+            if (digest != null) skinArchiveByDigest[digest] = archiveName
+            return archiveName
+        }
+        if (options.includeStyle) {
+            val allStyleImages = linkedSetOf<String>().apply {
+                addAll(referencedSkinImageNames(style))
+                if (voicePadSkin != null && !voicePadSkin.isEmpty) addAll(voicePadSkin.referencedImageNames())
+            }
+            for (rawName in allStyleImages) {
+                val file = resolveSkinFile(rawName) ?: continue
+                val archiveName = registerSkinAsset(file) ?: continue
+                skinRenameMap[rawName] = archiveName
+            }
+        }
+        var effectiveAppearance = appearance
+        if (options.includeAppearance && appearance != null) {
+            val mappedLight = appearance.customBgLightFile?.let { rawName ->
+                resolveSkinFile(rawName)?.let(::registerSkinAsset) ?: rawName
+            }
+            val mappedDark = appearance.customBgDarkFile?.let { rawName ->
+                resolveSkinFile(rawName)?.let(::registerSkinAsset) ?: rawName
+            }
+            effectiveAppearance = appearance.copy(
+                customBgLightFile = mappedLight,
+                customBgDarkFile = mappedDark,
+            )
         }
 
         val fontRenameMap = linkedMapOf<String, String>()
         val fontFilesToPack = linkedMapOf<String, File>()
+        val fontArchiveByDigest = linkedMapOf<String, String>()
         if (options.includeFonts) {
             for (rawName in referencedFontNames(style)) {
                 val file = resolveFontFile(rawName) ?: continue
                 val safeName = sanitizeLeafName(file.name) ?: continue
-                fontRenameMap[rawName] = safeName
-                fontFilesToPack[safeName] = file
+                val digest = fileSha256Hex(file)
+                val existingByDigest = digest?.let { fontArchiveByDigest[it] }
+                val archiveName = if (existingByDigest != null) {
+                    existingByDigest
+                } else if (safeName !in fontFilesToPack) {
+                    safeName
+                } else {
+                    val ext = safeName.substringAfterLast('.', "ttf")
+                    val base = safeName.substringBeforeLast('.').take(28)
+                    val tag = digest?.take(8) ?: fontFilesToPack.size.toString()
+                    var cand = "${base}_$tag.$ext"
+                    var seq = 2
+                    while (cand in fontFilesToPack) {
+                        cand = "${base}_${tag}_${seq++}.$ext"
+                    }
+                    cand
+                }
+                fontRenameMap[rawName] = archiveName
+                fontFilesToPack[archiveName] = file
+                if (digest != null) fontArchiveByDigest[digest] = archiveName
             }
         }
 
@@ -546,20 +861,53 @@ object StudioSkinPackageManager {
             put("fontCount", fontFilesToPack.size)
             put("layoutCount", customLayouts.size)
             put("hasStyle", options.includeStyle)
-            put("hasAppearance", appearance != null)
+            put("hasAppearance", effectiveAppearance != null)
             put("hasGeometry", options.includeGeometry)
+        }
+        val manifestText = manifest.toString(2)
+        val styleText = KeyCustomStyleStore.encode(normalizedStyle)
+        val appearanceText = effectiveAppearance?.toJson()?.toString(2)
+        val effectiveVoicePadSkin = if (options.includeStyle && voicePadSkin != null && !voicePadSkin.isEmpty) {
+            voicePadSkin.remapImages { skinRenameMap[it] }.takeUnless { it.isEmpty }
+        } else null
+        val voicePadSkinText = effectiveVoicePadSkin?.toJson()?.toString(2)
+        val layoutsText = if (customLayouts.isNotEmpty()) {
+            val arr = JSONArray()
+            customLayouts.forEach { arr.put(it.toJson()) }
+            arr.toString(2)
+        } else null
+
+        // 导出上限与导入上限严格对齐，避免导出后软件自身无法打开或覆盖破坏已有槽位。
+        val plannedEntries = 2 + (if (appearanceText != null) 1 else 0) + (if (layoutsText != null) 1 else 0) +
+            (if (voicePadSkinText != null) 1 else 0) + skinFilesToPack.size + fontFilesToPack.size
+        require(plannedEntries <= MAX_ENTRIES) { "皮肤包内文件数量超过上限（$MAX_ENTRIES）" }
+        for ((name, file) in skinFilesToPack) {
+            require(file.length() <= MAX_SINGLE_IMAGE_BYTES) { "贴图 $name 超过单张 ${MAX_SINGLE_IMAGE_BYTES / (1024 * 1024)} MB 上限" }
+        }
+        require(imageBytes <= MAX_TOTAL_IMAGE_BYTES) { "贴图总大小超过 ${MAX_TOTAL_IMAGE_BYTES / (1024 * 1024)} MB 上限" }
+        for ((name, file) in fontFilesToPack) {
+            require(file.length() <= MAX_SINGLE_FONT_BYTES) { "字体 $name 超过单文件 ${MAX_SINGLE_FONT_BYTES / (1024 * 1024)} MB 上限" }
+        }
+        val jsonBytes = manifestText.toByteArray(Charsets.UTF_8).size.toLong() +
+            styleText.toByteArray(Charsets.UTF_8).size.toLong() +
+            (appearanceText?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L) +
+            (layoutsText?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L) +
+            (voicePadSkinText?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L)
+        require(jsonBytes + imageBytes + fontBytes <= MAX_TOTAL_BYTES) {
+            "皮肤包展开总大小超过 ${MAX_TOTAL_BYTES / (1024 * 1024)} MB 上限，请减少字体或贴图后重试"
         }
 
         ZipOutputStream(BufferedOutputStream(output)).use { zip ->
-            writeJsonEntry(zip, ENTRY_MANIFEST, manifest.toString(2))
-            writeJsonEntry(zip, ENTRY_STYLE, KeyCustomStyleStore.encode(normalizedStyle))
-            if (appearance != null) {
-                writeJsonEntry(zip, ENTRY_APPEARANCE, appearance.toJson().toString(2))
+            writeJsonEntry(zip, ENTRY_MANIFEST, manifestText)
+            writeJsonEntry(zip, ENTRY_STYLE, styleText)
+            if (appearanceText != null) {
+                writeJsonEntry(zip, ENTRY_APPEARANCE, appearanceText)
             }
-            if (customLayouts.isNotEmpty()) {
-                val arr = JSONArray()
-                customLayouts.forEach { arr.put(it.toJson()) }
-                writeJsonEntry(zip, ENTRY_CUSTOM_LAYOUTS, arr.toString(2))
+            if (layoutsText != null) {
+                writeJsonEntry(zip, ENTRY_CUSTOM_LAYOUTS, layoutsText)
+            }
+            if (voicePadSkinText != null) {
+                writeJsonEntry(zip, ENTRY_VOICE_PAD_SKIN, voicePadSkinText)
             }
             for ((name, file) in skinFilesToPack) {
                 writeFileEntry(zip, "$DIR_SKINS$name", file)
@@ -593,7 +941,7 @@ object StudioSkinPackageManager {
                     verifyImage = { f ->
                         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(f.absolutePath, opts)
-                        opts.outWidth > 0 && opts.outHeight > 0
+                        StudioSkinImageManager.isValidSkinImageBounds(opts.outWidth, opts.outHeight)
                     },
                     verifyFont = { f ->
                         runCatching { Typeface.createFromFile(f) != null }.getOrDefault(false)
@@ -618,8 +966,10 @@ object StudioSkinPackageManager {
         var styleRaw: String? = null
         var appearanceRaw: String? = null
         var customLayoutsRaw: String? = null
+        var voicePadSkinRaw: String? = null
         val imageNames = mutableListOf<String>()
         val fontNames = mutableListOf<String>()
+        val seenEntries = hashSetOf<String>()
         var entryCount = 0
         var totalBytes = 0L
         var totalImageBytes = 0L
@@ -630,11 +980,18 @@ object StudioSkinPackageManager {
                 entryCount++
                 require(entryCount <= MAX_ENTRIES) { "皮肤包内文件数量过多" }
                 val name = entry.name.replace('\\', '/')
-                if (entry.isDirectory || name.startsWith("__MACOSX/")) {
+                if (entry.isDirectory) {
+                    zip.closeEntry()
+                    continue
+                }
+                if (name.startsWith("__MACOSX/")) {
+                    val skipped = readLimited(zip, MAX_JSON_BYTES, totalBytes)
+                    totalBytes += skipped.size
                     zip.closeEntry()
                     continue
                 }
                 require(!name.startsWith("/") && !name.contains("..")) { "皮肤包包含非法路径：$name" }
+                require(seenEntries.add(name)) { "皮肤包包含重复条目：$name" }
                 when {
                     name == ENTRY_MANIFEST -> {
                         val bytes = readLimited(zip, MAX_JSON_BYTES, totalBytes)
@@ -656,9 +1013,15 @@ object StudioSkinPackageManager {
                         totalBytes += bytes.size
                         customLayoutsRaw = bytes.toString(Charsets.UTF_8)
                     }
+                    name == ENTRY_VOICE_PAD_SKIN -> {
+                        val bytes = readLimited(zip, MAX_JSON_BYTES, totalBytes)
+                        totalBytes += bytes.size
+                        voicePadSkinRaw = bytes.toString(Charsets.UTF_8)
+                    }
                     name.startsWith(DIR_SKINS) -> {
                         val leaf = sanitizeLeafName(name.removePrefix(DIR_SKINS))
                             ?: error("贴图文件名不合法：$name")
+                        require(leaf !in imageNames) { "贴图文件名重复：$leaf" }
                         val dest = File(skinsStage, leaf)
                         val written = copyLimited(zip, dest, MAX_SINGLE_IMAGE_BYTES, totalBytes)
                         totalBytes += written
@@ -670,6 +1033,7 @@ object StudioSkinPackageManager {
                     name.startsWith(DIR_FONTS) -> {
                         val leaf = sanitizeLeafName(name.removePrefix(DIR_FONTS))
                             ?: error("字体文件名不合法：$name")
+                        require(leaf !in fontNames) { "字体文件名重复：$leaf" }
                         val lower = leaf.lowercase(Locale.ROOT)
                         require(lower.endsWith(".ttf") || lower.endsWith(".otf") || lower.endsWith(".ttc")) {
                             "不支持的字体格式：$leaf"
@@ -691,19 +1055,63 @@ object StudioSkinPackageManager {
         }
 
         val parsedLayouts = customLayoutsRaw?.let { raw ->
-            runCatching {
+            try {
                 val arr = JSONArray(raw)
-                (0 until arr.length()).mapNotNull { i -> ExportedCustomLayout.fromJson(arr.optJSONObject(i)) }
-            }.getOrDefault(emptyList())
+                (0 until arr.length()).map { i ->
+                    val obj = arr.optJSONObject(i) ?: error("第 ${i + 1} 个布局节点格式无效")
+                    ExportedCustomLayout.fromJson(obj) ?: error("第 ${i + 1} 个自定义布局数据不完整")
+                }
+            } catch (e: Throwable) {
+                throw IllegalArgumentException("custom_layouts.json 已损坏：${e.message ?: "格式错误"}")
+            }
         }.orEmpty()
         val rawStyle = styleRaw ?: if (parsedLayouts.isNotEmpty()) null else error("这不是有效的 CyIME 配置包（缺少 style.json）")
-        val manifestObj = manifestRaw?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val manifestObj = manifestRaw?.let { raw ->
+            try {
+                JSONObject(raw)
+            } catch (e: Throwable) {
+                throw IllegalArgumentException("manifest.json 已损坏：${e.message ?: "格式错误"}")
+            }
+        }
         val version = manifestObj?.optInt("formatVersion", FORMAT_VERSION) ?: FORMAT_VERSION
         require(version in 1..FORMAT_VERSION) { "该配置包版本较新（v$version），请更新输入法后再导入" }
         val skinName = manifestObj?.optString("skinName")?.trim()?.takeIf { it.isNotEmpty() } ?: "导入的配置包"
         val createdAtMs = manifestObj?.optLong("createdAtMs", 0L) ?: 0L
-        val decodedStyle = rawStyle?.let { KeyCustomStyleStore.decode(it) } ?: KeyCustomStyleConfig.EMPTY
-        val appearance = appearanceRaw?.let { runCatching { SkinPackageAppearance.fromJson(JSONObject(it)) }.getOrNull() }
+        val decodedStyle = rawStyle?.let { raw ->
+            try {
+                KeyCustomStyleStore.decodeStrict(raw)
+            } catch (e: Throwable) {
+                throw IllegalArgumentException("style.json 已损坏：${e.message ?: "格式错误"}")
+            }
+        } ?: KeyCustomStyleConfig.EMPTY
+        val appearance = appearanceRaw?.let { raw ->
+            try {
+                SkinPackageAppearance.fromJson(JSONObject(raw))
+            } catch (e: Throwable) {
+                throw IllegalArgumentException("appearance.json 已损坏：${e.message ?: "格式错误"}")
+            }
+        }
+        if (appearance != null) {
+            appearance.customBgLightFile?.let { bg ->
+                require(sanitizeLeafName(bg) != null) { "appearance.json 包含非法背景图引用：$bg" }
+            }
+            appearance.customBgDarkFile?.let { bg ->
+                require(sanitizeLeafName(bg) != null) { "appearance.json 包含非法深色背景图引用：$bg" }
+            }
+        }
+
+        val parsedVoicePadSkin = voicePadSkinRaw?.let { raw ->
+            try {
+                VoicePadSkinPackage.fromJson(JSONObject(raw))
+            } catch (e: Throwable) {
+                throw IllegalArgumentException("voice_pad_skin.json 已损坏：${e.message ?: "格式错误"}")
+            }
+        }
+        if (parsedVoicePadSkin != null) {
+            parsedVoicePadSkin.referencedImageNames().forEach { img ->
+                require(sanitizeLeafName(img) != null) { "voice_pad_skin.json 包含非法贴图引用：$img" }
+            }
+        }
 
         return SkinImportPreview(
             stagingDir = stagingDir,
@@ -715,10 +1123,79 @@ object StudioSkinPackageManager {
             imageFiles = imageNames.sorted(),
             fontFiles = fontNames.sorted(),
             customLayouts = parsedLayouts,
+            voicePadSkin = parsedVoicePadSkin,
         )
     }
 
     /** 原子应用已校验的暂存皮肤/配置包，并清理临时目录。 */
+    private val fontApplyGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    private val appearanceApplyGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun fileSha256Hex(file: File): String? = runCatching {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
+
+    /** 将 [tmpFile] 原子发布到 [targetFile]：绝不先删旧文件再写新文件，失败时保留或回滚旧文件。 */
+    internal fun atomicReplaceFile(tmpFile: File, targetFile: File) {
+        require(tmpFile.isFile && tmpFile.length() > 0L) { "临时文件无效" }
+        // POSIX/Android 同目录 renameTo 可直接原子替换已有目标文件。
+        if (tmpFile.renameTo(targetFile)) return
+        val backup = File(targetFile.parentFile, "${targetFile.name}.bak")
+        if (backup.exists()) backup.delete()
+        val hadTarget = targetFile.isFile
+        if (hadTarget && !targetFile.renameTo(backup)) {
+            targetFile.copyTo(backup, overwrite = true)
+            targetFile.delete()
+        }
+        try {
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.copyTo(targetFile, overwrite = true)
+                tmpFile.delete()
+            }
+            if (backup.exists()) backup.delete()
+        } catch (t: Throwable) {
+            if (targetFile.exists()) targetFile.delete()
+            if (hadTarget && backup.isFile) {
+                if (!backup.renameTo(targetFile)) {
+                    runCatching { backup.copyTo(targetFile, overwrite = true); backup.delete() }
+                }
+            }
+            throw t
+        }
+    }
+
+    internal fun resolveTargetVisualStyle(
+        raw: String?,
+        resetMissingToDefaults: Boolean,
+    ): com.kingzcheung.xime.ui.theme.VisualStyle? {
+        val parsed = if (raw.isNullOrBlank()) null else {
+            com.kingzcheung.xime.ui.theme.VisualStyle.entries.firstOrNull {
+                it.name.equals(raw, ignoreCase = true) || it.id.equals(raw, ignoreCase = true)
+            }?.let(com.kingzcheung.xime.ui.theme.VisualStyle::forKeyboard)
+        }
+        return parsed ?: if (resetMissingToDefaults) com.kingzcheung.xime.ui.theme.VisualStyle.ORIGINAL else null
+    }
+
+    private fun runOnMainThread(block: () -> Unit) {
+        val mainLooper = runCatching { android.os.Looper.getMainLooper() }.getOrNull()
+        if (mainLooper == null || android.os.Looper.myLooper() == mainLooper) {
+            block()
+        } else {
+            android.os.Handler(mainLooper).post(block)
+        }
+    }
+
+    private val importLock = Any()
+
     fun applyImportedPackage(
         context: Context,
         preview: SkinImportPreview,
@@ -730,6 +1207,7 @@ object StudioSkinPackageManager {
         preview: SkinImportPreview,
         options: SkinImportOptions,
     ): Result<SkinApplyResult> = runCatching {
+        synchronized(importLock) {
         try {
             val current = KeyCustomStyleStore.load(context)
             val stamp = System.currentTimeMillis()
@@ -738,13 +1216,57 @@ object StudioSkinPackageManager {
             val shouldApplyFonts = options.applyFonts
             val shouldTouchStyleStore = shouldApplyStyle || shouldApplyGeometry || shouldApplyFonts
 
+            // 先准备自定义布局列表并验证本机布局读取正常，避免后面半途失败留下半套换肤状态。
+            val chosenLayouts = if (options.applyCustomLayouts && preview.customLayouts.isNotEmpty()) {
+                preview.customLayouts.filterIndexed { idx, _ ->
+                    options.selectedLayoutIndices == null || idx in options.selectedLayoutIndices
+                }
+            } else {
+                emptyList()
+            }
+            val newlyCopiedSkins = mutableListOf<String>()
+            val newlyCopiedFonts = mutableListOf<String>()
+            val newlyImportedLayoutIds = mutableListOf<String>()
+            var savedStyleStore = false
+            var savedVoicePadSkin = false
+            var touchedAppearancePrefs = false
+            var touchedBottomLiftPrefs = false
+            var touchedAppearanceInputPrefs = false
+            var touchedBottomLiftInputPrefs = false
+            var customBgRollback: com.kingzcheung.xime.ui.theme.CustomImageTheme.RollbackSnapshot? = null
+            var obsoleteOldSkins: Set<String> = emptySet()
+
+            // 事务前像快照：任意阶段抛错时按逆序补偿回滚，杜绝半套换肤残留。
+            val prevVoicePad = FloatingVoicePadPreferences.read(context)
+            var nextVoicePad = prevVoicePad
+            val prevThemeId = SettingsPreferences.getKeyboardTheme(context)
+            val prevVisualStyle = SettingsPreferences.getVisualStyle(context)
+            val prevKeyShape = SettingsPreferences.getKeyShape(context)
+            val prevFrosted = FrostedGlassPreferences.readProfiles(context)
+            val prevLiquid = SettingsPreferences.glassLiquid(context)
+            val prevLiquidStrength = SettingsPreferences.glassLiquidStrength(context)
+            val prevPreeditStyle = SettingsPreferences.preeditStyle(context)
+            val prevBottomPosition = SettingsPreferences.keyboardBottomPosition(context)
+            val prevBottomAdjustmentDp = SettingsPreferences.getKeyboardBottomAdjustmentDp(context)
+            val prevInputPrefs = KeyboardInputPreferences.read(context)
+            var pendingMainVisualStyle: com.kingzcheung.xime.ui.theme.VisualStyle? = null
+            var pendingMainKeyShape: KeyShape? = null
+            var pendingThemeReload = false
+
             var finalConfig = current
+            try {
             if (shouldTouchStyleStore) {
                 val skinsDestDir = StudioSkinImageManager.skinsDir(context)
                 val skinMap = linkedMapOf<String, String>()
                 if (shouldApplyStyle) {
+                    // 仅将 style 与悬浮语音皮肤实际引用的贴图复制到 studio_skins/；静态键盘背景图由下方 CustomImageTheme 直接写入 rime/themes/，避免双份拷贝。
+                    val styleReferencedImages = linkedSetOf<String>().apply {
+                        addAll(referencedSkinImageNames(preview.style))
+                        preview.voicePadSkin?.let { addAll(it.referencedImageNames()) }
+                    }
                     var imgIndex = 0
                     for (leaf in preview.imageFiles) {
+                        if (leaf !in styleReferencedImages) continue
                         val src = File(File(preview.stagingDir, "skins"), leaf)
                         if (!src.isFile) continue
                         val ext = leaf.substringAfterLast('.', "webp").lowercase(Locale.ROOT)
@@ -752,6 +1274,7 @@ object StudioSkinPackageManager {
                         val targetName = "imp_${stamp}_${imgIndex++}_$base.$ext"
                         val dest = File(skinsDestDir, targetName)
                         src.copyTo(dest, overwrite = true)
+                        newlyCopiedSkins.add(targetName)
                         skinMap[leaf] = targetName
                     }
                 }
@@ -762,17 +1285,33 @@ object StudioSkinPackageManager {
                     for (leaf in preview.fontFiles) {
                         val src = File(File(preview.stagingDir, "fonts"), leaf)
                         if (!src.isFile) continue
+                        val srcDigest = fileSha256Hex(src)
                         val direct = File(fontsDestDir, leaf)
-                        val targetName = if (direct.isFile && direct.length() == src.length()) {
+                        val sameAsDirect = direct.isFile && direct.length() == src.length() &&
+                            srcDigest != null && fileSha256Hex(direct) == srcDigest
+                        val targetName = if (sameAsDirect) {
                             leaf
                         } else if (!direct.exists()) {
                             src.copyTo(direct, overwrite = true)
+                            newlyCopiedFonts.add(leaf)
                             leaf
                         } else {
                             val ext = leaf.substringAfterLast('.', "ttf")
-                            val base = leaf.substringBeforeLast('.').take(32)
-                            val alt = "${base}_${stamp % 10000}.$ext"
-                            src.copyTo(File(fontsDestDir, alt), overwrite = true)
+                            val base = leaf.substringBeforeLast('.').take(28)
+                            val digestTag = (srcDigest?.take(8) ?: (stamp % 10000).toString())
+                            var alt = "${base}_$digestTag.$ext"
+                            var altFile = File(fontsDestDir, alt)
+                            val sameAsAlt = altFile.isFile && altFile.length() == src.length() &&
+                                srcDigest != null && fileSha256Hex(altFile) == srcDigest
+                            if (!sameAsAlt) {
+                                // 若摘要前 8 位重名但内容不同，绝不覆盖已有字体文件（否则回滚会误删旧字体）。
+                                if (altFile.exists()) {
+                                    alt = "${base}_${digestTag}_${stamp}.$ext"
+                                    altFile = File(fontsDestDir, alt)
+                                }
+                                src.copyTo(altFile, overwrite = false)
+                                newlyCopiedFonts.add(alt)
+                            }
                             alt
                         }
                         fontMap[leaf] = targetName
@@ -804,6 +1343,7 @@ object StudioSkinPackageManager {
                         keyLabelFontFile = current.typography.keyLabelFontFile,
                         candidateFontFile = current.typography.candidateFontFile,
                         commentFontFile = current.typography.commentFontFile,
+                        overrideColorFont = current.typography.overrideColorFont,
                     )
                 }
 
@@ -837,18 +1377,19 @@ object StudioSkinPackageManager {
                         darkSkins = remapKeySkins(incoming.darkSkins) { skinMap[it] },
                         dockedPreedit = remapPreedit(incoming.dockedPreedit, shouldApplyFonts, { skinMap[it] }, { fontMap[it] }, current.dockedPreedit.fontFile),
                         floatingPreedit = remapPreedit(incoming.floatingPreedit, shouldApplyFonts, { skinMap[it] }, { fontMap[it] }, current.floatingPreedit.fontFile),
-                        // 底排隐藏键始终保留本机设置；空格与删除键的文字颜色/透明度/图标显隐属于皮肤视觉样式，始终按新皮肤完整替换，避免上一套皮肤的 0% 隐藏残留到新皮肤。
-                        hiddenKeys = current.hiddenKeys,
+                        // 保留本机按键习惯时沿用本机隐藏底排键；否则完整还原皮肤包内的底排隐藏配置。
+                        hiddenKeys = if (options.preserveLocalKeyHabits) current.hiddenKeys else incoming.hiddenKeys,
                         customSpaceLabel = if (options.preserveLocalKeyHabits) (incoming.customSpaceLabel ?: current.customSpaceLabel) else incoming.customSpaceLabel,
                         customEnglishSpaceLabel = if (options.preserveLocalKeyHabits) (incoming.customEnglishSpaceLabel ?: current.customEnglishSpaceLabel) else incoming.customEnglishSpaceLabel,
-                        spaceLabelColorArgb = incoming.spaceLabelColorArgb,
-                        spaceLabelAlpha = incoming.spaceLabelAlpha,
                         showSpaceIcon = incoming.showSpaceIcon,
                         customDeleteLabel = if (options.preserveLocalKeyHabits) (incoming.customDeleteLabel ?: current.customDeleteLabel) else incoming.customDeleteLabel,
-                        deleteLabelAlpha = incoming.deleteLabelAlpha,
                         showDeleteIcon = incoming.showDeleteIcon,
-                        upCornerAlign = if (shouldApplyGeometry) (incoming.upCornerAlign ?: current.upCornerAlign) else current.upCornerAlign,
-                        downCornerAlign = if (shouldApplyGeometry) (incoming.downCornerAlign ?: current.downCornerAlign) else current.downCornerAlign,
+                        upCornerAlign = if (shouldApplyGeometry) {
+                            if (options.preserveLocalKeyHabits) (incoming.upCornerAlign ?: current.upCornerAlign) else incoming.upCornerAlign
+                        } else current.upCornerAlign,
+                        downCornerAlign = if (shouldApplyGeometry) {
+                            if (options.preserveLocalKeyHabits) (incoming.downCornerAlign ?: current.downCornerAlign) else incoming.downCornerAlign
+                        } else current.downCornerAlign,
                         row2LeftGapMode = if (shouldApplyGeometry) incoming.row2LeftGapMode else current.row2LeftGapMode,
                         row2RightGapMode = if (shouldApplyGeometry) incoming.row2RightGapMode else current.row2RightGapMode,
                     )
@@ -859,77 +1400,130 @@ object StudioSkinPackageManager {
                         rowHeightWeights = mergedRowHeights,
                         geometry = mergedGeometry,
                         typography = mergedTypography,
-                        upCornerAlign = if (shouldApplyGeometry) (incoming.upCornerAlign ?: current.upCornerAlign) else current.upCornerAlign,
-                        downCornerAlign = if (shouldApplyGeometry) (incoming.downCornerAlign ?: current.downCornerAlign) else current.downCornerAlign,
+                        upCornerAlign = if (shouldApplyGeometry) {
+                            if (options.preserveLocalKeyHabits) (incoming.upCornerAlign ?: current.upCornerAlign) else incoming.upCornerAlign
+                        } else current.upCornerAlign,
+                        downCornerAlign = if (shouldApplyGeometry) {
+                            if (options.preserveLocalKeyHabits) (incoming.downCornerAlign ?: current.downCornerAlign) else incoming.downCornerAlign
+                        } else current.downCornerAlign,
                         row2LeftGapMode = if (shouldApplyGeometry) incoming.row2LeftGapMode else current.row2LeftGapMode,
                         row2RightGapMode = if (shouldApplyGeometry) incoming.row2RightGapMode else current.row2RightGapMode,
                     )
                 }
 
-                // 先落地新配置，再清理不再被引用的旧贴图，避免中间态丢失资源
-                val oldImages = referencedSkinImageNames(current)
-                val newImages = referencedSkinImageNames(finalConfig)
-                KeyCustomStyleStore.save(context, finalConfig)
+                // 同步 commit 落地新配置，确认写入磁盘后才在流程末尾回收旧贴图，避免崩溃/写入失败导致引用悬空。
+                val oldImages = referencedSkinImageNames(current) + prevVoicePad.referencedSkinFiles()
+                check(KeyCustomStyleStore.saveSync(context, finalConfig)) { "无法保存皮肤配置" }
+                savedStyleStore = true
                 if (shouldApplyStyle) {
-                    for (obsolete in oldImages - newImages) {
-                        StudioSkinImageManager.deleteFile(context, obsolete)
+                    val incomingVoice = preview.voicePadSkin?.takeUnless { it.isEmpty }
+                    if (incomingVoice != null) {
+                        val remappedVoice = incomingVoice.remapImages { skinMap[it] }
+                        nextVoicePad = remappedVoice.applyTo(prevVoicePad)
+                        check(FloatingVoicePadPreferences.saveSync(context, nextVoicePad)) { "无法保存悬浮语音皮肤配置" }
+                        savedVoicePadSkin = true
+                    } else if (!options.preserveLocalKeyHabits &&
+                        (prevVoicePad.hasCustomBarSkin || prevVoicePad.hasCustomOrbSkin || prevVoicePad.orbHideOutline)
+                    ) {
+                        nextVoicePad = prevVoicePad.clearBarSkin().clearOrbSkin().copy(orbHideOutline = false)
+                        check(FloatingVoicePadPreferences.saveSync(context, nextVoicePad)) { "无法重置悬浮语音皮肤配置" }
+                        savedVoicePadSkin = true
                     }
-                    StudioSkinImageManager.clearMemoryCache()
+                    val newImages = referencedSkinImageNames(finalConfig) + nextVoicePad.referencedSkinFiles()
+                    obsoleteOldSkins = oldImages - newImages
                 }
             }
 
-            // 应用可选配套基础外观（主题 / 按键形状 / 玻璃 / 字号）与底部留白设置
+            // 应用可选配套基础外观（主题 / 视觉样式 / 按键形状 / 玻璃与液态玻璃强度 / 字号）与底部留白设置
             val app = preview.appearance
+            val resetMissingToDefaults = !options.preserveLocalKeyHabits
+            fun parseKeyShape(raw: String?): KeyShape? {
+                if (raw.isNullOrBlank()) return null
+                return KeyShape.entries.firstOrNull {
+                    it.name.equals(raw, ignoreCase = true) || it.id.equals(raw, ignoreCase = true)
+                }
+            }
             if (app != null && (options.applyAppearance || options.applyBottomLift)) {
-                var curInput = KeyboardInputPreferences.read(context)
-                var inputDirty = false
+                var applyAppearanceInput = false
+                var applyBottomLiftInput = false
                 if (options.applyAppearance) {
+                    touchedAppearancePrefs = true
+                    val stagedSkins = File(preview.stagingDir, "skins")
+                    val verifiedImages = preview.imageFiles.toSet()
+                    fun resolveVerifiedBg(raw: String?): File? {
+                        val leaf = sanitizeLeafName(raw ?: return null) ?: return null
+                        if (leaf !in verifiedImages) return null
+                        return File(stagedSkins, leaf).takeIf { it.isFile }
+                    }
+                    val mainBgFile = resolveVerifiedBg(app.customBgLightFile)
+                    val darkBgFile = resolveVerifiedBg(app.customBgDarkFile)
+                    if (mainBgFile != null) {
+                        customBgRollback = com.kingzcheung.xime.ui.theme.CustomImageTheme.captureRollbackSnapshot(context)
+                        com.kingzcheung.xime.ui.theme.CustomImageTheme.restoreFromPackage(
+                            context = context,
+                            mainImageFile = mainBgFile,
+                            darkImageFile = darkBgFile,
+                            darkSeparateEnabled = app.customBgDarkSeparate == true,
+                            placementEncoded = app.customBgPlacement,
+                            veilLight = app.customBgVeilLight,
+                            veilDark = app.customBgVeilDark,
+                            baseThemeId = app.customBgBaseThemeId,
+                        )
+                    }
                     app.themeId?.let { id ->
-                        if (KeyboardThemes.themes.any { it.id == id }) {
+                        val validCustomBg = id == com.kingzcheung.xime.ui.theme.CustomImageTheme.ID && mainBgFile != null
+                        if (validCustomBg || KeyboardThemes.themes.any { it.id == id }) {
                             SettingsPreferences.setKeyboardTheme(context, id)
                         }
                     }
-                    app.visualStyle?.let { vsName ->
-                        runCatching { com.kingzcheung.xime.ui.theme.VisualStyle.valueOf(vsName) }.getOrNull()?.let { vs ->
-                            SettingsPreferences.setVisualStyle(context, vs)
-                            com.kingzcheung.xime.ui.theme.VisualStyles.current = vs
-                        }
+                    // 仅在包内显式携带 visualStyle，或非「保留本地习惯」切换整套皮肤槽位时归位 ORIGINAL；
+                    // 避免保留本地习惯导入缺省包时误清用户已开启的霓光描边/柔光折面。
+                    val targetVisualStyle = resolveTargetVisualStyle(app.visualStyle, resetMissingToDefaults)
+                    if (targetVisualStyle != null) {
+                        SettingsPreferences.getPrefsPublic(context).edit()
+                            .putString(SettingsPreferences.KEY_VISUAL_STYLE, targetVisualStyle.id)
+                            .apply()
                     }
-                    app.keyShape?.let { shapeName ->
-                        runCatching { KeyShape.valueOf(shapeName) }.getOrNull()?.let { shape ->
-                            SettingsPreferences.setKeyShape(context, shape)
-                            KeyShapes.current = shape
-                        }
+
+                    val targetShape = parseKeyShape(app.keyShape)
+                        ?: if (resetMissingToDefaults) KeyShape.ROUNDED else null
+                    if (targetShape != null) {
+                        SettingsPreferences.getPrefsPublic(context).edit()
+                            .putString(SettingsPreferences.KEY_KEY_SHAPE, targetShape.id)
+                            .apply()
                     }
-                    if (app.frostedEnabled != null) {
+
+                    val lightEnabled = app.frostedLightEnabled ?: app.frostedEnabled ?: if (resetMissingToDefaults) false else null
+                    val darkEnabled = app.frostedDarkEnabled ?: app.frostedEnabled ?: if (resetMissingToDefaults) false else null
+                    if (lightEnabled != null || darkEnabled != null) {
                         val existing = FrostedGlassPreferences.readProfiles(context)
                         val light = existing.light.copy(
-                            enabled = app.frostedEnabled,
+                            enabled = lightEnabled ?: existing.light.enabled,
                             blurRadiusDp = app.frostedLightBlur ?: existing.light.blurRadiusDp,
                             backgroundOpacity = app.frostedLightBgOpacity ?: existing.light.backgroundOpacity,
                             keyOpacity = app.frostedLightKeyOpacity ?: existing.light.keyOpacity,
                             lightPanelCustom = app.frostedLightPanelCustom ?: existing.light.lightPanelCustom,
                         )
                         val dark = existing.dark.copy(
-                            enabled = app.frostedEnabled,
+                            enabled = darkEnabled ?: existing.dark.enabled,
                             blurRadiusDp = app.frostedDarkBlur ?: existing.dark.blurRadiusDp,
                             backgroundOpacity = app.frostedDarkBgOpacity ?: existing.dark.backgroundOpacity,
                             keyOpacity = app.frostedDarkKeyOpacity ?: existing.dark.keyOpacity,
                         )
                         FrostedGlassPreferences.saveProfiles(context, FrostedGlassProfiles(light = light, dark = dark))
                     }
-                    app.liquidGlass?.let { SettingsPreferences.setGlassLiquid(context, it) }
+                    val targetLiquid = app.liquidGlass ?: if (resetMissingToDefaults) false else null
+                    if (targetLiquid != null) SettingsPreferences.setGlassLiquid(context, targetLiquid)
+                    val targetLiquidStrength = app.liquidGlassStrength
+                        ?: if (resetMissingToDefaults) com.kingzcheung.xime.ui.theme.LiquidGlassStrength.STANDARD.id else null
+                    if (targetLiquidStrength != null) {
+                        SettingsPreferences.setGlassLiquidStrength(context, targetLiquidStrength)
+                    }
                     app.preeditStyle?.let { SettingsPreferences.setPreeditStyle(context, it) }
-                    curInput = curInput.copy(
-                        keyTextScale = app.keyTextScale ?: curInput.keyTextScale,
-                        emojiSizeScale = app.emojiSizeScale ?: curInput.emojiSizeScale,
-                        uppercaseKeyLabels = app.uppercaseKeyLabels ?: curInput.uppercaseKeyLabels,
-                        chineseUppercaseKeyLabels = app.chineseUppercaseKeyLabels ?: curInput.chineseUppercaseKeyLabels,
-                        cornerHintOpacity = app.cornerHintOpacity ?: curInput.cornerHintOpacity,
-                    )
-                    inputDirty = true
+                    applyAppearanceInput = true
                 }
                 if (options.applyBottomLift && app.hasBottomLiftSettings) {
+                    touchedBottomLiftPrefs = true
                     app.bottomPosition?.let { posName ->
                         runCatching { SettingsPreferences.KeyboardBottomPosition.valueOf(posName) }.getOrNull()?.let { pos ->
                             SettingsPreferences.setKeyboardBottomPosition(context, pos)
@@ -938,61 +1532,205 @@ object StudioSkinPackageManager {
                     app.bottomAdjustmentDp?.let { adj ->
                         SettingsPreferences.setKeyboardBottomAdjustmentDp(context, adj)
                     }
-                    curInput = curInput.copy(
-                        bottomLiftActions = app.bottomLiftActions ?: curInput.bottomLiftActions,
-                        bottomLiftLeftAction = app.bottomLiftLeftAction?.let {
-                            com.kingzcheung.xime.ui.keyboard.BottomLiftAction.fromId(it, curInput.bottomLiftLeftAction)
-                        } ?: curInput.bottomLiftLeftAction,
-                        bottomLiftRightAction = app.bottomLiftRightAction?.let {
-                            com.kingzcheung.xime.ui.keyboard.BottomLiftAction.fromId(it, curInput.bottomLiftRightAction)
-                        } ?: curInput.bottomLiftRightAction,
-                        bottomLiftCursor = app.bottomLiftCursor ?: curInput.bottomLiftCursor,
-                        bottomLiftCursorLongPressSelect = app.bottomLiftCursorLongPressSelect ?: curInput.bottomLiftCursorLongPressSelect,
-                    )
-                    inputDirty = true
+                    applyBottomLiftInput = true
                 }
-                if (inputDirty) curInput.save(context)
-                if (options.applyAppearance) KeyboardThemes.reload(context)
+                if (applyAppearanceInput || applyBottomLiftInput) {
+                    touchedAppearanceInputPrefs = applyAppearanceInput
+                    touchedBottomLiftInputPrefs = applyBottomLiftInput
+                    KeyboardInputPreferences.update(context) {
+                        var updated = this
+                        if (applyAppearanceInput) {
+                            updated = updated.copy(
+                                keyTextScale = app.keyTextScale ?: updated.keyTextScale,
+                                emojiSizeScale = app.emojiSizeScale ?: updated.emojiSizeScale,
+                                uppercaseKeyLabels = app.uppercaseKeyLabels ?: updated.uppercaseKeyLabels,
+                                chineseUppercaseKeyLabels = app.chineseUppercaseKeyLabels ?: updated.chineseUppercaseKeyLabels,
+                                cornerHintOpacity = app.cornerHintOpacity ?: updated.cornerHintOpacity,
+                            )
+                        }
+                        if (applyBottomLiftInput) {
+                            updated = updated.copy(
+                                bottomLiftActions = app.bottomLiftActions ?: updated.bottomLiftActions,
+                                bottomLiftLeftAction = app.bottomLiftLeftAction?.let {
+                                    com.kingzcheung.xime.ui.keyboard.BottomLiftAction.fromId(it, updated.bottomLiftLeftAction)
+                                } ?: updated.bottomLiftLeftAction,
+                                bottomLiftRightAction = app.bottomLiftRightAction?.let {
+                                    com.kingzcheung.xime.ui.keyboard.BottomLiftAction.fromId(it, updated.bottomLiftRightAction)
+                                } ?: updated.bottomLiftRightAction,
+                                bottomLiftCursor = app.bottomLiftCursor ?: updated.bottomLiftCursor,
+                                bottomLiftCursorLongPressSelect = app.bottomLiftCursorLongPressSelect ?: updated.bottomLiftCursorLongPressSelect,
+                            )
+                        }
+                        updated
+                    }
+                }
+                if (options.applyAppearance) {
+                    pendingMainVisualStyle = resolveTargetVisualStyle(app.visualStyle, resetMissingToDefaults)
+                    pendingMainKeyShape = parseKeyShape(app.keyShape) ?: if (resetMissingToDefaults) KeyShape.ROUNDED else null
+                    pendingThemeReload = true
+                }
+            } else if (app == null && resetMissingToDefaults && options.applyStyle) {
+                touchedAppearancePrefs = true
+                // 极早期不含 appearance 节点的本地皮肤槽位：切换时仍将视觉样式、键形与玻璃归位默认，防止前一套样式残留。
+                SettingsPreferences.getPrefsPublic(context).edit()
+                    .putString(SettingsPreferences.KEY_VISUAL_STYLE, com.kingzcheung.xime.ui.theme.VisualStyle.ORIGINAL.id)
+                    .putString(SettingsPreferences.KEY_KEY_SHAPE, KeyShape.ROUNDED.id)
+                    .apply()
+                val existing = FrostedGlassPreferences.readProfiles(context)
+                FrostedGlassPreferences.saveProfiles(context, existing.withEnabled(false))
+                SettingsPreferences.setGlassLiquid(context, false)
+                SettingsPreferences.setGlassLiquidStrength(context, com.kingzcheung.xime.ui.theme.LiquidGlassStrength.STANDARD.id)
+                pendingMainVisualStyle = com.kingzcheung.xime.ui.theme.VisualStyle.ORIGINAL
+                pendingMainKeyShape = KeyShape.ROUNDED
+                pendingThemeReload = true
             }
 
             // 导入勾选的自定义布局（自动新 ID + 自动重名去重 + 同步 Rime 方案与自定义符号）
             val importedNames = mutableListOf<String>()
-            if (options.applyCustomLayouts && preview.customLayouts.isNotEmpty()) {
-                val chosen = preview.customLayouts.filterIndexed { idx, _ ->
-                    options.selectedLayoutIndices == null || idx in options.selectedLayoutIndices
+            if (chosenLayouts.isNotEmpty()) {
+                val existingNames = runCatching { CustomKeyboardLayouts.load(context).map { it.name }.toMutableSet() }
+                    .getOrDefault(mutableSetOf())
+                for (entry in chosenLayouts) {
+                    val uniqueName = uniqueImportedLayoutName(entry.layout.name, existingNames)
+                    val freshLayout = entry.layout.copy(
+                        id = CustomKeyboardLayout.fresh().id,
+                        name = uniqueName,
+                    )
+                    // 在 save() 之前先登记新 ID，确保即便 save() 中途抛错也能在 catch 中清理半写入的 schema/JSON。
+                    newlyImportedLayoutIds.add(freshLayout.id)
+                    CustomKeyboardLayouts.save(context, freshLayout)
+                    existingNames.add(uniqueName)
+                    importedNames.add(uniqueName)
+                    if (entry.symbols.isNotEmpty() && CustomLayoutSymbols.editable(freshLayout)) {
+                        CustomLayoutSymbols.save(context, freshLayout, entry.symbols)
+                    }
                 }
-                if (chosen.isNotEmpty()) {
-                    val existingNames = runCatching { CustomKeyboardLayouts.load(context).map { it.name }.toMutableSet() }
-                        .getOrDefault(mutableSetOf())
-                    for (entry in chosen) {
-                        val uniqueName = uniqueImportedLayoutName(entry.layout.name, existingNames)
-                        val freshLayout = entry.layout.copy(
-                            id = CustomKeyboardLayout.fresh().id,
-                            name = uniqueName,
-                        )
-                        CustomKeyboardLayouts.save(context, freshLayout)
-                        existingNames.add(uniqueName)
-                        importedNames.add(uniqueName)
-                        if (entry.symbols.isNotEmpty() && CustomLayoutSymbols.editable(freshLayout)) {
-                            CustomLayoutSymbols.save(context, freshLayout, entry.symbols)
+            }
+
+            // 全部持久化阶段成功后再回收旧贴图并按代发布主线程主题/字体状态。
+            if (obsoleteOldSkins.isNotEmpty()) {
+                for (obsolete in obsoleteOldSkins) {
+                    StudioSkinImageManager.deleteFile(context, obsolete)
+                }
+                StudioSkinImageManager.clearMemoryCache()
+            } else if (shouldApplyStyle) {
+                StudioSkinImageManager.clearMemoryCache()
+            }
+
+            if (pendingThemeReload || pendingMainVisualStyle != null || pendingMainKeyShape != null) {
+                val appGen = appearanceApplyGeneration.incrementAndGet()
+                val syncedVisualStyle = pendingMainVisualStyle
+                val syncedShape = pendingMainKeyShape
+                runOnMainThread {
+                    if (appearanceApplyGeneration.get() == appGen) {
+                        if (syncedVisualStyle != null) {
+                            SettingsPreferences.setVisualStyle(context, syncedVisualStyle)
+                            com.kingzcheung.xime.ui.theme.VisualStyles.current = syncedVisualStyle
                         }
+                        if (syncedShape != null) {
+                            KeyShapes.current = syncedShape
+                        }
+                        KeyboardThemes.reload(context)
                     }
                 }
             }
 
             if (shouldTouchStyleStore) {
                 val activeTypo = finalConfig.activeTypography()
-                AppFonts.setStudioFontOverride(
-                    keyFontFile = activeTypo.resolvedKeyFont(),
-                    candidateFontFile = activeTypo.resolvedCandidateFont(),
-                    commentFontFile = activeTypo.resolvedCommentFont(),
-                    keyLabelFontFile = activeTypo.resolvedKeyLabelFont(),
-                    forceReload = true,
-                )
+                val gen = fontApplyGeneration.incrementAndGet()
+                runOnMainThread {
+                    if (fontApplyGeneration.get() == gen) {
+                        AppFonts.setStudioFontOverride(
+                            keyFontFile = activeTypo.resolvedKeyFont(),
+                            candidateFontFile = activeTypo.resolvedCandidateFont(),
+                            commentFontFile = activeTypo.resolvedCommentFont(),
+                            keyLabelFontFile = activeTypo.resolvedKeyLabelFont(),
+                            forceReload = true,
+                        )
+                    }
+                }
             }
             SkinApplyResult(config = finalConfig, importedLayoutNames = importedNames)
+            } catch (t: Throwable) {
+                // 本次失败发生在主线程字体发布之前，绝不递增 fontApplyGeneration 以免吞掉先前成功导入的字体刷新；
+                // 仅在触及外观偏好时递增 appearanceApplyGeneration 并回滚刷新。
+                val rollbackAppGen = if (touchedAppearancePrefs) appearanceApplyGeneration.incrementAndGet() else -1L
+                for (layoutId in newlyImportedLayoutIds.asReversed()) {
+                    runCatching { CustomKeyboardLayouts.delete(context, layoutId) }
+                }
+                if (touchedAppearanceInputPrefs || touchedBottomLiftInputPrefs) {
+                    runCatching {
+                        KeyboardInputPreferences.update(context) {
+                            var restored = this
+                            if (touchedAppearanceInputPrefs) {
+                                restored = restored.copy(
+                                    keyTextScale = prevInputPrefs.keyTextScale,
+                                    emojiSizeScale = prevInputPrefs.emojiSizeScale,
+                                    uppercaseKeyLabels = prevInputPrefs.uppercaseKeyLabels,
+                                    chineseUppercaseKeyLabels = prevInputPrefs.chineseUppercaseKeyLabels,
+                                    cornerHintOpacity = prevInputPrefs.cornerHintOpacity,
+                                )
+                            }
+                            if (touchedBottomLiftInputPrefs) {
+                                restored = restored.copy(
+                                    bottomLiftActions = prevInputPrefs.bottomLiftActions,
+                                    bottomLiftLeftAction = prevInputPrefs.bottomLiftLeftAction,
+                                    bottomLiftRightAction = prevInputPrefs.bottomLiftRightAction,
+                                    bottomLiftCursor = prevInputPrefs.bottomLiftCursor,
+                                    bottomLiftCursorLongPressSelect = prevInputPrefs.bottomLiftCursorLongPressSelect,
+                                )
+                            }
+                            restored
+                        }
+                    }
+                }
+                if (touchedBottomLiftPrefs) {
+                    runCatching { SettingsPreferences.setKeyboardBottomPosition(context, prevBottomPosition) }
+                    runCatching { SettingsPreferences.setKeyboardBottomAdjustmentDp(context, prevBottomAdjustmentDp) }
+                }
+                customBgRollback?.let { snap ->
+                    runCatching { com.kingzcheung.xime.ui.theme.CustomImageTheme.restoreRollbackSnapshot(context, snap) }
+                }
+                if (touchedAppearancePrefs) {
+                    runCatching {
+                        SettingsPreferences.setKeyboardTheme(context, prevThemeId)
+                        SettingsPreferences.getPrefsPublic(context).edit()
+                            .putString(SettingsPreferences.KEY_VISUAL_STYLE, prevVisualStyle.id)
+                            .putString(SettingsPreferences.KEY_KEY_SHAPE, prevKeyShape.id)
+                            .commit()
+                        FrostedGlassPreferences.saveProfiles(context, prevFrosted)
+                        SettingsPreferences.setGlassLiquid(context, prevLiquid)
+                        SettingsPreferences.setGlassLiquidStrength(context, prevLiquidStrength)
+                        SettingsPreferences.setPreeditStyle(context, prevPreeditStyle)
+                    }
+                    runOnMainThread {
+                        if (appearanceApplyGeneration.get() == rollbackAppGen) {
+                            SettingsPreferences.setVisualStyle(context, prevVisualStyle)
+                            com.kingzcheung.xime.ui.theme.VisualStyles.current = prevVisualStyle
+                            KeyShapes.current = prevKeyShape
+                            KeyboardThemes.reload(context)
+                        }
+                    }
+                }
+                if (savedVoicePadSkin) {
+                    runCatching { FloatingVoicePadPreferences.saveSync(context, prevVoicePad) }
+                }
+                if (savedStyleStore) {
+                    runCatching { KeyCustomStyleStore.saveSync(context, current) }
+                }
+                for (copied in newlyCopiedSkins) {
+                    runCatching { StudioSkinImageManager.deleteFile(context, copied) }
+                }
+                for (fontName in newlyCopiedFonts) {
+                    runCatching { File(StudioFontManager.fontsDir(context), fontName).delete() }
+                }
+                throw t
+            } finally {
+                customBgRollback?.cleanup()
+            }
         } finally {
             preview.stagingDir.deleteRecursively()
+        }
         }
     }
 
@@ -1025,18 +1763,29 @@ object StudioSkinPackageManager {
     private fun sanitizeSlotId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "").take(40).ifEmpty { "s${System.currentTimeMillis()}" }
 
+    @Volatile private var cachedSavedSlots: List<SavedSkinSlot>? = null
+
+    /** 读取最近一次枚举好的本地皮肤槽位摘要，供皮肤面板首帧零转圈直接渲染。 */
+    fun peekCachedSavedSlots(): List<SavedSkinSlot>? = cachedSavedSlots
+
+    fun invalidateSavedSlotsCache() {
+        cachedSavedSlots = null
+    }
+
     /** 列出所有应用内本地皮肤保存位（按最近保存倒序）。 */
     fun listSavedSlots(context: Context): List<SavedSkinSlot> {
         val dir = savedSlotsDir(context)
         val metas = dir.listFiles { f -> f.isFile && f.name.startsWith("slot_") && f.name.endsWith(".meta.json") }
             .orEmpty()
-        return metas.mapNotNull { metaFile ->
+        val list = metas.mapNotNull { metaFile ->
             runCatching {
                 val parsed = SavedSkinSlot.fromMetaJson(JSONObject(metaFile.readText(Charsets.UTF_8))) ?: return@mapNotNull null
                 val zip = slotZipFile(context, parsed.id)
                 if (!zip.isFile) null else parsed.copy(sizeBytes = zip.length())
             }.getOrNull()
         }.sortedByDescending { it.updatedAtMs }
+        cachedSavedSlots = list
+        return list
     }
 
     /** 将当前键盘外观、配色、贴图、圆角与字体保存到本地皮肤槽位（支持新建或覆盖）。 */
@@ -1051,6 +1800,7 @@ object StudioSkinPackageManager {
         val zipFile = slotZipFile(context, id)
         val tmpZip = File(zipFile.parentFile, "${zipFile.name}.tmp")
         val appearance = SkinPackageAppearance.captureCurrent(context)
+        val voicePadSkin = VoicePadSkinPackage.captureCurrent(context).takeUnless { it.isEmpty }
         val options = SkinExportOptions(
             skinName = cleanName,
             includeStyle = true,
@@ -1065,16 +1815,35 @@ object StudioSkinPackageManager {
                     style = style,
                     appearance = appearance,
                     options = options,
-                    resolveSkinFile = { StudioSkinImageManager.resolveFile(context, it) },
+                    resolveSkinFile = { resolveExportImageFile(context, it) },
                     resolveFontFile = { StudioFontManager.resolveFile(context, it) },
+                    voicePadSkin = voicePadSkin,
                 )
+                stream.flush()
+                runCatching { stream.fd.sync() }
             }
-            if (zipFile.exists()) zipFile.delete()
-            if (!tmpZip.renameTo(zipFile)) {
-                tmpZip.copyTo(zipFile, overwrite = true)
-                tmpZip.delete()
+            // 发布前用正式读取器完整回读校验临时包（JSON、贴图尺寸、字体、预算上限），确保新包一定可打开再覆盖旧槽位。
+            val verifyStage = File(context.cacheDir, "studio_skin_verify_${System.nanoTime()}").apply { mkdirs() }
+            try {
+                tmpZip.inputStream().use { verifyIn ->
+                    inspectPackageZip(
+                        input = verifyIn,
+                        stagingDir = verifyStage,
+                        verifyImage = { f ->
+                            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeFile(f.absolutePath, opts)
+                            StudioSkinImageManager.isValidSkinImageBounds(opts.outWidth, opts.outHeight)
+                        },
+                        verifyFont = { f ->
+                            runCatching { Typeface.createFromFile(f) != null }.getOrDefault(false)
+                        },
+                    )
+                }
+            } finally {
+                verifyStage.deleteRecursively()
             }
-            statsFromCounts(style, zipFile.length())
+            atomicReplaceFile(tmpZip, zipFile)
+            statsFromCounts(style, voicePadSkin, zipFile.length())
         } catch (t: Throwable) {
             tmpZip.delete()
             throw t
@@ -1097,8 +1866,21 @@ object StudioSkinPackageManager {
             darkKeyBgArgb = darkPal.keyBgArgb ?: baseScheme.keyBgDark.toArgbCompat(),
             darkAccentArgb = darkPal.accentArgb ?: baseScheme.accentDark.toArgbCompat(),
         )
-        slotMetaFile(context, id).writeText(slot.toMetaJson().toString(2), Charsets.UTF_8)
+        val metaFile = slotMetaFile(context, id)
+        val tmpMeta = File(metaFile.parentFile, "${metaFile.name}.tmp")
+        try {
+            tmpMeta.outputStream().use { out ->
+                out.write(slot.toMetaJson().toString(2).toByteArray(Charsets.UTF_8))
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+            atomicReplaceFile(tmpMeta, metaFile)
+        } catch (t: Throwable) {
+            tmpMeta.delete()
+            throw t
+        }
         setActiveSavedSlotId(context, id)
+        invalidateSavedSlotsCache()
         slot
     }
 
@@ -1124,9 +1906,9 @@ object StudioSkinPackageManager {
                 preview = inspected,
                 options = SkinImportOptions(
                     applyStyle = true,
-                    applyAppearance = inspected.appearance != null,
+                    applyAppearance = true,
                     applyBottomLift = false,
-                    applyGeometry = inspected.hasGeometry,
+                    applyGeometry = true,
                     applyFonts = true,
                     applyCustomLayouts = false,
                     preserveLocalKeyHabits = false,
@@ -1147,8 +1929,12 @@ object StudioSkinPackageManager {
         return (a shl 24) or (r shl 16) or (g shl 8) or b
     }
 
-    private fun statsFromCounts(style: KeyCustomStyleConfig, @Suppress("UNUSED_PARAMETER") bytes: Long): Pair<Int, Int> =
-        referencedSkinImageNames(style).size to referencedFontNames(style).size
+    private fun statsFromCounts(
+        style: KeyCustomStyleConfig,
+        voicePadSkin: VoicePadSkinPackage? = null,
+        @Suppress("UNUSED_PARAMETER") bytes: Long,
+    ): Pair<Int, Int> =
+        (referencedSkinImageNames(style) + voicePadSkin?.referencedImageNames().orEmpty()).size to referencedFontNames(style).size
 
     /** 解包本地保存槽位，供可视化预览界面展示或套用。 */
     fun inspectSavedSlot(context: Context, slotId: String): Result<SkinImportPreview> = runCatching {
@@ -1166,7 +1952,7 @@ object StudioSkinPackageManager {
                     verifyImage = { f ->
                         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(f.absolutePath, opts)
-                        opts.outWidth > 0 && opts.outHeight > 0
+                        StudioSkinImageManager.isValidSkinImageBounds(opts.outWidth, opts.outHeight)
                     },
                     verifyFont = { f ->
                         runCatching { Typeface.createFromFile(f) != null }.getOrDefault(false)
@@ -1190,17 +1976,32 @@ object StudioSkinPackageManager {
         require(metaFile.isFile) { "槽位不存在" }
         val old = SavedSkinSlot.fromMetaJson(JSONObject(metaFile.readText(Charsets.UTF_8))) ?: error("槽位数据损坏")
         val updated = old.copy(name = clean, updatedAtMs = System.currentTimeMillis())
-        metaFile.writeText(updated.toMetaJson().toString(2), Charsets.UTF_8)
+        val tmpMeta = File(metaFile.parentFile, "${metaFile.name}.tmp")
+        try {
+            tmpMeta.outputStream().use { out ->
+                out.write(updated.toMetaJson().toString(2).toByteArray(Charsets.UTF_8))
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+            atomicReplaceFile(tmpMeta, metaFile)
+        } catch (t: Throwable) {
+            tmpMeta.delete()
+            throw t
+        }
+        invalidateSavedSlotsCache()
         updated
     }
 
     fun deleteSavedSlot(context: Context, slotId: String): Boolean {
-        val a = slotZipFile(context, slotId).delete()
-        val b = slotMetaFile(context, slotId).delete()
-        if (getActiveSavedSlotId(context) == slotId) {
+        val zipFile = slotZipFile(context, slotId)
+        val metaFile = slotMetaFile(context, slotId)
+        if (zipFile.exists()) zipFile.delete()
+        if (metaFile.exists()) metaFile.delete()
+        if (getActiveSavedSlotId(context) == slotId && !zipFile.exists() && !metaFile.exists()) {
             setActiveSavedSlotId(context, null)
         }
-        return a || b
+        invalidateSavedSlotsCache()
+        return !zipFile.exists() && !metaFile.exists()
     }
 
     fun shareSavedSlot(context: Context, slot: SavedSkinSlot): Result<Uri> = runCatching {
@@ -1217,12 +2018,8 @@ object StudioSkinPackageManager {
     internal fun referencedSkinImageNames(style: KeyCustomStyleConfig): Set<String> = linkedSetOf<String>().apply {
         val s = style.skinImages
         listOf(
-            s.keyboardBgLightFile,
-            s.keyboardBgDarkFile,
-            s.letterKeyImageFile,
-            s.functionKeyImageFile,
-            s.spaceKeyImageFile,
-            s.enterKeyImageFile,
+            s.unifiedKeyOverlayLightFile,
+            s.unifiedKeyOverlayDarkFile,
         ).forEach { name -> name?.trim()?.takeIf { it.isNotEmpty() }?.let(::add) }
         style.lightSkins.values.forEach { it.imageFile?.trim()?.takeIf { n -> n.isNotEmpty() }?.let(::add) }
         style.darkSkins.values.forEach { it.imageFile?.trim()?.takeIf { n -> n.isNotEmpty() }?.let(::add) }
@@ -1269,12 +2066,8 @@ object StudioSkinPackageManager {
     }
 
     private fun remapSkinImages(s: StudioSkinImagesConfig, map: (String) -> String?): StudioSkinImagesConfig = s.copy(
-        keyboardBgLightFile = s.keyboardBgLightFile?.let(map),
-        keyboardBgDarkFile = s.keyboardBgDarkFile?.let(map),
-        letterKeyImageFile = s.letterKeyImageFile?.let(map),
-        functionKeyImageFile = s.functionKeyImageFile?.let(map),
-        spaceKeyImageFile = s.spaceKeyImageFile?.let(map),
-        enterKeyImageFile = s.enterKeyImageFile?.let(map),
+        unifiedKeyOverlayLightFile = s.unifiedKeyOverlayLightFile?.let(map),
+        unifiedKeyOverlayDarkFile = s.unifiedKeyOverlayDarkFile?.let(map),
     )
 
     private fun remapKeySkins(

@@ -21,6 +21,58 @@ fun encodeLetterNeighbors(keys: Map<Char, LetterKeyRect>): String {
 }
 
 /**
+ * 生成合并键物理按键的编码邻接表：
+ * - 既保留 `a..z` 小写邻接（供精确侧滑字母与英文拼写纠错使用），
+ * - 又为多字母合并键（[mergedGroups]，如 `"qw"` 代表大写 `'Q'`）追加大写协议码邻接项
+ *   （邻居按实际物理键的点按码写出：相邻合并键写大写代表码，相邻单字母键写小写字母；同键内字母不互为邻键），
+ *   与 librime `NearSearchCorrector::RefreshNeighbors()` 的大小写敏感查询码域严格对齐。
+ */
+fun encodeMergedLetterNeighbors(
+    keys: Map<Char, LetterKeyRect>,
+    mergedGroups: Collection<String>,
+): String {
+    val lower = encodeLetterNeighbors(keys)
+    if (lower.isEmpty()) return ""
+    val validGroups = mergedGroups.map { it.lowercase() }
+        .filter { it.length > 1 && it.all { c -> c in 'a'..'z' } }
+        .distinct()
+    if (validGroups.isEmpty()) return lower
+    val tokenForLetter = HashMap<Char, Char>(26)
+    val physicalRects = LinkedHashMap<Char, LetterKeyRect>()
+    for (group in validGroups) {
+        val rep = group.first().uppercaseChar()
+        val rect = keys[group.first()] ?: continue
+        physicalRects[rep] = rect
+        for (ch in group) tokenForLetter[ch] = rep
+    }
+    for ((ch, rect) in keys) {
+        if (ch !in tokenForLetter) {
+            tokenForLetter[ch] = ch
+            physicalRects[ch] = rect
+        }
+    }
+    val upperEntries = physicalRects.entries
+        .filter { it.key in 'A'..'Z' }
+        .sortedBy { it.key }
+        .joinToString(";") { (token, a) ->
+            val near = physicalRects.entries.asSequence()
+                .filter { it.key != token }
+                .map { (other, b) ->
+                    val dx = ((b.x + b.width / 2) - (a.x + a.width / 2)) / ((a.width + b.width) / 2)
+                    val dy = ((b.y + b.height / 2) - (a.y + a.height / 2)) / ((a.height + b.height) / 2)
+                    other to hypot(dx, dy)
+                }
+                .filter { it.second in 0.01f..1.3f }
+                .sortedWith(compareBy({ it.second }, { it.first }))
+                .take(6)
+                .map { it.first }
+                .joinToString("")
+            "$token:$near"
+        }
+    return if (upperEntries.isEmpty()) lower else "$lower;$upperEntries"
+}
+
+/**
  * What the engine gets (Rime property cyime_neighbors): the layout with correction on, nothing with it off. With
  * [unreadableOnly] (双拼邻键纠错 off) the layout goes marked "~;", and librime's NearSearchCorrector then corrects only
  * where the typed letters start no spelling at all, so a slip into a pair that spells nothing still gives candidates

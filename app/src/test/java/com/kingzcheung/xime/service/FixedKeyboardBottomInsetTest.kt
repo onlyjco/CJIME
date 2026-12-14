@@ -204,7 +204,7 @@ class FixedKeyboardBottomInsetTest {
         assertEquals(0, measureBars(nav = 15, tappable = 0, mandatory = 32))
     }
 
-    @Test fun floatingKeyboardAvoidsReportedButtonsAndTheGestureZone() {
+    @Test fun floatingKeyboardReachesBottomOnGestureNavAndAvoidsThreeButtons() {
         ShadowBuild.setManufacturer("OPPO")
         mode(2)
         val insets = WindowInsets.Builder().setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 48))
@@ -212,20 +212,22 @@ class FixedKeyboardBottomInsetTest {
             .setInsets(WindowInsets.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, 18)).build()
         val normal = extractBottomInset(insets, activity.window)
         assertEquals(0, fixedKeyboardMinimumInsetPx(insets, activity.window, normal))
-        assertEquals(30, floatingMinimumInsetPx(activity.window, insets, normal))
+        assertEquals(0, floatingMinimumInsetPx(activity.window, insets, normal))
         val zoneOnly = WindowInsets.Builder().setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 48))
             .setInsets(WindowInsets.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, 18)).build()
-        assertEquals(18, floatingMinimumInsetPx(activity.window, zoneOnly, 48))
+        assertEquals(0, floatingMinimumInsetPx(activity.window, zoneOnly, 48))
         assertEquals(48, SettingsPreferences.getFloatingOffsetY(activity, defaultDp = 48))
-        // 手势区没报：按 32dp 留，拖条整段都能拖。
-        assertEquals(32, floatingMinimumInsetPx(activity.window,
+        // 手势导航即使系统未报手势区，也不再强行垫高 32dp，允许贴到屏底。
+        assertEquals(0, floatingMinimumInsetPx(activity.window,
             WindowInsets.Builder().setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 48)).build(), 48))
-        // 三键：整条。
+        // 三键：自动档避开整条导航栏；贴到最底档放开到 0。
         mode(0)
         val buttons = WindowInsets.Builder().setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 48))
             .setInsets(WindowInsets.Type.tappableElement(), Insets.of(0, 0, 0, 48))
             .setInsets(WindowInsets.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, 48)).build()
         assertEquals(48, floatingMinimumInsetPx(activity.window, buttons, 48))
+        SettingsPreferences.setKeyboardBottomPosition(activity, SettingsPreferences.KeyboardBottomPosition.FLUSH)
+        assertEquals(0, floatingMinimumInsetPx(activity.window, buttons, 48))
     }
 
     @Test fun diagnosticLineNamesTheStepAndTheReadings() {
@@ -236,8 +238,6 @@ class FixedKeyboardBottomInsetTest {
             SettingsPreferences.KeyboardBottomPosition.AUTO, -4, 44)
         for (part in listOf("Android ", "CJIME ", "navigation_mode=0", "导航栏 48", "第2步 三键", "底部位置 自动 调整 -4 dp", "留 44 dp"))
             org.junit.Assert.assertTrue("$part 不在 $line", part in line)
-        SettingsPreferences.setKeyboardBottomDiagnostic(activity, line)
-        assertEquals(line, SettingsPreferences.getKeyboardBottomDiagnostic(activity))
     }
 
     @Test fun windowGapIgnoresOnePixelRounding() {
@@ -329,7 +329,7 @@ class FixedKeyboardBottomInsetTest {
         mode(2)
         val insets = WindowInsets.Builder().setInsets(WindowInsets.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, 18)).build()
         assertEquals(0, fixedKeyboardBottomInsetPx(insets, activity.window, 18))
-        assertEquals(18, floatingMinimumInsetPx(activity.window, insets, 18))
+        assertEquals(0, floatingMinimumInsetPx(activity.window, insets, 18))
     }
 
     @Test @Config(sdk = [29])

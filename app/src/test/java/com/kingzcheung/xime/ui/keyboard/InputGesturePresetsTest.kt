@@ -12,7 +12,7 @@ import org.junit.Test
  * 这里检查旧值组合换算成的选项和键盘实际效果一致，选了以后写回的值也和以前一样。
  */
 class InputGesturePresetsTest {
-    private val base = KeyboardInputPreferences(cursorGesture = CursorGestureMode.SPACE)
+    private val base = KeyboardInputPreferences(cursorGesture = CursorGestureMode.SPACE, letterLongPressMenu = false)
 
     @Test fun `corner input choice reads old values the way the keyboard behaves`() {
         assertEquals(CornerInputChoice.SWIPE, CornerInputChoice.of(base))
@@ -110,13 +110,13 @@ class InputGesturePresetsTest {
             InputGestureLock.Option.SEMICOLON_ON_SHIFT, true)?.message)
         assertNull(InputGestureLocks.lockFor(base, InputGestureLock.Option.SHIFT_SYLLABLE_SPLIT, true))
         assertNull(InputGestureLocks.lockFor(base, InputGestureLock.Option.SEMICOLON_ON_SHIFT, true))
-        // 双拼辅助码打字时把 Shift 键变成「辅」，和 Shift 键分词互锁；辅助码开着时它说了算。
-        assertEquals("已被「双拼辅助码」锁定", InputGestureLocks.lockFor(base.copy(doublePinyinAuxCode = true),
-            InputGestureLock.Option.SHIFT_SYLLABLE_SPLIT, true)?.message)
-        assertEquals("已被「Shift 键分词」锁定", InputGestureLocks.lockFor(base.copy(shiftSyllableSplit = true),
-            InputGestureLock.Option.DOUBLE_PINYIN_AUX_CODE, true)?.message)
-        assertEquals("已被「双拼辅助码」锁定", InputGestureLocks.lockFor(base.copy(doublePinyinAuxCode = true, shiftSyllableSplit = true),
-            InputGestureLock.Option.SHIFT_SYLLABLE_SPLIT, true)?.message)
+        // 双拼辅助码已迁移至候选栏「辅」键，不再与 Shift 键分词互锁。
+        assertNull(InputGestureLocks.lockFor(base.copy(doublePinyinAuxCode = true),
+            InputGestureLock.Option.SHIFT_SYLLABLE_SPLIT, true))
+        assertNull(InputGestureLocks.lockFor(base.copy(shiftSyllableSplit = true),
+            InputGestureLock.Option.DOUBLE_PINYIN_AUX_CODE, true))
+        assertNull(InputGestureLocks.lockFor(base.copy(doublePinyinAuxCode = true, shiftSyllableSplit = true),
+            InputGestureLock.Option.SHIFT_SYLLABLE_SPLIT, true))
         assertNull(InputGestureLocks.lockFor(base, InputGestureLock.Option.DOUBLE_PINYIN_AUX_CODE, true))
     }
 
@@ -138,18 +138,5 @@ class InputGesturePresetsTest {
     @Test fun `choosing long press turns nine key flick on`() {
         assertTrue(InputGestureLocks.withSymbolInputMode(base, SymbolInputMode.LONG_PRESS).t9FlickLetters)
         assertEquals(false, InputGestureLocks.withSymbolInputMode(base, SymbolInputMode.SWIPE_UP).t9FlickLetters)
-    }
-
-    @Test fun `keyboard top style reads the two old switches the way the keyboard draws`() {
-        assertEquals(KeyboardTopStyle.ROUNDED, KeyboardTopStyle.of(roundedTop = true, softTopEdge = false, glass = true))
-        // 圆角开着时柔化本来就不生效（圆角缺口里没法渐变）。
-        assertEquals(KeyboardTopStyle.ROUNDED, KeyboardTopStyle.of(roundedTop = true, softTopEdge = true, glass = true))
-        assertEquals(KeyboardTopStyle.SOFT, KeyboardTopStyle.of(roundedTop = false, softTopEdge = true, glass = true))
-        // 没开玻璃时柔化不起作用，看到的是直角。
-        assertEquals(KeyboardTopStyle.SQUARE, KeyboardTopStyle.of(roundedTop = false, softTopEdge = true, glass = false))
-        assertEquals(KeyboardTopStyle.SQUARE, KeyboardTopStyle.of(roundedTop = false, softTopEdge = false, glass = true))
-        for (style in KeyboardTopStyle.entries) {
-            assertEquals(style, KeyboardTopStyle.of(style.roundedTop, style.softTopEdge, glass = true))
-        }
     }
 }

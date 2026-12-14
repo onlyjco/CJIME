@@ -60,6 +60,7 @@ class VoiceRecognitionHandlerFinishTest {
     private var autoPunctuation = false
     /** 繁体输出时注入的简转繁；测试里用逐字对照代替 OpenCC。 */
     private var traditional: ((String) -> String)? = null
+    private var beforeHostVoiceWrite: ((InputConnection, String) -> Pair<String, String>?)? = null
     private val fakeS2t = mapOf('说' to '說', '话' to '話', '语' to '語', '纠' to '糾', '错' to '錯')
     private fun fakeTraditional(text: String) = text.map { fakeS2t[it] ?: it }.joinToString("")
 
@@ -93,6 +94,11 @@ class VoiceRecognitionHandlerFinishTest {
         whenever(mockMainHandler.removeCallbacks(any<Runnable>())).thenAnswer {
             posted.remove(it.getArgument<Runnable>(0))
         }
+        // 默认模拟正常接收写入的宿主；测试拒写场景的用例会单独覆写返回 false。
+        whenever(mockInputConnection.setComposingText(any(), anyInt())).thenReturn(true)
+        whenever(mockInputConnection.finishComposingText()).thenReturn(true)
+        whenever(mockInputConnection.commitText(any(), anyInt())).thenReturn(true)
+        whenever(mockInputConnection.deleteSurroundingText(anyInt(), anyInt())).thenReturn(true)
 
         handler = VoiceRecognitionHandler(
             context = mockContext,
@@ -104,6 +110,7 @@ class VoiceRecognitionHandlerFinishTest {
             managerFactory = { mockManager },
             mainHandler = mockMainHandler,
             traditionalConverter = { traditional },
+            onBeforeHostVoiceWrite = { ic, text -> beforeHostVoiceWrite?.invoke(ic, text) },
         )
         handler.initialize()
 
@@ -881,9 +888,473 @@ class VoiceRecognitionHandlerFinishTest {
     fun `繁体输出时简体和正体写的纠错条目都配得上`() {
         traditional = this::fakeTraditional
         whenever(mockPrefs.getBoolean(eq(SettingsPreferences.KEY_STT_CORRECTIONS), any<Boolean>())).thenReturn(true)
-        whenever(mockPrefs.getString(eq(SettingsPreferences.KEY_STT_CORRECTIONS_TEXT), any())).thenReturn("说话 讲话\n語音 纠错")
+        whenever(mockPrefs.getString(eq(SettingsPreferences.KEY_STT_CORRECTIONS_TEXT), any())).thenReturn("说话=讲话\n語音=纠错")
         onResult.invoke("说话语音")
         // 词表同样转过：简体写的「说话」配上「說話」，正体写的「語音」照样配上；换上的字也是转过的（假表里没有「讲」，「话」转成「話」）
         verify(mockInputConnection).commitText(eq("讲話糾錯"), eq(1))
+    }
+
+    @Test
+    fun `语音首写中文时回改智能半角逗号为全角且取消会话恢复原标点并撤销语音段`() {
+        editor.append("bug,")
+        var pending: SmartPunctuation.PendingRevert? = SmartPunctuation.PendingRevert(half = ",", full = "，")
+        beforeHostVoiceWrite = { ic, text ->
+            val p = pending
+            if (p != null) {
+                pending = null
+                if (SmartPunctuation.startsWithHan(text) &&
+                    ic.getTextBeforeCursor(p.half.length, 0)?.toString() == p.half &&
+                    ic.deleteSurroundingText(p.half.length, 0) &&
+                    ic.commitText(p.full, 1)
+                ) {
+                    p.half to p.full
+                } else null
+            } else null
+        }
+
+        startToolbar()
+        onPartial("修复")
+        assertEquals("bug，修复", editor.toString())
+        assertEquals("bug，", handler.textBeforeVoiceInput)
+        handler.discardSession()
+        assertEquals("bug,", editor.toString())
+    }
+
+    @Test
+    fun `语音首写英文时消费待回退状态但不把半角逗号改成全角`() {
+        editor.append("bug,")
+        var pending: SmartPunctuation.PendingRevert? = SmartPunctuation.PendingRevert(half = ",", full = "，")
+        beforeHostVoiceWrite = { ic, text ->
+            val p = pending
+            if (p != null) {
+                pending = null
+                if (SmartPunctuation.startsWithHan(text) &&
+                    ic.getTextBeforeCursor(p.half.length, 0)?.toString() == p.half &&
+                    ic.deleteSurroundingText(p.half.length, 0) &&
+                    ic.commitText(p.full, 1)
+                ) {
+                    p.half to p.full
+                } else null
+            } else null
+        }
+
+        startToolbar()
+        onPartial("fix")
+        assertEquals("bug,fix", editor.toString())
+        assertEquals(null, pending)
+    }
+
+    @Test
+    fun `B1 无痕且宿主不支持 getExtractedText 时取消语音不得误删原有正文`() {
+        editor.append("已有正文内容")
+        whenever(mockInputConnection.getExtractedText(any(), anyInt())).thenReturn(null)
+        val prev = com.kingzcheung.xime.settings.IncognitoState.manual
+        com.kingzcheung.xime.settings.IncognitoState.manual = true
+        try {
+            handler.startRecognition()
+            handler.discardSession()
+        } finally {
+            com.kingzcheung.xime.settings.IncognitoState.manual = prev
+        }
+
+        assertEquals("已有正文内容", editor.toString())
+        verify(mockInputConnection, never()).deleteSurroundingText(anyInt(), anyInt())
+    }
+
+    @Test
+    fun `M11 常驻语音中途手输带智能标点后按新增语音段触发回改`() {
+        var pending: SmartPunctuation.PendingRevert? = null
+        beforeHostVoiceWrite = { ic, text ->
+            val p = pending
+            if (p != null) {
+                pending = null
+                if (SmartPunctuation.startsWithHan(text) &&
+                    ic.getTextBeforeCursor(p.half.length, 0)?.toString() == p.half &&
+                    ic.deleteSurroundingText(p.half.length, 0) &&
+                    ic.commitText(p.full, 1)
+                ) {
+                    p.half to p.full
+                } else null
+            } else null
+        }
+
+        startToolbar()
+        onPartial("OK")
+        assertEquals("OK", editor.toString())
+        // 模拟用户在常驻语音期间手动输入 "bug,"，并通知语音冻结前段 "OK"
+        handler.onManualTextCommitted()
+        editor.append("bug,")
+        pending = SmartPunctuation.PendingRevert(half = ",", full = "，")
+
+        onPartial("OK你好")
+        assertEquals("OKbug，你好", editor.toString())
+    }
+
+    @Test
+    fun `P0-03 宿主拒绝 partial composing 时定稿整句提交且不盲目回删宿主正文`() {
+        whenever(mockInputConnection.setComposingText(any(), anyInt())).thenReturn(false)
+        whenever(mockInputConnection.getTextBeforeCursor(anyInt(), anyInt())).thenReturn(null)
+        handler.startRecognition()
+        onPartial("你好")
+        handler.finishRecognition()
+        onResult("改写后的句子")
+
+        verify(mockInputConnection, never()).deleteSurroundingText(anyInt(), anyInt())
+        verify(mockInputConnection).commitText(eq("改写后的句子"), eq(1))
+    }
+
+    @Test
+    fun `P0-03 不可读宿主已接受 partial 后纠错时用 commitText 原子替换而非盲删`() {
+        whenever(mockInputConnection.getTextBeforeCursor(anyInt(), anyInt())).thenReturn(null)
+        handler.startRecognition()
+        onPartial("旧前缀")
+        handler.finishRecognition()
+        onResult("新结果")
+
+        verify(mockInputConnection, never()).deleteSurroundingText(anyInt(), anyInt())
+        verify(mockInputConnection).commitText(eq("新结果"), eq(1))
+    }
+
+    @Test
+    fun `P0-03 StreamingVoiceText 在宿主拒写时不推进已确认尾部`() {
+        val stream = StreamingVoiceText()
+        whenever(mockInputConnection.commitText(any(), anyInt())).thenReturn(false)
+        val rejected = stream.update(mockInputConnection, "你好")
+        assertEquals(VoiceWriteOutcome.REJECTED, rejected)
+        assertEquals("", stream.confirmedTail)
+
+        whenever(mockInputConnection.commitText(any(), anyInt())).thenReturn(true)
+        val accepted = stream.update(mockInputConnection, "你好")
+        assertEquals(VoiceWriteOutcome.LOCAL_ACCEPTED, accepted)
+        assertEquals("你好", stream.confirmedTail)
+    }
+
+    @Test
+    fun `P0-04 语音期间手动输入后撤销绝不回删手动正文，只撤后续新语音段`() {
+        startToolbar()
+        onPartial("第一句")
+        assertEquals("第一句", editor.toString())
+        handler.onManualTextCommitted()
+        editor.append("手打内容")
+        // 立刻撤销：所有权已被手动编辑截断，任何正文不得删除
+        handler.undoLastDictation()
+        assertEquals("第一句手打内容", editor.toString())
+
+        // 新的语音会话接着说一段，再撤销只删新语音段
+        startToolbar()
+        onPartial("新语音")
+        assertEquals("第一句手打内容新语音", editor.toString())
+        handler.undoLastDictation()
+        assertEquals("第一句手打内容", editor.toString())
+    }
+
+    @Test
+    fun `P0-05 宿主拒写或选区跳过时不签发本地写入回执且回执一次性消费`() {
+        whenever(mockInputConnection.commitText(any(), anyInt())).thenReturn(false)
+        handler.startRecognition()
+        handler.finishRecognition()
+        onResult("被拒绝的文本")
+        assertEquals(null, handler.consumeLocalWriteReceipt())
+
+        whenever(mockInputConnection.commitText(any(), anyInt())).thenReturn(true)
+        handler.startRecognition()
+        handler.finishRecognition()
+        onResult("成功写入")
+        val receipt = handler.consumeLocalWriteReceipt()
+        assertEquals(4, receipt?.textLength)
+        assertEquals(currentState.inputSessionId, receipt?.inputSessionId)
+        assertEquals(null, handler.consumeLocalWriteReceipt())
+    }
+
+    @Test
+    fun `B1 partial 成功但 final 补写被拒时必须撤销回执防止误发残缺文本`() {
+        editor.append("原文")
+        startToolbar()
+        onPartial("你好")
+        assertEquals("原文你好", editor.toString())
+        // 模拟定稿改词：删除旧尾文成功，但写入新词被宿主拒绝
+        org.mockito.kotlin.doReturn(false).whenever(mockInputConnection).commitText(eq("您好"), anyInt())
+        handler.finishRecognition()
+        onResult("您好")
+
+        assertEquals("原文", editor.toString())
+        assertEquals(null, handler.consumeLocalWriteReceipt())
+        assertEquals("您好", handler.lastUncommittedFinalText)
+    }
+
+    @Test
+    fun `B3 光标移到前文相同文本处后绝不冒充语音所有权覆盖非语音正文`() {
+        editor.append("你好abc")
+        var caret = editor.length
+        whenever(mockInputConnection.getExtractedText(any(), anyInt())).thenAnswer {
+            android.view.inputmethod.ExtractedText().apply {
+                startOffset = 0
+                selectionStart = caret
+                selectionEnd = caret
+                text = editor.toString()
+            }
+        }
+        whenever(mockInputConnection.getTextBeforeCursor(anyInt(), anyInt())).thenAnswer {
+            val n = it.getArgument<Int>(0)
+            editor.substring(maxOf(0, caret - n), caret)
+        }
+        whenever(mockInputConnection.commitText(any(), anyInt())).thenAnswer {
+            val s = it.getArgument<CharSequence>(0).toString()
+            editor.insert(caret, s)
+            caret += s.length
+            true
+        }
+        whenever(mockInputConnection.deleteSurroundingText(anyInt(), anyInt())).thenAnswer {
+            val n = it.getArgument<Int>(0)
+            val from = maxOf(0, caret - n)
+            editor.delete(from, caret)
+            caret = from
+            true
+        }
+        val stream = StreamingVoiceText()
+        stream.update(mockInputConnection, "你好")
+        assertEquals("你好abc你好", editor.toString())
+        // 用户把光标移到开头原有的 "你好" 之后
+        caret = 2
+        stream.update(mockInputConnection, "您好")
+        // 绝不能删改开头的 "你好"
+        assertEquals("你好abc你好", editor.toString())
+    }
+
+    @Test
+    fun `B4 撤销所有权校验绕过 TrackedInputConnection 缓存直读宿主防止误删宿主改写正文`() {
+        val baseEditor = StringBuilder("你好")
+        val baseIc = org.mockito.kotlin.mock<InputConnection>()
+        whenever(baseIc.getTextBeforeCursor(anyInt(), anyInt())).thenAnswer {
+            val n = it.getArgument<Int>(0)
+            baseEditor.substring(maxOf(0, baseEditor.length - n))
+        }
+        whenever(baseIc.commitText(any(), anyInt())).thenAnswer {
+            baseEditor.append(it.getArgument<CharSequence>(0))
+            true
+        }
+        whenever(baseIc.deleteSurroundingText(anyInt(), anyInt())).thenAnswer {
+            val n = it.getArgument<Int>(0)
+            baseEditor.setLength(maxOf(0, baseEditor.length - n))
+            true
+        }
+        whenever(baseIc.finishComposingText()).thenReturn(true)
+        // JVM 单测中 Android InputConnectionWrapper 桩不转发 super，显式构造携带 base 且返回过期缓存的 TrackedInputConnection。
+        val tracked = org.mockito.kotlin.mock<TrackedInputConnection>()
+        whenever(tracked.base).thenReturn(baseIc)
+        whenever(tracked.commitText(any(), anyInt())).thenAnswer {
+            baseIc.commitText(it.getArgument(0), it.getArgument(1))
+        }
+        whenever(tracked.deleteSurroundingText(anyInt(), anyInt())).thenAnswer {
+            baseIc.deleteSurroundingText(it.getArgument(0), it.getArgument(1))
+        }
+        whenever(tracked.finishComposingText()).thenAnswer { baseIc.finishComposingText() }
+        // 模拟缓存滞后：tracked 一直返回旧缓存 "你好世界"，即使真实宿主 baseEditor 已被改成 "你好别的"
+        whenever(tracked.getTextBeforeCursor(anyInt(), anyInt())).thenAnswer {
+            val n = it.getArgument<Int>(0)
+            "你好世界".takeLast(n)
+        }
+        val customHandler = VoiceRecognitionHandler(
+            context = mockContext,
+            onStateChanged = { currentState = it },
+            getState = { currentState },
+            getInputConnection = { tracked },
+            onVoiceComplete = { voiceCompleteCount++ },
+            managerFactory = { mockManager },
+            mainHandler = mockMainHandler,
+        )
+        customHandler.initialize()
+        val resCap = argumentCaptor<(String) -> Unit>()
+        val parCap = argumentCaptor<(String) -> Unit>()
+        val stCap = argumentCaptor<(RecognitionState) -> Unit>()
+        verify(mockManager, times(2)).setCallbacks(resCap.capture(), parCap.capture(), stCap.capture(), any(), any(), any())
+        currentState = currentState.copy(voiceSticky = true, isVoiceMode = true)
+        customHandler.startRecognition()
+        parCap.lastValue.invoke("世界")
+        assertEquals("你好世界", baseEditor.toString())
+        // 宿主静默改写末尾两字为等长 "别的"，tracked 缓存仍以为末尾是 "世界"
+        baseEditor.replace(2, 4, "别的")
+        customHandler.discardSession()
+        // 必须直读 baseIc 发现不匹配而放弃删除，保留 "你好别的"
+        assertEquals("你好别的", baseEditor.toString())
+    }
+
+    @Test
+    fun `B5 getSelectedText 为 null 但 ExtractedText 报非折叠选区时跳过流式写入`() {
+        whenever(mockInputConnection.getSelectedText(anyInt())).thenReturn(null)
+        whenever(mockInputConnection.getExtractedText(any(), anyInt())).thenReturn(
+            android.view.inputmethod.ExtractedText().apply {
+                startOffset = 0
+                selectionStart = 0
+                selectionEnd = 3
+                text = "选中字"
+            },
+        )
+        val stream = StreamingVoiceText()
+        val outcome = stream.update(mockInputConnection, "新语音")
+        assertEquals(VoiceWriteOutcome.SKIPPED, outcome)
+        verify(mockInputConnection, never()).commitText(any(), anyInt())
+    }
+
+    @Test
+    fun `M3 引擎丢弃前句保留后句后取消会话仍能完整撤销两句`() {
+        startToolbar()
+        onPartial("今天天气不错")
+        onPartial("今天天气不错 明天去打球")
+        assertEquals("今天天气不错 明天去打球", editor.toString())
+        onPartial("明天去打球")
+        assertEquals("今天天气不错 明天去打球", editor.toString())
+        handler.discardSession()
+        assertEquals("", editor.toString())
+    }
+
+    @Test
+    fun `M4 光标移到另一处全角逗号后取消不得错误恢复标点`() {
+        editor.append("bug,")
+        var caret = editor.length
+        whenever(mockInputConnection.getExtractedText(any(), anyInt())).thenAnswer {
+            android.view.inputmethod.ExtractedText().apply {
+                startOffset = 0
+                selectionStart = caret
+                selectionEnd = caret
+                text = editor.toString()
+            }
+        }
+        whenever(mockInputConnection.getTextBeforeCursor(anyInt(), anyInt())).thenAnswer {
+            val n = it.getArgument<Int>(0)
+            editor.substring(maxOf(0, caret - n), caret)
+        }
+        whenever(mockInputConnection.commitText(any(), anyInt())).thenAnswer {
+            val s = it.getArgument<CharSequence>(0).toString()
+            editor.insert(caret, s)
+            caret += s.length
+            true
+        }
+        whenever(mockInputConnection.deleteSurroundingText(anyInt(), anyInt())).thenAnswer {
+            val n = it.getArgument<Int>(0)
+            val from = maxOf(0, caret - n)
+            editor.delete(from, caret)
+            caret = from
+            true
+        }
+        var pending: SmartPunctuation.PendingRevert? = SmartPunctuation.PendingRevert(",", "，")
+        beforeHostVoiceWrite = { ic, text ->
+            val p = pending
+            if (p != null) {
+                pending = null
+                if (SmartPunctuation.startsWithHan(text) &&
+                    ic.getTextBeforeCursor(p.half.length, 0)?.toString() == p.half &&
+                    ic.deleteSurroundingText(p.half.length, 0) &&
+                    ic.commitText(p.full, 1)
+                ) p.half to p.full else null
+            } else null
+        }
+        startToolbar()
+        onPartial("修复")
+        assertEquals("bug，修复", editor.toString())
+        // 追加另一句带全角逗号的正文并把光标停在那个全角逗号后
+        editor.append("另一处，")
+        caret = editor.length
+        handler.discardSession()
+        // 另一处的全角逗号绝对不能被还原成半角逗号
+        assertEquals("bug，修复另一处，", editor.toString())
+    }
+
+    @Test
+    fun `B1 宿主改写尾部导致所有权丢失后同文 final 也必须撤销旧回执`() {
+        editor.append("草稿")
+        startToolbar()
+        onPartial("你好")
+        assertEquals("草稿你好", editor.toString())
+        // 宿主自行把末尾改为 "别的"
+        editor.replace(2, 4, "别的")
+        handler.finishRecognition()
+        onResult("你好")
+        assertEquals("草稿别的", editor.toString())
+        assertEquals(null, handler.consumeLocalWriteReceipt())
+    }
+
+    @Test
+    fun `B3 光标恰好移回写入前原坐标且前文同字时绝不误删原有前文`() {
+        editor.append("你好")
+        var caret = editor.length // 2
+        whenever(mockInputConnection.getExtractedText(any(), anyInt())).thenAnswer {
+            android.view.inputmethod.ExtractedText().apply {
+                startOffset = 0
+                selectionStart = caret
+                selectionEnd = caret
+                text = editor.toString()
+            }
+        }
+        whenever(mockInputConnection.getTextBeforeCursor(anyInt(), anyInt())).thenAnswer {
+            val n = it.getArgument<Int>(0)
+            editor.substring(maxOf(0, caret - n), caret)
+        }
+        whenever(mockInputConnection.commitText(any(), anyInt())).thenAnswer {
+            val s = it.getArgument<CharSequence>(0).toString()
+            editor.insert(caret, s)
+            caret += s.length
+            true
+        }
+        whenever(mockInputConnection.deleteSurroundingText(anyInt(), anyInt())).thenAnswer {
+            val n = it.getArgument<Int>(0)
+            val from = maxOf(0, caret - n)
+            editor.delete(from, caret)
+            caret = from
+            true
+        }
+        val stream = StreamingVoiceText()
+        stream.update(mockInputConnection, "你好")
+        assertEquals("你好你好", editor.toString())
+        assertEquals(4, caret)
+        // 用户把光标点回中间（恰好等于写入前坐标 2）
+        caret = 2
+        stream.update(mockInputConnection, "您好")
+        assertEquals("你好你好", editor.toString())
+    }
+
+    @Test
+    fun `M4 宿主不支持 getExtractedText 时首写失败并移到另一处全角逗号不得误还原`() {
+        editor.append("bug,")
+        whenever(mockInputConnection.getExtractedText(any(), anyInt())).thenReturn(null)
+        var pending: SmartPunctuation.PendingRevert? = SmartPunctuation.PendingRevert(",", "，")
+        beforeHostVoiceWrite = { ic, text ->
+            val p = pending
+            if (p != null) {
+                pending = null
+                if (SmartPunctuation.startsWithHan(text) &&
+                    ic.getTextBeforeCursor(p.half.length, 0)?.toString() == p.half &&
+                    ic.deleteSurroundingText(p.half.length, 0) &&
+                    ic.commitText(p.full, 1)
+                ) p.half to p.full else null
+            } else null
+        }
+        startToolbar()
+        // 标点回改成功但紧随其后的语音写入被宿主拒绝
+        org.mockito.kotlin.doReturn(false).whenever(mockInputConnection).commitText(eq("修复"), anyInt())
+        onPartial("修复")
+        assertEquals("bug，", editor.toString())
+        // 光标移到另一段以全角逗号结尾的正文后取消
+        editor.append("另一处，")
+        handler.discardSession()
+        assertEquals("bug，另一处，", editor.toString())
+    }
+
+    @Test
+    fun `M2 final 拒写保留待重试定稿并在用户触发重试后成功提交`() {
+        editor.append("原文")
+        startToolbar()
+        onPartial("你好")
+        org.mockito.kotlin.doReturn(false).whenever(mockInputConnection).commitText(eq("您好"), anyInt())
+        handler.finishRecognition()
+        onResult("您好")
+        assertEquals("您好", handler.lastUncommittedFinalText)
+        org.mockito.kotlin.doAnswer {
+            editor.append(it.getArgument<CharSequence>(0))
+            true
+        }.whenever(mockInputConnection).commitText(eq("您好"), anyInt())
+        assertTrue(handler.retryLastUncommittedFinal())
+        assertEquals("原文您好", editor.toString())
+        assertEquals(null, handler.lastUncommittedFinalText)
     }
 }

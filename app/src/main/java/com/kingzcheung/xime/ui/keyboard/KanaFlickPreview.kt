@@ -124,36 +124,6 @@ private fun kanaDirectionAlignment(direction: KanaFlickDirection): Alignment = w
     KanaFlickDirection.DOWN -> Alignment.BottomCenter
 }
 
-/** Optional quiet labels on the key itself; preview visibility remains independent. */
-@Composable
-internal fun KanaDirectionLabels(key: KanaFlickKey, color: Color, centerSize: Float, hintSize: Float) {
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val baseStyle = LocalTextStyle.current.copy(fontFamily = AppFonts.keyFontFamily)
-    BoxWithConstraints(Modifier.fillMaxSize().padding(2.dp), contentAlignment = Alignment.Center) {
-        val choices = KanaFlickDirection.entries.mapNotNull { direction -> key.choice(direction)?.let { direction to it } }
-        val sizes = choices.associate { (direction, choice) ->
-            val fontSp = if (direction == KanaFlickDirection.TAP) centerSize else hintSize
-            direction to measurer.measure(punctuationKeyLabel(choice.label),
-                style = baseStyle.copy(fontSize = fontSp.sp, lineHeight = (fontSp * 1.15f).sp),
-                maxLines = 1, softWrap = false).size
-        }
-        val center = sizes.getValue(KanaFlickDirection.TAP)
-        val verticalHints = maxOf(sizes[KanaFlickDirection.UP]?.height ?: 0, sizes[KanaFlickDirection.DOWN]?.height ?: 0)
-        val horizontalHints = maxOf(sizes[KanaFlickDirection.LEFT]?.width ?: 0, sizes[KanaFlickDirection.RIGHT]?.width ?: 0)
-        val fit = minOf(1f,
-            (with(density) { maxHeight.toPx() } - 2f).coerceAtLeast(1f) / (center.height + 2 * verticalHints).coerceAtLeast(1),
-            (with(density) { maxWidth.toPx() } - 2f).coerceAtLeast(1f) / (center.width + 2 * horizontalHints).coerceAtLeast(1))
-        for ((direction, choice) in choices) {
-            val fontSize = (if (direction == KanaFlickDirection.TAP) centerSize else hintSize) * fit
-            Text(punctuationKeyLabel(choice.label), color = if (direction == KanaFlickDirection.TAP) color else Color.Gray,
-                style = baseStyle.copy(fontSize = fontSize.sp, lineHeight = (fontSize * 1.15f).sp),
-                maxLines = 1, softWrap = false, modifier = Modifier.align(kanaDirectionAlignment(direction))
-                    .testTag("kana-key-hint:${key.center.romaji}:${direction.name}"))
-        }
-    }
-}
-
 /**
  * Highlight the pressed key's sector for the chosen direction: the key is split by its diagonals
  * (45° lines through the centre, the same rule the gesture uses), and the chosen triangle lights up.

@@ -179,11 +179,75 @@ class PluginAsrBackendAdapterTest {
     }
 
     @Test
+    fun `插件报错且本地兜底也为空静音时静默结束不弹误报提示`() {
+        val sink = Sink()
+        val local = FakeLocal(text = "   ")
+        val plugin = FakePlugin(error = "音频太短或未检测到语音")
+        val adapter = PluginAsrBackendAdapter("豆包语音", plugin, localFallback = { local },
+            onNotice = { sink.notices += it })
+        sink.bind(adapter)
+        adapter.start(InputLanguage.CHINESE)
+        adapter.processAudioChunk(ByteArray(320))
+        adapter.stop()
+        assertTrue(sink.results.isEmpty())
+        assertTrue(sink.errors.isEmpty())
+        assertTrue(sink.notices.isEmpty())
+        assertEquals(RecognitionState.IDLE, sink.states.last())
+    }
+
+    @Test
+    fun `包含有效人声时插件报错且本地也未出字必须透传真实错误`() {
+        val sink = Sink()
+        val local = FakeLocal(text = "   ")
+        val plugin = FakePlugin(error = "401 密钥无效")
+        val adapter = PluginAsrBackendAdapter("豆包语音", plugin, localFallback = { local },
+            onNotice = { sink.notices += it })
+        sink.bind(adapter)
+        adapter.start(InputLanguage.CHINESE)
+        // 构造 400ms 16kHz 16-bit PCM 有效人声波形（振幅 4000）
+        val voicedPcm = ByteArray(16_000 * 2 * 400 / 1000)
+        var i = 0
+        while (i + 1 < voicedPcm.size) {
+            val sample = if ((i / 2) % 32 < 16) 4000 else -4000
+            voicedPcm[i] = (sample and 0xFF).toByte()
+            voicedPcm[i + 1] = ((sample shr 8) and 0xFF).toByte()
+            i += 2
+        }
+        assertTrue(hasMeaningfulSpeechAudio(voicedPcm))
+        assertFalse(hasMeaningfulSpeechAudio(ByteArray(voicedPcm.size)))
+        adapter.processAudioChunk(voicedPcm)
+        adapter.stop()
+        assertTrue(sink.results.isEmpty())
+        assertTrue(sink.errors.single().contains("401 密钥无效"))
+        assertEquals(RecognitionState.ERROR, sink.states.last())
+    }
+
+    @Test
     fun `声明 languages any 的插件收到录音语言`() {
         val plugin = FakePlugin()
         val adapter = PluginAsrBackendAdapter("在线语音", plugin, batch)
         Sink().bind(adapter)
         adapter.start(InputLanguage.CANTONESE)
         assertEquals("yue", plugin.startedWith)
+    }
+
+    @Test
+    fun `声明 languages any 与 keepsPunctuation 的流式插件支持多语种续录且预览保留标点`() {
+        val streamingCaps = PluginCapabilities.SpeechCapabilities(
+            inputMode = "streaming",
+            supportsPartialResults = true,
+            keepsPunctuation = true,
+            anyLanguage = true,
+        )
+        val adapter = PluginAsrBackendAdapter("豆包语音", FakePlugin(), streamingCaps)
+        assertTrue(adapter.canContinueIn(InputLanguage.CHINESE))
+        assertTrue(adapter.canContinueIn(InputLanguage.ENGLISH))
+        assertFalse(adapter.canContinueIn(InputLanguage.UNSPECIFIED))
+        assertTrue(adapter.partialKeepsPunctuation)
+
+        val defaultAdapter = PluginAsrBackendAdapter("旧插件", FakePlugin())
+        assertFalse(defaultAdapter.canContinueIn(InputLanguage.CHINESE))
+        assertFalse(defaultAdapter.canContinueIn(InputLanguage.ENGLISH))
+        assertFalse(defaultAdapter.partialKeepsPunctuation)
     }
 }

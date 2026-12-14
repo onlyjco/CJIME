@@ -86,7 +86,6 @@ class FillSidesRenderTest {
     @Test fun filledSidesMatchCard() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         KeyboardThemes.initFromConfig(context)
-        SettingsPreferences.setRoundedKeyboardTop(context, true)
         SettingsPreferences.setRoundedKeyboardBottom(context, false)
         val themes = listOf("transparent_glass" to false, "transparent_glass" to true, "pure_black" to true,
             "soft_blue" to false, "sunset_gradient" to false, "olivcelso_desert" to false)

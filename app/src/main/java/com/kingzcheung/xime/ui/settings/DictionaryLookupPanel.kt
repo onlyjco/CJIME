@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.material3.TextButton
@@ -83,10 +84,35 @@ internal fun DictionaryLookupPanel() {
         LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
             if (searching) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 16.dp)) }
+            if (result == null && !searching) {
+                item {
+                    Text(
+                        "输入完整词条后点击「查」，直接核对该词在内置中英文词库、个人英文词库、导入词库和我的短语中的收录来源及对应编码。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                    )
+                }
+            }
             result?.let { (target, hits) ->
+                if (word.trim().isNotEmpty() && word.trim() != target) {
+                    item {
+                        Text(
+                            "输入已变更，点击右侧「查」重新检索（下方为「$target」的查询结果）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                        )
+                    }
+                }
                 if (hits.isEmpty()) item { DictionaryEmptyLine("词库里没有“$target”") }
                 itemsIndexed(hits) { row, hit ->
-                    SettingsGroupRow(row, hits.size) { SettingsListRow(hit.source, hit.codes.joinToString("；")) }
+                    SettingsGroupRow(row, hits.size) {
+                        SettingsListRow(
+                            title = "「${hit.word}」收录于 ${hit.source}",
+                            detail = "编码：${hit.codes.joinToString("；")}",
+                        )
+                    }
                 }
             }
         }

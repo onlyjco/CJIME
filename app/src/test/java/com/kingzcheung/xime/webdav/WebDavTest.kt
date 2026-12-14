@@ -56,6 +56,36 @@ class WebDavTest {
 
     @Test fun `backup file name sorts by time`() {
         val a = WebDavBackup.fileName(java.util.Date(0))
-        assertTrue(a.startsWith("CyIME备份-") && a.endsWith(".zip"))
+        assertTrue(a.startsWith("CJIME备份-") && a.endsWith(".zip"))
+        assertFalse(WebDavBackup.isAutoBackupName(a))
+        val auto = WebDavBackup.autoFileName(java.util.Date(0))
+        assertTrue(auto.startsWith("CJIME自动备份-") && auto.endsWith(".zip"))
+        assertTrue(WebDavBackup.isAutoBackupName(auto))
+    }
+
+    @Test fun `selectAutoBackupsToDelete prunes oldest auto backups and never touches manual backups`() {
+        val entries = listOf(
+            WebDavBackup.Entry("CJIME备份-2026-12-01-010000.zip", 100, 1000),
+            WebDavBackup.Entry("CJIME自动备份-2026-12-01-020000.zip", 100, 2000),
+            WebDavBackup.Entry("CJIME自动备份-2026-12-02-020000.zip", 100, 3000),
+            WebDavBackup.Entry("CJIME自动备份-2026-12-03-020000.zip", 100, 4000),
+            WebDavBackup.Entry("CJIME自动备份-2026-12-04-020000.zip", 100, 5000),
+            WebDavBackup.Entry("CJIME备份-2026-12-05-010000.zip", 100, 6000),
+        )
+        val toDelete = WebDavBackup.selectAutoBackupsToDelete(entries, keepCount = 2)
+        assertEquals(
+            listOf("CJIME自动备份-2026-12-02-020000.zip", "CJIME自动备份-2026-12-01-020000.zip"),
+            toDelete.map { it.name },
+        )
+        assertTrue(WebDavBackup.selectAutoBackupsToDelete(entries, keepCount = 0).isEmpty())
+        assertTrue(WebDavBackup.selectAutoBackupsToDelete(entries, keepCount = 5).isEmpty())
+    }
+
+    @Test fun `auto backup interval ids resolve cleanly`() {
+        assertEquals(WebDavAutoBackup.Interval.OFF, WebDavAutoBackup.Interval.fromId(null))
+        assertEquals(WebDavAutoBackup.Interval.OFF, WebDavAutoBackup.Interval.fromId("unknown"))
+        assertEquals(WebDavAutoBackup.Interval.DAILY, WebDavAutoBackup.Interval.fromId("daily"))
+        assertEquals(WebDavAutoBackup.Interval.EVERY_3_DAYS, WebDavAutoBackup.Interval.fromId("every_3_days"))
+        assertEquals(WebDavAutoBackup.Interval.WEEKLY, WebDavAutoBackup.Interval.fromId("weekly"))
     }
 }

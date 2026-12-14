@@ -14,11 +14,15 @@ class EmailSuffixesTest {
     }
 
     @Test
-    fun atWithoutMailboxNameIsAMentionNotAnEmail() {
-        assertEquals(emptyList<String>(), EmailSuffixes.suggestions("@"))
-        assertEquals(emptyList<String>(), EmailSuffixes.suggestions("hi @"))
-        assertEquals(emptyList<String>(), EmailSuffixes.suggestions("微博@"))
+    fun atEmptyOrAfterChineseAlsoOffersAllSuffixes() {
+        assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("@"))
+        assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("hi @"))
+        assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("微博@"))
+        assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("你好＠"))
+        assertEquals(listOf("qq.com"), EmailSuffixes.suggestions("@q"))
+        assertEquals(listOf("gmail.com"), EmailSuffixes.suggestions("你好@g"))
         assertEquals(emptyList<String>(), EmailSuffixes.suggestions("abc"))
+        assertEquals(emptyList<String>(), EmailSuffixes.suggestions("你好@张"))
         assertEquals(emptyList<String>(), EmailSuffixes.suggestions(null))
     }
 
@@ -47,7 +51,8 @@ class EmailSuffixesTest {
     fun fullWidthAtFromChineseSymbolPanelAlsoCounts() {
         assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("abc＠"))
         assertEquals(listOf("qq.com"), EmailSuffixes.suggestions("abc＠q"))
-        assertEquals(emptyList<String>(), EmailSuffixes.suggestions("微博＠"))
+        assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("微博＠"))
+        assertEquals("＠" to "@qq.com", EmailSuffixes.completion("微博＠", "qq.com"))
     }
 
     @Test
@@ -67,6 +72,12 @@ class EmailSuffixesTest {
         assertTrue(EmailSuffixes.continues("abc@", "1"))
         assertTrue(EmailSuffixes.continues("abc@qq", "."))
         assertTrue(EmailSuffixes.continues("abc＠g", "m"))
+        // 空打或中文后打 @ 时不拦截首字母（避免挡住 @钱 等中文输入），数字照常筛后缀。
+        assertFalse(EmailSuffixes.continues("@", "q"))
+        assertFalse(EmailSuffixes.continues("你好@", "g"))
+        assertTrue(EmailSuffixes.continues("@", "1"))
+        assertTrue(EmailSuffixes.continues("你好@", "1"))
+        assertTrue(EmailSuffixes.continues("@1", "6"))
         // 对不上任何后缀：这个键照常进拼音。
         assertFalse(EmailSuffixes.continues("abc@", "z"))
         assertFalse(EmailSuffixes.continues("abc@q", "x"))

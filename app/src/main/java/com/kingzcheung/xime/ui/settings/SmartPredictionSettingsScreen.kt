@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -267,26 +268,56 @@ fun SmartPredictionSettingsContent(
                 var assocLearning by remember { mutableStateOf(SettingsPreferences.isPersonalAssociationLearningEnabled(context)) }
                 var glideStats by remember { mutableStateOf(com.kingzcheung.xime.glide.PersonalGlideCalibration.stats(context.filesDir)) }
                 var assocStats by remember { mutableStateOf(com.kingzcheung.xime.association.PersonalAssociationBooster.stats(context.filesDir)) }
+                var tapStats by remember { mutableStateOf(com.kingzcheung.xime.keyboard.PersonalTapCalibration.stats(context.filesDir)) }
                 var tuningGlide by remember { mutableStateOf(false) }
                 var showResetDialog by remember { mutableStateOf(false) }
                 var showReportDialog by remember { mutableStateOf(false) }
                 var reportText by remember { mutableStateOf("") }
                 val tuneScope = rememberCoroutineScope()
+                val importSelfLearnLauncher = rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    tuneScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val res = runCatching {
+                            context.contentResolver.openInputStream(uri)?.use { stream ->
+                                com.kingzcheung.xime.glide.PersonalGlideCalibration.importFullBackupZip(context.filesDir, stream).getOrThrow()
+                            } ?: error("无法读取所选文件")
+                        }
+                        val g = com.kingzcheung.xime.glide.PersonalGlideCalibration.stats(context.filesDir)
+                        val a = com.kingzcheung.xime.association.PersonalAssociationBooster.stats(context.filesDir)
+                        val t = com.kingzcheung.xime.keyboard.PersonalTapCalibration.stats(context.filesDir)
+                        val updatedReport = com.kingzcheung.xime.glide.PersonalGlideCalibration.buildDiagnosticReport(context.filesDir)
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            glideStats = g
+                            assocStats = a
+                            tapStats = t
+                            if (showReportDialog) reportText = updatedReport
+                            val msg = res.fold(
+                                onSuccess = { "已导入自学习备份（${it.fileCount} 份数据 / ${it.recordCount} 条记录）" },
+                                onFailure = { "导入失败：${it.message ?: "未知错误"}" },
+                            )
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
 
                 SettingsSection(title = "自学习校准与诊断", content = {
                     if (glidePrefs.personalChineseGlideLearning || assocLearning) {
                         SettingsItem(
                             Icons.TwoTone.Spellcheck,
-                            "查看 / 导出自学习校准数据",
-                            "滑行 ${glideStats.calibratedKeys} 键 / 混淆 ${glideStats.confusionCount} 组 / 联想 ${assocStats.boostCount} 强化 / ${assocStats.penaltyCount} 降权",
+                            "查看 / 导入导出自学习校准数据",
+                            "滑行 ${glideStats.calibratedKeys} 键 / 点按 ${tapStats.calibratedKeys} 键 / 联想 ${assocStats.boostCount} 强化 / ${assocStats.penaltyCount} 降权",
                             onClick = {
                                 tuneScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                     val report = com.kingzcheung.xime.glide.PersonalGlideCalibration.buildDiagnosticReport(context.filesDir)
                                     val g = com.kingzcheung.xime.glide.PersonalGlideCalibration.stats(context.filesDir)
                                     val a = com.kingzcheung.xime.association.PersonalAssociationBooster.stats(context.filesDir)
+                                    val t = com.kingzcheung.xime.keyboard.PersonalTapCalibration.stats(context.filesDir)
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                         glideStats = g
                                         assocStats = a
+                                        tapStats = t
                                         reportText = report
                                         showReportDialog = true
                                     }
@@ -396,51 +427,58 @@ fun SmartPredictionSettingsContent(
                                                 }
                                             }
                                         },
-                                    ) { Text("导出完整备份 (.zip)") }
+                                    ) { Text("导出备份 (.zip)") }
                                     OutlinedButton(
                                         modifier = Modifier.weight(1f),
                                         onClick = {
-                                            tuneScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
-                                                    .format(java.util.Date())
-                                                val tmp = java.io.File(context.cacheDir, "cjime-glide-sanitized-$stamp.jsonl.gz")
-                                                val summary = com.kingzcheung.xime.glide.PersonalGlideCalibration
-                                                    .exportSanitizedSamplesJsonlGz(context.filesDir, tmp)
-                                                if (summary.recordCount == 0) {
-                                                    tmp.delete()
-                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                        android.widget.Toast.makeText(
-                                                            context,
-                                                            "暂无可导出的滑行轨迹样本（先多滑几句再导出）",
-                                                            android.widget.Toast.LENGTH_LONG,
-                                                        ).show()
-                                                    }
-                                                    return@launch
-                                                }
-                                                val res = com.kingzcheung.xime.settings.RimeExportManager
-                                                    .exportPreparedFile(context, tmp, "application/gzip")
+                                            importSelfLearnLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                                        },
+                                    ) { Text("导入备份 (.zip)") }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        tuneScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                                                .format(java.util.Date())
+                                            val tmp = java.io.File(context.cacheDir, "cjime-glide-sanitized-$stamp.jsonl.gz")
+                                            val summary = com.kingzcheung.xime.glide.PersonalGlideCalibration
+                                                .exportSanitizedSamplesJsonlGz(context.filesDir, tmp)
+                                            if (summary.recordCount == 0) {
+                                                tmp.delete()
                                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                    val err = res.exceptionOrNull()
-                                                    if (res.isSuccess) {
-                                                        android.widget.Toast.makeText(
-                                                            context,
-                                                            "已导出脱敏轨迹 ${summary.recordCount} 条（不含汉字原文）至「下载/${res.getOrNull()?.fileName}」",
-                                                            android.widget.Toast.LENGTH_LONG,
-                                                        ).show()
-                                                    } else if (err is com.kingzcheung.xime.settings.ExportSaveException) {
-                                                        com.kingzcheung.xime.settings.RimeExportManager.shareSingleFile(context, err.kept)
-                                                    } else {
-                                                        android.widget.Toast.makeText(
-                                                            context,
-                                                            "导出失败：${err?.message ?: "未知错误"}",
-                                                            android.widget.Toast.LENGTH_LONG,
-                                                        ).show()
-                                                    }
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "暂无可导出的滑行轨迹样本（先多滑几句再导出）",
+                                                        android.widget.Toast.LENGTH_LONG,
+                                                    ).show()
+                                                }
+                                                return@launch
+                                            }
+                                            val res = com.kingzcheung.xime.settings.RimeExportManager
+                                                .exportPreparedFile(context, tmp, "application/gzip")
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                val err = res.exceptionOrNull()
+                                                if (res.isSuccess) {
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "已导出脱敏轨迹 ${summary.recordCount} 条（不含汉字原文）至「下载/${res.getOrNull()?.fileName}」",
+                                                        android.widget.Toast.LENGTH_LONG,
+                                                    ).show()
+                                                } else if (err is com.kingzcheung.xime.settings.ExportSaveException) {
+                                                    com.kingzcheung.xime.settings.RimeExportManager.shareSingleFile(context, err.kept)
+                                                } else {
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "导出失败：${err?.message ?: "未知错误"}",
+                                                        android.widget.Toast.LENGTH_LONG,
+                                                    ).show()
                                                 }
                                             }
-                                        },
-                                    ) { Text("导出脱敏样本") }
-                                }
+                                        }
+                                    },
+                                ) { Text("导出脱敏轨迹样本 (.jsonl.gz)") }
                             }
                         },
                         confirmButton = {
@@ -467,8 +505,10 @@ fun SmartPredictionSettingsContent(
                                 showResetDialog = false
                                 com.kingzcheung.xime.glide.PersonalGlideCalibration.clear(context.filesDir)
                                 com.kingzcheung.xime.association.PersonalAssociationBooster.clear(context.filesDir)
+                                com.kingzcheung.xime.keyboard.PersonalTapCalibration.clear(context.filesDir)
                                 glideStats = com.kingzcheung.xime.glide.PersonalGlideCalibration.stats(context.filesDir)
                                 assocStats = com.kingzcheung.xime.association.PersonalAssociationBooster.stats(context.filesDir)
+                                tapStats = com.kingzcheung.xime.keyboard.PersonalTapCalibration.stats(context.filesDir)
                             }) { Text("清空") }
                         },
                         dismissButton = { TextButton(onClick = { showResetDialog = false }) { Text("取消") } },

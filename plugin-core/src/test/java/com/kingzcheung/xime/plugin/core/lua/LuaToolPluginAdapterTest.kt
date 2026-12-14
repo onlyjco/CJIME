@@ -187,6 +187,20 @@ class LuaToolPluginAdapterTest {
         assertEquals("7", runtime.call("_lastItem").tojstring())
     }
 
+    @Test(expected = Exception::class)
+    fun `B7 Lua onPanelAction 运行期异常必须向上抛出而非静默吞掉`() {
+        val dir = writeScript(
+            """
+            local plugin = {}
+            function plugin.getPanelState() return { items = { { id = "1", text = "旧结果" } } } end
+            function plugin.onPanelAction(actionId) error("boom") end
+            return plugin
+            """.trimIndent()
+        )
+        val adapter = createAdapter(dir)
+        adapter.onPanelAction("generate")
+    }
+
     @Test
     fun `getPanelState ui 节点解析为统一 UiNode 模型`() {
         val dir = writeScript(

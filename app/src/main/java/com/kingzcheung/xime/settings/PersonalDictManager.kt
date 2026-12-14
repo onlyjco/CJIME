@@ -351,6 +351,8 @@ object PersonalDictManager {
 
     /** 双拼方案的短语副本名，后面接方案 id（含九键、14 键、自建布局版本的后缀）。 */
     private const val DOUBLE_PINYIN_PHRASE_PREFIX = "custom_phrase_sp_"
+    /** 非内置 14 键合并布局（自建合并键、17/18 键）的短语副本名前缀，按编码指纹隔离。 */
+    private const val MERGED_PHRASE_PREFIX = "custom_phrase_m_"
 
     /** 方案顶层 custom_phrase 块自带非空 dictionary：不是 Rime 常见的「dictionary: ""＋user_dict」用户短语表。 */
     internal fun hasOwnPhraseDictionary(schemaText: String): Boolean {
@@ -378,21 +380,51 @@ object PersonalDictManager {
 
     /** 我们自己生成、可以换绑的短语表；方案自带的专用短语表（如小鹤的 custom_phrase_double）不算。 */
     private fun isGeneratedPhraseDict(name: String) = name == "custom_phrase" ||
-        PhraseKeys.entries.any { it.dictName == name } || name.startsWith(DOUBLE_PINYIN_PHRASE_PREFIX)
+        PhraseKeys.entries.any { it.dictName == name } ||
+        name.startsWith(DOUBLE_PINYIN_PHRASE_PREFIX) ||
+        name.startsWith(MERGED_PHRASE_PREFIX)
 
     /** 一个键盘自己的短语副本：表名，以及一条短语编码在这个键盘上实际打出的编码。 */
     internal class KeyedPhrases(val dictName: String, val codes: (String) -> List<String>)
 
+    private fun mergedPhraseEncoder(
+        spec: MergedKeySpec,
+        uppercaseAmbiguous: Boolean,
+    ): (String) -> List<String> = { code ->
+        val letters = code.lowercase().filterNot { it == ' ' || it == '\'' }
+        if (letters.isEmpty() || letters.any { it !in 'a'..'z' && it !in '0'..'9' }) emptyList()
+        else listOfNotNull(
+            spec.encodeTapTokens(letters, uppercaseAmbiguous = uppercaseAmbiguous, allowDigits = true),
+            letters,
+        ).distinct()
+    }
+
     /**
-     * 这个方案要不要短语副本：九键、14 键按 [PhraseKeys] 换码；双拼（含九键、14 键双拼）先把全拼编码换成
-     * 这套双拼的编码（b站 填 bzhan，小鹤里打 bvj），原编码也留着（用户本来就填双拼码时照样能打）。
+     * 这个方案要不要短语副本：九键、14 键、自建合并键与 17/18 键按统一编码协议换码；
+     * 双拼（含九键、14 键与自建合并键双拼）先把全拼编码换成这套双拼的编码（b站 填 bzhan，小鹤里打 bvj），
+     * 原编码也留着（用户本来就填双拼码时照样能打）。
      */
     internal fun keyedPhrases(schemaId: String, doublePinyin: DoublePinyinScheme?): KeyedPhrases? {
-        val keys = PhraseKeys.of(schemaId)
-        if (doublePinyin == null) return keys?.let { KeyedPhrases(it.dictName, it::codes) }
+        val encoding = InputEncodingResolver.resolve(schemaId)
+        val phraseMapper: Pair<String, (String) -> List<String>>? = when {
+            encoding.layout.kind == LayoutKind.T9 -> PhraseKeys.T9.dictName to PhraseKeys.T9::codes
+            encoding.isMergedKeyProtocol && encoding.mergedSpec.coversAllLatinLetters -> {
+                val spec = encoding.mergedSpec
+                val upper = encoding.protocol == InputEncodingProtocol.UPPER_AMBIGUOUS
+                val dictName = if (upper && spec.fingerprint == MergedKeySpec.BUILTIN_14.fingerprint) {
+                    PhraseKeys.MERGED14.dictName
+                } else {
+                    val suffix = if (upper) spec.shortId else "${spec.shortId}_l"
+                    "$MERGED_PHRASE_PREFIX$suffix"
+                }
+                dictName to mergedPhraseEncoder(spec, uppercaseAmbiguous = upper)
+            }
+            else -> null
+        }
+        if (doublePinyin == null) return phraseMapper?.let { (name, fn) -> KeyedPhrases(name, fn) }
         return KeyedPhrases("$DOUBLE_PINYIN_PHRASE_PREFIX$schemaId") { code ->
             val typed = listOf(code) + doublePinyinCodes(doublePinyin, code)
-            (if (keys == null) typed else typed.flatMap(keys::codes)).distinct()
+            (if (phraseMapper == null) typed else typed.flatMap(phraseMapper.second)).distinct()
         }
     }
 

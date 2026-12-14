@@ -56,6 +56,8 @@ internal object EnglishPhrases {
             PersonalDictManager.parseStableDbEntries(file.readText(Charsets.UTF_8))
         }.getOrDefault(emptyList()).filter { e ->
             e.code.isNotEmpty() && e.code.all(::isCodeLetter) && com.kingzcheung.xime.settings.PhraseLineBreaks.STORED !in e.word
+        }.map { e ->
+            e.copy(word = com.kingzcheung.xime.settings.PhraseLineBreaks.typed(e.word))
         }
         cache = stamp to entries
         return entries

@@ -57,6 +57,7 @@ private fun Modifier.swallowDeadHorizontalDrag(rightDead: () -> Boolean, leftDea
 internal fun <T> KeyboardPanelGrid(
     items: List<T>, isLandscape: Boolean, textColor: Color, pagerTag: String,
     modifier: Modifier = Modifier, compactCards: Boolean = false, preferSinglePage: Boolean = false,
+    fadeColor: Color = Color.Unspecified,
     content: @Composable (T, Modifier) -> Unit,
 ) {
     if (items.isEmpty()) return
@@ -139,15 +140,17 @@ internal fun <T> KeyboardPanelGrid(
                 leftDead = { !pagerState.canScrollForward }))) {
         Column(Modifier.align(Alignment.Center).width(gridWidth).height(gridHeight),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            HorizontalPager(pagerState, pageSpacing = spacing, userScrollEnabled = inlineEditor?.dragging == null,
-                modifier = Modifier.fillMaxWidth().weight(1f).wheelPages(pagerState).testTag(pagerTag)) { page ->
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(spacing)) {
-                    repeat(rows) { row ->
-                        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(spacing)) {
-                            repeat(columns) { column ->
-                                val cellModifier = Modifier.weight(1f).fillMaxHeight()
-                                val item = pages[page].getOrNull(row * columns + column)
-                                if (item == null) Spacer(cellModifier) else content(item, cellModifier)
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                HorizontalPager(pagerState, pageSpacing = spacing, userScrollEnabled = inlineEditor?.dragging == null,
+                    modifier = Modifier.fillMaxSize().wheelPages(pagerState).testTag(pagerTag)) { page ->
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(spacing)) {
+                        repeat(rows) { row ->
+                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                                repeat(columns) { column ->
+                                    val cellModifier = Modifier.weight(1f).fillMaxHeight()
+                                    val item = pages[page].getOrNull(row * columns + column)
+                                    if (item == null) Spacer(cellModifier) else content(item, cellModifier)
+                                }
                             }
                         }
                     }

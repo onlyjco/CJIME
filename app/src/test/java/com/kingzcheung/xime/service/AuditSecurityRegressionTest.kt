@@ -179,6 +179,37 @@ class AuditSecurityRegressionTest {
     }
 
     @Test
+    fun `favorites suspending draft edit merges duplicate and preserves pin atomically`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("clipboard_favorites", Context.MODE_PRIVATE).edit().clear().commit()
+        val store = ClipboardFavoriteStore.getInstance(context)
+        store.reload()
+        store.removeCards(store.items.value)
+
+        assertEquals(
+            com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult.SAVED,
+            store.addTextDraft("常用一", "cy1"),
+        )
+        assertEquals(
+            com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult.SAVED,
+            store.addTextDraft("常用二", "cy2"),
+        )
+        val firstCard = store.items.value.first { (it as ClipboardCard.Text).item.text == "常用一" } as ClipboardCard.Text
+        val secondCard = store.items.value.first { (it as ClipboardCard.Text).item.text == "常用二" } as ClipboardCard.Text
+        store.setPinnedKeys(setOf(firstCard.key))
+
+        assertEquals(
+            com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult.SAVED,
+            store.updateTextDraft(secondCard.item.id, "常用一", "merged"),
+        )
+        assertEquals(1, store.items.value.size)
+        assertTrue(secondCard.key in store.pinnedKeys.value)
+        store.reload()
+        assertEquals(1, store.items.value.size)
+        assertTrue(secondCard.key in store.pinnedKeys.value)
+    }
+
+    @Test
     fun `voice container ACTION_CANCEL clears pending action without firing undo or search`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         var state = InputUIState(isVoiceMode = true, voiceSticky = false)

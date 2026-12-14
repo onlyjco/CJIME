@@ -33,11 +33,33 @@ internal class KeyboardUndockFollow {
     /** 最外层节点的窗口位置，把它收到的本地坐标换成窗口坐标。 */
     internal var trackerOrigin = Offset.Zero
 
+    /** 当前跟手手势代次，每次 start 自增，防止旧手势或重叠注册误触发/重复触发。 */
+    var generation: Long = 0L
+        private set
+
+    private var finishToken: Any? = null
+    private var finishedGeneration: Long = -1L
+
     /** 悬浮卡片登记的松手动作：按最后的手指位置保存。 */
     internal var onFinish: (() -> Unit)? = null
 
+    /** 以稳定 token 登记松手回调，避免普通悬浮容器与调节覆盖层切换瞬间互相覆盖或误清。 */
+    internal fun registerFinish(token: Any, action: () -> Unit) {
+        finishToken = token
+        onFinish = action
+    }
+
+    /** 仅当仍由当前 token 持有回调时才清理，防止晚到的 onDispose 清掉新容器刚注册的回调。 */
+    internal fun unregisterFinish(token: Any) {
+        if (finishToken === token) {
+            finishToken = null
+            onFinish = null
+        }
+    }
+
     /** [fingerInWindow] 为空时由 [undockFollowTracker] 在这个事件的最后一轮补上。 */
     fun start(id: PointerId, fingerInWindow: Offset?) {
+        generation += 1L
         pointerId = id
         finger = fingerInWindow
     }
@@ -47,6 +69,14 @@ internal class KeyboardUndockFollow {
     }
 
     internal fun finish() {
+        val activeGeneration = generation
+        if (pointerId == null && finger == null) return
+        if (finishedGeneration == activeGeneration && activeGeneration > 0L) {
+            pointerId = null
+            finger = null
+            return
+        }
+        finishedGeneration = activeGeneration
         pointerId = null
         onFinish?.invoke()
         finger = null

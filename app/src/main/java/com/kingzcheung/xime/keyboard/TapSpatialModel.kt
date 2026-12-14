@@ -16,6 +16,11 @@ data class TapKeySample(
     val typedKey: Char,
     /** 邻键 -> 量化空间代价 0..100（对应 0.00..1.00 最终对数分惩罚）。 */
     val neighborCosts: Map<Char, Int>,
+    /** 相对物理键帽几何中心的归一化偏移（单位：键宽/键高），供长期指腹偏移校准使用。 */
+    val rawDxRatio: Float = 0f,
+    val rawDyRatio: Float = 0f,
+    val hasRawOffset: Boolean = false,
+    val bucket: String = "p",
 )
 
 object TapSpatialModel {
@@ -40,6 +45,8 @@ object TapSpatialModel {
         tapX: Float,
         tapY: Float,
         layout: Map<Char, LetterKeyRect>,
+        personalOffsets: Map<Char, Pair<Float, Float>> = emptyMap(),
+        bucket: String = "p",
     ): TapKeySample? {
         val key = typedKey.lowercaseChar()
         if (key !in 'a'..'z' || !tapX.isFinite() || !tapY.isFinite()) return null
@@ -52,16 +59,22 @@ object TapSpatialModel {
             return null
         }
 
-        val cx0 = rect0.x + rect0.width * 0.5f
-        val cy0 = rect0.y + rect0.height * 0.5f
+        val geomCx0 = rect0.x + rect0.width * 0.5f
+        val geomCy0 = rect0.y + rect0.height * 0.5f
+        val rawDxRatio = ((tapX - geomCx0) / rect0.width).coerceIn(-0.55f, 0.55f)
+        val rawDyRatio = ((tapY - geomCy0) / rect0.height).coerceIn(-0.55f, 0.55f)
+
+        val off0 = personalOffsets[key]
+        val cx0 = geomCx0 + (off0?.first?.coerceIn(-0.25f, 0.25f) ?: 0f) * rect0.width
+        val cy0 = geomCy0 + (off0?.second?.coerceIn(-0.25f, 0.25f) ?: 0f) * rect0.height
         val candidates = ArrayList<Pair<Char, Float>>(8)
         for ((other, rectB) in layout) {
             if (other == key || other !in 'a'..'z' || !isValidRect(rectB)) continue
             val avgW = (rect0.width + rectB.width) * 0.5f
             val avgH = (rect0.height + rectB.height) * 0.5f
-            val cxB = rectB.x + rectB.width * 0.5f
-            val cyB = rectB.y + rectB.height * 0.5f
-            val normDist = hypot((cxB - cx0) / avgW, (cyB - cy0) / avgH)
+            val geomCxB = rectB.x + rectB.width * 0.5f
+            val geomCyB = rectB.y + rectB.height * 0.5f
+            val normDist = hypot((geomCxB - geomCx0) / avgW, (geomCyB - geomCy0) / avgH)
             if (normDist in 0.01f..NEIGHBOR_RADIUS) {
                 candidates.add(other to normDist)
             }
@@ -78,8 +91,9 @@ object TapSpatialModel {
             val avgH = (rect0.height + rectB.height) * 0.5
             val sigmaX = SIGMA_X_RATIO * avgW
             val sigmaY = SIGMA_Y_RATIO * avgH
-            val cxB = rectB.x + rectB.width * 0.5
-            val cyB = rectB.y + rectB.height * 0.5
+            val offB = personalOffsets[other]
+            val cxB = rectB.x + rectB.width * (0.5 + (offB?.first?.coerceIn(-0.25f, 0.25f) ?: 0f).toDouble())
+            val cyB = rectB.y + rectB.height * (0.5 + (offB?.second?.coerceIn(-0.25f, 0.25f) ?: 0f).toDouble())
 
             val dx0 = (tapX.toDouble() - cx0.toDouble()) / sigmaX
             val dy0 = (tapY.toDouble() - cy0.toDouble()) / sigmaY
@@ -94,7 +108,14 @@ object TapSpatialModel {
             val quantized = (clamped * MAX_QUANTIZED_COST).roundToInt().coerceIn(0, MAX_QUANTIZED_COST)
             costs[other] = quantized
         }
-        return TapKeySample(key, costs)
+        return TapKeySample(
+            typedKey = key,
+            neighborCosts = costs,
+            rawDxRatio = rawDxRatio,
+            rawDyRatio = rawDyRatio,
+            hasRawOffset = true,
+            bucket = bucket,
+        )
     }
 
     private fun isValidRect(rect: LetterKeyRect): Boolean =
@@ -148,6 +169,13 @@ class TapSpatialBuffer {
     fun currentRawInput(): String = rawInput
 
     fun slotAt(index: Int): TapKeySample? = slots.getOrNull(index)
+
+    /** 导出当前与 rawInput 字节严格对齐的有效触点样本，供确认上屏后更新本机长期指腹偏移。 */
+    fun snapshotRawSamples(): List<TapKeySample> =
+        slots.mapIndexedNotNull { idx, sample ->
+            if (sample != null && sample.hasRawOffset && idx < rawInput.length &&
+                rawInput[idx].lowercaseChar() == sample.typedKey) sample else null
+        }
 
     /**
      * 在 `process_key` 之前调用：基于当前引擎确认过的 [currentInput] 预测追加 [ch] 后的 raw input，

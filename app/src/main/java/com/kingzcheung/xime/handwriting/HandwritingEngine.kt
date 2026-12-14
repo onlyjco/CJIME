@@ -49,8 +49,13 @@ object HandwritingEngine {
      * [release] 不拿这把锁：它在主线程调用，不能等后台加载。
      */
     private val loadLock = Any()
+    /** 仅保护本地引用与代次的瞬时切换（不持锁做 IPC），使 [release] 绝不阻塞主线程。 */
+    private val stateLock = Any()
+    private val releaseExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "HandwritingRelease").apply { isDaemon = true }
+    }
 
-    /** 每次 [release] 加一：加载途中被 release 的那次加载作废，不把已经放掉的 client 标成可用。 */
+    /** 每次 [release] 或新初始化加一：旧加载与旧延迟卸载任务据此互不误伤。 */
     @Volatile
     private var generation = 0
 
@@ -79,7 +84,6 @@ object HandwritingEngine {
     private fun initializeLocked(context: Context, language: InputLanguage): Boolean {
         if (initialized && inferenceClient?.isBound() == true) return true
         val startedAt = SystemClock.elapsedRealtime()
-        val token = generation
 
         val ctx = context.applicationContext
         val modelDir = ModelStorage.getModelDir(ctx, "ochwpro")
@@ -96,15 +100,23 @@ object HandwritingEngine {
 
         try {
             val client = InferenceClient(ctx)
+            val previous: InferenceClient?
+            val token: Int
+            synchronized(stateLock) {
+                token = ++generation
+                previous = inferenceClient
+                inferenceClient = client
+                appContext = ctx
+            }
             // 先释放旧 client 的绑定，避免重复 initialize 泄漏 ServiceConnection
-            inferenceClient?.unbind()
-            inferenceClient = client
-            appContext = ctx
+            previous?.unbind()
             client.onDisconnected = {
                 // 进程被回收后系统 AUTO_CREATE 自动重启只恢复 binder，模型不会自己回来：
                 // 仅软重置本地"已加载"标志（不 unbind，保留自动重启），下次落笔由
                 // ensureEngineReady 检测到未初始化后重载，避免"重启抢先→静默空结果"
-                initialized = false
+                synchronized(stateLock) {
+                    if (inferenceClient === client) initialized = false
+                }
             }
 
             // 调用方均在后台线程（键盘 LaunchedEffect(IO)/切方案 Thread），runBlocking 桥接 IPC
@@ -126,12 +138,18 @@ object HandwritingEngine {
                 return false
             }
             // 加载途中键盘收起、换了方案等已经 release：这个 client 不再是当前的，放掉，不标成已加载
-            if (token != generation || inferenceClient !== client) {
+            val accepted = synchronized(stateLock) {
+                if (token != generation || inferenceClient !== client) {
+                    false
+                } else {
+                    initialized = true
+                    true
+                }
+            }
+            if (!accepted) {
                 client.unbind()
                 return false
             }
-
-            initialized = true
             val tookMs = SystemClock.elapsedRealtime() - startedAt
             Log.i(TAG, "Handwriting engine initialized via IPC: ${modelFile.name} ms=$tookMs")
             // 记进日志文件：横屏游戏里「迟迟不出字」时能看出是不是在等加载（PC 拉日志对照）
@@ -258,16 +276,30 @@ object HandwritingEngine {
     }
 
     fun release() {
-        generation++
-        if (!initialized && inferenceClient == null) return
-        initialized = false
-        inferenceClient?.apply {
-            try {
-                runBlocking { unloadModel(InferenceClient.MODEL_HANDWRITING) }
-            } catch (_: Exception) {
-            }
-            unbind()
+        val detached: InferenceClient?
+        val token: Int
+        synchronized(stateLock) {
+            token = ++generation
+            if (!initialized && inferenceClient == null) return
+            initialized = false
+            detached = inferenceClient
+            inferenceClient = null
         }
-        inferenceClient = null
+        if (detached != null) {
+            releaseExecutor.execute {
+                try {
+                    if (generation == token) {
+                        synchronized(loadLock) {
+                            if (generation == token) {
+                                runBlocking { detached.unloadModel(InferenceClient.MODEL_HANDWRITING) }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    runCatching { detached.unbind() }
+                }
+            }
+        }
     }
 }

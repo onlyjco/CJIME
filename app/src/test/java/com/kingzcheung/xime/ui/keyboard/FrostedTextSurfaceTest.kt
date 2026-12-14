@@ -58,4 +58,31 @@ class FrostedTextSurfaceTest {
         assertEquals(original.preeditBackgroundColor, result.preeditBackgroundColor)
         assertEquals(surface.shadow, result.textShadow)
     }
+
+    @Test fun explicitCustomCandidateColorsArePreservedUnderFrostedGlass() {
+        val lightSurface = Color(0xFFF2F2F2)
+        val pureRed = Color(0xFFFF0000)
+        val brightGreen = Color(0xFF00E676)
+        val preserved = resolveFrostedTextSurface(
+            background = lightSurface,
+            text = brightGreen,
+            selectedText = pureRed,
+            accent = Color(0xFF888888),
+            preserveTextColor = true,
+            preserveSelectedTextColor = true,
+        )
+        assertEquals(brightGreen, preserved.text)
+        assertEquals(pureRed, preserved.selectedText)
+
+        // 未显式自定义时仍保留对比度兜底纠偏。
+        val defaultProtected = resolveFrostedTextSurface(
+            background = lightSurface,
+            text = brightGreen,
+            selectedText = pureRed,
+            accent = Color(0xFF888888),
+            preserveTextColor = false,
+            preserveSelectedTextColor = false,
+        )
+        assertTrue(defaultProtected.selectedText.red < pureRed.red)
+    }
 }

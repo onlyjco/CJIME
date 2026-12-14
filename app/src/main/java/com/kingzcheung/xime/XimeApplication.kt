@@ -90,13 +90,6 @@ class XimeApplication : Application(), ImageLoaderFactory {
         com.kingzcheung.xime.update.AppUpdater.init(this)
         com.kingzcheung.xime.ui.theme.VisualStyles.current = SettingsPreferences.getVisualStyle(this)
         com.kingzcheung.xime.ui.theme.KeyShapes.current = SettingsPreferences.getKeyShape(this)
-        com.kingzcheung.xime.ui.theme.IconAppearance.reload(this)
-        try {
-            com.kingzcheung.xime.ui.theme.LauncherIcons.apply(this, com.kingzcheung.xime.ui.theme.IconAppearance.effective)
-        } catch (e: RuntimeException) {
-            // A launcher failure must not prevent typing. The explicit settings action reports it too.
-            FileLogger.e(TAG, "Unable to synchronize launcher icon", e)
-        }
         AppFonts.initialize(this)
 
         val isDebug = BuildConfig.DEBUG
@@ -161,12 +154,12 @@ class XimeApplication : Application(), ImageLoaderFactory {
         SettingsPreferences.defaultKeyboardTheme = KeysConfigHelper.loadDefaultThemeId(this)
         SettingsPreferences.defaultDarkMode = KeysConfigHelper.loadDefaultDarkMode(this)
         SettingsPreferences.applyForkThemeDefaults(this)
-        SettingsPreferences.migrateSttUseLocalOnce(this)
 
         // 初始化模型运行时（内存管理 + 生命周期）
         ModelRuntime.attach(this)
 
         com.kingzcheung.xime.model.DefaultModelInstaller.start(this)
+        com.kingzcheung.xime.webdav.WebDavAutoBackup.syncSchedule(this)
         preInitializeRimeEngine()
     }
     

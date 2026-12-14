@@ -15,6 +15,9 @@ object CtrlShortcuts {
         'r' to "刷新", 'p' to "打印", 'b' to "加粗", 'i' to "斜体",
     )
 
+    /** 默认自带 Ctrl 触发的字母集合（去掉在 Android 手机上基本无效的 S/N/O/P，仍可在「展开其他 Ctrl+字母」中手动选用）。 */
+    private val defaultLetters = setOf('a', 'c', 'x', 'v', 'z', 'y', 'f', 'r', 't', 'w', 'b', 'i')
+
     fun label(letter: Char): String? = labels[letter.lowercaseChar()]
 
     /** SharedPreferences 键名：保存所有按键的统一 Ctrl 快捷动作覆盖（每行 "keyId\taction"）。 */
@@ -58,6 +61,7 @@ object CtrlShortcuts {
         "cut" -> "ctrl:x"
         "paste" -> "ctrl:v"
         "undo" -> "ctrl:z"
+        "redo" -> "ctrl:y"
         else -> binding
     }
 
@@ -108,15 +112,16 @@ object CtrlShortcuts {
         }.joinToString(",")
 
     /**
-     * 全选、复制、剪切、粘贴不发模拟按键，走编辑面板同一条输入框自带动作（返回编辑面板的动作名）。
-     * 11-02 用户反馈：荣耀 Magic8 的微信收到模拟的 Ctrl+A 不全选，只在光标处留一个空选择框，杀掉微信才消失；
-     * 编辑面板的全选在同一个输入框里正常。其他字母仍发 Ctrl+字母，由应用自己处理。
+     * 全选、复制、剪切、粘贴、重做不发裸字母按键，走编辑面板同一条输入框动作：
+     * - A/C/X/V 走 performContextMenuAction + 兜底，避开部分机型微信对裸 Ctrl+A 异常；
+     * - Y（重做）在 Android 原生输入框认 Ctrl+Shift+Z 而非 Ctrl+Y，统一走 redo（Ctrl+Shift+Z）。
      */
     fun editingAction(letter: Char): String? = when (letter.lowercaseChar()) {
         'a' -> "select_all"
         'c' -> "copy"
         'x' -> "cut"
         'v' -> "paste"
+        'y' -> "redo"
         else -> null
     }
 
@@ -206,7 +211,7 @@ object CtrlShortcuts {
             val letter = defaultT9Letters[keyId[3]] ?: 'a'
             "ctrl:$letter"
         }
-        keyId.length == 1 && keyId[0].lowercaseChar() in labels -> "ctrl:${keyId[0].lowercaseChar()}"
+        keyId.length == 1 && keyId[0].lowercaseChar() in defaultLetters -> "ctrl:${keyId[0].lowercaseChar()}"
         else -> ACTION_NONE
     }
 

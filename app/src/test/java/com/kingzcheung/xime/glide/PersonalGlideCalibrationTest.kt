@@ -417,4 +417,71 @@ class PersonalGlideCalibrationTest {
         )
         assertTrue(letterWidth.hasCustomLetterWidth)
     }
+
+    @Test
+    fun glidePhraseFilterRejectsSingleCharAndEnglishAndCleansLegacyFileOnLoad() {
+        assertFalse(PersonalGlideCalibration.isEligibleGlidePhrase("de", "的"))
+        assertFalse(PersonalGlideCalibration.isEligibleGlidePhrase("pro", "pro"))
+        assertFalse(PersonalGlideCalibration.isEligibleGlidePhrase("ultra", "Ultra"))
+        assertFalse(PersonalGlideCalibration.isEligibleGlidePhrase("ai", "AI手机"))
+        assertTrue(PersonalGlideCalibration.isEligibleGlidePhrase("wmjb", "我们今天"))
+
+        val dir = Files.createTempDirectory("personal_glide_phrase_clean_").toFile()
+        try {
+            val now = System.currentTimeMillis()
+            File(dir, "personal_glide_phrases.tsv").writeText(
+                "double_pinyin_shoudao\tde\t的\t781\t$now\n" +
+                    "double_pinyin_shoudao\tpro\tpro\t267\t$now\n" +
+                    "double_pinyin_shoudao\twmjb\t我们今天\t12\t$now\n",
+                Charsets.UTF_8,
+            )
+            PersonalGlideCalibration.reload(dir)
+            assertEquals(1, PersonalGlideCalibration.stats(dir).phraseCount)
+            assertEquals("我们今天", PersonalGlideCalibration.phraseTextOf(dir, "double_pinyin_shoudao", "wmjb"))
+            assertEquals(null, PersonalGlideCalibration.phraseTextOf(dir, "double_pinyin_shoudao", "de"))
+            assertEquals(null, PersonalGlideCalibration.phraseTextOf(dir, "double_pinyin_shoudao", "pro"))
+        } finally {
+            PersonalGlideCalibration.clear(dir)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun selfLearnBackupZipRoundTripsGlideAssocAndTapCalibration() {
+        val code = "wmjb"
+        val (xs, ys, ts) = trace(code)
+        PersonalGlideCalibration.noteDispatched(901L, flypy.id, "p", keyboard, xs, ys, ts, code)
+        PersonalGlideCalibration.onCommitted(tempDir, 901L, flypy.id, code, "我们今天")
+        com.kingzcheung.xime.association.PersonalAssociationBooster.recordContinuation(tempDir, "我们", "今天")
+        val tapSamples = List(6) {
+            com.kingzcheung.xime.keyboard.TapKeySample(
+                typedKey = 'h',
+                neighborCosts = mapOf('j' to 40),
+                rawDxRatio = 0.18f,
+                rawDyRatio = -0.05f,
+                hasRawOffset = true,
+                bucket = "p",
+            )
+        }
+        com.kingzcheung.xime.keyboard.PersonalTapCalibration.recordConfirmedTaps(tempDir, tapSamples)
+
+        val zipFile = File(tempDir, "self-learn.zip")
+        val exported = PersonalGlideCalibration.exportFullBackupZip(tempDir, zipFile)
+        assertTrue(exported.fileCount >= 4)
+
+        val restoreDir = Files.createTempDirectory("personal_glide_restore_").toFile()
+        try {
+            val imported = zipFile.inputStream().use { PersonalGlideCalibration.importFullBackupZip(restoreDir, it) }
+            assertTrue(imported.isSuccess)
+            assertEquals("我们今天", PersonalGlideCalibration.phraseTextOf(restoreDir, flypy.id, code))
+            assertTrue(com.kingzcheung.xime.association.PersonalAssociationBooster.stats(restoreDir).boostCount >= 1)
+            assertEquals(1, com.kingzcheung.xime.keyboard.PersonalTapCalibration.stats(restoreDir).calibratedKeys)
+            assertTrue(com.kingzcheung.xime.keyboard.PersonalTapCalibration.snapshotOffsets("p").containsKey('h'))
+        } finally {
+            PersonalGlideCalibration.clear(restoreDir)
+            com.kingzcheung.xime.association.PersonalAssociationBooster.clear(restoreDir)
+            com.kingzcheung.xime.keyboard.PersonalTapCalibration.clear(restoreDir)
+            restoreDir.deleteRecursively()
+        }
+    }
 }

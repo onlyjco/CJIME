@@ -139,7 +139,8 @@ fun MenuBar(
         modifier.fillMaxWidth().onGloballyPositioned {
             inlineEditor?.menuArea = it.boundsInRoot()
         }.keyboardPanelBackground(state.backgroundColor),
-        preferSinglePage = true) { item, cellModifier ->
+        preferSinglePage = true,
+        fadeColor = state.backgroundColor) { item, cellModifier ->
         MenuItemButton(item, state.keyBgColor, textColor,
             cellModifier.testTag("menu-item:${item.id}"), isLandscape)
     }

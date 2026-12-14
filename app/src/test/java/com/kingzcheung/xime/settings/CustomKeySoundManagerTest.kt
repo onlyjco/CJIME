@@ -129,4 +129,56 @@ class CustomKeySoundManagerTest {
         assertEquals("青轴 3", CustomKeySoundManager.uniquePackName("青轴", listOf("青轴", "青轴 2")))
         assertEquals("pack_a__b", CustomKeySoundManager.sanitizePackId("pack/a..b"))
     }
+
+    @Test
+    fun normalizeSoundKeyIdMapsCommonAliasesAndCustomKeys() {
+        assertEquals("a", CustomKeySoundManager.normalizeSoundKeyId("A"))
+        assertEquals("delete", CustomKeySoundManager.normalizeSoundKeyId("backspace"))
+        assertEquals("enter", CustomKeySoundManager.normalizeSoundKeyId("return"))
+        assertEquals("language", CustomKeySoundManager.normalizeSoundKeyId("ime_switch"))
+        assertEquals("comma", CustomKeySoundManager.normalizeSoundKeyId("，"))
+        assertEquals("period", CustomKeySoundManager.normalizeSoundKeyId("。"))
+        assertEquals("stroke_h", CustomKeySoundManager.normalizeSoundKeyId("一"))
+        assertEquals("qw", CustomKeySoundManager.normalizeSoundKeyId("QW"))
+        assertEquals("numrow_1", CustomKeySoundManager.normalizeSoundKeyId("numrow_1"))
+    }
+
+    @Test
+    fun buildPackZipBytesAndReadZipPackageContentsRoundTripManifestAndDedupAudio() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("cjime_sound_pkg_test_").toFile()
+        try {
+            val wav = "RIFF\u0024\u0000\u0000\u0000WAVEfmt ".toByteArray(Charsets.ISO_8859_1)
+            val audioName = CustomKeySoundManager.contentAudioFileName(wav, "wav")
+            val audioFile = java.io.File(tempRoot, audioName).apply { writeBytes(wav) }
+            val slots = mapOf(
+                CustomKeySoundSlot.STANDARD to CustomKeySoundSlotInfo(
+                    slot = CustomKeySoundSlot.STANDARD,
+                    fileName = audioName,
+                    displayName = "default.wav",
+                    sizeBytes = wav.size.toLong(),
+                    durationMs = 80L,
+                ),
+            )
+            val keySounds = mapOf(
+                "a" to CustomKeySoundEntry(audioName, "key_a.wav", wav.size.toLong(), 80L),
+                "enter" to CustomKeySoundEntry(audioName, "key_enter.wav", wav.size.toLong(), 80L),
+            )
+            val zipBytes = CustomKeySoundManager.buildPackZipBytes(
+                packName = "测试全键音效包",
+                slots = slots,
+                keySounds = keySounds,
+                resolveFile = { if (it == audioName) audioFile else null },
+            )
+            val parsed = CustomKeySoundManager.readZipPackageContents(zipBytes)
+            assertTrue(!parsed.manifestJson.isNullOrBlank())
+            assertEquals(1, parsed.audioEntries.size) // 同一音频去重只打包一份
+            assertEquals(audioName, parsed.audioEntries.first().first)
+            val manifest = org.json.JSONObject(parsed.manifestJson!!)
+            assertEquals("测试全键音效包", manifest.getString("name"))
+            assertEquals(audioName, manifest.getJSONObject("keySounds").getJSONObject("a").getString("file"))
+            assertEquals(audioName, manifest.getJSONObject("keySounds").getJSONObject("enter").getString("file"))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }

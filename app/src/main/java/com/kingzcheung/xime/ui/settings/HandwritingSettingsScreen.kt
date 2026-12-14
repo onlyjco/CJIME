@@ -1,5 +1,7 @@
 package com.kingzcheung.xime.ui.settings
 
+import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -53,25 +55,17 @@ fun HandwritingSettingsContent(
     val context = LocalContext.current
     val saved = rememberKeyboardInputPreferences()
     var settings by remember(saved) { mutableStateOf(saved) }
-    Scaffold(
+    KeyboardSettingsScaffold(
+        title = "手写",
+        onBack = onBack,
+        preview = true,
         modifier = Modifier.testTag("handwriting-settings"),
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            TopAppBar(
-                title = { Text("手写", modifier = Modifier.settingsSearchTitleAnchor("手写")) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-            )
-        },
-    ) { padding ->
+    ) { scaffoldModifier ->
         Column(
-            Modifier
+            scaffoldModifier
                 .fillMaxSize()
-                .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + LocalKeyboardPreviewInset.current),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             SettingsSection(title = "手写", content = {
@@ -83,7 +77,10 @@ fun HandwritingSettingsContent(
                             value = settings.handwritingPauseSeconds,
                             modifier = Modifier.testTag("handwriting-pause-slider"),
                             onValueChange = { settings = settings.copy(handwritingPauseSeconds = normalizeHandwritingPause(it)) },
-                            onValueChangeFinished = { settings.save(context) },
+                            onValueChangeFinished = {
+                                val target = settings.handwritingPauseSeconds
+                                settings = KeyboardInputPreferences.update(context) { copy(handwritingPauseSeconds = target) }
+                            },
                             valueRange = 0.1f..2.5f,
                             steps = 23,
                         )
@@ -100,8 +97,7 @@ fun HandwritingSettingsContent(
                             colors = settingsSwitchColors(),
                             modifier = Modifier.testTag("handwriting-recognize-while-writing"),
                             onCheckedChange = {
-                                settings = settings.copy(handwritingRecognizeWhileWriting = it)
-                                settings.save(context)
+                                settings = KeyboardInputPreferences.update(context) { copy(handwritingRecognizeWhileWriting = it) }
                             },
                         )
                     }
@@ -122,14 +118,14 @@ fun HandwritingSettingsContent(
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clickable { settings = settings.copy(formulaDelimiter = option); settings.save(context) }
+                                    .clickable { settings = KeyboardInputPreferences.update(context) { copy(formulaDelimiter = option) } }
                                     .padding(vertical = 4.dp)
                                     .testTag("formula-delimiter:${option.name}"),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 RadioButton(
                                     selected = settings.formulaDelimiter == option,
-                                    onClick = { settings = settings.copy(formulaDelimiter = option); settings.save(context) },
+                                    onClick = { settings = KeyboardInputPreferences.update(context) { copy(formulaDelimiter = option) } },
                                 )
                                 Text(option.label)
                             }

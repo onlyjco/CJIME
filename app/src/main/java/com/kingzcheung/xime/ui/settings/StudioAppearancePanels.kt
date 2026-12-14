@@ -1,5 +1,7 @@
 package com.kingzcheung.xime.ui.settings
 
+import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,7 +23,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -30,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.settings.ImportedStudioFont
@@ -42,6 +51,7 @@ import com.kingzcheung.xime.settings.StudioSkinImageManager
 import com.kingzcheung.xime.settings.StudioSkinImagesConfig
 import com.kingzcheung.xime.settings.StudioTypographyConfig
 import com.kingzcheung.xime.settings.rememberStudioSkinImage
+import com.kingzcheung.xime.ui.keyboard.drawStudioAnimatedSkin
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.theme.KeyboardColorScheme
 import kotlinx.coroutines.Dispatchers
@@ -57,17 +67,15 @@ internal enum class PaletteColorSlot(
 ) {
     KEYBOARD_BG("键盘与底栏", "键盘底色"),
     BOTTOM_BAR_BG("键盘与底栏", "底部留白区"),
-    CANDIDATE_BAR_BG("候选与输入框", "候选栏底色"),
-    INPUT_BOX_BG("候选与输入框", "预编辑/输入框底"),
-    INPUT_BOX_TEXT("候选与输入框", "预编辑/输入框字", includeAlpha = false),
-    CANDIDATE_TEXT("候选与输入框", "候选普通词", includeAlpha = false),
-    CANDIDATE_SELECTED("候选与输入框", "候选首选词", includeAlpha = false),
-    ACCENT("候选与输入框", "强调与光标色", includeAlpha = false),
+    CANDIDATE_BAR_BG("候选与强调色", "候选栏底色"),
+    CANDIDATE_TEXT("候选与强调色", "候选普通词"),
+    CANDIDATE_SELECTED("候选与强调色", "候选首选词"),
+    ACCENT("候选与强调色", "强调与光标色"),
     KEY_BG("按键与功能键", "普通按键底"),
-    KEY_TEXT("按键与功能键", "按键主字色", includeAlpha = false),
+    KEY_TEXT("按键与功能键", "按键主字色"),
     KEY_SUB_TEXT("按键与功能键", "角标/副字色"),
     FUNCTION_BG("按键与功能键", "功能键底色"),
-    FUNCTION_TEXT("按键与功能键", "功能键字/图标", includeAlpha = false),
+    FUNCTION_TEXT("按键与功能键", "功能键字/图标"),
     ENTER_BG("按键与功能键", "回车/发送键底"),
 }
 
@@ -75,8 +83,6 @@ internal fun StudioPaletteOverride.valueOf(slot: PaletteColorSlot): Int? = when 
     PaletteColorSlot.KEYBOARD_BG -> keyboardBgArgb
     PaletteColorSlot.BOTTOM_BAR_BG -> bottomBarBgArgb
     PaletteColorSlot.CANDIDATE_BAR_BG -> candidateBarBgArgb
-    PaletteColorSlot.INPUT_BOX_BG -> inputBoxBgArgb
-    PaletteColorSlot.INPUT_BOX_TEXT -> inputBoxTextArgb
     PaletteColorSlot.CANDIDATE_TEXT -> candidateTextArgb
     PaletteColorSlot.CANDIDATE_SELECTED -> candidateSelectedTextArgb
     PaletteColorSlot.ACCENT -> accentArgb
@@ -92,8 +98,6 @@ internal fun StudioPaletteOverride.withSlot(slot: PaletteColorSlot, argb: Int?):
     PaletteColorSlot.KEYBOARD_BG -> copy(keyboardBgArgb = argb)
     PaletteColorSlot.BOTTOM_BAR_BG -> copy(bottomBarBgArgb = argb)
     PaletteColorSlot.CANDIDATE_BAR_BG -> copy(candidateBarBgArgb = argb)
-    PaletteColorSlot.INPUT_BOX_BG -> copy(inputBoxBgArgb = argb)
-    PaletteColorSlot.INPUT_BOX_TEXT -> copy(inputBoxTextArgb = argb)
     PaletteColorSlot.CANDIDATE_TEXT -> copy(candidateTextArgb = argb)
     PaletteColorSlot.CANDIDATE_SELECTED -> copy(candidateSelectedTextArgb = argb)
     PaletteColorSlot.ACCENT -> copy(accentArgb = argb)
@@ -110,8 +114,6 @@ internal fun fallbackArgbForSlot(slot: PaletteColorSlot, scheme: KeyboardColorSc
         PaletteColorSlot.KEYBOARD_BG -> if (isDark) scheme.keyboardBgDark else scheme.keyboardBgLight
         PaletteColorSlot.BOTTOM_BAR_BG -> if (isDark) scheme.keyboardBgDark else scheme.keyboardBgLight
         PaletteColorSlot.CANDIDATE_BAR_BG -> if (isDark) scheme.candidateBarBgDark else scheme.candidateBarBgLight
-        PaletteColorSlot.INPUT_BOX_BG -> if (isDark) scheme.keyBgDark else scheme.keyBgLight
-        PaletteColorSlot.INPUT_BOX_TEXT -> if (isDark) scheme.keyTextColorDark else scheme.keyTextColorLight
         PaletteColorSlot.CANDIDATE_TEXT -> if (isDark) scheme.candidateTextColorDark else scheme.candidateTextColorLight
         PaletteColorSlot.CANDIDATE_SELECTED -> if (isDark) scheme.candidateSelectedTextColorDark else scheme.candidateSelectedTextColorLight
         PaletteColorSlot.ACCENT -> if (isDark) scheme.accentDark else scheme.accentLight
@@ -128,7 +130,7 @@ internal fun fallbackArgbForSlot(slot: PaletteColorSlot, scheme: KeyboardColorSc
 }
 
 /**
- * 全自由 HSVA 滑块调色板面板：浅/深两套分开编辑，覆盖键盘、底栏、候选、预编辑/输入框与全部按键类别。
+ * 全自由 HSVA 滑块调色板面板：浅/深两套分开编辑，覆盖键盘、底栏、候选、强调色与全部按键类别。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -144,49 +146,6 @@ internal fun StudioFullColorPalettePanel(
     var selectedSlotName by rememberSaveable(initialSlot.name) { mutableStateOf(initialSlot.name) }
     val activeSlot = slots.firstOrNull { it.name == selectedSlotName } ?: slots.first()
     val palette = customStyle.rawPaletteFor(editDark)
-
-    if (PaletteColorSlot.KEY_BG in slots) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(
-                1.dp,
-                if (customStyle.transparentKeys) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-            ),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        KeyCustomStyleStore.save(context, customStyle.withTransparentKeys(!customStyle.transparentKeys))
-                    }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        "无按键边框（透明键帽）",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        "一键将所有按键底色透明度归零并隐藏框线，单键自定义配色或贴图仍优先保留",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = customStyle.transparentKeys,
-                    onCheckedChange = { enabled ->
-                        KeyCustomStyleStore.save(context, customStyle.withTransparentKeys(enabled))
-                    },
-                )
-            }
-        }
-    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -255,32 +214,31 @@ internal fun StudioFullColorPalettePanel(
     val currentSkins = customStyle.skinsFor(editDark)
     val isBgSlot = activeSlot == PaletteColorSlot.KEY_BG || activeSlot == PaletteColorSlot.FUNCTION_BG || activeSlot == PaletteColorSlot.ENTER_BG
     val isTextSlot = activeSlot == PaletteColorSlot.KEY_TEXT || activeSlot == PaletteColorSlot.FUNCTION_TEXT
-    val affectedIds: Set<String> = when (activeSlot) {
-        PaletteColorSlot.KEY_BG, PaletteColorSlot.KEY_TEXT ->
-            KeyCustomStyleConfig.ALL_LETTER_IDS.toSet() + KeyCustomStyleConfig.GROUP_LETTER_SKIN_ID
-        PaletteColorSlot.FUNCTION_BG, PaletteColorSlot.FUNCTION_TEXT ->
-            KeyCustomStyleConfig.ALL_FUNCTION_IDS.toSet() + KeyCustomStyleConfig.GROUP_FUNCTION_SKIN_ID
-        PaletteColorSlot.ENTER_BG -> setOf("enter")
-        else -> emptySet()
+    val functionSkinIds = KeyCustomStyleConfig.ALL_FUNCTION_IDS.toSet() +
+        KeyCustomStyleConfig.EXTRA_FUNCTION_IDS +
+        KeyCustomStyleConfig.GROUP_FUNCTION_SKIN_ID
+    fun matchesActiveSlot(storageKey: String): Boolean {
+        val bare = storageKey.substringAfterLast(':')
+        return when (activeSlot) {
+            PaletteColorSlot.KEY_BG, PaletteColorSlot.KEY_TEXT -> bare !in functionSkinIds
+            PaletteColorSlot.FUNCTION_BG, PaletteColorSlot.FUNCTION_TEXT -> bare in functionSkinIds
+            PaletteColorSlot.ENTER_BG -> bare == "enter"
+            else -> false
+        }
     }
-    val maskedSkinKeys = if (isBgSlot) {
-        currentSkins.filter { (k, s) -> k in affectedIds && (s.bgColorArgb != null || s.bgAlpha != null) }.keys
+    val maskedSkinKeys = if (isBgSlot && !customStyle.isUnifiedKeyOverlayActive(editDark)) {
+        currentSkins.filter { (k, s) -> matchesActiveSlot(k) && (s.bgColorArgb != null || s.bgAlpha != null) }.keys
     } else if (isTextSlot) {
-        currentSkins.filter { (k, s) -> k in affectedIds && s.textColorArgb != null }.keys
+        currentSkins.filter { (k, s) -> matchesActiveSlot(k) && s.textColorArgb != null }.keys
     } else emptySet()
-    val maskedByImage = isBgSlot && when (activeSlot) {
-        PaletteColorSlot.KEY_BG -> customStyle.skinImages.letterKeyImageFile != null
-        PaletteColorSlot.FUNCTION_BG -> customStyle.skinImages.functionKeyImageFile != null
-        PaletteColorSlot.ENTER_BG -> customStyle.skinImages.enterKeyImageFile != null
-        else -> false
-    }
+    val maskedByUnifiedOverlay = isBgSlot && customStyle.isUnifiedKeyOverlayActive(editDark)
     val maskedByTransparent = isBgSlot && customStyle.transparentKeys
-    if (maskedSkinKeys.isNotEmpty() || maskedByImage || maskedByTransparent) {
+    if (maskedSkinKeys.isNotEmpty() || maskedByUnifiedOverlay || maskedByTransparent) {
         val reasons = buildList {
+            if (maskedByUnifiedOverlay) add("整图覆盖按键皮肤")
             if (maskedByTransparent) add("透明键帽")
-            if (maskedByImage) add("全局按键贴图")
             if (maskedSkinKeys.isNotEmpty()) {
-                val visibleCount = maskedSkinKeys.count { !it.startsWith("_group_") }
+                val visibleCount = maskedSkinKeys.count { !it.substringAfterLast(':').startsWith("_group_") }
                 add(if (visibleCount > 0) "${visibleCount} 个单键独立皮肤" else "整组按键皮肤")
             }
         }
@@ -300,6 +258,17 @@ internal fun StudioFullColorPalettePanel(
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (maskedByUnifiedOverlay) {
+                        OutlinedButton(
+                            onClick = {
+                                KeyCustomStyleStore.save(
+                                    context,
+                                    customStyle.withSkinImages { it.copy(unifiedKeyOverlayEnabled = false) },
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) { Text("关闭整图覆盖", fontSize = 12.sp) }
+                    }
                     if (maskedByTransparent) {
                         OutlinedButton(
                             onClick = { KeyCustomStyleStore.save(context, customStyle.withTransparentKeys(false)) },
@@ -322,6 +291,42 @@ internal fun StudioFullColorPalettePanel(
                         ) { Text(if (isBgSlot) "清除单键背景覆盖" else "清除单键文字色覆盖", fontSize = 12.sp) }
                     }
                 }
+            }
+        }
+    }
+
+    // 彩色字体默认保留字体原色时，若用户正在调对应文字色槽，弹出清晰提示并提供一键切换入口。
+    val activeSlotColorFontPreserve = !customStyle.activeTypography().overrideColorFont && when (activeSlot) {
+        PaletteColorSlot.KEY_TEXT, PaletteColorSlot.FUNCTION_TEXT -> AppFonts.keyFontIsColor
+        PaletteColorSlot.KEY_SUB_TEXT -> AppFonts.keyLabelFontIsColor
+        PaletteColorSlot.CANDIDATE_TEXT, PaletteColorSlot.CANDIDATE_SELECTED -> AppFonts.candidateFontIsColor
+        else -> false
+    }
+    if (activeSlotColorFontPreserve) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    "当前使用彩色字体，默认保留字体原色；如需用此处自定义的${activeSlot.label}强行染色，请开启「自定义颜色覆盖」。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+                OutlinedButton(
+                    onClick = {
+                        KeyCustomStyleStore.save(
+                            context,
+                            customStyle.withTypography { it.copy(overrideColorFont = true) },
+                        )
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) { Text("开启彩色字体颜色覆盖", fontSize = 12.sp) }
             }
         }
     }
@@ -430,22 +435,6 @@ internal fun StudioTypographyAndFontPanel(
         }
     }
 
-    ScrollableRowWithHint {
-        listOf(
-            "global" to ("全局统一" + (typo.globalFontFile?.let { "（已设）" } ?: "")),
-            "key" to ("仅按键" + (typo.keyFontFile?.let { "（已设）" } ?: "")),
-            "keyLabel" to ("字根 / 角标" + (typo.keyLabelFontFile?.let { "（已设）" } ?: "")),
-            "candidate" to ("仅候选词" + (typo.candidateFontFile?.let { "（已设）" } ?: "")),
-            "comment" to ("拆字 / 注释" + (typo.commentFontFile?.let { "（已设）" } ?: "")),
-        ).forEach { (slot, label) ->
-            SettingsChoiceChip(
-                selected = fontTargetSlot == slot,
-                onClick = { fontTargetSlot = slot },
-                label = label,
-            )
-        }
-    }
-
     val activeSlotFile = when (fontTargetSlot) {
         "key" -> typo.keyFontFile
         "keyLabel" -> typo.keyLabelFontFile
@@ -453,6 +442,11 @@ internal fun StudioTypographyAndFontPanel(
         "comment" -> typo.commentFontFile
         else -> typo.globalFontFile
     }
+    val hasAnyFontAssigned = typo.globalFontFile != null ||
+        typo.keyFontFile != null ||
+        typo.keyLabelFontFile != null ||
+        typo.candidateFontFile != null ||
+        typo.commentFontFile != null
 
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -460,7 +454,30 @@ internal fun StudioTypographyAndFontPanel(
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (importedFonts.isNotEmpty() || hasAnyFontAssigned) {
+                Text(
+                    "字体应用部位（仅影响下方字体分配）",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    listOf(
+                        "global" to ("全局统一" + (typo.globalFontFile?.let { "（已设）" } ?: "")),
+                        "key" to ("仅按键" + (typo.keyFontFile?.let { "（已设）" } ?: "")),
+                        "keyLabel" to ("字根 / 角标" + (typo.keyLabelFontFile?.let { "（已设）" } ?: "")),
+                        "candidate" to ("仅候选词" + (typo.candidateFontFile?.let { "（已设）" } ?: "")),
+                        "comment" to ("拆字 / 注释" + (typo.commentFontFile?.let { "（已设）" } ?: "")),
+                    ).forEach { (slot, label) ->
+                        SettingsChoiceChip(
+                            selected = fontTargetSlot == slot,
+                            onClick = { fontTargetSlot = slot },
+                            label = label,
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -527,12 +544,32 @@ internal fun StudioTypographyAndFontPanel(
                     ) {
                         RadioButton(selected = selected, onClick = null)
                         Column(Modifier.weight(1f)) {
-                            Text(
-                                if (font.isRimeFont) "${font.displayName} [Rime 方案]" else font.displayName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    if (font.isRimeFont) "${font.displayName} [Rime 方案]" else font.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (font.isColorFont) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    ) {
+                                        Text(
+                                            "彩色字体",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 "${font.fileName.removePrefix(StudioFontManager.RIME_FONT_PREFIX)} (${font.formattedSize})",
                                 style = MaterialTheme.typography.labelSmall,
@@ -544,17 +581,33 @@ internal fun StudioTypographyAndFontPanel(
                         if (!font.isRimeFont) {
                             IconButton(
                                 onClick = {
+                                    // 先保存清除全部角色引用（含嵌入/悬浮预编辑字体），再删除字体文件，避免悬空引用。
+                                    val next = customStyle
+                                        .withTypography { cur ->
+                                            cur.copy(
+                                                globalFontFile = cur.globalFontFile?.takeUnless { it == font.fileName },
+                                                keyFontFile = cur.keyFontFile?.takeUnless { it == font.fileName },
+                                                keyLabelFontFile = cur.keyLabelFontFile?.takeUnless { it == font.fileName },
+                                                candidateFontFile = cur.candidateFontFile?.takeUnless { it == font.fileName },
+                                                commentFontFile = cur.commentFontFile?.takeUnless { it == font.fileName },
+                                            )
+                                        }
+                                        .withDockedPreedit { cur ->
+                                            cur.copy(fontFile = cur.fontFile?.takeUnless { it == font.fileName })
+                                        }
+                                        .withFloatingPreedit { cur ->
+                                            cur.copy(fontFile = cur.fontFile?.takeUnless { it == font.fileName })
+                                        }
+                                    KeyCustomStyleStore.save(context, next)
+                                    val active = next.activeTypography()
+                                    AppFonts.setStudioFontOverride(
+                                        keyFontFile = active.resolvedKeyFont(),
+                                        candidateFontFile = active.resolvedCandidateFont(),
+                                        commentFontFile = active.resolvedCommentFont(),
+                                        keyLabelFontFile = active.resolvedKeyLabelFont(),
+                                    )
                                     StudioFontManager.deleteFont(context, font.fileName)
                                     fontListTick++
-                                    applyTypography { cur ->
-                                        cur.copy(
-                                            globalFontFile = cur.globalFontFile?.takeUnless { it == font.fileName },
-                                            keyFontFile = cur.keyFontFile?.takeUnless { it == font.fileName },
-                                            keyLabelFontFile = cur.keyLabelFontFile?.takeUnless { it == font.fileName },
-                                            candidateFontFile = cur.candidateFontFile?.takeUnless { it == font.fileName },
-                                            commentFontFile = cur.commentFontFile?.takeUnless { it == font.fileName },
-                                        )
-                                    }
                                 },
                                 modifier = Modifier.size(32.dp),
                             ) {
@@ -567,9 +620,71 @@ internal fun StudioTypographyAndFontPanel(
         }
     }
 
+    val hasAssignedColorFont = remember(typo, fontListTick, AppFonts.keyFontIsColor, AppFonts.keyLabelFontIsColor, AppFonts.candidateFontIsColor, AppFonts.commentFontIsColor) {
+        AppFonts.keyFontIsColor ||
+            AppFonts.keyLabelFontIsColor ||
+            AppFonts.candidateFontIsColor ||
+            AppFonts.commentFontIsColor ||
+            listOf(typo.globalFontFile, typo.keyFontFile, typo.keyLabelFontFile, typo.candidateFontFile, typo.commentFontFile)
+                .any { StudioFontManager.isColorFont(context, it) }
+    }
+    if (hasAssignedColorFont || typo.overrideColorFont) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "彩色字体配色模式",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.settingsSearchAnchor("彩色字体配色模式", bleed = 6.dp, bleedVertical = 4.dp),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsChoiceChip(
+                        selected = !typo.overrideColorFont,
+                        onClick = { applyTypography { it.copy(overrideColorFont = false) } },
+                        label = "保留字体原色",
+                    )
+                    SettingsChoiceChip(
+                        selected = typo.overrideColorFont,
+                        onClick = { applyTypography { it.copy(overrideColorFont = true) } },
+                        label = "用自定义色覆盖",
+                    )
+                }
+                Text(
+                    if (!typo.overrideColorFont) {
+                        "默认模式：完整保留彩色字体的自带配色，不叠加自定义按键文字色或元音标红，避免字色被弄脏或半变色。"
+                    } else {
+                        "单色覆盖模式：将彩色字形统一按全局调色与单键皮肤的文字颜色（含透明度）重新染色。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
     // ── 2. 各处文字大小与粗细滑块 ──
+    val defaultKeyTypoGroup = remember(context) {
+        val schemaId = SettingsPreferences.getCurrentSchema(context)
+        val layoutKind = com.kingzcheung.xime.settings.InputProfiles.current(schemaId, false).layout.kind
+        if (layoutKind == com.kingzcheung.xime.settings.LayoutKind.T9 ||
+            layoutKind == com.kingzcheung.xime.settings.LayoutKind.STROKE_KEYPAD
+        ) "nine" else "letter"
+    }
+    var keyTypoGroup by rememberSaveable { mutableStateOf(defaultKeyTypoGroup) }
+    val letterKeyCustomized = typo.keyTextScale != null || typo.keyTextWeight != null ||
+        typo.keySubTextScale != null || typo.keySubTextWeight != null
+    val nineKeyCustomized = typo.t9KeyTextScale != null || typo.t9KeyTextWeight != null ||
+        typo.t9KeySubTextScale != null || typo.t9KeySubTextWeight != null
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -588,29 +703,63 @@ internal fun StudioTypographyAndFontPanel(
         }
     }
     Text(
-        "说明：系统字体与可变字体支持 100–900 多档粗细；普通静态 .ttf 导入字体通常在 600 以上触发加粗。",
+        "说明：系统字体与可变字体支持 100–900 多档粗细；普通静态 .ttf 导入字体通常在 600 以上触发加粗。字母键盘与九键/笔画分别调节互不影响。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsChoiceChip(
+            selected = keyTypoGroup == "letter",
+            onClick = { keyTypoGroup = "letter" },
+            label = "字母键盘" + if (letterKeyCustomized) "（已调）" else "",
+        )
+        SettingsChoiceChip(
+            selected = keyTypoGroup == "nine",
+            onClick = { keyTypoGroup = "nine" },
+            label = "九键 / 笔画" + if (nineKeyCustomized) "（已调）" else "",
+        )
+    }
+
+    val editingNine = keyTypoGroup == "nine"
     Column(modifier = Modifier.fillMaxWidth().settingsSearchAnchor("按键字号", bleed = 6.dp, bleedVertical = 4.dp)) {
         TypographyScaleAndWeightBlock(
-            title = "按键主字",
-            scale = typo.keyTextScale,
+            title = if (editingNine) "九键 / 笔画主字" else "字母键盘主字",
+            scale = if (editingNine) typo.t9KeyTextScale else typo.keyTextScale,
             maxScale = StudioTypographyConfig.MAX_TEXT_SCALE,
-            weight = typo.keyTextWeight,
-            onScaleChange = { v -> applyTypography { it.copy(keyTextScale = v) } },
-            onWeightChange = { w -> applyTypography { it.copy(keyTextWeight = w) } },
+            weight = if (editingNine) typo.t9KeyTextWeight else typo.keyTextWeight,
+            onScaleChange = { v ->
+                applyTypography { if (editingNine) it.copy(t9KeyTextScale = v) else it.copy(keyTextScale = v) }
+            },
+            onWeightChange = { w ->
+                applyTypography { if (editingNine) it.copy(t9KeyTextWeight = w) else it.copy(keyTextWeight = w) }
+            },
+            onReset = {
+                applyTypography {
+                    if (editingNine) it.copy(t9KeyTextScale = null, t9KeyTextWeight = null)
+                    else it.copy(keyTextScale = null, keyTextWeight = null)
+                }
+            },
         )
     }
 
     TypographyScaleAndWeightBlock(
-        title = "按键角标 / 上滑副字",
-        scale = typo.keySubTextScale,
+        title = if (editingNine) "九键 / 笔画角标" else "字母键盘角标 / 上滑副字",
+        scale = if (editingNine) typo.t9KeySubTextScale else typo.keySubTextScale,
         maxScale = StudioTypographyConfig.MAX_SUB_TEXT_SCALE,
-        weight = typo.keySubTextWeight,
-        onScaleChange = { v -> applyTypography { it.copy(keySubTextScale = v) } },
-        onWeightChange = { w -> applyTypography { it.copy(keySubTextWeight = w) } },
+        weight = if (editingNine) typo.t9KeySubTextWeight else typo.keySubTextWeight,
+        onScaleChange = { v ->
+            applyTypography { if (editingNine) it.copy(t9KeySubTextScale = v) else it.copy(keySubTextScale = v) }
+        },
+        onWeightChange = { w ->
+            applyTypography { if (editingNine) it.copy(t9KeySubTextWeight = w) else it.copy(keySubTextWeight = w) }
+        },
+        onReset = {
+            applyTypography {
+                if (editingNine) it.copy(t9KeySubTextScale = null, t9KeySubTextWeight = null)
+                else it.copy(keySubTextScale = null, keySubTextWeight = null)
+            }
+        },
     )
 
     if (inputSettings != null) {
@@ -626,7 +775,7 @@ internal fun StudioTypographyAndFontPanel(
             Text("Emoji 显示大小", style = MaterialTheme.typography.labelLarge)
             if (emojiPct != 100) {
                 TextButton(
-                    onClick = { inputSettings.copy(emojiSizeScale = 1.0f).save(context) },
+                    onClick = { KeyboardInputPreferences.update(context) { copy(emojiSizeScale = 1.0f) } },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 ) { Text("恢复默认", fontSize = 12.sp) }
             }
@@ -639,7 +788,7 @@ internal fun StudioTypographyAndFontPanel(
             steps = 28,
         ) {
             val snapped = (it / 5f).roundToInt() * 5 / 100f
-            inputSettings.copy(emojiSizeScale = snapped).save(context)
+            KeyboardInputPreferences.update(context) { copy(emojiSizeScale = snapped) }
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -661,30 +810,30 @@ internal fun StudioTypographyAndFontPanel(
         ScrollableRowWithHint {
             SettingsChoiceChip(
                 selected = !inputSettings.uppercaseKeyLabels && !inputSettings.chineseUppercaseKeyLabels,
-                onClick = { inputSettings.copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = false).save(context) },
+                onClick = { KeyboardInputPreferences.update(context) { copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = false) } },
                 label = { Text("默认（跟随 Shift）", maxLines = 1) },
             )
             SettingsChoiceChip(
                 selected = inputSettings.uppercaseKeyLabels,
-                onClick = { inputSettings.copy(uppercaseKeyLabels = true, chineseUppercaseKeyLabels = false).save(context) },
+                onClick = { KeyboardInputPreferences.update(context) { copy(uppercaseKeyLabels = true, chineseUppercaseKeyLabels = false) } },
                 label = { Text("一律大写", maxLines = 1) },
             )
             SettingsChoiceChip(
                 selected = !inputSettings.uppercaseKeyLabels && inputSettings.chineseUppercaseKeyLabels,
-                onClick = { inputSettings.copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = true).save(context) },
+                onClick = { KeyboardInputPreferences.update(context) { copy(uppercaseKeyLabels = false, chineseUppercaseKeyLabels = true) } },
                 label = { Text("仅中文大写", maxLines = 1) },
             )
         }
 
         StudioSwitchRow(
-            "隐藏功能键提示字",
-            "空格不写方案名，删除键不写「清空」",
+            "功能键仅显示图标",
+            "隐藏删除「清空」等提示字，空格平时只留图标，切语言时短暂闪显",
             inputSettings.hideFunctionKeyHints,
-            searchAliases = listOf("功能键不显示提示字"),
+            searchAliases = listOf("隐藏功能键提示字", "功能键不显示提示字"),
         ) {
-            inputSettings.copy(hideFunctionKeyHints = it).save(context)
+            KeyboardInputPreferences.update(context) { copy(hideFunctionKeyHints = it) }
         }
-        val cornerChanged = kotlin.math.abs(inputSettings.cornerHintOpacity - 0.55f) > 0.03f ||
+        val cornerChanged = kotlin.math.abs(inputSettings.cornerHintOpacity - 1f) > 0.03f ||
             customStyle.upCornerAlign != null || customStyle.downCornerAlign != null
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -695,12 +844,37 @@ internal fun StudioTypographyAndFontPanel(
             if (cornerChanged) {
                 TextButton(
                     onClick = {
-                        inputSettings.copy(cornerHintOpacity = 0.55f).save(context)
+                        KeyboardInputPreferences.update(context) { copy(cornerHintOpacity = 1f) }
                         KeyCustomStyleStore.save(context, customStyle.copy(upCornerAlign = null, downCornerAlign = null))
                     },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 ) { Text("恢复默认", fontSize = 12.sp) }
             }
+        }
+        StudioSwitchRow(
+            "上方角标提示",
+            if (inputSettings.hideCornerDisablesSwipe) "已开启「隐藏角标时停用滑动」，关闭后将同步停用上角标滑动触发"
+            else "在键面显示右上角标；关闭后仅隐藏显示，仍可盲滑或长按输入",
+            inputSettings.swipeUpHints,
+            searchAliases = listOf("上角标", "隐藏上角标"),
+        ) {
+            com.kingzcheung.xime.settings.SettingsPreferences.setSwipeUpHintsEnabled(context, it)
+        }
+        StudioSwitchRow(
+            "下方角标提示",
+            if (inputSettings.hideCornerDisablesSwipe) "已开启「隐藏角标时停用滑动」，关闭后将同步停用下角标滑动触发"
+            else "在键面显示左下角标；关闭后仅隐藏显示，仍可盲滑或长按输入",
+            inputSettings.swipeDownHints,
+            searchAliases = listOf("下角标", "隐藏下角标"),
+        ) {
+            com.kingzcheung.xime.settings.SettingsPreferences.setSwipeDownHintsEnabled(context, it)
+        }
+        StudioSwitchRow(
+            title = "隐藏角标时同步关闭对应滑动触发",
+            subtitle = "关闭时仅隐藏键面显示，仍可上下盲滑输入；开启后隐藏哪一侧角标，该侧的角标滑动输入也一并停用",
+            checked = inputSettings.hideCornerDisablesSwipe,
+        ) { enabled ->
+            KeyboardInputPreferences.update(context) { copy(hideCornerDisablesSwipe = enabled) }
         }
         StudioSliderRow(
             title = "角标不透明度",
@@ -708,7 +882,7 @@ internal fun StudioTypographyAndFontPanel(
             value = inputSettings.cornerHintOpacity,
             valueRange = 0.1f..1.0f,
             steps = 17,
-        ) { inputSettings.copy(cornerHintOpacity = (it * 20f).roundToInt() / 20f).save(context) }
+        ) { KeyboardInputPreferences.update(context) { copy(cornerHintOpacity = (it * 20f).roundToInt() / 20f) } }
 
         Text("上角标水平位置", style = MaterialTheme.typography.labelLarge)
         ScrollableRowWithHint {
@@ -752,6 +926,7 @@ private fun TypographyScaleAndWeightBlock(
     weight: Int?,
     onScaleChange: (Float) -> Unit,
     onWeightChange: (Int?) -> Unit,
+    onReset: () -> Unit,
 ) {
     val shownScale = scale ?: 1f
     val shownWeight = weight ?: 400
@@ -783,10 +958,7 @@ private fun TypographyScaleAndWeightBlock(
                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 if (scale != null || weight != null) {
                     TextButton(
-                        onClick = {
-                            onScaleChange(1f)
-                            onWeightChange(null)
-                        },
+                        onClick = onReset,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                     ) { Text("默认", fontSize = 11.sp) }
                 }
@@ -838,7 +1010,55 @@ internal fun StudioSkinImagesPanel(
     var pendingTargetName by rememberSaveable { mutableStateOf<String?>(null) }
     var editingTarget by remember { mutableStateOf<SkinCropTarget?>(null) }
     var editingBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var editingAnimatedUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var editingAnimatedFileName by remember { mutableStateOf<String?>(null) }
+    var editingInitialCrop by remember { mutableStateOf<com.kingzcheung.xime.settings.StudioImageCropTransform?>(null) }
     var saving by remember { mutableStateOf(false) }
+
+    fun closeOverlayEditor() {
+        editingTarget = null
+        editingBitmap?.recycle()
+        editingBitmap = null
+        editingAnimatedUri = null
+        editingAnimatedFileName = null
+        editingInitialCrop = null
+    }
+
+    fun applyOverlayFile(
+        target: SkinCropTarget,
+        fileName: String,
+        crop: com.kingzcheung.xime.settings.StudioImageCropTransform?,
+        toastText: String,
+    ) {
+        val oldFile = when (target) {
+            SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT -> skins.unifiedKeyOverlayLightFile
+            SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK -> skins.unifiedKeyOverlayDarkFile
+            else -> null
+        }
+        val next = customStyle.withSkinImages { cur ->
+            when (target) {
+                SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT -> cur.copy(
+                    unifiedKeyOverlayEnabled = true,
+                    unifiedKeyOverlayLightFile = fileName,
+                    unifiedKeyOverlayLightCrop = crop,
+                )
+                SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK -> cur.copy(
+                    unifiedKeyOverlayEnabled = true,
+                    unifiedKeyOverlayDarkEnabled = true,
+                    unifiedKeyOverlayDarkFile = fileName,
+                    unifiedKeyOverlayDarkCrop = crop,
+                )
+                else -> cur
+            }
+        }
+        KeyCustomStyleStore.save(context, next)
+        if (oldFile != null && oldFile != fileName &&
+            oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)
+        ) {
+            StudioSkinImageManager.deleteFile(context, oldFile)
+        }
+        Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+    }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -847,11 +1067,17 @@ internal fun StudioSkinImagesPanel(
         pendingTargetName = null
         if (uri == null || target == null) return@rememberLauncherForActivityResult
         scope.launch {
+            val isAnimated = withContext(Dispatchers.IO) {
+                StudioSkinImageManager.detectAnimatedUri(context, uri) != null
+            }
             val decoded = withContext(Dispatchers.IO) { StudioSkinImageManager.decodePreviewBitmap(context, uri) }
             decoded.onSuccess { bmp ->
                 editingBitmap?.recycle()
                 editingBitmap = bmp
                 editingTarget = target
+                editingAnimatedUri = if (isAnimated) uri else null
+                editingAnimatedFileName = null
+                editingInitialCrop = null
             }.onFailure { err ->
                 Toast.makeText(context, err.message ?: "读取图片失败", Toast.LENGTH_LONG).show()
             }
@@ -863,67 +1089,116 @@ internal fun StudioSkinImagesPanel(
         imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
+    fun launchAdjustOverlay(
+        target: SkinCropTarget,
+        fileName: String,
+        currentCrop: com.kingzcheung.xime.settings.StudioImageCropTransform?,
+    ) {
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                val file = StudioSkinImageManager.resolveFile(context, fileName)
+                    ?: return@withContext Result.failure<android.graphics.Bitmap>(IllegalStateException("动图文件不存在"))
+                StudioSkinImageManager.decodePreviewBitmap(file)
+            }
+            decoded.onSuccess { bmp ->
+                editingBitmap?.recycle()
+                editingBitmap = bmp
+                editingTarget = target
+                editingAnimatedUri = null
+                editingAnimatedFileName = fileName
+                editingInitialCrop = currentCrop
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "读取动图失败", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     val activeTarget = editingTarget
     val activeBitmap = editingBitmap
     if (activeTarget != null && activeBitmap != null) {
-        val isDarkTarget = activeTarget == SkinCropTarget.KEYBOARD_BG_DARK || (activeTarget != SkinCropTarget.KEYBOARD_BG_LIGHT && isDark)
+        val isDarkTarget = activeTarget == SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK ||
+            (activeTarget != SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT && isDark)
+        val isAnim = editingAnimatedUri != null || editingAnimatedFileName != null
+        val animFile = remember(editingAnimatedFileName) {
+            editingAnimatedFileName?.let { StudioSkinImageManager.resolveFile(context, it) }
+        }
+        val keyBodyMetrics = rememberStudioKeyBodyMetrics(context)
+        val overlayAspectOverride = if (activeTarget.isKeyboardBg) {
+            keyBodyMetrics.unifiedOverlayAspectRatio()
+        } else {
+            null
+        }
+        val (outW, outH) = remember(activeTarget, overlayAspectOverride) {
+            resolveCropOutputSize(activeTarget, overlayAspectOverride)
+        }
         StudioSkinEditorDialog(
             target = activeTarget,
             sourceBitmap = activeBitmap,
             isDarkPreview = isDarkTarget,
-            initialVeil = if (activeTarget == SkinCropTarget.KEYBOARD_BG_DARK) skins.keyboardBgVeilDark else skins.keyboardBgVeilLight,
             saving = saving,
-            onDismiss = {
-                editingTarget = null
-                editingBitmap?.recycle()
-                editingBitmap = null
-            },
-            onConfirm = { scale, panX, panY, veil ->
+            isAnimated = isAnim,
+            isReAdjust = editingAnimatedFileName != null,
+            initialCrop = editingInitialCrop,
+            animatedPreviewUri = editingAnimatedUri,
+            animatedPreviewFile = animFile,
+            aspectRatioOverride = overlayAspectOverride,
+            onDismiss = { closeOverlayEditor() },
+            onConfirm = { scale, panX, panY, _ ->
+                val crop = com.kingzcheung.xime.settings.StudioImageCropTransform(scale, panX, panY).normalized()
+                val reAdjustFile = editingAnimatedFileName
+                val animUri = editingAnimatedUri
+                if (reAdjustFile != null) {
+                    val next = customStyle.withSkinImages { cur ->
+                        when (activeTarget) {
+                            SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT -> cur.copy(unifiedKeyOverlayLightCrop = crop)
+                            SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK -> cur.copy(unifiedKeyOverlayDarkCrop = crop)
+                            else -> cur
+                        }
+                    }
+                    KeyCustomStyleStore.save(context, next)
+                    Toast.makeText(context, "已更新动图取景位置", Toast.LENGTH_SHORT).show()
+                    closeOverlayEditor()
+                    return@StudioSkinEditorDialog
+                }
                 saving = true
                 scope.launch {
                     val saved = withContext(Dispatchers.IO) {
-                        StudioSkinImageManager.renderAndSaveCropped(
-                            context = context,
-                            source = activeBitmap,
-                            targetWidth = activeTarget.outputWidth,
-                            targetHeight = activeTarget.outputHeight,
-                            scale = scale,
-                            panXFraction = panX,
-                            panYFraction = panY,
-                            prefix = activeTarget.prefix,
-                            preserveTransparency = activeTarget.preserveAlpha,
-                        )
+                        if (animUri != null) {
+                            val maxBytes = when (activeTarget) {
+                                SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT,
+                                SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK,
+                                -> StudioSkinImageManager.MAX_OVERLAY_ANIMATED_BYTES
+                                else -> StudioSkinImageManager.MAX_KEY_ANIMATED_BYTES
+                            }
+                            StudioSkinImageManager.importAnimatedImage(
+                                context = context,
+                                uri = animUri,
+                                prefix = activeTarget.prefix,
+                                maxBytes = maxBytes,
+                                bucket = com.kingzcheung.xime.settings.StudioSkinImageBucket.BACKGROUND,
+                            )
+                        } else {
+                            StudioSkinImageManager.renderAndSaveCropped(
+                                context = context,
+                                source = activeBitmap,
+                                targetWidth = outW,
+                                targetHeight = outH,
+                                scale = scale,
+                                panXFraction = panX,
+                                panYFraction = panY,
+                                prefix = activeTarget.prefix,
+                                preserveTransparency = activeTarget.preserveAlpha,
+                            )
+                        }
                     }
                     saving = false
                     saved.onSuccess { fileName ->
-                        val oldFile = when (activeTarget) {
-                            SkinCropTarget.KEYBOARD_BG_LIGHT -> skins.keyboardBgLightFile
-                            SkinCropTarget.KEYBOARD_BG_DARK -> skins.keyboardBgDarkFile
-                            SkinCropTarget.LETTER_KEY -> skins.letterKeyImageFile
-                            SkinCropTarget.FUNCTION_KEY -> skins.functionKeyImageFile
-                            SkinCropTarget.SPACE_KEY -> skins.spaceKeyImageFile
-                            SkinCropTarget.ENTER_KEY -> skins.enterKeyImageFile
-                            SkinCropTarget.SINGLE_KEY -> null
+                        if (animUri != null) {
+                            applyOverlayFile(activeTarget, fileName, crop, "已导入并应用动态整图按键皮肤")
+                        } else {
+                            applyOverlayFile(activeTarget, fileName, null, "已裁剪并应用图片皮肤")
                         }
-                        if (oldFile != null && oldFile != fileName) {
-                            StudioSkinImageManager.deleteFile(context, oldFile)
-                        }
-                        val next = customStyle.withSkinImages { cur ->
-                            when (activeTarget) {
-                                SkinCropTarget.KEYBOARD_BG_LIGHT -> cur.copy(keyboardBgLightFile = fileName, keyboardBgVeilLight = veil)
-                                SkinCropTarget.KEYBOARD_BG_DARK -> cur.copy(keyboardBgDarkFile = fileName, keyboardBgVeilDark = veil)
-                                SkinCropTarget.LETTER_KEY -> cur.copy(letterKeyImageFile = fileName)
-                                SkinCropTarget.FUNCTION_KEY -> cur.copy(functionKeyImageFile = fileName)
-                                SkinCropTarget.SPACE_KEY -> cur.copy(spaceKeyImageFile = fileName)
-                                SkinCropTarget.ENTER_KEY -> cur.copy(enterKeyImageFile = fileName)
-                                SkinCropTarget.SINGLE_KEY -> cur
-                            }
-                        }
-                        KeyCustomStyleStore.save(context, next)
-                        Toast.makeText(context, "已裁剪并应用图片皮肤", Toast.LENGTH_SHORT).show()
-                        editingTarget = null
-                        editingBitmap?.recycle()
-                        editingBitmap = null
+                        closeOverlayEditor()
                     }.onFailure { err ->
                         Toast.makeText(context, err.message ?: "保存皮肤图片失败", Toast.LENGTH_LONG).show()
                     }
@@ -956,159 +1231,313 @@ internal fun StudioSkinImagesPanel(
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-    Text("自定义键盘背景图（内置裁剪编辑器）", style = MaterialTheme.typography.labelLarge)
-    Text(
-        "选图后可直接拖动缩放并对照 26 键轮廓构图，自动裁剪并压缩为适配键盘的 WebP 文件。深色图留空时自动复用浅色图。",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    SkinImageSlotRow(
-        title = "浅色键盘背景图",
-        subtitle = if (skins.keyboardBgLightFile != null) "已应用自定义图片" else "未设置（跟随主题/调色板）",
-        fileName = skins.keyboardBgLightFile,
-        onImport = { launchCropFor(SkinCropTarget.KEYBOARD_BG_LIGHT) },
-        onClear = {
-            StudioSkinImageManager.deleteFile(context, skins.keyboardBgLightFile)
-            KeyCustomStyleStore.save(context, customStyle.withSkinImages { it.copy(keyboardBgLightFile = null) })
-        },
-    )
-
-    SkinImageSlotRow(
-        title = "深色键盘背景图",
-        subtitle = when {
-            skins.keyboardBgDarkFile != null -> "已应用深色专用图片"
-            skins.keyboardBgLightFile != null -> "未单独设置（当前共用浅色图）"
-            else -> "未设置"
-        },
-        fileName = skins.keyboardBgDarkFile ?: skins.keyboardBgLightFile,
-        canClear = skins.keyboardBgDarkFile != null,
-        onImport = { launchCropFor(SkinCropTarget.KEYBOARD_BG_DARK) },
-        onClear = {
-            StudioSkinImageManager.deleteFile(context, skins.keyboardBgDarkFile)
-            KeyCustomStyleStore.save(context, customStyle.withSkinImages { it.copy(keyboardBgDarkFile = null) })
-        },
-    )
-
-    if (skins.keyboardBgLightFile != null || skins.keyboardBgDarkFile != null) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (skins.keyboardBgLightFile != null) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("浅色背景遮罩（提亮护眼）", style = MaterialTheme.typography.bodySmall)
-                    Text("${(skins.keyboardBgVeilLight * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                }
-                Slider(
-                    value = skins.keyboardBgVeilLight,
-                    onValueChange = { v ->
-                        KeyCustomStyleStore.save(context, customStyle.withSkinImages { it.copy(keyboardBgVeilLight = v) })
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            if (skins.unifiedKeyOverlayEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        KeyCustomStyleStore.save(
+                            context,
+                            customStyle.withSkinImages { it.copy(unifiedKeyOverlayEnabled = !it.unifiedKeyOverlayEnabled) },
+                        )
                     },
-                    valueRange = 0f..StudioSkinImagesConfig.MAX_VEIL,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                        .settingsSearchAnchor("整图覆盖按键皮肤", bleed = 6.dp, bleedVertical = 4.dp),
+                ) {
+                    Text(
+                        "整图覆盖按键皮肤",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        "用一张完整图片铺满全部按键表面，任意调整按键宽高或行高都不会拉伸错位",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = skins.unifiedKeyOverlayEnabled,
+                    onCheckedChange = { enabled ->
+                        KeyCustomStyleStore.save(
+                            context,
+                            customStyle.withSkinImages { it.copy(unifiedKeyOverlayEnabled = enabled) },
+                        )
+                    },
                 )
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("深色背景遮罩（压暗清晰）", style = MaterialTheme.typography.bodySmall)
-                Text("${(skins.keyboardBgVeilDark * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+
+            if (skins.unifiedKeyOverlayEnabled) {
+                Text(
+                    if (skins.unifiedKeyOverlayAllowSingleKey) {
+                        "当前已开启「允许单键皮肤叠加/覆盖」：个别按键的单键背景色与贴图会叠加显示在全局整图之上（可在单键皮肤中单独隐藏某键整图）。"
+                    } else {
+                        "开启后将暂时暂停各按键的独立底色与单键贴图（数据保留，关闭即恢复），单键文字色、图标色与宽窄圆角继续生效；如需叠加上个别按键的自定义，可打开下方开关。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            KeyCustomStyleStore.save(
+                                context,
+                                customStyle.withSkinImages { it.copy(unifiedKeyOverlayAllowSingleKey = !it.unifiedKeyOverlayAllowSingleKey) },
+                            )
+                        }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            "允许单键皮肤叠加/覆盖",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            "保留原有单键设置不丢失；开启后不透明单键底色/贴图覆盖整图，半透明或透明 PNG 叠在整图之上",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = skins.unifiedKeyOverlayAllowSingleKey,
+                        onCheckedChange = { allow ->
+                            KeyCustomStyleStore.save(
+                                context,
+                                customStyle.withSkinImages { it.copy(unifiedKeyOverlayAllowSingleKey = allow) },
+                            )
+                        },
+                    )
+                }
+
+                if (skins.unifiedKeyOverlayAllowSingleKey) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "整图与单键图层顺序",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SettingsChoiceChip(
+                                selected = !skins.unifiedKeyOverlayOnTop,
+                                onClick = {
+                                    KeyCustomStyleStore.save(
+                                        context,
+                                        customStyle.withSkinImages { it.copy(unifiedKeyOverlayOnTop = false) },
+                                    )
+                                },
+                                label = { Text("整图在单键下方（默认）") },
+                            )
+                            SettingsChoiceChip(
+                                selected = skins.unifiedKeyOverlayOnTop,
+                                onClick = {
+                                    KeyCustomStyleStore.save(
+                                        context,
+                                        customStyle.withSkinImages { it.copy(unifiedKeyOverlayOnTop = true) },
+                                    )
+                                },
+                                label = { Text("整图在单键上方") },
+                            )
+                        }
+                        Text(
+                            if (skins.unifiedKeyOverlayOnTop) {
+                                "当前：整图盖在单键贴图之上，适合用透明 PNG 整图做前景装饰。"
+                            } else {
+                                "当前：单键贴图盖在整图之上，适合整图作为全局背景底图。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                val lightOverlayFile = skins.unifiedKeyOverlayLightFile
+                val lightOverlayAnimated = com.kingzcheung.xime.settings.rememberIsAnimatedSkinFile(lightOverlayFile)
+                SkinImageSlotRow(
+                    title = if (skins.unifiedKeyOverlayDarkEnabled) "浅色整图按键皮肤" else "整图按键皮肤（浅/深共用）",
+                    subtitle = when {
+                        lightOverlayFile == null -> "未设置（点击选图并裁剪）"
+                        lightOverlayAnimated -> "已应用动态整图（可随时调位置）"
+                        else -> "已应用整图覆盖（支持 PNG 透明通道）"
+                    },
+                    fileName = lightOverlayFile,
+                    onAdjustCrop = if (lightOverlayAnimated && lightOverlayFile != null) {
+                        {
+                            launchAdjustOverlay(
+                                SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT,
+                                lightOverlayFile,
+                                skins.unifiedKeyOverlayLightCrop,
+                            )
+                        }
+                    } else null,
+                    onImport = { launchCropFor(SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT) },
+                    onClear = {
+                        val oldFile = skins.unifiedKeyOverlayLightFile
+                        val next = customStyle.withSkinImages {
+                            it.copy(unifiedKeyOverlayLightFile = null, unifiedKeyOverlayLightCrop = null)
+                        }
+                        KeyCustomStyleStore.save(context, next)
+                        if (oldFile != null && oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)) {
+                            StudioSkinImageManager.deleteFile(context, oldFile)
+                        }
+                    },
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            KeyCustomStyleStore.save(
+                                context,
+                                customStyle.withSkinImages { it.copy(unifiedKeyOverlayDarkEnabled = !it.unifiedKeyOverlayDarkEnabled) },
+                            )
+                        }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            "深色模式单独使用另一张图",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            if (skins.unifiedKeyOverlayDarkEnabled) "深色模式下将使用下方单独指定的图片" else "关闭时浅色与深色模式共用同一张整图",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = skins.unifiedKeyOverlayDarkEnabled,
+                        onCheckedChange = { enabled ->
+                            KeyCustomStyleStore.save(
+                                context,
+                                customStyle.withSkinImages { it.copy(unifiedKeyOverlayDarkEnabled = enabled) },
+                            )
+                        },
+                    )
+                }
+
+                if (skins.unifiedKeyOverlayDarkEnabled) {
+                    val darkOverlayFile = skins.unifiedKeyOverlayDarkFile
+                    val darkOverlayAnimated = com.kingzcheung.xime.settings.rememberIsAnimatedSkinFile(darkOverlayFile)
+                    SkinImageSlotRow(
+                        title = "深色专用整图按键皮肤",
+                        subtitle = when {
+                            darkOverlayFile == null -> "未设置（点击选图，留空则临时沿用主图）"
+                            darkOverlayAnimated -> "已应用深色动态整图（可随时调位置）"
+                            else -> "已设置深色专用整图"
+                        },
+                        fileName = darkOverlayFile,
+                        canClear = darkOverlayFile != null,
+                        onAdjustCrop = if (darkOverlayAnimated && darkOverlayFile != null) {
+                            {
+                                launchAdjustOverlay(
+                                    SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK,
+                                    darkOverlayFile,
+                                    skins.unifiedKeyOverlayDarkCrop,
+                                )
+                            }
+                        } else null,
+                        onImport = { launchCropFor(SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK) },
+                        onClear = {
+                            val oldFile = skins.unifiedKeyOverlayDarkFile
+                            val next = customStyle.withSkinImages {
+                                it.copy(unifiedKeyOverlayDarkFile = null, unifiedKeyOverlayDarkCrop = null)
+                            }
+                            KeyCustomStyleStore.save(context, next)
+                            if (oldFile != null && oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)) {
+                                StudioSkinImageManager.deleteFile(context, oldFile)
+                            }
+                        },
+                    )
+                }
+
+                if (skins.unifiedKeyOverlayLightFile != null || (skins.unifiedKeyOverlayDarkEnabled && skins.unifiedKeyOverlayDarkFile != null)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("整图按键不透明度", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${(skins.unifiedKeyOverlayAlpha * 100f).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Slider(
+                            value = skins.unifiedKeyOverlayAlpha,
+                            onValueChange = { v ->
+                                KeyCustomStyleStore.save(context, customStyle.withSkinImages { it.copy(unifiedKeyOverlayAlpha = v) })
+                            },
+                            valueRange = 0.1f..1.0f,
+                            steps = 17,
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    "如需给单个按键换独立贴图或底色，请直接在上方预览图点选按键并切到「单键皮肤」。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Slider(
-                value = skins.keyboardBgVeilDark,
-                onValueChange = { v ->
-                    KeyCustomStyleStore.save(context, customStyle.withSkinImages { it.copy(keyboardBgVeilDark = v) })
-                },
-                valueRange = 0f..StudioSkinImagesConfig.MAX_VEIL,
-            )
         }
     }
 
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-    Text("按键贴图皮肤导入（支持 PNG 透明通道）", style = MaterialTheme.typography.labelLarge)
-    Text(
-        "整组按键共享同一份轻量贴图缓存，不额外涨内存；单键独立贴图可在「26键 -> 单键皮肤」中单独导入。",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    SkinImageSlotRow(
-        title = "普通字母/数字键贴图",
-        subtitle = if (skins.letterKeyImageFile != null) "已应用到全部普通按键" else "未设置",
-        fileName = skins.letterKeyImageFile,
-        onImport = { launchCropFor(SkinCropTarget.LETTER_KEY) },
-        onClear = {
-            StudioSkinImageManager.deleteFile(context, skins.letterKeyImageFile)
-            KeyCustomStyleStore.save(context, customStyle.withSkinImages { it.copy(letterKeyImageFile = null) })
-        },
-    )
-    SkinImageSlotRow(
-        title = "功能键贴图（Shift / 删除 / 符号等）",
-        subtitle = if (skins.functionKeyImageFile != null) "已应用到全部功能键" else "未设置",
-        fileName = skins.functionKeyImageFile,
-        onImport = { launchCropFor(SkinCropTarget.FUNCTION_KEY) },
-        onClear = {
-            StudioSkinImageManager.deleteFile(context, skins.functionKeyImageFile)
-            KeyCustomStyleStore.save(context, customStyle.withSkinImages { it.copy(functionKeyImageFile = null) })
-        },
-    )
-    SkinImageSlotRow(
-        title = "空格键贴图",
-        subtitle = if (skins.spaceKeyImageFile != null) "已应用宽幅空格贴图" else "未设置",
-        fileName = skins.spaceKeyImageFile,
-        onImport = { launchCropFor(SkinCropTarget.SPACE_KEY) },
-        onClear = {
-            StudioSkinImageManager.deleteFile(context, skins.spaceKeyImageFile)
-            KeyCustomStyleStore.save(context, customStyle.withSkinImages { it.copy(spaceKeyImageFile = null) })
-        },
-    )
-    SkinImageSlotRow(
-        title = "回车 / 发送键贴图",
-        subtitle = if (skins.enterKeyImageFile != null) "已应用回车键贴图" else "未设置",
-        fileName = skins.enterKeyImageFile,
-        onImport = { launchCropFor(SkinCropTarget.ENTER_KEY) },
-        onClear = {
-            StudioSkinImageManager.deleteFile(context, skins.enterKeyImageFile)
-            KeyCustomStyleStore.save(context, customStyle.withSkinImages { it.copy(enterKeyImageFile = null) })
-        },
-    )
-
-    if (skins.letterKeyImageFile != null || skins.functionKeyImageFile != null ||
-        skins.spaceKeyImageFile != null || skins.enterKeyImageFile != null
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("按键贴图不透明度", style = MaterialTheme.typography.bodySmall)
-                Text("${(skins.keyImageAlpha * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            }
-            Slider(
-                value = skins.keyImageAlpha,
-                onValueChange = { v ->
-                    KeyCustomStyleStore.save(context, customStyle.withSkinImages { it.copy(keyImageAlpha = v) })
-                },
-                valueRange = 0.1f..1.0f,
-                steps = 17,
-            )
-        }
-    }
-
-    val hasAnySkinImageOrVeil = skins.keyboardBgLightFile != null || skins.keyboardBgDarkFile != null ||
-        skins.letterKeyImageFile != null || skins.functionKeyImageFile != null ||
-        skins.spaceKeyImageFile != null || skins.enterKeyImageFile != null ||
-        kotlin.math.abs(skins.keyboardBgVeilLight - StudioSkinImagesConfig.DEFAULT_VEIL_LIGHT) > 0.02f ||
-        kotlin.math.abs(skins.keyboardBgVeilDark - StudioSkinImagesConfig.DEFAULT_VEIL_DARK) > 0.02f ||
+    val hasAnySkinImageOrVeil = skins.unifiedKeyOverlayEnabled ||
+        skins.unifiedKeyOverlayDarkEnabled ||
+        skins.unifiedKeyOverlayLightFile != null || skins.unifiedKeyOverlayDarkFile != null ||
+        kotlin.math.abs(skins.unifiedKeyOverlayAlpha - 1f) > 0.02f ||
         kotlin.math.abs(skins.keyImageAlpha - 1f) > 0.02f
     var confirmClearAllImages by remember { mutableStateOf(false) }
     if (confirmClearAllImages) {
         AlertDialog(
             onDismissRequest = { confirmClearAllImages = false },
-            title = { Text("清空全部背景与键帽贴图？") },
-            text = { Text("将移除所有自定义键盘背景图与批量按键贴图，并恢复默认遮罩和不透明度。") },
+            title = { Text("清空整图覆盖按键皮肤？") },
+            text = { Text("将移除整图覆盖按键皮肤并恢复默认不透明度（不会影响单键贴图与键盘背景图）。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearAllImages = false
-                    listOf(
-                        skins.keyboardBgLightFile, skins.keyboardBgDarkFile,
-                        skins.letterKeyImageFile, skins.functionKeyImageFile,
-                        skins.spaceKeyImageFile, skins.enterKeyImageFile,
-                    ).forEach { StudioSkinImageManager.deleteFile(context, it) }
-                    KeyCustomStyleStore.save(context, customStyle.withSkinImages { StudioSkinImagesConfig.EMPTY })
+                    val candidatesToRemove = listOfNotNull(
+                        skins.unifiedKeyOverlayLightFile,
+                        skins.unifiedKeyOverlayDarkFile,
+                    ).distinct()
+                    val next = customStyle.withSkinImages { StudioSkinImagesConfig.EMPTY }
+                    KeyCustomStyleStore.save(context, next)
+                    val stillReferenced = com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)
+                    candidatesToRemove.filterNot { it in stillReferenced }.forEach {
+                        StudioSkinImageManager.deleteFile(context, it)
+                    }
                 }) { Text("清空全部") }
             },
             dismissButton = { TextButton(onClick = { confirmClearAllImages = false }) { Text("取消") } },
@@ -1119,7 +1548,7 @@ internal fun StudioSkinImagesPanel(
             onClick = { confirmClearAllImages = true },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("清空全部贴图与遮罩")
+            Text("清空整图覆盖按键皮肤")
         }
     }
 }
@@ -1130,10 +1559,12 @@ internal fun SkinImageSlotRow(
     subtitle: String,
     fileName: String?,
     canClear: Boolean = fileName != null,
+    onAdjustCrop: (() -> Unit)? = null,
     onImport: () -> Unit,
     onClear: () -> Unit,
 ) {
     val thumb = rememberStudioSkinImage(fileName)
+    val showAdjust = canClear && onAdjustCrop != null
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1143,7 +1574,7 @@ internal fun SkinImageSlotRow(
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -1168,16 +1599,31 @@ internal fun SkinImageSlotRow(
                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (canClear) {
-                IconButton(onClick = onClear, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.Delete, contentDescription = "清除图片", modifier = Modifier.size(18.dp))
-                }
-            }
-            OutlinedButton(
-                onClick = onImport,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(if (canClear) "换图" else "选图", fontSize = 12.sp)
+                if (canClear) {
+                    IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Delete, contentDescription = "清除图片", modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (canClear && onAdjustCrop != null) {
+                    OutlinedButton(
+                        onClick = onAdjustCrop,
+                        modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text("调位置", fontSize = 11.5.sp, maxLines = 1)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onImport,
+                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
+                    contentPadding = PaddingValues(horizontal = if (showAdjust) 8.dp else 10.dp, vertical = 2.dp),
+                ) {
+                    Text(if (canClear) "换图" else "选图", fontSize = if (showAdjust) 11.5.sp else 12.sp, maxLines = 1)
+                }
             }
         }
     }
@@ -1193,6 +1639,312 @@ private enum class PreeditColorSlot(val label: String) {
  * 视觉工坊「编码显示区」独立外观定制面板：
  * 贴边一体（候选上方）与悬浮窗口两套完全独立保存，支持实时预览、尺寸/圆角/对齐/字体/配色/边框/背景图及悬浮位置锁定。
  */
+internal data class ResolvedPreeditPreviewStyle(
+    val preeditStyle: String,
+    val isFloating: Boolean,
+    val isDocked: Boolean,
+    val isInlineLine: Boolean,
+    val bgColor: Color,
+    val textColor: Color,
+    val defaultBgColor: Color,
+    val defaultTextColor: Color,
+    val kbBgColor: Color,
+    val candBgColor: Color,
+    val candTextColor: Color,
+    val candSelectedTextColor: Color,
+    val heightDp: Dp,
+    val horizontalPaddingDp: Dp,
+    val cornerRadiusDp: Dp,
+    val borderWidthDp: Dp,
+    val borderColor: Color,
+    val align: String,
+    val textScale: Float,
+    val fontWeight: FontWeight,
+    val fontFile: String?,
+    val bgImageFile: String?,
+    val bgImageCrop: com.kingzcheung.xime.settings.StudioImageCropTransform?,
+    val bgImageAlpha: Float,
+    val inheritKeyboardBgImage: Boolean,
+) {
+    val shape: Shape
+        get() = if (isFloating) RoundedCornerShape(cornerRadiusDp) else RectangleShape
+
+    val horizontalAlignment: Alignment.Horizontal
+        get() = when (align) {
+            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER -> Alignment.CenterHorizontally
+            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT -> Alignment.End
+            else -> Alignment.Start
+        }
+}
+
+internal fun resolvePreeditPreviewStyle(
+    preeditStyle: String,
+    scheme: KeyboardColorScheme,
+    isDark: Boolean,
+    customStyle: KeyCustomStyleConfig,
+    defaultFloatingOpacity: Float = SettingsPreferences.DEFAULT_PREEDIT_BUBBLE_OPACITY,
+): ResolvedPreeditPreviewStyle {
+    val isFloating = preeditStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE
+    val isInlineLine = preeditStyle == SettingsPreferences.PREEDIT_STYLE_LINE
+    val isDocked = !isFloating && !isInlineLine
+    val cfg = if (isFloating) customStyle.floatingPreedit else customStyle.dockedPreedit
+    val p = customStyle.paletteFor(isDark)
+
+    val kbBgColor = p.keyboardBgArgb?.let(::Color)
+        ?: if (isDark) scheme.keyboardBgDark else scheme.keyboardBgLight
+    val candBgColor = p.candidateBarBgArgb?.let(::Color)
+        ?: if (isDark) scheme.candidateBarBgDark else scheme.candidateBarBgLight
+    val defaultTextColor = p.keyTextArgb?.let(::Color)
+        ?: if (isDark) scheme.keyTextColorDark else scheme.keyTextColorLight
+    val candTextColor = p.candidateTextArgb?.let(::Color)
+        ?: if (isDark) scheme.candidateTextColorDark else scheme.candidateTextColorLight
+    val candSelectedTextColor = p.candidateSelectedTextArgb?.let(::Color)
+        ?: p.accentArgb?.let(::Color)
+        ?: if (isDark) scheme.accentDark else scheme.accentLight
+
+    val defaultBgColor = when {
+        isFloating -> if (isDark) Color(0xFF2D2F31) else Color(0xFFFAFAFA)
+        candBgColor.alpha > 0.01f -> candBgColor
+        else -> kbBgColor
+    }
+    val bgBase = cfg.bgArgbFor(isDark)?.let(::Color) ?: defaultBgColor
+    val bgAlpha = (cfg.bgAlpha ?: if (isFloating) defaultFloatingOpacity else 1f).coerceIn(0f, 1f)
+    val bgColor = if (isInlineLine) Color.Transparent else bgBase.copy(alpha = bgAlpha)
+    val textColor = cfg.textArgbFor(isDark)?.let(::Color)
+        ?: if (isInlineLine) defaultTextColor.copy(alpha = 0.75f) else defaultTextColor
+
+    val bgImageFile = if (isInlineLine) null else cfg.bgImageFileFor(isDark)
+    return ResolvedPreeditPreviewStyle(
+        preeditStyle = preeditStyle,
+        isFloating = isFloating,
+        isDocked = isDocked,
+        isInlineLine = isInlineLine,
+        bgColor = bgColor,
+        textColor = textColor,
+        defaultBgColor = defaultBgColor,
+        defaultTextColor = defaultTextColor,
+        kbBgColor = kbBgColor,
+        candBgColor = candBgColor,
+        candTextColor = candTextColor,
+        candSelectedTextColor = candSelectedTextColor,
+        heightDp = (cfg.heightDp ?: if (isFloating) 34f else 28f).dp,
+        horizontalPaddingDp = (cfg.horizontalPaddingDp ?: if (isFloating) 10f else 12f).dp,
+        cornerRadiusDp = if (isFloating) (cfg.cornerRadiusDp ?: 8f).dp else 0.dp,
+        borderWidthDp = if (isInlineLine) 0.dp else (cfg.borderWidthDp ?: 0f).dp,
+        borderColor = cfg.borderArgbFor(isDark)?.let(::Color) ?: defaultTextColor.copy(alpha = 0.25f),
+        align = cfg.normalizedAlign(),
+        textScale = cfg.textScale ?: 1f,
+        fontWeight = if (isInlineLine) FontWeight.Normal else cfg.resolvedWeight(FontWeight.Normal),
+        fontFile = if (isInlineLine) null else cfg.fontFile,
+        bgImageFile = bgImageFile,
+        bgImageCrop = if (isInlineLine) null else cfg.bgImageCropFor(isDark),
+        bgImageAlpha = (cfg.bgImageAlpha ?: 1f).coerceIn(0.1f, 1f),
+        inheritKeyboardBgImage = isDocked && bgImageFile == null && cfg.bgArgbFor(isDark) == null,
+    )
+}
+
+internal fun Modifier.preeditPreviewBorder(
+    borderWidth: Dp,
+    borderColor: Color,
+    shape: Shape,
+    docked: Boolean,
+): Modifier {
+    if (borderWidth <= 0.dp) return this
+    return if (docked) {
+        drawBehind {
+            val stroke = borderWidth.toPx()
+            val path = Path().apply {
+                moveTo(stroke / 2f, size.height)
+                lineTo(stroke / 2f, stroke / 2f)
+                lineTo(size.width - stroke / 2f, stroke / 2f)
+                lineTo(size.width - stroke / 2f, size.height)
+            }
+            drawPath(path, borderColor, style = Stroke(width = stroke))
+        }
+    } else {
+        border(borderWidth, borderColor, shape)
+    }
+}
+
+@Composable
+internal fun PreeditLivePreviewCard(
+    context: Context,
+    preeditStyle: String,
+    scheme: KeyboardColorScheme,
+    isDark: Boolean,
+    customStyle: KeyCustomStyleConfig,
+    defaultFloatingOpacity: Float = SettingsPreferences.DEFAULT_PREEDIT_BUBBLE_OPACITY,
+    samplePreeditText: String = "da'kl'Bvj",
+    sampleCandidates: List<String> = listOf("打开B站", "打开", "大开"),
+    compact: Boolean = false,
+) {
+    val style = resolvePreeditPreviewStyle(
+        preeditStyle = preeditStyle,
+        scheme = scheme,
+        isDark = isDark,
+        customStyle = customStyle,
+        defaultFloatingOpacity = defaultFloatingOpacity,
+    )
+    val preeditCustomImg = rememberStudioSkinImage(style.bgImageFile)
+    val preeditCustomAnimated = com.kingzcheung.xime.ui.keyboard.rememberStudioAnimatedSkin(preeditCustomImg)
+    val inheritedBgFile = remember(style.inheritKeyboardBgImage, isDark) {
+        if (style.inheritKeyboardBgImage) {
+            com.kingzcheung.xime.ui.theme.CustomImageTheme.activeDisplayFile(context, isDark)
+        } else null
+    }
+    val previewImg = preeditCustomImg ?: rememberUnifiedBgFileBitmap(inheritedBgFile)
+    val previewFont = com.kingzcheung.xime.ui.keyboard.rememberStudioPreeditFontFamily(style.fontFile)
+    val candFont = AppFonts.candidateFontFamily
+    val typo = customStyle.activeTypography()
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isDark) Color(0xFF141619) else Color(0xFFECEFF4),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        if (style.isInlineLine) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(style.candBgColor)
+                    .padding(horizontal = 12.dp, vertical = if (compact) 5.dp else 7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = when (style.align) {
+                        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER -> Alignment.Center
+                        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT -> Alignment.CenterEnd
+                        else -> Alignment.CenterStart
+                    },
+                ) {
+                    Text(
+                        text = samplePreeditText,
+                        color = style.textColor,
+                        fontSize = (11f * style.textScale).sp,
+                        fontFamily = candFont,
+                        maxLines = 1,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    sampleCandidates.forEachIndexed { idx, cand ->
+                        Text(
+                            text = cand,
+                            color = if (idx == 0) style.candSelectedTextColor else style.candTextColor,
+                            fontSize = 14.sp,
+                            fontFamily = candFont,
+                            fontWeight = typo.candidateWeightOr(
+                                if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                isSelected = idx == 0,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        top = if (compact) 8.dp else 14.dp,
+                        start = 12.dp,
+                        end = 12.dp,
+                        bottom = 0.dp,
+                    ),
+                horizontalAlignment = style.horizontalAlignment,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = style.heightDp)
+                        .clip(style.shape)
+                        .background(style.bgColor)
+                        .preeditPreviewBorder(
+                            borderWidth = style.borderWidthDp,
+                            borderColor = style.borderColor,
+                            shape = style.shape,
+                            docked = style.isDocked,
+                        ),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (previewImg != null) {
+                        val imgAlpha = style.bgImageAlpha
+                        if (preeditCustomImg != null && (preeditCustomAnimated != null || style.bgImageCrop != null)) {
+                            val cropTransform = style.bgImageCrop ?: com.kingzcheung.xime.settings.StudioImageCropTransform.DEFAULT
+                            androidx.compose.foundation.Canvas(modifier = Modifier.matchParentSize()) {
+                                val srcW = (preeditCustomAnimated?.width ?: preeditCustomImg.width).toFloat().coerceAtLeast(1f)
+                                val srcH = (preeditCustomAnimated?.height ?: preeditCustomImg.height).toFloat().coerceAtLeast(1f)
+                                val b = cropTransform.computeDrawBounds(srcW, srcH, size.width, size.height)
+                                val dstOffset = androidx.compose.ui.unit.IntOffset(b.left.roundToInt(), b.top.roundToInt())
+                                val dstSize = androidx.compose.ui.unit.IntSize(
+                                    b.width.roundToInt().coerceAtLeast(1),
+                                    b.height.roundToInt().coerceAtLeast(1),
+                                )
+                                if (preeditCustomAnimated != null) {
+                                    drawStudioAnimatedSkin(preeditCustomAnimated, dstOffset, dstSize, imgAlpha)
+                                } else {
+                                    drawImage(
+                                        image = preeditCustomImg,
+                                        dstOffset = dstOffset,
+                                        dstSize = dstSize,
+                                        alpha = imgAlpha,
+                                    )
+                                }
+                            }
+                        } else {
+                            androidx.compose.foundation.Image(
+                                bitmap = previewImg,
+                                contentDescription = null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                alpha = imgAlpha,
+                                modifier = Modifier.matchParentSize(),
+                            )
+                        }
+                    }
+                    Text(
+                        text = samplePreeditText,
+                        color = style.textColor,
+                        fontSize = ((if (style.isDocked) 14f else 15f) * style.textScale).sp,
+                        fontWeight = style.fontWeight,
+                        fontFamily = previewFont,
+                        modifier = Modifier.padding(horizontal = style.horizontalPaddingDp, vertical = 4.dp),
+                        maxLines = 1,
+                    )
+                }
+                if (style.isFloating) Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (compact) 32.dp else 34.dp)
+                        .background(style.candBgColor)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    sampleCandidates.forEachIndexed { idx, cand ->
+                        Text(
+                            text = cand,
+                            color = if (idx == 0) style.candSelectedTextColor else style.candTextColor,
+                            fontSize = 14.sp,
+                            fontFamily = candFont,
+                            fontWeight = typo.candidateWeightOr(
+                                if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                isSelected = idx == 0,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StudioPreeditCustomizationPanel(
@@ -1201,11 +1953,12 @@ internal fun StudioPreeditCustomizationPanel(
     scheme: KeyboardColorScheme,
     isDark: Boolean,
     customStyle: KeyCustomStyleConfig,
+    defaultFloatingOpacity: Float = SettingsPreferences.DEFAULT_PREEDIT_BUBBLE_OPACITY,
+    onEditDarkChange: ((Boolean) -> Unit)? = null,
 ) {
-    var editingDocked by rememberSaveable(activePreeditMode) {
-        mutableStateOf(activePreeditMode != SettingsPreferences.PREEDIT_STYLE_BUBBLE)
-    }
+    val editingDocked = activePreeditMode != SettingsPreferences.PREEDIT_STYLE_BUBBLE
     var editDark by rememberSaveable(isDark) { mutableStateOf(isDark) }
+    LaunchedEffect(editDark) { onEditDarkChange?.invoke(editDark) }
     var colorSlotName by rememberSaveable { mutableStateOf(PreeditColorSlot.BG.name) }
     val activeColorSlot = PreeditColorSlot.entries.firstOrNull { it.name == colorSlotName } ?: PreeditColorSlot.BG
 
@@ -1217,59 +1970,183 @@ internal fun StudioPreeditCustomizationPanel(
 
     val scope = rememberCoroutineScope()
     var pendingBgDark by rememberSaveable { mutableStateOf(false) }
+    var editingPreeditDark by remember { mutableStateOf<Boolean?>(null) }
+    var editingPreeditBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var editingPreeditAnimatedUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var editingPreeditAnimatedFileName by remember { mutableStateOf<String?>(null) }
+    var editingPreeditInitialCrop by remember { mutableStateOf<com.kingzcheung.xime.settings.StudioImageCropTransform?>(null) }
+    var savingPreeditBg by remember { mutableStateOf(false) }
+
+    fun closePreeditBgEditor() {
+        editingPreeditDark = null
+        editingPreeditBitmap?.recycle()
+        editingPreeditBitmap = null
+        editingPreeditAnimatedUri = null
+        editingPreeditAnimatedFileName = null
+        editingPreeditInitialCrop = null
+    }
+
+    fun applyPreeditBgFile(
+        forDark: Boolean,
+        saved: String,
+        crop: com.kingzcheung.xime.settings.StudioImageCropTransform?,
+        toastText: String,
+    ) {
+        val oldFile = if (forDark) currentCfg.bgImageDarkFile else currentCfg.bgImageLightFile
+        val next = if (editingDocked) {
+            customStyle.withDockedPreedit { cur ->
+                if (forDark) cur.copy(bgImageDarkEnabled = true, bgImageDarkFile = saved, bgImageDarkCrop = crop)
+                else cur.copy(bgImageLightFile = saved, bgImageLightCrop = crop)
+            }
+        } else {
+            customStyle.withFloatingPreedit { cur ->
+                if (forDark) cur.copy(bgImageDarkEnabled = true, bgImageDarkFile = saved, bgImageDarkCrop = crop)
+                else cur.copy(bgImageLightFile = saved, bgImageLightCrop = crop)
+            }
+        }
+        KeyCustomStyleStore.save(context, next)
+        if (oldFile != null && oldFile != saved &&
+            oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)
+        ) {
+            StudioSkinImageManager.deleteFile(context, oldFile)
+        }
+        Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+    }
+
     val bgPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val forDark = pendingBgDark
         scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                val decoded = StudioSkinImageManager.decodePreviewBitmap(context, uri, maxSide = 1080).getOrThrow()
-                try {
-                    StudioSkinImageManager.renderAndSaveCropped(
-                        context = context,
-                        source = decoded,
-                        targetWidth = 720,
-                        targetHeight = 160,
-                        scale = 1f,
-                        panXFraction = 0f,
-                        panYFraction = 0f,
-                        prefix = if (editingDocked) "preedit_dock" else "preedit_float",
-                        preserveTransparency = true,
-                    ).getOrThrow()
-                } finally {
-                    decoded.recycle()
-                }
+            val isAnimated = withContext(Dispatchers.IO) {
+                StudioSkinImageManager.detectAnimatedUri(context, uri) != null
             }
-            val oldFile = if (forDark) currentCfg.bgImageDarkFile else currentCfg.bgImageLightFile
-            if (oldFile != null && oldFile != saved) {
-                StudioSkinImageManager.deleteFile(context, oldFile)
+            val decoded = withContext(Dispatchers.IO) {
+                StudioSkinImageManager.decodePreviewBitmap(context, uri, maxSide = 1440)
             }
-            updateCfg { cur ->
-                if (forDark) cur.copy(bgImageDarkFile = saved) else cur.copy(bgImageLightFile = saved)
+            decoded.onSuccess { bmp ->
+                editingPreeditBitmap?.recycle()
+                editingPreeditBitmap = bmp
+                editingPreeditDark = forDark
+                editingPreeditAnimatedUri = if (isAnimated) uri else null
+                editingPreeditAnimatedFileName = null
+                editingPreeditInitialCrop = null
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "读取背景图失败", Toast.LENGTH_LONG).show()
             }
         }
     }
 
+    fun launchAdjustPreeditBg(
+        forDark: Boolean,
+        fileName: String,
+        currentCrop: com.kingzcheung.xime.settings.StudioImageCropTransform?,
+    ) {
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                val file = StudioSkinImageManager.resolveFile(context, fileName)
+                    ?: return@withContext Result.failure<android.graphics.Bitmap>(IllegalStateException("动图文件不存在"))
+                StudioSkinImageManager.decodePreviewBitmap(file)
+            }
+            decoded.onSuccess { bmp ->
+                editingPreeditBitmap?.recycle()
+                editingPreeditBitmap = bmp
+                editingPreeditDark = forDark
+                editingPreeditAnimatedUri = null
+                editingPreeditAnimatedFileName = fileName
+                editingPreeditInitialCrop = currentCrop
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "读取动图失败", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val activePreeditDark = editingPreeditDark
+    val activePreeditBmp = editingPreeditBitmap
+    if (activePreeditDark != null && activePreeditBmp != null) {
+        val target = if (editingDocked) SkinCropTarget.PREEDIT_BG_DOCKED else SkinCropTarget.PREEDIT_BG_FLOATING
+        val isAnim = editingPreeditAnimatedUri != null || editingPreeditAnimatedFileName != null
+        val animFile = remember(editingPreeditAnimatedFileName) {
+            editingPreeditAnimatedFileName?.let { StudioSkinImageManager.resolveFile(context, it) }
+        }
+        StudioSkinEditorDialog(
+            target = target,
+            sourceBitmap = activePreeditBmp,
+            isDarkPreview = activePreeditDark,
+            saving = savingPreeditBg,
+            isAnimated = isAnim,
+            isReAdjust = editingPreeditAnimatedFileName != null,
+            initialCrop = editingPreeditInitialCrop,
+            animatedPreviewUri = editingPreeditAnimatedUri,
+            animatedPreviewFile = animFile,
+            onDismiss = { closePreeditBgEditor() },
+            onConfirm = { scale, panX, panY, _ ->
+                val crop = com.kingzcheung.xime.settings.StudioImageCropTransform(scale, panX, panY).normalized()
+                val reAdjustFile = editingPreeditAnimatedFileName
+                val animUri = editingPreeditAnimatedUri
+                if (reAdjustFile != null) {
+                    updateCfg { cur ->
+                        if (activePreeditDark) cur.copy(bgImageDarkCrop = crop) else cur.copy(bgImageLightCrop = crop)
+                    }
+                    Toast.makeText(context, "已更新动图取景位置", Toast.LENGTH_SHORT).show()
+                    closePreeditBgEditor()
+                    return@StudioSkinEditorDialog
+                }
+                savingPreeditBg = true
+                scope.launch {
+                    val savedResult = withContext(Dispatchers.IO) {
+                        if (animUri != null) {
+                            StudioSkinImageManager.importAnimatedImage(
+                                context = context,
+                                uri = animUri,
+                                prefix = target.prefix,
+                                maxBytes = StudioSkinImageManager.MAX_KEY_ANIMATED_BYTES,
+                                bucket = com.kingzcheung.xime.settings.StudioSkinImageBucket.BACKGROUND,
+                            )
+                        } else {
+                            StudioSkinImageManager.renderAndSaveCropped(
+                                context = context,
+                                source = activePreeditBmp,
+                                targetWidth = target.outputWidth,
+                                targetHeight = target.outputHeight,
+                                scale = scale,
+                                panXFraction = panX,
+                                panYFraction = panY,
+                                prefix = target.prefix,
+                                preserveTransparency = target.preserveAlpha,
+                            )
+                        }
+                    }
+                    savingPreeditBg = false
+                    savedResult.onSuccess { fileName ->
+                        if (animUri != null) {
+                            applyPreeditBgFile(activePreeditDark, fileName, crop, "已导入并应用动态背景图")
+                        } else {
+                            applyPreeditBgFile(activePreeditDark, fileName, null, "已裁剪并应用背景图")
+                        }
+                        closePreeditBgEditor()
+                    }.onFailure { err ->
+                        Toast.makeText(context, err.message ?: "保存背景图失败", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        )
+    }
+
     val fonts = remember { StudioFontManager.listFonts(context) }
 
-    // 独立样式对象切换（贴边一体 vs 悬浮编码区）
+    // 锁定编辑当前生效形态，避免“编辑A但实际启用B”的错位困惑
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SettingsChoiceChip(
-            selected = editingDocked,
-            onClick = { editingDocked = true },
-            label = { Text("贴边一体外观") },
+        Text(
+            text = if (editingDocked) "当前形态：贴边一体（候选上方）" else "当前形态：悬浮编码区",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
         )
-        SettingsChoiceChip(
-            selected = !editingDocked,
-            onClick = { editingDocked = false },
-            label = { Text("悬浮编码外观") },
-        )
-        Spacer(Modifier.weight(1f))
         if (!currentCfg.isEmpty) {
             TextButton(
                 onClick = {
@@ -1283,92 +2160,25 @@ internal fun StudioPreeditCustomizationPanel(
         }
     }
 
-    // 实时预览卡片
-    val kbBgColor = Color(fallbackArgbForSlot(PaletteColorSlot.KEYBOARD_BG, scheme, editDark))
-    val defaultBgColor = if (editingDocked) {
-        kbBgColor
-    } else {
-        if (editDark) Color(0xFF2D2F31) else Color(0xFFFAFAFA)
-    }
-    val defaultTextColor = Color(fallbackArgbForSlot(PaletteColorSlot.KEY_TEXT, scheme, editDark))
-    val previewBgBase = currentCfg.bgArgbFor(editDark)?.let(::Color) ?: defaultBgColor
-    val previewBgAlpha = currentCfg.bgAlpha ?: if (editingDocked) 1f else 0.85f
-    val previewBg = previewBgBase.copy(alpha = previewBgAlpha.coerceIn(0f, 1f))
-    val previewText = currentCfg.textArgbFor(editDark)?.let(::Color) ?: defaultTextColor
-    val previewHeight = (currentCfg.heightDp ?: if (editingDocked) 28f else 34f).dp
-    val previewHPadding = (currentCfg.horizontalPaddingDp ?: if (editingDocked) 12f else 10f).dp
-    val previewCorner = if (editingDocked) 0.dp else (currentCfg.cornerRadiusDp ?: 8f).dp
-    val previewBorderW = (currentCfg.borderWidthDp ?: 0f).dp
-    val previewBorderColor = currentCfg.borderArgbFor(editDark)?.let(::Color) ?: defaultTextColor.copy(alpha = 0.25f)
-    val previewShape = if (editingDocked) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(previewCorner)
-    val previewAlign = when (currentCfg.normalizedAlign()) {
-        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER -> Alignment.CenterHorizontally
-        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT -> Alignment.End
-        else -> Alignment.Start
-    }
-    val previewImg = rememberStudioSkinImage(
-        currentCfg.bgImageFileFor(editDark)
-            ?: if (editingDocked && currentCfg.bgArgbFor(editDark) == null) customStyle.activeSkinImages().keyboardBgFileFor(editDark) else null
+    // 实时预览卡片（与顶部预览共用同一套解析与渲染逻辑）
+    val resolvedPreview = resolvePreeditPreviewStyle(
+        preeditStyle = activePreeditMode,
+        scheme = scheme,
+        isDark = editDark,
+        customStyle = customStyle,
+        defaultFloatingOpacity = defaultFloatingOpacity,
     )
-    val previewFont = com.kingzcheung.xime.ui.keyboard.rememberStudioPreeditFontFamily(currentCfg.fontFile)
+    val defaultBgColor = resolvedPreview.defaultBgColor
+    val defaultTextColor = resolvedPreview.defaultTextColor
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (editDark) Color(0xFF141619) else Color(0xFFECEFF4),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 14.dp, start = 12.dp, end = 12.dp, bottom = 0.dp),
-            horizontalAlignment = if (editingDocked) previewAlign else Alignment.Start,
-        ) {
-            Box(
-                modifier = Modifier
-                    .heightIn(min = previewHeight)
-                    .clip(previewShape)
-                    .background(previewBg)
-                    .then(
-                        if (previewBorderW > 0.dp) Modifier.border(previewBorderW, previewBorderColor, previewShape)
-                        else Modifier
-                    ),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (previewImg != null) {
-                    androidx.compose.foundation.Image(
-                        bitmap = previewImg,
-                        contentDescription = null,
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        alpha = (currentCfg.bgImageAlpha ?: 1f).coerceIn(0.1f, 1f),
-                        modifier = Modifier.matchParentSize(),
-                    )
-                }
-                Text(
-                    text = "da'kl'Bvj",
-                    color = previewText,
-                    fontSize = ((if (editingDocked) 14f else 15f) * (currentCfg.textScale ?: 1f)).sp,
-                    fontWeight = currentCfg.resolvedWeight(FontWeight.Normal),
-                    fontFamily = previewFont,
-                    modifier = Modifier.padding(horizontal = previewHPadding, vertical = 4.dp),
-                )
-            }
-            if (!editingDocked) Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .background(kbBgColor)
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Text("打开B站", color = defaultTextColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text("打开", color = defaultTextColor.copy(alpha = 0.7f), fontSize = 14.sp)
-                Text("大开", color = defaultTextColor.copy(alpha = 0.7f), fontSize = 14.sp)
-            }
-        }
-    }
+    PreeditLivePreviewCard(
+        context = context,
+        preeditStyle = activePreeditMode,
+        scheme = scheme,
+        isDark = editDark,
+        customStyle = customStyle,
+        defaultFloatingOpacity = defaultFloatingOpacity,
+    )
 
     // 尺寸、圆角与对齐
     val heightVal = currentCfg.heightDp ?: if (editingDocked) 28f else 34f
@@ -1409,7 +2219,12 @@ internal fun StudioPreeditCustomizationPanel(
         ).forEach { (id, label) ->
             SettingsChoiceChip(
                 selected = currentCfg.normalizedAlign() == id,
-                onClick = { updateCfg { it.copy(align = id) } },
+                onClick = {
+                    if (!editingDocked) {
+                        SettingsPreferences.resetPreeditFloatingOffsetX(context)
+                    }
+                    updateCfg { it.copy(align = id) }
+                },
                 label = { Text(label, maxLines = 1) },
             )
         }
@@ -1458,13 +2273,14 @@ internal fun StudioPreeditCustomizationPanel(
         SettingsChoiceChip(selected = editDark, onClick = { editDark = true }, label = { Text("深色配色") })
     }
 
-    val bgAlphaVal = currentCfg.bgAlpha ?: if (editingDocked) 1f else 0.85f
+    val bgAlphaVal = currentCfg.bgAlpha ?: if (editingDocked) 1f else defaultFloatingOpacity
     StudioSliderRow(
         title = "背景不透明度",
         valueLabel = "${(bgAlphaVal * 100f).roundToInt()}%",
         value = bgAlphaVal.coerceIn(0f, 1f),
         valueRange = 0f..1f,
         steps = 19,
+        searchAliases = listOf("拼音气泡不透明度"),
     ) { v -> updateCfg { it.copy(bgAlpha = v) } }
 
     val borderWVal = currentCfg.borderWidthDp ?: 0f
@@ -1497,26 +2313,31 @@ internal fun StudioPreeditCustomizationPanel(
         }
     }
 
+    val bgAlphaByte = (bgAlphaVal.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
     val pickerCurrent = when (effectiveColorSlot) {
         PreeditColorSlot.TEXT -> currentCfg.textArgbFor(editDark)
-        PreeditColorSlot.BG -> currentCfg.bgArgbFor(editDark)
+        PreeditColorSlot.BG -> currentCfg.bgArgbFor(editDark)?.let { (it and 0x00FFFFFF) or (bgAlphaByte shl 24) }
         PreeditColorSlot.BORDER -> currentCfg.borderArgbFor(editDark)
     }
     val pickerFallback = when (effectiveColorSlot) {
         PreeditColorSlot.TEXT -> defaultTextColor.toArgb()
-        PreeditColorSlot.BG -> defaultBgColor.toArgb()
+        PreeditColorSlot.BG -> (defaultBgColor.toArgb() and 0x00FFFFFF) or (bgAlphaByte shl 24)
         PreeditColorSlot.BORDER -> defaultTextColor.copy(alpha = 0.25f).toArgb()
     }
     StudioHsvaColorPicker(
         title = "${if (editingDocked) "贴边一体" else "悬浮窗口"} / ${if (editDark) "深色" else "浅色"} / ${effectiveColorSlot.label}",
         currentArgb = pickerCurrent,
         fallbackArgb = pickerFallback,
-        includeAlpha = effectiveColorSlot != PreeditColorSlot.TEXT,
+        includeAlpha = true,
         onColorChange = { argb ->
             updateCfg { cur ->
                 when (effectiveColorSlot) {
                     PreeditColorSlot.TEXT -> if (editDark) cur.copy(darkTextArgb = argb) else cur.copy(lightTextArgb = argb)
-                    PreeditColorSlot.BG -> if (editDark) cur.copy(darkBgArgb = argb) else cur.copy(lightBgArgb = argb)
+                    PreeditColorSlot.BG -> {
+                        val pickedAlpha = (((argb ushr 24) and 0xFF) / 255f).coerceIn(0f, 1f)
+                        if (editDark) cur.copy(darkBgArgb = argb, bgAlpha = pickedAlpha)
+                        else cur.copy(lightBgArgb = argb, bgAlpha = pickedAlpha)
+                    }
                     PreeditColorSlot.BORDER -> if (editDark) cur.copy(darkBorderArgb = argb) else cur.copy(lightBorderArgb = argb)
                 }
             }
@@ -1525,43 +2346,107 @@ internal fun StudioPreeditCustomizationPanel(
             updateCfg { cur ->
                 when (effectiveColorSlot) {
                     PreeditColorSlot.TEXT -> if (editDark) cur.copy(darkTextArgb = null) else cur.copy(lightTextArgb = null)
-                    PreeditColorSlot.BG -> if (editDark) cur.copy(darkBgArgb = null) else cur.copy(lightBgArgb = null)
+                    PreeditColorSlot.BG -> if (editDark) cur.copy(darkBgArgb = null, bgAlpha = null) else cur.copy(lightBgArgb = null, bgAlpha = null)
                     PreeditColorSlot.BORDER -> if (editDark) cur.copy(darkBorderArgb = null) else cur.copy(lightBorderArgb = null)
                 }
             }
         },
     )
 
-    // 自定义背景图（浅色 / 深色分开）
+    // 自定义背景图（默认浅/深共用单主图 + 可选深色单独换图开关）
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     Text("编码区背景图片", style = MaterialTheme.typography.labelLarge)
+    val preeditLightFile = currentCfg.bgImageLightFile
+    val preeditLightAnimated = com.kingzcheung.xime.settings.rememberIsAnimatedSkinFile(preeditLightFile)
     SkinImageSlotRow(
-        title = "浅色背景图",
-        subtitle = if (currentCfg.bgImageLightFile != null) "已设置（铺满编码区）" else "未设置",
-        fileName = currentCfg.bgImageLightFile,
+        title = if (currentCfg.bgImageDarkEnabled) "浅色编码区背景图" else "编码区背景图（浅/深共用）",
+        subtitle = when {
+            preeditLightFile == null -> "未设置"
+            preeditLightAnimated -> "已设置动态背景图（可随时调位置）"
+            else -> "已设置（铺满编码区）"
+        },
+        fileName = preeditLightFile,
+        onAdjustCrop = if (preeditLightAnimated && preeditLightFile != null) {
+            { launchAdjustPreeditBg(false, preeditLightFile, currentCfg.bgImageLightCrop) }
+        } else null,
         onImport = {
             pendingBgDark = false
             bgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         },
         onClear = {
-            currentCfg.bgImageLightFile?.let { StudioSkinImageManager.deleteFile(context, it) }
-            updateCfg { it.copy(bgImageLightFile = null) }
+            val oldFile = currentCfg.bgImageLightFile
+            val next = if (editingDocked) {
+                customStyle.withDockedPreedit { it.copy(bgImageLightFile = null, bgImageLightCrop = null) }
+            } else {
+                customStyle.withFloatingPreedit { it.copy(bgImageLightFile = null, bgImageLightCrop = null) }
+            }
+            KeyCustomStyleStore.save(context, next)
+            if (oldFile != null && oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)) {
+                StudioSkinImageManager.deleteFile(context, oldFile)
+            }
         },
     )
-    SkinImageSlotRow(
-        title = "深色背景图",
-        subtitle = if (currentCfg.bgImageDarkFile != null) "已设置" else "未设置（自动复用浅色图）",
-        fileName = currentCfg.bgImageDarkFile,
-        onImport = {
-            pendingBgDark = true
-            bgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        },
-        onClear = {
-            currentCfg.bgImageDarkFile?.let { StudioSkinImageManager.deleteFile(context, it) }
-            updateCfg { it.copy(bgImageDarkFile = null) }
-        },
-    )
-    if (currentCfg.bgImageLightFile != null || currentCfg.bgImageDarkFile != null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                updateCfg { it.copy(bgImageDarkEnabled = !it.bgImageDarkEnabled) }
+            }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                "深色模式单独使用另一张图",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                if (currentCfg.bgImageDarkEnabled) "深色模式下将使用下方单独指定的图片" else "关闭时浅色与深色模式共用同一张图片",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = currentCfg.bgImageDarkEnabled,
+            onCheckedChange = { enabled -> updateCfg { it.copy(bgImageDarkEnabled = enabled) } },
+        )
+    }
+    if (currentCfg.bgImageDarkEnabled) {
+        val preeditDarkFile = currentCfg.bgImageDarkFile
+        val preeditDarkAnimated = com.kingzcheung.xime.settings.rememberIsAnimatedSkinFile(preeditDarkFile)
+        SkinImageSlotRow(
+            title = "深色专用编码区背景图",
+            subtitle = when {
+                preeditDarkFile == null -> "未设置（点击选图，留空则临时沿用主图）"
+                preeditDarkAnimated -> "已设置深色动态背景图（可随时调位置）"
+                else -> "已设置深色专用背景图"
+            },
+            fileName = preeditDarkFile,
+            canClear = preeditDarkFile != null,
+            onAdjustCrop = if (preeditDarkAnimated && preeditDarkFile != null) {
+                { launchAdjustPreeditBg(true, preeditDarkFile, currentCfg.bgImageDarkCrop) }
+            } else null,
+            onImport = {
+                pendingBgDark = true
+                bgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onClear = {
+                val oldFile = currentCfg.bgImageDarkFile
+                val next = if (editingDocked) {
+                    customStyle.withDockedPreedit { it.copy(bgImageDarkFile = null, bgImageDarkCrop = null) }
+                } else {
+                    customStyle.withFloatingPreedit { it.copy(bgImageDarkFile = null, bgImageDarkCrop = null) }
+                }
+                KeyCustomStyleStore.save(context, next)
+                if (oldFile != null && oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)) {
+                    StudioSkinImageManager.deleteFile(context, oldFile)
+                }
+            },
+        )
+    }
+    if (currentCfg.bgImageLightFile != null || (currentCfg.bgImageDarkEnabled && currentCfg.bgImageDarkFile != null)) {
         val imgAlpha = currentCfg.bgImageAlpha ?: 1f
         StudioSliderRow(
             title = "背景图不透明度",
@@ -1571,6 +2456,91 @@ internal fun StudioPreeditCustomizationPanel(
             steps = 17,
         ) { v -> updateCfg { it.copy(bgImageAlpha = v) } }
     }
+}
+
+/**
+ * 「候选栏内极简小行」专属精简外观设置：仅展示对齐方式、字号倍率与文字颜色，所见即所得。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun StudioPreeditInlineLinePanel(
+    context: Context,
+    scheme: KeyboardColorScheme,
+    isDark: Boolean,
+    customStyle: KeyCustomStyleConfig,
+    onEditDarkChange: ((Boolean) -> Unit)? = null,
+) {
+    var editDark by rememberSaveable(isDark) { mutableStateOf(isDark) }
+    LaunchedEffect(editDark) { onEditDarkChange?.invoke(editDark) }
+    val currentCfg = customStyle.dockedPreedit
+    fun updateCfg(transform: (com.kingzcheung.xime.settings.StudioPreeditStyleConfig) -> com.kingzcheung.xime.settings.StudioPreeditStyleConfig) {
+        KeyCustomStyleStore.save(context, customStyle.withDockedPreedit(transform))
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "当前形态：候选栏内极简小行",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        if (currentCfg.align != null || currentCfg.textScale != null || currentCfg.lightTextArgb != null || currentCfg.darkTextArgb != null) {
+            TextButton(
+                onClick = {
+                    updateCfg { it.copy(align = null, textScale = null, lightTextArgb = null, darkTextArgb = null) }
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text("恢复默认", fontSize = 12.sp)
+            }
+        }
+    }
+
+    Text("小行对齐方式", style = MaterialTheme.typography.labelLarge)
+    ScrollableRowWithHint {
+        listOf(
+            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_LEFT to "靠左",
+            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER to "居中",
+            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT to "靠右",
+        ).forEach { (id, label) ->
+            SettingsChoiceChip(
+                selected = currentCfg.normalizedAlign() == id,
+                onClick = { updateCfg { it.copy(align = id) } },
+                label = { Text(label, maxLines = 1) },
+            )
+        }
+    }
+
+    val scaleVal = currentCfg.textScale ?: 1f
+    StudioSliderRow(
+        title = "编码字号倍率",
+        valueLabel = "${(scaleVal * 100f).roundToInt()}%",
+        value = scaleVal.coerceIn(com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MIN_TEXT_SCALE, com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_TEXT_SCALE),
+        valueRange = com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MIN_TEXT_SCALE..com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_TEXT_SCALE,
+        steps = 17,
+    ) { v -> updateCfg { it.copy(textScale = v) } }
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        SettingsChoiceChip(selected = !editDark, onClick = { editDark = false }, label = { Text("浅色配色") })
+        SettingsChoiceChip(selected = editDark, onClick = { editDark = true }, label = { Text("深色配色") })
+    }
+    val defaultTextArgb = Color(fallbackArgbForSlot(PaletteColorSlot.KEY_TEXT, scheme, editDark)).copy(alpha = 0.75f).toArgb()
+    StudioHsvaColorPicker(
+        title = "极简小行 / ${if (editDark) "深色" else "浅色"} / 文字颜色",
+        currentArgb = currentCfg.textArgbFor(editDark),
+        fallbackArgb = defaultTextArgb,
+        includeAlpha = true,
+        onColorChange = { argb ->
+            updateCfg { cur -> if (editDark) cur.copy(darkTextArgb = argb) else cur.copy(lightTextArgb = argb) }
+        },
+        onReset = {
+            updateCfg { cur -> if (editDark) cur.copy(darkTextArgb = null) else cur.copy(lightTextArgb = null) }
+        },
+    )
 }
 
 @Composable
@@ -1617,6 +2587,33 @@ private fun StudioCustomImageVeilSlider(dark: Boolean, onChanged: () -> Unit) {
  * 恢复原版「用自己的图片 + 多图轮播 + 浅/深色遮罩 + 动态背景（放大/缩小/平移/组合 + 慢/中/快速度 + 选区裁切）」。
  */
 @Composable
+internal fun rememberUnifiedBgFileBitmap(file: java.io.File?): androidx.compose.ui.graphics.ImageBitmap? {
+    val path = file?.absolutePath
+    val stamp = file?.lastModified() ?: 0L
+    var bitmap by remember(path, stamp) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(path, stamp) {
+        if (path == null) {
+            bitmap = null
+            return@LaunchedEffect
+        }
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(path, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 720) sample *= 2
+                android.graphics.BitmapFactory.decodeFile(
+                    path,
+                    android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
+                )?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    return bitmap
+}
+
+@Composable
 private fun StudioCustomBackgroundAndMotionCard(
     context: Context,
     onThemeChanged: () -> Unit,
@@ -1624,6 +2621,8 @@ private fun StudioCustomBackgroundAndMotionCard(
     val scope = rememberCoroutineScope()
     var themeTick by remember { mutableIntStateOf(0) }
     var hasImage by remember { mutableStateOf(com.kingzcheung.xime.ui.theme.CustomImageTheme.hasImage(context)) }
+    var darkSeparateEnabled by remember { mutableStateOf(com.kingzcheung.xime.ui.theme.CustomImageTheme.isDarkSeparateEnabled(context)) }
+    var darkSrc by remember { mutableStateOf(com.kingzcheung.xime.ui.theme.CustomImageTheme.darkImageSource(context)) }
     var editing by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editingSlide by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -1639,8 +2638,32 @@ private fun StudioCustomBackgroundAndMotionCard(
     }
 
     fun notifyThemeUpdated() {
+        hasImage = com.kingzcheung.xime.ui.theme.CustomImageTheme.hasImage(context)
+        darkSeparateEnabled = com.kingzcheung.xime.ui.theme.CustomImageTheme.isDarkSeparateEnabled(context)
+        darkSrc = com.kingzcheung.xime.ui.theme.CustomImageTheme.darkImageSource(context)
         themeTick++
         onThemeChanged()
+    }
+
+    val darkBgPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val src = com.kingzcheung.xime.ui.theme.CustomImageTheme.importDarkImage(context, uri)
+                    com.kingzcheung.xime.ui.theme.CustomImageTheme.commitDark(context, src)
+                    src
+                }
+            }
+            saved.onSuccess {
+                com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                notifyThemeUpdated()
+                Toast.makeText(context, "已应用深色专用背景图", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                com.kingzcheung.xime.util.FileLogger.e("Appearance", "Custom dark background failed", it)
+                com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "这张图片读不出来，换一张试试", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -1692,43 +2715,69 @@ private fun StudioCustomBackgroundAndMotionCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                "背景图片与动态轮播",
+                "键盘背景图片",
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
             )
             val main = if (hasImage) com.kingzcheung.xime.ui.theme.CustomImageTheme.imageSource(context) else null
             if (main == null) {
-                SettingsItem(
-                    icon = Icons.TwoTone.Image,
-                    title = "用自己的图片",
-                    subtitle = "从相册选择照片或 GIF 动图做键盘背景，支持多图轮播与动态背景",
-                    onClick = { pickOne() },
-                    showArrow = true,
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { pickOne() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("选择键盘背景图", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            "支持静态图片、GIF 动图、深色独立图与多图轮播，原生适配毛玻璃与液态玻璃",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { pickOne() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) { Text("选图", fontSize = 12.sp) }
+                }
             } else {
-                SettingsToggleItem(
-                    icon = Icons.TwoTone.Image,
-                    title = "用自己的图片",
-                    subtitle = if (imageOn) "换配色时保留背景图片" else "关着时用配色的底色",
-                    checked = imageOn,
-                    onCheckedChange = { on ->
-                        if (on) {
-                            com.kingzcheung.xime.ui.theme.KeyboardThemes.themes
-                                .firstOrNull { it.id == currentThemeId }
-                                ?.takeIf(com.kingzcheung.xime.ui.theme.CustomImageTheme::canUnderlay)
-                                ?.let { com.kingzcheung.xime.ui.theme.CustomImageTheme.setBase(context, it.id) }
-                            com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
-                            SettingsPreferences.setKeyboardTheme(context, com.kingzcheung.xime.ui.theme.CustomImageTheme.ID)
-                        } else {
-                            val baseId = com.kingzcheung.xime.ui.theme.CustomImageTheme.baseFor(
-                                context,
-                                com.kingzcheung.xime.ui.theme.CustomImageTheme.ID,
-                            )
-                            SettingsPreferences.setKeyboardTheme(context, baseId)
-                        }
-                        notifyThemeUpdated()
-                    },
-                )
+                val toggleCustomBg: (Boolean) -> Unit = { on ->
+                    if (on) {
+                        com.kingzcheung.xime.ui.theme.KeyboardThemes.themes
+                            .firstOrNull { it.id == currentThemeId }
+                            ?.takeIf(com.kingzcheung.xime.ui.theme.CustomImageTheme::canUnderlay)
+                            ?.let { com.kingzcheung.xime.ui.theme.CustomImageTheme.setBase(context, it.id) }
+                        com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                        SettingsPreferences.setKeyboardTheme(context, com.kingzcheung.xime.ui.theme.CustomImageTheme.ID)
+                    } else {
+                        val baseId = com.kingzcheung.xime.ui.theme.CustomImageTheme.baseFor(
+                            context,
+                            com.kingzcheung.xime.ui.theme.CustomImageTheme.ID,
+                        )
+                        SettingsPreferences.setKeyboardTheme(context, baseId)
+                    }
+                    notifyThemeUpdated()
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { toggleCustomBg(!imageOn) }
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("启用自定义背景图", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (imageOn) "浅/深色默认共用主图，换配色时保留背景图" else "关闭时使用主题底色",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = imageOn, onCheckedChange = toggleCustomBg)
+                }
                 BackgroundImageStrip(
                     main = main,
                     slides = slides,
@@ -1782,7 +2831,105 @@ private fun StudioCustomBackgroundAndMotionCard(
                     },
                 )
                 if (imageOn) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val next = !darkSeparateEnabled
+                                    com.kingzcheung.xime.ui.theme.CustomImageTheme.setDarkSeparateEnabled(context, next)
+                                    com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                                    notifyThemeUpdated()
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("深色模式单独使用另一张图", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    if (darkSeparateEnabled) "深色模式下将优先使用下方单独指定的背景图" else "关闭时浅色与深色模式共用主背景图",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = darkSeparateEnabled,
+                                onCheckedChange = { on ->
+                                    com.kingzcheung.xime.ui.theme.CustomImageTheme.setDarkSeparateEnabled(context, on)
+                                    com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                                    notifyThemeUpdated()
+                                },
+                            )
+                        }
+                        if (darkSeparateEnabled) {
+                            val darkFile = remember(darkSrc, themeTick) {
+                                com.kingzcheung.xime.ui.theme.CustomImageTheme.resolveFile(context, darkSrc)
+                            }
+                            val darkThumb = rememberUnifiedBgFileBitmap(darkFile)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(44.dp).padding(1.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (darkThumb != null) {
+                                            androidx.compose.foundation.Image(
+                                                bitmap = darkThumb,
+                                                contentDescription = "深色专用背景图",
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
+                                            )
+                                        } else {
+                                            ColorSwatchPreview(color = Color.Transparent, modifier = Modifier.fillMaxSize())
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text("深色专用背景图", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            if (darkSrc != null) "已设置深色专用图片" else "未设置（点击选图，留空则临时沿用主图）",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (darkSrc != null) {
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch(Dispatchers.IO) {
+                                                    com.kingzcheung.xime.ui.theme.CustomImageTheme.clearDarkImage(context)
+                                                    withContext(Dispatchers.Main) {
+                                                        com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                                                        notifyThemeUpdated()
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = "清除深色背景图", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { darkBgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(if (darkSrc != null) "换图" else "选图", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+
                         Text("遮罩", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         Text(
                             "越高图片越淡、字越清楚",

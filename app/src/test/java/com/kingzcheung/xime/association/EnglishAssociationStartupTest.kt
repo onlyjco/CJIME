@@ -44,10 +44,13 @@ class EnglishAssociationStartupTest {
             File("app/src/main/assets/english_contractions.txt")
         ).first { it.isFile }.readBytes()
         val assets = mock<AssetManager>()
-        whenever(assets.list("")).thenReturn(arrayOf("english_trie.bin"))
-        whenever(assets.open("english_trie.bin")).thenAnswer { trie.inputStream() }
+        whenever(assets.open("rime_ice/cyime_english.dict.yaml")).thenAnswer { trie.inputStream() }
+        whenever(assets.open("english.txt")).thenThrow(IOException("fallback unused"))
         whenever(assets.open("english_contractions.txt")).thenAnswer { table.inputStream() }
-        val app = mock<Context>().also { whenever(it.assets).thenReturn(assets) }
+        val app = mock<Context>().also {
+            whenever(it.assets).thenReturn(assets)
+            whenever(it.getSharedPreferences("kime_settings", Context.MODE_PRIVATE)).thenReturn(mock<SharedPreferences>())
+        }
         suspend fun words(prefix: String) = AssociationService.getAssociations(app, prefix, true, 20)
         assertEquals("I'm", words("im").first())
         assertEquals("what's", words("whats").first())
@@ -63,15 +66,18 @@ class EnglishAssociationStartupTest {
     @After fun resetAfter() = AssociationService.release()
 
     private fun bundledTrie(): ByteArray = listOf(
-        File("src/main/assets/english_trie.bin"),
-        File("app/src/main/assets/english_trie.bin")
+        File("build/generated/chinese-assets/rime_ice/cyime_english.dict.yaml"),
+        File("app/build/generated/chinese-assets/rime_ice/cyime_english.dict.yaml"),
     ).first { it.isFile }.readBytes()
 
     private fun context(open: () -> InputStream): Context {
         val assets = mock<AssetManager>()
-        whenever(assets.list("")).thenReturn(arrayOf("english_trie.bin"))
-        whenever(assets.open("english_trie.bin")).thenAnswer { open() }
-        return mock<Context>().also { whenever(it.assets).thenReturn(assets) }
+        whenever(assets.open("rime_ice/cyime_english.dict.yaml")).thenAnswer { open() }
+        whenever(assets.open("english.txt")).thenThrow(IOException("fallback unavailable in test"))
+        return mock<Context>().also {
+            whenever(it.assets).thenReturn(assets)
+            whenever(it.getSharedPreferences("kime_settings", Context.MODE_PRIVATE)).thenReturn(mock<SharedPreferences>())
+        }
     }
 
     @Test fun firstEnglishRequestLoadsBundledWordsWithoutPriorWarmUp() = runBlocking {

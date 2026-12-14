@@ -385,28 +385,35 @@ internal fun bottomGestureZoneTopInWindowPx(view: android.view.View): Int? {
 }
 
 /**
- * 悬浮键盘最低能放到哪（px）。手势导航：避开系统报的按钮和底部手势区（没报时按 [GESTURE_ZONE_MIN_DP]），拖条整段都能拖；
- * 三星隐藏键盘按钮开着时整条留。其余整条导航栏留着。和固定键盘用同一张决策表。
+ * 悬浮键盘最低能放到哪（px）。
+ * - 「贴到最底」档或手势导航下：放开至仅避开屏幕物理缺口（普通屏即 0px，横竖屏都能贴到屏幕最下沿；
+ *   悬浮键盘顶部工具栏同样支持拖动，不会因贴底系统手势区而无法拖起）。
+ * - 系统底部按钮条或盖在键盘上的系统按钮（如三星隐藏键盘按钮）：自动档避开按钮，贴到最底档放开。
+ * - 三键导航与大屏任务栏：自动档与留出按钮档避开整条导航栏/任务栏，贴到最底档放开。
  */
 internal fun floatingMinimumInsetPx(window: Window, insets: WindowInsets, normalPx: Int,
-    reading: BottomNavReading = readBottomNav(insets, window.context, window)): Int {
+    reading: BottomNavReading = readBottomNav(insets, window.context, window),
+    position: SettingsPreferences.KeyboardBottomPosition = SettingsPreferences.keyboardBottomPosition(window.context)): Int {
     if (!AndroidPlatform.gestureInsets) return maxOf(normalPx, insets.displayCutout?.safeInsetBottom ?: 0)
     val r = reading
+    if (position == SettingsPreferences.KeyboardBottomPosition.FLUSH) return r.cutoutPx
     val controls = maxOf(r.cutoutPx, r.tappablePx, r.imeButtonsPx)
     return when (classifyBottomNav(r).kind) {
-        BottomNavKind.GESTURE, BottomNavKind.IME_BUTTONS, BottomNavKind.SYSTEM_BUTTONS -> maxOf(controls,
-            if (r.mandatoryPx > 0) r.mandatoryPx else (GESTURE_ZONE_MIN_DP * r.density).roundToInt(),
-            if (r.samsungHideButton) normalPx else 0)
-        else -> maxOf(normalPx, controls, r.navPx, r.mandatoryPx)
+        BottomNavKind.GESTURE -> r.cutoutPx
+        BottomNavKind.IME_BUTTONS -> maxOf(r.cutoutPx, r.imeButtonsPx)
+        BottomNavKind.SYSTEM_BUTTONS -> maxOf(controls, if (r.samsungHideButton) normalPx else 0)
+        BottomNavKind.TASKBAR -> maxOf(r.navPx, controls)
+        BottomNavKind.BUTTONS, BottomNavKind.UNKNOWN -> maxOf(normalPx, controls, r.navPx)
     }
 }
 
-/** 手势导航时底部手势区至少按这么高（dp）算；系统没报或报得比这小时用它。 */
+/** 手势导航时固定键盘底部调节把手的最低手势避让高度（dp）；系统没报或报得比这小时用它。 */
 internal const val GESTURE_ZONE_MIN_DP = 32f
 
-/** 首次窗口尚未收到 WindowInsets 时，手势导航下先按手势区估算，避免首帧被默认 48dp 导航栏高度顶高再回落。 */
+/** 首次窗口尚未收到 WindowInsets 时，手势导航或贴底档下直接按 0 估算，避免首帧被默认 48dp 导航栏高度顶高再回落。 */
 internal fun fallbackFloatingMinimumInsetPx(context: Context, fallbackPx: Int): Int {
     if (!AndroidPlatform.gestureInsets) return fallbackPx
+    if (SettingsPreferences.keyboardBottomPosition(context) == SettingsPreferences.KeyboardBottomPosition.FLUSH) return 0
     val resolver = context.contentResolver
     val navigationMode = readSetting { android.provider.Settings.Secure.getInt(resolver, "navigation_mode") }
     val vendorGesture = vendorGestureNavigationOn(AndroidPlatform.vendor) { global, key ->
@@ -415,9 +422,7 @@ internal fun fallbackFloatingMinimumInsetPx(context: Context, fallbackPx: Int): 
             else android.provider.Settings.Secure.getInt(resolver, key)
         }
     }
-    return if (navigationMode == 2 || vendorGesture == true) {
-        (GESTURE_ZONE_MIN_DP * context.resources.displayMetrics.density).roundToInt()
-    } else fallbackPx
+    return if (navigationMode == 2 || vendorGesture == true) 0 else fallbackPx
 }
 
 /**

@@ -60,4 +60,18 @@ class SpaceLanguageFlashTest {
         SpaceLanguageFlash.observe("拼音", 5_000L)
         assertEquals(SpaceLanguageFlash.Flash("拼音", 5_000L), SpaceLanguageFlash.current)
     }
+
+    @Test
+    fun `peekAlpha returns full opacity on the first switch frame before observe runs`() {
+        // 首次打开不闪
+        assertEquals(0f, SpaceLanguageFlash.peekAlpha(null, "拼音", 0L), 0f)
+        SpaceLanguageFlash.observe("拼音", 0L)
+        // 切到英文首帧（observe 尚未执行）：立即返回 1f，避免先闪空格图标再出文字
+        assertEquals(1f, SpaceLanguageFlash.peekAlpha(SpaceLanguageFlash.current, "英文", 1_000L), 0f)
+        // 数字/符号键盘不算语言，不误闪
+        assertEquals(0f, SpaceLanguageFlash.peekAlpha(SpaceLanguageFlash.current, "空格", 1_000L), 0f)
+        assertEquals(0f, SpaceLanguageFlash.peekAlpha(SpaceLanguageFlash.current, "", 1_000L), 0f)
+        // 同语言重开不误闪
+        assertEquals(0f, SpaceLanguageFlash.peekAlpha(SpaceLanguageFlash.current, "拼音", 1_000L), 0f)
+    }
 }
