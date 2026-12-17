@@ -92,7 +92,8 @@ object CustomImageTheme {
     /** 当前实际生效的自定义背景图文件（仅当主题已启用「我的图片」时返回；供设置预览与贴纸编辑同步显示）。 */
     fun activeDisplayFile(context: Context, isDark: Boolean): File? {
         if (SettingsPreferences.getKeyboardTheme(context) != ID) return null
-        val src = if (isDark && isDarkSeparateEnabled(context)) {
+        val effectiveDark = com.kingzcheung.xime.settings.KeyCustomStyleStore.load(context).effectiveSkinDark(isDark)
+        val src = if (effectiveDark && isDarkSeparateEnabled(context)) {
             darkImageSource(context) ?: imageSource(context)
         } else {
             imageSource(context)
@@ -101,8 +102,11 @@ object CustomImageTheme {
     }
 
     /** 当前实际生效的自定义背景遮罩（仅当主题已启用「我的图片」时返回）。 */
-    fun activeDisplayVeil(context: Context, isDark: Boolean): Float =
-        if (SettingsPreferences.getKeyboardTheme(context) == ID) veil(context, isDark) else 0f
+    fun activeDisplayVeil(context: Context, isDark: Boolean): Float {
+        if (SettingsPreferences.getKeyboardTheme(context) != ID) return 0f
+        val effectiveDark = com.kingzcheung.xime.settings.KeyCustomStyleStore.load(context).effectiveSkinDark(isDark)
+        return veil(context, effectiveDark)
+    }
 
     fun isGifSource(src: String?): Boolean =
         src?.endsWith(".gif", ignoreCase = true) == true
@@ -160,8 +164,17 @@ object CustomImageTheme {
         val baseId = SettingsPreferences.getPrefsPublic(context).getString(KEY_BASE, null)
         val base = resolveBase(themes, baseId) ?: return null
         baseThemeId = base.id
-        val darkSrc = if (isDarkSeparateEnabled(context)) darkImageSource(context) else null
-        return scheme(base, src, darkSrc, placement(context), veil(context, false), veil(context, true))
+        val style = com.kingzcheung.xime.settings.KeyCustomStyleStore.load(context)
+        val darkSrcRaw = if (isDarkSeparateEnabled(context)) darkImageSource(context) else null
+        val veilL = veil(context, false)
+        val veilD = veil(context, true)
+        return if (style.shareLightDarkSkin) {
+            val sharedSrc = if (style.sharedSkinBaseDark) darkSrcRaw ?: src else src
+            val sharedVeil = if (style.sharedSkinBaseDark) veilD else veilL
+            scheme(base, sharedSrc, sharedSrc, placement(context), sharedVeil, sharedVeil)
+        } else {
+            scheme(base, src, darkSrcRaw, placement(context), veilL, veilD)
+        }
     }
 
     /** 调整页预览用：[baseId] 的配色加上还没存的 [src] 与 [placement]，遮罩用已存的 [veilLight]/[veilDark]。 */

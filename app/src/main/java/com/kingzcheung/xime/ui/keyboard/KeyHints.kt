@@ -22,6 +22,33 @@ internal fun showKeyHints(capWidthDp: Float, capHeightDp: Float, dpPerMm: Float?
 internal fun swipeHintFontSp(baseSp: Float, contentScale: Float): Float =
     baseSp * 0.9f * adaptiveHintScale(contentScale).coerceAtMost(1.45f)
 
+/**
+ * 解析角标/上滑副字最终字号：
+ * - 用户已手动调节角标字号缩放（[customSubScale] != null）时，尊重用户设定；
+ * - 处于默认状态时，按常规 [swipeHintFontSp] 计算并在矮键帽或主字偏小时温和收敛，
+ *   不超过主字 [mainLabelSp] 的 50% 且不超过键帽高度比例上限（最低保底 6.5sp），避免角标反客为主。
+ */
+internal fun resolvedSwipeHintFontSp(
+    baseSp: Float,
+    contentScale: Float,
+    mainLabelSp: Float,
+    keyHeightDp: Float,
+    fontScale: Float,
+    customSubScale: Float?,
+): Float {
+    val baseHintSp = swipeHintFontSp(baseSp, contentScale)
+    if (customSubScale != null) return (baseHintSp * customSubScale).coerceAtLeast(5.5f)
+    val fs = fontScale.coerceAtLeast(0.1f)
+    val labelCap = mainLabelSp * 0.50f
+    val heightCap = (keyHeightDp * 0.22f) / fs
+    val proportionalCap = minOf(labelCap, heightCap).coerceAtLeast(6.5f)
+    return minOf(baseHintSp, proportionalCap)
+}
+
+/** 角标快捷动作图标尺寸：随角标字号缩放，放开下限至 7.5dp 以便矮键帽或调小角标时图标同步变小。 */
+internal fun cornerActionIconSizeDp(hintFontSp: Float): Float =
+    (hintFontSp * 1.2f).coerceIn(7.5f, 16f)
+
 @Composable
 internal fun rememberDpPerMillimeter(): Float? {
     val context = LocalContext.current

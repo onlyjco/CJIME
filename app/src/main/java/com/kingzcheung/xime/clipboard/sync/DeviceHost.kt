@@ -167,7 +167,7 @@ object DeviceHost {
         if (existing == null && _devices.value.size >= MAX_DEVICES) return null
         val token = token()
         val device = HostedDevice(existing?.deviceId ?: UUID.randomUUID().toString(), clientId,
-            name.filterNot { it.isISOControl() }.take(64).ifBlank { "CJIME 设备" }, hash(token))
+            name.filterNot { it.isISOControl() }.take(64).ifBlank { "CJ输入法 设备" }, hash(token))
         val updated = listOf(device) + _devices.value.filterNot { it.clientId == clientId }
         saveDevices(updated); _devices.value = updated
         token
@@ -480,7 +480,7 @@ object DeviceHost {
                 val token = request.getString("token")
                 require(token.matches(Regex("[A-Za-z0-9_-]{43}")))
                 val peer = WindowsPeer(UUID.fromString(request.getString("id")).toString(),
-                    request.optString("name").filterNot { it.isISOControl() }.take(64).ifBlank { "CJIME 设备" },
+                    request.optString("name").filterNot { it.isISOControl() }.take(64).ifBlank { "CJ输入法 设备" },
                     WindowsPairingProtocol.localOrigin(request.getString("origin")),
                     WindowsPairingProtocol.fingerprint(request.getString("fingerprint")), token)
                 if (peer.id == serverId()) return Response(400)
@@ -520,7 +520,7 @@ object DeviceHost {
         .put("data_name", JSONObject.NULL).put("source", "CyIME-Android").put("stamp", stamp)
 
     /** 电脑轮询时剪贴板没换（复制时间只看描述，不算读取）就给上次的结果，不再读内容（用户 11-01 嫌读剪贴板太多）。 */
-    private var lastServed: Pair<Long, ClipboardProfile?>? = null
+    @Volatile private var lastServed: Pair<Long, ClipboardProfile?>? = null
 
     /** The clipboard with its order number ([ClipboardClock]). */
     private fun readClipboard(): Pair<ClipboardProfile, Long>? {
@@ -529,24 +529,40 @@ object DeviceHost {
         return profile to ClipboardClock.noteLocal(profile.hash, copiedAt)
     }
 
+    /** 主线程仅负责读取系统剪贴板原文，哈希编码与通讯录过滤均在服务线程完成。 */
+    private sealed class RawClip {
+        object Blocked : RawClip()
+        class Cached(val profile: ClipboardProfile?) : RawClip()
+        class Fresh(val stamp: Long, val text: String?) : RawClip()
+    }
+
     /** Only plain, non-sensitive text is served; incognito and password-manager copies stay local. */
-    private fun readClipboardText(): ClipboardProfile? = runBlocking(Dispatchers.Main) {
-        if (IncognitoState.active || SettingsPreferences.isIncognito(context)) return@runBlocking null
-        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
-        val stamp = try { manager.primaryClipDescription?.timestamp ?: 0L } catch (_: SecurityException) { return@runBlocking null }
-        lastServed?.takeIf { stamp != 0L && it.first == stamp }?.let { return@runBlocking it.second }
-        val clip = try { manager.primaryClip } catch (_: SecurityException) { null } ?: return@runBlocking null
-        val description = clip.description
-        val profile = run profile@{
-            if (description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true ||
-                description?.label == VerificationCodeSmsReceiver.CLIP_LABEL) return@profile null
-            val text = clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
-            if (text.isNullOrBlank() || text.contains('\u0000')) return@profile null
-            if (com.kingzcheung.xime.contacts.ContactSuggestions.isContactText(text)) return@profile null
-            ClipboardProfile.fromText(text).takeIf { it.size <= MAX_TEXT }
+    private fun readClipboardText(): ClipboardProfile? {
+        val raw = runBlocking(Dispatchers.Main) { readSystemClip() }
+        return when (raw) {
+            RawClip.Blocked -> null
+            is RawClip.Cached -> raw.profile
+            is RawClip.Fresh -> profileOf(raw.text).also { lastServed = raw.stamp to it }
         }
-        lastServed = (description?.timestamp ?: 0L) to profile
-        profile
+    }
+
+    private fun readSystemClip(): RawClip {
+        if (IncognitoState.active || SettingsPreferences.isIncognito(context)) return RawClip.Blocked
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
+        val stamp = try { manager.primaryClipDescription?.timestamp ?: 0L } catch (_: SecurityException) { return RawClip.Blocked }
+        lastServed?.takeIf { stamp != 0L && it.first == stamp }?.let { return RawClip.Cached(it.second) }
+        val clip = try { manager.primaryClip } catch (_: SecurityException) { null } ?: return RawClip.Blocked
+        val description = clip.description
+        val timestamp = description?.timestamp ?: 0L
+        if (description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true ||
+            description?.label == VerificationCodeSmsReceiver.CLIP_LABEL) return RawClip.Fresh(timestamp, null)
+        return RawClip.Fresh(timestamp, clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString())
+    }
+
+    private fun profileOf(text: String?): ClipboardProfile? {
+        if (text.isNullOrBlank() || text.length > MAX_TEXT || text.contains('\u0000')) return null
+        if (com.kingzcheung.xime.contacts.ContactSuggestions.isContactText(text)) return null
+        return ClipboardProfile.fromText(text).takeIf { it.size <= MAX_TEXT }
     }
 
     private fun authorize(header: String?): HostedDevice? {
@@ -567,7 +583,7 @@ object DeviceHost {
             return Response(401)
         }
         val clientId = runCatching { UUID.fromString(request.getString("client_id")).toString() }.getOrNull() ?: return Response(400)
-        val name = request.optString("client_name").filterNot { it.isISOControl() }.take(64).ifBlank { "CJIME 设备" }
+        val name = request.optString("client_name").filterNot { it.isISOControl() }.take(64).ifBlank { "CJ输入法 设备" }
         val existing = _devices.value.firstOrNull { it.clientId == clientId }
         if (existing == null && _devices.value.size >= MAX_DEVICES) return Response(409)
         val token = token()

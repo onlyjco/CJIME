@@ -198,4 +198,78 @@ class ExternalSchemaConfigManagerTest {
         assertEquals("表情候选", model.switches[1].title)
         assertEquals(1, model.switches[1].currentReset)
     }
+
+    @Test
+    fun resolvesLayoutVariantIdToBaseSchema() {
+        val variantId = DoublePinyinScheme.layoutVariantId(
+            "wanxiang_pro",
+            "custom_pinyin_0123456789abcdef0123456789abcdef",
+        )
+        assertEquals(
+            "wanxiang_pro",
+            ExternalSchemaConfigManager.resolveTargetSchemaId(variantId),
+        )
+        assertEquals(
+            "wanxiang_pro",
+            ExternalSchemaConfigManager.resolveTargetSchemaId("wanxiang_pro"),
+        )
+    }
+
+    @Test
+    fun parsesQuotedPatchKeyAndFourSpaceIndentedAlgebraAndReplacesCleanly() {
+        val fourSpaceAlgebra = """
+            pro:
+                首道双拼:
+                    __append:
+                        - xform/Ⅾ//
+                小鹤双拼:
+                    __append:
+                        - xform/Ⅲ//
+                直接辅助:
+                    __append:
+                        - derive/^([a-z]+);.*$/$1/
+                间接辅助:
+                    __append:
+                        - xform/ⅲ//
+        """.trimIndent()
+
+        val customWithQuotedPatchKey = """
+            patch:
+              "speller/algebra/__patch":
+                - wanxiang_algebra:/pro/小鹤双拼
+                - wanxiang_algebra:/pro/间接辅助
+              menu/page_size: 8
+        """.trimIndent()
+
+        val model = ExternalSchemaConfigManager.parseSchemaConfig(
+            schemaId = "wanxiang_pro",
+            schemaText = sampleWanxiangSchema,
+            customText = customWithQuotedPatchKey,
+            bundledCustomText = sampleBundledCustom,
+            algebraText = fourSpaceAlgebra,
+        )
+
+        val wx = model.wanxiang
+        assertNotNull(wx)
+        assertTrue(wx!!.supportsAuxMode)
+        assertEquals("小鹤双拼", wx.selectedScheme)
+        assertEquals("间接辅助", wx.auxMode)
+        assertEquals(listOf("首道双拼", "小鹤双拼"), wx.availableSchemes)
+
+        val updated = ExternalSchemaConfigManager.buildUpdatedCustomYaml(
+            existingCustomText = customWithQuotedPatchKey,
+            bundledCustomText = sampleBundledCustom,
+            model = model,
+            switchResets = emptyMap(),
+            wanxiangSelection = ExternalSchemaConfigManager.WanxiangSelection(
+                scheme = "首道双拼",
+                auxMode = "直接辅助",
+                enabledFuzzyRules = emptySet(),
+            ),
+        )
+        assertFalse(updated.contains("speller/algebra/__patch"))
+        assertTrue(updated.contains("- wanxiang_algebra:/pro/首道双拼"))
+        assertTrue(updated.contains("- wanxiang_algebra:/pro/直接辅助"))
+        assertTrue(updated.contains("menu/page_size: 8"))
+    }
 }

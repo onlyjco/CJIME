@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,23 +28,27 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.twotone.AutoAwesome
 import androidx.compose.material.icons.twotone.BugReport
 import androidx.compose.material.icons.twotone.Code
 import androidx.compose.material.icons.twotone.Description
 import androidx.compose.material.icons.twotone.EmojiEmotions
-import androidx.compose.material.icons.twotone.NewReleases
+import androidx.compose.material.icons.twotone.Forum
 import androidx.compose.material.icons.twotone.PersonOutline
 import androidx.compose.material.icons.twotone.PrivacyTip
 import androidx.compose.material.icons.twotone.Storage
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import com.kingzcheung.xime.ui.i18n.Text
@@ -58,13 +63,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.BuildConfig
+import com.kingzcheung.xime.R
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.theme.MaterialLevel
 import com.kingzcheung.xime.ui.theme.VisualStyles
@@ -90,12 +103,12 @@ object AppInfo {
     
     val dependencies = listOf(
         LicenseItem(
-            name = "CJIME(由 onlyjco 维护开发)",
+            name = "CJ输入法(由 onlyjco 维护开发)",
             license = "GPL-3.0",
             url = "https://github.com/onlyjco/CJIME/blob/main/LICENSE"
         ),
         LicenseItem(
-            name = "CyIME(CJIME 基于它开发)",
+            name = "CyIME(CJ输入法 基于它开发)",
             license = "GPL-3.0",
             url = "https://github.com/Cyletix/CyIME/blob/main/LICENSE"
         ),
@@ -164,6 +177,7 @@ fun AboutContent(
     onNavigateToPrivacy: () -> Unit,
     onNavigateToLicenses: () -> Unit,
     onNavigateToReleaseNotes: () -> Unit = {},
+    onNavigateToHighlights: () -> Unit = {},
     onNavigateToLogViewer: () -> Unit = {},
     onNavigateToHandwritingCapture: () -> Unit = {},
     onNavigateToStorageSpace: () -> Unit = {},
@@ -173,6 +187,8 @@ fun AboutContent(
     var verboseLoggingEnabled by remember {
         mutableStateOf(SettingsPreferences.isVerboseLoggingEnabled(context))
     }
+    var showSponsorDialog by remember { mutableStateOf(false) }
+    var isSupporter by remember { mutableStateOf(SponsorSupportPreferences.isSupporter(context)) }
     
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -205,95 +221,176 @@ fun AboutContent(
             // App 信息
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .visualMaterial(VisualStyles.current, 12.dp, level = MaterialLevel.RAISED)
-                            .padding(16.dp),
+                            .visualMaterial(VisualStyles.current, 16.dp, level = MaterialLevel.RAISED)
+                            .padding(horizontal = 18.dp, vertical = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(Color(0xFF182842), Color(0xFF111A2F)),
+                                    ),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_launcher_foreground_art),
+                                contentDescription = "CJ输入法",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .scale(1.42f),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "CJIME",
-                            fontSize = 28.sp,
+                            text = "CJ输入法",
+                            fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "基于CyIME制作，由onlyjco维护。拼音、九键、双拼、五笔、仓颉、注音、英文都能打；词库、手写、语音和实时字幕都在手机上运行，不联网也能全部使用。以 GNU GPLv3 开源，许可见下方。",
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "版本 ${AppInfo.versionName} (${AppInfo.versionCode})",
+                            text = "认真打磨每一处细节，高度自由的开源输入法。",
                             fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "构建: ${AppInfo.gitHash}",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        
+                        Text(
+                            text = "轻快省电、输入响应迅速，纠错精准、语音识别出色，主流输入方式与实用功能一应俱全。支持从皮肤到方案的深度自定义，开源无广告，把隐私留在本地。",
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "版本 ${AppInfo.versionName}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "特别鸣谢 CyIME 的贡献（GNU GPLv3）",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                // 国内打开魔搭上的同一份安装包，海外打开 GitHub 发布页。
-                                .clickable { uriHandler.openUri(AppUpdateCatalog.releasesPage(DownloadMirrors.prefersDomestic(context))) },
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "查看最新版本",
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            FilledTonalButton(
+                                onClick = onNavigateToHighlights,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.TwoTone.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "浏览功能亮点",
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            OutlinedButton(
+                                // 国内打开魔搭上的同一份安装包，海外打开 GitHub 发布页。
+                                onClick = {
+                                    uriHandler.openUri(
+                                        AppUpdateCatalog.releasesPage(DownloadMirrors.prefersDomestic(context)),
+                                    )
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "发布主页",
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
             
-            // 作者与源代码使用同一种完整卡片。
+            // 作者卡片。
                 AboutLinkCard(
                     title = "onlyjco · 维护与开发",
-                    subtitle = "github.com/onlyjco",
-                    icon = Icons.TwoTone.PersonOutline,
-                    onClick = { uriHandler.openUri("https://github.com/onlyjco") },
-                )
-                AboutLinkCard(
-                    title = "CJIME 源代码",
                     subtitle = "github.com/onlyjco/CJIME",
-                    icon = Icons.TwoTone.Code,
+                    icon = Icons.TwoTone.PersonOutline,
                     onClick = { uriHandler.openUri("https://github.com/onlyjco/CJIME") },
                 )
+                Box(modifier = Modifier.settingsSearchAnchor("加入交流 QQ 群", bleed = 8.dp, bleedVertical = 4.dp)) {
+                    AboutLinkCard(
+                        title = "加入交流 QQ 群",
+                        subtitle = "群号 1136420751，点击跳转加群交流反馈",
+                        icon = Icons.TwoTone.Forum,
+                        onClick = {
+                            val opened = runCatching {
+                                val intent = android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("https://qm.qq.com/q/Yeu3j0oI0M?from=tim"),
+                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(intent)
+                            }.isSuccess
+                            if (!opened) {
+                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("QQ群号", "1136420751"))
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "已复制群号 1136420751，请打开 QQ 搜索加入",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                    )
+                }
+                if (SponsorSupportPreferences.ENABLED) {
+                    Box(modifier = Modifier.settingsSearchAnchor("赞助支持", bleed = 8.dp, bleedVertical = 4.dp)) {
+                        AboutLinkCard(
+                            title = "赞助支持",
+                            subtitle = if (isSupporter) "感谢你的赞助支持，点此仍可查看收款码"
+                            else "开源免费无广告，请作者喝杯咖啡（完全自愿）",
+                            icon = Icons.Filled.Favorite,
+                            iconTint = SponsorHeartRed,
+                            onClick = { showSponsorDialog = true },
+                        )
+                    }
+                }
 
-                AppUpdateSection()
+                AppUpdateSection(onNavigateToReleaseNotes = onNavigateToReleaseNotes)
 
             // 链接项
-                SettingsSection(title = "信息与工具") {
-                        // 安装包里带的各版发布说明，不联网。
-                        SettingsItem(
-                            icon = Icons.TwoTone.NewReleases,
-                            title = "更新内容",
-                            onClick = onNavigateToReleaseNotes
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 56.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
+                SettingsSection(title = "法务与许可") {
                         SettingsItem(
                             icon = Icons.TwoTone.PrivacyTip,
                             title = "隐私策略",
@@ -309,74 +406,14 @@ fun AboutContent(
                             title = "开源许可证",
                             onClick = onNavigateToLicenses
                         )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 56.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                        SettingsItem(
-                            icon = Icons.TwoTone.BugReport,
-                            title = "日志查看器",
-                            onClick = onNavigateToLogViewer
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 56.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                        SettingsItem(
-                            icon = Icons.TwoTone.Storage,
-                            title = "存储空间",
-                            onClick = onNavigateToStorageSpace
-                        )
-                        if (BuildConfig.DEBUG) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
-                            SettingsItem(
-                                icon = Icons.TwoTone.BugReport,
-                                title = "调试日志",
-                                onClick = {},
-                                trailing = {
-                                    Switch(
-                                        checked = verboseLoggingEnabled,
-                                        onCheckedChange = { enabled ->
-                                            verboseLoggingEnabled = enabled
-                                            SettingsPreferences.setVerboseLoggingEnabled(context, enabled)
-                                            FileLogger.setVerboseLoggingEnabled(enabled)
-                                        }
-                                    )
-                                }
-                            )
-                        }
-                }
-            
-            // 设备信息
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .visualMaterial(VisualStyles.current, 12.dp, level = MaterialLevel.RAISED)
-                            .padding(16.dp)
-                    ) {
-                        Text(
-                            text = "设备信息",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        InfoRow(label = "系统版本", value = AppInfo.androidVersion)
-                        InfoRow(label = "设备型号", value = AppInfo.deviceModel)
-                    }
                 }
         }
+    }
+    if (showSponsorDialog) {
+        SponsorSupportDialog(
+            onDismiss = { showSponsorDialog = false },
+            onSupporterChanged = { isSupporter = it },
+        )
     }
 }
 
@@ -494,7 +531,7 @@ fun PrivacyPolicyContent(
                             .padding(16.dp)
                     ) {
                         Text(
-                            text = "CJIME隐私策略",
+                            text = "CJ输入法 隐私策略",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -502,12 +539,12 @@ fun PrivacyPolicyContent(
                         
                         PrivacySection(
                             title = "数据收集",
-                            content = "CJIME 默认使用本地输入与识别。主动启用在线语音或其他联网服务时，相应音频或文本会发送给您选择的服务商。手写贡献和贡献滑行轨迹须同意 CC0 1.0 才能向魔搭上传。手写包含题目、笔迹、时间、识别结果（如有）、机型、版本及随机编号。滑行只在「贡献滑行轨迹」页开启贡献时发送题目、布局、轨迹及随机编号，平时打字不记录。贡献样本可公开使用。在「贡献词库」页分享或上传时，只有列表里勾选的词、拼音和次数，用于改进 CJIME 词库。平时手写和打字的原文不会上传。"
+                            content = "CJ输入法 默认使用本地输入与识别。主动启用在线语音或其他联网服务时，相应音频或文本会发送给您选择的服务商。手写贡献和贡献滑行轨迹须同意 CC0 1.0 才能向魔搭上传。手写包含题目、笔迹、时间、识别结果（如有）、机型、版本及随机编号。滑行只在「贡献滑行轨迹」页开启贡献时发送题目、布局、轨迹及随机编号，平时打字不记录。贡献样本可公开使用。在「贡献词库」页分享或上传时，只有列表里勾选的词、拼音和次数，用于改进 CJ输入法 词库。平时手写和打字的原文不会上传。"
                         )
                         
                         PrivacySection(
                             title = "本地存储",
-                            content = "CJIME 默认在本地存储设置、词库和剪贴板历史。主动启用剪贴板同步插件时，剪贴板内容会按插件配置传输；备份只导出到您选择的本地文件。您可以随时清除本地数据。"
+                            content = "CJ输入法 默认在本地存储设置、词库和剪贴板历史。主动启用剪贴板同步插件时，剪贴板内容会按插件配置传输；备份只导出到您选择的本地文件。您可以随时清除本地数据。"
                         )
                         
                         PrivacySection(
@@ -527,7 +564,7 @@ fun PrivacyPolicyContent(
                         
                         PrivacySection(
                             title = "开源",
-                            content = "CJIME是开源软件，源代码公开可审计。您可以在 GitHub 上查看完整源代码。"
+                            content = "CJ输入法 是开源软件，源代码公开可审计。您可以在 GitHub 上查看完整源代码。"
                         )
                         
                         Spacer(modifier = Modifier.height(16.dp))
@@ -643,7 +680,13 @@ fun LicensesContent(
     }
 }
 @Composable
-private fun AboutLinkCard(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
+private fun AboutLinkCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    iconTint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit,
+) {
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
@@ -662,7 +705,7 @@ private fun AboutLinkCard(title: String, subtitle: String, icon: ImageVector, on
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
+                Icon(icon, contentDescription = null, tint = iconTint,
                     modifier = Modifier.size(22.dp))
             }
             Spacer(Modifier.width(16.dp))

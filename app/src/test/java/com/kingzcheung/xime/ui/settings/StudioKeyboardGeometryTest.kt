@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import androidx.compose.ui.graphics.toArgb
 import com.kingzcheung.xime.settings.KeyCustomStyleConfig
 import com.kingzcheung.xime.settings.StudioSkinImageBucket
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
@@ -199,5 +200,40 @@ class StudioKeyboardGeometryTest {
         assertEquals(1.0f, t9Side.heightFraction, 0.01f)
         assertFalse(t9Cells.any { it.keyId == "symbol" || it.keyId == "number" || it.keyId == "0" })
         assertEquals(0.5f, t9Enter.heightFraction, 0.02f)
+    }
+
+    @Test
+    fun previewCandidateDefaultsMatchRealKeyboardNeutralPalette() {
+        val blueScheme = com.kingzcheung.xime.ui.theme.KeyboardColorScheme(
+            id = "test_blue",
+            name = "测试蓝",
+            specialKeyLight = androidx.compose.ui.graphics.Color(0xFFD3DCE8),
+            specialKeyDark = androidx.compose.ui.graphics.Color(0xFF2B3440),
+            candidateTextColorLight = androidx.compose.ui.graphics.Color(0xFF42689B),
+            candidateTextColorDark = androidx.compose.ui.graphics.Color(0xFF8AB4F8),
+            candidateSelectedTextColorLight = androidx.compose.ui.graphics.Color(0xFF1A73E8),
+            candidateSelectedTextColorDark = androidx.compose.ui.graphics.Color(0xFF8AB4F8),
+            accentLight = androidx.compose.ui.graphics.Color(0xFF1A73E8),
+            accentDark = androidx.compose.ui.graphics.Color(0xFF8AB4F8),
+        )
+        for (dark in listOf(false, true)) {
+            val expected = com.kingzcheung.xime.ui.theme.resolveNeutralCandidateInputPalette(dark)
+            assertEquals(
+                expected.candidateText.toArgb(),
+                fallbackArgbForSlot(PaletteColorSlot.CANDIDATE_TEXT, blueScheme, dark),
+            )
+            assertEquals(
+                expected.selectedText.toArgb(),
+                fallbackArgbForSlot(PaletteColorSlot.CANDIDATE_SELECTED, blueScheme, dark),
+            )
+            val preeditPreview = resolvePreeditPreviewStyle(
+                preeditStyle = com.kingzcheung.xime.settings.SettingsPreferences.PREEDIT_STYLE_DOCKED,
+                scheme = blueScheme,
+                isDark = dark,
+                customStyle = KeyCustomStyleConfig(),
+            )
+            assertEquals(expected.candidateText, preeditPreview.candTextColor)
+            assertEquals(expected.selectedText, preeditPreview.candSelectedTextColor)
+        }
     }
 }

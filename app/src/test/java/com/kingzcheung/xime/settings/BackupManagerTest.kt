@@ -558,6 +558,6 @@ class BackupManagerTest {
         assertTrue(BackupManager.unrecognizedBackupMessage(portableJson).contains("跨端备份"))
 
         val randomBytes = "plain text".toByteArray(Charsets.UTF_8)
-        assertEquals("所选文件不是 CJIME 备份", BackupManager.unrecognizedBackupMessage(randomBytes))
+        assertEquals("所选文件不是 CJ输入法 备份", BackupManager.unrecognizedBackupMessage(randomBytes))
     }
 }

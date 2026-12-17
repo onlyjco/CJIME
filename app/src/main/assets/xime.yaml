@@ -412,6 +412,10 @@ keyboard:
       ㄞ: { swipe_up: "9" }
       ㄢ: { swipe_up: "0" }
       ㄦ: { swipe_up: "-" }
+      ㄤ: { swipe_up: "：" }
+      ㄝ: { swipe_up: "……" }
+      ㄡ: { swipe_up: "！" }
+      ㄥ: { swipe_up: "？" }
       # 长按逗号出台湾常用的全形标点（注音用户 11-26，同 Gboard 注音）：直角引号「」『』、顿号、问号、叹号、冒号（长按最多 10 项）。
       "'": { tap: { label: "，", value: "，" }, swipe_up: { label: "。", value: "。" } , long_press: { display: "bubble", values: [ "，", "。", "、", "？", "！", "：", "「", "」", "『", "』"] }}
       earth: { tap: { label: "@language", action: "toggle_ascii" }, long_press: { display: "bubble", values: [ { label: "选择输入法", action: "command", value: "show_ime_picker" } ] } }

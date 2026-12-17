@@ -307,8 +307,23 @@ class FloatingVoicePadTest {
     @Test
     fun barEnterCustomizationAndOrbCustomTextWorkAndResetCleanly() {
         assertEquals("撤回", FloatingVoiceOrbAction.UNDO_CLEAR.label)
+        assertEquals("发送", FloatingVoiceOrbAction.SEND.label)
+        assertEquals("回车", FloatingVoiceOrbAction.ENTER.label)
+        assertEquals("回车", FloatingVoiceBarEnterAction.ENTER.label)
+        assertEquals("发送", FloatingVoiceBarEnterAction.FORCE_SEND.label)
+        // 旧版保存的 "send" 在语音条右侧键中平滑映射为 ENTER，保持原普通回车语义不破坏老配置
+        assertEquals(
+            FloatingVoiceBarEnterAction.ENTER,
+            FloatingVoiceBarEnterAction.fromId("send", FloatingVoiceBarEnterAction.NONE),
+        )
+        assertEquals(
+            FloatingVoiceBarEnterAction.FORCE_SEND,
+            FloatingVoiceBarEnterAction.fromId("force_send", FloatingVoiceBarEnterAction.NONE),
+        )
         assertFalse(FloatingVoiceBarEnterAction.NONE in FloatingVoiceBarEnterAction.TAP_OPTIONS)
         assertTrue(FloatingVoiceBarEnterAction.NONE in FloatingVoiceBarEnterAction.SWIPE_OPTIONS)
+        assertTrue(FloatingVoiceBarEnterAction.ENTER in FloatingVoiceBarEnterAction.TAP_OPTIONS)
+        assertTrue(FloatingVoiceBarEnterAction.FORCE_SEND in FloatingVoiceBarEnterAction.TAP_OPTIONS)
         assertTrue(FloatingVoiceBarEnterAction.SPACE in FloatingVoiceBarEnterAction.TAP_OPTIONS)
         assertTrue(FloatingVoiceBarEnterAction.SPACE in FloatingVoiceBarEnterAction.SWIPE_OPTIONS)
         assertEquals("空格", FloatingVoicePadConfig.formatCustomTextPreview(" "))
@@ -318,29 +333,116 @@ class FloatingVoicePadTest {
         assertEquals("字", FloatingVoicePadConfig.formatCustomTextMicroHint(""))
 
         var cfg = FloatingVoicePadConfig()
-        assertEquals(FloatingVoiceBarEnterAction.SEND, cfg.barEnterAction(FloatingVoiceBarEnterTrigger.TAP))
+        assertEquals(FloatingVoiceBarEnterAction.ENTER, cfg.barEnterAction(FloatingVoiceBarEnterTrigger.TAP))
         assertEquals(FloatingVoiceBarEnterAction.NONE, cfg.barEnterAction(FloatingVoiceBarEnterTrigger.SWIPE_UP))
         assertEquals(FloatingVoiceBarEnterAction.NONE, cfg.barEnterAction(FloatingVoiceBarEnterTrigger.SWIPE_DOWN))
 
         cfg = cfg
             .withBarEnterAction(FloatingVoiceBarEnterTrigger.TAP, FloatingVoiceBarEnterAction.NEWLINE)
-            .withBarEnterAction(FloatingVoiceBarEnterTrigger.SWIPE_UP, FloatingVoiceBarEnterAction.SEND)
+            .withBarEnterAction(FloatingVoiceBarEnterTrigger.SWIPE_UP, FloatingVoiceBarEnterAction.FORCE_SEND)
             .withBarEnterAction(FloatingVoiceBarEnterTrigger.SWIPE_DOWN, FloatingVoiceBarEnterAction.CUSTOM_TEXT)
             .withBarEnterCustomText(FloatingVoiceBarEnterTrigger.SWIPE_DOWN, "收到！")
+            .withDirectionAction(FloatingVoiceOrbDirection.LEFT, FloatingVoiceOrbAction.ENTER)
             .withDirectionAction(FloatingVoiceOrbDirection.RIGHT, FloatingVoiceOrbAction.CUSTOM_TEXT)
             .withDirectionCustomText(FloatingVoiceOrbDirection.RIGHT, "马上来")
 
         assertEquals(FloatingVoiceBarEnterAction.NEWLINE, cfg.barEnterAction(FloatingVoiceBarEnterTrigger.TAP))
-        assertEquals(FloatingVoiceBarEnterAction.SEND, cfg.barEnterAction(FloatingVoiceBarEnterTrigger.SWIPE_UP))
+        assertEquals(FloatingVoiceBarEnterAction.FORCE_SEND, cfg.barEnterAction(FloatingVoiceBarEnterTrigger.SWIPE_UP))
         assertEquals(FloatingVoiceBarEnterAction.CUSTOM_TEXT, cfg.barEnterAction(FloatingVoiceBarEnterTrigger.SWIPE_DOWN))
         assertEquals("收到！", cfg.barEnterCustomText(FloatingVoiceBarEnterTrigger.SWIPE_DOWN))
+        assertEquals(FloatingVoiceOrbAction.ENTER, cfg.effectiveAction(FloatingVoiceOrbDirection.LEFT))
         assertEquals(FloatingVoiceOrbAction.CUSTOM_TEXT, cfg.effectiveAction(FloatingVoiceOrbDirection.RIGHT))
         assertEquals("马上来", cfg.customText(FloatingVoiceOrbDirection.RIGHT))
 
         val resetBar = cfg.resetBarEnterDefaults()
-        assertEquals(FloatingVoiceBarEnterAction.SEND, resetBar.barEnterAction(FloatingVoiceBarEnterTrigger.TAP))
+        assertEquals(FloatingVoiceBarEnterAction.ENTER, resetBar.barEnterAction(FloatingVoiceBarEnterTrigger.TAP))
         assertEquals(FloatingVoiceBarEnterAction.NONE, resetBar.barEnterAction(FloatingVoiceBarEnterTrigger.SWIPE_UP))
         assertEquals(FloatingVoiceBarEnterAction.NONE, resetBar.barEnterAction(FloatingVoiceBarEnterTrigger.SWIPE_DOWN))
         assertEquals("", resetBar.barEnterCustomText(FloatingVoiceBarEnterTrigger.SWIPE_DOWN))
+    }
+
+    @Test
+    fun voiceBarDeleteStylePreservesCustomBgAlphaAndIgnoresMainUnifiedOverlay() {
+        val mainStyle = com.kingzcheung.xime.settings.KeyCustomStyleConfig(
+            enabled = true,
+            skinImages = com.kingzcheung.xime.settings.StudioSkinImagesConfig(
+                unifiedKeyOverlayEnabled = true,
+                unifiedKeyOverlayLightFile = "unified.png",
+                unifiedKeyOverlayAllowSingleKey = false,
+            ),
+        ).withSkin("delete", isDark = false) {
+            it.copy(
+                bgColorArgb = 0xFF334455.toInt(),
+                bgAlpha = 1.0f,
+                imageFile = "main_del.png",
+            )
+        }
+
+        // 1. 语音条删除键设为 30% 半透明红：必须清掉主键盘残留 bgAlpha=1.0、屏蔽整图覆盖且不被主键盘贴图遮挡
+        val semiRed = 0x4DFF0000
+        val resolvedSemi = resolveVoiceBarDeleteStyle(
+            customStyle = mainStyle,
+            isDark = false,
+            delCustom = VoicePadSlotSkin(bgArgb = semiRed),
+            barKeyCornerRadiusDp = null,
+            opacity = 1.0f,
+        )
+        assertFalse(resolvedSemi.shouldDrawUnifiedOverlayForKey("delete", isDark = false))
+        assertNull(resolvedSemi.resolveKeyImageFile("delete", isDark = false))
+        assertTrue(resolvedSemi.hasExplicitBgOverride("delete", isDark = false, isFunctionKey = true))
+        val semiColors = resolvedSemi.resolveSkinColors(
+            "delete", isDark = false,
+            baseBg = androidx.compose.ui.graphics.Color.Gray,
+            baseText = androidx.compose.ui.graphics.Color.White,
+            isFunctionKey = true,
+        )!!
+        assertEquals(0x4D / 255f, semiColors.first.alpha, 0.01f)
+
+        // 2. 设为 0% 全透明底色且语音窗半透明：依然保持全透明
+        val resolvedTransparent = resolveVoiceBarDeleteStyle(
+            customStyle = mainStyle,
+            isDark = false,
+            delCustom = VoicePadSlotSkin(bgArgb = 0x00000000),
+            barKeyCornerRadiusDp = null,
+            opacity = 0.8f,
+        )
+        val transColors = resolvedTransparent.resolveSkinColors(
+            "delete", isDark = false,
+            baseBg = androidx.compose.ui.graphics.Color.Gray,
+            baseText = androidx.compose.ui.graphics.Color.White,
+            isFunctionKey = true,
+        )!!
+        assertEquals(0f, transColors.first.alpha, 0.005f)
+
+        // 3. 50% 透明底色叠乘 50% 语音窗整体透明度 -> 约 25%
+        val resolvedScaled = resolveVoiceBarDeleteStyle(
+            customStyle = mainStyle,
+            isDark = false,
+            delCustom = VoicePadSlotSkin(bgArgb = 0x80FF0000.toInt()),
+            barKeyCornerRadiusDp = 12f,
+            opacity = 0.5f,
+        )
+        val scaledColors = resolvedScaled.resolveSkinColors(
+            "delete", isDark = false,
+            baseBg = androidx.compose.ui.graphics.Color.Gray,
+            baseText = androidx.compose.ui.graphics.Color.White,
+            isFunctionKey = true,
+        )!!
+        assertEquals(0.25f, scaledColors.first.alpha, 0.02f)
+    }
+
+    @Test
+    fun barEnterOptionsIncludeContinuousVoiceLockAndRoundTrip() {
+        assertTrue(FloatingVoiceBarEnterAction.LOCK_VOICE in FloatingVoiceBarEnterAction.TAP_OPTIONS)
+        assertTrue(FloatingVoiceBarEnterAction.LOCK_VOICE in FloatingVoiceBarEnterAction.SWIPE_OPTIONS)
+        assertEquals(
+            FloatingVoiceBarEnterAction.LOCK_VOICE,
+            FloatingVoiceBarEnterAction.fromId("lock_voice", FloatingVoiceBarEnterAction.ENTER),
+        )
+        val updated = FloatingVoicePadConfig()
+            .withBarEnterAction(FloatingVoiceBarEnterTrigger.SWIPE_UP, FloatingVoiceBarEnterAction.LOCK_VOICE)
+            .withBarEnterAction(FloatingVoiceBarEnterTrigger.TAP, FloatingVoiceBarEnterAction.LOCK_VOICE)
+        assertEquals(FloatingVoiceBarEnterAction.LOCK_VOICE, updated.barEnterUpAction)
+        assertEquals(FloatingVoiceBarEnterAction.LOCK_VOICE, updated.barEnterTapAction)
     }
 }

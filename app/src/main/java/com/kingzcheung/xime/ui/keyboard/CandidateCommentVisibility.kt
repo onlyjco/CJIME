@@ -94,6 +94,22 @@ internal fun rememberLearnedMarkVisible(): Boolean {
 }
 
 @Composable
+internal fun rememberCandidateDiffHighlightVisible(): Boolean {
+    val context = LocalContext.current
+    val preferences = remember(context) { SettingsPreferences.getPrefsPublic(context) }
+    var visible by remember(preferences) { mutableStateOf(SettingsPreferences.showCandidateDiffHighlight(context)) }
+    DisposableEffect(preferences) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == SettingsPreferences.KEY_SHOW_CANDIDATE_DIFF_HIGHLIGHT)
+                visible = SettingsPreferences.showCandidateDiffHighlight(context)
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return visible
+}
+
+@Composable
 internal fun rememberDoublePinyinKeysShown(): Boolean {
     val context = LocalContext.current
     val preferences = remember(context) { SettingsPreferences.getPrefsPublic(context) }

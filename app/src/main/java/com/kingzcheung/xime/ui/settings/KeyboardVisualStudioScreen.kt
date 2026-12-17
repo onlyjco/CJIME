@@ -10,11 +10,14 @@ import com.kingzcheung.xime.ui.keyboard.UnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.drawKeyCapSkinImage
 import com.kingzcheung.xime.ui.keyboard.registerUnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.rememberUnifiedKeyOverlayImage
+import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.theme.keyboardBackground
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -87,7 +90,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -317,7 +326,7 @@ internal fun CandidateSettingsPanel(
     val assocExpandCancel = remember(tick) { SettingsPreferences.isAssociationExpandAsCancel(context) }
     val commentMode = remember(tick) { SettingsPreferences.candidateCommentMode(context) }
     val commentContent = remember(tick) { SettingsPreferences.candidateCommentContent(context) }
-    val learnedMark = remember(tick) { SettingsPreferences.showLearnedMark(context) }
+    val diffHighlight = remember(tick) { SettingsPreferences.showCandidateDiffHighlight(context) }
     val pressPrefs = remember(context) { SettingsPreferences.getPrefsPublic(context) }
     var pressHighlight by remember(tick) {
         mutableStateOf(pressPrefs.getBoolean(SettingsPreferences.KEY_CANDIDATE_PRESS_HIGHLIGHT, false))
@@ -392,8 +401,8 @@ internal fun CandidateSettingsPanel(
     StudioSwitchRow("联想时展开键改为取消联想", "处于联想状态时，右上角展开按钮改为关闭联想", assocExpandCancel) {
         SettingsPreferences.setAssociationExpandAsCancel(context, it)
     }
-    StudioSwitchRow("显示自造词角标", "已学词条右上角显示小标记", learnedMark) {
-        SettingsPreferences.setShowLearnedMark(context, it)
+    StudioSwitchRow("候选差异字高亮", "长句替代候选与首选仅差 1 到 2 字时高亮标出差异字，方便快速扫读", diffHighlight) {
+        SettingsPreferences.setShowCandidateDiffHighlight(context, it)
     }
     StudioSwitchRow("候选栏按钮按压高亮", "按下候选栏按钮时显示高亮", pressHighlight) {
         pressHighlight = it
@@ -531,6 +540,20 @@ internal fun SkinAndKeyLookPanel(
         }
     }
 
+    StudioSwitchRow(
+        title = "深浅色共用一套自定义皮肤",
+        subtitle = if (customStyle.shareLightDarkSkin) {
+            "已开启：深浅模式共用当前这套调色、单键皮肤、整图覆盖与背景图（基础配色仍随上方模式切换）"
+        } else {
+            "开启后浅色与深色模式共用当前这套调色、单键皮肤、整图覆盖与背景图；关闭则深浅分开保存"
+        },
+        checked = customStyle.shareLightDarkSkin,
+    ) { shared ->
+        KeyCustomStyleStore.save(context, customStyle.withShareLightDarkSkin(shared, isDark))
+        KeyboardThemes.reload(context)
+        onThemeChanged()
+    }
+
     Text("配色主题", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("配色方案", bleed = 6.dp, bleedVertical = 4.dp))
     if (!customStyle.rawPaletteFor(isDark).isEmpty) {
         Text(
@@ -564,7 +587,16 @@ internal fun SkinAndKeyLookPanel(
                         modifier = Modifier
                             .size(16.dp)
                             .clip(CircleShape)
-                            .background(swatchBg)
+                            .then(
+                                if (t.keyboardBackground?.type == "gradient") {
+                                    Modifier.keyboardBackground(
+                                        t.keyboardBackground,
+                                        isDark,
+                                        swatchBg,
+                                        frostedGlass = FrostedGlassConfig(enabled = false),
+                                    )
+                                } else Modifier.background(swatchBg),
+                            )
                             .border(1.5.dp, swatchAccent, CircleShape),
                     )
                     Text(
@@ -681,8 +713,7 @@ internal fun SkinAndKeyLookPanel(
             0 to "无框",
             1 to "分割框",
             2 to "直角 0dp",
-            7 to "方形 5dp",
-            10 to "圆角 8dp",
+            10 to "圆角矩形 8dp",
             14 to "大圆角 12dp",
             26 to "胶囊 24dp",
         )
@@ -710,6 +741,12 @@ internal fun SkinAndKeyLookPanel(
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
     var showGlassFineTune by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(SettingsSearchFocus.request, glassConfig.enabled) {
+        val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
+        if (glassConfig.enabled && "透明度与模糊" in keys) {
+            showGlassFineTune = true
+        }
+    }
     StudioSwitchRow("玻璃效果", "开启磨砂通透与窗口模糊特效（默认尊重自定义透明皮肤）", glassConfig.enabled) { enabled ->
         FrostedGlassPreferences.saveProfiles(context, glassProfiles.withEnabled(enabled))
         if (!enabled) {
@@ -831,7 +868,6 @@ internal fun FrameAndSizePanel(
         "锁定悬浮键盘位置和大小",
         "锁定后不能移动或缩放，长按底部横条可解锁",
         floatingLocked,
-        searchAliases = listOf("键盘尺寸与位置"),
     ) {
         SettingsPreferences.setFloatingGeometryLocked(context, it)
     }
@@ -969,54 +1005,61 @@ internal fun BottomLiftSettingsPanel(
         SettingsPreferences.getKeyboardBottomSystemHeightDp(context)
             ?: SettingsPreferences.DEFAULT_SYSTEM_LIFT_HEIGHT_DP
     }
-    val lowest = -80
-    val value = adjustDp.coerceAtLeast(lowest)
-    val reference = "「${bottomPosition.label}」的位置"
-    val positionText = when {
-        value == 0 -> "底部留白 0 dp"
-        value > 0 -> "从${reference}抬高 ${value} dp"
-        else -> "从${reference}调低 ${-value} dp"
+    val lowest = minOf(-40, adjustDp.coerceAtLeast(-80))
+    val highest = 80
+    val value = adjustDp.coerceIn(lowest, highest)
+    var sliderDp by remember(value) { mutableStateOf(value.toFloat()) }
+    val displayDp = ((sliderDp / 2f).roundToInt() * 2).coerceIn(lowest, highest)
+    val headerLabel = when {
+        displayDp == 0 -> "底部留白：0 dp（贴底）"
+        displayDp > 0 -> "底部留白：+$displayDp dp"
+        else -> "向下微调：$displayDp dp"
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .settingsSearchAnchor("底部位置", bleed = 6.dp, bleedVertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("底部位置", style = MaterialTheme.typography.titleSmall)
-        SettingsPreferences.KeyboardBottomPosition.entries.forEach { option ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { SettingsPreferences.setKeyboardBottomPosition(context, option) }
-                    .padding(vertical = 6.dp, horizontal = 4.dp)
-                    .let { mod ->
-                        mod.then(
-                            Modifier.semantics {
-                                contentDescription = option.label
-                            },
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SettingsPreferences.KeyboardBottomPosition.entries.forEach { option ->
+                val selected = bottomPosition == option
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .testTag("bottom-position:${option.name}")
+                        .semantics { contentDescription = option.label }
+                        .clickable { SettingsPreferences.setKeyboardBottomPosition(context, option) },
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
                         )
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                androidx.compose.material3.RadioButton(
-                    selected = bottomPosition == option,
-                    onClick = null,
-                    modifier = Modifier.testTag("bottom-position:${option.name}"),
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(option.label, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        option.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    }
                 }
             }
         }
+        Text(
+            text = bottomPosition.description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1025,36 +1068,62 @@ internal fun BottomLiftSettingsPanel(
         modifier = Modifier
             .fillMaxWidth()
             .settingsSearchAnchor("底部留白校准", bleed = 6.dp, bleedVertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(positionText, style = MaterialTheme.typography.titleSmall)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(headerLabel, style = MaterialTheme.typography.titleSmall)
+            TextButton(
+                onClick = {
+                    sliderDp = 0f
+                    SettingsPreferences.resetKeyboardBottomCalibration(context)
+                },
+                enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustDp != 0,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            ) { Text("重置") }
+        }
         Text(
-            "底下空太多就调低，底排被挡住就抬高",
+            "抬高键盘方便大拇指打字；若底部空隙偏大可往负值微调",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(
-                onClick = { SettingsPreferences.setKeyboardBottomAdjustmentDp(context, (value - 2).coerceAtLeast(lowest)) },
-                enabled = value > lowest,
-            ) { Text("调低") }
-            OutlinedButton(
-                onClick = { SettingsPreferences.setKeyboardBottomAdjustmentDp(context, (value + 2).coerceAtMost(80)) },
-                enabled = value < 80,
-            ) { Text("抬高") }
-            OutlinedButton(
-                onClick = { SettingsPreferences.setKeyboardBottomAdjustmentDp(context, systemHeightDp) },
-                enabled = value != systemHeightDp,
-                modifier = Modifier.testTag("bottom-calibration-system-height"),
-            ) { Text("系统高度") }
+        val totalSpan = (highest - lowest).coerceAtLeast(2)
+        Slider(
+            value = sliderDp.coerceIn(lowest.toFloat(), highest.toFloat()),
+            onValueChange = { raw ->
+                val snapped = ((raw / 2f).roundToInt() * 2).coerceIn(lowest, highest)
+                sliderDp = snapped.toFloat()
+                if (snapped != value) {
+                    SettingsPreferences.setKeyboardBottomAdjustmentDp(context, snapped)
+                }
+            },
+            valueRange = lowest.toFloat()..highest.toFloat(),
+            steps = (totalSpan / 2 - 1).coerceAtLeast(0),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("bottom-calibration-slider"),
+        )
+        val ticks = buildList {
+            add(Triple(lowest, "$lowest", null as String?))
+            add(Triple(0, "0 贴底", null))
+            if (systemHeightDp in 12..(highest - 14)) {
+                add(Triple(systemHeightDp, "系统($systemHeightDp)", "bottom-calibration-system-height"))
+            }
+            add(Triple(highest, "+$highest", null))
         }
-        TextButton(
-            onClick = { SettingsPreferences.resetKeyboardBottomCalibration(context) },
-            enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustDp != 0,
-        ) { Text("恢复默认（自动、留白 0）") }
+        BottomSliderTickAxis(
+            ticks = ticks,
+            minDp = lowest,
+            maxDp = highest,
+            currentDp = displayDp,
+            onSelectDp = { target ->
+                sliderDp = target.toFloat()
+                SettingsPreferences.setKeyboardBottomAdjustmentDp(context, target)
+            },
+        )
     }
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1065,6 +1134,33 @@ internal fun BottomLiftSettingsPanel(
         inputSettings.bottomLiftActions,
     ) {
         KeyboardInputPreferences.update(context) { copy(bottomLiftActions = it) }
+    }
+    if (inputSettings.bottomLiftActions && displayDp < 24) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "当前留白不足，抬高到 24 dp 以上才会显示左右按钮",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        sliderDp = 28f
+                        SettingsPreferences.setKeyboardBottomAdjustmentDp(context, 28)
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) { Text("设为 28 dp") }
+            }
+        }
     }
     if (inputSettings.bottomLiftActions) {
         Text(
@@ -1102,7 +1198,11 @@ internal fun BottomLiftSettingsPanel(
     }
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-    Text("底部留白区自定义背景色（滑块）", style = MaterialTheme.typography.labelLarge)
+    Text(
+        "底部留白区自定义背景色（滑块）",
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.settingsSearchAnchor("底部留白区自定义背景色", bleed = 6.dp, bleedVertical = 4.dp),
+    )
     StudioFullColorPalettePanel(
         context = context,
         scheme = scheme,
@@ -1111,6 +1211,74 @@ internal fun BottomLiftSettingsPanel(
         slots = listOf(PaletteColorSlot.BOTTOM_BAR_BG, PaletteColorSlot.KEYBOARD_BG),
         initialSlot = PaletteColorSlot.BOTTOM_BAR_BG,
     )
+}
+
+@Composable
+private fun BottomSliderTickAxis(
+    ticks: List<Triple<Int, String, String?>>,
+    minDp: Int,
+    maxDp: Int,
+    currentDp: Int,
+    onSelectDp: (Int) -> Unit,
+) {
+    val span = (maxDp - minDp).coerceAtLeast(1).toFloat()
+    val thumbInset = 10.dp
+    androidx.compose.ui.layout.Layout(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 0.dp, bottom = 2.dp),
+        content = {
+            ticks.forEach { (dpValue, label, tag) ->
+                val active = currentDp == dpValue
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+                        .clickable { onSelectDp(dpValue) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(1.5.dp)
+                            .height(5.dp)
+                            .background(
+                                if (active) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables = measurables.map { it.measure(loose) }
+        val width = constraints.maxWidth
+        val height = placeables.maxOfOrNull { it.height } ?: 0
+        val insetPx = thumbInset.roundToPx()
+        val trackWidth = (width - insetPx * 2).coerceAtLeast(1)
+        layout(width, height) {
+            placeables.forEachIndexed { idx, placeable ->
+                val dpValue = ticks[idx].first
+                val fraction = ((dpValue - minDp) / span).coerceIn(0f, 1f)
+                val centerX = insetPx + (trackWidth * fraction).roundToInt()
+                val x = when {
+                    idx == 0 -> 0
+                    idx == placeables.lastIndex -> (width - placeable.width).coerceAtLeast(0)
+                    else -> (centerX - placeable.width / 2).coerceIn(0, (width - placeable.width).coerceAtLeast(0))
+                }
+                placeable.placeRelative(x, 0)
+            }
+        }
+    }
 }
 
 /* ========================================================================== */
@@ -1145,7 +1313,7 @@ internal fun QwertyStudioTab(
             "隐藏「123 数字」键" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.NUMBER.name; keySubTab = 0
             }
-            "隐藏「语言切换」键" in keys -> {
+            "隐藏「语言键」" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.LANGUAGE.name; keySubTab = 0
             }
             "空格左侧逗号键" in keys || "隐藏「，」逗号键" in keys || "空格两侧的标点" in keys -> {
@@ -1288,21 +1456,16 @@ internal fun QwertyStudioTab(
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
-    fun paintOrSelect(targetStyleId: String, onSelect: () -> Unit) {
+    fun applyBrushKey(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
         val aBrush = soundBrush
         when {
-            sBrush != null -> {
-                applySkinBrushToKey(context, customStyle, targetStyleId, sBrush)
-                skinBrush = sBrush.copy(paintedCount = sBrush.paintedCount + 1)
-            }
-            aBrush != null -> {
-                if (com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(context, listOf(targetStyleId), aBrush.entry) > 0) {
-                    soundBrush = aBrush.copy(paintedCount = aBrush.paintedCount + 1)
-                }
-            }
-            else -> onSelect()
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
+    }
+    fun paintOrSelect(targetStyleId: String, onSelect: () -> Unit) {
+        if (skinBrush != null || soundBrush != null) applyBrushKey(targetStyleId, null) else onSelect()
     }
 
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
@@ -1327,7 +1490,7 @@ internal fun QwertyStudioTab(
             inputSettings = inputSettings,
         )
     }
-    CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides qwertyUnifiedHost) {
+    StudioBrushKeyboardHost(qwertyUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKey(id, paint) }) {
     Column(
         modifier = Modifier.registerUnifiedKeyOverlayHost(qwertyUnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1452,11 +1615,13 @@ internal fun QwertyStudioTab(
                     }
                     val cornerPreviewColor = studioSubColor ?: capText
                     val extraInset = (customStyle.geometryFor(key)?.visualInsetDp ?: 0f).coerceIn(0f, 6f).dp
+                    val isPaintedKey = isBrushPaintedKey(key)
                     Box(
                         modifier = Modifier
                             .weight(1f * customStyle.widthScaleFor(key))
                             .height(rowH.dp)
-                            .padding(extraInset),
+                            .padding(extraInset)
+                            .registerBrushKey(key),
                     ) {
                         Surface(
                             modifier = Modifier
@@ -1467,7 +1632,11 @@ internal fun QwertyStudioTab(
                                 },
                             shape = RoundedCornerShape(keyRadius),
                             color = capBg,
-                            border = if (isSel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                            border = when {
+                                isPaintedKey -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
+                                isSel -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                else -> null
+                            },
                         ) {
                             Box(
                                 Modifier
@@ -2408,7 +2577,7 @@ internal fun T9StudioTab(
             "隐藏「123 数字」键" in keys -> {
                 selectedFn = KeyFunctionTarget.NUMBER.name; selectedT9StyleId = "number"; t9SubTab = 0
             }
-            "隐藏「语言切换」键" in keys -> {
+            "隐藏「语言键」" in keys -> {
                 selectedFn = KeyFunctionTarget.LANGUAGE.name; selectedT9StyleId = "language"; t9SubTab = 0
             }
             "单键音效" in keys -> {
@@ -2416,6 +2585,11 @@ internal fun T9StudioTab(
                     selectedT9StyleId = "t9_$selectedT9Digit"
                 }
                 t9SubTab = 3
+            }
+            "拖到候选选词的距离" in keys || "滑动触发距离" in keys -> {
+                selectedFn = KeyFunctionTarget.T9_GRID.name
+                selectedT9StyleId = null
+                t9SubTab = 0
             }
         }
     }
@@ -2427,21 +2601,16 @@ internal fun T9StudioTab(
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
-    fun paintOrSelectT9(targetStyleId: String, onSelect: () -> Unit) {
+    fun applyBrushKeyT9(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
         val aBrush = soundBrush
         when {
-            sBrush != null -> {
-                applySkinBrushToKey(context, t9CustomStyle, targetStyleId, sBrush)
-                skinBrush = sBrush.copy(paintedCount = sBrush.paintedCount + 1)
-            }
-            aBrush != null -> {
-                if (com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(context, listOf(targetStyleId), aBrush.entry) > 0) {
-                    soundBrush = aBrush.copy(paintedCount = aBrush.paintedCount + 1)
-                }
-            }
-            else -> onSelect()
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, t9CustomStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
+    }
+    fun paintOrSelectT9(targetStyleId: String, onSelect: () -> Unit) {
+        if (skinBrush != null || soundBrush != null) applyBrushKeyT9(targetStyleId, null) else onSelect()
     }
 
     val t9FlickEffective = inputSettings.t9FlickLetters &&
@@ -2521,7 +2690,7 @@ internal fun T9StudioTab(
     }
     val t9RowH = 54
     val t9Gap = 4
-    CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides t9UnifiedHost) {
+    StudioBrushKeyboardHost(t9UnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyT9(id, paint) }) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -2567,18 +2736,23 @@ internal fun T9StudioTab(
                     row.forEach { (digit, label) ->
                         val gridSel = active == KeyFunctionTarget.T9_GRID && selectedT9StyleId == digit
                         val boundAction = t9Swipes["$digit.lower"]?.let { LetterSwipeBindings.actions[it] }
-                        val defBg = if (gridSel) MaterialTheme.colorScheme.secondaryContainer else studioPreviewKeyBg(t9CustomStyle, isDark, special = false, styleKeyId = digit, fallback = MaterialTheme.colorScheme.surfaceVariant)
+                        val defBg = studioPreviewKeyBg(
+                            t9CustomStyle, isDark, special = false, styleKeyId = digit,
+                            fallback = if (gridSel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        )
                         val defText = studioPreviewKeyText(t9CustomStyle, isDark, special = false, fallback = MaterialTheme.colorScheme.onSurface)
                         val customSkin = t9CustomStyle.resolveSkinColors(digit, isDark, defBg, defText)
                         val keyImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(t9CustomStyle.resolveKeyImageFile(digit, isDark), studioKeyImageBucket(digit))
                         val keyImgAlpha = t9CustomStyle.resolveKeyImageAlpha(digit, isDark)
                         val radius = t9CustomStyle.resolveCornerRadius(digit, 8.dp)
                         val extraInset = (t9CustomStyle.geometryFor(digit)?.visualInsetDp ?: 0f).coerceIn(0f, 6f).dp
+                        val isPaintedT9 = isBrushPaintedKey(digit)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(t9RowH.dp)
-                                .padding(extraInset),
+                                .padding(extraInset)
+                                .registerBrushKey(digit),
                         ) {
                             Surface(
                                 modifier = Modifier
@@ -2592,7 +2766,11 @@ internal fun T9StudioTab(
                                     },
                                 shape = RoundedCornerShape(radius),
                                 color = customSkin?.first ?: defBg,
-                                border = if (gridSel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                                border = when {
+                                    isPaintedT9 -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
+                                    gridSel -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                    else -> null
+                                },
                             ) {
                                 Box(
                                     Modifier
@@ -2619,7 +2797,7 @@ internal fun T9StudioTab(
                                         Text(
                                             label,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = customSkin?.second ?: Color.Unspecified,
+                                            color = customSkin?.second ?: defText,
                                             maxLines = 1,
                                         )
                                         if (boundAction != null) {
@@ -2981,6 +3159,14 @@ internal fun FourteenStudioTab(
             label = { Text("双字母左右滑") },
             modifier = Modifier.settingsSearchAnchor("左右滑动选字母", bleed = 4.dp, bleedVertical = 4.dp),
         )
+        if (inputSettings.fourteenLetterSwipe) {
+            SettingsChoiceChip(
+                selected = inputSettings.flickDirectionDisc,
+                onClick = { KeyboardInputPreferences.update(context) { copy(flickDirectionDisc = !flickDirectionDisc) } },
+                label = { Text("拂动方向圆盘") },
+                modifier = Modifier.settingsSearchAnchor("拂动时显示方向圆盘", bleed = 4.dp, bleedVertical = 4.dp),
+            )
+        }
     }
 
     Text(
@@ -2995,21 +3181,16 @@ internal fun FourteenStudioTab(
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
-    fun paintOrSelect14(targetStyleId: String, onSelect: () -> Unit) {
+    fun applyBrushKey14(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
         val aBrush = soundBrush
         when {
-            sBrush != null -> {
-                applySkinBrushToKey(context, customStyle, targetStyleId, sBrush)
-                skinBrush = sBrush.copy(paintedCount = sBrush.paintedCount + 1)
-            }
-            aBrush != null -> {
-                if (com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(context, listOf(targetStyleId), aBrush.entry) > 0) {
-                    soundBrush = aBrush.copy(paintedCount = aBrush.paintedCount + 1)
-                }
-            }
-            else -> onSelect()
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
+    }
+    fun paintOrSelect14(targetStyleId: String, onSelect: () -> Unit) {
+        if (skinBrush != null || soundBrush != null) applyBrushKey14(targetStyleId, null) else onSelect()
     }
 
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
@@ -3033,7 +3214,7 @@ internal fun FourteenStudioTab(
             inputSettings = inputSettings,
         )
     }
-    CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides k14UnifiedHost) {
+    StudioBrushKeyboardHost(k14UnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKey14(id, paint) }) {
     Column(
         modifier = Modifier.registerUnifiedKeyOverlayHost(k14UnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -3077,7 +3258,10 @@ internal fun FourteenStudioTab(
         @Composable
         fun RowScope.K14PreviewKeyCap(key: String, keyWeight: Float, rowHeightDp: Int) {
             val isSel = activeFn == null && selectedKey == key
-            val defaultBg = if (isSel) MaterialTheme.colorScheme.secondaryContainer else studioPreviewKeyBg(customStyle, isDark, special = false, styleKeyId = key, fallback = MaterialTheme.colorScheme.surfaceVariant)
+            val defaultBg = studioPreviewKeyBg(
+                customStyle, isDark, special = false, styleKeyId = key,
+                fallback = if (isSel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            )
             val defaultText = studioPreviewKeyText(customStyle, isDark, special = false, fallback = MaterialTheme.colorScheme.onSurface)
             val customSkin = customStyle.resolveSkinColors(key, isDark, defaultBg, defaultText)
             val mergedLetterColors = customStyle.resolveMergedLetterColors(key, isDark)
@@ -3085,11 +3269,13 @@ internal fun FourteenStudioTab(
             val keyImgAlpha = customStyle.resolveKeyImageAlpha(key, isDark)
             val radius = customStyle.resolveCornerRadius(key, 8.dp)
             val extraInset = (customStyle.geometryFor(key)?.visualInsetDp ?: 0f).coerceIn(0f, 6f).dp
+            val isPainted14 = isBrushPaintedKey(key)
             Box(
                 modifier = Modifier
                     .weight(keyWeight.coerceAtLeast(0.45f))
                     .height(rowHeightDp.dp)
-                    .padding(extraInset),
+                    .padding(extraInset)
+                    .registerBrushKey(key),
             ) {
                 Surface(
                     modifier = Modifier
@@ -3098,7 +3284,11 @@ internal fun FourteenStudioTab(
                         .clickable { paintOrSelect14(key) { selectedFn = null; selectedKey = key; statusMsg = "" } },
                     shape = RoundedCornerShape(radius),
                     color = customSkin?.first ?: defaultBg,
-                    border = if (isSel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                    border = when {
+                        isPainted14 -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
+                        isSel -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                        else -> null
+                    },
                 ) {
                     Box(
                         Modifier
@@ -3123,11 +3313,10 @@ internal fun FourteenStudioTab(
                             c.copy(alpha = (c.alpha * inputSettings.cornerHintOpacity).coerceIn(0f, 1f))
                         }
                         val cornerColor14 = studioSubColor14
-                            ?: customSkin?.second?.copy(alpha = 0.72f)
-                            ?: MaterialTheme.colorScheme.onSurfaceVariant
+                            ?: (customSkin?.second ?: defaultText).copy(alpha = 0.72f)
                         StudioPreviewLetterKeyContent(
                             label = key.uppercase(),
-                            labelColor = customSkin?.second ?: Color.Unspecified,
+                            labelColor = customSkin?.second ?: defaultText,
                             mergedLetterColors = mergedLetterColors,
                             customStyle = customStyle,
                             showUp = inputSettings.swipeUpHints,
@@ -3481,21 +3670,16 @@ internal fun SectionLayoutStudioTab(
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
-    fun paintOrSelectSec(targetStyleId: String, onSelect: () -> Unit) {
+    fun applyBrushKeySec(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
         val aBrush = soundBrush
         when {
-            sBrush != null -> {
-                applySkinBrushToKey(context, customStyle, targetStyleId, sBrush)
-                skinBrush = sBrush.copy(paintedCount = sBrush.paintedCount + 1)
-            }
-            aBrush != null -> {
-                if (com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(context, listOf(targetStyleId), aBrush.entry) > 0) {
-                    soundBrush = aBrush.copy(paintedCount = aBrush.paintedCount + 1)
-                }
-            }
-            else -> onSelect()
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
+    }
+    fun paintOrSelectSec(targetStyleId: String, onSelect: () -> Unit) {
+        if (skinBrush != null || soundBrush != null) applyBrushKeySec(targetStyleId, null) else onSelect()
     }
 
     ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
@@ -3547,7 +3731,7 @@ internal fun SectionLayoutStudioTab(
     ) {
         skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
         soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
-        CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides secUnifiedHost) {
+        StudioBrushKeyboardHost(secUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeySec(id, paint) }) {
         Column(
             modifier = Modifier.registerUnifiedKeyOverlayHost(secUnifiedHost),
             verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -3573,7 +3757,10 @@ internal fun SectionLayoutStudioTab(
                         val isSel = activeFn == null && selectedKey == key
                         // 与实盘 KeyboardLayout 对齐：section 布局按等宽 1f × 单键宽度倍率排布。
                         val keyWeight = 1f * customStyle.widthScaleFor(key)
-                        val defaultBg = if (isSel) MaterialTheme.colorScheme.secondaryContainer else studioPreviewKeyBg(customStyle, isDark, special = false, styleKeyId = key, fallback = MaterialTheme.colorScheme.surfaceVariant)
+                        val defaultBg = studioPreviewKeyBg(
+                            customStyle, isDark, special = false, styleKeyId = key,
+                            fallback = if (isSel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        )
                         val defaultText = studioPreviewKeyText(customStyle, isDark, special = false, fallback = MaterialTheme.colorScheme.onSurface)
                         val customSkin = customStyle.resolveSkinColors(key, isDark, defaultBg, defaultText)
                         val mergedLetterColors = customStyle.resolveMergedLetterColors(key, isDark)
@@ -3581,11 +3768,13 @@ internal fun SectionLayoutStudioTab(
                         val keyImgAlpha = customStyle.resolveKeyImageAlpha(key, isDark)
                         val radius = customStyle.resolveCornerRadius(key, 8.dp)
                         val extraInset = (customStyle.geometryFor(key)?.visualInsetDp ?: 0f).coerceIn(0f, 6f).dp
+                        val isPaintedSec = isBrushPaintedKey(key)
                         Box(
                             modifier = Modifier
                                 .weight(keyWeight.coerceAtLeast(0.45f))
                                 .height(rowH.dp)
-                                .padding(extraInset),
+                                .padding(extraInset)
+                                .registerBrushKey(key),
                         ) {
                             Surface(
                                 modifier = Modifier
@@ -3594,7 +3783,11 @@ internal fun SectionLayoutStudioTab(
                                     .clickable { paintOrSelectSec(key) { selectedFn = null; selectedKey = key; statusMsg = "" } },
                                 shape = RoundedCornerShape(radius),
                                 color = customSkin?.first ?: defaultBg,
-                                border = if (isSel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                                border = when {
+                                    isPaintedSec -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
+                                    isSel -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                    else -> null
+                                },
                             ) {
                                 Box(
                                     Modifier
@@ -3619,11 +3812,10 @@ internal fun SectionLayoutStudioTab(
                                         c.copy(alpha = (c.alpha * inputSettings.cornerHintOpacity).coerceIn(0f, 1f))
                                     }
                                     val cornerColor = studioSubColor
-                                        ?: customSkin?.second?.copy(alpha = 0.72f)
-                                        ?: MaterialTheme.colorScheme.onSurfaceVariant
+                                        ?: (customSkin?.second ?: defaultText).copy(alpha = 0.72f)
                                     StudioPreviewLetterKeyContent(
                                         label = KeysConfigHelper.sectionKeyDisplayLabel(layout.section, key),
-                                        labelColor = customSkin?.second ?: Color.Unspecified,
+                                        labelColor = customSkin?.second ?: defaultText,
                                         mergedLetterColors = mergedLetterColors,
                                         customStyle = customStyle,
                                         showUp = inputSettings.swipeUpHints,
@@ -3905,21 +4097,16 @@ internal fun CustomLayoutStudioTab(
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
-    fun paintOrSelectCustom(targetStyleId: String, onSelect: () -> Unit) {
+    fun applyBrushKeyCustom(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
         val aBrush = soundBrush
         when {
-            sBrush != null -> {
-                applySkinBrushToKey(context, customStyle, targetStyleId, sBrush)
-                skinBrush = sBrush.copy(paintedCount = sBrush.paintedCount + 1)
-            }
-            aBrush != null -> {
-                if (com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(context, listOf(targetStyleId), aBrush.entry) > 0) {
-                    soundBrush = aBrush.copy(paintedCount = aBrush.paintedCount + 1)
-                }
-            }
-            else -> onSelect()
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
+    }
+    fun paintOrSelectCustom(targetStyleId: String, onSelect: () -> Unit) {
+        if (skinBrush != null || soundBrush != null) applyBrushKeyCustom(targetStyleId, null) else onSelect()
     }
 
     ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
@@ -3979,6 +4166,14 @@ internal fun CustomLayoutStudioTab(
             label = { Text("双字母左右滑") },
             modifier = Modifier.settingsSearchAnchor("左右滑动选字母", bleed = 4.dp, bleedVertical = 4.dp),
         )
+        if (inputSettings.fourteenLetterSwipe) {
+            SettingsChoiceChip(
+                selected = inputSettings.flickDirectionDisc,
+                onClick = { KeyboardInputPreferences.update(context) { copy(flickDirectionDisc = !flickDirectionDisc) } },
+                label = { Text("拂动方向圆盘") },
+                modifier = Modifier.settingsSearchAnchor("拂动时显示方向圆盘", bleed = 4.dp, bleedVertical = 4.dp),
+            )
+        }
     }
 
     val activeFn = KeyFunctionTarget.entries.firstOrNull { it.name == selectedFn }
@@ -4030,7 +4225,7 @@ internal fun CustomLayoutStudioTab(
             inputSettings = inputSettings,
         )
     }
-    CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides customUnifiedHost) {
+    StudioBrushKeyboardHost(customUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyCustom(id, paint) }) {
     Column(
         modifier = Modifier.registerUnifiedKeyOverlayHost(customUnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -4079,7 +4274,10 @@ internal fun CustomLayoutStudioTab(
         fun RowScope.CustomPreviewKeyCap(key: String, keyWeight: Float, rowHeightDp: Int) {
             val isSel = activeFn == null && selectedKey == key
             val isSwapSrc = swapSourceKey == key
-            val defaultBg = if (isSel || isSwapSrc) MaterialTheme.colorScheme.secondaryContainer else studioPreviewKeyBg(customStyle, isDark, special = false, styleKeyId = key, fallback = MaterialTheme.colorScheme.surfaceVariant)
+            val defaultBg = studioPreviewKeyBg(
+                customStyle, isDark, special = false, styleKeyId = key,
+                fallback = if (isSel || isSwapSrc) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            )
             val defaultText = studioPreviewKeyText(customStyle, isDark, special = false, fallback = MaterialTheme.colorScheme.onSurface)
             val customSkin = customStyle.resolveSkinColors(key, isDark, defaultBg, defaultText)
             val mergedLetterColors = customStyle.resolveMergedLetterColors(key, isDark)
@@ -4091,11 +4289,13 @@ internal fun CustomLayoutStudioTab(
             val (boundUpActCustom, boundDownActCustom) = LetterSwipeBindings.cornerActionIds(swipes, key, reverseSwipe)
             val boundUpIconCustom = if (inputSettings.shortcutActionShowIcons) com.kingzcheung.xime.ui.keyboard.ShortcutActionIcons.keyActionIcon(boundUpActCustom) else null
             val boundDownIconCustom = if (inputSettings.shortcutActionShowIcons) com.kingzcheung.xime.ui.keyboard.ShortcutActionIcons.keyActionIcon(boundDownActCustom) else null
+            val isPaintedCustom = isBrushPaintedKey(key)
             Box(
                 modifier = Modifier
                     .weight(keyWeight.coerceAtLeast(0.45f))
                     .height(rowHeightDp.dp)
-                    .padding(extraInset),
+                    .padding(extraInset)
+                    .registerBrushKey(key),
             ) {
                 Surface(
                     modifier = Modifier
@@ -4127,6 +4327,7 @@ internal fun CustomLayoutStudioTab(
                     shape = RoundedCornerShape(radius),
                     color = customSkin?.first ?: defaultBg,
                     border = when {
+                        isPaintedCustom -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
                         isSwapSrc -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
                         isSel -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
                         else -> null
@@ -4150,12 +4351,11 @@ internal fun CustomLayoutStudioTab(
                             c.copy(alpha = (c.alpha * inputSettings.cornerHintOpacity).coerceIn(0f, 1f))
                         }
                         val cornerColorCustom = studioSubColorCustom
-                            ?: customSkin?.second?.copy(alpha = 0.72f)
-                            ?: MaterialTheme.colorScheme.onSurfaceVariant
+                            ?: (customSkin?.second ?: defaultText).copy(alpha = 0.72f)
                         val showDownSymbol = editTab == 1 || boundDown != null
                         StudioPreviewLetterKeyContent(
                             label = key.uppercase(),
-                            labelColor = customSkin?.second ?: Color.Unspecified,
+                            labelColor = customSkin?.second ?: defaultText,
                             mergedLetterColors = mergedLetterColors,
                             customStyle = customStyle,
                             showUp = (editTab == 1 && inputSettings.swipeUpHints) || boundUp != null,
@@ -4445,7 +4645,49 @@ internal fun CustomLayoutStudioTab(
                     StudioSwitchRow("强调改位字母", "移位后的字母高亮显示", current.redMoved) {
                         draft = current.copy(redMoved = it)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val isSavedLayout = layouts.any { it.id == current.id }
+                    var confirmDeleteLayout by remember(current.id) { mutableStateOf(false) }
+                    if (confirmDeleteLayout) {
+                        AlertDialog(
+                            onDismissRequest = { confirmDeleteLayout = false },
+                            title = { Text("删除自定义布局") },
+                            text = { Text("确定删除「${current.name}」吗？删除后该布局的排布与按键配置将一并移除。") },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        confirmDeleteLayout = false
+                                        busy = true
+                                        msg = "正在删除布局..."
+                                        scope.launch {
+                                            runCatching {
+                                                withContext(Dispatchers.IO) {
+                                                    CustomKeyboardLayouts.delete(context, current.id)
+                                                    CustomKeyboardLayouts.load(context)
+                                                }
+                                            }.onSuccess { reloaded ->
+                                                layouts = reloaded
+                                                val next = reloaded.firstOrNull()
+                                                activeId = next?.id
+                                                draft = next
+                                                selectedKey = null
+                                                selectedFn = null
+                                                swapSourceKey = null
+                                                msg = "已删除布局"
+                                            }.onFailure { msg = "删除失败：${it.message}" }
+                                            busy = false
+                                        }
+                                    },
+                                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmDeleteLayout = false }) { Text("取消") }
+                            },
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         Button(
                             enabled = !busy && current.valid(),
                             onClick = {
@@ -4466,8 +4708,30 @@ internal fun CustomLayoutStudioTab(
                                 }
                             },
                         ) { Text(if (busy) "保存中..." else "保存排布并生效") }
-                        if (msg.isNotBlank()) Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        if (isSavedLayout) {
+                            OutlinedButton(
+                                enabled = !busy,
+                                onClick = { confirmDeleteLayout = true },
+                                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                                modifier = Modifier.testTag("custom-layout-delete"),
+                            ) { Text("删除布局") }
+                        } else {
+                            TextButton(
+                                enabled = !busy,
+                                onClick = {
+                                    val fallback = layouts.firstOrNull()
+                                    activeId = fallback?.id
+                                    draft = fallback
+                                    selectedKey = null
+                                    selectedFn = null
+                                    swapSourceKey = null
+                                    msg = "已放弃草稿"
+                                },
+                            ) { Text("放弃草稿", color = MaterialTheme.colorScheme.error) }
+                        }
                     }
+                    if (msg.isNotBlank()) Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
                 1 -> {
                     if (sel != null) {
@@ -4719,21 +4983,16 @@ internal fun NumberKeyboardStudioSection(
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
-    fun paintOrSelectNumber(targetStyleId: String, onSelect: () -> Unit) {
+    fun applyBrushKeyNumber(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
         val aBrush = soundBrush
         when {
-            sBrush != null -> {
-                applySkinBrushToKey(context, customStyle, targetStyleId, sBrush)
-                skinBrush = sBrush.copy(paintedCount = sBrush.paintedCount + 1)
-            }
-            aBrush != null -> {
-                if (com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(context, listOf(targetStyleId), aBrush.entry) > 0) {
-                    soundBrush = aBrush.copy(paintedCount = aBrush.paintedCount + 1)
-                }
-            }
-            else -> onSelect()
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
+    }
+    fun paintOrSelectNumber(targetStyleId: String, onSelect: () -> Unit) {
+        if (skinBrush != null || soundBrush != null) applyBrushKeyNumber(targetStyleId, null) else onSelect()
     }
 
     var autoNumberKeyboard by remember(tick) {
@@ -4767,7 +5026,7 @@ internal fun NumberKeyboardStudioSection(
     val numZeroWeight = NineGridFrame.MAIN - 2f * numModeWeight
     val numDotWeight = NineGridFrame.ACTION
     val numberUnifiedHost = remember { UnifiedKeyOverlayHost() }
-    CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides numberUnifiedHost) {
+    StudioBrushKeyboardHost(numberUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyNumber(id, paint) }) {
     Column(
         modifier = Modifier.fillMaxWidth().registerUnifiedKeyOverlayHost(numberUnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -4970,21 +5229,16 @@ internal fun SymbolKeyboardStudioSection(
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
-    fun paintOrSelectSymbol(targetStyleId: String, onSelect: () -> Unit) {
+    fun applyBrushKeySymbol(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
         val aBrush = soundBrush
         when {
-            sBrush != null -> {
-                applySkinBrushToKey(context, customStyle, targetStyleId, sBrush)
-                skinBrush = sBrush.copy(paintedCount = sBrush.paintedCount + 1)
-            }
-            aBrush != null -> {
-                if (com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(context, listOf(targetStyleId), aBrush.entry) > 0) {
-                    soundBrush = aBrush.copy(paintedCount = aBrush.paintedCount + 1)
-                }
-            }
-            else -> onSelect()
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
+    }
+    fun paintOrSelectSymbol(targetStyleId: String, onSelect: () -> Unit) {
+        if (skinBrush != null || soundBrush != null) applyBrushKeySymbol(targetStyleId, null) else onSelect()
     }
 
     Text(
@@ -5005,7 +5259,7 @@ internal fun SymbolKeyboardStudioSection(
     val rightWeight = if (rightScales.isEmpty()) 1f else rightScales.average().toFloat()
 
     val symbolUnifiedHost = remember { UnifiedKeyOverlayHost() }
-    CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides symbolUnifiedHost) {
+    StudioBrushKeyboardHost(symbolUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeySymbol(id, paint) }) {
     Column(
         modifier = Modifier.fillMaxWidth().registerUnifiedKeyOverlayHost(symbolUnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -5224,21 +5478,16 @@ internal fun StrokeKeyboardStudioSection(
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
-    fun paintOrSelectStroke(targetId: String) {
+    fun applyBrushKeyStroke(targetId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
         val aBrush = soundBrush
         when {
-            sBrush != null -> {
-                applySkinBrushToKey(context, customStyle, targetId, sBrush)
-                skinBrush = sBrush.copy(paintedCount = sBrush.paintedCount + 1)
-            }
-            aBrush != null -> {
-                if (com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(context, listOf(targetId), aBrush.entry) > 0) {
-                    soundBrush = aBrush.copy(paintedCount = aBrush.paintedCount + 1)
-                }
-            }
-            else -> selectedTarget = targetId
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetId, aBrush, forcePaint)
         }
+    }
+    fun paintOrSelectStroke(targetId: String) {
+        if (skinBrush != null || soundBrush != null) applyBrushKeyStroke(targetId, null) else selectedTarget = targetId
     }
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
     soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
@@ -5256,7 +5505,7 @@ internal fun StrokeKeyboardStudioSection(
     }
     val strokeRowH = 54
     val strokeGap = 4
-    CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides strokeUnifiedHost) {
+    StudioBrushKeyboardHost(strokeUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyStroke(id, paint) }) {
     Row(
         Modifier.fillMaxWidth().registerUnifiedKeyOverlayHost(strokeUnifiedHost),
         horizontalArrangement = Arrangement.spacedBy(strokeGap.dp),
@@ -5273,13 +5522,8 @@ internal fun StrokeKeyboardStudioSection(
                 footerLabel = "侧栏",
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                val brush = skinBrush
-                if (brush != null) {
-                    KeyCustomStyleStore.save(
-                        context,
-                        customStyle.applySkinToKeys(listOf("side_stroke"), brush.isDark, brush.skin),
-                    )
-                    skinBrush = brush.copy(paintedCount = brush.paintedCount + 1)
+                if (skinBrush != null || soundBrush != null) {
+                    applyBrushKeyStroke("side_stroke", null)
                 } else {
                     selectedTarget = "side"
                 }
@@ -5303,7 +5547,10 @@ internal fun StrokeKeyboardStudioSection(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(strokeGap.dp)) {
                     row.forEach { (label, digit, id) ->
                         val isSel = selectedTarget == id
-                        val defaultBg = if (isSel) MaterialTheme.colorScheme.secondaryContainer else studioPreviewKeyBg(customStyle, isDark, special = false, styleKeyId = id, fallback = MaterialTheme.colorScheme.surfaceVariant)
+                        val defaultBg = studioPreviewKeyBg(
+                            customStyle, isDark, special = false, styleKeyId = id,
+                            fallback = if (isSel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        )
                         val defaultText = studioPreviewKeyText(customStyle, isDark, special = false, fallback = MaterialTheme.colorScheme.onSurface)
                         val customSkin = customStyle.resolveSkinColors(id, isDark, defaultBg, defaultText)
                         val keyImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(customStyle.resolveKeyImageFile(id, isDark), studioKeyImageBucket(id))
@@ -5311,11 +5558,13 @@ internal fun StrokeKeyboardStudioSection(
                         val radius = customStyle.resolveCornerRadius(id, 8.dp)
                         val extraInset = (customStyle.geometryFor(id)?.visualInsetDp ?: 0f).coerceIn(0f, 6f).dp
                         val resolvedStrokeUnified = customStyle.previewUnifiedOverlayForKey(isDark, id, strokeUnifiedImg)
+                        val isPaintedStroke = isBrushPaintedKey(id)
                         Box(
                             modifier = Modifier
                                 .weight(customStyle.widthScaleFor(id).coerceAtLeast(0.45f))
                                 .height(strokeRowH.dp)
-                                .padding(extraInset),
+                                .padding(extraInset)
+                                .registerBrushKey(id),
                         ) {
                             Surface(
                                 modifier = Modifier
@@ -5324,7 +5573,11 @@ internal fun StrokeKeyboardStudioSection(
                                     .clickable { paintOrSelectStroke(id) },
                                 shape = RoundedCornerShape(radius),
                                 color = if (keyImg != null || resolvedStrokeUnified != null) Color.Transparent else (customSkin?.first ?: defaultBg),
-                                border = if (isSel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                                border = when {
+                                    isPaintedStroke -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
+                                    isSel -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                    else -> null
+                                },
                             ) {
                                 Box(
                                     Modifier
@@ -5348,13 +5601,13 @@ internal fun StrokeKeyboardStudioSection(
                                         Text(
                                             digit,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = customSkin?.second?.copy(alpha = 0.65f) ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = (customSkin?.second ?: defaultText).copy(alpha = 0.65f),
                                             maxLines = 1,
                                         )
                                         Text(
                                             label,
                                             style = MaterialTheme.typography.titleMedium,
-                                            color = customSkin?.second ?: Color.Unspecified,
+                                            color = customSkin?.second ?: defaultText,
                                             maxLines = 1,
                                         )
                                     }
@@ -5472,7 +5725,7 @@ internal fun StrokeKeyboardStudioSection(
         "symbol" -> "符号键 !@#"
         "number" -> "数字键 123"
         "space" -> "空格键"
-        "language" -> "语言切换键"
+        "language" -> "语言键"
         "enter" -> "确定 / 回车键"
         else -> "笔画按键"
     }
@@ -5568,7 +5821,7 @@ private fun HideKeySwitchRow(
             "隐藏后由空格键自动补宽；仍可在上方预览中点击恢复显示"
     }
     StudioSwitchRow(
-        title = "隐藏「$label」键",
+        title = if (label.endsWith("键")) "隐藏「$label」" else "隐藏「$label」键",
         subtitle = subtitle,
         checked = customStyle.isKeyHidden(keyId),
     ) { hidden ->
@@ -5891,10 +6144,10 @@ internal fun LanguageKeyPositionRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .settingsSearchAnchor("中/英切换键位置"),
+            .settingsSearchAnchor("语言键位置"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("中/英切换键位置", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        Text("语言键位置", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsChoiceChip(
                 selected = !inputSettings.languageKeyOnLeft,
@@ -5918,7 +6171,7 @@ private fun LanguageKeyPanel(
 ) {
     val navigate = LocalWorkshopNavigate.current
     val switchTab = LocalZoneSwitchTab.current
-    HideKeySwitchRow(context, "language", "语言切换", customStyle)
+    HideKeySwitchRow(context, "language", "语言键", customStyle)
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     LanguageKeyPositionRow(context, inputSettings)
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -6128,7 +6381,10 @@ private fun StudioSideBarPreview(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val defaultBg = if (selected) MaterialTheme.colorScheme.secondaryContainer else studioPreviewKeyBg(customStyle, isDark, special = false, styleKeyId = styleKeyId, fallback = MaterialTheme.colorScheme.surfaceVariant)
+    val defaultBg = studioPreviewKeyBg(
+        customStyle, isDark, special = false, styleKeyId = styleKeyId,
+        fallback = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+    )
     val defaultText = studioPreviewKeyText(customStyle, isDark, special = false, fallback = MaterialTheme.colorScheme.onSurface)
     val customSkin = customStyle.resolveSkinColors(styleKeyId, isDark, defaultBg, defaultText)
     val keyImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(customStyle.resolveKeyImageFile(styleKeyId, isDark), studioKeyImageBucket(styleKeyId))
@@ -6286,16 +6542,17 @@ private fun StudioBoxKeyCap(
     hidden: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val defaultBg = when {
-        selected -> MaterialTheme.colorScheme.secondaryContainer
-        else -> studioPreviewKeyBg(
-            customStyle = customStyle,
-            isDark = isDark,
-            special = special,
-            styleKeyId = styleKeyId,
-            fallback = if (special) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceVariant,
-        )
-    }
+    val defaultBg = studioPreviewKeyBg(
+        customStyle = customStyle,
+        isDark = isDark,
+        special = special,
+        styleKeyId = styleKeyId,
+        fallback = when {
+            selected -> MaterialTheme.colorScheme.secondaryContainer
+            special -> MaterialTheme.colorScheme.surfaceContainerHighest
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        },
+    )
     val defaultText = studioPreviewKeyText(customStyle, isDark, special = special, fallback = MaterialTheme.colorScheme.onSurface)
     val customSkin = customStyle.resolveSkinColors(styleKeyId, isDark, defaultBg, defaultText, isFunctionKey = special)
     val keyImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(customStyle.resolveKeyImageFile(styleKeyId, isDark), studioKeyImageBucket(styleKeyId))
@@ -6305,12 +6562,14 @@ private fun StudioBoxKeyCap(
     val layeredBg = customStyle.resolveUnifiedLayeredSingleKeyBg(styleKeyId, isDark, defaultBg)
     val radius = customStyle.resolveCornerRadius(styleKeyId, 8.dp)
     val extraInset = (customStyle.geometryFor(styleKeyId)?.visualInsetDp ?: 0f).coerceIn(0f, 6f).dp
+    val isBrushPainted = isBrushPaintedKey(styleKeyId)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(heightDp.dp)
             .padding(extraInset)
-            .alpha(if (hidden) 0.45f else 1f),
+            .alpha(if (hidden) 0.45f else 1f)
+            .registerBrushKey(styleKeyId),
     ) {
         Surface(
             modifier = Modifier
@@ -6320,6 +6579,7 @@ private fun StudioBoxKeyCap(
             shape = RoundedCornerShape(radius),
             color = if (unifiedImg != null) Color.Transparent else (customSkin?.first ?: defaultBg),
             border = when {
+                isBrushPainted -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
                 selected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
                 hidden -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 else -> null
@@ -6346,7 +6606,7 @@ private fun StudioBoxKeyCap(
                             label,
                             modifier = Modifier.padding(horizontal = 2.dp),
                             style = MaterialTheme.typography.labelMedium,
-                            color = customSkin?.second ?: Color.Unspecified,
+                            color = customSkin?.second ?: defaultText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -6362,7 +6622,7 @@ private fun StudioBoxKeyCap(
                         label,
                         modifier = Modifier.padding(horizontal = 2.dp),
                         style = MaterialTheme.typography.labelMedium,
-                        color = customSkin?.second ?: Color.Unspecified,
+                        color = customSkin?.second ?: defaultText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -6496,16 +6756,17 @@ private fun RowScope.StudioKeyCap(
     centerBitmapIcon: androidx.compose.ui.graphics.ImageBitmap? = null,
     onClick: () -> Unit,
 ) {
-    val defaultBg = when {
-        selected -> MaterialTheme.colorScheme.secondaryContainer
-        else -> studioPreviewKeyBg(
-            customStyle = customStyle,
-            isDark = isDark,
-            special = special,
-            styleKeyId = styleKeyId,
-            fallback = if (special) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceVariant,
-        )
-    }
+    val defaultBg = studioPreviewKeyBg(
+        customStyle = customStyle,
+        isDark = isDark,
+        special = special,
+        styleKeyId = styleKeyId,
+        fallback = when {
+            selected -> MaterialTheme.colorScheme.secondaryContainer
+            special -> MaterialTheme.colorScheme.surfaceContainerHighest
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        },
+    )
     val defaultText = studioPreviewKeyText(customStyle, isDark, special = special, fallback = MaterialTheme.colorScheme.onSurface)
     val customSkin = customStyle.resolveSkinColors(styleKeyId, isDark, defaultBg, defaultText, isFunctionKey = special)
     val keyImgFile = customStyle.resolveKeyImageFile(styleKeyId, isDark)
@@ -6517,12 +6778,14 @@ private fun RowScope.StudioKeyCap(
     val radius = customStyle.resolveCornerRadius(styleKeyId, 8.dp)
     val extraInset = (customStyle.geometryFor(styleKeyId)?.visualInsetDp ?: 0f).coerceIn(0f, 6f).dp
     val showHints = !hidden && (!upHint.isNullOrEmpty() || !downHint.isNullOrEmpty())
+    val isBrushPainted = isBrushPaintedKey(styleKeyId)
     Box(
         modifier = Modifier
             .weight(weight.coerceAtLeast(0.05f))
             .height(heightDp.dp)
             .padding(extraInset)
-            .alpha(if (hidden) 0.45f else 1f),
+            .alpha(if (hidden) 0.45f else 1f)
+            .registerBrushKey(styleKeyId),
     ) {
         Surface(
             modifier = Modifier
@@ -6532,6 +6795,7 @@ private fun RowScope.StudioKeyCap(
             shape = RoundedCornerShape(radius),
             color = customSkin?.first ?: defaultBg,
             border = when {
+                isBrushPainted -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
                 selected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
                 hidden -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 else -> null
@@ -6592,7 +6856,7 @@ private fun RowScope.StudioKeyCap(
                                 label,
                                 modifier = Modifier.padding(horizontal = 2.dp),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = customSkin?.second ?: Color.Unspecified,
+                                color = customSkin?.second ?: defaultText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -6635,7 +6899,7 @@ private fun RowScope.StudioKeyCap(
                                 label,
                                 modifier = Modifier.padding(horizontal = 2.dp),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = customSkin?.second ?: Color.Unspecified,
+                                color = customSkin?.second ?: defaultText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -7103,21 +7367,160 @@ private fun PerKeyGeometryPanel(
     }
 }
 
+/** 由「按键」设置区注入，允许单键皮肤页内直接切换浅色/深色预览与编辑状态。 */
+internal val LocalStudioKeysDarkSetter = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }
+
+/** 预览键盘格式刷划选坐标表（与拆词划选同一套根坐标命中机制）。 */
+private class BrushKeyBoundsRegistry {
+    val bounds = mutableMapOf<String, Rect>()
+
+    fun findKeyAtRoot(rootPos: Offset): String? =
+        bounds.entries.firstOrNull { (_, r) -> r.contains(rootPos) }?.key
+}
+
+private val LocalBrushKeyRegistry = staticCompositionLocalOf<BrushKeyBoundsRegistry?> { null }
+private val LocalBrushPaintedKeys = staticCompositionLocalOf<Set<String>> { emptySet() }
+
+@Composable
+private fun Modifier.registerBrushKey(keyId: String?): Modifier {
+    val registry = LocalBrushKeyRegistry.current
+    if (registry == null || keyId.isNullOrBlank()) return this
+    DisposableEffect(registry, keyId) {
+        onDispose { registry.bounds.remove(keyId) }
+    }
+    return this.onGloballyPositioned { coords ->
+        registry.bounds[keyId] = coords.boundsInRoot()
+    }
+}
+
+@Composable
+private fun isBrushPaintedKey(keyId: String?): Boolean {
+    if (keyId.isNullOrBlank()) return false
+    val painted = LocalBrushPaintedKeys.current
+    if (keyId in painted) return true
+    val norm = com.kingzcheung.xime.settings.CustomKeySoundManager.normalizeSoundKeyId(keyId)
+    return norm in painted
+}
+
+/**
+ * 预览键盘格式刷划选容器：
+ * - 非格式刷状态零开销透传；
+ * - 开启格式刷后支持手指按住划选多个按键（对齐拆词选定交互：起手在未刷键上则一路刷上，起手在已刷键上则一路取消恢复）；
+ * - 普通短按仍交由按键自身的 clickable 触发点按切换（刷上 / 再次点击取消）。
+ */
+@Composable
+private fun BrushDragSelectBox(
+    active: Boolean,
+    paintedKeys: Set<String>,
+    onApplyKey: (keyId: String, paint: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val registry = remember { BrushKeyBoundsRegistry() }
+    var containerRoot by remember { mutableStateOf(Offset.Zero) }
+    val latestPainted by rememberUpdatedState(paintedKeys)
+    val latestApply by rememberUpdatedState(onApplyKey)
+
+    CompositionLocalProvider(
+        LocalBrushKeyRegistry provides registry,
+        LocalBrushPaintedKeys provides paintedKeys,
+    ) {
+        Box(
+            modifier = modifier
+                .onGloballyPositioned { containerRoot = it.positionInRoot() }
+                .then(
+                    if (active) {
+                        Modifier.pointerInput(Unit) {
+                            var dragPaintMode: Boolean? = null
+                            val visitedInDrag = linkedSetOf<String>()
+                            fun handleRootPos(rootPos: Offset) {
+                                val hit = registry.findKeyAtRoot(rootPos) ?: return
+                                if (hit in visitedInDrag) return
+                                val mode = dragPaintMode ?: run {
+                                    val norm = com.kingzcheung.xime.settings.CustomKeySoundManager.normalizeSoundKeyId(hit)
+                                    val already = hit in latestPainted || norm in latestPainted
+                                    (!already).also { dragPaintMode = it }
+                                }
+                                visitedInDrag.add(hit)
+                                latestApply(hit, mode)
+                            }
+                            detectDragGestures(
+                                onDragStart = { startOffset ->
+                                    dragPaintMode = null
+                                    visitedInDrag.clear()
+                                    handleRootPos(startOffset + containerRoot)
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    handleRootPos(change.position + containerRoot)
+                                },
+                                onDragEnd = {
+                                    dragPaintMode = null
+                                    visitedInDrag.clear()
+                                },
+                                onDragCancel = {
+                                    dragPaintMode = null
+                                    visitedInDrag.clear()
+                                },
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun StudioBrushKeyboardHost(
+    unifiedHost: UnifiedKeyOverlayHost,
+    skinBrush: KeySkinBrush?,
+    soundBrush: KeySoundBrush?,
+    onApplyKey: (keyId: String, paint: Boolean) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val active = skinBrush != null || soundBrush != null
+    val paintedKeys = remember(skinBrush, soundBrush) {
+        when {
+            skinBrush != null -> skinBrush.paintedOriginals.keys
+            soundBrush != null -> soundBrush.paintedOriginals.keys
+            else -> emptySet()
+        }
+    }
+    CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides unifiedHost) {
+        BrushDragSelectBox(
+            active = active,
+            paintedKeys = paintedKeys,
+            onApplyKey = onApplyKey,
+            content = content,
+        )
+    }
+}
+
 private data class KeySkinBrush(
     val sourceKeyId: String,
     val sourceLabel: String,
     val skin: com.kingzcheung.xime.settings.KeySkinOverride,
     val isDark: Boolean,
     val textOnly: Boolean = false,
-    val paintedCount: Int = 0,
-)
+    /** 本次格式刷会话中已刷按键 -> 刷之前的原始皮肤（用于二次点击或滑选取消时精准恢复）。 */
+    val paintedOriginals: Map<String, com.kingzcheung.xime.settings.KeySkinOverride?> = emptyMap(),
+) {
+    val paintedCount: Int get() = paintedOriginals.size
+}
 
 private data class KeySoundBrush(
     val sourceKeyId: String,
     val sourceLabel: String,
     val entry: com.kingzcheung.xime.settings.CustomKeySoundEntry,
-    val paintedCount: Int = 0,
-)
+    /** 本次格式刷会话中已刷按键 -> 刷之前的原始音效（null 表示原本无单键音效）。 */
+    val paintedOriginals: Map<String, com.kingzcheung.xime.settings.CustomKeySoundEntry?> = emptyMap(),
+) {
+    val paintedCount: Int get() = paintedOriginals.size
+}
 
 private fun foregroundColorLabelForKey(keyId: String): String = when (keyId) {
     "enter", "shift", "emoji", "symbol_lock" -> "按键图标色"
@@ -7125,20 +7528,88 @@ private fun foregroundColorLabelForKey(keyId: String): String = when (keyId) {
     else -> "按键文字色"
 }
 
-private fun applySkinBrushToKey(
+/**
+ * 将皮肤格式刷应用或取消到 [targetStyleId]：
+ * - [forcePaint] = null 表示点击切换（未刷则刷上，已刷则还原刷前原样式并取消选中）；
+ * - [forcePaint] = true / false 供划选连刷或划选取消使用；
+ * - 始终从 [KeyCustomStyleStore.load] 读取最新内存快照，避免快速滑过多个按键时丢写。
+ */
+private fun applyOrToggleSkinBrush(
     context: Context,
-    customStyle: KeyCustomStyleConfig,
+    geometryScope: String?,
     targetStyleId: String,
     brush: KeySkinBrush,
-) {
-    val next = if (brush.textOnly) {
-        customStyle.withSkin(targetStyleId, brush.isDark) { cur ->
-            cur.copy(textColorArgb = brush.skin.textColorArgb)
+    forcePaint: Boolean? = null,
+): KeySkinBrush {
+    if (targetStyleId == brush.sourceKeyId) return brush
+    val alreadyPainted = targetStyleId in brush.paintedOriginals
+    val shouldPaint = forcePaint ?: !alreadyPainted
+    if (shouldPaint == alreadyPainted) return brush
+
+    val latest = KeyCustomStyleStore.load(context).withGeometryScope(geometryScope)
+    return if (shouldPaint) {
+        val original = latest.rawSkinFor(targetStyleId, brush.isDark)
+        val next = if (brush.textOnly) {
+            latest.withSkin(targetStyleId, brush.isDark) { cur ->
+                cur.copy(textColorArgb = brush.skin.textColorArgb)
+            }
+        } else {
+            latest.applySkinToKeys(listOf(targetStyleId), brush.isDark, brush.skin)
+        }
+        KeyCustomStyleStore.save(context, next)
+        brush.copy(paintedOriginals = brush.paintedOriginals + (targetStyleId to original))
+    } else {
+        val original = brush.paintedOriginals[targetStyleId]
+        val next = if (brush.textOnly) {
+            latest.withSkin(targetStyleId, brush.isDark) { cur ->
+                cur.copy(textColorArgb = original?.textColorArgb)
+            }
+        } else {
+            latest.applySkinToKeys(listOf(targetStyleId), brush.isDark, original)
+        }
+        KeyCustomStyleStore.save(context, next)
+        brush.copy(paintedOriginals = brush.paintedOriginals - targetStyleId)
+    }
+}
+
+/** 将音效格式刷应用或取消到 [targetStyleId]（点击二次取消，划选批量刷上/取消）。 */
+private fun applyOrToggleSoundBrush(
+    context: Context,
+    targetStyleId: String,
+    brush: KeySoundBrush,
+    forcePaint: Boolean? = null,
+): KeySoundBrush {
+    val normTarget = com.kingzcheung.xime.settings.CustomKeySoundManager.normalizeSoundKeyId(targetStyleId)
+    if (normTarget.isBlank() || normTarget == brush.sourceKeyId) return brush
+    val alreadyPainted = normTarget in brush.paintedOriginals
+    val shouldPaint = forcePaint ?: !alreadyPainted
+    if (shouldPaint == alreadyPainted) return brush
+
+    return if (shouldPaint) {
+        val original = com.kingzcheung.xime.settings.CustomKeySoundManager.listKeySounds(context)[normTarget]
+        val assigned = com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(
+            context,
+            listOf(normTarget),
+            brush.entry,
+        )
+        if (assigned > 0) {
+            brush.copy(paintedOriginals = brush.paintedOriginals + (normTarget to original))
+        } else {
+            brush
         }
     } else {
-        customStyle.applySkinToKeys(listOf(targetStyleId), brush.isDark, brush.skin)
+        val original = brush.paintedOriginals[normTarget]
+        if (original != null) {
+            com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(
+                context,
+                listOf(normTarget),
+                original,
+            )
+        } else {
+            com.kingzcheung.xime.settings.CustomKeySoundManager.clearKeySound(context, normTarget)
+        }
+        brush.copy(paintedOriginals = brush.paintedOriginals - normTarget)
     }
-    KeyCustomStyleStore.save(context, next)
 }
 
 @Composable
@@ -7165,8 +7636,8 @@ private fun FormatPainterBanner(
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Text(
-                    if (brush.textOnly) "点击下方预览键盘上的任意按键即可仅复制文字/图标色（已刷 ${brush.paintedCount} 键）"
-                    else "点击下方预览键盘上的任意按键即可快速复制皮肤（已刷 ${brush.paintedCount} 键）",
+                    if (brush.textOnly) "点按或滑动连刷文字/图标色，再点已刷按键可取消（已刷 ${brush.paintedCount} 键）"
+                    else "点按或滑动连刷多个按键，再点已刷按键可取消（已刷 ${brush.paintedCount} 键）",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                 )
@@ -7201,7 +7672,7 @@ private fun SoundFormatPainterBanner(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "点击下方预览键盘上的任意按键即可快速复制此音效（已刷 ${brush.paintedCount} 键）",
+                    "点按或滑动连刷多个按键，再点已刷按键可取消（已刷 ${brush.paintedCount} 键）",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
                 )
@@ -7406,8 +7877,27 @@ private fun PerKeySkinPanel(
         )
     }
 
+    val setKeysDark = LocalStudioKeysDarkSetter.current
+    if (!customStyle.shareLightDarkSkin && setKeysDark != null) {
+        ScrollableRowWithHint {
+            SettingsChoiceChip(
+                selected = !isDark,
+                onClick = { setKeysDark(false) },
+                label = { Text("浅色皮肤") },
+            )
+            SettingsChoiceChip(
+                selected = isDark,
+                onClick = { setKeysDark(true) },
+                label = { Text("深色皮肤") },
+            )
+        }
+    }
     Text(
-        "当前编辑：${if (isDark) "深色模式" else "浅色模式"}下的「$label」独立皮肤（未设置时跟随全局调色，设置后仅覆盖当前按键，浅深色分开保存）",
+        if (customStyle.shareLightDarkSkin) {
+            "当前编辑：「$label」独立皮肤（已开启全局「深浅色共用一套自定义皮肤」，此处修改对浅色与深色同时生效）"
+        } else {
+            "当前编辑：${if (isDark) "深色模式" else "浅色模式"}下的「$label」独立皮肤（未设置时跟随全局调色，设置后仅覆盖当前按键，浅深色分开保存）"
+        },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.settingsSearchAnchor("单键皮肤", bleed = 6.dp, bleedVertical = 4.dp),
@@ -7675,13 +8165,20 @@ private fun PerKeySkinPanel(
             val a = (currentAlpha.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
             (a shl 24) or (rgb and 0x00FFFFFF)
         }
-        val defaultBgArgb = if (isDark) 0xFF2E323A.toInt() else 0xFFFFFFFF.toInt()
+        val inheritedBg = customStyle.inheritedBgArgb(keyId, isDark)
+        val defaultBgArgb = inheritedBg ?: if (isDark) 0xFF2E323A.toInt() else 0xFFFFFFFF.toInt()
+        val bgFallbackLabel = if (inheritedBg != null) {
+            "当前继承外观配色（${formatArgbHex(inheritedBg, true)}）"
+        } else {
+            "当前跟随主题默认"
+        }
         key(keyId, isDark) {
             StudioHsvaColorPicker(
                 title = "「$label」背景色与不透明度",
                 currentArgb = combinedBgArgb,
                 fallbackArgb = defaultBgArgb,
                 includeAlpha = true,
+                fallbackLabel = bgFallbackLabel,
                 onColorChange = { argb ->
                     val a = ((argb ushr 24) and 0xFF) / 255f
                     val opaqueRgb = (0xFF shl 24) or (argb and 0x00FFFFFF)
@@ -7699,7 +8196,13 @@ private fun PerKeySkinPanel(
             )
         }
     } else {
-        val defaultTextArgb = if (isDark) 0xFFF5F5F5.toInt() else 0xFF1F1F1F.toInt()
+        val inheritedText = customStyle.inheritedTextArgb(keyId, isDark)
+        val defaultTextArgb = inheritedText ?: if (isDark) 0xFFF5F5F5.toInt() else 0xFF1F1F1F.toInt()
+        val textFallbackLabel = if (inheritedText != null) {
+            "当前继承外观配色（${formatArgbHex(inheritedText, true)}）"
+        } else {
+            "当前跟随主题默认"
+        }
         if (com.kingzcheung.xime.ui.keyboard.AppFonts.keyFontIsColor && !customStyle.activeTypography().overrideColorFont) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -7777,6 +8280,7 @@ private fun PerKeySkinPanel(
                     currentArgb = targetArgb,
                     fallbackArgb = defaultTextArgb,
                     includeAlpha = true,
+                    fallbackLabel = textFallbackLabel,
                     onColorChange = { argb ->
                         val updated = if (mergedTextPart == 0) {
                             customStyle.withSkin(keyId, isDark) { it.copy(textColorArgb = argb) }
@@ -7802,6 +8306,7 @@ private fun PerKeySkinPanel(
                     currentArgb = currentText,
                     fallbackArgb = defaultTextArgb,
                     includeAlpha = true,
+                    fallbackLabel = textFallbackLabel,
                     onColorChange = { argb ->
                         KeyCustomStyleStore.save(
                             context,
@@ -7819,21 +8324,9 @@ private fun PerKeySkinPanel(
         }
     }
 
-    // 格式刷、恢复此键与批量套用统一放在色码调节下方
+    // 格式刷与恢复此键统一放在色码调节下方
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     val brushEnabled = if (unifiedOverlayPaused) currentText != null else (skin != null && !skin.isEmpty)
-    fun applyBulkSkin(targetIds: Collection<String>) {
-        val next = if (unifiedOverlayPaused) {
-            var cur = customStyle
-            targetIds.forEach { tid ->
-                cur = cur.withSkin(tid, isDark) { it.copy(textColorArgb = currentText) }
-            }
-            cur
-        } else {
-            customStyle.applySkinToKeys(targetIds, isDark, skin)
-        }
-        KeyCustomStyleStore.save(context, next)
-    }
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (onToggleBrush != null) {
@@ -7861,7 +8354,7 @@ private fun PerKeySkinPanel(
                         }
                     },
                 ) {
-                    Text(if (unifiedOverlayPaused) "格式刷（当前仅复制文字/图标色）" else "格式刷（点选复制）")
+                    Text(if (unifiedOverlayPaused) "格式刷（点选/滑选复制文字色）" else "格式刷（点选/滑选复制）")
                 }
             }
         }
@@ -7883,40 +8376,22 @@ private fun PerKeySkinPanel(
         }
     }
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val bulkPrefix = if (unifiedOverlayPaused) "仅套用文字/图标色到" else "套用到"
-        if (keyId.startsWith("numrow_")) {
-            val numberRowKeys = rememberKeyboardInputPreferences().numberRowKeys()
-            val allNumRowIds = (KeyCustomStyleConfig.ALL_NUMBER_ROW_IDS +
-                numberRowKeys.mapIndexed { idx, s -> KeyCustomStyleConfig.numberRowKeyId(idx, s) }).distinct()
-            OutlinedButton(
-                enabled = brushEnabled,
-                onClick = { applyBulkSkin(allNumRowIds) },
-            ) { Text("${bulkPrefix}整排数字行") }
-        }
-        OutlinedButton(
-            enabled = brushEnabled,
-            onClick = { applyBulkSkin(bulkLetterKeyIds) },
-        ) { Text("${bulkPrefix}全部字母键") }
-        OutlinedButton(
-            enabled = brushEnabled,
-            onClick = { applyBulkSkin(KeyCustomStyleConfig.ALL_FUNCTION_IDS) },
-        ) { Text("${bulkPrefix}全部功能键") }
-    }
-
     val allCurrentSkins = customStyle.skinsFor(isDark)
     var confirmClearAllSkins by remember { mutableStateOf(false) }
     if (confirmClearAllSkins) {
         AlertDialog(
             onDismissRequest = { confirmClearAllSkins = false },
-            title = { Text("清空当前${if (isDark) "深色" else "浅色"}全部单键皮肤？") },
+            title = {
+                Text(
+                    if (customStyle.shareLightDarkSkin) "清空全部共用单键皮肤？"
+                    else "清空当前${if (isDark) "深色" else "浅色"}全部单键皮肤？",
+                )
+            },
             text = { Text("将清除全部单键自定义颜色、透明度与单键贴图，恢复为全局主题样式。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearAllSkins = false
-                    val next = if (isDark) customStyle.copy(darkSkins = emptyMap())
-                    else customStyle.copy(lightSkins = emptyMap())
-                    KeyCustomStyleStore.save(context, next)
+                    KeyCustomStyleStore.save(context, customStyle.clearAllSkins(isDark))
                 }) { Text("清空全部") }
             },
             dismissButton = { TextButton(onClick = { confirmClearAllSkins = false }) { Text("取消") } },
@@ -7928,7 +8403,11 @@ private fun PerKeySkinPanel(
             horizontalArrangement = Arrangement.End,
         ) {
             TextButton(onClick = { confirmClearAllSkins = true }) {
-                Text("清空全部${if (isDark) "深色" else "浅色"}单键皮肤（${allCurrentSkins.size} 键）", style = MaterialTheme.typography.labelSmall)
+                Text(
+                    if (customStyle.shareLightDarkSkin) "清空全部单键皮肤（${allCurrentSkins.size} 键）"
+                    else "清空全部${if (isDark) "深色" else "浅色"}单键皮肤（${allCurrentSkins.size} 键）",
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
         }
     }
@@ -8157,7 +8636,7 @@ private fun PerKeySoundPanel(
                             onToggleBrush(KeySoundBrush(normKeyId, label, currentEntry))
                         }
                     },
-                ) { Text("格式刷（点选复制音效）") }
+                ) { Text("格式刷（点选/滑选复制音效）") }
             }
         }
         if (currentEntry != null) {
@@ -8169,55 +8648,6 @@ private fun PerKeySoundPanel(
                 },
             ) { Text("清除此键音效") }
         }
-    }
-
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (keyId.startsWith("numrow_")) {
-            val numberRowKeys = rememberKeyboardInputPreferences().numberRowKeys()
-            val allNumRowIds = (KeyCustomStyleConfig.ALL_NUMBER_ROW_IDS +
-                numberRowKeys.mapIndexed { idx, s -> KeyCustomStyleConfig.numberRowKeyId(idx, s) }).distinct()
-            OutlinedButton(
-                enabled = currentEntry != null,
-                onClick = {
-                    if (currentEntry != null) {
-                        com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(context, allNumRowIds, currentEntry)
-                        ensureCustomSoundStyleEnabled(context)
-                        soundRev++
-                        android.widget.Toast.makeText(context, "已套用到整排数字行", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                },
-            ) { Text("套用到整排数字行") }
-        }
-        OutlinedButton(
-            enabled = currentEntry != null,
-            onClick = {
-                if (currentEntry != null) {
-                    com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(
-                        context,
-                        KeyCustomStyleConfig.ALL_LETTER_IDS,
-                        currentEntry,
-                    )
-                    ensureCustomSoundStyleEnabled(context)
-                    soundRev++
-                    android.widget.Toast.makeText(context, "已套用到全部字母键", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            },
-        ) { Text("套用到全部字母键") }
-        OutlinedButton(
-            enabled = currentEntry != null,
-            onClick = {
-                if (currentEntry != null) {
-                    com.kingzcheung.xime.settings.CustomKeySoundManager.assignExistingAudioToKeys(
-                        context,
-                        KeyCustomStyleConfig.ALL_FUNCTION_IDS,
-                        currentEntry,
-                    )
-                    ensureCustomSoundStyleEnabled(context)
-                    soundRev++
-                    android.widget.Toast.makeText(context, "已套用到全部功能键", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            },
-        ) { Text("套用到全部功能键") }
     }
 
     var confirmClearAllSounds by remember { mutableStateOf(false) }

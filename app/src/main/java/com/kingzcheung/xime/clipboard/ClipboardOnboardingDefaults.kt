@@ -17,7 +17,7 @@ internal object ClipboardOnboardingDefaults {
     private const val KEY_FAVORITES_PENDING = "seed_favorites_pending"
 
     val CLIPBOARD_TIPS: List<String> = listOf(
-        "欢迎使用 CJIME！复制的文字和图片会留在这里，点击直接上屏。",
+        "欢迎使用 CJ输入法！复制的文字和图片会留在这里，点击直接上屏。",
         "长按任意一条记录可固定置顶、加入常用语或拆字选段；拆字支持横滑连选，长按词块可二次拆成单字。",
         "小技巧：长按工具栏剪贴板图标可直达常用语，下拉或点搜索可用拼音首字母查找。",
     )

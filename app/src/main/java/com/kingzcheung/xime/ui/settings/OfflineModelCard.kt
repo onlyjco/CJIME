@@ -9,9 +9,12 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.*
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -60,10 +63,23 @@ internal fun OfflineModelCard() {
     fun download(id: String) { ModelManager.getModel(id)?.let { ModelManager.downloadModelInBackground(context, it) } }
     val senseReady = SpeechModelCatalog.SENSEVOICE in ready
     var wholeSentence by remember { mutableStateOf(SettingsPreferences.isSttWholeSentence(context)) }
+    val enabledLanguages = remember(context) {
+        com.kingzcheung.xime.settings.LanguagePreferences.enabled(context)
+    }
+    val primaryLanguages = remember(enabledLanguages) {
+        InputLanguage.speech.filter {
+            it == InputLanguage.CHINESE || it == InputLanguage.ENGLISH || it in enabledLanguages
+        }
+    }
+    val secondaryLanguages = remember(primaryLanguages) {
+        InputLanguage.speech.filter { it !in primaryLanguages }
+    }
+    var moreSpeechLanguagesOpen by rememberSaveable { mutableStateOf(false) }
+    val visibleLanguages = if (moreSpeechLanguagesOpen) InputLanguage.speech else primaryLanguages
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        InputLanguage.speech.forEachIndexed { index, language ->
+        visibleLanguages.forEachIndexed { index, language ->
             SettingsSection(title = "${language.displayName}语音") {
-                val content = if (index == InputLanguage.speech.lastIndex) Modifier.testTag("speech-correction") else Modifier
+                val content = if (index == visibleLanguages.lastIndex) Modifier.testTag("speech-correction") else Modifier
                 Column(content.fillMaxWidth()) {
                     SpeechPipeline(language, selected.getValue(language), ready, senseReady, xasrReady, wholeSentence,
                         downloads, onPick = { editing = language }, onDownload = ::download,
@@ -73,6 +89,36 @@ internal fun OfflineModelCard() {
                             manager.setModel(mode, language); refresh(language)
                             whole?.let { wholeSentence = it; SettingsPreferences.setSttWholeSentence(context, it) }
                         })
+                }
+            }
+        }
+        if (secondaryLanguages.isNotEmpty()) {
+            val hiddenNames = secondaryLanguages.joinToString("、") { it.displayName }
+            SettingsSection {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { moreSpeechLanguagesOpen = !moreSpeechLanguagesOpen }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("speech-more-languages"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            if (moreSpeechLanguagesOpen) "收起其他离线语种" else "更多离线语种",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Text(
+                            "SenseVoice 支持 $hiddenNames",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        if (moreSpeechLanguagesOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (moreSpeechLanguagesOpen) "收起更多离线语种" else "展开更多离线语种",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -103,6 +149,13 @@ private fun SpeechPipeline(language: InputLanguage, mode: String, ready: Set<Str
             Text(speechModelTiming(primary) + if (primary in ready) "" else " (未下载)",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if (primary !in ready) {
+            InlineModelDownloadControl(
+                id = primary,
+                state = downloads[primary],
+                onDownload = { onDownload(primary) },
+            )
+        }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "换${language.displayName}说话时用的模型")
     }
     divider()
@@ -126,33 +179,51 @@ private fun SpeechPipeline(language: InputLanguage, mode: String, ready: Set<Str
                     (if (senseVoiceAlone) "每次停顿由 SenseVoice 直接出字" else "直接用说话时出的字")
                 SpeechModelSelection.Finish.SENSEVOICE -> "SenseVoice 校正" to
                     ("每次停顿时再认一遍" + if (senseReady) "" else " (需下载 SenseVoice)")
-                SpeechModelSelection.Finish.WHOLE -> (if (xasrReady) "整句定稿 · X-ASR" else "整句定稿 · SenseVoice") to
+                SpeechModelSelection.Finish.WHOLE -> (if (xasrReady) "整句定稿 (X-ASR)" else "整句定稿 (SenseVoice)") to
                     ("说完后整句再认一遍，更准但稍慢" +
-                        if (xasrReady) "" else "; 下载 X-ASR 更准")
+                        if (xasrReady) "" else "，下载 X-ASR 更准")
             }
             val enabled = finish == current || when (finish) {
                 SpeechModelSelection.Finish.NONE -> true
                 SpeechModelSelection.Finish.SENSEVOICE -> senseReady
                 SpeechModelSelection.Finish.WHOLE -> senseVoiceAlone || senseReady
             }
+            val downloadModelId = when (finish) {
+                SpeechModelSelection.Finish.NONE -> null
+                SpeechModelSelection.Finish.SENSEVOICE -> if (!senseReady) SpeechModelCatalog.SENSEVOICE else null
+                SpeechModelSelection.Finish.WHOLE -> when {
+                    !senseReady && !senseVoiceAlone -> SpeechModelCatalog.SENSEVOICE
+                    chinese && !xasrReady -> SpeechModelCatalog.XASR
+                    else -> null
+                }
+            }
             val anchor = if (finish == SpeechModelSelection.Finish.WHOLE) Modifier.settingsSearchAnchor("整句定稿") else Modifier
-            Row(Modifier.fillMaxWidth().then(anchor).testTag("speech-finish:${language.id}:${finish.name.lowercase()}")
-                .selectable(finish == current, enabled = enabled, role = Role.RadioButton, onClick = { onFinish(finish) })
-                .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(finish == current, onClick = null, enabled = enabled)
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(title, style = MaterialTheme.typography.bodyLarge)
-                    Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                Modifier.fillMaxWidth().then(anchor).testTag("speech-finish:${language.id}:${finish.name.lowercase()}")
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier.weight(1f)
+                        .selectable(finish == current, enabled = enabled, role = Role.RadioButton, onClick = { onFinish(finish) })
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(finish == current, onClick = null, enabled = enabled)
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(title, style = MaterialTheme.typography.bodyLarge)
+                        Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (downloadModelId != null) {
+                    InlineModelDownloadControl(
+                        id = downloadModelId,
+                        state = downloads[downloadModelId],
+                        onDownload = { onDownload(downloadModelId) },
+                    )
                 }
             }
         }
-    }
-    // 下载按钮放在用到它的语言下面：SenseVoice（中英校正、中文整句的前提），X-ASR（只有中文）。
-    val needsSense = !senseReady && SpeechModelSelection.Finish.SENSEVOICE in options
-    val needsXasr = chinese && !xasrReady && SpeechModelSelection.Finish.WHOLE in options
-    if (needsSense || needsXasr) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        if (needsSense) ModelDownloadAction(SpeechModelCatalog.SENSEVOICE, downloads) { onDownload(SpeechModelCatalog.SENSEVOICE) }
-        if (needsXasr) ModelDownloadAction(SpeechModelCatalog.XASR, downloads) { onDownload(SpeechModelCatalog.XASR) }
     }
     Spacer(Modifier.height(8.dp))
 }
@@ -229,27 +300,39 @@ private fun SpeechModelChoice(language: InputLanguage, id: String, checked: Bool
 
 /** Factual file sizes and output timing; do not invent cross-device latency, RAM or accuracy scores. */
 internal fun speechModelFacts(id: String): String = when (id) {
-    SpeechModelCatalog.PARAFORMER -> "中英 · 边说边出字 · 226 MB"
-    SpeechModelCatalog.SENSEVOICE -> "中英粤 · 停顿出字 · 228 MB"
-    SpeechModelCatalog.ZIPFORMER -> "中文 · 边说边出字 · 133 MB"
-    SpeechModelCatalog.XASR -> "中英 · 说完整句定稿 · 136 MB"
+    SpeechModelCatalog.PARAFORMER -> "中英 / 边说边出字 / 226 MB"
+    SpeechModelCatalog.SENSEVOICE -> "中英日粤韩 / 停顿出字 / 228 MB"
+    SpeechModelCatalog.ZIPFORMER -> "中文 / 边说边出字 / 133 MB"
+    SpeechModelCatalog.XASR -> "中英 / 说完整句定稿 / 136 MB"
     else -> ""
 }
 
 @Composable
-private fun ModelDownloadAction(id: String, downloads: Map<String, ModelDownloadState>, onDownload: () -> Unit) {
-    // 一种语言下面可能并排两个下载按钮，写明是哪个模型。
-    val name = if (id == SpeechModelCatalog.XASR) "X-ASR" else SpeechModelSelection.displayName(id).orEmpty().substringBefore(" · ")
-    when (val state = downloads[id]) {
-        is ModelDownloadState.Downloading -> {
-            LinearProgressIndicator(progress = { state.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-            Text("$name 下载中 ${(state.progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+private fun InlineModelDownloadControl(id: String, state: ModelDownloadState?, onDownload: () -> Unit) {
+    val progress = (state as? ModelDownloadState.Downloading)?.progress?.coerceIn(0f, 1f)
+    val error = state as? ModelDownloadState.Error
+    val name = if (id == SpeechModelCatalog.XASR) "X-ASR" else SpeechModelSelection.displayName(id).orEmpty().substringBefore(" ")
+    when {
+        progress != null -> Row(
+            modifier = Modifier.padding(start = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary)
         }
         else -> {
-            TextButton(onClick = onDownload) { Text(if (state is ModelDownloadState.Error) "重试下载 $name"
-                else "下载 $name (${speechModelFacts(id).substringAfterLast(" · ")})") }
-            if (state is ModelDownloadState.Error) Text(state.message, color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall)
+            val action = if (error != null) "重试" else "下载"
+            TextButton(
+                onClick = onDownload,
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 40.dp)
+                    .testTag("speech-inline-download:$id")
+                    .semantics { contentDescription = "$action$name" },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            ) {
+                Text(action, color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            }
         }
     }
 }

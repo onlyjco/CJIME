@@ -174,6 +174,8 @@ data class KeyboardInputPreferences(
     val wideKeys: Boolean = false,
     /** 合并键均匀排布：14 键和自建合并键布局里合并键只比单字母键宽三分之一（默认关，见 [letterKeySpan]）。 */
     val evenMergedKeys: Boolean = false,
+    /** 交错排列注音键盘：默认关（手机端使用 10 列直列大千注音），开启或全尺寸键盘使用 11 列列交错大千。 */
+    val zhuyinStaggeredLayout: Boolean = false,
     /** 数字行：26 键、14 键字母上方加一排数字（默认关，键和顺序见 [numberRowKeys]）。 */
     val numberRow: Boolean = false,
     /** 分体中缝比例（竖屏/横屏），null 为自动。 */
@@ -183,7 +185,7 @@ data class KeyboardInputPreferences(
     val qwertyCommaKey: Boolean = true,
     val qwertyPeriodKey: Boolean = true,
     val handwritingWubiHints: Boolean = false,
-    val englishSentenceCaps: Boolean = false,
+    val englishSentenceCaps: Boolean = true,
     /** Shift 键分词（默认关）：打拼音时点 Shift 插入 '，键面写「分词」；没在打拼音时照旧大小写。 */
     val shiftSyllableSplit: Boolean = false,
     /**
@@ -215,8 +217,8 @@ data class KeyboardInputPreferences(
      * 放在这里是为了设置互锁（InputGestureLocks：打字时和「Shift 键分词」都要占 Shift 键）。
      */
     val doublePinyinAuxCode: Boolean = false,
-    /** 中文 26 键全拼、双拼与 14 键整句中英混输（nihaohello → 你好hello），默认关；见 app/data/cyime_mixed_input.lua。 */
-    val mixedInput: Boolean = false,
+    /** 中文 26 键全拼、双拼与 14 键整句中英混输（nihaohello → 你好hello），默认开；见 app/data/cyime_mixed_input.lua。 */
+    val mixedInput: Boolean = true,
     /** 中文键盘英文候选模式："off"=关闭英文词库候选，"common"=仅常用英文词（默认，按常用度排位），"all"=全部英文词。 */
     val chineseEnglishCandidates: String = CHINESE_ENGLISH_COMMON,
     /** 中文全拼 26 键、双拼和九键补出中文生僻字（瀺 chan），默认关；见 app/data/cyime_rare_chars.lua。 */
@@ -233,12 +235,12 @@ data class KeyboardInputPreferences(
      * 注音也跟这一个开关（11-09 合并了原来单独的「注音输出简体」）：关时注音方案开 zhuyin_simplified 转简体。
      */
     val traditionalOutput: Boolean = false,
-    /** 打出“时间、日期、星期”时紧跟着给当前时间和日期（15:35、2026-10-31），默认关（更新不改原有习惯，要用在 语言与方案 › 中文输出 打开）；Rime 滤镜 cyime_datetime（librime-t9 datetime_filter.h）。 */
-    val datetimeCandidates: Boolean = false,
-    /** 英文选词后自动加空格（别人请求，默认关）；见 service/EnglishAutoSpace.kt。 */
-    val englishAutoSpace: Boolean = false,
-    /** 英文键盘打 , . ? ! : ; 后自动补一个空格（别人请求，默认关）；见 service/EnglishAutoSpace.kt。 */
-    val englishPunctuationSpace: Boolean = false,
+    /** 打出“时间、日期、星期”时紧跟着给当前时间和日期（15:35、2026-10-31），默认开；Rime 滤镜 cyime_datetime（librime-t9 datetime_filter.h）。 */
+    val datetimeCandidates: Boolean = true,
+    /** 英文选词后自动加空格（默认开）；见 service/EnglishAutoSpace.kt。 */
+    val englishAutoSpace: Boolean = true,
+    /** 英文键盘打 , . ? ! : ; 后自动补一个空格（默认开）；见 service/EnglishAutoSpace.kt。 */
+    val englishPunctuationSpace: Boolean = true,
     /** 打 @ 时候选栏给常用邮箱后缀（qq.com、gmail.com），默认开（用户 11-03 要求）；见 service/EmailSuffixes.kt。 */
     val emailSuffixes: Boolean = true,
     /** 网址、邮箱框一进去就是英文（默认开，原有行为）；关掉后沿用当前语言，密码框照旧锁英文。见 service/EditorSessionInputPolicy.kt。 */
@@ -577,7 +579,7 @@ data class KeyboardInputPreferences(
                 com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE_SCOPED,
                 com.kingzcheung.xime.settings.LetterSwipeBindings.ENGLISH,
                 com.kingzcheung.xime.settings.LetterSwipeBindings.T9,
-                SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, CHINESE_GLIDE_KEY, "personal_chinese_glide_learning", DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
+                SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, SettingsPreferences.KEY_ZHUYIN_STAGGERED_LAYOUT, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, CHINESE_GLIDE_KEY, "personal_chinese_glide_learning", DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
                 "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, CHINESE_ENGLISH_CANDIDATES_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", EMOJI_SIZE_SCALE_KEY, CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
                 JAPANESE_KANJI_KEY, KOREAN_HANJA_KEY, CANTONESE_CHARACTERS_KEY,
                 "fourteen_letter_swipe", "fourteen_letter_swipe_dp", SYMBOL_SWIPE_DP_KEY, "reverse_symbol_swipe", CLEAR_ALL_WHILE_COMPOSING_KEY, CLEAR_BEFORE_CURSOR_ONLY_KEY, SWIPE_DISTANCE_DELETE_KEY, com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, REVERSE_DELETE_SWIPE_KEY, DELETE_SWIPE_TOP_KEY, DELETE_SWIPE_BOTTOM_KEY, ENTER_SWIPE_TOP_KEY, ENTER_SWIPE_BOTTOM_KEY, CLEAR_SWIPE_PERCENT_KEY, "shift_syllable_split", SHIFT_TAP_LOCKS_KEY, "flick_direction_disc_v2",
@@ -860,11 +862,12 @@ data class KeyboardInputPreferences(
                 fillBlankAreas = SettingsPreferences.isKeyboardBlankFilled(context),
                 wideKeys = SettingsPreferences.isWideKeysEnabled(context),
                 evenMergedKeys = SettingsPreferences.isEvenMergedKeysEnabled(context),
+                zhuyinStaggeredLayout = SettingsPreferences.isZhuyinStaggeredLayoutEnabled(context),
                 numberRow = numberRow,
                 splitGapPortrait = SettingsPreferences.getSplitGapFraction(context, false),
                 splitGapLandscape = SettingsPreferences.getSplitGapFraction(context, true),
                 handwritingWubiHints = prefs.getBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, false),
-                englishSentenceCaps = prefs.getBoolean(com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS, false),
+                englishSentenceCaps = prefs.getBoolean(com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS, true),
                 qwertyCommaKey = prefs.getBoolean("qwerty_comma_key", true),
                 // 句号键 10-19 起默认开。旧键会被 save() 连同其他设置一起写成旧默认 false，
                 // 分不出是不是用户自己关的，所以只认新键；没有新键就是默认开。
@@ -914,16 +917,16 @@ data class KeyboardInputPreferences(
                 swipeDownHints = SettingsPreferences.isSwipeDownHintsEnabled(context),
                 doublePinyinSemicolonOnShift = prefs.getBoolean(DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, false),
                 doublePinyinAuxCode = com.kingzcheung.xime.settings.SpellingPatches.isAuxCodeEnabled(context),
-                mixedInput = prefs.getBoolean(MIXED_INPUT_KEY, false),
+                mixedInput = prefs.getBoolean(MIXED_INPUT_KEY, true),
                 chineseEnglishCandidates = normalizeChineseEnglishMode(prefs.getString(CHINESE_ENGLISH_CANDIDATES_KEY, CHINESE_ENGLISH_COMMON)),
                 rareCharacters = prefs.getBoolean(RARE_CHARACTERS_KEY, false),
                 japaneseKanji = splitFromRare(prefs, JAPANESE_KANJI_KEY),
                 koreanHanja = splitFromRare(prefs, KOREAN_HANJA_KEY),
                 cantoneseCharacters = splitFromRare(prefs, CANTONESE_CHARACTERS_KEY),
                 traditionalOutput = prefs.getBoolean(TRADITIONAL_OUTPUT_KEY, false),
-                datetimeCandidates = prefs.getBoolean(DATETIME_CANDIDATES_KEY, false),
-                englishAutoSpace = prefs.getBoolean(ENGLISH_AUTO_SPACE_KEY, false),
-                englishPunctuationSpace = prefs.getBoolean(ENGLISH_PUNCTUATION_SPACE_KEY, false),
+                datetimeCandidates = prefs.getBoolean(DATETIME_CANDIDATES_KEY, true),
+                englishAutoSpace = prefs.getBoolean(ENGLISH_AUTO_SPACE_KEY, true),
+                englishPunctuationSpace = prefs.getBoolean(ENGLISH_PUNCTUATION_SPACE_KEY, true),
                 emailSuffixes = prefs.getBoolean(EMAIL_SUFFIXES_KEY, true),
                 addressFieldsEnglish = prefs.getBoolean(ADDRESS_FIELDS_ENGLISH_KEY, true),
                 candidateEmoji = prefs.getBoolean(CANDIDATE_EMOJI_KEY, false),

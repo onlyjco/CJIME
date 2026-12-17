@@ -673,7 +673,8 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
                 action == "paste" || action == "paste_plain" -> editCursor { service.pasteIntoTerminal() }
                 // 复制交给宿主：有自己选区的终端会处理，不处理也不出错。撤销（Ctrl+Z 会挂起前台程序）、
                 // 剪切、全选和选择模式在终端里没有意义，不发任何东西。
-                action == "copy" -> editCursor { it.performContextMenuAction(android.R.id.copy) }
+                // 类型声明缺失文本类别的文本框（如谷歌通讯录 0x2060）读得出光标：没选字就不发，避免清空剪贴板。
+                action == "copy" -> editCursor { if (!it.hasEmptySelection()) it.performContextMenuAction(android.R.id.copy) }
             }
             return
         }

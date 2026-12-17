@@ -103,7 +103,7 @@ internal const val ENGLISH_SENTENCE_CAPS = "english_sentence_caps"
  * [wordStart]：光标前不是正在打的词，才再看一眼光标前是不是 ¿ ¡ « „ 这些句首开头符号（打到词中间不多读输入框）。
  */
 internal fun englishSentenceStart(context: Context, connection: InputConnection?, wordStart: Boolean = false): Boolean {
-    if (!SettingsPreferences.getPrefsPublic(context).getBoolean(ENGLISH_SENTENCE_CAPS, false)) return false
+    if (!SettingsPreferences.getPrefsPublic(context).getBoolean(ENGLISH_SENTENCE_CAPS, true)) return false
     val sentences = TextUtils.CAP_MODE_SENTENCES
     return try {
         // TextUtils returns CAP_MODE_WORDS at the start of a paragraph even when only

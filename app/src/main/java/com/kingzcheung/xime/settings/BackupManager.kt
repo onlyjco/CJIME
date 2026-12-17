@@ -60,8 +60,8 @@ object BackupManager {
     /** 含敏感配置（如在线语音 API 密钥）的设置文件：仅在本地勾选「包含个人词库与学习数据」时打包，云端上传自动剔除。 */
     internal val PERSONAL_PREFS = listOf("online_speech_api")
 
-    /** 不含敏感密钥的个人习惯偏好（最近使用的表情、颜文字、符号）：随「包含个人词库与学习数据」在本地与云端均同步。 */
-    internal val PERSONAL_HISTORY_PREFS = listOf("recent_usage")
+    /** 不含敏感密钥的个人习惯偏好（最近使用的表情、颜文字、符号与手写个人题库进度）：随「包含个人词库与学习数据」在本地与云端均同步。 */
+    internal val PERSONAL_HISTORY_PREFS = listOf("recent_usage", "handwriting_training")
 
     /** 存在 kime_settings 内、但属于个人学习数据的键：导出与导入均受「个人词库与学习数据」开关控制。 */
     internal val PERSONAL_SETTINGS_KEYS = setOf(
@@ -72,6 +72,7 @@ object BackupManager {
     internal val APPEARANCE_MEDIA_REF_KEYS = setOf(
         "custom_key_sound_packs_v2",
         "custom_key_sound_meta_v1",
+        CustomKeySoundManager.KEY_CUSTOM_SOUND_REVISION,
         "studio_active_saved_skin_slot_id",
         "custom_theme_image_src",
         "custom_theme_image_src_dark",
@@ -92,10 +93,9 @@ object BackupManager {
             "card_text_percent", "paste_to_top",
             "favorites_last_tab", "split_links_in_candidate_bar", "split_words_hint_shown_count",
         ),
-        "clipboard_images" to setOf("recent_photos_all"),
+        "clipboard_images" to setOf("recent_photos", "recent_photos_all"),
         "model_auto_update" to setOf("enabled"),
         "app_update" to setOf("auto_check"),
-        "release_notes" to setOf("prompt_after_update"),
     )
 
     /** 只留 [keys] 里的键（[prefsToJson] 格式）。 */
@@ -123,6 +123,7 @@ object BackupManager {
         "orientation_screen_",
         "fixed_geometry_screen",
         "keyboard_height_screen",
+        "backup_include_",
     )
 
     internal const val MAX_ARCHIVE_BYTES = 256L * 1024 * 1024
@@ -246,7 +247,12 @@ object BackupManager {
     )
 
     private val HANDWRITING_FILES = setOf(
-        "handwriting_templates/latin.json", "handwriting_templates/kana_och.json", "handwriting_training/samples.jsonl")
+        "handwriting_templates/latin.json",
+        "handwriting_templates/kana_och.json",
+        "handwriting_training/samples.jsonl",
+        "handwriting_training/formula_bank.jsonl",
+        "handwriting_training/misses.jsonl",
+    )
 
     /** filesDir 下允许经 `_xime_backup/files/` 往返的文件。 */
     internal fun isFilesEntry(relative: String, personal: Boolean): Boolean {
@@ -918,17 +924,21 @@ object BackupManager {
         targetFile: File,
         options: BackupOptions,
         includeSensitivePrefs: Boolean = false,
+        failOnClipboardError: Boolean = false,
     ): File {
-        val (clipboard, _) = if (options.includeClipboard) {
+        val (clipboard, clipboardWarning) = if (options.includeClipboard) {
             clipboardBackupJson(context, options.includeClipboardHistory)
         } else null to null
+        if (failOnClipboardError && clipboardWarning != null) {
+            throw IllegalStateException(clipboardWarning)
+        }
         targetFile.outputStream().buffered().use { out ->
             writeLocalBackup(context, out, options, clipboard, includeSensitivePrefs = includeSensitivePrefs)
         }
         return targetFile
     }
 
-    /** 从别处（WebDAV）下载的备份包：太大或不是 CJIME 备份时拒绝，和 [readBackup] 同一条规矩。 */
+    /** 从别处（WebDAV）下载的备份包：太大或不是 CJ输入法 备份时拒绝，和 [readBackup] 同一条规矩。 */
     fun checkDownloadedBackup(bytes: ByteArray): ByteArray {
         require(bytes.size <= MAX_ARCHIVE_BYTES) { "备份文件过大" }
         require(isCyimeBackup(bytes)) { unrecognizedBackupMessage(bytes, downloaded = true) }
@@ -953,7 +963,7 @@ object BackupManager {
         }
     }
 
-    /** 流式暂存用户选择的备份包到私有缓存文件，避免大型备份占满应用堆内存；不是 CJIME 备份时拒绝并清理暂存。 */
+    /** 流式暂存用户选择的备份包到私有缓存文件，避免大型备份占满应用堆内存；不是 CJ输入法 备份时拒绝并清理暂存。 */
     fun stageBackup(context: Context, uri: Uri): Result<File> {
         cleanupStalePendingBackups(context.cacheDir)
         val staged = File(context.cacheDir, "pending-backup-${java.util.UUID.randomUUID()}.zip")
@@ -1049,9 +1059,9 @@ object BackupManager {
             return "所选文件是「皮肤与布局配置包」，请使用页面中的「导入皮肤/布局配置包」入口"
         }
         return when (detectJsonBackupKind(bytes)) {
-            "cyime-key-settings" -> "所选文件是 CyIME「自定义按键备份」（JSON），暂不支持在完整备份恢复中导入"
-            "cyime-portable" -> "所选文件是 CyIME「跨端备份」（JSON），暂不支持在完整备份恢复中导入"
-            else -> if (downloaded) "这个文件不是 CJIME 备份" else "所选文件不是 CJIME 备份"
+            "cyime-key-settings" -> "所选文件是「自定义按键备份」（JSON），暂不支持在完整备份恢复中导入"
+            "cyime-portable" -> "所选文件是「跨端备份」（JSON），暂不支持在完整备份恢复中导入"
+            else -> if (downloaded) "这个文件不是 CJ输入法 备份" else "所选文件不是 CJ输入法 备份"
         }
     }
 
@@ -1063,7 +1073,7 @@ object BackupManager {
             val head = runCatching { archiveFile.readBytes() }.getOrNull()
             if (head != null) return unrecognizedBackupMessage(head, downloaded)
         }
-        return if (downloaded) "这个文件不是 CJIME 备份" else "所选文件不是 CJIME 备份"
+        return if (downloaded) "这个文件不是 CJ输入法 备份" else "所选文件不是 CJ输入法 备份"
     }
 
     internal fun isCyimeBackup(bytes: ByteArray): Boolean = isCyimeBackup(bytes.inputStream())
@@ -1172,6 +1182,8 @@ object BackupManager {
             .onFailure { Log.w(TAG, "reload keys config failed", it) }
         runCatching { FloatingVoicePadPreferences.notifyChanged() }
             .onFailure { Log.w(TAG, "notify floating voice pad reload failed", it) }
+        runCatching { CustomKeySoundManager.bumpRevision(context) }
+            .onFailure { Log.w(TAG, "bump custom key sound revision failed", it) }
         runCatching { com.kingzcheung.xime.clipboard.ClipboardImages.getInstance(context).refresh() }
             .onFailure { Log.w(TAG, "refresh clipboard images failed", it) }
         // 自定义双拼只备份键位表，方案文件按它重新生成。

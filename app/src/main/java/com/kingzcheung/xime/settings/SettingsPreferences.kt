@@ -224,6 +224,19 @@ object SettingsPreferences {
         getPrefs(context).edit().putBoolean(KEY_EVEN_MERGED_KEYS, enabled).apply()
     }
 
+    const val KEY_ZHUYIN_STAGGERED_LAYOUT = "zhuyin_staggered_layout"
+
+    /**
+     * 「交错排列注音键盘」默认关：关闭时手机端采用 10 列直列大千注音（ㄦ 与退格位于底排右侧）；
+     * 开启或处于全尺寸宽屏键盘时采用传统 11 列交错大千排列。
+     */
+    fun isZhuyinStaggeredLayoutEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_ZHUYIN_STAGGERED_LAYOUT, false)
+
+    fun setZhuyinStaggeredLayoutEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_ZHUYIN_STAGGERED_LAYOUT, enabled).apply()
+    }
+
     const val KEY_NUMBER_ROW = "number_row"
 
     /**
@@ -512,6 +525,7 @@ object SettingsPreferences {
     const val KEY_CANDIDATE_COMMENT_CONTENT = "candidate_comment_content"
     const val KEY_SHOW_CORRECTION_MARKS = "show_correction_marks"
     const val KEY_SHOW_LEARNED_MARK = "show_learned_mark"
+    const val KEY_SHOW_CANDIDATE_DIFF_HIGHLIGHT = "show_candidate_diff_highlight"
     const val KEY_SHOW_CANDIDATE_CANCEL_BUTTON = "show_candidate_cancel_button"
     const val KEY_ASSOCIATION_CANCEL_CROSS = "association_cancel_cross"
     const val KEY_ASSOCIATION_EXPAND_AS_CANCEL = "association_expand_as_cancel"
@@ -640,14 +654,22 @@ object SettingsPreferences {
         getPrefs(context).edit().putBoolean(KEY_SHOW_LEARNED_MARK, show).apply()
     }
 
+    /** 长句替代候选（与首选等长、仅差 1..2 字）高亮标出差异字，默认开启。 */
+    fun showCandidateDiffHighlight(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_SHOW_CANDIDATE_DIFF_HIGHLIGHT, true)
+
+    fun setShowCandidateDiffHighlight(context: Context, show: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_SHOW_CANDIDATE_DIFF_HIGHLIGHT, show).apply()
+    }
+
     fun candidateCommentMode(context: Context): CandidateCommentMode {
         val prefs = getPrefs(context)
         val stored = prefs.getString(KEY_CANDIDATE_COMMENT_MODE, null)
         CandidateCommentMode.entries.firstOrNull { it.name == stored }?.let { return it }
         // Existing explicit ON means ON, never silently reinterpret it as AUTO.
         return if (prefs.contains(KEY_SHOW_CANDIDATE_COMMENTS)) {
-            if (prefs.getBoolean(KEY_SHOW_CANDIDATE_COMMENTS, true)) CandidateCommentMode.SHOW else CandidateCommentMode.HIDE
-        } else CandidateCommentMode.AUTO
+            if (prefs.getBoolean(KEY_SHOW_CANDIDATE_COMMENTS, false)) CandidateCommentMode.SHOW else CandidateCommentMode.HIDE
+        } else CandidateCommentMode.HIDE
     }
 
     fun setCandidateCommentMode(context: Context, mode: CandidateCommentMode) {
@@ -1485,9 +1507,9 @@ object SettingsPreferences {
      * 没选过时，关过贴底的老用户算「留出导航按钮」，其余算「自动」。
      */
     enum class KeyboardBottomPosition(val label: String, val description: String) {
-        AUTO("自动", "按导航方式自动选择"),
-        FLUSH("贴到最底", "键盘贴到屏幕最底边"),
-        KEEP_BUTTONS("留出导航按钮", "给底部的导航按钮留出位置"),
+        AUTO("自动", "全面屏手势默认贴底，三键导航或系统底条自动避让"),
+        FLUSH("强制贴底", "忽略小白条与系统底栏高度，直接贴紧屏幕最下沿"),
+        KEEP_BUTTONS("保留底栏", "始终留出系统导航栏或全面屏小白条高度，防误触"),
     }
 
     const val KEY_KEYBOARD_BOTTOM_POSITION = "keyboard_bottom_position"

@@ -17,7 +17,8 @@ enum class InputLanguage(val id: String, val displayName: String) {
             CHINESE, CANTONESE, ENGLISH, JAPANESE,
             SPANISH, GERMAN, FRENCH, ITALIAN, RUSSIAN, KOREAN, VIETNAMESE, MALAY,
         )
-        val speech: List<InputLanguage> get() = supported.filter { LetterLanguage.of(it) == null && it != JAPANESE }
+        /** 离线多语言模型（SenseVoice）与流式模型实际支持的语音语种白名单，显式列出避免新语种误伤。 */
+        val speech: List<InputLanguage> = listOf(CHINESE, CANTONESE, ENGLISH, JAPANESE, KOREAN)
         fun fromId(id: String): InputLanguage? = entries.firstOrNull { it.id == id }
         /** Compatibility boundary for stored Rime IDs. New business code uses InputProfile. */
         fun forSchema(id: String): InputLanguage = InputProfiles.describe(id).language

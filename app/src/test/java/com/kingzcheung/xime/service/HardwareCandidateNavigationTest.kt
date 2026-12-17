@@ -185,8 +185,8 @@ class HardwareCandidateNavigationTest {
         val navigation = HardwareCandidateNavigation()
         val source = snapshot(composition.copy(candidates = (0..15).map { "词$it" }, hasNextPage = true, hasPrevPage = true))
         repeat(20) { navigation.decide(HardwareCandidateKey.RIGHT, source, true) }
-        // 16 个候选按放得下的个数平均分组（b9617b55）：8、8 两组，高亮最多走到第 8 个。
-        assertEquals(7, navigation.selectedIndex(source))
+        // 16 个候选按整窗 10 个稳定切分（10、6 两组），高亮最多走到第 10 个（下标 9）。
+        assertEquals(9, navigation.selectedIndex(source))
         assertEquals(HardwareCandidateDecision.Page(1, wholeWindow = true),
             navigation.decide(HardwareCandidateKey.RIGHT, source, true, pageAtBoundary = true))
         assertEquals(HardwareCandidateDecision.Page(-1), navigation.decide(HardwareCandidateKey.LEFT, source, true, pageAtBoundary = true))
@@ -486,14 +486,13 @@ class HardwareCandidateNavigationTest {
         assertFalse(navigation.moveWindow(tenOnOnePage, -1))
     }
 
-    // 用户 11-16：平板接蓝牙键盘输 yi，一行放得下 9 个，原来按 9、9、2 分组，第三组空一大片，每页循环。
-    // 11-19：第一组放满（不再先画满再缩，宽度不跳），最后两组平分。
-    @Test fun aPageThatDoesNotDivideEvenlyIsSplitIntoEvenGroups() {
-        assertEquals(listOf(9, 6, 5), generateSequence(20) { it - hardwareWindowSize(it, 9) }
+    // 按单行实测可放个数 fit 稳定切窗，确保第 1 帧与第 2 帧词数完全一致，不因折半重切引起翻页/打字闪烁。
+    @Test fun aPageSlicesByActualRowFitWithoutMidPageHalvingFlash() {
+        assertEquals(listOf(9, 9, 2), generateSequence(20) { it - hardwareWindowSize(it, 9) }
             .takeWhile { it > 0 }.map { hardwareWindowSize(it, 9) }.toList())
         assertEquals(10, hardwareWindowSize(20, 10))
         assertEquals(5, hardwareWindowSize(5, 9))
-        assertEquals(listOf(8, 8), generateSequence(16) { it - hardwareWindowSize(it, 10) }
+        assertEquals(listOf(10, 6), generateSequence(16) { it - hardwareWindowSize(it, 10) }
             .takeWhile { it > 0 }.map { hardwareWindowSize(it, 10) }.toList())
         val navigation = HardwareCandidateNavigation()
         navigation.reportShown(twentyCandidates.candidates.take(10), 9)
@@ -507,7 +506,7 @@ class HardwareCandidateNavigationTest {
             sizes += shown.words.size
             navigation.reportShown(shown.words, shown.words.size)
         }
-        assertEquals(listOf(9, 6, 5), sizes)
+        assertEquals(listOf(9, 10, 1), sizes)
     }
 
     @Test fun anUnmeasuredRowKeepsTheNumberedTen() {

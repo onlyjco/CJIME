@@ -9,7 +9,10 @@ import com.kingzcheung.xime.platform.AndroidPlatform
 import com.kingzcheung.xime.platform.DeviceVendor
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.*
@@ -50,7 +53,7 @@ internal data class SetupStatus(
  */
 internal fun imePickerFallbackHint(vendor: DeviceVendor): String? {
     return if (vendor == DeviceVendor.VIVO) "vivo / iQOO(OriginOS)的输入法选择框可能是空的。请点下面按钮打开系统输入法设置，" +
-        "在「默认输入法」(或「当前输入法」)里选 CyIME；如果打开的页面里没有，就进" +
+        "在「默认输入法」(或「当前输入法」)里选 CJ输入法；如果打开的页面里没有，就进" +
         "「设置 → 系统管理(或更多设置)→ 语言与输入法 → 默认输入法」，也可以在设置顶部搜索「默认输入法」。"
     else null
 }
@@ -138,6 +141,7 @@ fun SetupWizardScreen(
                     if (SettingsPreferences.getCurrentSchema(context) !in enabled)
                         SettingsPreferences.setCurrentSchema(context, enabled.first())
                     SettingsPreferences.setSetupCompleted(context, true)
+                    OnboardingShowcaseConfig.markFreshSetupCompleted(context)
                     onCompleted()
                 }
             }
@@ -156,64 +160,114 @@ internal fun SetupWizardContent(
     onFinish: () -> Unit,
     pickerFallbackHint: String? = null,
     onOpenImeSettings: () -> Unit = {},
+    onPreviewBack: (() -> Unit)? = null,
 ) {
-    Scaffold(topBar = { TopAppBar(title = { Text("设置向导") }) }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).settingsVerticalScroll()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("按顺序完成下面三项，即可开始输入。", style = MaterialTheme.typography.bodyLarge)
-            SetupCard(1, "启用 CJIME", status.imeEnabled,
-                if (status.imeEnabled) "已启用" else "待启用") {
-                if (!status.imeEnabled) {
-                    Text("在系统输入法列表中打开 CJIME，返回后会自动检查。")
-                    Button(onClick = onEnable) { Text("去系统设置启用") }
-                }
-            }
-            SetupCard(2, "准备输入方案", status.ready,
-                when { status.preparing -> "准备中"; status.error != null -> "需要处理"; status.ready -> "已就绪"; else -> "待准备" }) {
-                when {
-                    status.preparing -> {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text("正在准备词库，首次使用可能需要几分钟…")
-                        status.detail?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var openedHighlightPage by remember { mutableStateOf<Int?>(null) }
+    var openedWhilePreparing by remember { mutableStateOf(false) }
+
+    Box(Modifier.fillMaxSize()) {
+        if (!com.kingzcheung.xime.BuildConfig.ELDER) {
+            SetupWizardPagerContent(
+                status = status,
+                onEnable = onEnable,
+                onSchemas = onSchemas,
+                onRetry = onRetry,
+                onSwitch = onSwitch,
+                onFinish = onFinish,
+                pickerFallbackHint = pickerFallbackHint,
+                onOpenImeSettings = onOpenImeSettings,
+                onPreviewBack = onPreviewBack,
+                onOpenHighlights = { page ->
+                    openedWhilePreparing = status.preparing
+                    openedHighlightPage = page
+                },
+            )
+        } else {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        title = { Text(if (onPreviewBack != null) "设置向导（预览）" else "设置向导") },
+                        navigationIcon = {
+                            if (onPreviewBack != null) {
+                                IconButton(onClick = onPreviewBack) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                                }
+                            }
+                        },
+                    )
+                },
+            ) { padding ->
+                Column(Modifier.fillMaxSize().padding(padding).settingsVerticalScroll()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("按顺序完成下面三项，即可开始输入。", style = MaterialTheme.typography.bodyLarge)
+                    SetupCard(1, "启用 CJ输入法", status.imeEnabled,
+                        if (status.imeEnabled) "已启用" else "待启用") {
+                        if (!status.imeEnabled) {
+                            Text("在系统输入法列表中打开 CJ输入法，返回后会自动检查。")
+                            Button(onClick = onEnable) { Text("去系统设置启用") }
                         }
                     }
-                    status.error != null -> {
-                        Text(status.error, color = MaterialTheme.colorScheme.error)
-                        OutlinedButton(onClick = onRetry) { Text("重试准备") }
+                    SetupCard(2, "准备输入方案", status.ready,
+                        when { status.preparing -> "准备中"; status.error != null -> "需要处理"; status.ready -> "已就绪"; else -> "待准备" }) {
+                        when {
+                            status.preparing -> {
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                Text("正在准备词库，首次使用可能需要几分钟…")
+                                status.detail?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            status.error != null -> {
+                                Text(status.error, color = MaterialTheme.colorScheme.error)
+                                OutlinedButton(onClick = onRetry) { Text("重试准备") }
+                            }
+                            else -> Text(status.schemas.joinToString("、"))
+                        }
+                        TextButton(onClick = onSchemas, enabled = !status.preparing) { Text("选择其他方案(可选)") }
                     }
-                    else -> Text(status.schemas.joinToString(" · "))
-                }
-                // 老人包不出下一页（按设备推荐配置）。
-                if (!com.kingzcheung.xime.BuildConfig.ELDER) Text("用全拼、双拼还是五笔，26 键、14 键还是九键，完成后下一页会问你。",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = onSchemas, enabled = !status.preparing) { Text("选择其他方案(可选)") }
-            }
-            SetupCard(3, "切换到 CJIME", status.imeEnabled && status.imeSelected,
-                if (status.imeEnabled && status.imeSelected) "已切换" else "待切换") {
-                if (!status.imeEnabled || !status.imeSelected) {
-                    val canSwitch = status.imeEnabled && status.ready
-                    if (pickerFallbackHint == null) {
-                        Text("启用并准备完成后，在输入法选择器中选中 CJIME。")
-                        Button(onClick = onSwitch, enabled = canSwitch) { Text("选择 CJIME") }
-                    } else {
-                        Text(pickerFallbackHint)
-                        Button(onClick = onOpenImeSettings, enabled = canSwitch) { Text("去系统设置选择 CJIME") }
-                        TextButton(onClick = onSwitch, enabled = canSwitch) { Text("仍用输入法选择框") }
+                    SetupCard(3, "切换到 CJ输入法", status.imeEnabled && status.imeSelected,
+                        if (status.imeEnabled && status.imeSelected) "已切换" else "待切换") {
+                        if (!status.imeEnabled || !status.imeSelected) {
+                            val canSwitch = status.imeEnabled && status.ready
+                            if (pickerFallbackHint == null) {
+                                Text("启用并准备完成后，在输入法选择器中选中 CJ输入法。")
+                                Button(onClick = onSwitch, enabled = canSwitch) { Text("选择 CJ输入法") }
+                            } else {
+                                Text(pickerFallbackHint)
+                                Button(onClick = onOpenImeSettings, enabled = canSwitch) { Text("去系统设置选择 CJ输入法") }
+                                TextButton(onClick = onSwitch, enabled = canSwitch) { Text("仍用输入法选择框") }
+                            }
+                        }
+                    }
+                    if (status.complete) {
+                        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
+                            Text("✓ 设置成功，可以开始输入了", Modifier.fillMaxWidth().padding(16.dp),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Button(onClick = onFinish, enabled = status.complete, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (status.complete) "开始使用" else "完成三项后即可开始使用")
                     }
                 }
             }
-            if (status.complete) {
-                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
-                    Text("✓ 设置成功，可以开始输入了", Modifier.fillMaxWidth().padding(16.dp),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
-                }
+        }
+        openedHighlightPage?.let { page ->
+            val closeOverlay = {
+                openedHighlightPage = null
+                openedWhilePreparing = false
             }
-            Button(onClick = onFinish, enabled = status.complete, modifier = Modifier.fillMaxWidth()) {
-                Text(if (status.complete) "开始使用" else "完成三项后即可开始使用")
-            }
+            BackHandler(onBack = closeOverlay)
+            FeatureHighlightsScreen(
+                onBack = closeOverlay,
+                onNavigateToRoute = null,
+                initialPage = page,
+                finishLabel = "返回向导",
+                readinessBanner = if (openedWhilePreparing && status.ready) "词库已就绪，点此返回继续设置" else null,
+                onReadinessClick = closeOverlay,
+                showTrialButton = status.complete,
+            )
         }
     }
 }

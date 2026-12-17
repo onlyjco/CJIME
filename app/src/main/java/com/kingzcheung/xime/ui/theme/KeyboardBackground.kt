@@ -176,17 +176,19 @@ fun Modifier.keyboardBackground(
                 return this.then(Modifier.background(fallbackColor))
             }
 
-            val bitmap = rememberThemeImage(src)
+            val resolved = rememberThemeImage(src, background)
+            val bitmap = resolved?.image
+            val drawBg = resolved?.background ?: background
             if (imageSlot != null) SideEffect {
                 val draw: (androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit)? = if (bitmap == null) null else ({
                     val dropPx = clipboardExpansion?.let {
                         (it.settledOrExpandedHeight - it.height).coerceAtLeast(0f) * density
                     } ?: 0f
                     val visibleH = (size.height - dropPx).coerceAtLeast(1f)
-                    drawImageBackground(bitmap, background, fallbackColor, size.width, visibleH)
-                    drawImageOverlay(background, isDark, androidx.compose.ui.geometry.Size(size.width, visibleH))
+                    drawImageBackground(bitmap, drawBg, fallbackColor, size.width, visibleH)
+                    drawImageOverlay(drawBg, isDark, androidx.compose.ui.geometry.Size(size.width, visibleH))
                 })
-                imageSlot.update(bitmap, { null }, draw, glass = false)
+                imageSlot.update(bitmap?.slotKey, { null }, draw, glass = false)
             }
             if (bitmap != null && imageSlot != null) return this
             if (bitmap != null) {
@@ -196,8 +198,8 @@ fun Modifier.keyboardBackground(
                             (it.settledOrExpandedHeight - it.height).coerceAtLeast(0f) * density
                         } ?: 0f
                         val visibleH = (size.height - dropPx).coerceAtLeast(1f)
-                        drawImageBackground(bitmap, background, fallbackColor, size.width, visibleH)
-                        drawImageOverlay(background, isDark, androidx.compose.ui.geometry.Size(size.width, visibleH))
+                        drawImageBackground(bitmap, drawBg, fallbackColor, size.width, visibleH)
+                        drawImageOverlay(drawBg, isDark, androidx.compose.ui.geometry.Size(size.width, visibleH))
                         drawContent()
                     }
                 )
@@ -220,18 +222,31 @@ internal object ThemeImageCache {
 private fun themeImageSource(background: BackgroundConfig, isDark: Boolean): String? =
     if (isDark) background.srcDark ?: background.src else background.src
 
-private class ThemeImage(val still: ImageBitmap? = null, val gif: KeyboardGif? = null)
+private class ThemeImage(val still: ImageBitmap? = null, val gif: KeyboardGif? = null) {
+    /** 供 BackgroundImageSlot 判断是否为同一张底层画源，避免同一张图包装重创触发误淡入。 */
+    val slotKey: Any? get() = gif ?: still
+}
+
+private data class ResolvedThemeImage(
+    val src: String,
+    val image: ThemeImage,
+    val background: BackgroundConfig,
+)
 
 @Composable
-private fun rememberThemeImage(src: String): ThemeImage? {
-    val gif = LocalKeyboardGif.current?.takeIf { it.src == src }
-    if (gif != null) return remember(gif) { ThemeImage(gif = gif) }
+private fun rememberThemeImage(src: String, background: BackgroundConfig): ResolvedThemeImage? {
     val context = LocalContext.current
-    // 命中内存缓存时首帧同步返回，关闭玻璃特效切回原图皮肤时不先闪一帧纯白/浅灰底色。
-    var imageBitmap by remember(src) { mutableStateOf(ThemeImageCache.get(src)) }
+    val gif = LocalKeyboardGif.current?.takeIf { it.src == src }
+    val gifImage = remember(gif) { gif?.let { ThemeImage(gif = it) } }
+    // 换图（相册选新图、切槽位、深浅色专用图、轮播）时新图解码完成前沿用上一张已解码画面，不闪一帧底色；
+    // 解码失败时再回退 null 显示底色，不永久卡在旧图上。
+    var decodedState by remember { mutableStateOf<Pair<String, ImageBitmap?>?>(null) }
+    var lastResolved by remember { mutableStateOf<ResolvedThemeImage?>(null) }
+    val cached = ThemeImageCache.get(src)
     LaunchedEffect(src) {
-        if (ThemeImageCache.get(src) != null) {
-            imageBitmap = ThemeImageCache.get(src)
+        val hit = ThemeImageCache.get(src)
+        if (hit != null) {
+            decodedState = src to hit
             return@LaunchedEffect
         }
         val decoded = try {
@@ -248,9 +263,26 @@ private fun rememberThemeImage(src: String): ThemeImage? {
             }
         } catch (e: Exception) { null }
         if (decoded != null) ThemeImageCache.put(src, decoded)
-        imageBitmap = decoded
+        decodedState = src to decoded
     }
-    return remember(imageBitmap) { imageBitmap?.let { ThemeImage(still = it) } }
+    val currentStill = when {
+        cached != null -> cached
+        decodedState?.first == src -> decodedState?.second
+        else -> null
+    }
+    val currentStillImage = remember(currentStill) { currentStill?.let { ThemeImage(still = it) } }
+    val readyImage = gifImage ?: currentStillImage
+    val resolved = when {
+        readyImage != null -> ResolvedThemeImage(src, readyImage, background)
+        decodedState?.first == src -> null // 当前新图已尝试解码但失败，回退底色
+        else -> lastResolved // 新图仍在解码中，保持上一张图及其排版不闪屏
+    }
+    if (readyImage != null && resolved != null) {
+        SideEffect { lastResolved = resolved }
+    } else if (decodedState?.first == src && readyImage == null) {
+        SideEffect { lastResolved = null }
+    }
+    return resolved
 }
 
 /** 半透明遮罩（默认黑色）压住图片，提升按键与候选字对比度。 */
@@ -295,7 +327,9 @@ fun Modifier.keyboardBackgroundBelowCard(
         else -> false
     }
     if (!continued || background == null) return tracked.keyboardBackground(background, isDark, fallbackColor, frostedGlass)
-    val bitmap = if (background.type == "image") rememberThemeImage(themeImageSource(background, isDark)!!) else null
+    val resolved = if (background.type == "image") rememberThemeImage(themeImageSource(background, isDark)!!, background) else null
+    val bitmap = resolved?.image
+    val drawBg = resolved?.background ?: background
     val motion = LocalKeyboardBackgroundMotion.current
     return tracked.drawWithContent {
         val frame = origin?.let { o -> card()?.takeIf { it.width > 0f && it.height > 0f }?.translate(-o.x, -o.y) }
@@ -312,19 +346,19 @@ fun Modifier.keyboardBackgroundBelowCard(
                 val transform = motion?.transform
                 translate(frame.left, frame.bottom + frame.height) {
                     scale(1f, -1f, pivot = Offset.Zero) {
-                        drawMovingImageBackground(bitmap, background, fallbackColor, frame.width, frame.height, transform)
+                        drawMovingImageBackground(bitmap, drawBg, fallbackColor, frame.width, frame.height, transform)
                     }
                 }
                 // 两侧的图沿卡片左右边镜像；这里再上下翻一次，接着两侧的最后一行。
                 if (filledSides) for (x in listOf(frame.left, frame.right + frame.width)) {
                     translate(x, frame.bottom + frame.height) {
                         scale(-1f, -1f, pivot = Offset.Zero) {
-                            drawMovingImageBackground(bitmap, background, fallbackColor, frame.width, frame.height, transform)
+                            drawMovingImageBackground(bitmap, drawBg, fallbackColor, frame.width, frame.height, transform)
                         }
                     }
                 }
             }
-            drawImageOverlay(background, isDark)
+            drawImageOverlay(drawBg, isDark)
         } else {
             drawRect(fallbackColor)
         }
@@ -372,7 +406,9 @@ fun Modifier.keyboardBackgroundAboveCard(
     if (background != null && background.type == "image" && hasCard) {
         val src = themeImageSource(background, isDark)
         if (!src.isNullOrBlank()) {
-            val bitmap = rememberThemeImage(src)
+            val resolved = rememberThemeImage(src, background)
+            val bitmap = resolved?.image
+            val drawBg = resolved?.background ?: background
             val motion = LocalKeyboardBackgroundMotion.current
             if (bitmap != null) {
                 val alpha = alphaOverride ?: if (frostedGlass.enabled) frostedGlass.forBackground(background).backgroundOpacity else 1f
@@ -383,11 +419,11 @@ fun Modifier.keyboardBackgroundAboveCard(
                         val transform = motion?.transform
                         translate(frame.left, frame.top) {
                             scale(1f, -1f, pivot = Offset.Zero) {
-                                drawMovingImageBackground(bitmap, background, fallbackColor, frame.width, frame.height, transform)
+                                drawMovingImageBackground(bitmap, drawBg, fallbackColor, frame.width, frame.height, transform)
                             }
                         }
                     }
-                    drawImageOverlay(background, isDark)
+                    drawImageOverlay(drawBg, isDark)
                     drawContent()
                 }
             }
@@ -424,7 +460,11 @@ fun Modifier.keyboardBackgroundBesideCard(
     val gradient = background?.takeIf { !frostedGlass.enabled && it.type == "gradient" }?.let { gradientColors(it, isDark) }
     val image = !frostedGlass.enabled && background?.type == "image"
     val imageBackground = background?.takeIf { image }
-    val bitmap = imageBackground?.let { themeImageSource(it, isDark) }?.takeIf { it.isNotBlank() }?.let { rememberThemeImage(it) }
+    val resolvedBeside = imageBackground?.let { bg ->
+        themeImageSource(bg, isDark)?.takeIf { it.isNotBlank() }?.let { rememberThemeImage(it, bg) }
+    }
+    val bitmap = resolvedBeside?.image
+    val drawBesideBg = resolvedBeside?.background ?: imageBackground
     val motion = LocalKeyboardBackgroundMotion.current
     fun frame(): Rect? = origin?.let { o -> card()?.takeIf { it.width > 0f && it.height > 0f }?.translate(-o.x, -o.y) }
     val band = onGloballyPositioned { origin = it.positionInWindow() }.drawWithContent {
@@ -445,16 +485,16 @@ fun Modifier.keyboardBackgroundBesideCard(
                     }
                     image -> {
                         drawRect(fallbackColor)
-                        if (bitmap != null && imageBackground != null) {
+                        if (bitmap != null && drawBesideBg != null) {
                             val transform = motion?.transform
                             for (x in listOf(f.left, f.right + f.width)) {
                                 translate(x, f.top) {
                                     scale(-1f, 1f, pivot = Offset.Zero) {
-                                        drawMovingImageBackground(bitmap, imageBackground, fallbackColor, f.width, f.height, transform)
+                                        drawMovingImageBackground(bitmap, drawBesideBg, fallbackColor, f.width, f.height, transform)
                                     }
                                 }
                             }
-                            drawImageOverlay(imageBackground, isDark)
+                            drawImageOverlay(drawBesideBg, isDark)
                         }
                     }
                     else -> this@drawWithContent.drawContent()

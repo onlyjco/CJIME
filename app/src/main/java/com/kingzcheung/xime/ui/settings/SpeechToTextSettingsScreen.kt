@@ -358,6 +358,14 @@ fun SpeechToTextSettingsContent(
             "语音悬浮窗自定义皮肤",
         )
     }
+    val onlineTabAnchors = remember {
+        setOf(
+            "在线语音",
+            "口语顺滑（去口水词）",
+            "在线语音使用个人热词",
+            "结合已输入内容优化识别",
+        )
+    }
     var selectedTab by rememberSaveable {
         val reqKeys = SettingsSearchFocus.request?.keys.orEmpty()
         mutableIntStateOf(if (reqKeys.any { it in floatingTabAnchors }) 1 else 0)
@@ -365,8 +373,12 @@ fun SpeechToTextSettingsContent(
     val pendingSearchRequest = SettingsSearchFocus.request
     LaunchedEffect(pendingSearchRequest) {
         val keys = pendingSearchRequest?.keys.orEmpty()
-        if (keys.any { it in floatingTabAnchors }) {
-            selectedTab = 1
+        when {
+            keys.any { it in floatingTabAnchors } -> selectedTab = 1
+            keys.any { it in onlineTabAnchors } -> {
+                selectedTab = 0
+                viewingOnline = true
+            }
         }
     }
 
@@ -843,6 +855,12 @@ private fun FloatingVoicePadSettingsSection() {
             },
         )
     }
+    LaunchedEffect(config.style) {
+        val reqKeys = SettingsSearchFocus.request?.keys.orEmpty()
+        if (reqKeys.none { it in orbOnlyAnchors || it in barOnlyAnchors }) {
+            detailTab = if (config.style == com.kingzcheung.xime.settings.FloatingVoicePadStyle.ORB) 1 else 0
+        }
+    }
     val pendingDetailSearch = SettingsSearchFocus.request
     LaunchedEffect(pendingDetailSearch) {
         val keys = pendingDetailSearch?.keys.orEmpty()
@@ -991,7 +1009,7 @@ private fun FloatingVoicePadSettingsSection() {
                 SpeechModeOptionCard(
                     icon = com.kingzcheung.xime.keyboard.VoicePadIcon,
                     title = "悬浮语音条",
-                    subtitle = "删除、语音、发送三键齐全，支持独立皮肤与常用语",
+                    subtitle = "语音、删除、发送三键齐全，支持独立皮肤与常用语",
                     selected = config.style == com.kingzcheung.xime.settings.FloatingVoicePadStyle.BAR,
                     tag = "voice-pad-style-bar",
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -1023,9 +1041,12 @@ private fun FloatingVoicePadSettingsSection() {
             subtitle = "按住说话松手后自动触发发送（与「长按上下滑发送 / 取消」互斥）",
             checked = config.releaseAutoSend,
             onCheckedChange = { checked ->
-                val (next, notice) = config.withReleaseAutoSend(checked)
-                com.kingzcheung.xime.settings.FloatingVoicePadPreferences.save(context, next)
-                config = next
+                var notice: String? = null
+                updateConfig {
+                    val (next, msg) = withReleaseAutoSend(checked)
+                    notice = msg
+                    next
+                }
                 notice?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
             },
         )
@@ -1041,9 +1062,12 @@ private fun FloatingVoicePadSettingsSection() {
             },
             checked = config.holdSwipeSendCancel,
             onCheckedChange = { checked ->
-                val (next, notice) = config.withHoldSwipeSendCancel(checked)
-                com.kingzcheung.xime.settings.FloatingVoicePadPreferences.save(context, next)
-                config = next
+                var notice: String? = null
+                updateConfig {
+                    val (next, msg) = withHoldSwipeSendCancel(checked)
+                    notice = msg
+                    next
+                }
                 notice?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
             },
         )
@@ -1059,59 +1083,6 @@ private fun FloatingVoicePadSettingsSection() {
         }
 
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-        // 形态专属设置标签：悬浮语音条 / 单钮语音球（各自独有的外观、开关与手势均跟随此标签切换）
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listOf(
-                    Triple("悬浮语音条", 0, com.kingzcheung.xime.keyboard.VoicePadIcon),
-                    Triple("单钮语音球", 1, com.kingzcheung.xime.keyboard.VoiceOrbSwitchIcon),
-                ).forEach { (label, idx, tabIcon) ->
-                    val selected = detailTab == idx
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { detailTab = idx },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                        tonalElevation = if (selected) 1.dp else 0.dp,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 7.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = tabIcon,
-                                contentDescription = null,
-                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
 
         if (detailTab == 1) {
             SettingsToggleItem(
@@ -1189,7 +1160,7 @@ private fun FloatingVoicePadSettingsSection() {
             }
             Text(
                 text = if (detailTab == 0) {
-                    "支持为语音条背景及删除/语音/发送三颗按钮分别定制贴图、动图与配色；留空项自动继承主键盘皮肤。"
+                    "支持为语音条背景及语音/删除/发送三颗按钮分别定制贴图、动图与配色；留空项自动继承主键盘皮肤。"
                 } else {
                     "支持为单钮语音球定制贴图、动图、底色与图标角标色；留空项自动继承主键盘皮肤。"
                 },
@@ -1200,8 +1171,8 @@ private fun FloatingVoicePadSettingsSection() {
             if (detailTab == 0) {
                 val barSlots = listOf(
                     VoicePadSkinSlot.BAR_CARD,
-                    VoicePadSkinSlot.BAR_DELETE,
                     VoicePadSkinSlot.BAR_MIC,
+                    VoicePadSkinSlot.BAR_DELETE,
                     VoicePadSkinSlot.BAR_SEND,
                 )
                 Row(
@@ -1467,7 +1438,9 @@ private fun FloatingVoicePadSettingsSection() {
                     valueRange = 0f..24f,
                 )
             }
+        }
 
+        if (detailTab == 0) {
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
             Column(
@@ -1502,7 +1475,7 @@ private fun FloatingVoicePadSettingsSection() {
                     }
                 }
                 Text(
-                    text = "自定义语音条右侧按键的点按、上滑和下滑触发动作，支持发送、换行、空格、清空、撤回或自定义文本。",
+                    text = "自定义语音条右侧按键的点按、上滑和下滑触发动作，支持发送、换行、空格、清空、撤回、连续语音锁定或自定义文本。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

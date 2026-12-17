@@ -347,12 +347,18 @@ class RimeEngine {
                 !nativeApplySentenceEdit(snapshot.input, snapshot.sentence, start, end, code, replacement, lengths, choices)) false
             else { candidateRevision.incrementAndGet(); true }
         } ?: return null
-        if (!doublePinyinKeysPreedit || result.inputText.isEmpty() || result.preeditText != result.inputText) return result
-        val updated = sentenceEditSnapshot(result.engineRevision) ?: return result
-        if (updated.input != result.inputText) return result
+        val normalized = locked {
+            val comp = nativeGetComposition()
+            if (comp.input == result.inputText && comp.preedit.isNotEmpty() && comp.preedit != result.preeditText) {
+                result.copy(preeditText = displayPreedit(result.inputText, comp.preedit, result.candidates))
+            } else result
+        }
+        if (!doublePinyinKeysPreedit || normalized.inputText.isEmpty() || normalized.preeditText != normalized.inputText) return normalized
+        val updated = sentenceEditSnapshot(normalized.engineRevision) ?: return normalized
+        if (updated.input != normalized.inputText) return normalized
         val formatted = buildString {
             updated.boundaries.zipWithNext().forEachIndexed { index, (startOffset, endOffset) ->
-                if (startOffset < 0 || endOffset > updated.input.length || startOffset > endOffset) return result
+                if (startOffset < 0 || endOffset > updated.input.length || startOffset > endOffset) return normalized
                 if (startOffset == endOffset) return@forEachIndexed
                 val prevAscii = index > 0 && updated.sentence.getOrNull(index - 1)?.code?.let { it < 128 } == true
                 val currAscii = updated.sentence.getOrNull(index)?.code?.let { it < 128 } == true
@@ -365,7 +371,7 @@ class RimeEngine {
                 if (pieceStart < endOffset) append(updated.input, pieceStart, endOffset)
             }
         }
-        return result.copy(preeditText = formatted)
+        return normalized.copy(preeditText = formatted)
     }
 
     private external fun nativeSentenceEditSnapshot(): Array<String>
@@ -473,7 +479,7 @@ class RimeEngine {
                         this.sharedDataDir = sharedDataDir
                         nativeInstallSignalHandler(userDataDir)
                         notifyDeploymentStatus(true, "正在加载输入法引擎...")
-                        nativeInitialize(userDataDir, sharedDataDir)
+                        nativeInitialize(userDataDir, sharedDataDir, com.kingzcheung.xime.BuildConfig.VERSION_NAME)
                         mergedAlphabet = null
                         mergedSelectKeys = null
                         sessionReplaced()
@@ -691,8 +697,11 @@ class RimeEngine {
             return restorePreeditTailSeparators(preedit, input, caret, confirmed, saved.second)
         }
         val snapshot = nativePinyinEditSnapshot()
-        val confirmed = snapshot.getOrNull(2)?.toIntOrNull()?.coerceIn(0, input.length) ?: 0
-        val prefix = snapshot.getOrNull(3).orEmpty()
+        val rawConfirmed = snapshot.getOrNull(2)?.toIntOrNull()?.coerceIn(0, input.length) ?: 0
+        val rawPrefix = snapshot.getOrNull(3).orEmpty()
+        // 局部修改确认态由引擎把已确认段转为纯拼音 preedit（不再以汉字 prefix 开头）；
+        // 此时不可再拼回 rawPrefix，否则会把已确认汉字硬贴到纯拼音前（如「我进抖音了qojundoutunle」）。
+        val (confirmed, prefix) = resolveMergedPreeditPrefix(preedit, rawConfirmed, rawPrefix)
         // 14 键双拼的首选读音是全拼，换成这个方案的双拼键才能和合并编码一一对上。
         fun readingOf(comment: String) =
             if (profile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN) doublePinyinReading(comment, schema) else comment
@@ -736,8 +745,11 @@ class RimeEngine {
         val scheme = com.kingzcheung.xime.settings.DoublePinyinSchemes.find(schema) ?: return preedit
         if (nativeIsAsciiMode()) return preedit
         val snapshot = nativePinyinEditSnapshot()
-        val confirmed = snapshot.getOrNull(2)?.toIntOrNull()?.coerceIn(0, input.length) ?: 0
-        val prefix = snapshot.getOrNull(3).orEmpty()
+        val rawConfirmed = snapshot.getOrNull(2)?.toIntOrNull()?.coerceIn(0, input.length) ?: 0
+        val rawPrefix = snapshot.getOrNull(3).orEmpty()
+        // 局部修改确认态由引擎把已确认段转为纯拼音 preedit（不再以汉字 prefix 开头）；
+        // 此时不可再拼回 rawPrefix，否则会把已确认汉字硬贴到纯拼音前（如「我进抖音了qojundoutunle」）。
+        val (confirmed, prefix) = resolveMergedPreeditPrefix(preedit, rawConfirmed, rawPrefix)
         if (!preedit.startsWith(prefix) || preedit.removePrefix(prefix).any { it.code > 0x7f }) return preedit
         return t9DoublePinyinKeys(input.drop(confirmed), spelling, scheme)?.let { prefix + it } ?: preedit
     }
@@ -1408,6 +1420,7 @@ class RimeEngine {
     internal fun currentSessionGeneration(): Long = sessionGeneration.get()
 
     fun getAvailableSchemas(): Array<String> {
+        if (!isInitialized) return emptyArray()
         val generation = sessionGeneration.get()
         schemaListCache?.let { (cachedAt, list) ->
             if (cachedAt == generation) return list.copyOf()
@@ -1665,7 +1678,7 @@ class RimeEngine {
     fun t9Forget(text: String, pinyin: String): Boolean = t9DictOp(text, pinyin, false)
 
     // Native 方法声明
-    private external fun nativeInitialize(userDataDir: String, sharedDataDir: String)
+    private external fun nativeInitialize(userDataDir: String, sharedDataDir: String, distributionVersion: String)
     private external fun nativeInstallSignalHandler(userDataDir: String)
     private external fun nativeSetVerboseLogging(enabled: Boolean)
     private external fun nativeCreateSession(): Boolean

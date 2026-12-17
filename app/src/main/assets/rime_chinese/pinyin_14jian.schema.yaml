@@ -190,6 +190,9 @@ translator:
   enable_correction: true
   cyime_neighbor_correction: true
   cyime_merged_key_neighbors: "Q:EA;E:QTD;T:EUG;U:TOJ;O:Ul;A:DQ;D:AGE;G:DJT;J:GlU;l:JO;Z:C;C:ZB;B:Cm;m:B"
+  # 14 键句中任意位置相邻键打反即时纠错，与 26 键一致；关闭「顺序纠错」时由 SpellingPatches 覆写为 false。
+  cyime_transposition_correction: true
+  cyime_transposition_anywhere: true
   # 整句规则同 26 键（tasks-chinese.gradle.kts 由 app/data/sentence_final_particles.txt、sentence_measure_words.txt
   # 生成的那几行）：每个音节留 4 个单字同音备选，合并键读音多时“已”这类字才进得了整句（woyijiancha 出 我已检查）；
   # 语气词、量词不当句首，把/被不当句末。

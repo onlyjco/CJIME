@@ -47,9 +47,11 @@ class SkinAuditFixesTest {
         val ids = VisualStyle.offered.map { it.id }
         assertTrue("original" in ids)
         assertTrue("neon" in ids)
-        assertTrue("facet" in ids)
+        assertFalse("facet" in ids)
         assertFalse("glass" in ids)
         assertFalse("frost" in ids)
+        // 旧配置使用已下线的 facet 时安全回落到默认样式
+        assertEquals(VisualStyle.ORIGINAL, VisualStyle.fromId("facet"))
     }
 
     @Test fun searchFindsHiddenSymbolKeyAndShiftRoutesCorrectly() {

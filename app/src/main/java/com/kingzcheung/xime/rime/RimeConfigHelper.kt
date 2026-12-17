@@ -36,6 +36,9 @@ object RimeConfigHelper {
     
     private val preparationMutex = kotlinx.coroutines.sync.Mutex()
     private var preparedInProcess = false
+    private val _initialDeploying = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** 首次无 build 目录全量编译词库期间为 true，供设置主页/向导展示轻量不阻断提示条。 */
+    val initialDeploying: kotlinx.coroutines.flow.StateFlow<Boolean> = _initialDeploying
     const val DEPLOYMENT_REVISION = "rime_deployment_revision"
     /** 最近一次部署没过的方案和原因（给设置页、输入法提示用）；空表示上次部署没有问题。 */
     const val DEPLOYMENT_PROBLEM = "rime_deployment_problem"
@@ -60,6 +63,49 @@ object RimeConfigHelper {
         preparedInProcess && SettingsPreferences.isDeploymentDone(context) && RimeEngine.isInitialized() &&
             RimeEngine.getInstance().ensureSession(1_000L)
 
+    /** 进程内是否已就绪且原生会话可用，供 Service 重建时静默恢复，不再闪出「正在加载词库」。 */
+    internal fun isReadyInProcess(context: Context): Boolean = readyInProcess(context)
+
+    internal fun currentApkStamp(context: Context): String = runCatching {
+        val pm = context.packageManager ?: return ""
+        val info = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, 0)
+        }
+        val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+        "$code:${info.lastUpdateTime}"
+    }.getOrDefault("")
+
+    /**
+     * 同版本已部署冷启快路径判定：进程被系统回收重启后，若 APK 未更新、build 产物完整且无未同步的 yaml/词库改动，
+     * 跳过全量资源遍历与大词典 SHA-256，直接拉起引擎会话，避免切密码键盘或后台杀进程后闪出「正在加载词库」。
+     */
+    internal fun canUseColdStartFastPath(context: Context): Boolean {
+        if (!SettingsPreferences.isDeploymentDone(context)) return false
+        val stamp = currentApkStamp(context)
+        if (stamp.isEmpty()) return false
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        if (prefs.getString(DEPLOYED_APK_STAMP, "") != stamp) return false
+        val rimeDir = File(context.filesDir, "rime")
+        if (!rimeDir.isDirectory || File(rimeDir, SchemaManager.ASSET_INSTALL_MARKER).exists()) return false
+        val buildDir = File(rimeDir, "build")
+        if (!buildDir.isDirectory || removeBrokenBuildArtifacts(buildDir).isNotEmpty()) return false
+        if (!hasRequiredBuildArtifacts(context)) return false
+        if (changedSinceHash(context) != "none") return false
+        val cellState = runCatching { com.kingzcheung.xime.settings.CellDictionaryManager.store(context).read() }.getOrNull()
+        if (cellState != null && (cellState.selected != cellState.applied || cellState.selectedEnglish != cellState.appliedEnglish)) {
+            return false
+        }
+        return true
+    }
+
     /** 这次要准备的是哪些语言：只看还没编译出来的启用方案，中文早已编译好时不再说「准备中文」。 */
     private fun preparingNotice(context: Context): String {
         val build = File(context.filesDir, "rime/build")
@@ -74,17 +120,32 @@ object RimeConfigHelper {
     suspend fun prepareEngine(context: Context): Boolean = preparationMutex.withLock {
         if (readyInProcess(context)) return@withLock true
         preparedInProcess = false
-        // 每步用时进共享日志：用户报「键盘加载半分钟」时一眼看出慢在拷资源、起引擎还是重新编译。
-        val t0 = android.os.SystemClock.elapsedRealtime()
-        val (user, shared) = initializeRimeDataAsync(context)
-        val t1 = android.os.SystemClock.elapsedRealtime()
-        RimeEngine.getInstance().initialize(user, shared)
-        val t2 = android.os.SystemClock.elapsedRealtime()
-        val usable = ensureDeployment(context) || (retryWithoutCellEnglish(context) && ensureDeployment(context)) ||
-            (addBuiltinWhenNothingCompiles(context) && ensureDeployment(context))
-        FileLogger.w(TAG, "prepareEngine: data=${t1 - t0}ms init=${t2 - t1}ms deploy=${android.os.SystemClock.elapsedRealtime() - t2}ms usable=$usable")
-        preparedInProcess = usable
-        usable
+        val isInitial = !SettingsPreferences.isDeploymentDone(context)
+        if (isInitial) _initialDeploying.value = true
+        try {
+            // 每步用时进共享日志：用户报「键盘加载半分钟」时一眼看出慢在拷资源、起引擎还是重新编译。
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            if (canUseColdStartFastPath(context)) {
+                val rimePath = File(context.filesDir, "rime").absolutePath
+                RimeEngine.getInstance().initialize(rimePath, rimePath)
+                if (deploymentUsable(context)) {
+                    preparedInProcess = true
+                    FileLogger.w(TAG, "prepareEngine: fastPath init=${android.os.SystemClock.elapsedRealtime() - t0}ms")
+                    return@withLock true
+                }
+            }
+            val (user, shared) = initializeRimeDataAsync(context)
+            val t1 = android.os.SystemClock.elapsedRealtime()
+            RimeEngine.getInstance().initialize(user, shared)
+            val t2 = android.os.SystemClock.elapsedRealtime()
+            val usable = ensureDeployment(context) || (retryWithoutCellEnglish(context) && ensureDeployment(context)) ||
+                (addBuiltinWhenNothingCompiles(context) && ensureDeployment(context))
+            FileLogger.w(TAG, "prepareEngine: data=${t1 - t0}ms init=${t2 - t1}ms deploy=${android.os.SystemClock.elapsedRealtime() - t2}ms usable=$usable")
+            preparedInProcess = usable
+            usable
+        } finally {
+            if (isInitial) _initialDeploying.value = false
+        }
     }
 
     /**
@@ -465,6 +526,7 @@ object RimeConfigHelper {
             if (damaged.isEmpty() && currentHash.isNotEmpty() && currentHash == storedHash && deploymentUsable(context)) {
                 // 升级前部署的还没有分方案摘要：补存一次，下次启停方案就能走快路。
                 if (storedDeploymentParts(context) == null) storeDeploymentParts(context, parts)
+                storeApkStampIfMissing(context)
                 SettingsPreferences.setDeploymentDone(context, true)
                 return true
             }
@@ -617,11 +679,33 @@ object RimeConfigHelper {
         if (hash.isNotEmpty()) {
             SettingsPreferences.setDeploymentHash(context, hash)
             storeDeploymentParts(context, parts)
-            SettingsPreferences.getPrefsPublic(context).edit().putLong(DEPLOYMENT_HASH_AT, System.currentTimeMillis()).apply()
+            val editor = SettingsPreferences.getPrefsPublic(context).edit()
+                .putLong(DEPLOYMENT_HASH_AT, System.currentTimeMillis())
+            val stamp = currentApkStamp(context)
+            if (stamp.isNotEmpty()) editor.putString(DEPLOYED_APK_STAMP, stamp)
+            editor.apply()
         }
     }
 
+    private fun storeApkStampIfMissing(context: Context) {
+        val stamp = currentApkStamp(context)
+        if (stamp.isEmpty()) return
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        val editor = prefs.edit()
+        var dirty = false
+        if (prefs.getString(DEPLOYED_APK_STAMP, "") != stamp) {
+            editor.putString(DEPLOYED_APK_STAMP, stamp)
+            dirty = true
+        }
+        if (prefs.getLong(DEPLOYMENT_HASH_AT, 0L) <= 0L) {
+            editor.putLong(DEPLOYMENT_HASH_AT, System.currentTimeMillis())
+            dirty = true
+        }
+        if (dirty) editor.apply()
+    }
+
     private const val DEPLOYMENT_HASH_AT = "rime_deployment_hash_at"
+    internal const val DEPLOYED_APK_STAMP = "rime_deployed_apk_stamp"
 
     /** 上次存哈希之后改过的部署输入文件（只记文件名，最多 12 个）：查「为什么又重新部署」。 */
     private fun changedSinceHash(context: Context): String {

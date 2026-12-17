@@ -73,4 +73,23 @@ class HardwarePagingKeysTest {
         assertEquals(0, hardwareCandidatePageDirection(KeyEvent.KEYCODE_COMMA, true, false, off))
         assertEquals(0, hardwareCandidatePageDirection(KeyEvent.KEYCODE_PERIOD, true, false, off))
     }
+
+    @Test fun quickCandidateKeysAreOffByDefaultAndRespectShiftAndModifiers() {
+        val defaults = HardwareKeyboardOptions()
+        assertEquals(null, hardwareQuickCandidateIndex(KeyEvent.KEYCODE_SEMICOLON, shifted = false, modified = false, defaults))
+        assertEquals(null, hardwareQuickCandidateIndex(KeyEvent.KEYCODE_APOSTROPHE, shifted = false, modified = false, defaults))
+
+        val bothOn = HardwareKeyboardOptions(selectSecondSemicolon = true, selectThirdApostrophe = true)
+        assertEquals(1, hardwareQuickCandidateIndex(KeyEvent.KEYCODE_SEMICOLON, shifted = false, modified = false, bothOn))
+        assertEquals(2, hardwareQuickCandidateIndex(KeyEvent.KEYCODE_APOSTROPHE, shifted = false, modified = false, bothOn))
+        assertEquals(null, hardwareQuickCandidateIndex(KeyEvent.KEYCODE_SEMICOLON, shifted = true, modified = false, bothOn))
+        assertEquals(null, hardwareQuickCandidateIndex(KeyEvent.KEYCODE_APOSTROPHE, shifted = true, modified = false, bothOn))
+        assertEquals(null, hardwareQuickCandidateIndex(KeyEvent.KEYCODE_SEMICOLON, shifted = false, modified = true, bothOn))
+        assertEquals(null, hardwareQuickCandidateIndex(KeyEvent.KEYCODE_APOSTROPHE, shifted = false, modified = true, bothOn))
+        assertEquals(null, hardwareQuickCandidateIndex(KeyEvent.KEYCODE_A, shifted = false, modified = false, bothOn))
+
+        val onlySemi = HardwareKeyboardOptions(selectSecondSemicolon = true, selectThirdApostrophe = false)
+        assertEquals(1, hardwareQuickCandidateIndex(KeyEvent.KEYCODE_SEMICOLON, shifted = false, modified = false, onlySemi))
+        assertEquals(null, hardwareQuickCandidateIndex(KeyEvent.KEYCODE_APOSTROPHE, shifted = false, modified = false, onlySemi))
+    }
 }

@@ -241,12 +241,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val density = LocalDensity.current
-                val navBarHeight = with(density) {
-                    WindowInsets.navigationBars.getBottom(density).toDp()
-                }
-                val scrimHeight = if (navBarHeight > 0.dp) navBarHeight else 32.dp
-
                 Box(modifier = Modifier.fillMaxSize()) {
                     com.kingzcheung.xime.ui.settings.SettingsWidthLimit {
                     if (showWizard) {
@@ -285,22 +279,6 @@ class MainActivity : ComponentActivity() {
 
                     // 装的不是作者签名的包就提示（每次打开设置一次）。
                     com.kingzcheung.xime.security.InstallIntegrityWarning()
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(scrimHeight)
-                            .align(Alignment.BottomCenter)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = if (isDarkTheme) {
-                                        listOf(Color.Transparent, Color.White.copy(alpha = 0.10f))
-                                    } else {
-                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.10f))
-                                    }
-                                )
-                            )
-                    )
                 }
             }
         }}

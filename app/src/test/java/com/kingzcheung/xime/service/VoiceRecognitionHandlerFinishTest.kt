@@ -1357,4 +1357,51 @@ class VoiceRecognitionHandlerFinishTest {
         assertEquals("原文您好", editor.toString())
         assertEquals(null, handler.lastUncommittedFinalText)
     }
+
+    @Test
+    fun `流式听写整句未出完时移走光标不再把残尾插进新光标位，下一句 reset 后从新光标完整起写`() {
+        var caret = 0
+        whenever(mockInputConnection.getExtractedText(any(), anyInt())).thenAnswer {
+            android.view.inputmethod.ExtractedText().apply {
+                startOffset = 0
+                selectionStart = caret
+                selectionEnd = caret
+                text = editor.toString()
+            }
+        }
+        whenever(mockInputConnection.getTextBeforeCursor(anyInt(), anyInt())).thenAnswer {
+            val n = it.getArgument<Int>(0)
+            editor.substring(maxOf(0, caret - n), caret)
+        }
+        whenever(mockInputConnection.commitText(any(), anyInt())).thenAnswer {
+            val s = it.getArgument<CharSequence>(0).toString()
+            editor.insert(caret, s)
+            caret += s.length
+            true
+        }
+        whenever(mockInputConnection.deleteSurroundingText(anyInt(), anyInt())).thenAnswer {
+            val n = it.getArgument<Int>(0)
+            val from = maxOf(0, caret - n)
+            editor.delete(from, caret)
+            caret = from
+            true
+        }
+        val stream = StreamingVoiceText()
+        assertEquals(VoiceWriteOutcome.LOCAL_ACCEPTED, stream.update(mockInputConnection, "今天天气"))
+        assertEquals("今天天气", editor.toString())
+        assertEquals(4, caret)
+
+        // 用户在句子未说完时把光标点到 "今天|天气"
+        caret = 2
+        assertEquals(VoiceWriteOutcome.SKIPPED, stream.update(mockInputConnection, "今天天气真不错"))
+        assertEquals(VoiceWriteOutcome.SKIPPED, stream.update(mockInputConnection, "今天天气真不错。"))
+        assertTrue(stream.isCaretDetached)
+        // 原句保持完整留在原地，绝不变成 "今天真不错天气"
+        assertEquals("今天天气", editor.toString())
+
+        // 连续语音下一句开始（reset 后）才从当前光标位完整起写
+        stream.reset()
+        assertEquals(VoiceWriteOutcome.LOCAL_ACCEPTED, stream.update(mockInputConnection, "很"))
+        assertEquals("今天很天气", editor.toString())
+    }
 }

@@ -320,5 +320,9 @@ class SettingsSearchTest {
         assertTrue("退格不删建议条" in titles("退格 建议条"))
         assertTrue("导出剪贴板与常用语" in titles("导出 常用语"))
         assertTrue("导入剪贴板与常用语" in titles("导入 常用语"))
+        // 语言键命名统一后，新旧说法都能搜到；功能亮点可搜到。
+        assertTrue("语言键位置" in titles("中/英切换键"))
+        assertTrue("隐藏语言键" in titles("语言切换键"))
+        assertTrue("功能亮点" in titles("新手引导"))
     }
 }

@@ -29,9 +29,10 @@ class EnglishLiteralInputTest {
         val prefs = mock<android.content.SharedPreferences>()
         val editor = mock<android.view.inputmethod.InputConnection>()
         whenever(app.getSharedPreferences("kime_settings", 0)).thenReturn(prefs)
+        whenever(prefs.getBoolean(ENGLISH_SENTENCE_CAPS, true)).thenReturn(false)
         assertFalse(englishSentenceStart(app, editor))
         verifyNoInteractions(editor)
-        whenever(prefs.getBoolean(ENGLISH_SENTENCE_CAPS, false)).thenReturn(true)
+        whenever(prefs.getBoolean(ENGLISH_SENTENCE_CAPS, true)).thenReturn(true)
         val mode = android.text.TextUtils.CAP_MODE_SENTENCES
         whenever(editor.getCursorCapsMode(mode)).thenReturn(android.text.TextUtils.CAP_MODE_WORDS, mode, 0)
         assertTrue(englishSentenceStart(app, editor))
@@ -61,9 +62,10 @@ class EnglishLiteralInputTest {
         whenever(app.getSharedPreferences("kime_settings", 0)).thenReturn(prefs)
         whenever(editor.getTextBeforeCursor(any(), any())).thenReturn("Да. «")
         // 开关关着：俄语、西班牙语键盘也不自动大写，不碰输入框。
+        whenever(prefs.getBoolean(ENGLISH_SENTENCE_CAPS, true)).thenReturn(false)
         assertFalse(englishSentenceStart(app, editor, wordStart = true))
         verifyNoInteractions(editor)
-        whenever(prefs.getBoolean(ENGLISH_SENTENCE_CAPS, false)).thenReturn(true)
+        whenever(prefs.getBoolean(ENGLISH_SENTENCE_CAPS, true)).thenReturn(true)
         whenever(editor.getCursorCapsMode(android.text.TextUtils.CAP_MODE_SENTENCES)).thenReturn(0)
         assertTrue(englishSentenceStart(app, editor, wordStart = true))
         // 打到词中间：只问一次系统，不多读光标前的文字。

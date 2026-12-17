@@ -73,6 +73,8 @@ internal class ImeGlassBlurWindow(
     private var registeringAvailability = false
     private var availabilityRegistrationFailed = false
     private var blurAvailable = false
+    /** 键盘收起时复用子窗：内容设为 GONE（系统收回画面缓冲），再次弹出时直接恢复 VISIBLE，避免反复重建 Dialog。 */
+    private var parked = false
 
     private val parentAttachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(view: View) = refresh()
@@ -126,10 +128,21 @@ internal class ImeGlassBlurWindow(
 
     /** Call after a parent-window replacement or show; repeated unchanged calls do no relayout. */
     fun refresh() {
-        if (disposed || !AndroidPlatform.windowBlur || !visible) {
+        if (disposed || !AndroidPlatform.windowBlur) {
             stopObservingAvailability()
             observeParent(null)
             removeWindow()
+            return
+        }
+        if (!visible) {
+            if (!enabled || blurRadiusPx == 0) {
+                stopObservingAvailability()
+                observeParent(null)
+                removeWindow()
+            } else {
+                // 键盘收起时只藏不拆，同宿主窗口下次弹出直接复用，减少反复建拆 Dialog 的 CPU 与内存抖动。
+                park()
+            }
             return
         }
         val parent = parentDecor()
@@ -181,7 +194,12 @@ internal class ImeGlassBlurWindow(
                 dialog = it
                 boundToken = token
             }
-            updateWindow(current.window ?: return, bounds)
+            val window = current.window ?: return
+            updateWindow(window, bounds)
+            if (parked) {
+                window.decorView.visibility = View.VISIBLE
+                parked = false
+            }
             if (!current.isShowing) {
                 current.show()
                 FileLogger.i(TAG, "Keyboard blur child shown: role=$role, parentBounds=${bounds.toShortString()}, radius=$blurRadiusPx")
@@ -191,6 +209,20 @@ internal class ImeGlassBlurWindow(
             removeWindow()
             FileLogger.w(TAG, "Keyboard blur unavailable; retaining live transparency", error)
         }
+    }
+
+    /** 收起时仅隐藏模糊子窗而不销毁；若父窗口已更换或脱离，照旧销毁释放。 */
+    private fun park() {
+        val current = dialog ?: return
+        val parent = parentDecor()
+        if (parent == null || !parent.isAttachedToWindow || parent.windowToken != boundToken) {
+            removeWindow()
+            return
+        }
+        if (parked) return
+        observeParent(parent)
+        current.window?.decorView?.visibility = View.GONE
+        parked = true
     }
 
     fun dispose() {
@@ -374,6 +406,7 @@ internal class ImeGlassBlurWindow(
         appliedBlurRadius = -1
         appliedCornerRadius = -1f
         appliedOpacity = -1f
+        parked = false
         if (previous != null) {
             if (appliedSamsungBlur) previous.window?.decorView?.let(SamsungWindowBlur::clear)
             try {

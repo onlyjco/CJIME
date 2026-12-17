@@ -95,20 +95,22 @@ private const val BOTTOM_LIFT_EDGE_OVERSHOOT_SPAN_DP = 40f
 private const val BOTTOM_LIFT_EDGE_INITIAL_DELAY_MS = 180L
 private const val BOTTOM_LIFT_EDGE_SLOW_INTERVAL_MS = 135L
 private const val BOTTOM_LIFT_EDGE_FAST_INTERVAL_MS = 45L
+/** 贴近屏幕最底边系统全面屏小白条的区域不触发 1 秒长按拖选，避免与系统手势冲突。 */
+private const val BOTTOM_LIFT_SYSTEM_GESTURE_SAFE_BOTTOM_DP = 14f
 
-private enum class BottomLiftSliderPhase { HIDDEN, TOUCHING, ACTIVE }
+internal enum class BottomLiftSliderPhase { HIDDEN, TOUCHING, ACTIVE }
 
 @Stable
-private class BottomLiftSliderState {
-    var phase by mutableStateOf(BottomLiftSliderPhase.HIDDEN)
-    var fraction by mutableFloatStateOf(0.5f)
-    var anchorFraction by mutableStateOf<Float?>(null)
-    var holdSelecting by mutableStateOf(false)
+class BottomLiftSliderState {
+    internal var phase by mutableStateOf(BottomLiftSliderPhase.HIDDEN)
+    internal var fraction by mutableFloatStateOf(0.5f)
+    internal var anchorFraction by mutableStateOf<Float?>(null)
+    internal var holdSelecting by mutableStateOf(false)
     /** -1 = 贴左边缘持续向左, 1 = 贴右边缘持续向右, 0 = 普通滑动 */
-    var edgeDir by mutableIntStateOf(0)
-    var edgePulseTick by mutableIntStateOf(0)
+    internal var edgeDir by mutableIntStateOf(0)
+    internal var edgePulseTick by mutableIntStateOf(0)
 
-    fun reset() {
+    internal fun reset() {
         phase = BottomLiftSliderPhase.HIDDEN
         anchorFraction = null
         holdSelecting = false
@@ -167,6 +169,7 @@ internal fun BottomLiftSpacer(
     onResetDarkMode: (() -> Unit)? = null,
     onLeftButtonBounds: ((Rect) -> Unit)? = null,
     onRightButtonBounds: ((Rect) -> Unit)? = null,
+    sliderState: BottomLiftSliderState = remember { BottomLiftSliderState() },
 ) {
     if (heightDp <= 0) {
         DisposableEffect(Unit) {
@@ -242,7 +245,6 @@ internal fun BottomLiftSpacer(
     val base = Modifier.fillMaxWidth().height(heightDp.dp)
     val excludedSideDp = if (showButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP).dp else 0.dp
     val sliderTrackInsetDp = if (showButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP + 12f).dp else 16.dp
-    val sliderState = remember { BottomLiftSliderState() }
     val resolvedIconColor = if (iconColor.isSpecified) iconColor else LocalContentColor.current.copy(alpha = 0.78f)
     val resolvedAccentColor = if (accentColor.isSpecified) accentColor
         else androidx.compose.material3.MaterialTheme.colorScheme.primary
@@ -332,6 +334,95 @@ internal fun BottomLiftSpacer(
                     rightBounds = bounds
                     onRightButtonBounds?.invoke(bounds)
                 },
+            )
+        }
+    }
+}
+
+/**
+ * 空格底排正下方的 `KeyboardGridBottomMargin`（8dp）无缝衔接触摸带：
+ * 位于所有底排按键物理底边之外，不拦截点击和竖滑，只接管水平移光标手势，消除空格正下方死区。
+ */
+@Composable
+internal fun BottomLiftTopGapTouchStrip(
+    cursorEnabled: Boolean,
+    cursorLongPressSelectEnabled: Boolean,
+    showActionButtons: Boolean,
+    sliderState: BottomLiftSliderState,
+    onCursorMove: ((Int) -> Unit)?,
+    onLongPressSelectTriggered: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    if (!cursorEnabled || onCursorMove == null) return
+    val excludedSideDp = if (showActionButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP).dp else 0.dp
+    val sliderTrackInsetDp = if (showActionButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP + 12f).dp else 16.dp
+    val cursorModifier = rememberBottomLiftCursorModifier(
+        cursorEnabled = true,
+        longPressSelectEnabled = cursorLongPressSelectEnabled,
+        excludedSideDp = excludedSideDp,
+        trackInsetDp = sliderTrackInsetDp,
+        sliderState = sliderState,
+        onCursorMove = onCursorMove,
+        onLongPressSelectTriggered = onLongPressSelectTriggered,
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(KeyboardGridBottomMargin)
+            .then(cursorModifier),
+    )
+}
+
+/**
+ * 系统高度留白区（`navBarDp`）的无缝移光标触摸条：
+ * - 替代原来不响应触摸的裸 Spacer，确保「系统高度」模式下整片留白都能流畅左右滑移光标；
+ * - 竖向上滑继续放行给系统全面屏小白条手势；最底边 14dp 贴边区不触发长按拖选；
+ * - 当上方 [BottomLiftSpacer] 高度为 0（如纯系统高度）时，由本条承担滑轨动效绘制。
+ */
+@Composable
+internal fun BottomLiftSystemInsetCursorStrip(
+    heightDp: Dp,
+    cursorEnabled: Boolean,
+    cursorLongPressSelectEnabled: Boolean,
+    showSliderOverlay: Boolean,
+    sliderState: BottomLiftSliderState,
+    iconColor: Color,
+    accentColor: Color,
+    onCursorMove: ((Int) -> Unit)?,
+    onLongPressSelectTriggered: (() -> Unit)?,
+) {
+    if (heightDp <= 0.dp) return
+    val trackInsetDp = 16.dp
+    val cursorModifier = if (cursorEnabled && onCursorMove != null) {
+        rememberBottomLiftCursorModifier(
+            cursorEnabled = true,
+            longPressSelectEnabled = cursorLongPressSelectEnabled,
+            excludedSideDp = 0.dp,
+            trackInsetDp = trackInsetDp,
+            sliderState = sliderState,
+            onCursorMove = onCursorMove,
+            onLongPressSelectTriggered = onLongPressSelectTriggered,
+            longPressSafeBottomDp = BOTTOM_LIFT_SYSTEM_GESTURE_SAFE_BOTTOM_DP.dp,
+        )
+    } else {
+        Modifier
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp)
+            .then(cursorModifier),
+    ) {
+        if (showSliderOverlay && cursorEnabled && onCursorMove != null) {
+            val resolvedIconColor = if (iconColor.isSpecified) iconColor else LocalContentColor.current.copy(alpha = 0.78f)
+            val resolvedAccentColor = if (accentColor.isSpecified) accentColor
+                else androidx.compose.material3.MaterialTheme.colorScheme.primary
+            BottomLiftCursorSliderOverlay(
+                state = sliderState,
+                trackInsetDp = trackInsetDp,
+                bottomPadding = (heightDp * 0.2f).coerceAtMost(10.dp),
+                iconColor = resolvedIconColor,
+                accentColor = resolvedAccentColor,
             )
         }
     }
@@ -585,6 +676,7 @@ private fun rememberBottomLiftCursorModifier(
     sliderState: BottomLiftSliderState,
     onCursorMove: ((Int) -> Unit)?,
     onLongPressSelectTriggered: (() -> Unit)?,
+    longPressSafeBottomDp: Dp = 0.dp,
 ): Modifier {
     if (!cursorEnabled || onCursorMove == null) return Modifier
     val prefs = LocalKeyboardInputPreferences.current
@@ -594,11 +686,12 @@ private fun rememberBottomLiftCursorModifier(
     val cursorUnitPx = rememberCursorUnitPx()
     val rootView = LocalView.current.rootView
     return Modifier.testTag("bottom-lift-cursor").pointerInput(
-        prefs.cursorStepDp, prefs.cursorSwipeLines, cursorUnitPx, excludedSideDp, trackInsetDp
+        prefs.cursorStepDp, prefs.cursorSwipeLines, cursorUnitPx, excludedSideDp, trackInsetDp, longPressSafeBottomDp
     ) {
         val fallbackStepPx = prefs.cursorStepDp * cursorUnitPx
         val excludedSidePx = excludedSideDp.toPx()
         val trackInsetPx = trackInsetDp.toPx()
+        val safeBottomPx = longPressSafeBottomDp.toPx()
         val edgeZonePxRaw = BOTTOM_LIFT_EDGE_ZONE_DP.dp.toPx()
         val overshootSpanPx = BOTTOM_LIFT_EDGE_OVERSHOOT_SPAN_DP.dp.toPx()
         coroutineScope {
@@ -646,6 +739,7 @@ private fun rememberBottomLiftCursorModifier(
                 var lastClampedX = down.position.x.coerceIn(trackStartPx, trackEndPx)
                 val inCenterBlankZone = excludedSidePx <= 0f ||
                     (down.position.x > excludedSidePx && down.position.x < size.width - excludedSidePx)
+                val safeForLongPress = safeBottomPx <= 0f || down.position.y < (size.height - safeBottomPx)
                 if (inCenterBlankZone) {
                     sliderState.fraction = fractionFor(down.position.x)
                     sliderState.anchorFraction = null
@@ -653,7 +747,7 @@ private fun rememberBottomLiftCursorModifier(
                     sliderState.edgeDir = 0
                     sliderState.phase = BottomLiftSliderPhase.TOUCHING
                 }
-                val holdJob: Job? = if (currentLongPressEnabled && inCenterBlankZone) {
+                val holdJob: Job? = if (currentLongPressEnabled && inCenterBlankZone && safeForLongPress) {
                     gestureScope.launch {
                         delay(BOTTOM_LIFT_DRAG_SELECT_HOLD_MS)
                         if (!active) {

@@ -77,7 +77,9 @@ internal fun LayoutPreviewChoices(
     onSelect: (String) -> Unit,
 ) {
     val revision by KeysConfigHelper.configVersion.collectAsState()
-    val evenMergedKeys = rememberKeyboardInputPreferences().evenMergedKeys
+    val inputPrefs = rememberKeyboardInputPreferences()
+    val evenMergedKeys = inputPrefs.evenMergedKeys
+    val zhuyinStaggeredLayout = inputPrefs.zhuyinStaggeredLayout
     val scroll = rememberChoiceRowScroll(layouts.indexOfFirst { it.id == selectedId }, layouts)
     val list = scroll.list
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -104,7 +106,7 @@ internal fun LayoutPreviewChoices(
                 items(layouts, key = { it.id }) { layout ->
                     val chosen = layout.id == selectedId
                     // Custom layouts are observable; do not cache their rows across an edit.
-                    val rows = previewRows(layout, language, revision)
+                    val rows = previewRows(layout, language, revision, zhuyinStaggeredLayout)
                     val custom = CustomKeyboardLayouts.find(layout.id)?.takeIf { it.widths.isNotEmpty() }
                     val widthOf = custom?.let { l -> { key: String -> l.widthOf(key) } }
                     PreviewChoiceCard(layout.displayName, chosen, width, previewHeight,
@@ -158,12 +160,21 @@ internal fun PreviewChoiceCard(label: String, chosen: Boolean, width: Dp, previe
     }
 }
 
-private fun previewRows(layout: InputLayout, language: InputLanguage, @Suppress("UNUSED_PARAMETER") revision: Int): List<List<String>> =
+private fun previewRows(
+    layout: InputLayout,
+    language: InputLanguage,
+    @Suppress("UNUSED_PARAMETER") revision: Int,
+    zhuyinStaggeredLayout: Boolean = false,
+): List<List<String>> =
     when (layout.kind) {
         LayoutKind.T9 -> listOf(listOf("分词", "ABC", "DEF"), listOf("GHI", "JKL", "MNO"), listOf("PQRS", "TUV", "WXYZ"))
         LayoutKind.KANA_KEYPAD -> japaneseKanaKeys.take(9).map { it.center.label }.chunked(3)
         LayoutKind.STROKE_KEYPAD -> listOf(listOf("一", "丨", "丿"), listOf("丶", "乛", "*"), listOf("分词", "，", "。"))
         LayoutKind.NUMBER -> (1..9).map(Int::toString).chunked(3)
+        LayoutKind.ZHUYIN -> {
+            val raw = KeysConfigHelper.previewKeyRows(layout, language)
+            if (zhuyinStaggeredLayout) raw else com.kingzcheung.xime.ui.keyboard.zhuyinStraightRows(raw)
+        }
         else -> KeysConfigHelper.previewKeyRows(layout, language)
     }
 

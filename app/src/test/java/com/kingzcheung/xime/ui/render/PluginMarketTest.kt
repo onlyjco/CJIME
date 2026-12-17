@@ -80,8 +80,10 @@ class PluginMarketTest {
         // 市场第一次装工具类插件直接启用（11-02 AI 插件找得到）；授权的网址仍要用户自己点。
         assertTrue(SettingsPreferences.isPluginEnabled(app, plugin.id))
         assertTrue(SettingsPreferences.getPluginAuthorizedHosts(app, plugin.id).isEmpty())
-        rule.onNodeWithTag("market-installed").performClick()
-        rule.onNodeWithText("插件管理").assertIsDisplayed()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("market-section:已安装").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag("market-section:已安装").assertIsDisplayed()
     }
 
     @Test fun wrongIdentityOrBrokenUpdateKeepsInstalledFiles() = runBlocking {

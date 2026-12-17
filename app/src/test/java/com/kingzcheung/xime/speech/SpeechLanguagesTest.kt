@@ -106,14 +106,24 @@ class SpeechLanguagesTest {
         val manager = AsrModelManager(context)
         val cantonese = manager.selectionForLanguage(InputLanguage.CANTONESE)
         val english = manager.selectionForLanguage(InputLanguage.ENGLISH)
+        val japanese = manager.selectionForLanguage(InputLanguage.JAPANESE)
+        val korean = manager.selectionForLanguage(InputLanguage.KOREAN)
         assertEquals(SpeechModelCatalog.SENSEVOICE, cantonese.mode)
+        assertEquals(SpeechModelCatalog.SENSEVOICE, japanese.mode)
+        assertEquals(SpeechModelCatalog.SENSEVOICE, korean.mode)
         assertNull(cantonese.first)
+        assertNull(japanese.first)
+        assertNull(korean.first)
         assertEquals("yue", cantonese.recognitionLanguage)
         assertEquals("auto", english.recognitionLanguage)
+        assertEquals("ja", japanese.recognitionLanguage)
+        assertEquals("ko", korean.recognitionLanguage)
         assertEquals(SpeechModelCatalog.ZIPFORMER_TWO_PASS, manager.getSelectedModelId())
         verify(prefs, never()).edit()
         File(sense, "tokens.txt").writeText("")
         assertThrows(IllegalStateException::class.java) { manager.selectionForLanguage(InputLanguage.CANTONESE) }
+        assertThrows(IllegalStateException::class.java) { manager.selectionForLanguage(InputLanguage.JAPANESE) }
+        assertThrows(IllegalStateException::class.java) { manager.selectionForLanguage(InputLanguage.KOREAN) }
     }
 
     @Test fun incompatibleExplicitSelectionIsRejectedBeforeFileAccess() {

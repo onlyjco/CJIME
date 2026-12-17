@@ -88,6 +88,15 @@ class T9InputController(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /**
+     * 按键结果交回主线程使用异步消息，避免被松手帧的同步屏障挡到下一帧 doFrame（九键约省 4ms 延迟）。
+     */
+    private val resultHandler = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        Handler.createAsync(Looper.getMainLooper())
+    } else {
+        Handler(Looper.getMainLooper())
+    }
+
+    /**
      * UI 刷新代际号：每次发起刷新自增。异步 post 到达 Main 时若代际已过期则丢弃，
      * 防止「同步刷新（如右选）→ 旧的异步刷新 post 后执行」把 UI 回退到旧状态。
      */
@@ -140,6 +149,7 @@ class T9InputController(
             if (ownsQueue) commands.close()
         }
         mainHandler.removeCallbacksAndMessages(null)
+        resultHandler.removeCallbacksAndMessages(null)
     }
 
     /** UI 显示的缓冲区字符串 = 最近一次 flush 快照的 input（缓存，非主线程 JNI） */
@@ -247,7 +257,7 @@ class T9InputController(
         val composition = finalResult.toComposition().also { it.traceEventId = traceId }
         val gen = uiGeneration.incrementAndGet()
         KeyLatencyProbe.posted(finalResult.inputText.length)
-        mainHandler.post {
+        resultHandler.post {
             if (!accepts(admission, epoch) || gen != uiGeneration.get()) {
                 InputLatencyTrace.finish(traceId, "superseded")
                 return@post

@@ -3,6 +3,7 @@ package com.kingzcheung.xime.ui.settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,15 +16,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,9 +44,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.settings.CustomAuxCodeEntry
 import com.kingzcheung.xime.settings.CustomAuxCodeManager
+import com.kingzcheung.xime.settings.ExternalSchemaConfigManager
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.SpellingPatches
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
@@ -61,11 +69,28 @@ private val auxCodeApplyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.
  * 改完在后台写方案补丁再重新部署（[SpellingPatches.apply]）。
  */
 @Composable
-internal fun DoublePinyinAuxCodeSetting(keyboardPrefs: KeyboardInputPreferences) {
+internal fun DoublePinyinAuxCodeSetting(
+    keyboardPrefs: KeyboardInputPreferences,
+    onConfigureExternalSchema: (String) -> Unit = {},
+) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
     var selectedId by remember(context) { mutableStateOf(SpellingPatches.selectedAuxCode(context)?.id) }
     var customEntries by remember(context) { mutableStateOf(CustomAuxCodeManager.list(context)) }
+    var externalAuxTick by remember { mutableIntStateOf(0) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        externalAuxTick++
+    }
+    val externalAuxSchemas by produceState<List<ExternalSchemaConfigManager.ExternalSchemaSummary>>(
+        emptyList(),
+        context,
+        externalAuxTick,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            ExternalSchemaConfigManager.listConfigurableExternalSchemas(context)
+                .filter { it.supportsAuxMode }
+        }
+    }
     var applyStatus by remember { mutableStateOf<String?>(null) }
     var applyToken by remember { mutableIntStateOf(0) }
     var importing by remember { mutableStateOf(false) }
@@ -196,6 +221,54 @@ internal fun DoublePinyinAuxCodeSetting(keyboardPrefs: KeyboardInputPreferences)
     }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("double-pinyin-aux-code")) {
+        if (externalAuxSchemas.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                externalAuxSchemas.forEach { ext ->
+                    Surface(
+                        onClick = { onConfigureExternalSchema(ext.schemaId) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth().testTag("external-aux-jump:${ext.schemaId}"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "导入方案「${ext.displayName}」辅助码",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = ext.auxMode?.let { "当前：$it，点此切换直接 / 间接辅助" }
+                                        ?: "点此进入方案配置，切换直接 / 间接辅助",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "前往配置",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
         Text("辅助码", style = MaterialTheme.typography.bodyLarge)
         SettingsJumpText(
             "支持全拼、双拼、14 键与自定义布局：打完拼音后点候选栏右侧「辅」键再打形码筛候选（合并键支持点按模糊筛、左右滑精准筛；乱序十七仅支持导入 17 键专属码表；不支持九键），可与「Shift 键分词」共存",

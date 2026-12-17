@@ -172,6 +172,8 @@ data class CandidateBarVisuals(
     val glassControlBackground: Color? = null,
     val preserveTextColor: Boolean = false,
     val preserveSelectedTextColor: Boolean = false,
+    /** 长句替代候选差异字高亮优先色（默认取主题强调色，同色时自动回落高对比高亮色）。 */
+    val diffHighlightColor: Color = Color.Unspecified,
 )
 
 private val NoSentenceSelection: androidx.compose.runtime.State<com.kingzcheung.xime.service.SentenceEditSession?> =
@@ -227,16 +229,43 @@ internal fun alternativeSentenceDiffIndices(text: String, primary: String?): Lis
     return if (hanCount >= 3 && diffs.isNotEmpty()) diffs else emptyList()
 }
 
+/**
+ * 候选替代长句差异字颜色：优先使用主题/自定义强调色；若与普通候选字色过于接近（如黑白/透明玻璃主题下两者同为 #E0E0E0 或 #454545），
+ * 自动切换到高辨识度高亮色（深色柔亮蓝 / 浅色清澈蓝；若普通字本身接近蓝色则切暖琥珀色），避免“差异高亮与原字同色隐身”。
+ */
+internal fun resolveCandidateDiffColor(
+    preferredAccent: Color,
+    baseTextColor: Color,
+    isDarkTheme: Boolean,
+): Color {
+    fun rgbDistanceSq(a: Color, b: Color): Float {
+        val dr = a.red - b.red
+        val dg = a.green - b.green
+        val db = a.blue - b.blue
+        return dr * dr + dg * dg + db * db
+    }
+    val minDistSq = 0.24f * 0.24f
+    if (preferredAccent != Color.Unspecified && preferredAccent.alpha >= 0.35f &&
+        rgbDistanceSq(preferredAccent, baseTextColor) >= minDistSq
+    ) {
+        return preferredAccent
+    }
+    val primaryFallback = if (isDarkTheme) Color(0xFF70B5FF) else Color(0xFF1967D2)
+    if (rgbDistanceSq(primaryFallback, baseTextColor) >= minDistSq) return primaryFallback
+    return if (isDarkTheme) Color(0xFFFFB74D) else Color(0xFFD96B00)
+}
+
 internal fun sentenceCandidateText(text: String, index: Int, drag: IntRange?,
                                    active: SentenceCandidateHighlight?, color: Color,
                                    isDarkTheme: Boolean = false,
                                    diffIndices: List<Int> = emptyList(),
-                                   correctionDiffIndices: List<Int> = emptyList()): AnnotatedString =
+                                   correctionDiffIndices: List<Int> = emptyList(),
+                                   diffColor: Color = color): AnnotatedString =
     androidx.compose.ui.text.buildAnnotatedString {
         append(text)
         if (index > 0 && diffIndices.isNotEmpty()) {
             val diffStyle = androidx.compose.ui.text.SpanStyle(
-                color = color,
+                color = diffColor,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
             )
             diffIndices.forEach { pos ->
@@ -689,19 +718,30 @@ fun CandidateBar(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (topLineMode) Modifier.height(candidateRowHeight) else Modifier),
+                .then(
+                    when {
+                        topLineMode -> Modifier.height(candidateRowHeight)
+                        state !is CandidateBarState.ClipboardDisplay -> Modifier.fillMaxHeight()
+                        else -> Modifier
+                    },
+                ),
             contentAlignment = Alignment.CenterStart,
         ) {
         // 用 BoxWithConstraints 同步拿到当前宽度，消除悬浮切回全键盘、进入键盘调节时首帧 width=0dp 导致的左侧图标左右抖动。
         val toolbarRowWidth = maxWidth
-        // 空闲工具栏：菜单、收起与中间各图标同为等宽一格，胶囊同尺寸（分体时扣除中缝）。
+        // 空闲工具栏：左侧菜单/返回、中间各工具与右侧编辑/保存/收起全行严格等宽均分（分体时扣除中缝），
+        // 消除手机端首尾间距比中间窄一截的视觉不齐。
         // 联想态不放收起键盘按钮，最右只有展开按钮（用户 11-02）。
-        val idleToolbarCell = if (inlineSuggestions.isEmpty() && toolbarRowWidth > 0.dp) {
+        val idleEditor = LocalInlineQuickActionEditor.current
+        val hasIdleTrailing = (idleEditor?.active == true && callbacks.onSaveQuickActions != null) ||
+            (page is KeyboardPage.Overlay && page.route is OverlayRoute.Menu && callbacks.onEditQuickActions != null) ||
+            callbacks.onHideKeyboard != null
+        val idleEqualToolbar = state is CandidateBarState.Idle && inlineSuggestions.isEmpty() && toolbarRowWidth > 0.dp
+        val idleToolbarCell = if (idleEqualToolbar) {
             val gap = splitGapX?.let { (l, r) -> with(rowDensity) { (r - l).toDp() } } ?: 0.dp
-            // 空闲时左侧菜单／返回总在，固定格＝它加收起按钮。
-            val fixed = (if (callbacks.onHideKeyboard != null) 1 else 0) + 1
+            val fixed = (if (hasIdleTrailing) 1 else 0) + (if (showLeftIcon) 1 else 0)
             // 悬浮小窗里格子随宽度收窄（最窄 36dp），图标都留在面板内，不再横向溢出压住边框。
-            maxOf((toolbarRowWidth - 8.dp - gap) / (toolbarActions.size + fixed).coerceAtLeast(1), 36.dp)
+            maxOf((toolbarRowWidth - gap) / (toolbarActions.size + fixed).coerceAtLeast(1), 36.dp)
         } else null
         // 打字时两端「<」「^」用和空闲工具栏同样宽的格子：宽屏下同样变成胶囊（用户 10-20）。
         val edgeStyle = LocalEdgeButtonStyle.current
@@ -721,16 +761,7 @@ fun CandidateBar(
                 edgeSlot = edgeSlot, edgeCorner = edgeCorner)
             return@BoxWithConstraints
         }
-        // 窄键盘两端锚定在候选箭头的中心，中间工具均分余宽。宽键盘的所有工具仍各占完整一格。
-        // 两者之间不再在 600dp 一步跳变：收起键从展开键的圆按宽度逐渐拉成等分格胶囊（用户 11-09，#263）。
-        val toolbarSlot = when {
-            state !is CandidateBarState.Idle || idleToolbarCell == null -> null
-            else -> {
-                val blend = ((toolbarRowWidth - TOOLBAR_SLOT_BLEND_START) /
-                    (TOOLBAR_SLOT_BLEND_FULL - TOOLBAR_SLOT_BLEND_START)).coerceIn(0f, 1f)
-                androidx.compose.ui.unit.lerp(edgeSlot ?: 40.dp, idleToolbarCell, blend)
-            }
-        }
+        val toolbarSlot = idleToolbarCell
         androidx.compose.runtime.CompositionLocalProvider(
             LocalCandidateRowHeight provides candidateRowHeight,
             LocalSentenceMagnifierAvoidTop provides avoidTopInWindow,
@@ -738,7 +769,13 @@ fun CandidateBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (topLineMode) Modifier.height(candidateRowHeight) else Modifier),
+                .then(
+                    when {
+                        topLineMode -> Modifier.height(candidateRowHeight)
+                        state !is CandidateBarState.ClipboardDisplay -> Modifier.fillMaxHeight()
+                        else -> Modifier
+                    },
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (showCompositionCancel && strokeFilterLabel.isNotEmpty()) {
@@ -788,17 +825,17 @@ fun CandidateBar(
                                     modifier = Modifier.size(24.dp),
                                 )
                             } else {
-                                Canvas(Modifier.size(22.dp * LocalCandidateSizeFactor.current)
-                                    .semantics { contentDescription = "展开菜单" }) {
-                                    val radius = size.minDimension * .115f
-                                    val cy = size.height / 2f
-                                    drawCircle(iconButtonTint, radius, androidx.compose.ui.geometry.Offset(size.width * .2f, cy))
-                                    drawCircle(iconButtonTint, radius, androidx.compose.ui.geometry.Offset(size.width * .5f, cy))
-                                    drawCircle(iconButtonTint, radius, androidx.compose.ui.geometry.Offset(size.width * .8f, cy))
-                                }
+                                val hasSettingsAlert = LocalToolbarSettingsBadge.current
+                                CjToolbarBrandIcon(
+                                    highlighted = hasSettingsAlert,
+                                    tint = iconButtonTint,
+                                    modifier = Modifier
+                                        .size(22.dp * LocalCandidateSizeFactor.current)
+                                        .semantics { contentDescription = if (hasSettingsAlert) "展开菜单（有新动态）" else "展开菜单" },
+                                )
                             }
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
+                        if (!idleEqualToolbar) Spacer(modifier = Modifier.width(4.dp))
                     }
                     is CandidateBarState.ClipboardDisplay -> {
                         Row(
@@ -1013,7 +1050,7 @@ fun CandidateBar(
 
                     val editor = LocalInlineQuickActionEditor.current
                     if (editor?.active == true && callbacks.onSaveQuickActions != null) {
-                        Spacer(modifier = Modifier.width(4.dp))
+                        if (!idleEqualToolbar) Spacer(modifier = Modifier.width(4.dp))
                         KeyboardToolbarButton(callbacks.onSaveQuickActions, iconButtonContainer,
                             modifier = Modifier.testTag("toolbar-save").onGloballyPositioned {
                                 editor.saveBounds = it.boundsInRoot()
@@ -1023,7 +1060,7 @@ fun CandidateBar(
                         }
                     } else if (page is KeyboardPage.Overlay && page.route is OverlayRoute.Menu &&
                         callbacks.onEditQuickActions != null) {
-                        Spacer(modifier = Modifier.width(4.dp))
+                        if (!idleEqualToolbar) Spacer(modifier = Modifier.width(4.dp))
                         KeyboardToolbarButton(callbacks.onEditQuickActions, iconButtonContainer,
                             modifier = Modifier.testTag("toolbar-edit").onGloballyPositioned {
                                 editor?.editBounds = it.boundsInRoot()
@@ -1032,7 +1069,7 @@ fun CandidateBar(
                                 modifier = Modifier.size(22.dp))
                         }
                     } else if (callbacks.onHideKeyboard != null) {
-                        Spacer(modifier = Modifier.width(4.dp))
+                        if (!idleEqualToolbar) Spacer(modifier = Modifier.width(4.dp))
                         HideKeyboardButton(callbacks.onHideKeyboard, iconButtonContainer, isVoiceSticky,
                             protectedVisuals.textColor, toolbarSlot)
                     }
@@ -1540,8 +1577,11 @@ fun CandidateItem(
     learned: Boolean = false,
     /** 纠错来的候选：引擎给的逐音节纠正，代替拼音注释标出怎么改的。 */
     correction: String = "",
-    /** Shift 拖动指着别的候选时由候选栏统一画底色，这里先不画，保证只亮一个。 */
-    selectionFill: Boolean = true,
+    /**
+     * 候选栏统一画选中底色时（滑动、Shift 拖动指着别的候选），这里先不画，保证只亮一个；null 表示这里一直自己画。
+     * 延迟到绘制期读取，避免整条底色就位时触发整排候选额外重组。
+     */
+    selectionFill: (() -> Boolean)? = null,
     /** 候选栏还没滑动时藏起来的候选：不能点，也不接 Shift 拖动。 */
     interactive: Boolean = true,
     /** 左右留白（含在点按范围和选中底色里），见 [rememberCandidateItemPadding]。 */
@@ -1550,6 +1590,8 @@ fun CandidateItem(
     fit: CandidateFit? = null,
     /** 与首选仅差 1..2 字的同长度长句替代候选里，差异字符在 [text] 中的下标。 */
     diffIndices: List<Int> = emptyList(),
+    /** 差异字高亮优先色；未指定时回退 [accentColor]，与普通字色过近时自动提升对比度。 */
+    diffHighlightColor: Color = Color.Unspecified,
     /** 英文拼写纠错候选里被改动（替换/补漏/对调）的字母下标，复用中文同款红字标出。 */
     correctionDiffIndices: List<Int> = emptyList(),
     accessibilityStateDescription: String? = null,
@@ -1578,13 +1620,14 @@ fun CandidateItem(
             .height(if (fit?.twoLines == true) maxOf(candidateItemHeight(fontSize), LocalCandidateRowHeight.current - 4.dp)
                 else candidateItemHeight(fontSize))
             .clip(RoundedCornerShape(5.dp))
-            .background(
-                when {
-                    isSelected && selectionFill -> candidateHighlightFill(accentColor, isDarkTheme)
+            .drawBehind {
+                val fill = when {
+                    isSelected && (selectionFill == null || selectionFill()) -> candidateHighlightFill(accentColor, isDarkTheme)
                     isPressed && !hasSentenceSelection -> candidatePressFill(accentColor, isDarkTheme)
                     else -> Color.Transparent
                 }
-            )
+                if (fill != Color.Transparent) drawRect(fill)
+            }
             .semantics {
                 selected = isSelected
                 if (!accessibilityStateDescription.isNullOrEmpty()) {
@@ -1625,8 +1668,15 @@ fun CandidateItem(
             candMonochrome -> targetCandColor.copy(alpha = 1f)
             else -> targetCandColor
         }
+        val resolvedDiffColor = if (index > 0 && diffIndices.isNotEmpty()) {
+            resolveCandidateDiffColor(
+                preferredAccent = if (diffHighlightColor != Color.Unspecified) diffHighlightColor else accentColor,
+                baseTextColor = drawCandColor,
+                isDarkTheme = isDarkTheme,
+            )
+        } else accentColor
         Text(
-            text = sentenceCandidateText(text, index, dragSelection, sentenceHighlight, accentColor, isDarkTheme, diffIndices, correctionDiffIndices),
+            text = sentenceCandidateText(text, index, dragSelection, sentenceHighlight, accentColor, isDarkTheme, diffIndices, correctionDiffIndices, resolvedDiffColor),
             // 两行时高度不受候选行限制：差一两个像素也画出第二行，不把它挤成「…」。
             modifier = (if (twoLineWidth != null) Modifier.width(with(LocalDensity.current) { twoLineWidth.toDp() })
                 .wrapContentHeight(unbounded = true)
@@ -2264,6 +2314,7 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     } else Modifier
 
     Popup(popupPositionProvider = positionProvider, properties = preeditPopupProperties(hidden)) {
+        PreeditWindowAlpha(hidden)
         val popupDensity = LocalDensity.current
         val maxWidth = if (docked) {
             lastAnchorWidthPx.value?.takeIf { it > 0 }?.let { px -> with(popupDensity) { px.toDp() } }
@@ -2373,6 +2424,27 @@ private val PreeditPopupHiddenUnclipped = PopupProperties(
 internal fun preeditPopupProperties(hidden: Boolean, clipped: Boolean = true): PopupProperties = when {
     clipped -> if (hidden) PreeditPopupHidden else PreeditPopupShown
     else -> if (hidden) PreeditPopupHiddenUnclipped else PreeditPopupShownUnclipped
+}
+
+/**
+ * 隐藏复用的拼音气泡窗口必须将整窗 alpha 设为 0f，避免 Android 12+ / 三星将其判为不受信任的触摸遮挡而吞掉点击。
+ */
+@Composable
+internal fun PreeditWindowAlpha(hidden: Boolean) {
+    val root = LocalView.current.rootView
+    SideEffect { applyPopupWindowAlpha(root, if (hidden) 0f else 1f) }
+}
+
+/** Compose Popup 根视图直接持有窗口的 LayoutParams，更新 alpha 后需通知 WindowManager 生效。 */
+internal fun applyPopupWindowAlpha(root: android.view.View, alpha: Float) {
+    val params = root.layoutParams as? android.view.WindowManager.LayoutParams ?: return
+    if (params.alpha == alpha) return
+    params.alpha = alpha
+    if (!root.isAttachedToWindow) return
+    runCatching {
+        (root.context.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager)
+            .updateViewLayout(root, params)
+    }
 }
 
 /** 透明且没有语义节点：测试和无障碍都当气泡已经没了。 */
@@ -2489,6 +2561,7 @@ private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, on
         }
     }
     Popup(popupPositionProvider = positionProvider, properties = preeditPopupProperties(hidden, clipped = false)) {
+        PreeditWindowAlpha(hidden)
         Box(Modifier.layout { measurable, _ ->
             val placeable = measurable.measure(androidx.compose.ui.unit.Constraints())
             labelSize[0] = placeable.width
@@ -2860,12 +2933,19 @@ internal fun FixedCandidateStrip(
     }
     val inheritedTextStyle = LocalTextStyle.current
     val commentsAllowed = rememberCandidateCommentsAllowed().let { commentMode ?: it }
-    // 选中底色由整条统一画，换选中的候选时从旧候选滑到新候选（用户 10-21 选 1）；
-    // 候选一变（打字、翻页）就直接落到新位置，打字时什么都不动。
-    var stripRootOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    // 选中底色由整条统一画，且坐标严格保存在条内局部坐标系（localBoundingBoxOf），
+    // 彻底避免悬浮候选窗从贴底切到悬浮或拖动移位时，因 root 坐标与 stripOrigin 错帧导致选中框闪到第 2 个候选。
+    val stripCoords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     var focusedBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     // 滑动时选中的候选滑出了候选栏：底色先不画，滑回来再画。
     var focusedOnScreen by remember { mutableStateOf(true) }
+    fun updateFocusedFrom(child: androidx.compose.ui.layout.LayoutCoordinates) {
+        val parent = stripCoords[0]
+        if (parent != null && parent.isAttached && child.isAttached) {
+            focusedBounds = parent.localBoundingBoxOf(child, clipBounds = false)
+            focusedOnScreen = true
+        }
+    }
     val highlightBox = remember { androidx.compose.animation.core.Animatable(androidx.compose.ui.geometry.Rect.Zero,
         androidx.compose.ui.geometry.Rect.VectorConverter) }
     var highlightShown by remember { mutableStateOf(false) }
@@ -2911,7 +2991,7 @@ internal fun FixedCandidateStrip(
     val highlightVisible = focused in all.indices && all[focused].isNotEmpty()
     // 候选栏里这条铺满栏高（见 candidateGapTaps），候选照旧上下居中。
     BoxWithConstraints(modifier.clipToBounds().testTag("candidate-fixed-strip")
-        .onGloballyPositioned { stripOriginX = it.positionInWindow().x; stripRootOrigin = it.boundsInRoot().topLeft }
+        .onGloballyPositioned { stripCoords[0] = it; stripOriginX = it.positionInWindow().x }
         .drawBehind {
             val rect = if (highlightBox.isRunning || highlightMove.animateNext) {
                 highlightBox.value
@@ -2922,7 +3002,7 @@ internal fun FixedCandidateStrip(
             if (ready && highlightVisible && focusedOnScreen &&
                 CandidateDropTargets.shared.hoveredBounds == null &&
                 rect.width > 0f)
-                drawRoundRect(highlightFill, rect.topLeft - stripRootOrigin, rect.size,
+                drawRoundRect(highlightFill, rect.topLeft, rect.size,
                     androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()))
         }, contentAlignment = Alignment.CenterStart) {
         // 中缝在本条内的位置（像素）；未测到位置前按整条排。
@@ -2938,17 +3018,18 @@ internal fun FixedCandidateStrip(
         val learnedCandidates = LocalLearnedCandidates.current
         val correctedCandidates = shownCorrections(LocalCorrectedCandidates.current, commentsShown)
         val fullCorrectionScheme = LocalCorrectionFullScheme.current
+        val diffHighlightVisible = rememberCandidateDiffHighlightVisible()
         val twoLineHeight = LocalCandidateRowHeight.current - 4.dp
         val stripTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
         val commentScale = stripTypo.commentTextScale ?: 1f
-        val window = remember(twoLineHeight, viewport, all, candidates.size, shownComments, commentsAreGlosses, scrollable, focused, fontSize, density, measurer, textWidths, inheritedTextStyle, showNumberLabels, itemSpacing, itemPadding, constraints.maxWidth, AppFonts.candidateFontFamily, AppFonts.commentFontFamily, localGap, learnedCandidates, correctedCandidates, fullCorrectionScheme, stripTypo.candidateTextWeight, commentScale) {
+        val window = remember(twoLineHeight, viewport, all, candidates.size, shownComments, commentsAreGlosses, scrollable, focused, fontSize, density, measurer, textWidths, inheritedTextStyle, showNumberLabels, itemSpacing, itemPadding, constraints.maxWidth, AppFonts.candidateFontFamily, AppFonts.commentFontFamily, localGap, learnedCandidates, correctedCandidates, fullCorrectionScheme, diffHighlightVisible, stripTypo.candidateTextWeight, commentScale) {
             fun primaryWeightFor(index: Int): FontWeight =
                 stripTypo.candidateWeightOr(if (index == focused) FontWeight.Medium else FontWeight.Normal, index == focused)
             // 与绘制侧 sentenceCandidateText 保持完全一致：差异高亮字符采用 Medium 字重，避免临界字宽下尾部截断。
             fun primaryAnnotatedFor(index: Int): AnnotatedString {
                 val numbered = index < candidates.size
                 val displayText = candidateNumberedText(all[index], index, showNumberLabels && numbered)
-                val diffIndices = if (index > 0 && numbered) {
+                val diffIndices = if (diffHighlightVisible && index > 0 && numbered) {
                     val prefixOffset = displayText.length - all[index].length
                     alternativeSentenceDiffIndices(all[index], candidates.firstOrNull()).map { it + prefixOffset }
                 } else emptyList()
@@ -3082,14 +3163,15 @@ internal fun FixedCandidateStrip(
         val leftCount = splitLeftCount
         val segments = if (localGap == null) listOf(visibleIndices.toList() to 0)
             else listOf(visibleIndices.take(leftCount) to 0, visibleIndices.drop(leftCount) to localGap.second)
-        // Shift 拖动指着候选时，选中底色改由候选栏画在手指指着的那个上，原来的先不画。
-        val shiftDragFree = CandidateDropTargets.shared.hoveredBounds == null
+        // Shift 拖动指着候选时，选中底色改由候选栏画在手指指着的那个上，原来的先不画（延迟到绘制期读取）。
+        val itemDrawsFill = remember { { CandidateDropTargets.shared.hoveredBounds == null && !highlightShown } }
         if (scrollable && localGap == null) {
             ScrollableCandidateRow(candidates, all, shownComments, visuals, stripCallbacks, fontSize, focused, showNumberLabels,
                 itemSpacing, itemPadding, visibleIndices, window.tailPadding, window.glossBodyWidthAt, window.fits, scrollKey, onUserScroll, onNearEnd,
                 corrections = correctedCandidates,
-                selectionFill = shiftDragFree && !highlightShown,
-                onFocusedBounds = { focusedBounds = it; focusedOnScreen = true },
+                diffHighlightVisible = diffHighlightVisible,
+                selectionFill = itemDrawsFill,
+                onFocusedBounds = { childCoords -> updateFocusedFrom(childCoords) },
                 onFocusedGone = { focusedOnScreen = false })
             return@BoxWithConstraints
         }
@@ -3105,7 +3187,7 @@ internal fun FixedCandidateStrip(
                 androidx.compose.runtime.key(index, if (index < candidates.size) "" else all[index]) {
                 val displayText = candidateNumberedText(all[index], index, showNumberLabels && index < candidates.size)
                 val prefixOffset = displayText.length - all[index].length
-                val diffIndices = if (index > 0 && index < candidates.size) {
+                val diffIndices = if (diffHighlightVisible && index > 0 && index < candidates.size) {
                     alternativeSentenceDiffIndices(all[index], candidates.firstOrNull()).map { it + prefixOffset }
                 } else emptyList()
                 val enCorrectionDiffs = if (index >= candidates.size) {
@@ -3126,15 +3208,16 @@ internal fun FixedCandidateStrip(
                         // 分体时中缝两边各自从头排，中缝那里不画竖线。
                         .then(if (showDividers && position > 0) Modifier.candidateLeadingDivider(itemDividerColor,
                             itemSpacing, fontSize) else Modifier)
-                        .then(if (index == focused) Modifier.onGloballyPositioned { focusedBounds = it.boundsInRoot(); focusedOnScreen = true } else Modifier),
+                        .then(if (index == focused) Modifier.onGloballyPositioned { updateFocusedFrom(it) } else Modifier),
                     onLongClick = callbacks.onCandidateLongPress?.let { action -> { action(index) } },
                     onSentenceSelection = stripCallbacks.onSentenceSelection.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionChange = stripCallbacks.onSentenceSelectionChange.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionEnd = stripCallbacks.onSentenceSelectionEnd.takeIf { index == 0 && !showNumberLabels },
                     learned = index < candidates.size && all[index] in learnedCandidates,
                     correction = if (index < candidates.size) correctedCandidates[all[index]].orEmpty() else "",
-                    selectionFill = shiftDragFree && !highlightShown, horizontalPadding = itemPadding, fit = window.fits[index],
+                    selectionFill = itemDrawsFill, horizontalPadding = itemPadding, fit = window.fits[index],
                     diffIndices = diffIndices,
+                    diffHighlightColor = visuals.diffHighlightColor,
                     correctionDiffIndices = enCorrectionDiffs)
                 }
             }
@@ -3160,8 +3243,9 @@ private fun ScrollableCandidateRow(
     onUserScroll: (() -> Unit)?, onNearEnd: (() -> Unit)?,
     /** 已按注释显示与否过滤过的纠错标记（注释不显示时为空）。 */
     corrections: Map<String, String>,
-    selectionFill: Boolean,
-    onFocusedBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
+    diffHighlightVisible: Boolean,
+    selectionFill: () -> Boolean,
+    onFocusedBounds: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit,
     onFocusedGone: () -> Unit,
 ) {
     val start = shown.first.takeUnless { shown.isEmpty() } ?: 0
@@ -3209,6 +3293,7 @@ private fun ScrollableCandidateRow(
         }
     }
     // The expanded page skips only the actual readable prefix. Resting estimates include touch padding.
+    // 不在组合期直接读 .value，避免每次排版测量完成后触发整行二次重组；由下方 snapshotFlow 异步上报变化。
     val readablePrefix = remember(listState, labelPadding) {
         androidx.compose.runtime.derivedStateOf {
             val info = listState.layoutInfo
@@ -3219,14 +3304,22 @@ private fun ScrollableCandidateRow(
                 if (clipped < 0) items.size else clipped
             }
         }
-    }.value
-    SideEffect {
+    }
+    val reportVisible = rememberUpdatedState {
         val layout = listState.layoutInfo
         if (all.isEmpty() || (layout.viewportEndOffset > layout.viewportStartOffset && layout.visibleItemsInfo.isNotEmpty())) {
-            callbacks.onVisibleCandidatesChanged?.invoke(candidates.take(readablePrefix))
-            callbacks.onVisibleAssociationsChanged?.invoke(if (readablePrefix > candidates.size)
-                all.subList(candidates.size, readablePrefix.coerceAtMost(all.size)) else emptyList())
+            val readable = readablePrefix.value
+            callbacks.onVisibleCandidatesChanged?.invoke(candidates.take(readable))
+            callbacks.onVisibleAssociationsChanged?.invoke(if (readable > candidates.size)
+                all.subList(candidates.size, readable.coerceAtMost(all.size)) else emptyList())
         }
+    }
+    SideEffect { reportVisible.value() }
+    LaunchedEffect(readablePrefix) {
+        androidx.compose.runtime.snapshotFlow {
+            val layout = listState.layoutInfo
+            readablePrefix.value to (layout.viewportEndOffset > layout.viewportStartOffset && layout.visibleItemsInfo.isNotEmpty())
+        }.collect { reportVisible.value() }
     }
     // 露出长候选时不对齐，停在手指松开的地方，才能看到长候选中间的字。
     val longVisible by remember(listState) {
@@ -3259,7 +3352,7 @@ private fun ScrollableCandidateRow(
             if (index == focused && hidden) SideEffect { onFocusedGone() }
             val displayText = candidateNumberedText(all[index], index, showNumberLabels && numbered)
             val prefixOffset = displayText.length - all[index].length
-            val diffIndices = if (index > 0 && numbered) {
+            val diffIndices = if (diffHighlightVisible && index > 0 && numbered) {
                 alternativeSentenceDiffIndices(all[index], candidates.firstOrNull()).map { it + prefixOffset }
             } else emptyList()
             val enCorrectionDiffs = if (!numbered) {
@@ -3278,7 +3371,7 @@ private fun ScrollableCandidateRow(
                 commentFontFamily = AppFonts.commentFontFamily,
                 modifier = if (hidden) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier.testTag("bar-candidate:$index")
                     .then(if (divided) Modifier.candidateLeadingDivider(itemDividerColor, itemSpacing, fontSize) else Modifier)
-                    .then(if (index == focused) Modifier.onGloballyPositioned { onFocusedBounds(it.boundsInRoot()) } else Modifier),
+                    .then(if (index == focused) Modifier.onGloballyPositioned { onFocusedBounds(it) } else Modifier),
                 onLongClick = callbacks.onCandidateLongPress?.let { action -> { action(index) } },
                 onSentenceSelection = callbacks.onSentenceSelection.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionChange = callbacks.onSentenceSelectionChange.takeIf { index == 0 && !showNumberLabels },
@@ -3288,6 +3381,7 @@ private fun ScrollableCandidateRow(
                 selectionFill = selectionFill,
                 interactive = !hidden, horizontalPadding = itemPadding, fit = fits[index],
                 diffIndices = diffIndices,
+                diffHighlightColor = visuals.diffHighlightColor,
                 correctionDiffIndices = enCorrectionDiffs)
         }
     }
@@ -3295,7 +3389,7 @@ private fun ScrollableCandidateRow(
 
 // Latin and CJK fallback fonts have different ascents. Anchor actual baselines,
 // not just differently sized text boxes, to the same position in the candidate row.
-private fun Modifier.candidateBaseline(fontSize: androidx.compose.ui.unit.TextUnit): Modifier = layout { measurable, constraints ->
+internal fun Modifier.candidateBaseline(fontSize: androidx.compose.ui.unit.TextUnit): Modifier = layout { measurable, constraints ->
     val child = measurable.measure(constraints.copy(minHeight = 0))
     val height = (fontSize.toPx() * 1.35f).roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
     val baseline = child[FirstBaseline]
@@ -3395,10 +3489,6 @@ private fun Modifier.shiftDragOverlay(
 /** 候选栏两端按钮从圆开始拉长成胶囊的候选栏宽度，和拉到最宽 52dp 的宽度。 */
 private val EDGE_STRETCH_START = 940.dp
 private val EDGE_STRETCH_FULL = 1400.dp
-
-/** 空闲时收起键从「和展开键同形同位」开始过渡的候选栏宽度，和过渡到等分格胶囊的宽度。 */
-private val TOOLBAR_SLOT_BLEND_START = 600.dp
-private val TOOLBAR_SLOT_BLEND_FULL = 840.dp
 
 /**
  * 拼音里的编辑光标“|”用主题强调色加粗画，和拼音字母区分开（用户 10-21）。其余文字照旧。

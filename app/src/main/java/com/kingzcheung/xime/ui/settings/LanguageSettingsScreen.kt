@@ -57,15 +57,21 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
     var remembered by remember { mutableStateOf(InputModes.rememberedModes(context)) }
     val availableProfiles = InputModes.ordered(context, profilesState.allSchemas
         .filter { it.schemaId in profilesState.enabledSchemas }.map { it.toSchemaInfo() })
-    val activeExternalConfig by produceState<Pair<String, String>?>(null, profilesState.currentSchema, profilesState.allSchemas) {
+    val currentExternalTargetId = ExternalSchemaConfigManager.resolveTargetSchemaId(profilesState.currentSchema)
+    var externalConfigTick by remember { mutableIntStateOf(0) }
+    val configurableExternalSchemas by produceState<List<ExternalSchemaConfigManager.ExternalSchemaSummary>>(
+        emptyList(),
+        profilesState.currentSchema,
+        profilesState.allSchemas,
+        externalConfigTick,
+    ) {
         value = withContext(Dispatchers.IO) {
-            val curId = profilesState.currentSchema
-            if (ExternalSchemaConfigManager.isExternalConfigurable(context, curId)) {
-                val name = profilesState.allSchemas.firstOrNull { it.schemaId == curId }?.name
-                    ?: SchemaManager.getSchemaDisplayName(context, curId)
-                    ?: curId
-                curId to name
-            } else null
+            val all = ExternalSchemaConfigManager.listConfigurableExternalSchemas(
+                context = context,
+                candidateSchemaIds = profilesState.allSchemas.map { it.schemaId },
+            )
+            // 当前正在用的外部方案置顶，其余已安装可配置外部方案也保留入口（哪怕键盘当前停在英文态也能看到）
+            all.sortedByDescending { it.schemaId == currentExternalTargetId }
         }
     }
     val dragOrder = rememberDragOrder(orderedLanguages.map { it.id }) { ids ->
@@ -77,6 +83,7 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
         orderedLanguages = InputModes.languageOrder(context)
         profilesModel.refresh()
         remembered = InputModes.rememberedModes(context)
+        externalConfigTick++
     }
     KeyboardSettingsScaffold("语言与方案", onBack, preview = true, modifier = Modifier.testTag("language-settings")) { modifier ->
         SettingsSearchAutoScroll(dragOrder.list)
@@ -84,7 +91,8 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
             .padding(horizontal = 16.dp, vertical = 8.dp),
             state = dragOrder.list, verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = keyboardPreviewContentPadding()) {
-            item { Text("点开语言选择方案和布局，长按调整顺序",
+            item(key = "deploy-banner") { DeploymentStatusBanner() }
+            item { Text("点击切换方案，长按拖动排序",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
             // 拖动顺序要等下一帧才跟上开关：刚关掉的语言还在 dragOrder.order 里，又出现在未启用那段，
@@ -169,6 +177,7 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
                                     SettingsPreferences.setCurrentSchema(context, entry.schemaId, language)
                                     ImeSchemaRequests.pick(entry.schemaId)
                                 }
+                                profilesModel.refresh()
                                 message = "已保存：${language.displayName} · ${entry.selectionLabel}，" +
                                     if (active) "键盘跟着换" else "下次切换到该语言时使用"
                             }
@@ -184,13 +193,21 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
             // 语言 → 方案（导入、已安装、双拼）→ 导入方案的语言 → 输入设置（中文、英文、语言键）。
             item(key = "schema-resources") {
                 SettingsSection(title = "方案") {
-                    activeExternalConfig?.let { (extId, extName) ->
+                    configurableExternalSchemas.forEach { ext ->
+                        val isActive = ext.schemaId == currentExternalTargetId
+                        val title = if (isActive) "当前方案配置" else "${ext.displayName} 配置"
+                        val subtitle = if (ext.supportsAuxMode) {
+                            "调整「${ext.displayName}」的直接 / 间接辅助码、编码与自带开关"
+                        } else {
+                            "调整「${ext.displayName}」的编码与自带开关"
+                        }
                         SettingsItem(
                             Icons.TwoTone.Tune,
-                            "当前方案配置",
-                            "调整「$extName」的辅助码、编码与自带开关",
-                            onClick = { onConfigureExternalSchema(extId) },
+                            title,
+                            subtitle,
+                            onClick = { onConfigureExternalSchema(ext.schemaId) },
                             showArrow = true,
+                            status = ext.auxMode ?: if (isActive) "当前使用" else null,
                         )
                     }
                     SettingsItem(Icons.TwoTone.Download, "导入方案", "选 Rime 方案、小语种方案包或压缩包导入",

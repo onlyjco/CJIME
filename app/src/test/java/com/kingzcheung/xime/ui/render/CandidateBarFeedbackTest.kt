@@ -172,20 +172,15 @@ class CandidateBarFeedbackTest {
         rule.setContent { Bar(state.value, widthDp = width.intValue, actions = actions.intValue) }
         for (available in listOf(320, 390, 720, 960)) for (count in listOf(2, 7)) {
             rule.runOnIdle { width.intValue = available; actions.intValue = count; state.value = CandidateBarState.Idle }
+            val leading = bounds("toolbar-leading")
             val hide = bounds("toolbar-hide")
-            val toolbarWidth = hide.right - bounds("toolbar-leading").left
+            val toolbarWidth = hide.right - leading.left
+            val expectedSlot = maxOf(toolbarWidth / (count + 2), 36f * rule.density.density)
+            assertEquals("空闲工具栏左侧菜单格应与其他格等宽", expectedSlot, leading.width, 1.5f)
+            assertEquals("空闲工具栏右侧收起格应与其他格等宽", expectedSlot, hide.width, 1.5f)
             rule.runOnIdle { state.value = composing }
             val expand = bounds("candidate-expansion")
-            val slot = (toolbarWidth - 8f * rule.density.density) / (count + 2)
-            if (available < 600) {
-                assertEquals(hide.center.x, expand.center.x, 1f)
-                assertEquals(hide.center.y, expand.center.y, 1f)
-            } else if (available < 840) {
-                // 过渡段：收起键比展开键宽、比等分格窄，随宽度逐渐拉成胶囊。
-                assertTrue("收起键开始拉长: ${hide.width} > ${expand.width}", hide.width > expand.width + 1f)
-                assertTrue("还没到整格: ${hide.width} < $slot", hide.width < slot - 1f)
-            } else {
-                assertEquals(slot, hide.width, 1f)
+            if (available >= 840) {
                 assertTrue("候选区不为宽工具格留白", expand.width < hide.width)
             }
         }

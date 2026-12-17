@@ -4,15 +4,17 @@ import android.content.Context
 import com.kingzcheung.xime.rime.RimeConfigHelper
 import com.kingzcheung.xime.util.FileLogger
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
  * 词库在线更新（用户 2026-11-01「我维护的词库需要实时更新」）：键盘收起后，每天最多读一次公开的
- * word_updates.json（和「检查内置词库更新」同一个文件、同样的线路），有新版就下载并应用。
+ * word_updates.json（和「检查内置词库更新」同一个文件、同样的线路），有新版就下载并在键盘持续隐藏空闲后应用。
  * 只下载，不上传任何内容；断网或下载失败时照常用已有词库，6 小时后再试。
  * 用户在「导入的词库」页还有没点「应用更改」的选择时只下载不应用，免得替他应用别的改动。
  */
@@ -22,10 +24,14 @@ object CellWordAutoUpdate {
     private const val KEY_CHECKED_AT = "cell_word_auto_update_checked_at"
     internal const val INTERVAL_MS = 24L * 60 * 60 * 1000
     internal const val RETRY_MS = 6L * 60 * 60 * 1000
+    internal const val IDLE_APPLY_DELAY_MS = 4_000L
 
     // Not the service scope: a deployment that has started must not be cancelled half way when the keyboard goes.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val running = AtomicBoolean(false)
+    private val pendingApply = AtomicBoolean(false)
+    @Volatile private var keyboardVisible = false
+    private val visibilityGeneration = AtomicLong(0L)
 
     fun isEnabled(context: Context): Boolean =
         SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_ENABLED, true)
@@ -42,24 +48,54 @@ object CellWordAutoUpdate {
         state.downloadedWordRevision != state.appliedWordRevision &&
             state.selected == state.applied && state.selectedEnglish == state.appliedEnglish
 
+    /** 仅当键盘仍处于隐藏状态且期间未被重新唤起过，才允许后台热应用词库，避免打字或语音中途弹出「正在加载词库」。 */
+    internal fun canApplyNow(
+        visible: Boolean,
+        currentGeneration: Long,
+        scheduledGeneration: Long,
+        state: CellDictionaryState,
+    ): Boolean = !visible && currentGeneration == scheduledGeneration && shouldApply(state)
+
+    /** 键盘显示时调用：立即作废正在等待空闲窗口的后台词库应用。 */
+    fun onKeyboardShown() {
+        keyboardVisible = true
+        visibilityGeneration.incrementAndGet()
+    }
+
     /** Called when the keyboard hides. Returns at once; nothing runs while the user types. */
     fun onKeyboardHidden(context: Context) {
+        keyboardVisible = false
+        val hiddenGeneration = visibilityGeneration.incrementAndGet()
         val app = context.applicationContext
         if (!isEnabled(app)) return
         val prefs = SettingsPreferences.getPrefsPublic(app)
         val now = System.currentTimeMillis()
-        if (!due(now, prefs.getLong(KEY_CHECKED_AT, 0L))) return
+        val checkDue = due(now, prefs.getLong(KEY_CHECKED_AT, 0L))
+        if (!checkDue && !pendingApply.get()) return
         if (!running.compareAndSet(false, true)) return
         scope.launch {
             try {
-                // Recorded first: a failed check is retried after RETRY_MS, not on every hide.
-                prefs.edit().putLong(KEY_CHECKED_AT, now - INTERVAL_MS + RETRY_MS).apply()
-                CellDictionaryManager.checkWordUpdates(app)
-                prefs.edit().putLong(KEY_CHECKED_AT, now).apply()
-                if (shouldApply(CellDictionaryManager.store(app).read())) {
-                    RimeConfigHelper.applyCellDictionaries(app)
-                    FileLogger.i(TAG, "Online word update applied")
+                if (checkDue) {
+                    // Recorded first: a failed check is retried after RETRY_MS, not on every hide.
+                    prefs.edit().putLong(KEY_CHECKED_AT, now - INTERVAL_MS + RETRY_MS).apply()
+                    CellDictionaryManager.checkWordUpdates(app)
+                    prefs.edit().putLong(KEY_CHECKED_AT, now).apply()
                 }
+                val afterCheck = CellDictionaryManager.store(app).read()
+                if (!shouldApply(afterCheck)) {
+                    pendingApply.set(false)
+                    return@launch
+                }
+                pendingApply.set(true)
+                delay(IDLE_APPLY_DELAY_MS)
+                val latest = CellDictionaryManager.store(app).read()
+                if (!canApplyNow(keyboardVisible, visibilityGeneration.get(), hiddenGeneration, latest)) {
+                    FileLogger.i(TAG, "Online word update deferred until keyboard is idle")
+                    return@launch
+                }
+                RimeConfigHelper.applyCellDictionaries(app)
+                pendingApply.set(false)
+                FileLogger.i(TAG, "Online word update applied")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

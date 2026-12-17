@@ -105,6 +105,8 @@ data class CandidatePageState(
     val backgroundColor: Color,
     val textColor: Color,
     val keyBackgroundColor: Color = Color.Unspecified,
+    /** 左右侧栏按键文字与图标颜色（与中间候选区 [textColor] 分离，避免深底白字皮肤下出现白底白字）。 */
+    val keyTextColor: Color = Color.Unspecified,
     val bottomPaddingDp: Int = 0,
     /** "只看单字"过滤开启中（左栏底部切换按钮的选中态） */
     val singleCharFilter: Boolean = false,
@@ -175,6 +177,41 @@ internal fun strokeFilterDeleteDrag(clear: () -> Unit): DeleteDragSession {
     return DeleteDragSession(move = { distance ->
         if (!cleared && distance != 0) { cleared = true; clear() }
     }, finish = {})
+}
+
+/**
+ * 展开候选页左右侧栏宽度：
+ * - 分体键盘沿用主键盘分体侧键宽度；
+ * - 九键恢复对齐自身 NineGridFrame 16% 侧栏（宽屏/平板设上限 64dp，窄浮窗设下限 44dp），展开时不跳宽；
+ * - 26/14/自定义等非分体布局收窄至紧凑侧栏（左 14% 限 46..56dp、右 15.5% 限 50..62dp），
+ *   把更多水平空间让给中间候选流，竖屏单字列数从 4 列提升至 5~6 列。
+ */
+internal fun expandedCandidateRailWidths(
+    maxWidth: Dp,
+    t9: Boolean,
+    qwerty: CandidateQwertyGeometry?,
+    alignWithNumberGrid: Boolean,
+    fallbackLeft: Dp,
+    fallbackRight: Dp,
+): Pair<Dp, Dp> {
+    if (qwerty?.split == true) {
+        val left = maxWidth * qwerty.modeFraction
+        val right = maxOf(
+            maxWidth * qwerty.enterFraction,
+            qwerty.deleteWidth(maxWidth.value).dp + qwerty.deleteEndInsetDp.dp,
+        )
+        return left to right
+    }
+    if (t9) {
+        val t9Rail = (maxWidth * (NineGridFrame.SIDE / 5f)).coerceIn(44.dp, 64.dp)
+        return t9Rail to t9Rail
+    }
+    if (alignWithNumberGrid || qwerty != null) {
+        val left = (maxWidth * 0.14f).coerceIn(46.dp, 56.dp)
+        val right = (maxWidth * 0.155f).coerceIn(50.dp, 62.dp)
+        return left to right
+    }
+    return fallbackLeft to fallbackRight
 }
 
 /** 左栏快捷符号（对齐主流输入法候选展开页的符号栏）。 */
@@ -271,6 +308,7 @@ private fun CandidatePageContent(
     val rightRailWidth = if (isLandscape) 40.dp else 46.dp
     val keyBg = if (state.keyBackgroundColor == Color.Unspecified)
         state.textColor.copy(alpha = 0.12f) else state.keyBackgroundColor
+    val railKeyFg = if (state.keyTextColor == Color.Unspecified) state.textColor else state.keyTextColor
     val dividerColor = state.textColor.copy(alpha = 0.12f)
     val railSymbols = state.railSymbols ?: QUICK_SYMBOLS
     // 九键输入/选择态：左栏显示音节拼音候选（与键盘左栏同源同点击）；空闲态回落符号列表
@@ -309,25 +347,16 @@ private fun CandidatePageContent(
             val split = qwerty?.split == true
             val matchKeyboard = alignWithNumberGrid || t9 || qwerty != null
             val compactRail = matchKeyboard || isLandscape || maxHeight < 226.dp
-            val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
-            val panelCols = symbolGridGeometry(maxWidth.value, (maxHeight.value * 0.75f).coerceAtLeast(1f)).columns.toFloat()
-            val panelColWidth = maxWidth / panelCols
-            val leftWidth = when {
-                split -> maxWidth * qwerty!!.modeFraction
-                alignWithNumberGrid -> panelColWidth
-                qwerty != null -> maxWidth * qwerty.modeFraction
-                t9 -> maxWidth * (0.8f / 5f)
-                else -> leftRailWidth
-            }
+            val (leftWidth, rightWidth) = expandedCandidateRailWidths(
+                maxWidth = maxWidth,
+                t9 = t9,
+                qwerty = qwerty,
+                alignWithNumberGrid = alignWithNumberGrid,
+                fallbackLeft = leftRailWidth,
+                fallbackRight = rightRailWidth,
+            )
             val deleteWidth = if (split) qwerty!!.deleteWidth(maxWidth.value).dp else null
             val enterWidth = if (split) maxWidth * qwerty!!.enterFraction else null
-            val rightWidth = when {
-                split -> maxOf(maxWidth * qwerty!!.enterFraction, qwerty.deleteWidth(maxWidth.value).dp + qwerty.deleteEndInsetDp.dp)
-                alignWithNumberGrid -> panelColWidth * customKeyStyle.widthScaleFor("enter")
-                qwerty != null -> maxOf(maxWidth * qwerty.enterFraction, qwerty.deleteWidth(maxWidth.value).dp + qwerty.deleteEndInsetDp.dp)
-                t9 -> maxWidth * (0.8f / 5f)
-                else -> rightRailWidth
-            }
             val density = LocalDensity.current
             val middleWidthDp = (maxWidth - leftWidth - rightWidth - if (matchKeyboard) 0.dp else 39.dp).coerceAtLeast(1.dp)
             val showComments = if (state.forceShowComments) true else candidateCommentsVisible(
@@ -338,9 +367,15 @@ private fun CandidatePageContent(
                 ExpandedCandidatePager.rowWidthUnits(middleWidthDp.toPx(), this.density * fontScale * candidateTextSize / 18f)
             }
             val primaryCandidateText = state.candidates.firstOrNull()?.text
-            val diffAccentColor = com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.accent
-                ?: state.railAccentColor.takeIf { it != Color.Unspecified }
+            val diffHighlightVisible = rememberCandidateDiffHighlightVisible()
+            val rawDiffAccent = state.railAccentColor.takeIf { it != Color.Unspecified }
+                ?: com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.accent
                 ?: Color(0xFF1A73E8)
+            val diffAccentColor = resolveCandidateDiffColor(
+                preferredAccent = rawDiffAccent,
+                baseTextColor = state.textColor,
+                isDarkTheme = state.backgroundColor.luminance() < 0.5f,
+            )
             val candidateRows = remember(state.candidates, rowWidthUnits, showComments) {
                 // Only layout measurements omit annotations; selection keeps the original entry.
                 val all = state.candidates.map { RimeCandidate(it.text, if (showComments) it.comment else "") }
@@ -370,7 +405,7 @@ private fun CandidatePageContent(
                 // 连体键——首尾圆角、中间直角，对齐数字键盘左栏）+ 候选/单字切换（下）。
                 // 条目 ≤4 均分填满；>4 最多显示 4 条、LazyColumn 滚动（对齐九键左栏）──
                 if (matchKeyboard) {
-                    SizedExpandedLeftRail(state, callbacks, railItems, keyBg,
+                    SizedExpandedLeftRail(state, callbacks, railItems, keyBg, railKeyFg,
                         Modifier.width(leftWidth).fillMaxHeight().testTag("candidate-left-rail"))
                 } else {
                 Column(
@@ -402,7 +437,7 @@ private fun CandidatePageContent(
                                     onClick = { callbacks.onRailPinyinUndo?.invoke() },
                                     onPress = { callbacks.onKeyPressDown?.invoke(lockedChip) },
                                     keyBg = keyBg,
-                                    textColor = state.textColor,
+                                    textColor = railKeyFg,
                                     modifier = Modifier.weight(1f),
                                     isFirst = true,
                                     isLast = railItems.isEmpty(),
@@ -421,7 +456,7 @@ private fun CandidatePageContent(
                                     },
                                     onPress = { callbacks.onKeyPressDown?.invoke(item) },
                                     keyBg = keyBg,
-                                    textColor = state.textColor,
+                                    textColor = railKeyFg,
                                     modifier = Modifier.weight(1f),
                                     isFirst = lockedChip == null && index == 0,
                                     isLast = index == railItems.lastIndex,
@@ -446,7 +481,7 @@ private fun CandidatePageContent(
                                             onClick = { callbacks.onRailPinyinUndo?.invoke() },
                                             onPress = { callbacks.onKeyPressDown?.invoke(lockedChip) },
                                             keyBg = keyBg,
-                                            textColor = state.textColor,
+                                            textColor = railKeyFg,
                                             modifier = Modifier.height(itemHeightDp),
                                             isFirst = true,
                                             isLast = railItems.isEmpty(),
@@ -466,7 +501,7 @@ private fun CandidatePageContent(
                                         },
                                         onPress = { callbacks.onKeyPressDown?.invoke(item) },
                                         keyBg = keyBg,
-                                        textColor = state.textColor,
+                                        textColor = railKeyFg,
                                         modifier = Modifier.height(itemHeightDp),
                                         isFirst = lockedChip == null && index == 0,
                                         isLast = index == railItems.lastIndex,
@@ -483,15 +518,15 @@ private fun CandidatePageContent(
                     }
                     if (callbacks.onToggleSingleCharFilter == null) Spacer(Modifier.weight(1f)) else RailKey(
                         onClick = callbacks.onToggleSingleCharFilter,
-                        keyBg = if (state.singleCharFilter) state.textColor.copy(alpha = 0.28f) else keyBg,
-                        textColor = state.textColor,
+                        keyBg = if (state.singleCharFilter) railKeyFg.copy(alpha = 0.28f) else (LocalFunctionKeyColors.current?.background ?: keyBg),
+                        textColor = LocalFunctionKeyColors.current?.foreground ?: railKeyFg,
                         opacityScale = if (state.singleCharFilter) 0.28f else 1f,
                         modifier = Modifier.weight(1f).testTag("expanded-filter-key")
                     ) {
                         // 写的是点了以后去哪（用户 10-23）：平时「单字」，筛选中（高亮底色）「候选」回到全部
                         Text(
                             text = if (state.singleCharFilter) "候选" else "单字",
-                            color = state.textColor,
+                            color = LocalFunctionKeyColors.current?.foreground ?: railKeyFg,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Normal,
                             maxLines = 1
@@ -533,7 +568,7 @@ private fun CandidatePageContent(
                             FlexRow(Modifier.fillMaxWidth(), horizontalSpacing = 6.dp, verticalSpacing = 0.dp) {
                                 row.forEachIndexed { colIndex, entry ->
                                     if (colIndex > 0) FlexRowDivider(dividerColor)
-                                    val diffIndices = if (entry.globalIndex > 0) {
+                                    val diffIndices = if (diffHighlightVisible && entry.globalIndex > 0) {
                                         alternativeSentenceDiffIndices(entry.text, primaryCandidateText)
                                     } else emptyList()
                                     CandidatePageItem(
@@ -632,7 +667,7 @@ private fun CandidatePageContent(
                             downFeedback = if (clearStrokes != null) KeyFlickFeedback.DELETE else KeyFlickFeedback.UNDO,
                             swipeDownLabel = if (clearStrokes != null) "清除笔画" else "撤回",
                             backgroundColor = LocalFunctionKeyColors.current?.background ?: keyBg,
-                            iconColor = LocalFunctionKeyColors.current?.foreground ?: state.textColor,
+                            iconColor = LocalFunctionKeyColors.current?.foreground ?: railKeyFg,
                             modifier = railKeyModifier.then(if (deleteWidth != null) Modifier.width(deleteWidth)
                                 .offset(x = -(qwerty?.deleteEndInsetDp ?: 0f).dp) else Modifier)
                                 .semantics { contentDescription = "退格" }
@@ -646,20 +681,20 @@ private fun CandidatePageContent(
                         CandidatePagingButton(
                             onClick = { onHapticFeedback?.invoke(); scrollPage(-1) },
                             enabled = listState.canScrollBackward,
-                            previous = true, keyBg = keyBg, foreground = state.textColor, matchKeyboard = matchKeyboard,
+                            previous = true, keyBg = keyBg, foreground = railKeyFg, matchKeyboard = matchKeyboard,
                             modifier = railKeyModifier.testTag("expanded-page-previous"),
                         )
                         CandidatePagingButton(
                             onClick = { onHapticFeedback?.invoke(); scrollPage(1) },
                             enabled = canPageNext,
-                            previous = false, keyBg = keyBg, foreground = state.textColor, matchKeyboard = matchKeyboard,
+                            previous = false, keyBg = keyBg, foreground = railKeyFg, matchKeyboard = matchKeyboard,
                             modifier = railKeyModifier.testTag("expanded-page-next"),
                         )
                         ActionKeyButton(
                             text = state.enterKeyText,
                             onClick = { callbacks.onEnter?.invoke() },
                             backgroundColor = keyBg,
-                            textColor = state.textColor,
+                            textColor = railKeyFg,
                             modifier = railKeyModifier.then(if (enterWidth != null) Modifier.width(enterWidth) else Modifier)
                                 .testTag("expanded-enter-key"),
                             onPress = { callbacks.onKeyPressDown?.invoke("enter") },
@@ -1073,11 +1108,11 @@ private fun CandidatePagingButton(
 /** Same three-row list and bottom key cell as the underlying typing layout. */
 @Composable
 private fun SizedExpandedLeftRail(state: CandidatePageState, callbacks: CandidatePageCallbacks,
-    items: List<String>, keyBg: Color, modifier: Modifier) {
+    items: List<String>, keyBg: Color, railKeyFg: Color, modifier: Modifier) {
     Column(modifier) {
         BoxWithConstraints(Modifier.weight(3f).fillMaxWidth().padding(scaledKeyVisualPadding())
             .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-            .background(frostedKeyColor(keyBg, state.textColor, LocalKeyboardInputPreferences.current.frostedGlass))) {
+            .background(frostedKeyColor(keyBg, railKeyFg, LocalKeyboardInputPreferences.current.frostedGlass))) {
             val metrics = t9CandidateMetrics(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale,
                 rememberCandidateTextSize().toFloat(), keyContentScale(maxWidth.value, maxHeight.value / 4f))
             val sample = androidx.compose.ui.text.rememberTextMeasurer().measure(if (state.choosingMergedLetter) "W" else "shuang",
@@ -1098,7 +1133,7 @@ private fun SizedExpandedLeftRail(state: CandidatePageState, callbacks: Candidat
                     item(key = "locked-pinyin-back") {
                         T9CandidateItem(text = lockedChip, onClick = {
                             callbacks.onRailPinyinUndo?.invoke()
-                        }, onPress = { callbacks.onKeyPressDown?.invoke(lockedChip) }, textColor = state.textColor,
+                        }, onPress = { callbacks.onKeyPressDown?.invoke(lockedChip) }, textColor = railKeyFg,
                             backgroundColor = keyBg, accentColor = state.railAccentColor,
                             fontSize = pinyinFont, isSelected = true, preserveWidth = true, fitWidth = true,
                             modifier = Modifier.fillMaxWidth().height(rowHeight))
@@ -1108,7 +1143,7 @@ private fun SizedExpandedLeftRail(state: CandidatePageState, callbacks: Candidat
                     T9CandidateItem(text = item, onClick = {
                         if (state.railPinyinOptions.isNotEmpty()) callbacks.onRailPinyinSelect?.invoke(index)
                         else callbacks.onCommitText?.invoke(item)
-                    }, onPress = { callbacks.onKeyPressDown?.invoke(item) }, textColor = state.textColor,
+                    }, onPress = { callbacks.onKeyPressDown?.invoke(item) }, textColor = railKeyFg,
                         backgroundColor = keyBg, accentColor = state.railAccentColor,
                         fontSize = if (pinyin) pinyinFont else font,
                         isSelected = index == state.railSelectedPinyinIndex,
@@ -1121,7 +1156,7 @@ private fun SizedExpandedLeftRail(state: CandidatePageState, callbacks: Candidat
         if (callbacks.onToggleSingleCharFilter == null) Spacer(Modifier.weight(1f)) else KeyButton(
             text = if (state.singleCharFilter) "候选" else "单字", onClick = callbacks.onToggleSingleCharFilter,
             backgroundColor = LocalFunctionKeyColors.current?.background ?: keyBg,
-            textColor = LocalFunctionKeyColors.current?.foreground ?: state.textColor,
+            textColor = LocalFunctionKeyColors.current?.foreground ?: railKeyFg,
             modifier = Modifier.weight(1f).fillMaxWidth().testTag("expanded-filter-key"), shadowEnabled = false)
     }
 }

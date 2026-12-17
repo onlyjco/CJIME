@@ -53,7 +53,9 @@ import com.kingzcheung.xime.settings.StudioTypographyConfig
 import com.kingzcheung.xime.settings.rememberStudioSkinImage
 import com.kingzcheung.xime.ui.keyboard.drawStudioAnimatedSkin
 import com.kingzcheung.xime.ui.keyboard.AppFonts
+import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.ui.theme.KeyboardColorScheme
+import com.kingzcheung.xime.ui.theme.keyboardBackground
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -110,12 +112,13 @@ internal fun StudioPaletteOverride.withSlot(slot: PaletteColorSlot, argb: Int?):
 }
 
 internal fun fallbackArgbForSlot(slot: PaletteColorSlot, scheme: KeyboardColorScheme, isDark: Boolean): Int {
+    val neutralUiPalette = com.kingzcheung.xime.ui.theme.resolveNeutralCandidateInputPalette(isDark)
     val c = when (slot) {
         PaletteColorSlot.KEYBOARD_BG -> if (isDark) scheme.keyboardBgDark else scheme.keyboardBgLight
         PaletteColorSlot.BOTTOM_BAR_BG -> if (isDark) scheme.keyboardBgDark else scheme.keyboardBgLight
         PaletteColorSlot.CANDIDATE_BAR_BG -> if (isDark) scheme.candidateBarBgDark else scheme.candidateBarBgLight
-        PaletteColorSlot.CANDIDATE_TEXT -> if (isDark) scheme.candidateTextColorDark else scheme.candidateTextColorLight
-        PaletteColorSlot.CANDIDATE_SELECTED -> if (isDark) scheme.candidateSelectedTextColorDark else scheme.candidateSelectedTextColorLight
+        PaletteColorSlot.CANDIDATE_TEXT -> neutralUiPalette.candidateText
+        PaletteColorSlot.CANDIDATE_SELECTED -> neutralUiPalette.selectedText
         PaletteColorSlot.ACCENT -> if (isDark) scheme.accentDark else scheme.accentLight
         PaletteColorSlot.KEY_BG -> if (isDark) scheme.keyBgDark else scheme.keyBgLight
         PaletteColorSlot.KEY_TEXT -> if (isDark) scheme.keyTextColorDark else scheme.keyTextColorLight
@@ -1696,11 +1699,9 @@ internal fun resolvePreeditPreviewStyle(
         ?: if (isDark) scheme.candidateBarBgDark else scheme.candidateBarBgLight
     val defaultTextColor = p.keyTextArgb?.let(::Color)
         ?: if (isDark) scheme.keyTextColorDark else scheme.keyTextColorLight
-    val candTextColor = p.candidateTextArgb?.let(::Color)
-        ?: if (isDark) scheme.candidateTextColorDark else scheme.candidateTextColorLight
-    val candSelectedTextColor = p.candidateSelectedTextArgb?.let(::Color)
-        ?: p.accentArgb?.let(::Color)
-        ?: if (isDark) scheme.accentDark else scheme.accentLight
+    val neutralUiPalette = com.kingzcheung.xime.ui.theme.resolveNeutralCandidateInputPalette(isDark)
+    val candTextColor = p.candidateTextArgb?.let(::Color) ?: neutralUiPalette.candidateText
+    val candSelectedTextColor = p.candidateSelectedTextArgb?.let(::Color) ?: neutralUiPalette.selectedText
 
     val defaultBgColor = when {
         isFloating -> if (isDark) Color(0xFF2D2F31) else Color(0xFFFAFAFA)
@@ -1797,6 +1798,18 @@ internal fun PreeditLivePreviewCard(
     val candFont = AppFonts.candidateFontFamily
     val typo = customStyle.activeTypography()
 
+    val candBarUsesSchemeBg = customStyle.paletteFor(isDark).let { p ->
+        p.candidateBarBgArgb == null && p.keyboardBgArgb == null && scheme.keyboardBackground != null
+    }
+    val candRowBgModifier = if (candBarUsesSchemeBg) {
+        Modifier.keyboardBackground(
+            scheme.keyboardBackground,
+            isDark,
+            style.candBgColor,
+            frostedGlass = FrostedGlassConfig(enabled = false),
+        )
+    } else Modifier.background(style.candBgColor)
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = if (isDark) Color(0xFF141619) else Color(0xFFECEFF4),
@@ -1807,7 +1820,7 @@ internal fun PreeditLivePreviewCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(style.candBgColor)
+                    .then(candRowBgModifier)
                     .padding(horizontal = 12.dp, vertical = if (compact) 5.dp else 7.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -1921,7 +1934,7 @@ internal fun PreeditLivePreviewCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(if (compact) 32.dp else 34.dp)
-                        .background(style.candBgColor)
+                        .then(candRowBgModifier)
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -2724,6 +2737,7 @@ private fun StudioCustomBackgroundAndMotionCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .settingsSearchAnchor("用自己的图片", bleed = 6.dp, bleedVertical = 4.dp)
                         .clickable { pickOne() }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2763,6 +2777,7 @@ private fun StudioCustomBackgroundAndMotionCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .settingsSearchAnchor("用自己的图片", bleed = 6.dp, bleedVertical = 4.dp)
                         .clickable { toggleCustomBg(!imageOn) }
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,

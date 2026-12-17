@@ -485,7 +485,7 @@ fun SmartPredictionSettingsContent(
                             TextButton(onClick = {
                                 val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                                     as? android.content.ClipboardManager
-                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("CJIME 自学习报告", reportText))
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("CJ输入法 自学习报告", reportText))
                                 android.widget.Toast.makeText(context, "已复制校准报告到剪贴板", android.widget.Toast.LENGTH_SHORT).show()
                             }) { Text("复制报告") }
                         },

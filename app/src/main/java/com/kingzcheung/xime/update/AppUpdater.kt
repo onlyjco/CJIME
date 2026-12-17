@@ -50,6 +50,10 @@ object AppUpdater {
     private const val PREFS = "app_update"
     private const val KEY_AUTO = "auto_check"
     private const val KEY_LAST_CHECK = "last_check_ms"
+    private const val KEY_LATEST_VERSION = "latest_available_version"
+    private const val KEY_LATEST_RELEASE_JSON = "latest_available_release_json"
+    private const val KEY_SEEN_BADGE_VERSION = "seen_update_badge_version"
+    private const val KEY_SHOWN_POPUP_VERSION = "shown_update_popup_version"
     private const val AUTO_INTERVAL_MS = 24L * 60 * 60 * 1000
     /** 下载前至少留出的余量，免得把存储塞满。 */
     private const val SPACE_MARGIN = 64L * 1024 * 1024
@@ -67,6 +71,81 @@ object AppUpdater {
 
     fun init(context: Context) {
         storeManaged = AppUpdateCatalog.isStoreInstaller(installerOf(context))
+        restoreCachedRelease(context.applicationContext)
+    }
+
+    private fun saveCachedRelease(editor: android.content.SharedPreferences.Editor, release: AppRelease?) {
+        if (release == null) {
+            editor.remove(KEY_LATEST_VERSION).remove(KEY_LATEST_RELEASE_JSON)
+            return
+        }
+        val json = org.json.JSONObject().apply {
+            put("version", release.version)
+            put("tag", release.tag)
+            put("pageUrl", release.pageUrl)
+            put("releaseNotes", release.releaseNotes)
+            release.asset?.let { a ->
+                put("asset", org.json.JSONObject().apply {
+                    put("name", a.name)
+                    put("url", a.url)
+                    put("sizeBytes", a.sizeBytes)
+                    if (a.sha256 != null) put("sha256", a.sha256)
+                    put("mirrors", org.json.JSONArray(a.mirrors))
+                })
+            }
+        }
+        editor.putString(KEY_LATEST_VERSION, release.version)
+            .putString(KEY_LATEST_RELEASE_JSON, json.toString())
+    }
+
+    private fun readCachedRelease(context: Context): AppRelease? {
+        val raw = prefs(context).getString(KEY_LATEST_RELEASE_JSON, null) ?: return null
+        return runCatching {
+            val obj = org.json.JSONObject(raw)
+            val version = obj.optString("version").takeIf { it.isNotBlank() } ?: return null
+            val tag = obj.optString("tag").ifBlank { version }
+            val pageUrl = obj.optString("pageUrl").ifBlank { AppUpdateCatalog.releaseTagPage(tag) }
+            val notes = obj.optString("releaseNotes")
+            val assetObj = obj.optJSONObject("asset")
+            val asset = if (assetObj != null && !privateBuild) {
+                val mirrorsArr = assetObj.optJSONArray("mirrors")
+                val mirrors = buildList {
+                    if (mirrorsArr != null) {
+                        for (i in 0 until mirrorsArr.length()) {
+                            mirrorsArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                        }
+                    }
+                }
+                val name = assetObj.optString("name")
+                val url = assetObj.optString("url")
+                if (name.isNotBlank() && url.isNotBlank()) {
+                    AppReleaseAsset(
+                        name = name,
+                        url = url,
+                        sizeBytes = assetObj.optLong("sizeBytes", 0L),
+                        sha256 = assetObj.optString("sha256").takeIf { it.isNotBlank() },
+                        mirrors = mirrors,
+                    )
+                } else null
+            } else null
+            AppRelease(version = version, tag = tag, pageUrl = pageUrl, asset = asset, releaseNotes = notes)
+        }.getOrNull()
+    }
+
+    private fun restoreCachedRelease(context: Context) {
+        if (!supported) return
+        val cached = readCachedRelease(context)
+        if (cached != null && AppUpdateCatalog.isNewer(cached.version, BuildConfig.VERSION_NAME)) {
+            if (_state.value == AppUpdateState.Idle) {
+                _state.value = AppUpdateState.Available(cached)
+            }
+        } else {
+            val p = prefs(context)
+            val storedVer = p.getString(KEY_LATEST_VERSION, null)
+            if (storedVer != null && !AppUpdateCatalog.isNewer(storedVer, BuildConfig.VERSION_NAME)) {
+                p.edit().remove(KEY_LATEST_VERSION).remove(KEY_LATEST_RELEASE_JSON).apply()
+            }
+        }
     }
 
     private fun installerOf(context: Context): String? = try {
@@ -83,6 +162,9 @@ object AppUpdater {
     private val _state = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val state: StateFlow<AppUpdateState> = _state
 
+    private val _badgeRevision = MutableStateFlow(0)
+    val badgeRevision: StateFlow<Int> = _badgeRevision
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
 
@@ -98,7 +180,59 @@ object AppUpdater {
 
     fun setAutoCheckEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO, enabled).apply()
+        _badgeRevision.value++
         if (enabled) checkIfDue(context)
+    }
+
+    /** 键盘工具栏 CJ 徽章 / 设置红点：有未看过的更新版本且开启自动检查时返回 true。 */
+    fun hasUnreadUpdateBadge(context: Context): Boolean {
+        if (!supported || !isAutoCheckEnabled(context)) return false
+        val p = prefs(context)
+        val inMemory = when (val s = _state.value) {
+            is AppUpdateState.Available -> s.release.version
+            is AppUpdateState.Downloading -> s.release.version
+            is AppUpdateState.ReadyToInstall -> s.release.version
+            else -> null
+        }
+        val available = inMemory ?: p.getString(KEY_LATEST_VERSION, null) ?: return false
+        if (!AppUpdateCatalog.isNewer(available, BuildConfig.VERSION_NAME)) return false
+        val seen = p.getString(KEY_SEEN_BADGE_VERSION, null)
+        return seen == null || AppUpdateCatalog.compareVersions(available, seen) > 0
+    }
+
+    /** 用户在设置里看到该版本更新提醒后立即消红，不强制升级才能消掉。 */
+    fun markUpdateBadgeSeen(context: Context, version: String) {
+        if (version.isBlank()) return
+        val p = prefs(context)
+        val prev = p.getString(KEY_SEEN_BADGE_VERSION, null)
+        if (prev == null || AppUpdateCatalog.compareVersions(version, prev) > 0) {
+            p.edit().putString(KEY_SEEN_BADGE_VERSION, version).apply()
+            _badgeRevision.value++
+        }
+    }
+
+    /** 该新版本在进入设置首页时是否还没弹过更新内容弹窗（每个版本号最多主动弹一次）。 */
+    fun shouldShowUpdatePopup(context: Context, version: String): Boolean {
+        if (!supported || !AppUpdateCatalog.isNewer(version, BuildConfig.VERSION_NAME)) return false
+        val shown = prefs(context).getString(KEY_SHOWN_POPUP_VERSION, null)
+        return shown == null || AppUpdateCatalog.compareVersions(version, shown) > 0
+    }
+
+    /** 记录该版本号弹窗已展示，并同步消掉键盘红标。 */
+    fun markUpdatePopupShown(context: Context, version: String) {
+        if (version.isBlank()) return
+        val p = prefs(context)
+        val editor = p.edit()
+        val prevShown = p.getString(KEY_SHOWN_POPUP_VERSION, null)
+        if (prevShown == null || AppUpdateCatalog.compareVersions(version, prevShown) > 0) {
+            editor.putString(KEY_SHOWN_POPUP_VERSION, version)
+        }
+        val prevBadge = p.getString(KEY_SEEN_BADGE_VERSION, null)
+        if (prevBadge == null || AppUpdateCatalog.compareVersions(version, prevBadge) > 0) {
+            editor.putString(KEY_SEEN_BADGE_VERSION, version)
+        }
+        editor.apply()
+        _badgeRevision.value++
     }
 
     /** 打开设置时调用：清掉已经装上的旧安装包；开了自动检查且离上次超过一天才去查。 */
@@ -106,9 +240,11 @@ object AppUpdater {
         val app = context.applicationContext
         scope.launch { cleanupInstalled(app) }
         if (!supported || !isAutoCheckEnabled(app)) return
+        restoreCachedRelease(app)
         val last = prefs(app).getLong(KEY_LAST_CHECK, 0L)
         val elapsed = System.currentTimeMillis() - last
-        if (elapsed in 0 until AUTO_INTERVAL_MS) return
+        val needsHydrate = _state.value == AppUpdateState.Idle && hasUnreadUpdateBadge(app)
+        if (!needsHydrate && elapsed in 0 until AUTO_INTERVAL_MS) return
         check(app, manual = false)
     }
 
@@ -120,11 +256,20 @@ object AppUpdater {
             if (manual) _state.value = AppUpdateState.Checking
             try {
                 val latest = fetchLatest()
-                prefs(app).edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
-                _state.value = when {
-                    latest != null && AppUpdateCatalog.isNewer(latest.version, BuildConfig.VERSION_NAME) -> AppUpdateState.Available(latest)
-                    else -> AppUpdateState.UpToDate(latest?.version)
+                val editor = prefs(app).edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis())
+                val isNewer = latest != null && AppUpdateCatalog.isNewer(latest.version, BuildConfig.VERSION_NAME)
+                if (isNewer) {
+                    saveCachedRelease(editor, latest)
+                } else {
+                    saveCachedRelease(editor, null)
                 }
+                editor.apply()
+                _state.value = if (isNewer) {
+                    AppUpdateState.Available(latest)
+                } else {
+                    AppUpdateState.UpToDate(latest?.version)
+                }
+                _badgeRevision.value++
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -184,10 +329,24 @@ object AppUpdater {
             BuildConfig.BUNDLED_MODELS,
             Build.SUPPORTED_ABIS.toList(),
         ) ?: return null
-        val asset = release.asset ?: return release
+        val notes = fetchReleaseNotesFromWebPage(release.pageUrl)
+        val withNotes = if (notes.isNotBlank()) release.copy(releaseNotes = notes) else release
+        val asset = withNotes.asset ?: return withNotes
         val exactSize = fetchAssetContentLength(asset.url)
-        return if (exactSize > 0L) release.copy(asset = asset.copy(sizeBytes = exactSize)) else release
+        return if (exactSize > 0L) withNotes.copy(asset = asset.copy(sizeBytes = exactSize)) else withNotes
     }
+
+    private fun fetchReleaseNotesFromWebPage(pageUrl: String): String = runCatching {
+        val req = Request.Builder()
+            .url(pageUrl)
+            .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
+            .header("Accept", "text/html")
+            .build()
+        client.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) ""
+            else AppUpdateCatalog.extractReleaseNotesFromHtml(response.body.string())
+        }
+    }.getOrDefault("")
 
     private fun fetchLatestAndroidTagFromWeb(): String? {
         val latestReq = Request.Builder()
@@ -356,7 +515,7 @@ object AppUpdater {
         val pm = context.packageManager
         val archive = pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNING_CERTIFICATES)
             ?: return "下载的安装包打不开，请重新下载"
-        if (archive.packageName != context.packageName) return "下载的文件不是 CJIME 安装包"
+        if (archive.packageName != context.packageName) return "下载的文件不是 CJ输入法 安装包"
         val installed = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
         if (archive.longVersionCode <= installed.longVersionCode) return "下载的安装包不比现在装的新，不用更新"
         val newSigners = archive.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet()

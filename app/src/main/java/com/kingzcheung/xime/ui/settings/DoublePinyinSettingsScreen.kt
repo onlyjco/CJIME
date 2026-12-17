@@ -78,7 +78,10 @@ internal fun DoublePinyinRawPreeditToggle(compactStudioRow: Boolean = false) {
 /** 双拼方案：内置的小鹤、首道、自然码等可复制修改；自定义方案改键位后保存。符号与中文26键（14 键版本与中文14键）相同，字母排列随所选字母布局。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun DoublePinyinSettingsContent(onBack: () -> Unit) {
+fun DoublePinyinSettingsContent(
+    onConfigureExternalSchema: (String) -> Unit = {},
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var schemes by remember { mutableStateOf(DoublePinyinScheme.BUILTINS) }
@@ -156,7 +159,12 @@ fun DoublePinyinSettingsContent(onBack: () -> Unit) {
                 }
                 // 辅助码（用户 11-15）：所有双拼 26 键方案共用，默认关。
                 Column(Modifier.settingsSearchAnchor("辅助码")) {
-                    SettingsSection(title = "辅助码") { DoublePinyinAuxCodeSetting(keyboardPrefs) }
+                    SettingsSection(title = "辅助码") {
+                        DoublePinyinAuxCodeSetting(
+                            keyboardPrefs = keyboardPrefs,
+                            onConfigureExternalSchema = onConfigureExternalSchema,
+                        )
+                    }
                 }
                 Button(onClick = { edit(copyOf(DoublePinyinScheme.FLYPY)) }, enabled = !busy,
                     modifier = Modifier.testTag("double-pinyin-new")) { Text("新建双拼方案") }

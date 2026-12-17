@@ -2,10 +2,14 @@ package com.kingzcheung.xime.ui.settings
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.navigation.NavType
@@ -93,6 +97,7 @@ fun SettingsScreen(
         }
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalSettingsJump provides jump) {
+    androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
     NavHost(
         navController = navController,
         startDestination = startDestination,
@@ -127,7 +132,15 @@ fun SettingsScreen(
                 )
             }
         }
-        composable(SettingsRoutes.TypingStats) { TypingStatsScreen { navController.popBackStack() } }
+        composable(SettingsRoutes.TypingStats) {
+            TypingStatsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenMonthlyReport = { navController.navigate(SettingsRoutes.TypingMonthlyReport) },
+            )
+        }
+        composable(SettingsRoutes.TypingMonthlyReport) {
+            TypingMonthlyReportScreen(onBack = { navController.popBackStack() })
+        }
         composable(SettingsRoutes.HardwareKeyboard) { HardwareKeyboardSettingsContent { navController.popBackStack() } }
         composable("languages") {
             LanguageSettingsContent(onBack = { navController.popBackStack() },
@@ -140,7 +153,12 @@ fun SettingsScreen(
         }
         composable(SettingsRoutes.ChineseInput) { ChineseInputSettingsContent { navController.popBackStack() } }
         composable(SettingsRoutes.EnglishInput) { EnglishInputSettingsContent { navController.popBackStack() } }
-        composable(SettingsRoutes.DoublePinyin) { DoublePinyinSettingsContent { navController.popBackStack() } }
+        composable(SettingsRoutes.DoublePinyin) {
+            DoublePinyinSettingsContent(
+                onConfigureExternalSchema = { id -> navController.navigate(SettingsRoutes.externalSchemaConfig(id)) },
+                onBack = { navController.popBackStack() },
+            )
+        }
         composable(SettingsRoutes.Schema) {
             val leaveSchema = {
                 if (initialRoute == "schema") {
@@ -194,6 +212,7 @@ fun SettingsScreen(
                 onNavigateToLocal = { navController.navigate(SettingsRoutes.Schema) },
                 onNavigateToModelLocal = { navController.navigate(SettingsRoutes.ModelLocal) },
                 onNavigateToLanguages = { navController.navigate("languages") },
+                onNavigateToClipboardSync = { navController.navigate(SettingsRoutes.ClipboardSync) },
                 onNavigateToPlugins = {
                     if (navController.previousBackStackEntry?.destination?.route == SettingsRoutes.Plugins)
                         navController.popBackStack()
@@ -363,6 +382,33 @@ fun SettingsScreen(
         composable(SettingsRoutes.KeyTips) {
             KeyTipsScreen(onBack = { navController.popBackStack() })
         }
+        composable(SettingsRoutes.FeatureHighlights) {
+            FeatureHighlightsScreen(
+                onBack = { navController.popBackStack() },
+                onNavigateToRoute = { route ->
+                    navController.navigate(route)
+                },
+            )
+        }
+        if (com.kingzcheung.xime.BuildConfig.DEBUG) {
+            composable(SettingsRoutes.SetupWizardPreview) {
+                SetupWizardContent(
+                    status = SetupStatus(
+                        imeEnabled = true,
+                        imeSelected = false,
+                        preparing = true,
+                        schemas = listOf("雾凇拼音", "小鹤双拼"),
+                        detail = "正在准备词库与双拼规则（预览态）",
+                    ),
+                    onEnable = {},
+                    onSchemas = { navController.navigate(SettingsRoutes.Schema) },
+                    onRetry = {},
+                    onSwitch = {},
+                    onFinish = { navController.popBackStack() },
+                    onPreviewBack = { navController.popBackStack() },
+                )
+            }
+        }
         composable(SettingsRoutes.ExternalGlide) {
             ExternalGlideSettingsScreen(onBack = { navController.popBackStack() })
         }
@@ -435,6 +481,7 @@ fun SettingsScreen(
                 onNavigateToPrivacy = { navController.navigate(SettingsRoutes.Privacy) },
                 onNavigateToLicenses = { navController.navigate(SettingsRoutes.Licenses) },
                 onNavigateToReleaseNotes = { navController.navigate(SettingsRoutes.ReleaseNotes) },
+                onNavigateToHighlights = { navController.navigate(SettingsRoutes.FeatureHighlights) },
                 onNavigateToLogViewer = { navController.navigate(SettingsRoutes.LogViewer) },
                 onNavigateToStorageSpace = { navController.navigate(SettingsRoutes.StorageSpace) }
             )
@@ -468,6 +515,40 @@ fun SettingsScreen(
         composable(SettingsRoutes.ReleaseNotes) {
             ReleaseNotesContent(onBack = { navController.popBackStack() })
         }
+    }
+    val fallbackHint = SettingsSearchFocus.fallbackHint
+    androidx.compose.runtime.LaunchedEffect(fallbackHint?.first) {
+        if (fallbackHint != null) {
+            kotlinx.coroutines.delay(3600)
+            if (SettingsSearchFocus.fallbackHint?.first == fallbackHint.first) {
+                SettingsSearchFocus.clearFallbackHint()
+            }
+        }
+    }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = fallbackHint != null,
+        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it / 2 },
+        exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it / 2 },
+        modifier = Modifier
+            .align(androidx.compose.ui.Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 20.dp),
+    ) {
+        val hintText = fallbackHint?.second.orEmpty()
+        androidx.compose.material3.Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+            color = androidx.compose.material3.MaterialTheme.colorScheme.inverseSurface,
+            contentColor = androidx.compose.material3.MaterialTheme.colorScheme.inverseOnSurface,
+            shadowElevation = 6.dp,
+            onClick = { SettingsSearchFocus.clearFallbackHint() },
+        ) {
+            com.kingzcheung.xime.ui.i18n.Text(
+                text = hintText,
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
+    }
     }
     }
 }

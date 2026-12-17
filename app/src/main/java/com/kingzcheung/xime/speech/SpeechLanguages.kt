@@ -22,7 +22,7 @@ object SpeechLanguages {
         val alternatives = when (language) {
             InputLanguage.CHINESE -> listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.ZIPFORMER, SpeechModelCatalog.SENSEVOICE)
             InputLanguage.ENGLISH -> listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.SENSEVOICE)
-            InputLanguage.CANTONESE -> listOf(SpeechModelCatalog.SENSEVOICE)
+            InputLanguage.CANTONESE, InputLanguage.JAPANESE, InputLanguage.KOREAN -> listOf(SpeechModelCatalog.SENSEVOICE)
             else -> emptyList()
         }
         // A selected two-pass mode may already have a suitable multilingual second recognizer.

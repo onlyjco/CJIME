@@ -56,25 +56,25 @@ class WebDavTest {
 
     @Test fun `backup file name sorts by time`() {
         val a = WebDavBackup.fileName(java.util.Date(0))
-        assertTrue(a.startsWith("CJIME备份-") && a.endsWith(".zip"))
+        assertTrue(a.startsWith("CJ输入法备份-") && a.endsWith(".zip"))
         assertFalse(WebDavBackup.isAutoBackupName(a))
         val auto = WebDavBackup.autoFileName(java.util.Date(0))
-        assertTrue(auto.startsWith("CJIME自动备份-") && auto.endsWith(".zip"))
+        assertTrue(auto.startsWith("CJ输入法自动备份-") && auto.endsWith(".zip"))
         assertTrue(WebDavBackup.isAutoBackupName(auto))
     }
 
     @Test fun `selectAutoBackupsToDelete prunes oldest auto backups and never touches manual backups`() {
         val entries = listOf(
-            WebDavBackup.Entry("CJIME备份-2026-12-01-010000.zip", 100, 1000),
-            WebDavBackup.Entry("CJIME自动备份-2026-12-01-020000.zip", 100, 2000),
-            WebDavBackup.Entry("CJIME自动备份-2026-12-02-020000.zip", 100, 3000),
-            WebDavBackup.Entry("CJIME自动备份-2026-12-03-020000.zip", 100, 4000),
-            WebDavBackup.Entry("CJIME自动备份-2026-12-04-020000.zip", 100, 5000),
-            WebDavBackup.Entry("CJIME备份-2026-12-05-010000.zip", 100, 6000),
+            WebDavBackup.Entry("CJ输入法备份-2026-12-01-010000.zip", 100, 1000),
+            WebDavBackup.Entry("CJ输入法自动备份-2026-12-01-020000.zip", 100, 2000),
+            WebDavBackup.Entry("CJ输入法自动备份-2026-12-02-020000.zip", 100, 3000),
+            WebDavBackup.Entry("CJ输入法自动备份-2026-12-03-020000.zip", 100, 4000),
+            WebDavBackup.Entry("CJ输入法自动备份-2026-12-04-020000.zip", 100, 5000),
+            WebDavBackup.Entry("CJ输入法备份-2026-12-05-010000.zip", 100, 6000),
         )
         val toDelete = WebDavBackup.selectAutoBackupsToDelete(entries, keepCount = 2)
         assertEquals(
-            listOf("CJIME自动备份-2026-12-02-020000.zip", "CJIME自动备份-2026-12-01-020000.zip"),
+            listOf("CJ输入法自动备份-2026-12-02-020000.zip", "CJ输入法自动备份-2026-12-01-020000.zip"),
             toDelete.map { it.name },
         )
         assertTrue(WebDavBackup.selectAutoBackupsToDelete(entries, keepCount = 0).isEmpty())

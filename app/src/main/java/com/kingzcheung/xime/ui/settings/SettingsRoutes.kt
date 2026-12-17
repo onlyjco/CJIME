@@ -47,7 +47,10 @@ object SettingsRoutes {
     const val RimeFileBrowser = "rime_file_browser"
     const val KeyboardResize = "keyboard_resize"
     const val KeyTips = "key_tips"
+    const val FeatureHighlights = "feature_highlights"
+    const val SetupWizardPreview = "setup_wizard_preview"
     const val ExternalGlide = "external_glide"
     const val TypingStats = "typing_stats"
+    const val TypingMonthlyReport = "typing_monthly_report"
     const val Other = "other_settings"
 }

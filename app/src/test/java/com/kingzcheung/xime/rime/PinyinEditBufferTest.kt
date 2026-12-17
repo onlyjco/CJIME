@@ -175,4 +175,25 @@ class PinyinEditBufferTest {
         assertEquals(10, session.editOffset(formatted, 14))
         assertEquals(17, session.editOffset(formatted, 22))
     }
+
+    @Test
+    fun resolveMergedPreeditPrefixDropsPrefixWhenPreeditIsPurePinyinAfterSentenceEdit() {
+        // 局部改字确认后，C++ 返回纯拼音 preedit（不含中文前缀），此时不能把 confirmedText 拼回开头。
+        val (confirmed, prefix) = resolveMergedPreeditPrefix(
+            preedit = "wo'jin'dou'yin'le",
+            confirmed = 12,
+            prefix = "我进抖音了",
+        )
+        assertEquals(0, confirmed)
+        assertEquals("", prefix)
+
+        // 普通半句选字场景：preedit 以 confirmedText 开头，应保留前缀与已确认编码长度。
+        val (partialConfirmed, partialPrefix) = resolveMergedPreeditPrefix(
+            preedit = "我进dou'yin'le",
+            confirmed = 5,
+            prefix = "我进",
+        )
+        assertEquals(5, partialConfirmed)
+        assertEquals("我进", partialPrefix)
+    }
 }

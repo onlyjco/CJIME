@@ -173,6 +173,11 @@ internal class HardwareCandidateNavigation {
         return true
     }
 
+    /** 合并底条与独立浮窗互相切换时清掉旧容器测出的显示个数，避免分离后候选被旧步长截短。 */
+    fun clearShown() {
+        shown = null
+    }
+
     /** Latest row's count, for windows not measured yet (paging back into the previous page). */
     private fun estimate(): Int = shown?.count?.coerceIn(1, HARDWARE_PAGE_SIZE) ?: HARDWARE_PAGE_SIZE
 
@@ -239,6 +244,13 @@ internal class HardwareCandidateNavigation {
 
     fun selectedIndex(snapshot: HardwareCandidateSnapshot): Int? = focus
         ?.takeIf { it.source.sameSource(snapshot) && it.index in snapshot.words.indices }?.index
+
+    /** 左方向键跨窗口回退到上一组时，高亮落在上一组的最后一个候选，与右方向键逐个前进互为逆操作。 */
+    fun highlightTail(snapshot: HardwareCandidateSnapshot) {
+        if (snapshot.words.isNotEmpty()) {
+            focus = Focus(snapshot, snapshot.words.lastIndex)
+        }
+    }
 
     /** engineHasInput is read inside the input FIFO; null means the engine cannot safely be inspected. */
     fun decide(

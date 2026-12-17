@@ -18,6 +18,7 @@ import com.kingzcheung.xime.clipboard.submitClipboardDraft
 import com.kingzcheung.xime.service.QuickSendFormEditTextHolder
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.offset
@@ -250,6 +252,10 @@ fun KeyboardView(
     onFloatingLockPositioned: ((android.graphics.Rect?) -> Unit)? = null,
     /** 为上边沿超界贴纸在卡片顶部预留的透明高度（dp）。 */
     topOverhangDp: Int = 0,
+    /** 与外层系统抬高区共用的底部留白移光标滑轨状态；非空表示底部有系统留白区，空格正下方 8dp 间隙也同步无缝衔接。 */
+    sharedBottomLiftSliderState: BottomLiftSliderState? = null,
+    /** 系统底部留白高度（dp，仅用于判断系统高度下是否需要激活空格下方 8dp 无缝衔接带）。 */
+    systemBottomInsetDp: Int = 0,
 ) {
     if (onFloatingLockPositioned != null) {
         LaunchedEffect(onFloatingLockPositioned) { onFloatingLockPositioned(null) }
@@ -540,7 +546,7 @@ fun KeyboardView(
         ) 0.5f else 0.8f,
         LocalKeyCornerRadius provides customKeyStyle.resolveCornerRadius(null, kbKey.cornerRadius.dp),
         com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides customKeyStyle,
-        com.kingzcheung.xime.settings.LocalKeyCustomStyleDark provides state.isDarkTheme,
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleDark provides customKeyStyle.effectiveSkinDark(state.isDarkTheme),
         // 汉字按当前输入语言的写法画（见 inputTextLocaleTag）：注音按台湾字形（#371：大陆字形把 ㄧ 画成竖线），
         // 简体按大陆字形。系统字体没有那种字形时不变。
         androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.let { base ->
@@ -720,9 +726,16 @@ fun KeyboardView(
             horizontalOffsetPx = state.fixedOffsetX * resizeControlDensity.density,
             density = resizeControlDensity.density,
         )
-        // 只在进入调节、切模式或视口变化时创建事务。主题/透明度/偏好监听不能重置它。
-        val sessionKey = listOf(resizeActive, state.isFloatingMode, maxWidth, maxHeight, fixedBottomInsetDp,
-            state.keyboardBottomPaddingDp)
+        // 只在进入调节、切模式或视口变化时创建事务。主题/透明度/偏好监听不能重置它；
+        // 悬浮调节不依赖固定底栏 inset / bottomPadding，避免横屏游戏系统栏闪现重置正在拖动的矩形。
+        val sessionKey = listOf(
+            resizeActive,
+            state.isFloatingMode,
+            maxWidth,
+            maxHeight,
+            if (state.isFloatingMode) 0 else fixedBottomInsetDp,
+            if (state.isFloatingMode) 0 else state.keyboardBottomPaddingDp,
+        )
         val initialPreviewRect = remember(sessionKey) { seedPreviewRect }
         // 固定键盘刚进调节且全屏容器尚未扩窗完成前，继续保持原菜单栏遮挡底层按键；
         // 全屏高度就绪的同一帧同步隐藏菜单栏并呈现调节层（遮罩/边框/确认框），彻底消除裸键盘闪动与确认框慢半拍。
@@ -747,6 +760,7 @@ fun KeyboardView(
             previewPaddingDp.intValue else state.keyboardBottomPaddingDp
         // 调节键盘时底部留白在被拖动改高度，不当移光标区。
         val bottomLiftCursorOn = inputPreferences.bottomLiftCursor && !resizeActive && !state.isFloatingMode
+        val bottomLiftSliderState = sharedBottomLiftSliderState ?: remember { BottomLiftSliderState() }
         val bottomLiftIconColor = visuals.keyTextColor.copy(alpha = 0.78f)
         val bottomLiftActionsEnabled = !resizeActive && !previewLetterLayout
         val bottomLiftClearHandwriting = remember { arrayOfNulls<() -> Unit>(1) }
@@ -946,6 +960,10 @@ fun KeyboardView(
                 onVoiceSend = {
                     callbacks.onToolbarEditingAction?.invoke("send")
                         ?: callbacks.onKeyPress("enter", false)
+                },
+                onNewline = {
+                    callbacks.onToolbarEditingAction?.invoke("newline")
+                        ?: callbacks.onCommitText?.invoke("\n")
                 },
                 onCommitText = { text -> callbacks.onCommitText?.invoke(text) },
                 onVoiceStickyToggle = { callbacks.onVoiceStickyToggle?.invoke() },
@@ -1984,7 +2002,7 @@ fun KeyboardView(
                     }
                 })
             }
-            val settingsEntry = com.kingzcheung.xime.ui.settings.menuSettingsEntry(item)
+            val settingsEntry = com.kingzcheung.xime.ui.settings.menuSettingsEntry(item, state.inputProfile.layout.kind)
             val openSettings: (() -> Unit)? = settingsEntry?.let { entry -> {
                 toolbarFeedback()
                 com.kingzcheung.xime.ui.settings.SettingsSearchFocus.open(entry)
@@ -2709,8 +2727,8 @@ fun KeyboardView(
                 candidatePageExpanded = candidatePageExpanded,
                 strokeFilterLabel = if (strokeActive) candidateStrokeLabel(strokeCode) else "",
                 commentsAreGlosses = glossChinese && CandidateGlossary.isLoaded,
-                showNumberLabels = hardwareKeyboardConnected && !state.isAsciiMode && cs.pendingEnglishText.isEmpty() &&
-                    !showHandwritingCandidates && !expandedDataMode,
+                // 展开屏幕键盘时与普通触控键盘保持完全一致，不显示 1234 编号（同时保留首候选拖选局部改词能力）。
+                showNumberLabels = false,
                 isFloatingMode = state.isFloatingMode,
                 isRadicalLookupMode = state.isRadicalLookupMode,
                 isVoiceSticky = state.voiceSticky,
@@ -2728,6 +2746,7 @@ fun KeyboardView(
                     preeditBackgroundColor = visuals.neutralInputBgColor,
                     preserveTextColor = visuals.customPalette.candidateTextArgb != null,
                     preserveSelectedTextColor = visuals.customPalette.candidateSelectedTextArgb != null,
+                    diffHighlightColor = visuals.accentColor,
                 ),
                 callbacks = CandidateBarCallbacks(
                     onToggleAuxCode = callbacks.undo.onToggleAuxCode?.let { toggle ->
@@ -3119,10 +3138,6 @@ fun KeyboardView(
                         (cs.candidates.size - visibleBarCandidates.size) > 16 ||
                         (visibleAssociations.size - barAssociationCount) > 16
                 }
-                CompositionLocalProvider(
-                    LocalFunctionKeyColors provides KeyboardKeyColors(visuals.neutralUiPalette.function, visuals.neutralUiPalette.functionText),
-                    LocalEnterKeyColors provides KeyboardKeyColors(visuals.neutralUiPalette.enter, visuals.neutralUiPalette.functionText),
-                ) {
                 CandidatePage(
                     state = CandidatePageState(
                         candidates = sentenceEdit?.let {
@@ -3142,7 +3157,8 @@ fun KeyboardView(
                         onStrokeInk = ::updateCandidateStrokeInk,
                         backgroundColor = visuals.keyboardBgColor,
                         textColor = visuals.candidateTextColor,
-                        keyBackgroundColor = visuals.neutralInputBgColor,
+                        keyBackgroundColor = visuals.keyBgColor,
+                        keyTextColor = visuals.keyTextColor,
                         bottomPaddingDp = 0,
                         singleCharFilter = singleCharFilter,
                         railSymbols = if (sentenceEdit != null || canChooseSyllable && activeEncoding.hasMultiLetterKeys) emptyList() else customRailSymbols?.takeIf { it.isNotEmpty() },
@@ -3152,7 +3168,7 @@ fun KeyboardView(
                         railSelectedPinyinIndex = if (sentenceEdit != null) sentenceOptions.indexOfFirst { it.selected } else railSelectedPinyinIndex,
                         railLockedPinyin = if (sentenceEdit != null) sentenceSelected.lastOrNull()?.pinyin
                             else if (!isT9Layout) syllableChoices?.lastChosenPinyin else null,
-                        railAccentColor = visuals.candidateAccentColor,
+                        railAccentColor = visuals.accentColor,
                         enterKeyText = if (sentenceEdit?.let { owner ->
                                 sentenceConfirmed.isEmpty() &&
                                     sentenceCode == owner.originalCode &&
@@ -3368,7 +3384,6 @@ fun KeyboardView(
                     onHapticFeedback = onHapticFeedback,
                     modifier = visuals.panelMaterial.fillMaxSize()
                 )
-                }
             }
             val spaceStrokeController = remember(candidatePageExpanded, state.isAsciiMode, showHandwritingCandidates, strokeTable, state.inputSessionId, state.currentSchemaId, inputPreferences.spaceStrokeFilter) {
                 SpaceStrokeController(
@@ -3877,8 +3892,10 @@ fun KeyboardView(
 
         KeyboardStatusOverlays(
             voiceNotice = state.voiceNotice,
+            onDismissVoiceNotice = callbacks.onDismissVoiceNotice,
             forgetUndoMessage = state.forgetUndoMessage,
             onUndoForget = callbacks.onUndoForget,
+            onDismissForgetUndo = callbacks.onDismissForgetUndo,
             schemePreparing = state.schemePreparing,
             rejectedCommitText = state.rejectedCommitText,
             isDeploying = state.isDeploying,
@@ -3961,6 +3978,23 @@ fun KeyboardView(
                 )
             }
         }
+        // 空格正下方 8dp 底缘间隙无缝并入底部留白移光标区（仅在底部存在留白或系统抬高区、且非覆盖层/手写态激活）
+        val topGapButtonsVisible = inputPreferences.bottomLiftActions &&
+            renderedBottomPaddingDp >= BOTTOM_LIFT_ACTION_BUTTON_MIN_HEIGHT_DP
+        val topGapHandwriting = underlyingPage is KeyboardPage.Main && underlyingPage.type == MainType.HANDWRITING
+        if (bottomLiftCursorOn && !effectiveOverlayVisible && !topGapHandwriting &&
+            (renderedBottomPaddingDp > 0 || systemBottomInsetDp > 0)
+        ) {
+            BottomLiftTopGapTouchStrip(
+                cursorEnabled = true,
+                cursorLongPressSelectEnabled = inputPreferences.bottomLiftCursorLongPressSelect,
+                showActionButtons = topGapButtonsVisible,
+                sliderState = bottomLiftSliderState,
+                onCursorMove = callbacks.onCursorMove,
+                onLongPressSelectTriggered = callbacks.onBottomLiftDragSelectHaptic,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
         }
         val bottomLiftClipboardPanel = LocalClipboardPanelExpansion.current
         Box(
@@ -4003,6 +4037,7 @@ fun KeyboardView(
                 },
                 onLeftButtonBounds = { bounds -> if (hints.bottomLiftLeftBounds != bounds) hints.bottomLiftLeftBounds = bounds },
                 onRightButtonBounds = { bounds -> if (hints.bottomLiftRightBounds != bounds) hints.bottomLiftRightBounds = bounds },
+                sliderState = bottomLiftSliderState,
             )
         }
         }
@@ -4319,11 +4354,8 @@ private fun VoiceMainKeyboardSection(
 }
 
 @Composable
-internal fun androidx.compose.foundation.layout.BoxScope.KeyboardForgetUndoLayer(
-    message: String,
-    keyTextColor: Color,
-    keyboardBgColor: Color,
-    onUndo: (() -> Unit)?,
+internal fun androidx.compose.foundation.layout.BoxScope.KeyboardTopFloatingNoticePopup(
+    content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
     val gapPx = with(density) { 8.dp.roundToPx() }
@@ -4353,34 +4385,117 @@ internal fun androidx.compose.foundation.layout.BoxScope.KeyboardForgetUndoLayer
                 clippingEnabled = false,
             ),
         ) {
-            val pillShape = RoundedCornerShape(12.dp)
-            Row(
-                Modifier
-                    .widthIn(max = 360.dp)
-                    .background(keyboardBgColor.copy(alpha = 0.68f), pillShape)
-                    .border(0.5.dp, keyTextColor.copy(alpha = 0.14f), pillShape)
-                    .padding(start = 12.dp)
-                    .testTag("forget-undo"),
-                verticalAlignment = Alignment.CenterVertically,
+            content()
+        }
+    }
+}
+
+/** 顶部悬浮提示胶囊水平滑动超过该阈值即收起，不足则平滑弹回原位。 */
+private const val TOP_NOTICE_SWIPE_DISMISS_DP = 48
+
+@Composable
+private fun KeyboardTopNoticePill(
+    message: String,
+    keyTextColor: Color,
+    keyboardBgColor: Color,
+    tag: String,
+    actionLabel: String? = null,
+    actionTag: String? = null,
+    onAction: (() -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null,
+) {
+    val pillShape = RoundedCornerShape(12.dp)
+    val swipeScope = rememberCoroutineScope()
+    val dismissOnSwipe by rememberUpdatedState(onDismiss)
+    val dismissAtPx = with(LocalDensity.current) { TOP_NOTICE_SWIPE_DISMISS_DP.dp.toPx() }
+    var swipeOffsetPx by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    LaunchedEffect(message) { settleJob?.cancel(); swipeOffsetPx = 0f }
+    Row(
+        Modifier
+            .widthIn(max = 360.dp)
+            .graphicsLayer { translationX = swipeOffsetPx }
+            .background(keyboardBgColor.copy(alpha = 0.68f), pillShape)
+            .border(0.5.dp, keyTextColor.copy(alpha = 0.14f), pillShape)
+            .then(
+                if (onDismiss == null) Modifier else Modifier.pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { settleJob?.cancel() },
+                        onDragCancel = {
+                            settleJob = swipeScope.launch {
+                                animate(swipeOffsetPx, 0f, animationSpec = com.kingzcheung.xime.ui.theme.CyMotion.move()) { value, _ ->
+                                    swipeOffsetPx = value
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            if (kotlin.math.abs(swipeOffsetPx) >= dismissAtPx) {
+                                dismissOnSwipe?.invoke()
+                            } else {
+                                settleJob = swipeScope.launch {
+                                    animate(swipeOffsetPx, 0f, animationSpec = com.kingzcheung.xime.ui.theme.CyMotion.move()) { value, _ ->
+                                        swipeOffsetPx = value
+                                    }
+                                }
+                            }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            swipeOffsetPx += dragAmount
+                        },
+                    )
+                },
+            )
+            .padding(
+                start = 12.dp,
+                end = if (actionLabel != null && onAction != null) 0.dp else 12.dp,
+                top = if (actionLabel != null && onAction != null) 0.dp else 8.dp,
+                bottom = if (actionLabel != null && onAction != null) 0.dp else 8.dp,
+            )
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(message, color = keyTextColor, fontSize = 13.sp, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
+        if (actionLabel != null && onAction != null) {
+            androidx.compose.material3.TextButton(
+                onClick = onAction,
+                modifier = if (actionTag != null) Modifier.testTag(actionTag) else Modifier,
             ) {
-                Text(message, color = keyTextColor, fontSize = 13.sp, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
-                if (onUndo != null) {
-                    androidx.compose.material3.TextButton(onClick = onUndo, modifier = Modifier.testTag("forget-undo-action")) {
-                        Text("撤销", color = keyTextColor, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    }
-                } else {
-                    Spacer(Modifier.width(12.dp))
-                }
+                Text(actionLabel, color = keyTextColor, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
             }
         }
     }
 }
 
 @Composable
+internal fun androidx.compose.foundation.layout.BoxScope.KeyboardForgetUndoLayer(
+    message: String,
+    keyTextColor: Color,
+    keyboardBgColor: Color,
+    onUndo: (() -> Unit)?,
+    onDismiss: (() -> Unit)? = null,
+) {
+    KeyboardTopFloatingNoticePopup {
+        KeyboardTopNoticePill(
+            message = message,
+            keyTextColor = keyTextColor,
+            keyboardBgColor = keyboardBgColor,
+            tag = "forget-undo",
+            actionLabel = if (onUndo != null) "撤销" else null,
+            actionTag = "forget-undo-action",
+            onAction = onUndo,
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+@Composable
 private fun KeyboardStatusOverlays(
     voiceNotice: String?,
+    onDismissVoiceNotice: (() -> Unit)?,
     forgetUndoMessage: String?,
     onUndoForget: (() -> Unit)?,
+    onDismissForgetUndo: (() -> Unit)?,
     schemePreparing: String?,
     rejectedCommitText: String?,
     isDeploying: Boolean,
@@ -4394,23 +4509,35 @@ private fun KeyboardStatusOverlays(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier) {
-        voiceNotice?.let { notice ->
-            Box(Modifier.matchParentSize().zIndex(21f), contentAlignment = Alignment.TopCenter) {
-                Text(
-                    notice,
-                    color = keyTextColor,
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    modifier = Modifier.padding(8.dp)
-                        .background(keyboardBgColor.copy(alpha = 0.95f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .testTag("voice-notice"),
-                )
+        if (voiceNotice != null || forgetUndoMessage != null) {
+            KeyboardTopFloatingNoticePopup {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    voiceNotice?.let { notice ->
+                        KeyboardTopNoticePill(
+                            message = notice,
+                            keyTextColor = keyTextColor,
+                            keyboardBgColor = keyboardBgColor,
+                            tag = "voice-notice",
+                            onDismiss = onDismissVoiceNotice,
+                        )
+                    }
+                    forgetUndoMessage?.let { message ->
+                        KeyboardTopNoticePill(
+                            message = message,
+                            keyTextColor = keyTextColor,
+                            keyboardBgColor = keyboardBgColor,
+                            tag = "forget-undo",
+                            actionLabel = if (onUndoForget != null) "撤销" else null,
+                            actionTag = "forget-undo-action",
+                            onAction = onUndoForget,
+                            onDismiss = onDismissForgetUndo,
+                        )
+                    }
+                }
             }
-        }
-
-        forgetUndoMessage?.let { message ->
-            KeyboardForgetUndoLayer(message, keyTextColor, keyboardBgColor, onUndoForget)
         }
 
         schemePreparing?.let { name ->
@@ -4847,6 +4974,7 @@ private fun KeyboardBottomLiftSection(
     onResetDarkMode: () -> Unit,
     onLeftButtonBounds: (Rect) -> Unit,
     onRightButtonBounds: (Rect) -> Unit,
+    sliderState: BottomLiftSliderState,
 ) {
     fun isBottomLiftActionActive(action: BottomLiftAction): Boolean = when (action) {
         BottomLiftAction.CLIPBOARD -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
@@ -4885,6 +5013,7 @@ private fun KeyboardBottomLiftSection(
         onResetDarkMode = onResetDarkMode,
         onLeftButtonBounds = onLeftButtonBounds,
         onRightButtonBounds = onRightButtonBounds,
+        sliderState = sliderState,
     )
 }
 

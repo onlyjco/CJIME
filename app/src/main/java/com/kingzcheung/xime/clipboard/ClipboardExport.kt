@@ -34,7 +34,7 @@ internal object ClipboardExport {
             .sortedWith(compareByDescending<ClipboardItem> { it.isPinned }.thenByDescending { it.timestamp })
 
     fun fileName(format: ClipboardExportFormat, now: Long): String =
-        "CJIME剪贴板-${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(now))}.${format.extension}"
+        "CJ输入法剪贴板-${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(now))}.${format.extension}"
 
     /** [groupOf]: the name of the clipboard group a record is in, null when it is in none. */
     fun write(
@@ -56,9 +56,9 @@ internal object ClipboardExport {
             ClipboardExportFormat.MD -> {
                 val totalCount = items.size + favorites.size
                 val titleNote = if (favorites.isNotEmpty()) {
-                    "# CJIME 剪贴板与常用语（${time(now)} 导出，剪贴板 ${items.size} 条，常用语 ${favorites.size} 条）\n"
+                    "# CJ输入法 剪贴板与常用语（${time(now)} 导出，剪贴板 ${items.size} 条，常用语 ${favorites.size} 条）\n"
                 } else {
-                    "# CJIME 剪贴板（${time(now)} 导出，${totalCount} 条）\n"
+                    "# CJ输入法 剪贴板（${time(now)} 导出，${totalCount} 条）\n"
                 }
                 out.write(titleNote)
                 if (favorites.isNotEmpty()) {

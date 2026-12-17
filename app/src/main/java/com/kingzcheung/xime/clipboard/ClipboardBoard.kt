@@ -51,15 +51,48 @@ private val addressPattern = Regex(
         "|(?:[路街巷弄道]|大道|胡同|小区|大厦|园区)[^\\r\\n，。,；;！？!?：:（）()]{0,12}(?:\\d+号|(?:\\d+|[A-Za-z])[栋幢座单元楼室层])",
 )
 
+private const val EMAIL_LOCAL_CHARS = 64
+private const val EMAIL_DOMAIN_CHARS = 255
+private const val EMAIL_AT_LIMIT = 64
+
+/** 按 @ 前后窗口匹配邮箱，避免超长无 @ 文本（如 base64/长日志）在主线程触发平方级回溯卡死。 */
+internal fun containsEmail(text: String): Boolean {
+    var at = text.indexOf('@')
+    var checked = 0
+    while (at >= 0 && checked < EMAIL_AT_LIMIT) {
+        val window = text.substring(maxOf(0, at - EMAIL_LOCAL_CHARS), minOf(text.length, at + 1 + EMAIL_DOMAIN_CHARS))
+        if (emailPattern.containsMatchIn(window)) return true
+        at = text.indexOf('@', at + 1)
+        checked++
+    }
+    return false
+}
+
+/** 把每个 @ 前后小窗口里的邮箱替换为空格，供链接与电话分类线性去噪。 */
+private fun blankEmails(text: String): String {
+    if (text.indexOf('@') < 0) return text
+    val out = StringBuilder(text)
+    var at = text.indexOf('@')
+    var checked = 0
+    while (at >= 0 && checked < EMAIL_AT_LIMIT) {
+        val from = maxOf(0, at - EMAIL_LOCAL_CHARS)
+        val window = text.substring(from, minOf(text.length, at + 1 + EMAIL_DOMAIN_CHARS))
+        for (m in emailPattern.findAll(window)) for (i in m.range) out.setCharAt(from + i, ' ')
+        at = text.indexOf('@', at + 1)
+        checked++
+    }
+    return out.toString()
+}
+
 private fun matchesClipboardLink(text: String): Boolean {
     if (explicitLinkPattern.containsMatchIn(text)) return true
-    val withoutEmails = emailPattern.replace(text, " ")
+    val withoutEmails = blankEmails(text)
     return bareLinkPattern.containsMatchIn(withoutEmails)
 }
 
 private fun matchesClipboardPhone(text: String): Boolean {
     val cleaned = bareLinkPattern.replace(
-        explicitLinkPattern.replace(emailPattern.replace(text, " "), " "),
+        explicitLinkPattern.replace(blankEmails(text), " "),
         " ",
     )
     return phonePatterns.any { pattern ->
@@ -80,7 +113,7 @@ internal fun clipboardMatches(card: ClipboardCard, filter: ClipboardFilter): Boo
     return when (filter) {
         ClipboardFilter.TEXT -> true
         ClipboardFilter.LINK -> matchesClipboardLink(text)
-        ClipboardFilter.EMAIL -> emailPattern.containsMatchIn(text)
+        ClipboardFilter.EMAIL -> containsEmail(text)
         ClipboardFilter.ADDRESS -> addressPattern.containsMatchIn(text)
         ClipboardFilter.PHONE -> matchesClipboardPhone(text)
         else -> false

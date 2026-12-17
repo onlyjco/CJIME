@@ -68,80 +68,91 @@ fun HandwritingSettingsContent(
                 .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + LocalKeyboardPreviewInset.current),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            SettingsSection(title = "手写", content = {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(Modifier.settingsSearchAnchor("手写停顿识别", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("手写停顿识别：${"%.1f".format(settings.handwritingPauseSeconds)} 秒")
-                        Text("停笔这么久后开始识别", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Slider(
-                            value = settings.handwritingPauseSeconds,
-                            modifier = Modifier.testTag("handwriting-pause-slider"),
-                            onValueChange = { settings = settings.copy(handwritingPauseSeconds = normalizeHandwritingPause(it)) },
-                            onValueChangeFinished = {
-                                val target = settings.handwritingPauseSeconds
-                                settings = KeyboardInputPreferences.update(context) { copy(handwritingPauseSeconds = target) }
-                            },
-                            valueRange = 0.1f..2.5f,
-                            steps = 23,
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    Row(Modifier.settingsSearchAnchor("手写边写边识别", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("手写边写边识别", style = MaterialTheme.typography.titleSmall)
-                            Text("每写一笔就识别，不用等停顿", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.HANDWRITING_LIVE)
-                        }
-                        Switch(
-                            checked = settings.handwritingRecognizeWhileWriting,
-                            colors = settingsSwitchColors(),
-                            modifier = Modifier.testTag("handwriting-recognize-while-writing"),
-                            onCheckedChange = {
-                                settings = KeyboardInputPreferences.update(context) { copy(handwritingRecognizeWhileWriting = it) }
-                            },
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    Column(Modifier.settingsSearchAnchor("手写公式两边的标记", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("手写公式两边的标记", style = MaterialTheme.typography.titleSmall)
-                        Text("公式上屏时两边加的标记", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        val formulaReady = remember { com.kingzcheung.xime.handwriting.FormulaRecognizer.isAvailable(context) }
-                        if (!formulaReady) {
-                            SettingsJumpText(
-                                "下载公式手写模型后可用，见「手写 › 已安装的手写模型」。",
-                                jumps = listOf("手写 › 已安装的手写模型"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        FormulaDelimiter.entries.forEach { option ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { settings = KeyboardInputPreferences.update(context) { copy(formulaDelimiter = option) } }
-                                    .padding(vertical = 4.dp)
-                                    .testTag("formula-delimiter:${option.name}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = settings.formulaDelimiter == option,
-                                    onClick = { settings = KeyboardInputPreferences.update(context) { copy(formulaDelimiter = option) } },
-                                )
-                                Text(option.label)
-                            }
-                        }
-                    }
-                }
-            })
-            SettingsSection(title = "手写模型", content = {
-                SettingsItem(
-                    Icons.TwoTone.Inventory,
-                    "已安装的手写模型",
-                    "切换或删除手写模型",
-                    onClick = onOpenModels,
-                    showArrow = true,
-                )
-            })
+            HandwritingSettingsBody(onOpenModels = onOpenModels)
         }
     }
+}
+
+/** 可复用的手写设置主体：独立手写页与「主键盘按键区 › 布局 › 手写」共用。 */
+@Composable
+internal fun HandwritingSettingsBody(
+    onOpenModels: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val saved = rememberKeyboardInputPreferences()
+    var settings by remember(saved) { mutableStateOf(saved) }
+    SettingsSection(title = "手写", content = {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.settingsSearchAnchor("手写停顿识别", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("手写停顿识别：${"%.1f".format(settings.handwritingPauseSeconds)} 秒")
+                Text("停笔这么久后开始识别", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Slider(
+                    value = settings.handwritingPauseSeconds,
+                    modifier = Modifier.testTag("handwriting-pause-slider"),
+                    onValueChange = { settings = settings.copy(handwritingPauseSeconds = normalizeHandwritingPause(it)) },
+                    onValueChangeFinished = {
+                        val target = settings.handwritingPauseSeconds
+                        settings = KeyboardInputPreferences.update(context) { copy(handwritingPauseSeconds = target) }
+                    },
+                    valueRange = 0.1f..2.5f,
+                    steps = 23,
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Row(Modifier.settingsSearchAnchor("手写边写边识别", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("手写边写边识别", style = MaterialTheme.typography.titleSmall)
+                    Text("每写一笔就识别，不用等停顿", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.HANDWRITING_LIVE)
+                }
+                Switch(
+                    checked = settings.handwritingRecognizeWhileWriting,
+                    colors = settingsSwitchColors(),
+                    modifier = Modifier.testTag("handwriting-recognize-while-writing"),
+                    onCheckedChange = {
+                        settings = KeyboardInputPreferences.update(context) { copy(handwritingRecognizeWhileWriting = it) }
+                    },
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Column(Modifier.settingsSearchAnchor("手写公式两边的标记", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("手写公式两边的标记", style = MaterialTheme.typography.titleSmall)
+                Text("公式上屏时两边加的标记", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val formulaReady = remember { com.kingzcheung.xime.handwriting.FormulaRecognizer.isAvailable(context) }
+                if (!formulaReady) {
+                    SettingsJumpText(
+                        "下载公式手写模型后可用，见「手写 › 已安装的手写模型」。",
+                        jumps = listOf("手写 › 已安装的手写模型"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                FormulaDelimiter.entries.forEach { option ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { settings = KeyboardInputPreferences.update(context) { copy(formulaDelimiter = option) } }
+                            .padding(vertical = 4.dp)
+                            .testTag("formula-delimiter:${option.name}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = settings.formulaDelimiter == option,
+                            onClick = { settings = KeyboardInputPreferences.update(context) { copy(formulaDelimiter = option) } },
+                        )
+                        Text(option.label)
+                    }
+                }
+            }
+        }
+    })
+    SettingsSection(title = "手写模型", content = {
+        SettingsItem(
+            Icons.TwoTone.Inventory,
+            "已安装的手写模型",
+            "切换或删除手写模型",
+            onClick = onOpenModels,
+            showArrow = true,
+        )
+    })
 }

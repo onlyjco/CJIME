@@ -26,7 +26,9 @@ class HardwareCandidatePresentationTest {
             associationCandidates = listOf("test", "testing", "tests")), true)
         assertEquals(listOf("tes", "test", "testing", "tests"), result.words)
         assertTrue(result.association)
-        assertTrue(result.standaloneWords.isEmpty())
+        assertTrue(result.activeEnglish)
+        assertEquals(result.words, result.standaloneWords)
+        assertEquals(result.words, result.windowWords())
         assertFalse(result.hasNextPage)
     }
     @Test fun idleEnglishNeverExposesStaleChinesePagesOrClipboard() {
@@ -49,26 +51,56 @@ class HardwareCandidatePresentationTest {
         assertEquals(listOf("jing jiu"), result.comments)
     }
 
-    @Test fun chineseSuggestionsStayInTheToolbarAndDoNotCreateACaretWindow() {
+    @Test fun chineseSuggestionsFollowFloatingCandidateWindowLayout() {
         val result = hardwareCandidatePresentation(CandidateState(
             associationCandidates = listOf("你好", "世界", "朋友")), false)
         assertEquals(listOf("你好", "世界", "朋友"), result.words)
         assertTrue(result.association)
-        assertTrue(result.standaloneWords.isEmpty())
-    }
-
-    @Test fun associationJoinsTheCandidateWindowOnlyWhenTheOptionIsOn() {
-        val result = hardwareCandidatePresentation(CandidateState(
-            associationCandidates = listOf("你好", "世界", "朋友")), false)
-        assertTrue(result.windowWords(associationInWindow = false).isEmpty())
-        assertEquals(listOf("你好", "世界", "朋友"), result.windowWords(associationInWindow = true))
+        assertEquals(listOf("你好", "世界", "朋友"), result.standaloneWords)
+        assertEquals(listOf("你好", "世界", "朋友"), result.windowWords())
         val composing = hardwareCandidatePresentation(CandidateState(candidates = listOf("敬酒"), inputText = "jingjiu"), false)
-        assertEquals(composing.words, composing.windowWords(associationInWindow = false))
-        assertEquals(composing.words, composing.windowWords(associationInWindow = true))
+        assertEquals(composing.words, composing.windowWords())
     }
 
     @Test fun horizontalSuggestionsIncludeTenSelectableWordsRatherThanThree() {
         val words = (1..20).map { "词$it" }
         assertEquals(words.take(10), hardwareCandidatePresentation(CandidateState(associationCandidates = words), false).words)
+    }
+
+    @Test fun englishFirstLetterPendingDoesNotFlashSingleRawLetter() {
+        val pendingFirst = CandidateState(
+            pendingEnglishText = "w",
+            associationCandidates = emptyList(),
+            englishFirstCompletionPending = true,
+        )
+        assertTrue(hardwareCandidatePresentation(pendingFirst, english = true).words.isEmpty())
+    }
+
+    @Test fun stabilizeHardwareEnglishHoldsPreviousListDuringUpdatingToPreventFlicker() {
+        val prev = HardwareCandidatePresentation(listOf("w", "with", "was", "we"), association = true)
+        val updatingState = CandidateState(
+            pendingEnglishText = "wo",
+            associationCandidates = listOf("with", "was", "we"),
+            englishCompletionUpdating = true,
+        )
+        val rawUpdating = hardwareCandidatePresentation(updatingState, english = true)
+        assertEquals(prev, stabilizeHardwareEnglishPresentation(rawUpdating, prev, updatingState, english = true))
+
+        val settledState = CandidateState(
+            pendingEnglishText = "wo",
+            associationCandidates = listOf("work", "would", "world"),
+            englishCompletionUpdating = false,
+        )
+        val rawSettled = hardwareCandidatePresentation(settledState, english = true)
+        assertEquals(listOf("wo", "work", "would", "world"),
+            stabilizeHardwareEnglishPresentation(rawSettled, prev, settledState, english = true).words)
+    }
+
+    @Test fun staleEnglishSelectionEchoIsRecognizedDuringFastTyping() {
+        assertTrue(isStaleEnglishSelectionEcho("w", "wo", oldSelStart = 0, newSelStart = 1, newSelEnd = 1))
+        assertTrue(isStaleEnglishSelectionEcho("hello wo", "woo", oldSelStart = 7, newSelStart = 8, newSelEnd = 8))
+        assertFalse(isStaleEnglishSelectionEcho("hello", "woo", oldSelStart = 5, newSelStart = 5, newSelEnd = 5))
+        assertFalse(isStaleEnglishSelectionEcho("w", "wo", oldSelStart = 2, newSelStart = 1, newSelEnd = 1))
+        assertFalse(isStaleEnglishSelectionEcho("w", "wo", oldSelStart = 0, newSelStart = 1, newSelEnd = 2))
     }
 }

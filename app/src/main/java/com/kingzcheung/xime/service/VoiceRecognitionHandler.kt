@@ -182,6 +182,8 @@ class VoiceRecognitionHandler(
         lastToolbarFinal = ""
         lastPartialText = ""
         confirmedComposingText = ""
+        composingCaretEnd = null
+        composingDetachedByCaret = false
         ownedCommittedPrefix = ""
         ownedDictationStartCursor = null
         recentDictation = ""
@@ -378,11 +380,17 @@ class VoiceRecognitionHandler(
         mainHandler.removeCallbacks(finishTimeoutRunnable)
         lastPartialText = ""
         confirmedComposingText = ""
+        composingCaretEnd = null
+        composingDetachedByCaret = false
         ownedCommittedPrefix = ""
         ownedDictationStartCursor = null
         committedTextInCurrentSession = false
         localReceipt = null
     }
+
+    /** 普通 composing 模式下最近一次确认写入后的光标位置与脱离标记（用户移走光标后不再往新位置塞本句残尾）。 */
+    private var composingCaretEnd: Int? = null
+    private var composingDetachedByCaret: Boolean = false
 
     /** 说话开始时的光标位置（读不到为 null），上滑取消时用来算这次写进了多少字。 */
     private var voiceStartCursor: Int? = null
@@ -722,6 +730,8 @@ class VoiceRecognitionHandler(
             // 终端里临时结果没写进去，或宿主拒绝了 partial composing：按已确认组合区文本决定增量还是整句提交。
             commitFinal(ic, cleanText, if (TerminalEditor.active) "" else confirmedComposingText)
         }
+        composingCaretEnd = null
+        composingDetachedByCaret = false
         lastPartialText = ""
 
         if (!wasFinishing) {
@@ -756,6 +766,19 @@ class VoiceRecognitionHandler(
     // 增量语音模式：基于已确认写入的组合区文本 [confirmedPartial] 提交最终结果；
     // 校验宿主返回值，对不可读宿主改用 commitText 原子替换组合区而绝不盲目 deleteSurroundingText。
     private fun commitFinal(ic: InputConnection, finalText: String, confirmedPartial: String) {
+        val liveCaret = cursorOf(ic)
+        val movedAway = composingDetachedByCaret ||
+            (confirmedPartial.isNotEmpty() && composingCaretEnd != null && liveCaret != null && liveCaret != composingCaretEnd)
+        if (movedAway) {
+            // 用户在整句未出完时移走了光标：保留已写出前缀在原地，放弃本句残尾，不再插进新光标位。
+            ic.finishComposingText()
+            confirmedComposingText = ""
+            composingCaretEnd = null
+            composingDetachedByCaret = true
+            lastWriteOutcome = VoiceWriteOutcome.SKIPPED
+            localReceipt = null
+            return
+        }
         if (confirmedPartial.isEmpty() && finalText.isNotEmpty()) {
             applyBeforeHostVoiceWrite(ic, finalText)
         }
@@ -882,10 +905,10 @@ class VoiceRecognitionHandler(
                 localReceipt = localReceipt?.copy(inputSessionId = getState().inputSessionId)
             }
             VoiceWriteOutcome.REJECTED, VoiceWriteOutcome.SKIPPED -> {
-                // 本次写入被宿主拒绝、所有权丢失或因选区/不可读跳过：立即撤销旧回执，绝不误发非语音正文。
+                // 本次写入被宿主拒绝、所有权丢失或因选区/不可读/移走光标跳过：立即撤销旧回执，绝不误发非语音正文。
                 lastWriteOutcome = outcome
                 localReceipt = null
-                if (fullText.isNotBlank()) {
+                if (fullText.isNotBlank() && !toolbarText.isCaretDetached) {
                     lastUncommittedFinalText = fullText
                     if (isFinal) onUncommittedFinalText(fullText)
                 }
@@ -914,6 +937,8 @@ class VoiceRecognitionHandler(
         } else if (lastPartialText.isNotEmpty() || confirmedComposingText.isNotEmpty()) {
             lastPartialText = ""
             confirmedComposingText = ""
+            composingCaretEnd = null
+            composingDetachedByCaret = false
         }
     }
 
@@ -1006,16 +1031,29 @@ class VoiceRecognitionHandler(
             if (toolbarSession) {
                 updateToolbarText(ic, cleanText)
             } else if (!TerminalEditor.active) {
-                // 终端收到组合区文字就直接发出去，之后每次改写都会再发一遍：临时结果只显示在键盘上。
-                if (cleanText.isNotEmpty()) {
-                    applyBeforeHostVoiceWrite(ic, cleanText)
-                }
-                val accepted = ic.setComposingText(cleanText, 1)
-                if (accepted) {
-                    confirmedComposingText = cleanText
-                    onComposingWritten()
+                val liveCaret = cursorOf(ic)
+                val movedAway = composingDetachedByCaret ||
+                    (confirmedComposingText.isNotEmpty() && composingCaretEnd != null && liveCaret != null && liveCaret != composingCaretEnd)
+                if (movedAway) {
+                    composingDetachedByCaret = true
+                    composingCaretEnd = null
+                    confirmedComposingText = ""
+                    localReceipt = null
+                    lastWriteOutcome = VoiceWriteOutcome.SKIPPED
+                    ic.finishComposingText()
                 } else {
-                    lastWriteOutcome = VoiceWriteOutcome.REJECTED
+                    // 终端收到组合区文字就直接发出去，之后每次改写都会再发一遍：临时结果只显示在键盘上。
+                    if (cleanText.isNotEmpty()) {
+                        applyBeforeHostVoiceWrite(ic, cleanText)
+                    }
+                    val accepted = ic.setComposingText(cleanText, 1)
+                    if (accepted) {
+                        confirmedComposingText = cleanText
+                        composingCaretEnd = cursorOf(ic)
+                        onComposingWritten()
+                    } else {
+                        lastWriteOutcome = VoiceWriteOutcome.REJECTED
+                    }
                 }
             }
         }
@@ -1031,9 +1069,24 @@ class VoiceRecognitionHandler(
             suppressDuplicateFinal = false
             sessionAbandoned = false
         }
-        // 收尾等待最终结果期间，引擎 stop 产生的 IDLE 不覆盖"正在识别..."显示
+        // 流式工具栏/语音球会话松手后已经结束 UI 且本句文字已写入输入框时，
+        // 不再把后端 stop() 异步抛出的收尾 PROCESSING 写回 UI，避免字已识别完却仍弹出「识别中...」。
+        // 批处理模型（尚未写入任何文字）仍照常显示「识别中...」。
+        if (toolbarSession && finishing && state == RecognitionState.PROCESSING &&
+            committedTextInCurrentSession && !getState().isVoiceMode
+        ) {
+            return
+        }
+        // 收尾等待最终结果期间，引擎 stop 产生的 IDLE 不覆盖"正在识别..."显示；
+        // 但本地引擎在同步 stop() 完成并回到 IDLE 时若已无待定稿新字，立即收尾而不空等 8.5s 超时。
         if (finishing && state == RecognitionState.IDLE) {
-            // 本地（包括空结果）都会发 final；在线 IDLE 可能先于 WebSocket final。
+            if (toolbarSession && committedTextInCurrentSession && lastPartialText.isEmpty() &&
+                SettingsPreferences.isSttUseLocal(context)
+            ) {
+                finishing = false
+                mainHandler.removeCallbacks(finishTimeoutRunnable)
+                onVoiceComplete()
+            }
             return
         }
         onStateChanged(getState().copy(voiceRecognitionState = state))
@@ -1077,6 +1130,14 @@ class VoiceRecognitionHandler(
         mainHandler.removeCallbacks(clearVoiceNotice)
         onStateChanged(getState().copy(voiceNotice = message))
         mainHandler.postDelayed(clearVoiceNotice, 5000)
+    }
+
+    /** 左右滑走顶部语音提示条时立即收起。 */
+    fun dismissVoiceNotice() {
+        mainHandler.removeCallbacks(clearVoiceNotice)
+        if (getState().voiceNotice != null) {
+            onStateChanged(getState().copy(voiceNotice = null))
+        }
     }
 
     private fun handleAmplitudeUpdate(amplitude: Float) {

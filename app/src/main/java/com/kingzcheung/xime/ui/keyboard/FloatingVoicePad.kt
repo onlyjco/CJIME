@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -104,10 +105,12 @@ import com.kingzcheung.xime.settings.FloatingVoiceOrbDirection
 import com.kingzcheung.xime.settings.FloatingVoicePadConfig
 import com.kingzcheung.xime.settings.FloatingVoicePadPreferences
 import com.kingzcheung.xime.settings.FloatingVoicePadStyle
+import com.kingzcheung.xime.settings.KeyCustomStyleConfig
 import com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig
 import com.kingzcheung.xime.settings.LocalKeyCustomStyleDark
 import com.kingzcheung.xime.settings.StudioImageCropTransform
 import com.kingzcheung.xime.settings.StudioSkinImageBucket
+import com.kingzcheung.xime.settings.VoicePadSlotSkin
 import com.kingzcheung.xime.settings.rememberStudioSkinImage
 import com.kingzcheung.xime.speech.RecognitionState
 import com.kingzcheung.xime.ui.menubar.clipboardPreviewText
@@ -124,6 +127,7 @@ private const val VOICE_PAD_CANCEL_ANIM_MS = 140
 private const val VOICE_PAD_HOLD_TRIGGER_MS = 210L
 private const val VOICE_PAD_HANDLE_RESIZE_HOLD_MS = 340L
 private const val VOICE_PAD_HANDLE_AUTO_HIDE_MS = 4000L
+private const val VOICE_PAD_STARTING_PROCESSING_DEBOUNCE_MS = 320L
 private const val VOICE_PAD_PROCESSING_DEBOUNCE_MS = 260L
 private const val VOICE_PAD_FALLBACK_UNLOCK_HOLD_MS = 600L
 private val VOICE_PAD_CANCEL_RADIUS_DP = 52.dp
@@ -180,6 +184,7 @@ internal fun FloatingVoicePad(
     onKeyPressRelease: (String) -> Unit,
     onVoiceSend: () -> Unit,
     onCommitText: (String) -> Unit,
+    onNewline: () -> Unit = { onCommitText("\n") },
     onVoiceStickyToggle: () -> Unit,
     onVoiceHoldStart: () -> Unit,
     onVoiceHoldEnd: (autoSend: Boolean) -> Unit,
@@ -198,7 +203,11 @@ internal fun FloatingVoicePad(
     val isLandscape = configOrientation == Configuration.ORIENTATION_LANDSCAPE
 
     val prefRevision = FloatingVoicePadPreferences.revision
-    val config = remember(context, prefRevision) { FloatingVoicePadPreferences.read(context) }
+    val config = remember(context, prefRevision, isLandscape) {
+        FloatingVoicePadPreferences.read(context).copy(
+            style = FloatingVoicePadPreferences.getStyle(context, isLandscape),
+        )
+    }
     val savedPosition = remember(context, isLandscape, prefRevision) {
         FloatingVoicePadPreferences.getPosition(context, isLandscape)
     }
@@ -341,6 +350,18 @@ internal fun FloatingVoicePad(
     LaunchedEffect(voiceNotice) {
         if (!voiceNotice.isNullOrBlank()) {
             showTransientNotice(voiceNotice, durationMs = 2000)
+        }
+    }
+
+    // 启动录音瞬间引擎会短暂处于 PROCESSING（约 30~120ms），延迟 320ms 再显示“准备中...”，
+    // 消除点击语音时按钮文字“按住说话 -> 准备中... -> 点按结束”造成的闪烁与横向位置抖动。
+    var showStartingProcessing by remember { mutableStateOf(false) }
+    LaunchedEffect(isVoiceMode, voiceRecognitionState) {
+        if (isVoiceMode && voiceRecognitionState != RecognitionState.LISTENING) {
+            delay(VOICE_PAD_STARTING_PROCESSING_DEBOUNCE_MS)
+            showStartingProcessing = true
+        } else {
+            showStartingProcessing = false
         }
     }
 
@@ -653,7 +674,9 @@ internal fun FloatingVoicePad(
                                 barWidthDp = cardWidthDp,
                                 barHeightDp = cardHeightDp,
                                 isVoiceMode = isVoiceMode,
+                                voiceContinuousSession = voiceContinuousSession,
                                 voiceRecognitionState = voiceRecognitionState,
+                                showStartingProcessing = showStartingProcessing,
                                 showFinishingProcessing = showFinishingProcessing,
                                 voiceAmplitudeProvider = voiceAmplitudeProvider,
                                 enterKeyText = enterKeyText,
@@ -673,12 +696,15 @@ internal fun FloatingVoicePad(
                                 onKeyPress = onKeyPress,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyPressRelease = onKeyPressRelease,
+                                onVoiceSend = onVoiceSend,
+                                onNewline = onNewline,
                                 onCommitText = onCommitText,
                                 onClearAll = ::triggerClearAll,
                                 onVoiceStickyToggle = onVoiceStickyToggle,
                                 onVoiceHoldStart = onVoiceHoldStart,
                                 onVoiceHoldEnd = onVoiceHoldEnd,
                                 onVoiceHoldCancel = onVoiceHoldCancel,
+                                onVoiceContinuousToggle = onVoiceContinuousToggle,
                                 onTogglePhrases = {
                                     resizing = false
                                     phrasesOpen = !phrasesOpen
@@ -686,7 +712,7 @@ internal fun FloatingVoicePad(
                                 onSwitchToOrb = {
                                     phrasesOpen = false
                                     resizing = false
-                                    FloatingVoicePadPreferences.update(context) { copy(style = FloatingVoicePadStyle.ORB) }
+                                    FloatingVoicePadPreferences.setStyle(context, isLandscape, FloatingVoicePadStyle.ORB)
                                 },
                                 onExitToKeyboard = onExitToKeyboard,
                                 onHideKeyboard = onHideKeyboard,
@@ -711,6 +737,7 @@ internal fun FloatingVoicePad(
                                 idleDimmed = orbIdleDimmed,
                                 onKeyPress = onKeyPress,
                                 onVoiceSend = onVoiceSend,
+                                onNewline = onNewline,
                                 onCommitText = onCommitText,
                                 onClearAll = ::triggerClearAll,
                                 onVoiceStickyToggle = onVoiceStickyToggle,
@@ -730,7 +757,7 @@ internal fun FloatingVoicePad(
                                 onExpandToBar = {
                                     phrasesOpen = false
                                     resizing = false
-                                    FloatingVoicePadPreferences.update(context) { copy(style = FloatingVoicePadStyle.BAR) }
+                                    FloatingVoicePadPreferences.setStyle(context, isLandscape, FloatingVoicePadStyle.BAR)
                                 },
                                 onTogglePhrases = {
                                     resizing = false
@@ -1024,7 +1051,7 @@ internal fun FloatingVoicePad(
         // 唯一单气泡：手势预览 > 瞬时提示/撤回清空（后者顶掉前者） > 单钮球被动语音状态
         val passiveOrbBanner: VoicePadBanner.Notice? = when {
             config.style != FloatingVoicePadStyle.ORB -> null
-            isVoiceMode && voiceRecognitionState == RecognitionState.PROCESSING -> VoicePadBanner.Notice("准备中...")
+            isVoiceMode && showStartingProcessing -> VoicePadBanner.Notice("准备中...")
             showFinishingProcessing -> VoicePadBanner.Notice("识别中...")
             isVoiceMode -> when {
                 orbHoldingVoice && config.holdSwipeSendCancel -> VoicePadBanner.Notice(
@@ -1347,7 +1374,9 @@ private fun FloatingVoiceBarContent(
     barWidthDp: Dp,
     barHeightDp: Dp,
     isVoiceMode: Boolean,
+    voiceContinuousSession: Boolean,
     voiceRecognitionState: RecognitionState,
+    showStartingProcessing: Boolean,
     showFinishingProcessing: Boolean,
     voiceAmplitudeProvider: () -> Float,
     enterKeyText: String,
@@ -1367,12 +1396,15 @@ private fun FloatingVoiceBarContent(
     onKeyPress: (String) -> Unit,
     onKeyPressDown: (String) -> Unit,
     onKeyPressRelease: (String) -> Unit,
+    onVoiceSend: () -> Unit,
+    onNewline: () -> Unit,
     onCommitText: (String) -> Unit,
     onClearAll: () -> Unit,
     onVoiceStickyToggle: () -> Unit,
     onVoiceHoldStart: () -> Unit,
     onVoiceHoldEnd: (autoSend: Boolean) -> Unit,
     onVoiceHoldCancel: () -> Unit,
+    onVoiceContinuousToggle: () -> Unit,
     onTogglePhrases: () -> Unit,
     onSwitchToOrb: () -> Unit,
     onExitToKeyboard: () -> Unit,
@@ -1407,27 +1439,14 @@ private fun FloatingVoiceBarContent(
     val fnColors = LocalFunctionKeyColors.current
     val deleteBg = delCustom.bgArgb?.let(::Color) ?: (fnColors?.background ?: specialKeyBgColor)
     val deleteFg = delCustom.fgArgb?.let(::Color) ?: (fnColors?.foreground ?: specialKeyTextColor)
-    val deleteEffectiveStyle = remember(customStyle, customStyleDark, delCustom, config.barKeyCornerRadiusDp) {
-        if (delCustom.isEmpty && config.barKeyCornerRadiusDp == null) {
-            customStyle
-        } else {
-            var next = customStyle
-            if (!delCustom.isEmpty) {
-                next = next.withSkin("delete", customStyleDark) { cur ->
-                    cur.copy(
-                        bgColorArgb = delCustom.bgArgb ?: cur.bgColorArgb,
-                        textColorArgb = delCustom.fgArgb ?: cur.textColorArgb,
-                        imageFile = delCustom.imageFile ?: cur.imageFile,
-                        imageCrop = if (delCustom.imageFile != null) delCustom.imageCrop else cur.imageCrop,
-                        imageAlpha = if (delCustom.imageFile != null) delCustom.imageAlpha else cur.imageAlpha,
-                    )
-                }
-            }
-            if (config.barKeyCornerRadiusDp != null) {
-                next = next.withGeometry("delete") { it.copy(cornerRadiusDp = config.barKeyCornerRadiusDp) }
-            }
-            next
-        }
+    val deleteEffectiveStyle = remember(customStyle, customStyleDark, delCustom, config.barKeyCornerRadiusDp, opacity) {
+        resolveVoiceBarDeleteStyle(
+            customStyle = customStyle,
+            isDark = customStyleDark,
+            delCustom = delCustom,
+            barKeyCornerRadiusDp = config.barKeyCornerRadiusDp,
+            opacity = opacity,
+        )
     }
 
     // 语音键独立皮肤
@@ -1449,6 +1468,7 @@ private fun FloatingVoiceBarContent(
     val enterSkinImageAlpha = if (sendCustom.imageFile != null) sendCustom.imageAlpha else customStyle.resolveKeyImageAlpha("enter", customStyleDark)
     val enterSkinCrop = if (sendCustom.imageFile != null) sendCustom.imageCrop else customStyle.resolveKeyImageCrop("enter", customStyleDark)
 
+    var voicePressed by remember { mutableStateOf(false) }
     var voiceHolding by remember { mutableStateOf(false) }
     var holdOutcome by remember { mutableStateOf(VoiceHoldSwipeOutcome.NONE) }
     var stopPending by remember { mutableStateOf(false) }
@@ -1475,6 +1495,7 @@ private fun FloatingVoiceBarContent(
             cancelArmed -> VOICE_PAD_CANCEL_RED
             sendArmed -> accentColor
             voiceActiveUi || voiceHolding -> accentColor.copy(alpha = 0.20f)
+            voicePressed -> customSkinStateFill(base = micBaseBg, ink = micBaseFg, isPressed = true)
             else -> micBaseBg
         },
         animationSpec = tween(VOICE_PAD_CANCEL_ANIM_MS),
@@ -1568,10 +1589,11 @@ private fun FloatingVoiceBarContent(
                 val headerText = when {
                     cancelArmed -> "松手取消"
                     sendArmed -> "松手发送"
-                    voiceActiveUi && voiceRecognitionState == RecognitionState.PROCESSING -> "准备中..."
+                    voiceActiveUi && showStartingProcessing -> "准备中..."
                     showFinishingProcessing -> "识别中..."
-                    (voiceActiveUi && voiceRecognitionState == RecognitionState.LISTENING) || voiceHolding -> "聆听中"
-                    voiceActiveUi -> "准备中..."
+                    voiceContinuousSession && (voiceActiveUi || voiceHolding) -> "连续语音"
+                    voiceActiveUi || voiceHolding -> "聆听中"
+                    voiceContinuousSession -> "连续语音"
                     config.holdSwipeSendCancel -> if (config.holdSwipeReverse) "下滑发" else "上滑发"
                     config.releaseAutoSend -> "自动发"
                     else -> "语音键盘"
@@ -1580,7 +1602,7 @@ private fun FloatingVoiceBarContent(
                     text = headerText,
                     color = when {
                         cancelArmed -> VOICE_PAD_CANCEL_RED
-                        sendArmed || voiceActiveUi || voiceHolding -> accentColor
+                        sendArmed || voiceActiveUi || voiceHolding || voiceContinuousSession -> accentColor
                         else -> topBarFg.copy(alpha = 0.78f)
                     },
                     fontSize = (topBarHeightDp.value * 0.27f).coerceIn(11f, 15f).sp,
@@ -1624,7 +1646,7 @@ private fun FloatingVoiceBarContent(
                 )
             }
 
-            // 下排按键区：删除键传 visualPadding = 0.dp，与语音键、发送键严格等高
+            // 下排按键区：语音键在左，删除键放发送键左边（[语音] [删除] [发送]），三键严格等高
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1633,38 +1655,6 @@ private fun FloatingVoiceBarContent(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CompositionLocalProvider(
-                    LocalKeyCustomStyleConfig provides deleteEffectiveStyle,
-                    LocalKeyCornerRadius provides deleteOverrideCorner,
-                ) {
-                    SwipeableIconKeyButton(
-                        icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
-                        onClick = { onKeyPress("delete") },
-                        backgroundColor = deleteBg.copy(alpha = (deleteBg.alpha * opacity).coerceIn(0f, 1f)),
-                        iconColor = deleteFg,
-                        modifier = Modifier
-                            .width(sideKeyWidth)
-                            .fillMaxHeight()
-                            .testTag("floating-voice-bar-delete")
-                            .semantics { contentDescription = "删除" },
-                        swipeText = "清空",
-                        onSwipe = { onKeyPress("clear_composition") },
-                        onLongClick = { onKeyPress("delete") },
-                        onPress = { onKeyPressDown("delete") },
-                        onRelease = { onKeyPressRelease("delete") },
-                        followSymbolSwipeDirection = true,
-                        upFeedback = KeyFlickFeedback.DELETE,
-                        swipeUpLabel = "上滑清空",
-                        downFeedback = KeyFlickFeedback.UNDO,
-                        swipeDownLabel = "下滑撤回",
-                        onSwipeUp = { onClearAll() },
-                        onSwipeDown = { onKeyPress("undo_clear") },
-                        distanceDelete = true,
-                        shadowEnabled = false,
-                        visualPadding = PaddingValues(0.dp),
-                    )
-                }
-
                 // 语音键：支持独立贴图/动图/配色与圆角，以及短按开关、按住说话上下滑分流
                 val micShape = RoundedCornerShape(micCornerRadius)
                 Box(
@@ -1697,6 +1687,7 @@ private fun FloatingVoiceBarContent(
                                 var holding = false
                                 var outcome = VoiceHoldSwipeOutcome.NONE
                                 var ended = false
+                                voicePressed = true
                                 val holdJob: Job? = if (activeAtDown) null else scope.launch {
                                     delay(VOICE_PAD_HOLD_TRIGGER_MS)
                                     if (!ended) {
@@ -1781,6 +1772,7 @@ private fun FloatingVoiceBarContent(
                                 } finally {
                                     ended = true
                                     holdJob?.cancel()
+                                    voicePressed = false
                                     voiceHolding = false
                                     holdOutcome = VoiceHoldSwipeOutcome.NONE
                                     currentOnPreviewState(null, false, false)
@@ -1791,6 +1783,11 @@ private fun FloatingVoiceBarContent(
                         .semantics { contentDescription = "按住说话" },
                     contentAlignment = Alignment.Center,
                 ) {
+                    val barHaloAlpha by animateFloatAsState(
+                        targetValue = if (voiceActiveUi && !cancelArmed && !sendArmed) 1f else 0f,
+                        animationSpec = tween(VOICE_PAD_CANCEL_ANIM_MS),
+                        label = "voiceBarHaloAlpha",
+                    )
                     val barVoiceLevel by animateFloatAsState(
                         targetValue = if (voiceActiveUi && !cancelArmed && !sendArmed && voiceRecognitionState == RecognitionState.LISTENING) {
                             microphoneLevel(voiceAmplitudeProvider())
@@ -1808,10 +1805,10 @@ private fun FloatingVoiceBarContent(
                             modifier = Modifier
                                 .size(24.dp)
                                 .drawBehind {
-                                    if (voiceActiveUi && !cancelArmed && !sendArmed) {
+                                    if (barHaloAlpha > 0.01f) {
                                         val haloRadius = 8.dp.toPx() + 6.5.dp.toPx() * barVoiceLevel
                                         drawCircle(
-                                            color = accentColor.copy(alpha = (0.18f + 0.34f * barVoiceLevel).coerceIn(0f, 1f)),
+                                            color = accentColor.copy(alpha = ((0.18f + 0.34f * barVoiceLevel) * barHaloAlpha).coerceIn(0f, 1f)),
                                             radius = haloRadius,
                                         )
                                     }
@@ -1835,7 +1832,7 @@ private fun FloatingVoiceBarContent(
                             voiceHolding && config.holdSwipeSendCancel -> "松手上屏"
                             voiceHolding && config.releaseAutoSend -> "松手发送"
                             voiceHolding -> "松手结束"
-                            voiceActiveUi && voiceRecognitionState == RecognitionState.PROCESSING -> "准备中..."
+                            voiceActiveUi && showStartingProcessing -> "准备中..."
                             voiceActiveUi -> "点按结束"
                             else -> "按住说话"
                         }
@@ -1849,10 +1846,59 @@ private fun FloatingVoiceBarContent(
                     }
                 }
 
-                // 发送/换行键：严格同步回车键主题色、单键自定义皮肤与全局圆角，支持点按与上下滑自定义动作
+                // 删除键：置于发送键左侧，visualPadding = 0.dp 与语音键、发送键严格等高
+                CompositionLocalProvider(
+                    LocalKeyCustomStyleConfig provides deleteEffectiveStyle,
+                    LocalKeyCornerRadius provides deleteOverrideCorner,
+                ) {
+                    SwipeableIconKeyButton(
+                        icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
+                        onClick = { onKeyPress("delete") },
+                        backgroundColor = deleteBg.copy(alpha = (deleteBg.alpha * opacity).coerceIn(0f, 1f)),
+                        iconColor = deleteFg,
+                        modifier = Modifier
+                            .width(sideKeyWidth)
+                            .fillMaxHeight()
+                            .testTag("floating-voice-bar-delete")
+                            .semantics { contentDescription = "删除" },
+                        swipeText = "清空",
+                        onSwipe = { onKeyPress("clear_composition") },
+                        onLongClick = { onKeyPress("delete") },
+                        onPress = { onKeyPressDown("delete") },
+                        onRelease = { onKeyPressRelease("delete") },
+                        followSymbolSwipeDirection = true,
+                        upFeedback = KeyFlickFeedback.DELETE,
+                        swipeUpLabel = "上滑清空",
+                        downFeedback = KeyFlickFeedback.UNDO,
+                        swipeDownLabel = "下滑撤回",
+                        onSwipeUp = { onClearAll() },
+                        onSwipeDown = { onKeyPress("undo_clear") },
+                        distanceDelete = true,
+                        shadowEnabled = false,
+                        visualPadding = PaddingValues(0.dp),
+                    )
+                }
+
+                // 发送/换行键：严格同步回车键主题色、单键自定义皮肤、按压视觉反馈、主键盘长按换行逻辑与上下滑自定义动作
                 val enterShape = RoundedCornerShape(enterCornerRadius)
+                var enterPressed by remember { mutableStateOf(false) }
+                val enterPressScale by animateFloatAsState(
+                    targetValue = if (enterPressed) 0.95f else 1f,
+                    animationSpec = tween(60),
+                    label = "voiceBarEnterScale",
+                )
+                val enterStateBg = customSkinStateFill(
+                    base = enterEffectiveBg,
+                    ink = enterEffectiveFg,
+                    isPressed = enterPressed,
+                )
+                val currentEnterKeyText by rememberUpdatedState(enterKeyText)
+                val currentVoiceContinuousSession by rememberUpdatedState(voiceContinuousSession)
+                val currentOnVoiceSendBar by rememberUpdatedState(onVoiceSend)
+                val currentOnNewlineBar by rememberUpdatedState(onNewline)
                 val currentOnCommitTextBar by rememberUpdatedState(onCommitText)
                 val currentOnClearAllBar by rememberUpdatedState(onClearAll)
+                val currentOnVoiceContinuousToggleBar by rememberUpdatedState(onVoiceContinuousToggle)
                 val currentOnKeyPressBar by rememberUpdatedState(onKeyPress)
                 val currentOnKeyPressDownBar by rememberUpdatedState(onKeyPressDown)
                 val currentOnKeyPressReleaseBar by rememberUpdatedState(onKeyPressRelease)
@@ -1862,11 +1908,13 @@ private fun FloatingVoiceBarContent(
                     val custom = currentConfig.barEnterCustomText(trigger)
                     when (action) {
                         FloatingVoiceBarEnterAction.NONE -> Unit
-                        FloatingVoiceBarEnterAction.SEND -> currentOnKeyPressBar("enter")
-                        FloatingVoiceBarEnterAction.NEWLINE -> currentOnCommitTextBar("\n")
+                        FloatingVoiceBarEnterAction.ENTER -> currentOnKeyPressBar("enter")
+                        FloatingVoiceBarEnterAction.FORCE_SEND -> currentOnVoiceSendBar()
+                        FloatingVoiceBarEnterAction.NEWLINE -> currentOnNewlineBar()
                         FloatingVoiceBarEnterAction.SPACE -> currentOnCommitTextBar(" ")
                         FloatingVoiceBarEnterAction.CLEAR_ALL -> currentOnClearAllBar()
                         FloatingVoiceBarEnterAction.UNDO_CLEAR -> currentOnKeyPressBar("undo_clear")
+                        FloatingVoiceBarEnterAction.LOCK_VOICE -> currentOnVoiceContinuousToggleBar()
                         FloatingVoiceBarEnterAction.CUSTOM_TEXT -> {
                             if (custom.isNotEmpty()) currentOnCommitTextBar(custom)
                         }
@@ -1876,6 +1924,8 @@ private fun FloatingVoiceBarContent(
                     val action = currentConfig.barEnterAction(trigger)
                     return when (action) {
                         FloatingVoiceBarEnterAction.NONE -> null
+                        FloatingVoiceBarEnterAction.LOCK_VOICE ->
+                            if (currentVoiceContinuousSession) "结束连续语音" else "连续语音锁定"
                         FloatingVoiceBarEnterAction.CUSTOM_TEXT ->
                             FloatingVoicePadConfig.formatCustomTextPreview(currentConfig.barEnterCustomText(trigger), maxChars = 8, emptyFallback = "未设内容")
                         else -> action.shortLabel
@@ -1891,11 +1941,13 @@ private fun FloatingVoiceBarContent(
                     }
                 }
                 val enterMainLabel = when (config.barEnterTapAction) {
-                    FloatingVoiceBarEnterAction.SEND, FloatingVoiceBarEnterAction.NONE -> enterKeyText.ifBlank { "发送" }
+                    FloatingVoiceBarEnterAction.ENTER, FloatingVoiceBarEnterAction.NONE -> enterKeyText.ifBlank { "回车" }
+                    FloatingVoiceBarEnterAction.FORCE_SEND -> "发送"
                     FloatingVoiceBarEnterAction.NEWLINE -> "换行"
                     FloatingVoiceBarEnterAction.SPACE -> "空格"
                     FloatingVoiceBarEnterAction.CLEAR_ALL -> "清空"
                     FloatingVoiceBarEnterAction.UNDO_CLEAR -> "撤回"
+                    FloatingVoiceBarEnterAction.LOCK_VOICE -> if (voiceContinuousSession) "解麦" else "锁麦"
                     FloatingVoiceBarEnterAction.CUSTOM_TEXT ->
                         FloatingVoicePadConfig.formatCustomTextPreview(config.barEnterTapCustomText, maxChars = 4, emptyFallback = "自定义")
                 }
@@ -1905,8 +1957,12 @@ private fun FloatingVoiceBarContent(
                     modifier = Modifier
                         .width(sideKeyWidth)
                         .fillMaxHeight()
+                        .graphicsLayer {
+                            scaleX = enterPressScale
+                            scaleY = enterPressScale
+                        }
                         .clip(enterShape)
-                        .background(enterEffectiveBg.copy(alpha = (enterEffectiveBg.alpha * opacity).coerceIn(0f, 1f)))
+                        .background(enterStateBg.copy(alpha = (enterStateBg.alpha * opacity).coerceIn(0f, 1f)))
                         .drawKeyCapSkinImage(
                             unifiedOverlayImage = null,
                             unifiedOverlayAlpha = 1f,
@@ -1914,25 +1970,62 @@ private fun FloatingVoiceBarContent(
                             singleKeyAlpha = enterSkinImageAlpha * opacity,
                             singleKeyCrop = enterSkinCrop,
                         )
+                        .drawBehind {
+                            if (enterPressed && enterSkinImage != null) {
+                                drawRect(Color.Black.copy(alpha = 0.16f))
+                            }
+                        }
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val downPos = down.position
                                 var activeTrigger: FloatingVoiceBarEnterTrigger = FloatingVoiceBarEnterTrigger.TAP
+                                var longPressConsumed = false
+                                var ended = false
+                                enterPressed = true
                                 // 严格复用服务层 FeedbackManager 按键反馈（与主键盘回车键及语音条删除键同款），按下震一次、不叠加系统二次震动。
                                 currentOnKeyPressDownBar("enter")
+                                // 同步主键盘回车发送长按换行逻辑：当点按动作是发送/回车且键面为「发送」时，长按执行 Shift+回车换行。
+                                val tapIsSendOrEnter = currentConfig.barEnterTapAction == FloatingVoiceBarEnterAction.ENTER ||
+                                    currentConfig.barEnterTapAction == FloatingVoiceBarEnterAction.FORCE_SEND ||
+                                    currentConfig.barEnterTapAction == FloatingVoiceBarEnterAction.NONE
+                                val longPressNewline = if (tapIsSendOrEnter) {
+                                    enterLongPressNewline(
+                                        if (currentConfig.barEnterTapAction == FloatingVoiceBarEnterAction.FORCE_SEND) "发送" else currentEnterKeyText,
+                                        currentOnNewlineBar,
+                                    )
+                                } else {
+                                    null
+                                }
+                                val longPressJob: Job? = longPressNewline?.let { doNewline ->
+                                    scope.launch {
+                                        delay(viewConfiguration.longPressTimeoutMillis)
+                                        if (!ended && activeTrigger == FloatingVoiceBarEnterTrigger.TAP) {
+                                            longPressConsumed = true
+                                            view.performKeyboardHaptic(HapticFeedbackConstants.LONG_PRESS)
+                                            doNewline()
+                                            currentOnPreviewState("换行", false, false)
+                                        }
+                                    }
+                                }
                                 try {
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                         val dy = change.position.y - downPos.y
                                         if (!change.pressed) {
-                                            if (activeTrigger == FloatingVoiceBarEnterTrigger.TAP ||
-                                                currentConfig.barEnterAction(activeTrigger) != FloatingVoiceBarEnterAction.NONE
+                                            ended = true
+                                            longPressJob?.cancel()
+                                            if (!longPressConsumed && (activeTrigger == FloatingVoiceBarEnterTrigger.TAP ||
+                                                    currentConfig.barEnterAction(activeTrigger) != FloatingVoiceBarEnterAction.NONE)
                                             ) {
                                                 executeBarEnterAction(activeTrigger)
                                             }
                                             break
+                                        }
+                                        if (longPressConsumed) {
+                                            change.consume()
+                                            continue
                                         }
                                         val nextTrigger = when {
                                             dy <= -enterSwipeTriggerPx &&
@@ -1946,6 +2039,7 @@ private fun FloatingVoiceBarContent(
                                         if (nextTrigger != activeTrigger) {
                                             activeTrigger = nextTrigger
                                             if (nextTrigger != FloatingVoiceBarEnterTrigger.TAP) {
+                                                longPressJob?.cancel()
                                                 change.consume()
                                                 val action = currentConfig.barEnterAction(nextTrigger)
                                                 currentOnPreviewState(
@@ -1961,6 +2055,9 @@ private fun FloatingVoiceBarContent(
                                         }
                                     }
                                 } finally {
+                                    ended = true
+                                    longPressJob?.cancel()
+                                    enterPressed = false
                                     currentOnKeyPressReleaseBar("enter")
                                     currentOnPreviewState(null, false, false)
                                 }
@@ -2026,6 +2123,7 @@ private fun FloatingVoiceOrbContent(
     idleDimmed: Boolean = false,
     onKeyPress: (String) -> Unit,
     onVoiceSend: () -> Unit,
+    onNewline: () -> Unit,
     onCommitText: (String) -> Unit,
     onClearAll: () -> Unit,
     onVoiceStickyToggle: () -> Unit,
@@ -2059,6 +2157,7 @@ private fun FloatingVoiceOrbContent(
     val currentTouchLocked by rememberUpdatedState(touchLocked)
     val currentOnKeyPress by rememberUpdatedState(onKeyPress)
     val currentOnVoiceSend by rememberUpdatedState(onVoiceSend)
+    val currentOnNewline by rememberUpdatedState(onNewline)
     val currentOnCommitText by rememberUpdatedState(onCommitText)
     val currentOnClearAll by rememberUpdatedState(onClearAll)
     val currentOnVoiceStickyToggle by rememberUpdatedState(onVoiceStickyToggle)
@@ -2087,6 +2186,9 @@ private fun FloatingVoiceOrbContent(
             FloatingVoiceOrbAction.CLEAR_ALL -> currentOnClearAll()
             FloatingVoiceOrbAction.UNDO_CLEAR -> currentOnKeyPress("undo_clear")
             FloatingVoiceOrbAction.SEND -> currentOnVoiceSend()
+            FloatingVoiceOrbAction.ENTER -> currentOnKeyPress("enter")
+            FloatingVoiceOrbAction.NEWLINE -> currentOnNewline()
+            FloatingVoiceOrbAction.SPACE -> currentOnCommitText(" ")
             FloatingVoiceOrbAction.CUSTOM_TEXT -> {
                 val custom = currentConfig.customText(dir)
                 if (custom.isNotEmpty()) currentOnCommitText(custom)
@@ -2594,4 +2696,81 @@ private fun VoiceBarIconAction(
             modifier = Modifier.size(iconSize),
         )
     }
+}
+
+/**
+ * 合成悬浮语音条删除键的局部 [KeyCustomStyleConfig]：
+ * - 始终屏蔽主键盘「整图覆盖按键皮肤」（与语音条语音键/发送键对齐），避免主键盘整图盖住语音条删除键底色与透明度；
+ * - 设置了语音条独立删除底色 [VoicePadSlotSkin.bgArgb] 时，显式清除主键盘删除键残留的 `bgAlpha` 并叠乘语音窗整体 [opacity]，
+ *   确保用户在调色板中调节的 ARGB 透明度（含 0% 全透明）实时生效；同时若未另设语音条删除贴图，不再叠画主键盘删除贴图遮挡底色；
+ * - 未设语音条独立删除底色、沿用主键盘删除键皮肤时，也按语音窗整体 [opacity] 同步缩放背景与贴图透明度。
+ */
+internal fun resolveVoiceBarDeleteStyle(
+    customStyle: KeyCustomStyleConfig,
+    isDark: Boolean,
+    delCustom: VoicePadSlotSkin,
+    barKeyCornerRadiusDp: Float?,
+    opacity: Float,
+): KeyCustomStyleConfig {
+    val safeOpacity = opacity.coerceIn(0f, 1f)
+    var next = if (customStyle.skinImages.unifiedKeyOverlayEnabled) {
+        customStyle.copy(skinImages = customStyle.skinImages.copy(unifiedKeyOverlayEnabled = false))
+    } else {
+        customStyle
+    }
+    val inheritedSkin = next.rawSkinFor("delete", isDark)
+    val needsSkinMerge = !delCustom.isEmpty ||
+        (safeOpacity < 0.999f && next.isActive && inheritedSkin != null &&
+            (inheritedSkin.bgColorArgb != null || inheritedSkin.bgAlpha != null || !inheritedSkin.imageFile.isNullOrBlank()))
+    if (needsSkinMerge) {
+        next = next.withSkin("delete", isDark) { cur ->
+            val resolvedBgArgb = when {
+                delCustom.bgArgb != null -> {
+                    val c = Color(delCustom.bgArgb)
+                    c.copy(alpha = (c.alpha * safeOpacity).coerceIn(0f, 1f)).toArgb()
+                }
+                cur.bgColorArgb != null -> {
+                    val c = Color(cur.bgColorArgb)
+                    val baseAlpha = cur.bgAlpha?.coerceIn(0f, 1f) ?: c.alpha
+                    c.copy(alpha = (baseAlpha * safeOpacity).coerceIn(0f, 1f)).toArgb()
+                }
+                else -> null
+            }
+            val resolvedBgAlpha = when {
+                delCustom.bgArgb != null -> null
+                cur.bgColorArgb != null -> null
+                cur.bgAlpha != null -> (cur.bgAlpha * safeOpacity).coerceIn(0f, 1f)
+                else -> null
+            }
+            val clearInheritedImg = delCustom.imageFile == null && delCustom.bgArgb != null
+            val resolvedImgFile = when {
+                delCustom.imageFile != null -> delCustom.imageFile
+                clearInheritedImg -> null
+                else -> cur.imageFile
+            }
+            val resolvedImgCrop = when {
+                delCustom.imageFile != null -> delCustom.imageCrop
+                clearInheritedImg -> null
+                else -> cur.imageCrop
+            }
+            val resolvedImgAlpha = when {
+                delCustom.imageFile != null -> (delCustom.imageAlpha * safeOpacity).coerceIn(0.1f, 1f)
+                clearInheritedImg -> null
+                cur.imageFile != null -> ((cur.imageAlpha ?: 1f) * safeOpacity).coerceIn(0.1f, 1f)
+                else -> cur.imageAlpha
+            }
+            cur.copy(
+                bgColorArgb = resolvedBgArgb,
+                bgAlpha = resolvedBgAlpha,
+                textColorArgb = delCustom.fgArgb ?: cur.textColorArgb,
+                imageFile = resolvedImgFile,
+                imageCrop = resolvedImgCrop,
+                imageAlpha = resolvedImgAlpha,
+            )
+        }
+    }
+    if (barKeyCornerRadiusDp != null) {
+        next = next.withGeometry("delete") { it.copy(cornerRadiusDp = barKeyCornerRadiusDp) }
+    }
+    return next
 }

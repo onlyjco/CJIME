@@ -144,4 +144,30 @@ class AppUpdateCatalogTest {
         assertEquals("CJIME-V1.4-full-arm64-v8a.apk", full.asset!!.name)
         assertNull(full.asset!!.sha256)
     }
+
+    @Test
+    fun parsesReleaseNotesFromJsonAndFormatsMarkdownCleanly() {
+        val json = """
+            [
+              {
+                "tag_name": "V1.8",
+                "html_url": "https://github.com/onlyjco/CJIME/releases/tag/V1.8",
+                "draft": false,
+                "prerelease": false,
+                "body": "### 新功能\r\n- **CJ 品牌工具栏** 与 [月报](https://example.com) 提醒\r\n\r\n\r\n* 修复 `横屏` 悬浮键盘高度上限",
+                "assets": []
+              }
+            ]
+        """.trimIndent()
+        val release = AppUpdateCatalog.latest(json, full = false, abis = listOf("arm64-v8a"))!!
+        assertEquals("1.8", release.version)
+        val formatted = AppUpdateCatalog.formatReleaseNotesForDisplay(release.releaseNotes)
+        assertEquals(
+            "新功能\n- CJ 品牌工具栏 与 月报 提醒\n\n- 修复 横屏 悬浮键盘高度上限",
+            formatted,
+        )
+
+        val html = """<div class="markdown-body my-3"><h3>亮点</h3><ul><li>支持更新弹窗</li><li>修复手势</li></ul></div>"""
+        assertEquals("亮点\n- 支持更新弹窗\n- 修复手势", AppUpdateCatalog.extractReleaseNotesFromHtml(html))
+    }
 }

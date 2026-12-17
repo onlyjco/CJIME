@@ -20,7 +20,6 @@ import androidx.compose.material.icons.twotone.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -165,7 +164,7 @@ fun WebDavSettingsContent(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
-                title = { Text("WebDAV 同步与备份") },
+                title = { Text("WebDAV 同步与备份", modifier = Modifier.settingsSearchTitleAnchor("WebDAV 同步与备份")) },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
                 },
@@ -338,7 +337,7 @@ fun WebDavSettingsContent(
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = if (configured) {
-                            "按设定周期在后台自动打包上传（沿用上方 4 项备份内容开关），文件以「CJIME自动备份-」命名，自动清理旧副本时不会影响手动备份。"
+                            "按设定周期在后台自动打包上传（沿用上方 4 项备份内容开关），文件以「CJ输入法自动备份-」命名，自动清理旧副本时不会影响手动备份。"
                         } else {
                             "请先在上方保存可用的 WebDAV 服务器账号后再开启定时自动备份。"
                         },
@@ -350,7 +349,7 @@ fun WebDavSettingsContent(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         WebDavAutoBackup.Interval.entries.forEach { option ->
-                            FilterChip(
+                            SettingsChoiceChip(
                                 selected = autoBackupConfig.interval == option,
                                 enabled = configured || option == WebDavAutoBackup.Interval.OFF,
                                 onClick = {
@@ -358,7 +357,7 @@ fun WebDavSettingsContent(
                                     autoBackupConfig = next
                                     WebDavAutoBackup.saveConfig(context, next)
                                 },
-                                label = { Text(option.label) },
+                                label = option.label,
                                 modifier = Modifier.testTag("webdav-auto-interval:${option.id}"),
                             )
                         }
@@ -388,14 +387,14 @@ fun WebDavSettingsContent(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             WebDavAutoBackup.KEEP_COUNT_CHOICES.forEach { count ->
-                                FilterChip(
+                                SettingsChoiceChip(
                                     selected = autoBackupConfig.keepCount == count,
                                     onClick = {
                                         val next = autoBackupConfig.copy(keepCount = count)
                                         autoBackupConfig = next
                                         WebDavAutoBackup.saveConfig(context, next)
                                     },
-                                    label = { Text(if (count == 0) "不自动清理" else "保留 $count 份") },
+                                    label = if (count == 0) "不自动清理" else "保留 $count 份",
                                     modifier = Modifier.testTag("webdav-auto-keep:$count"),
                                 )
                             }

@@ -10,9 +10,13 @@ internal class StreamingVoiceText {
     private var retainedDroppedPrefix = ""
     private var frozenPrefix = ""
     private var ownedCursor: Int? = null
+    private var caretDetached = false
 
     /** 最近一次写完后光标该在的位置；没写过、读不到或用户动过光标时为 null。 */
     val writeEnd: Int? get() = ownedCursor
+
+    /** 本句听写中用户是否已主动将光标移离写入终点。 */
+    val isCaretDetached: Boolean get() = caretDetached
 
     /** 当前已确认写入输入框且受本段所有权保护的尾文。 */
     val confirmedTail: String get() = visibleTail
@@ -26,6 +30,7 @@ internal class StreamingVoiceText {
         retainedDroppedPrefix = ""
         frozenPrefix = ""
         ownedCursor = null
+        caretDetached = false
     }
 
     /** 听写期间用户通过键盘主动提交文字后冻结当前已识别前缀，后续识别仅追加在其后，不再回删刚提交的词。 */
@@ -34,10 +39,12 @@ internal class StreamingVoiceText {
         visibleTail = ""
         retainedDroppedPrefix = ""
         ownedCursor = null
+        caretDetached = false
     }
 
     /** 预判本次更新相对冻结前缀实际要写入的新片段（供首字智能标点回改判断，不修改状态）。 */
     fun previewIncomingSegment(text: String): String {
+        if (caretDetached) return ""
         val next = when {
             frozenPrefix.isEmpty() -> text
             text.startsWith(frozenPrefix) -> text.removePrefix(frozenPrefix)
@@ -70,12 +77,32 @@ internal class StreamingVoiceText {
             previousResult = text
             return VoiceWriteOutcome.SKIPPED
         }
+        if (caretDetached) {
+            // 本句听写已因用户主动移走光标而脱离，不再把当前半句残尾塞进新光标处；
+            // 下一句开始（reset 后）才会从新光标位完整起写。
+            frozenPrefix = text
+            previousResult = text
+            ownedCursor = null
+            retainedDroppedPrefix = ""
+            visibleTail = ""
+            return VoiceWriteOutcome.SKIPPED
+        }
         var ownershipLost = false
         if (visibleTail.isNotEmpty()) {
-            // 直读真实宿主连接核验尾文，绕过本地 EditorTextMemory 缓存；光标只要离开写入终点即冻结，不再用旧坐标兜底误伤相同前文。
+            // 直读真实宿主连接核验尾文，绕过本地 EditorTextMemory 缓存；
+            // 用户在整句未出完时主动移走光标：前半句保留原地，立刻脱离本句残尾，不再把半句话插进新光标处。
             val tailMatches = liveIc.getTextBeforeCursor(visibleTail.length, 0)?.toString() == visibleTail
             val cursorMoved = ownedCursor != null && cursor != null && cursor != ownedCursor
-            if (!tailMatches || cursorMoved) {
+            if (cursorMoved) {
+                caretDetached = true
+                frozenPrefix = text
+                previousResult = text
+                ownedCursor = null
+                retainedDroppedPrefix = ""
+                visibleTail = ""
+                return VoiceWriteOutcome.SKIPPED
+            }
+            if (!tailMatches) {
                 ownershipLost = true
                 frozenPrefix = previousResult
                 ownedCursor = null

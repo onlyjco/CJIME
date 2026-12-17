@@ -60,4 +60,22 @@ class SentenceCandidateHighlightTest {
             ),
         )
     }
+
+    @Test fun candidateDiffColorFallsBackWhenMonochromeMatchesBaseText() {
+        val monoDark = Color(0xFFE0E0E0)
+        val resolvedDark = resolveCandidateDiffColor(monoDark, monoDark, isDarkTheme = true)
+        assertEquals(Color(0xFF70B5FF), resolvedDark)
+
+        val monoLight = Color(0xFF454545)
+        val resolvedLight = resolveCandidateDiffColor(monoLight, monoLight, isDarkTheme = false)
+        assertEquals(Color(0xFF1967D2), resolvedLight)
+
+        // 若自定义普通字色本身就是蓝色，自动切换暖琥珀色保持清晰对比
+        val blueText = Color(0xFF6BB0FF)
+        assertEquals(Color(0xFFFFB74D), resolveCandidateDiffColor(blueText, blueText, isDarkTheme = true))
+
+        // 有色主题的强调色保留原色
+        val lavender = Color(0xFFB69DF8)
+        assertEquals(lavender, resolveCandidateDiffColor(lavender, monoDark, isDarkTheme = true))
+    }
 }

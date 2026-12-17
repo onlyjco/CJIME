@@ -215,7 +215,7 @@ internal fun modelDeleteNote(context: android.content.Context, modelId: String):
 
 /** 下载线路：网络慢或无法访问时换线路。 */
 @Composable
-private fun DownloadRegionSection(
+internal fun DownloadRegionSection(
     region: DownloadRegion,
     detectedChina: Boolean,
     onRegion: (DownloadRegion) -> Unit,
@@ -248,7 +248,7 @@ private fun DownloadRegionSection(
 
 /** 从本机导入：把自己下好的文件导进来。 */
 @Composable
-private fun ModelImportSection(
+internal fun ModelImportSection(
     isImporting: Boolean,
     onImportFiles: (List<Uri>) -> Unit,
     onImportFolder: (Uri) -> Unit,

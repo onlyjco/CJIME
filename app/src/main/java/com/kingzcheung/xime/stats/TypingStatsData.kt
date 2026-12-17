@@ -81,7 +81,32 @@ class TypingStatsData {
     /** 纠错类型，和 CorrectionMark 对应。 */
     enum class Fix(val label: String) { REPLACE("错键"), MISSING("漏键"), EXTRA("多键"), SWAP("颠倒") }
 
+    /** 单月扩展分桶（按 YYYYMM 存）：用于月报里的作息画像、输入方式占比与易错键榜单，纯计数不含文字。 */
+    class MonthBucket(
+        val hours: LongArray = LongArray(24),
+        val sources: LongArray = LongArray(Source.entries.size),
+        val fixes: LongArray = LongArray(Fix.entries.size),
+        val wrongPairs: LongArray = LongArray(26 * 26),
+    ) {
+        fun hasAnyData(): Boolean = hours.any { it > 0L } || sources.any { it > 0L } || fixes.any { it > 0L }
+
+        fun copy(): MonthBucket = MonthBucket(
+            hours = hours.copyOf(),
+            sources = sources.copyOf(),
+            fixes = fixes.copyOf(),
+            wrongPairs = wrongPairs.copyOf(),
+        )
+
+        fun topWrongPairs(limit: Int): List<Triple<Char, Char, Long>> = wrongPairs.indices
+            .filter { wrongPairs[it] > 0 }
+            .sortedByDescending { wrongPairs[it] }
+            .take(limit)
+            .map { Triple('a' + it / 26, 'a' + it % 26, wrongPairs[it]) }
+    }
+
     val days = HashMap<Int, LongArray>()
+    /** 按 YYYYMM 索引的月度扩展分桶，只保留最近 [KEEP_MONTHS] 个月。 */
+    val months = HashMap<Int, MonthBucket>()
     val total = LongArray(Day.SIZE)
     val hours = LongArray(24)
     val sources = LongArray(Source.entries.size)
@@ -96,7 +121,28 @@ class TypingStatsData {
     /** 键是 [TypingStatsCombo.id]（和 [ComboStats.id] 相同），按第一次出现的顺序。 */
     val combos = LinkedHashMap<String, ComboStats>()
 
+    private var cachedYmDay = Int.MIN_VALUE
+    private var cachedYmCode = 0
+
     fun day(index: Int): LongArray = days.getOrPut(index) { LongArray(Day.SIZE) }
+
+    fun monthBucket(yearMonthCode: Int): MonthBucket = months.getOrPut(yearMonthCode) { MonthBucket() }
+
+    private fun yearMonthOfDay(dayIndex: Int): Int {
+        if (dayIndex == cachedYmDay) return cachedYmCode
+        val d = java.time.LocalDate.ofEpochDay(dayIndex.toLong())
+        val code = d.year * 100 + d.monthValue
+        cachedYmDay = dayIndex
+        cachedYmCode = code
+        return code
+    }
+
+    fun recordMonthCommit(dayIndex: Int, hour: Int, source: Source, chars: Long) {
+        if (chars <= 0L) return
+        val bucket = monthBucket(yearMonthOfDay(dayIndex))
+        if (hour in bucket.hours.indices) bucket.hours[hour] += chars
+        bucket.sources[source.ordinal] += chars
+    }
 
     fun add(dayIndex: Int, field: Int, amount: Long) {
         if (amount == 0L) return
@@ -117,20 +163,35 @@ class TypingStatsData {
         val marks = runCatching { CorrectionMarks.parse(correction) }.getOrDefault(emptyList())
         if (marks.none { it !is CorrectionMark.Keep && it !is CorrectionMark.Gap }) return
         add(dayIndex, Day.CORRECTIONS, 1)
+        val mb = monthBucket(yearMonthOfDay(dayIndex))
         for (mark in marks) when (mark) {
             is CorrectionMark.Replace -> {
                 fixes[Fix.REPLACE.ordinal]++
+                mb.fixes[Fix.REPLACE.ordinal]++
                 val typed = letter(mark.typed); val intended = letter(mark.correct)
-                if (typed >= 0 && intended >= 0) wrongPairs[typed * 26 + intended]++
+                if (typed >= 0 && intended >= 0) {
+                    wrongPairs[typed * 26 + intended]++
+                    mb.wrongPairs[typed * 26 + intended]++
+                }
             }
-            is CorrectionMark.Missing -> fixes[Fix.MISSING.ordinal]++
+            is CorrectionMark.Missing -> {
+                fixes[Fix.MISSING.ordinal]++
+                mb.fixes[Fix.MISSING.ordinal]++
+            }
             is CorrectionMark.Extra -> {
                 fixes[Fix.EXTRA.ordinal]++
+                mb.fixes[Fix.EXTRA.ordinal]++
                 // 多打的键也算按错；没有「想按的键」，记成它自己，热力图只看按错的那个键。
                 val typed = letter(mark.letter)
-                if (typed >= 0) wrongPairs[typed * 26 + typed]++
+                if (typed >= 0) {
+                    wrongPairs[typed * 26 + typed]++
+                    mb.wrongPairs[typed * 26 + typed]++
+                }
             }
-            is CorrectionMark.Swap -> fixes[Fix.SWAP.ordinal]++
+            is CorrectionMark.Swap -> {
+                fixes[Fix.SWAP.ordinal]++
+                mb.fixes[Fix.SWAP.ordinal]++
+            }
             else -> Unit
         }
     }
@@ -160,6 +221,13 @@ class TypingStatsData {
     fun plus(other: TypingStatsData): TypingStatsData {
         val out = copy()
         other.days.forEach { (k, v) -> val d = out.day(k); for (i in v.indices) d[i] += v[i] }
+        other.months.forEach { (ym, mb) ->
+            val target = out.monthBucket(ym)
+            for (i in mb.hours.indices) target.hours[i] += mb.hours[i]
+            for (i in mb.sources.indices) target.sources[i] += mb.sources[i]
+            for (i in mb.fixes.indices) target.fixes[i] += mb.fixes[i]
+            for (i in mb.wrongPairs.indices) target.wrongPairs[i] += mb.wrongPairs[i]
+        }
         for (i in total.indices) out.total[i] += other.total[i]
         for (i in hours.indices) out.hours[i] += other.hours[i]
         for (i in sources.indices) out.sources[i] += other.sources[i]
@@ -185,6 +253,7 @@ class TypingStatsData {
     fun copy(): TypingStatsData {
         val out = TypingStatsData()
         days.forEach { (k, v) -> out.days[k] = v.copyOf() }
+        months.forEach { (ym, mb) -> out.months[ym] = mb.copy() }
         total.copyInto(out.total); hours.copyInto(out.hours); sources.copyInto(out.sources)
         fixes.copyInto(out.fixes); wrongPairs.copyInto(out.wrongPairs)
         out.bestSpeed = bestSpeed; out.bestDayChars = bestDayChars; out.bestDay = bestDay
@@ -196,9 +265,15 @@ class TypingStatsData {
         days.forEach { (k, v) -> if (v[Day.CHARS] > bestDayChars) { bestDayChars = v[Day.CHARS]; bestDay = k } }
     }
 
-    /** 按天明细只留最近 [KEEP_DAYS] 天；累计、纪录不受影响。 */
+    /** 按天明细只留最近 [KEEP_DAYS] 天、按月扩展只留最近 [KEEP_MONTHS] 个月；累计、纪录不受影响。 */
     fun prune(today: Int) {
         days.keys.removeAll { it <= today - KEEP_DAYS || it > today + 1 }
+        val todayDate = java.time.LocalDate.ofEpochDay(today.toLong())
+        val minYm = java.time.YearMonth.of(todayDate.year, todayDate.monthValue).minusMonths(KEEP_MONTHS.toLong())
+        val maxYm = java.time.YearMonth.of(todayDate.year, todayDate.monthValue).plusMonths(1)
+        val minCode = minYm.year * 100 + minYm.monthValue
+        val maxCode = maxYm.year * 100 + maxYm.monthValue
+        months.keys.removeAll { it < minCode || it > maxCode }
     }
 
     // ---------- 给页面用的结果 ----------
@@ -273,10 +348,19 @@ class TypingStatsData {
                 .append(c.label.replace('\n', ' ').replace('\r', ' ')).append('\n')
         }
         days.keys.sorted().forEach { k -> append('d').append(k).append('=').append(days.getValue(k).joinToString(",")).append('\n') }
+        months.keys.sorted().forEach { ym ->
+            val mb = months.getValue(ym)
+            if (mb.hours.any { it > 0L }) append("mh").append(ym).append('=').append(mb.hours.joinToString(",")).append('\n')
+            if (mb.sources.any { it > 0L }) append("ms").append(ym).append('=').append(mb.sources.joinToString(",")).append('\n')
+            if (mb.fixes.any { it > 0L }) append("mf").append(ym).append('=').append(mb.fixes.joinToString(",")).append('\n')
+            val pairs = mb.wrongPairs.indices.filter { mb.wrongPairs[it] > 0 }.joinToString(",") { "$it:${mb.wrongPairs[it]}" }
+            if (pairs.isNotEmpty()) append("mp").append(ym).append('=').append(pairs).append('\n')
+        }
     }
 
     companion object {
         const val KEEP_DAYS = 400
+        const val KEEP_MONTHS = 14
         /** 两次上屏间隔超过这么久算停下来了，不进打字时间。 */
         const val ACTIVE_GAP_MS = 8_000L
         /** 输入方式种类的上限，防止异常情况下文件无限变大。 */
@@ -327,6 +411,17 @@ class TypingStatsData {
                             }
                         }
                         key.startsWith("d") -> fill(out.day(key.substring(1).toInt()), value)
+                        key.startsWith("mh") -> fill(out.monthBucket(key.substring(2).toInt()).hours, value)
+                        key.startsWith("ms") -> fill(out.monthBucket(key.substring(2).toInt()).sources, value)
+                        key.startsWith("mf") -> fill(out.monthBucket(key.substring(2).toInt()).fixes, value)
+                        key.startsWith("mp") -> {
+                            val mb = out.monthBucket(key.substring(2).toInt())
+                            value.split(',').filter { it.isNotEmpty() }.forEach {
+                                val (i, n) = it.split(':')
+                                val index = i.toInt()
+                                if (index in mb.wrongPairs.indices) mb.wrongPairs[index] = n.toLong()
+                            }
+                        }
                     }
                 }
             }

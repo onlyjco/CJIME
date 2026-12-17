@@ -195,7 +195,7 @@ class SpeechRecognitionManager(
                             loadPending = false
                             stopAfterLoad = false
                             releasePreStart()
-                            errorCallback?.invoke("语音引擎没能启动：本地语音模型没下载或加载失败，请到 设置 → 语音转文本 检查模型", true)
+                            errorCallback?.invoke("语音引擎没能启动：本地语音模型没下载或加载失败，请到 设置 → 语音输入 检查模型", true)
                             setState(RecognitionState.ERROR)
                         }
                         return@Thread
@@ -775,7 +775,7 @@ class SpeechRecognitionManager(
                     bluetoothRouted = headset != null
                     createAudioRecord(preferred = headset)
                 }
-                    ?: if (stopRequested) return else error("麦克风打不开：请检查 CyIME 的录音权限，或关掉正在用麦克风的应用")
+                    ?: if (stopRequested) return else error("麦克风打不开：请检查 CJ输入法 的录音权限，或关掉正在用麦克风的应用")
                 if (stopRequested) return
                 // 麦克风启动失败不能悄无声息地结束：报给用户（键盘上会显示）。
                 val started = microphone.start {

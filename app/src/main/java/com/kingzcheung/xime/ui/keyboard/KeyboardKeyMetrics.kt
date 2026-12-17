@@ -85,10 +85,15 @@ internal object KeyboardKeyMetrics {
     fun labelSizeSp(text: String, baseSp: Float, widthDp: Float, heightDp: Float,
         fontScale: Float, textScale: Float = 1f, scaleOverride: Float? = null): Float {
         val scale = fontScale.coerceAtLeast(0.1f)
-        val widthUnits = text.sumOf { if (it.code < 0x2E80) 0.6 else 1.0 }.toFloat().coerceAtLeast(1f)
+        // 单个非 CJK 字符（如 26 键单字母/数字）实际字宽明显小于全宽汉字，不再被 coerceAtLeast(1f) 当成全宽汉字卡死，
+        // 避免同排宽键（如延伸的 A/L）比普通单字母键大一圈，也释放矮键盘上的主字缩放空间；多字与汉字保持原严格边界。
+        val singleNarrow = text.length == 1 && text[0].code < 0x2E80
+        val widthUnits = if (singleNarrow) 0.78f
+            else text.sumOf { if (it.code < 0x2E80) 0.6 else 1.0 }.toFloat().coerceAtLeast(1f)
+        val heightFactor = if (singleNarrow) 1.22f else 1.4f
         return minOf(baseSp * (scaleOverride ?: contentScale(widthDp, heightDp)) * textScale,
             (widthDp - 4f).coerceAtLeast(1f) / (widthUnits * scale * 1.08f),
-            (heightDp - 2f).coerceAtLeast(1f) / (scale * 1.4f)).coerceAtLeast(1f)
+            (heightDp - 2f).coerceAtLeast(1f) / (scale * heightFactor)).coerceAtLeast(1f)
     }
 
     fun iconSizeDp(widthDp: Float, heightDp: Float, baseDp: Float = FunctionIconSize.value, scaleOverride: Float? = null): Float =

@@ -265,6 +265,8 @@ data class KeyboardCallbacks(
 ) {
     val startDeleteHold: (() -> DeleteHoldSession)? get() = undo.startDeleteHold
     val onUndoForget: (() -> Unit)? get() = undo.onUndoForget
+    val onDismissForgetUndo: (() -> Unit)? get() = undo.onDismissForgetUndo
+    val onDismissVoiceNotice: (() -> Unit)? get() = undo.onDismissVoiceNotice
 }
 
 /** 撤回、撤销回调。 */
@@ -273,6 +275,10 @@ data class UndoCallbacks(
     val startDeleteHold: (() -> DeleteHoldSession)? = null,
     /** 长按删除候选后键盘顶上的「撤销」：把刚删的放回。 */
     val onUndoForget: (() -> Unit)? = null,
+    /** 左右滑走「已忘记...」提示条：仅收起提示。 */
+    val onDismissForgetUndo: (() -> Unit)? = null,
+    /** 左右滑走顶部语音提示条：仅收起提示。 */
+    val onDismissVoiceNotice: (() -> Unit)? = null,
     /** 候选栏右侧「辅」键切换双拼辅助码。 */
     val onToggleAuxCode: (() -> Unit)? = null,
 )

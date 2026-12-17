@@ -100,6 +100,8 @@ internal fun rememberImeKeyboardCallbacks(
                     DeleteHoldSession(held::finish)
                 },
                 onUndoForget = { service.keyRouter.undoForgetCandidate() },
+                onDismissForgetUndo = { service.keyRouter.dismissForgetUndo() },
+                onDismissVoiceNotice = { service.voiceRecognitionHandler.dismissVoiceNotice() },
                 onToggleAuxCode = { service.keyRouter.toggleAuxCode() },
             ),
             isDeleteDragging = { service.deleteDragActive.value },
@@ -485,23 +487,25 @@ internal fun rememberImeKeyboardCallbacks(
                     // 「语音转文本」总开关关着：屏幕键盘也不开麦，与物理键盘 Alt+H 同一句提示。
                     android.widget.Toast.makeText(service, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
                 } else if (!service.uiState.value.isVoiceMode && !service.editorInputPolicy.field.blocksVoice) {
-                    TerminalEditor.voiceActive = true
-                    service.endComposingInputBox()
-                    service.uiState.value = service.uiState.value.copy(
-                        isVoiceMode = true,
-                        voiceSticky = false,
-                        voiceButtonState = VoiceButtonState(bottomActive = true),
-                        voiceRecognizedText = ""
-                    )
-                    service.keyboardViewModel.enterVoice()
-                    service.feedbackManager.performVibration()
-                    service.isTrackingVoiceButtons = true
-                    service.keyboardContainer.enableVoiceButtonTracking()
-                    service.voiceRecordingStarted = true
-                    // 立即提前启动麦克风录音（等 150ms 的话模型常驻时加载极快，
-                    // preStarted 可能还没创建好就被 startRecording 跳过，导致开头丢失）
-                    service.voiceRecognitionHandler.startDelayedPreStart(0)
-                    service.voiceRecognitionHandler.startRecognition()
+                    service.runAfterCommittingFirstCandidate {
+                        if (service.uiState.value.isVoiceMode || service.editorInputPolicy.field.blocksVoice) return@runAfterCommittingFirstCandidate
+                        TerminalEditor.voiceActive = true
+                        service.uiState.value = service.uiState.value.copy(
+                            isVoiceMode = true,
+                            voiceSticky = false,
+                            voiceButtonState = VoiceButtonState(bottomActive = true),
+                            voiceRecognizedText = ""
+                        )
+                        service.keyboardViewModel.enterVoice()
+                        service.feedbackManager.performVibration()
+                        service.isTrackingVoiceButtons = true
+                        service.keyboardContainer.enableVoiceButtonTracking()
+                        service.voiceRecordingStarted = true
+                        // 立即提前启动麦克风录音（等 150ms 的话模型常驻时加载极快，
+                        // preStarted 可能还没创建好就被 startRecording 跳过，导致开头丢失）
+                        service.voiceRecognitionHandler.startDelayedPreStart(0)
+                        service.voiceRecognitionHandler.startRecognition()
+                    }
                 }
             },
             onVoiceStickyToggle = {
@@ -514,20 +518,22 @@ internal fun rememberImeKeyboardCallbacks(
                     android.widget.Toast.makeText(service, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
                 } else if (!state.isVoiceMode && !service.editorInputPolicy.field.blocksVoice) {
                     // 工具栏独立语音组件，不占用空格或改变键盘页面。
-                    service.resetVoiceContinuousSessionOverride()
-                    service.beginVoiceSessionTracking()
-                    service.feedbackManager.playKeySound("voice_start")
-                    TerminalEditor.voiceActive = true
-                    service.endComposingInputBox()
-                    service.uiState.value = service.uiState.value.copy(
-                        isVoiceMode = true,
-                        voiceSticky = true,
-                        voiceButtonState = VoiceButtonState(bottomActive = true),
-                        voiceRecognizedText = ""
-                    )
-                    service.voiceRecordingStarted = true
-                    service.voiceRecognitionHandler.startDelayedPreStart(0)
-                    service.voiceRecognitionHandler.startRecognition()
+                    service.runAfterCommittingFirstCandidate {
+                        if (service.uiState.value.isVoiceMode || service.editorInputPolicy.field.blocksVoice) return@runAfterCommittingFirstCandidate
+                        service.resetVoiceContinuousSessionOverride()
+                        service.beginVoiceSessionTracking()
+                        service.feedbackManager.playKeySound("voice_start")
+                        TerminalEditor.voiceActive = true
+                        service.uiState.value = service.uiState.value.copy(
+                            isVoiceMode = true,
+                            voiceSticky = true,
+                            voiceButtonState = VoiceButtonState(bottomActive = true),
+                            voiceRecognizedText = ""
+                        )
+                        service.voiceRecordingStarted = true
+                        service.voiceRecognitionHandler.startDelayedPreStart(0)
+                        service.voiceRecognitionHandler.startRecognition()
+                    }
                 }
             },
             onVoiceHoldStart = {
@@ -535,20 +541,22 @@ internal fun rememberImeKeyboardCallbacks(
                 if (!state.isVoiceMode && !state.isSttEnabled) {
                     android.widget.Toast.makeText(service, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
                 } else if (!state.isVoiceMode && !service.editorInputPolicy.field.blocksVoice) {
-                    service.beginSpaceVoiceHold()
-                    service.beginVoiceSessionTracking()
-                    service.feedbackManager.playKeySound("voice_start")
-                    TerminalEditor.voiceActive = true
-                    service.endComposingInputBox()
-                    service.uiState.value = service.uiState.value.copy(
-                        isVoiceMode = true,
-                        voiceSticky = true,
-                        voiceButtonState = VoiceButtonState(bottomActive = true),
-                        voiceRecognizedText = ""
-                    )
-                    service.voiceRecordingStarted = true
-                    service.voiceRecognitionHandler.startDelayedPreStart(0)
-                    service.voiceRecognitionHandler.startRecognition()
+                    service.runAfterCommittingFirstCandidate {
+                        if (service.uiState.value.isVoiceMode || service.editorInputPolicy.field.blocksVoice) return@runAfterCommittingFirstCandidate
+                        service.beginSpaceVoiceHold()
+                        service.beginVoiceSessionTracking()
+                        service.feedbackManager.playKeySound("voice_start")
+                        TerminalEditor.voiceActive = true
+                        service.uiState.value = service.uiState.value.copy(
+                            isVoiceMode = true,
+                            voiceSticky = true,
+                            voiceButtonState = VoiceButtonState(bottomActive = true),
+                            voiceRecognizedText = ""
+                        )
+                        service.voiceRecordingStarted = true
+                        service.voiceRecognitionHandler.startDelayedPreStart(0)
+                        service.voiceRecognitionHandler.startRecognition()
+                    }
                 }
             },
             onVoiceHoldEnd = {
@@ -581,20 +589,22 @@ internal fun rememberImeKeyboardCallbacks(
                 } else if (!state.isVoiceMode && !state.isSttEnabled) {
                     android.widget.Toast.makeText(service, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
                 } else if (!state.isVoiceMode && !service.editorInputPolicy.field.blocksVoice) {
-                    service.enableTemporaryVoiceContinuous()
-                    service.beginVoiceSessionTracking()
-                    service.feedbackManager.playKeySound("voice_start")
-                    TerminalEditor.voiceActive = true
-                    service.endComposingInputBox()
-                    service.uiState.value = service.uiState.value.copy(
-                        isVoiceMode = true,
-                        voiceSticky = true,
-                        voiceButtonState = VoiceButtonState(bottomActive = true),
-                        voiceRecognizedText = ""
-                    )
-                    service.voiceRecordingStarted = true
-                    service.voiceRecognitionHandler.startDelayedPreStart(0)
-                    service.voiceRecognitionHandler.startRecognition()
+                    service.runAfterCommittingFirstCandidate {
+                        if (service.uiState.value.isVoiceMode || service.editorInputPolicy.field.blocksVoice) return@runAfterCommittingFirstCandidate
+                        service.enableTemporaryVoiceContinuous()
+                        service.beginVoiceSessionTracking()
+                        service.feedbackManager.playKeySound("voice_start")
+                        TerminalEditor.voiceActive = true
+                        service.uiState.value = service.uiState.value.copy(
+                            isVoiceMode = true,
+                            voiceSticky = true,
+                            voiceButtonState = VoiceButtonState(bottomActive = true),
+                            voiceRecognizedText = ""
+                        )
+                        service.voiceRecordingStarted = true
+                        service.voiceRecognitionHandler.startDelayedPreStart(0)
+                        service.voiceRecognitionHandler.startRecognition()
+                    }
                 }
             },
             onFloatingVoicePadTouchRegionsChanged = { rects ->
@@ -721,7 +731,7 @@ internal fun rememberImeKeyboardCallbacks(
                 val angle = degrees.coerceIn(-90f, 90f)
                 service.uiState.value = s.copy(floatingRotation = angle)
                 // 只在调节界面点确认时调用，直接保存。
-                val isLandscape = service.resources.configuration.screenWidthDp > service.resources.configuration.screenHeightDp
+                val isLandscape = service.isScreenLandscape()
                 SettingsPreferences.setFloatingRotation(service, angle, isLandscape)
                 // 卡片矩形可能没变，触摸区却要按新角度重算。
                 service.keyboardContainer.requestLayout()
@@ -730,7 +740,7 @@ internal fun rememberImeKeyboardCallbacks(
                 // 拖亮着的角标松手：和调节界面确认悬浮尺寸同样保存（高度按悬浮高度范围存，宽度和位置按横竖屏存）。
                 // 分体两半贴边占满宽度，不覆盖非分体时的宽度和水平位置。
                 val s = service.uiState.value
-                val isLandscape = service.resources.configuration.screenWidthDp > service.resources.configuration.screenHeightDp
+                val isLandscape = service.isScreenLandscape()
                 val split = service.splitKeyboardActive(s)
                 val savedHeight = KeyboardHeightProfiles.save(service, true, isLandscape, heightDp, effectiveScreenH)
                 val width = if (split) s.floatingWidthDp else widthDp
@@ -752,7 +762,7 @@ internal fun rememberImeKeyboardCallbacks(
                 floatingDragX.reset()
                 floatingDragY.reset()
                 val s = service.uiState.value
-                val isLandscape = service.resources.configuration.screenWidthDp > service.resources.configuration.screenHeightDp
+                val isLandscape = service.isScreenLandscape()
                 if (!s.showKeyboardResize) {
                     SettingsPreferences.setFloatingOffsetX(service, s.floatingOffsetX, isLandscape)
                     SettingsPreferences.setFloatingOffsetY(service, s.floatingOffsetY, isLandscape)

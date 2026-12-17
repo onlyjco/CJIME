@@ -217,7 +217,8 @@ internal fun FloatingKeyboardContainer(
     // Read here so pointer updates remeasure the card without recomposing KeyboardView.
     // Keys, toolbar and the resize frame now use the same geometry before release.
     val previewRect = previewRectState?.value
-    val geometryLocked = isFloatingMode && rememberFloatingGeometryLocked()
+    val floatingGeometryLocked = rememberFloatingGeometryLocked()
+    val geometryLocked = isFloatingMode && floatingGeometryLocked
     val lockedNow by rememberUpdatedState(geometryLocked)
     val hideDragBar = previewRect != null && LocalKeyboardResizeOpacityEditing.current?.value == true
 

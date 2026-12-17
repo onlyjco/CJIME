@@ -29,9 +29,21 @@ internal val MenuSettingsTitles: Map<ToolbarButton, String> = mapOf(
     ToolbarButton.FLICK_DISC to "拂动时显示方向圆盘",
 )
 
-/** [item] 长按要去的设置；插件按钮去这个插件的那一页（[pluginPageRoute]）。没有对应设置时为 null。 */
-internal fun menuSettingsEntry(item: ToolbarButtonItem): SettingsSearchEntry? = when (item) {
-    is ToolbarButtonItem.Builtin ->
-        MenuSettingsTitles[item.button]?.let { label -> SettingsSearchIndex.firstOrNull { it.title == label } }
+/** [item] 长按要去的设置；共享手势项按来源布局精确定位，插件按钮去这个插件的那一页（[pluginPageRoute]）。没有对应设置时为 null。 */
+internal fun menuSettingsEntry(
+    item: ToolbarButtonItem,
+    layoutKind: com.kingzcheung.xime.settings.LayoutKind? = null,
+): SettingsSearchEntry? = when (item) {
+    is ToolbarButtonItem.Builtin -> {
+        val base = MenuSettingsTitles[item.button]?.let { label -> SettingsSearchIndex.firstOrNull { it.title == label } }
+        if (item.button == ToolbarButton.FLICK_DISC && layoutKind == com.kingzcheung.xime.settings.LayoutKind.MERGED) {
+            base?.copy(
+                target = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:14"),
+                section = "左右滑动选字母",
+            )
+        } else {
+            base
+        }
+    }
     is ToolbarButtonItem.Plugin -> SettingsSearchEntry(item.label, "", pluginPageRoute(item.pluginId), anchor = null)
 }

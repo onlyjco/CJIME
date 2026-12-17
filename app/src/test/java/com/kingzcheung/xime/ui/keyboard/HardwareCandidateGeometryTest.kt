@@ -16,8 +16,8 @@ class HardwareCandidateGeometryTest {
         originY: Int = 0,
         margin: Int = 8,
         gap: Int = 8,
-        avoidBounds: HardwareCandidateExclusion? = null,
-    ) = hardwareCandidatePosition(width, height, cardWidth, cardHeight, anchor, originX, originY, margin, gap, avoidBounds)
+        caretLine: HardwareCandidateExclusion? = null,
+    ) = hardwareCandidatePosition(width, height, cardWidth, cardHeight, anchor, originX, originY, margin, gap, caretLine)
 
     @Test fun followsCursorBelowItsStartInHostCoordinates() {
         val anchor = HardwareCursorAnchor(350f, 270f, 350f, 290f)
@@ -40,12 +40,18 @@ class HardwareCandidateGeometryTest {
         val fallback = HardwareCandidatePosition(160, 292)
         val anchors = listOf(
             null,
-            HardwareCursorAnchor(-10f, 50f, -1f, 70f),
-            HardwareCursorAnchor(501f, 50f, 510f, 70f),
+            HardwareCursorAnchor(-280f, 50f, -260f, 70f),
+            HardwareCursorAnchor(760f, 50f, 780f, 70f),
             HardwareCursorAnchor(100f, -20f, 100f, -1f),
             HardwareCursorAnchor(100f, 401f, 100f, 420f),
         )
         anchors.forEach { assertEquals("anchor $it", fallback, position(it)) }
+    }
+
+    @Test fun mildHorizontalOvershootClampsToEdgeInsteadOfDroppingToBottom() {
+        // 单行长输入框横向滚出边缘时仍沿用光标行 Y，贴齐左右边界，不再掉到屏幕底部。
+        assertEquals(HardwareCandidatePosition(312, 78), position(HardwareCursorAnchor(510f, 50f, 515f, 70f)))
+        assertEquals(HardwareCandidatePosition(8, 78), position(HardwareCursorAnchor(-15f, 50f, -10f, 70f)))
     }
 
     @Test fun zeroAndPartiallyVisibleAnchorsRemainUsable() {
@@ -78,76 +84,17 @@ class HardwareCandidateGeometryTest {
         assertEquals(fallback, position(HardwareCursorAnchor(100f, 80f, 100f, 70f)))
     }
 
-    @Test fun bottomFallbackMovesAboveToolbarWithGap() {
-        val toolbar = HardwareCandidateExclusion(140, 340, 360, 392)
-        assertEquals(HardwareCandidatePosition(160, 232), position(avoidBounds = toolbar))
-        assertEquals(HardwareCandidatePosition(160, 232), position(
-            HardwareCursorAnchor(100f, 401f, 100f, 420f), avoidBounds = toolbar))
+    @Test fun tallExpandedCardNearBottomFlipsAboveCaretLineCleanly() {
+        val anchor = HardwareCursorAnchor(120f, 300f, 122f, 330f)
+        val line = HardwareCandidateExclusion(0, 300, 500, 330)
+        val result = position(anchor, width = 500, height = 400, cardWidth = 240, cardHeight = 140, caretLine = line)
+        assertEquals(120, result.x)
+        assertTrue("Expected expanded card above typing line, got $result", result.y + 140 <= line.top)
     }
 
-    @Test fun unaffectedCaretPlacementRemainsExact() {
-        val anchor = HardwareCursorAnchor(100f, 100f, 100f, 120f)
-        val toolbar = HardwareCandidateExclusion(140, 340, 360, 392)
-        assertEquals(position(anchor), position(anchor, avoidBounds = toolbar))
-        assertEquals(position(anchor), position(anchor,
-            avoidBounds = HardwareCandidateExclusion(10, 10, 10, 30)))
-    }
-
-    @Test fun collisionUsesNearestAvailableSideInsteadOfAlwaysBottom() {
-        assertEquals(HardwareCandidatePosition(100, 208), position(
-            HardwareCursorAnchor(100f, 100f, 100f, 120f),
-            avoidBounds = HardwareCandidateExclusion(90, 120, 310, 200)))
-        assertEquals(HardwareCandidatePosition(100, 62), position(
-            HardwareCursorAnchor(100f, 140f, 100f, 160f),
-            avoidBounds = HardwareCandidateExclusion(90, 170, 310, 330)))
-        assertEquals(HardwareCandidatePosition(258, 8), position(
-            HardwareCursorAnchor(150f, 140f, 150f, 160f), cardHeight = 280,
-            avoidBounds = HardwareCandidateExclusion(130, 0, 250, 400)))
-        assertEquals(HardwareCandidatePosition(62, 8), position(
-            HardwareCursorAnchor(220f, 140f, 220f, 160f), cardHeight = 280,
-            avoidBounds = HardwareCandidateExclusion(250, 0, 370, 400)))
-    }
-
-    @Test fun exclusionUsesHostCoordinatesIndependentlyOfScreenOrigin() {
-        val toolbar = HardwareCandidateExclusion(90, 120, 310, 200)
-        assertEquals(HardwareCandidatePosition(100, 208), position(
-            HardwareCursorAnchor(700f, 300f, 700f, 320f), originX = 600, originY = 200,
-            avoidBounds = toolbar))
-    }
-
-    @Test fun impossibleAvoidanceStillKeepsCardInsideSmallViewport() {
-        for (width in listOf(180, 240, 400)) {
-            for (height in listOf(100, 180, 400)) {
-                val result = position(width = width, height = height,
-                    avoidBounds = HardwareCandidateExclusion(0, 0, width, height))
-                assertTrue(result.x >= 0 && result.x + 180 <= width)
-                assertTrue(result.y >= 0 && result.y + 100 <= height)
-            }
-        }
-    }
-
-    @Test
-    fun cardCoveringTheTypingLineMovesAboveItWithoutLeavingTheDock() {
-        // 聊天输入框紧贴底部候选条：拼音卡原本压在输入行上，挪到这一行上方，横向不动。
-        val line = HardwareCandidateExclusion(0, 300, 500, 340)
-        val dock = HardwareCandidateExclusion(0, 350, 500, 400)
-        val moved = avoidHardwareCaretLine(HardwareCandidatePosition(40, 290), 180, 50, 400, line, dock, 8, 4)
-        assertEquals(40, moved.x)
-        assertTrue("card ends above the caret line", moved.y + 50 <= 300)
-    }
-
-    @Test
-    fun cardAwayFromTheTypingLineStaysPut() {
-        val preferred = HardwareCandidatePosition(40, 100)
-        assertEquals(preferred, avoidHardwareCaretLine(preferred, 180, 50, 400,
-            HardwareCandidateExclusion(0, 300, 500, 340), null, 8, 4))
-        assertEquals(preferred, avoidHardwareCaretLine(preferred, 180, 50, 400, null, null, 8, 4))
-    }
-
-    @Test
-    fun caretNearTheTopPushesTheCardBelowTheLine() {
-        val moved = avoidHardwareCaretLine(HardwareCandidatePosition(0, 10), 180, 50, 400,
-            HardwareCandidateExclusion(0, 10, 500, 40), null, 8, 4)
-        assertTrue(moved.y >= 40)
+    @Test fun fallbackCoveringTypingLineMovesAboveCaretLine() {
+        val line = HardwareCandidateExclusion(0, 340, 500, 380)
+        val result = position(anchor = null, width = 500, height = 400, cardWidth = 180, cardHeight = 60, caretLine = line)
+        assertTrue("Expected card above typing line, got $result", result.y + 60 <= line.top)
     }
 }

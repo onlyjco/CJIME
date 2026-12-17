@@ -522,8 +522,6 @@ fun SwipeableKeyButton(
     // 「长按输入」（关闭角标滑动）时和其他布局的角标一样：按满设定时长立刻输入，气泡显示它，松手消失（用户 11-08）。
     val flickLongPressLabel = (badgeText ?: swipeText ?: text).takeIf { onFlickLongPress != null }
     val flickLongPressNow = flickLongPressLabel != null && symbolInputMode == SymbolInputMode.LONG_PRESS
-    fun flickAt(index: Int): String? = flick?.getOrNull(index)
-    fun flickAction(index: Int): (() -> Unit)? = flickAt(index)?.let { letter -> { onFlickLetter?.invoke(letter); Unit } }
     // 按住符号键当 Ctrl 时，另一根手指点字母发 Ctrl+字母，不打字（用户 10-24）。
     val ctrlTargets = LocalShiftSlideTargets.current
     // 14 键快捷键键面出来前双字母键还没拆开：按点在左半还是右半决定是哪个字母，和拆开后的位置一样（用户 10-31）。
@@ -575,107 +573,62 @@ fun SwipeableKeyButton(
             keyboard?.width, with(density) { KeyboardKeyMetrics.LongPressMenuMargin.toPx() }, longPressDefaultIndex)
         cells.copy(left = cells.left - keyLeft)
     }
-    val hasDirectLongPress = onDirectLongPress != null && longPressItems.isNullOrEmpty()
-    val gestureActions = if (flick != null) KeyGestureActions(
-        // 拂动：方向固定对应字母，不随角标方向反转；数字等改为长按。
-        text = text,
-        onTap = tapOrCtrl,
-        onPress = { isPressed = true; discRevealed = false; onPress?.invoke() },
-        onRelease = { isPressed = false; release?.invoke() },
-        onPreview = { flickPreview = keyPreview(it); longPressShown = it.isLongPress; forwardPreview(it) },
-        inlineVerticalPreview = true,
-        inlineHorizontalPreview = true,
-        leftText = flickAt(0), onLeft = flickAction(0),
-        upText = flickAt(1), onUp = flickAction(1)?.let { action -> { _: String -> action() } },
-        rightText = flickAt(2), onRight = flickAction(2),
-        downText = flickAt(3) ?: swipeDownText,
-        downPreviewText = flickAt(3) ?: swipeDownKeyLabel?.takeIf { it.isNotEmpty() } ?: swipeDownText,
-        onDown = flickAction(3)?.let { action -> { _: String -> action() } } ?: keyOnSwipeDown,
-        horizontalThresholdDp = flickThresholdDp,
-        verticalThresholdDp = flickThresholdDp,
-        reserveHorizontalSwipe = true,
-        freeDirection = true,
-        keyWidth = keyWidthPx,
-        longPressItems = if (flickLongPressNow) emptyList() else listOfNotNull(flickLongPressLabel),
-        onLongPressSelect = if (flickLongPressNow) null else { _ -> onFlickLongPress?.invoke() },
-        onLongPress = if (flickLongPressNow) { { onFlickLongPress?.invoke() } } else null,
-        longPressBubbleText = flickLongPressLabel?.takeIf { flickLongPressNow },
-        longPressTimeoutMillis = inputPreferences.symbolLongPressMs,
-        onLongPressFeedback = { view.performKeyboardHaptic(android.view.HapticFeedbackConstants.LONG_PRESS) },
-    ) else KeyGestureActions(
-        text = text,
-        onTap = tapOrCtrl,
-        onPress = { isPressed = true; discRevealed = false; onPress?.invoke() },
-        onRelease = { isPressed = false; release?.invoke() },
-        // 长按到点后（角标已输入或弹出菜单）方向盘收起，和拂动键一样只留长按气泡。
-        onPreview = { flickPreview = keyPreview(it); longPressShown = it.isLongPress; forwardPreview(it) },
-        // 键上画着角标时在键内渐变预览；角标符号都没画出来时弹气泡（和长按一样）。
-        inlineVerticalPreview = cornerShown || (upSymbol == null && downSymbol == null),
-        upText = upHint,
-        downText = downHint,
-        upPreviewText = swipeUpKeyLabel?.takeIf { it.isNotEmpty() } ?: upHint,
-        downPreviewText = swipeDownKeyLabel?.takeIf { it.isNotEmpty() } ?: downHint,
-        onUp = keyOnSwipe,
-        onDown = keyOnSwipeDown,
-        longPressItems = longPressItems.orEmpty(),
-        longPressDefaultIndex = longPressDefaultIndex,
-        onLeft = letters?.let { { onLetterSelection?.invoke(it.first); Unit } } ?: onSwipeLeft,
-        // 「字母键显示大写」只改显示：方向提示跟键帽一样大写，送出的仍是 letters 原样。
-        leftText = letters?.first?.let { if (inputPreferences.uppercaseKeyLabels) it.uppercase() else it } ?: swipeLeftText,
-        onRight = letters?.let { { onLetterSelection?.invoke(it.second); Unit } } ?: onSwipeRight,
-        rightText = letters?.second?.let { if (inputPreferences.uppercaseKeyLabels) it.uppercase() else it } ?: swipeRightText,
-        horizontalThresholdDp = if (letters != null) normalizeLetterSwipeDistance(inputPreferences.fourteenLetterSwipeDp) else 50f,
-        // 上下滑输入符号要滑多远（#426，默认 50dp 和原来一样）；拂动键（上面那支）照旧用拂动距离。
-        verticalThresholdDp = normalizeSymbolSwipeDistance(inputPreferences.symbolSwipeDp),
-        reserveHorizontalSwipe = letters != null,
-        // With the four-way disc shown, 14-key pairs re-aim freely like kana and nine-key flicks;
-        // the in-key mode keeps the 26-key axis lock.
-        freeDirection = letters != null && inputPreferences.flickDirectionDisc,
-        // 横滑动作（如九键 0 键左滑「上一项」）和上下滑一样在键内渐变，不再弹旧的滑动浮窗（用户 10-24）。
-        inlineHorizontalPreview = true,
-        longPressDrawableIds = longPressDrawableIds.orEmpty(),
-        keyWidth = keyWidthPx,
-        longPressMenuCells = longPressMenuCells,
-        onLongPressSelect = onLongPressSelect,
-        onLongPress = onDirectLongPress.takeIf { hasDirectLongPress },
-        longPressBubbleText = directLongPressLabel?.takeIf { hasDirectLongPress && it.isNotEmpty() },
-        longPressTimeoutMillis = longPressTimeoutMillis ?: inputPreferences.symbolLongPressMs.takeIf { !longPressItems.isNullOrEmpty() || hasDirectLongPress },
-        onLongPressFeedback = { view.performKeyboardHaptic(android.view.HapticFeedbackConstants.LONG_PRESS) },
-    ).let { actions ->
-        // 只要已有长按菜单或直接长按动作，一律保持现有长按语义，不再被旧长按立刻上屏覆盖。
-        if (!longPressItems.isNullOrEmpty() || hasDirectLongPress) actions
-        else if (!cornerSymbols) actions
-        else if (longPressMenuFirst && !longPressItems.isNullOrEmpty()) actions
-        // 26 键滑行开着时字母键若未开字母菜单且处于旧长按模式：长按弹出上下两个角标，挪过去松手选。
-        else if (letterGlideOwnsDrag && symbolInputMode == SymbolInputMode.LONG_PRESS)
-            actions.withGlideCornerMenu(symbolInputText, symbolInputDownText,
-                inputPreferences.symbolLongPressMs, topRowDigitSwipe = glideTopRow && symbolInputText?.singleOrNull()?.isDigit() == true)
-        else actions.withSymbolInput(symbolInputMode, symbolInputText, false, inputPreferences.symbolLongPressMs)
-    }.let {
-        if (followSymbolSwipeDirection) it.withSymbolSwipeDirection(inputPreferences.reverseSymbolSwipe) else it
-    }
     val inputActions = LocalKeyboardInputActions.current
     val activeStyleConfig = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val activeStyleScope = activeStyleConfig.geometryScope
     val bindings = if (inputActions.englishLetters) inputPreferences.englishLetterSwipes else inputPreferences.chineseSwipesFor(activeStyleScope)
-    val effectiveActions = if (bindings.isEmpty() || flick != null ||
-        letterGroup == null || letterGroup.length !in 1..2 || inputActions.onLetterSwipeAction == null) gestureActions
-    else {
-        val lowerGroup = letterGroup.lowercase()
-        // 14 键与自定义合键布局的左右滑保留给选字母，只套用上下滑自定义动作；
-        // 关闭/隐藏角标上下滑（!cornerSymbols）时不再装回自定义上下滑，避免绕过角标禁用开关。
-        val activeBindings = bindings.filterKeys { key ->
-            val isVertical = key == "$lowerGroup.up" || key == "$lowerGroup.down"
-            val isHorizontal = key == "$lowerGroup.left" || key == "$lowerGroup.right"
-            when {
-                isVertical -> cornerSymbols
-                isHorizontal -> !(letterSwipeLayout || lowerGroup.length == 2)
-                else -> false
-            }
-        }
-        if (activeBindings.isEmpty()) gestureActions
-        else gestureActions.withLetterSwipes(lowerGroup, activeBindings, inputActions.onLetterSwipeAction)
-    }
+    val (gestureActions, effectiveActions) = buildSwipeableKeyGestureActions(
+        text = text,
+        tapOrCtrl = tapOrCtrl,
+        onPressAction = { isPressed = true; discRevealed = false; onPress?.invoke() },
+        onReleaseAction = { isPressed = false; release?.invoke() },
+        onPreviewAction = { flickPreview = keyPreview(it); longPressShown = it.isLongPress; forwardPreview(it) },
+        onLongPressFeedback = { view.performKeyboardHaptic(android.view.HapticFeedbackConstants.LONG_PRESS) },
+        flick = flick,
+        onFlickLetter = onFlickLetter,
+        onFlickLongPress = onFlickLongPress,
+        flickThresholdDp = flickThresholdDp,
+        flickLongPressLabel = flickLongPressLabel,
+        flickLongPressNow = flickLongPressNow,
+        swipeDownText = swipeDownText,
+        swipeUpKeyLabel = swipeUpKeyLabel,
+        swipeDownKeyLabel = swipeDownKeyLabel,
+        upHint = upHint,
+        downHint = downHint,
+        keyOnSwipe = keyOnSwipe,
+        keyOnSwipeDown = keyOnSwipeDown,
+        cornerShown = cornerShown,
+        cornerSymbols = cornerSymbols,
+        upSymbol = upSymbol,
+        downSymbol = downSymbol,
+        symbolInputText = symbolInputText,
+        symbolInputDownText = symbolInputDownText,
+        symbolInputMode = symbolInputMode,
+        glideTopRow = glideTopRow,
+        letterGlideOwnsDrag = letterGlideOwnsDrag,
+        followSymbolSwipeDirection = followSymbolSwipeDirection,
+        longPressMenuFirst = longPressMenuFirst,
+        longPressItems = longPressItems,
+        longPressDefaultIndex = longPressDefaultIndex,
+        longPressDrawableIds = longPressDrawableIds,
+        longPressMenuCells = longPressMenuCells,
+        onLongPressSelect = onLongPressSelect,
+        onDirectLongPress = onDirectLongPress,
+        directLongPressLabel = directLongPressLabel,
+        longPressTimeoutMillis = longPressTimeoutMillis,
+        letters = letters,
+        letterGroup = letterGroup,
+        letterSwipeLayout = letterSwipeLayout,
+        onLetterSelection = onLetterSelection,
+        onSwipeLeft = onSwipeLeft,
+        swipeLeftText = swipeLeftText,
+        onSwipeRight = onSwipeRight,
+        swipeRightText = swipeRightText,
+        keyWidthPx = keyWidthPx,
+        inputPreferences = inputPreferences,
+        bindings = bindings,
+        onLetterSwipeAction = inputActions.onLetterSwipeAction,
+    )
     // 26 键单字母触屏点按：按下瞬间用与 pointerInput 同一外框节点把落点换算到键盘卡片坐标，
     // 按 LetterGeometry 快照计算邻键空间代价（分体右侧镜像 G 已禁用 letterGeometry，自动跳过）。
     val tapSpatialLetter = (letterGroup ?: text).singleOrNull()?.lowercaseChar()
@@ -830,51 +783,26 @@ fun SwipeableKeyButton(
         LocalKeyboardInputPreferences.current.let { it.swipeUpHints || it.swipeDownHints }
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
-    val hexagonal = LocalHoneycombKeys.current && (letterGroup ?: text).let { it.length == 1 && it[0].lowercaseChar() in 'a'..'z' }
-    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
-    val keyClipShape = remember(keyCornerRadius, hexagonal) { if (hexagonal) HexagonShape else RoundedCornerShape(keyCornerRadius) }
-    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, resolvedBackground, frostedGlass.enabled, hexagonal) {
-        if (shadowEnabled && !frostedGlass.enabled && !hexagonal && !KeyShapes.current.isSeamless && resolvedBackground.alpha > 0.01f) {
-            val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { keyCornerRadius.toPx() }
-            val color = crispShadowColor(resolvedBackground)
-            Modifier.drawBehind {
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(0f, offsetPx),
-                    size = size,
-                    cornerRadius = CornerRadius(cornerPx)
-                )
-            }
-        } else Modifier
-    }
-    val swipeCustomDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
-    val swipeKeySkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, swipeCustomDark)
-    val swipeKeySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
-        swipeKeySkinImageFile,
-        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    val capVisuals = rememberSwipeKeyCapVisuals(
+        customStyle = customStyle,
+        styleKeyId = styleKeyId,
+        customSkin = customSkin,
+        letterGroup = letterGroup,
+        text = text,
+        backgroundColor = backgroundColor,
+        textColor = textColor,
+        resolvedBackground = resolvedBackground,
+        resolvedText = resolvedText,
+        pressedLook = pressedLook,
+        isHighlighted = isHighlighted,
+        shadowEnabled = shadowEnabled,
+        shadowElevation = shadowElevation,
+        frostedGlass = frostedGlass,
+        density = density,
+        edgeContentPadding = edgeContentPadding,
     )
-    val swipeKeySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, swipeCustomDark)
-    val swipeUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, swipeCustomDark, styleKeyId)
-    val swipeUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
-    val swipeLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(styleKeyId, swipeCustomDark, backgroundColor)
-    val swipeHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, swipeCustomDark)
-    val swipeBgFill = if (swipeHasCustomBg) {
-        customSkinStateFill(resolvedBackground, resolvedText, isPressed = pressedLook, isHighlighted = isHighlighted, useAlphaFade = true)
-    } else frostedKeyColor(
-        resolvedBackground, if (frostedGlass.enabled) textColor else resolvedText, frostedGlass,
-        legacyStateColor = if (pressedLook) resolvedBackground.copy(alpha = 0.7f)
-        else if (isHighlighted) resolvedBackground.copy(alpha = 0.8f)
-        else resolvedBackground,
-        pressed = pressedLook, highlighted = isHighlighted,
-        opacityScale = glassFunctionKeyScale(resolvedBackground),
-        functionDepth = glassFunctionKeyDepth(resolvedBackground),
-    )
-    val applySwipeMaterial = swipeUnifiedOverlayImage != null || swipeKeySkinImage != null || resolvedBackground.alpha > 0.01f
     val keyLabelFontFamily = AppFonts.keyLabelFontFamily
     val keyFontFamily = AppFonts.keyFontFamily
-    val effectiveEdgePadding = if (KeyShapes.current.isSeamless) PaddingValues(0.dp) else edgeContentPadding
-    val swipeVisualPadding = customStyle.resolveVisualPadding(styleKeyId, scaledKeyVisualPadding())
     val underlayCovered = LocalKeyboardUnderlayCovered.current
     LaunchedEffect(underlayCovered) {
         if (underlayCovered) {
@@ -889,7 +817,7 @@ fun SwipeableKeyButton(
             .fillMaxHeight()
             .fillMaxWidth()
             // 留白区放在手势与动效之前：A/L 两侧留白不误触输入，且点按键帽时触摸区与发光/按压动效完全一致。
-            .padding(effectiveEdgePadding)
+            .padding(capVisuals.effectiveEdgePadding)
             .onGloballyPositioned { coordinates -> outerCoordinates[0] = coordinates }
             .then(if (shiftLetters?.length == 2) Modifier.pointerInput(underlayCovered) {
                 if (underlayCovered) return@pointerInput
@@ -915,28 +843,28 @@ fun SwipeableKeyButton(
                 // 滑行的键位与轨迹同在键盘卡片坐标里：悬浮键盘旋转后 boundsInRoot 是斜放键的外接框，滑行会落到别的键。
                 letterGeometry?.place(text, if (dragSpace.card == null) rootBounds else dragSpace.bounds(coordinates), letterGroup)
             }
-            .padding(swipeVisualPadding)
-            .then(if (hexagonal) Modifier.honeycombCap() else Modifier)
-            .keyGlow(Modifier.then(shadowModifier)
-            .clip(keyClipShape)
-            .background(swipeBgFill)
+            .padding(capVisuals.swipeVisualPadding)
+            .then(if (capVisuals.hexagonal) Modifier.honeycombCap() else Modifier)
+            .keyGlow(Modifier.then(capVisuals.shadowModifier)
+            .clip(capVisuals.keyClipShape)
+            .background(capVisuals.swipeBgFill)
             .drawKeyCapSkinImage(
-                unifiedOverlayImage = swipeUnifiedOverlayImage,
-                unifiedOverlayAlpha = swipeUnifiedOverlayAlpha,
-                singleKeyImage = swipeKeySkinImage,
-                singleKeyAlpha = swipeKeySkinImageAlpha,
+                unifiedOverlayImage = capVisuals.swipeUnifiedOverlayImage,
+                unifiedOverlayAlpha = capVisuals.swipeUnifiedOverlayAlpha,
+                singleKeyImage = capVisuals.swipeKeySkinImage,
+                singleKeyAlpha = capVisuals.swipeKeySkinImageAlpha,
                 isPressed = pressedLook,
-                singleKeyBgOverlay = swipeLayeredSingleKeyBg,
-                singleKeyCrop = customStyle.resolveKeyImageCrop(styleKeyId, swipeCustomDark),
+                singleKeyBgOverlay = capVisuals.swipeLayeredSingleKeyBg,
+                singleKeyCrop = capVisuals.singleKeyCrop,
             ).keyHeldHighlight(pressedLook),
-                applyMaterial = applySwipeMaterial,
+                applyMaterial = capVisuals.applySwipeMaterial,
                 // 键缝动效的长按进度：按这个键实际生效的那套手势算（角标长按、长按菜单、九键数字），没有长按就不画。
                 gapLightHoldMillis = effectiveActions.longPressDelayMillis(
                     androidx.compose.ui.platform.LocalViewConfiguration.current.longPressTimeoutMillis),
                 slideLit = slideGlow,
-                cornerRadiusOverride = keyCornerRadius,
-                gapLightPadding = swipeVisualPadding)
-            .then(if (hexagonal) Modifier.honeycombLabelArea() else Modifier),
+                cornerRadiusOverride = capVisuals.keyCornerRadius,
+                gapLightPadding = capVisuals.swipeVisualPadding)
+            .then(if (capVisuals.hexagonal) Modifier.honeycombLabelArea() else Modifier),
         contentAlignment = if (layoutMode == ButtonLayout.COMPACT) Alignment.TopStart else Alignment.Center
     ) {
         val studioTypo = customStyle.activeTypography()
@@ -953,7 +881,14 @@ fun SwipeableKeyButton(
             (maxWidth.value - badgeClearanceDp).coerceAtLeast(14f), maxHeight.value, density.fontScale,
             LocalKeyboardInputPreferences.current.keyTextScale * (studioTypo.keyTextScale ?: 1f))
         val hintScale = adaptiveHintScale(contentScale)
-        val effectiveSwipeFontSize = (swipeHintFontSp(swipeFontSize.value, contentScale) * (studioTypo.keySubTextScale ?: 1f)).sp
+        val effectiveSwipeFontSize = resolvedSwipeHintFontSp(
+            baseSp = swipeFontSize.value,
+            contentScale = contentScale,
+            mainLabelSp = labelSize,
+            keyHeightDp = maxHeight.value,
+            fontScale = density.fontScale,
+            customSubScale = studioTypo.keySubTextScale,
+        ).sp
         // 实际键帽太小时只留主字符，灰色上下滑提示不再挤在键面上。
         val hintsVisible = showKeyHints(maxWidth.value, maxHeight.value, LocalDpPerMillimeter.current)
         val compactIconSize = keyIconSizeDp(maxWidth.value, maxHeight.value, 16f).dp
@@ -977,7 +912,7 @@ fun SwipeableKeyButton(
             }
             else -> null to null
         }
-        val cornerIconSize = (effectiveSwipeFontSize.value * 1.2f).coerceIn(10f, 16f).dp
+        val cornerIconSize = cornerActionIconSizeDp(effectiveSwipeFontSize.value).dp
         val cornerMonoColorFont = AppFonts.keyLabelFontIsColor && studioTypo.overrideColorFont
         // 和角标一起显示时键面实际写的上下角标（截短规则同下面单独画角标时）。
         val dpUpCorner = upCornerLabel?.takeIf { it.isNotEmpty() && it != badgeText }
@@ -1328,6 +1263,245 @@ fun SwipeableKeyButton(
                 swipeRightIcon?.let { put(KeyFlickOrigin.RIGHT, it) }
             }, iconSizeDp = mainIconSize.value)
     }
+}
+
+private data class SwipeKeyCapVisuals(
+    val hexagonal: Boolean,
+    val keyCornerRadius: Dp,
+    val keyClipShape: androidx.compose.ui.graphics.Shape,
+    val shadowModifier: Modifier,
+    val swipeKeySkinImage: androidx.compose.ui.graphics.ImageBitmap?,
+    val swipeKeySkinImageAlpha: Float,
+    val swipeUnifiedOverlayImage: androidx.compose.ui.graphics.ImageBitmap?,
+    val swipeUnifiedOverlayAlpha: Float,
+    val swipeLayeredSingleKeyBg: Color?,
+    val swipeBgFill: Color,
+    val applySwipeMaterial: Boolean,
+    val effectiveEdgePadding: PaddingValues,
+    val swipeVisualPadding: PaddingValues,
+    val singleKeyCrop: com.kingzcheung.xime.settings.StudioImageCropTransform?,
+)
+
+@Composable
+private fun rememberSwipeKeyCapVisuals(
+    customStyle: com.kingzcheung.xime.settings.KeyCustomStyleConfig,
+    styleKeyId: String?,
+    customSkin: Pair<Color, Color>?,
+    letterGroup: String?,
+    text: String,
+    backgroundColor: Color,
+    textColor: Color,
+    resolvedBackground: Color,
+    resolvedText: Color,
+    pressedLook: Boolean,
+    isHighlighted: Boolean,
+    shadowEnabled: Boolean,
+    shadowElevation: Dp,
+    frostedGlass: com.kingzcheung.xime.settings.FrostedGlassConfig,
+    density: androidx.compose.ui.unit.Density,
+    edgeContentPadding: PaddingValues,
+): SwipeKeyCapVisuals {
+    val hexagonal = LocalHoneycombKeys.current && (letterGroup ?: text).let { it.length == 1 && it[0].lowercaseChar() in 'a'..'z' }
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
+    val keyClipShape = remember(keyCornerRadius, hexagonal) { if (hexagonal) HexagonShape else RoundedCornerShape(keyCornerRadius) }
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, resolvedBackground, frostedGlass.enabled, hexagonal) {
+        if (shadowEnabled && !frostedGlass.enabled && !hexagonal && !KeyShapes.current.isSeamless && resolvedBackground.alpha > 0.01f) {
+            val offsetPx = with(density) { shadowElevation.toPx() }
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val color = crispShadowColor(resolvedBackground)
+            Modifier.drawBehind {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(0f, offsetPx),
+                    size = size,
+                    cornerRadius = CornerRadius(cornerPx)
+                )
+            }
+        } else Modifier
+    }
+    val swipeCustomDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val swipeKeySkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, swipeCustomDark)
+    val swipeKeySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        swipeKeySkinImageFile,
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
+    val swipeKeySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, swipeCustomDark)
+    val swipeUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, swipeCustomDark, styleKeyId)
+    val swipeUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val swipeLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(styleKeyId, swipeCustomDark, backgroundColor)
+    val swipeHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, swipeCustomDark)
+    val swipeBgFill = if (swipeHasCustomBg) {
+        customSkinStateFill(resolvedBackground, resolvedText, isPressed = pressedLook, isHighlighted = isHighlighted, useAlphaFade = true)
+    } else frostedKeyColor(
+        resolvedBackground, if (frostedGlass.enabled) textColor else resolvedText, frostedGlass,
+        legacyStateColor = if (pressedLook) resolvedBackground.copy(alpha = 0.7f)
+        else if (isHighlighted) resolvedBackground.copy(alpha = 0.8f)
+        else resolvedBackground,
+        pressed = pressedLook, highlighted = isHighlighted,
+        opacityScale = glassFunctionKeyScale(resolvedBackground),
+        functionDepth = glassFunctionKeyDepth(resolvedBackground),
+    )
+    val applySwipeMaterial = swipeUnifiedOverlayImage != null || swipeKeySkinImage != null || resolvedBackground.alpha > 0.01f
+    val effectiveEdgePadding = if (KeyShapes.current.isSeamless) PaddingValues(0.dp) else edgeContentPadding
+    val swipeVisualPadding = customStyle.resolveVisualPadding(styleKeyId, scaledKeyVisualPadding())
+    return SwipeKeyCapVisuals(
+        hexagonal = hexagonal,
+        keyCornerRadius = keyCornerRadius,
+        keyClipShape = keyClipShape,
+        shadowModifier = shadowModifier,
+        swipeKeySkinImage = swipeKeySkinImage,
+        swipeKeySkinImageAlpha = swipeKeySkinImageAlpha,
+        swipeUnifiedOverlayImage = swipeUnifiedOverlayImage,
+        swipeUnifiedOverlayAlpha = swipeUnifiedOverlayAlpha,
+        swipeLayeredSingleKeyBg = swipeLayeredSingleKeyBg,
+        swipeBgFill = swipeBgFill,
+        applySwipeMaterial = applySwipeMaterial,
+        effectiveEdgePadding = effectiveEdgePadding,
+        swipeVisualPadding = swipeVisualPadding,
+        singleKeyCrop = customStyle.resolveKeyImageCrop(styleKeyId, swipeCustomDark),
+    )
+}
+
+private fun buildSwipeableKeyGestureActions(
+    text: String,
+    tapOrCtrl: () -> Unit,
+    onPressAction: () -> Unit,
+    onReleaseAction: () -> Unit,
+    onPreviewAction: (SwipeState) -> Unit,
+    onLongPressFeedback: () -> Unit,
+    flick: List<String>?,
+    onFlickLetter: ((String) -> Unit)?,
+    onFlickLongPress: (() -> Unit)?,
+    flickThresholdDp: Float,
+    flickLongPressLabel: String?,
+    flickLongPressNow: Boolean,
+    swipeDownText: String?,
+    swipeUpKeyLabel: String?,
+    swipeDownKeyLabel: String?,
+    upHint: String?,
+    downHint: String?,
+    keyOnSwipe: ((String) -> Unit)?,
+    keyOnSwipeDown: ((String) -> Unit)?,
+    cornerShown: Boolean,
+    cornerSymbols: Boolean,
+    upSymbol: String?,
+    downSymbol: String?,
+    symbolInputText: String?,
+    symbolInputDownText: String?,
+    symbolInputMode: SymbolInputMode,
+    glideTopRow: Boolean,
+    letterGlideOwnsDrag: Boolean,
+    followSymbolSwipeDirection: Boolean,
+    longPressMenuFirst: Boolean,
+    longPressItems: List<String>?,
+    longPressDefaultIndex: Int,
+    longPressDrawableIds: List<Int>?,
+    longPressMenuCells: (Int, Boolean) -> LongPressMenuCells,
+    onLongPressSelect: ((String) -> Unit)?,
+    onDirectLongPress: (() -> Unit)?,
+    directLongPressLabel: String?,
+    longPressTimeoutMillis: Long?,
+    letters: Pair<String, String>?,
+    letterGroup: String?,
+    letterSwipeLayout: Boolean,
+    onLetterSelection: ((String) -> Unit)?,
+    onSwipeLeft: (() -> Unit)?,
+    swipeLeftText: String?,
+    onSwipeRight: (() -> Unit)?,
+    swipeRightText: String?,
+    keyWidthPx: Float,
+    inputPreferences: KeyboardInputPreferences,
+    bindings: Map<String, String>,
+    onLetterSwipeAction: ((String) -> Unit)?,
+): Pair<KeyGestureActions, KeyGestureActions> {
+    fun flickAt(index: Int): String? = flick?.getOrNull(index)
+    fun flickAction(index: Int): (() -> Unit)? = flickAt(index)?.let { letter -> { onFlickLetter?.invoke(letter); Unit } }
+    val hasDirectLongPress = onDirectLongPress != null && longPressItems.isNullOrEmpty()
+    val gestureActions = if (flick != null) KeyGestureActions(
+        text = text,
+        onTap = tapOrCtrl,
+        onPress = onPressAction,
+        onRelease = onReleaseAction,
+        onPreview = onPreviewAction,
+        inlineVerticalPreview = true,
+        inlineHorizontalPreview = true,
+        leftText = flickAt(0), onLeft = flickAction(0),
+        upText = flickAt(1), onUp = flickAction(1)?.let { action -> { _: String -> action() } },
+        rightText = flickAt(2), onRight = flickAction(2),
+        downText = flickAt(3) ?: swipeDownText,
+        downPreviewText = flickAt(3) ?: swipeDownKeyLabel?.takeIf { it.isNotEmpty() } ?: swipeDownText,
+        onDown = flickAction(3)?.let { action -> { _: String -> action() } } ?: keyOnSwipeDown,
+        horizontalThresholdDp = flickThresholdDp,
+        verticalThresholdDp = flickThresholdDp,
+        reserveHorizontalSwipe = true,
+        freeDirection = true,
+        keyWidth = keyWidthPx,
+        longPressItems = if (flickLongPressNow) emptyList() else listOfNotNull(flickLongPressLabel),
+        onLongPressSelect = if (flickLongPressNow) null else { _ -> onFlickLongPress?.invoke() },
+        onLongPress = if (flickLongPressNow) { { onFlickLongPress?.invoke() } } else null,
+        longPressBubbleText = flickLongPressLabel?.takeIf { flickLongPressNow },
+        longPressTimeoutMillis = inputPreferences.symbolLongPressMs,
+        onLongPressFeedback = onLongPressFeedback,
+    ) else KeyGestureActions(
+        text = text,
+        onTap = tapOrCtrl,
+        onPress = onPressAction,
+        onRelease = onReleaseAction,
+        onPreview = onPreviewAction,
+        inlineVerticalPreview = cornerShown || (upSymbol == null && downSymbol == null),
+        upText = upHint,
+        downText = downHint,
+        upPreviewText = swipeUpKeyLabel?.takeIf { it.isNotEmpty() } ?: upHint,
+        downPreviewText = swipeDownKeyLabel?.takeIf { it.isNotEmpty() } ?: downHint,
+        onUp = keyOnSwipe,
+        onDown = keyOnSwipeDown,
+        longPressItems = longPressItems.orEmpty(),
+        longPressDefaultIndex = longPressDefaultIndex,
+        onLeft = letters?.let { { onLetterSelection?.invoke(it.first); Unit } } ?: onSwipeLeft,
+        leftText = letters?.first?.let { if (inputPreferences.uppercaseKeyLabels) it.uppercase() else it } ?: swipeLeftText,
+        onRight = letters?.let { { onLetterSelection?.invoke(it.second); Unit } } ?: onSwipeRight,
+        rightText = letters?.second?.let { if (inputPreferences.uppercaseKeyLabels) it.uppercase() else it } ?: swipeRightText,
+        horizontalThresholdDp = if (letters != null) normalizeLetterSwipeDistance(inputPreferences.fourteenLetterSwipeDp) else 50f,
+        verticalThresholdDp = normalizeSymbolSwipeDistance(inputPreferences.symbolSwipeDp),
+        reserveHorizontalSwipe = letters != null,
+        freeDirection = letters != null && inputPreferences.flickDirectionDisc,
+        inlineHorizontalPreview = true,
+        longPressDrawableIds = longPressDrawableIds.orEmpty(),
+        keyWidth = keyWidthPx,
+        longPressMenuCells = longPressMenuCells,
+        onLongPressSelect = onLongPressSelect,
+        onLongPress = onDirectLongPress.takeIf { hasDirectLongPress },
+        longPressBubbleText = directLongPressLabel?.takeIf { hasDirectLongPress && it.isNotEmpty() },
+        longPressTimeoutMillis = longPressTimeoutMillis ?: inputPreferences.symbolLongPressMs.takeIf { !longPressItems.isNullOrEmpty() || hasDirectLongPress },
+        onLongPressFeedback = onLongPressFeedback,
+    ).let { actions ->
+        if (!longPressItems.isNullOrEmpty() || hasDirectLongPress) actions
+        else if (!cornerSymbols) actions
+        else if (longPressMenuFirst && !longPressItems.isNullOrEmpty()) actions
+        else if (letterGlideOwnsDrag && symbolInputMode == SymbolInputMode.LONG_PRESS)
+            actions.withGlideCornerMenu(symbolInputText, symbolInputDownText,
+                inputPreferences.symbolLongPressMs, topRowDigitSwipe = glideTopRow && symbolInputText?.singleOrNull()?.isDigit() == true)
+        else actions.withSymbolInput(symbolInputMode, symbolInputText, false, inputPreferences.symbolLongPressMs)
+    }.let {
+        if (followSymbolSwipeDirection) it.withSymbolSwipeDirection(inputPreferences.reverseSymbolSwipe) else it
+    }
+    val effectiveActions = if (bindings.isEmpty() || flick != null ||
+        letterGroup == null || letterGroup.length !in 1..2 || onLetterSwipeAction == null) gestureActions
+    else {
+        val lowerGroup = letterGroup.lowercase()
+        val activeBindings = bindings.filterKeys { key ->
+            val isVertical = key == "$lowerGroup.up" || key == "$lowerGroup.down"
+            val isHorizontal = key == "$lowerGroup.left" || key == "$lowerGroup.right"
+            when {
+                isVertical -> cornerSymbols
+                isHorizontal -> !(letterSwipeLayout || lowerGroup.length == 2)
+                else -> false
+            }
+        }
+        if (activeBindings.isEmpty()) gestureActions
+        else gestureActions.withLetterSwipes(lowerGroup, activeBindings, onLetterSwipeAction)
+    }
+    return gestureActions to effectiveActions
 }
 
 internal fun isFullwidthCornerPunctuation(c: Char): Boolean =

@@ -116,36 +116,93 @@ object ExternalSchemaConfigManager {
         val isConfigurable: Boolean get() = switches.isNotEmpty() || wanxiang != null
     }
 
-    /** 判断指定方案是否为外部导入方案（非内置、非派生、非自建布局）。 */
+    data class ExternalSchemaSummary(
+        val schemaId: String,
+        val displayName: String,
+        val supportsAuxMode: Boolean,
+        val auxMode: String?,
+    )
+
+    private val ALGEBRA_PATCH_KEYS = setOf(
+        "speller/algebra",
+        "speller/algebra/__patch",
+        "speller/algebra/+",
+        "algebra",
+    )
+
+    private val CUSTOM_ALGEBRA_PATCH_KEYS = setOf(
+        "speller/algebra",
+        "speller/algebra/__patch",
+        "speller/algebra/+",
+    )
+
+    /** 将外部方案派生出的布局变体（如 `<id>_layout_xxx`）还原为实际承载配置的母方案 ID。 */
+    fun resolveTargetSchemaId(schemaId: String): String =
+        DoublePinyinScheme.splitLayoutVariant(schemaId)?.first ?: schemaId
+
+    /** 判断指定方案（或其派生布局变体）是否为外部导入方案（非内置、非派生双拼、非自建布局）。 */
     fun isExternalSchema(context: Context, schemaId: String): Boolean {
-        if (schemaId.isBlank() || schemaId == InputModes.ENGLISH) return false
-        if (DoublePinyinScheme.splitLayoutVariant(schemaId) != null) return false
-        if (SchemaLanguageChoice.isAppProvided(context, schemaId)) return false
-        if (CustomKeyboardLayouts.isCustom(schemaId)) return false
-        val schemaFile = File(SchemaManager.getRimeDir(context), "$schemaId.schema.yaml")
+        val targetId = resolveTargetSchemaId(schemaId)
+        if (targetId.isBlank() || targetId == InputModes.ENGLISH) return false
+        if (SchemaLanguageChoice.isAppProvided(context, targetId)) return false
+        if (CustomKeyboardLayouts.isCustom(targetId)) return false
+        val schemaFile = File(SchemaManager.getRimeDir(context), "$targetId.schema.yaml")
         if (!schemaFile.isFile) return false
         val head = runCatching { schemaFile.bufferedReader().use { it.readLine().orEmpty() } }.getOrDefault("")
         return !head.trimStart('\uFEFF').startsWith(DoublePinyinScheme.GENERATED_MARK)
     }
 
-    /** 快捷判断某外部方案是否存在可自动呈现的配置项。 */
-    fun isExternalConfigurable(context: Context, schemaId: String): Boolean =
-        isExternalSchema(context, schemaId) && inspect(context, schemaId)?.isConfigurable == true
+    /** 快捷判断某外部方案（或其派生布局变体）是否存在可自动呈现的配置项。 */
+    fun isExternalConfigurable(context: Context, schemaId: String): Boolean {
+        val targetId = resolveTargetSchemaId(schemaId)
+        return isExternalSchema(context, targetId) && inspect(context, targetId)?.isConfigurable == true
+    }
 
-    /** 读取并解析指定外部方案的全部可配置模型。 */
+    /** 列出已安装（或指定集合中）全部存在可自动配置项的外部方案，按母方案 ID 去重。 */
+    fun listConfigurableExternalSchemas(
+        context: Context,
+        candidateSchemaIds: Collection<String>? = null,
+    ): List<ExternalSchemaSummary> {
+        val rawIds = candidateSchemaIds ?: SchemaManager.getRimeDir(context)
+            .listFiles { file -> file.isFile && file.name.endsWith(".schema.yaml") }
+            ?.map { it.name.removeSuffix(".schema.yaml") }
+            ?.sorted()
+            .orEmpty()
+        val seen = linkedSetOf<String>()
+        val result = mutableListOf<ExternalSchemaSummary>()
+        for (rawId in rawIds) {
+            val targetId = resolveTargetSchemaId(rawId)
+            if (!seen.add(targetId)) continue
+            if (!isExternalSchema(context, targetId)) continue
+            val model = inspect(context, targetId) ?: continue
+            if (!model.isConfigurable) continue
+            result.add(
+                ExternalSchemaSummary(
+                    schemaId = model.schemaId,
+                    displayName = model.displayName,
+                    supportsAuxMode = model.wanxiang?.supportsAuxMode == true,
+                    auxMode = model.wanxiang?.auxMode,
+                ),
+            )
+        }
+        return result
+    }
+
+    /** 读取并解析指定外部方案的全部可配置模型（若传入布局变体 ID，自动解析其母方案）。 */
     fun inspect(context: Context, schemaId: String): ExternalSchemaConfigModel? {
+        val targetId = resolveTargetSchemaId(schemaId)
         val rimeDir = SchemaManager.getRimeDir(context)
-        val schemaFile = File(rimeDir, "$schemaId.schema.yaml")
+        val schemaFile = File(rimeDir, "$targetId.schema.yaml")
         if (!schemaFile.isFile) return null
         val schemaText = runCatching { schemaFile.readText() }.getOrNull() ?: return null
-        val customFile = File(rimeDir, "$schemaId.custom.yaml")
+        val customFile = File(rimeDir, "$targetId.custom.yaml")
         val customText = customFile.takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() }
-        val bundledCustomFile = File(rimeDir, "custom/$schemaId.custom.yaml")
+        val bundledCustomFile = File(rimeDir, "custom/$targetId.custom.yaml")
         val bundledCustomText = bundledCustomFile.takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() }
         val algebraFile = File(rimeDir, "wanxiang_algebra.yaml")
         val algebraText = algebraFile.takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() }
         return parseSchemaConfig(
-            schemaId = schemaId,
+            schemaId = targetId,
             schemaText = schemaText,
             customText = customText,
             bundledCustomText = bundledCustomText,
@@ -433,15 +490,17 @@ object ExternalSchemaConfigManager {
 
         val lines = algebraText.lines()
         var currentTop: String? = null
+        var profileChildIndent: String? = null
         val topKeyRx = Regex("^([^\\s#:][^:]*):\\s*(#.*)?$")
-        val subKeyRx = Regex("^  ([^\\s#:][^:]*):\\s*(#.*)?$")
+        val indentedKeyRx = Regex("^([ \\t]+)([^\\s#:][^:]*):\\s*(#.*)?$")
 
         for (rawLine in lines) {
             if (rawLine.isBlank() || rawLine.trimStart().startsWith("#")) continue
             val tm = topKeyRx.matchEntire(rawLine)
             if (tm != null) {
-                val key = tm.groupValues[1].trim()
+                val key = unquoteYamlScalar(tm.groupValues[1].trim())
                 currentTop = key
+                profileChildIndent = null
                 if (key.startsWith("模糊音_")) {
                     val label = FUZZY_FRIENDLY_LABELS[key] ?: key.removePrefix("模糊音_").replace("_", " / ")
                     fuzzy[key] = WanxiangFuzzyOption(key, label)
@@ -449,14 +508,18 @@ object ExternalSchemaConfigManager {
                 continue
             }
             if (currentTop == profile) {
-                val sm = subKeyRx.matchEntire(rawLine)
+                val sm = indentedKeyRx.matchEntire(rawLine)
                 if (sm != null) {
-                    val sub = sm.groupValues[1].trim()
-                    when (sub) {
-                        "直接辅助" -> hasDirect = true
-                        "间接辅助" -> hasIndirect = true
-                        else -> if (sub !in NON_SCHEME_ALGEBRA_KEYS && !sub.startsWith("模糊音_") && !sub.endsWith("提权")) {
-                            schemes.add(sub)
+                    val indentStr = sm.groupValues[1]
+                    if (profileChildIndent == null) profileChildIndent = indentStr
+                    if (indentStr == profileChildIndent) {
+                        val sub = unquoteYamlScalar(sm.groupValues[2].trim())
+                        when (sub) {
+                            "直接辅助" -> hasDirect = true
+                            "间接辅助" -> hasIndirect = true
+                            else -> if (sub !in NON_SCHEME_ALGEBRA_KEYS && !sub.startsWith("模糊音_") && !sub.endsWith("提权")) {
+                                schemes.add(sub)
+                            }
                         }
                     }
                 }
@@ -479,16 +542,33 @@ object ExternalSchemaConfigManager {
             val trimmed = raw.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
             val indent = raw.indexOfFirst { !it.isWhitespace() }
+            if (inAlgebra && indent <= algebraIndent) {
+                inAlgebra = false
+            }
             if (!inAlgebra) {
                 val keyPart = stripInlineComment(trimmed).trim()
-                if (keyPart == "speller/algebra:" || keyPart == "algebra:") {
-                    inAlgebra = true
-                    algebraIndent = indent
+                val colon = keyPart.indexOf(':')
+                if (colon > 0) {
+                    val key = unquoteYamlScalar(keyPart.substring(0, colon))
+                    if (key in ALGEBRA_PATCH_KEYS) {
+                        val valuePart = keyPart.substring(colon + 1).trim()
+                        when {
+                            valuePart.isEmpty() -> {
+                                inAlgebra = true
+                                algebraIndent = indent
+                            }
+                            valuePart.startsWith("[") -> {
+                                parseInlineYamlList(valuePart)
+                                    .filter { it.startsWith("wanxiang_algebra:") }
+                                    .forEach { out.add(it) }
+                            }
+                            else -> {
+                                val single = unquoteYamlScalar(valuePart)
+                                if (single.startsWith("wanxiang_algebra:")) out.add(single)
+                            }
+                        }
+                    }
                 }
-                continue
-            }
-            if (indent <= algebraIndent) {
-                inAlgebra = false
                 continue
             }
             val cleaned = stripInlineComment(trimmed).trim()
@@ -554,33 +634,41 @@ object ExternalSchemaConfigManager {
                 }
             }
 
-            val existingStart = (patchIdx + 1 until lines.size).firstOrNull { idx ->
-                val raw = lines[idx]
-                val trimmed = stripInlineComment(raw).trim()
-                val indent = raw.indexOfFirst { !it.isWhitespace() }
-                indent == 2 && (trimmed == "speller/algebra:" || trimmed == "\"speller/algebra\":" || trimmed == "'speller/algebra':")
-            }
-
-            if (existingStart != null) {
-                var end = existingStart + 1
-                while (end < lines.size) {
-                    val raw = lines[end]
-                    val trimmed = raw.trim()
-                    if (trimmed.isEmpty()) {
-                        end++
-                        continue
-                    }
-                    val indent = raw.indexOfFirst { !it.isWhitespace() }
-                    if (indent <= 2) break
-                    end++
+            var insertAt: Int? = null
+            var scan = patchIdx + 1
+            while (scan < lines.size) {
+                val raw = lines[scan]
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                    scan++
+                    continue
                 }
-                // 保留紧跟块后的空行不吃掉
-                while (end > existingStart + 1 && lines[end - 1].isBlank()) end--
-                lines.subList(existingStart, end).clear()
-                lines.addAll(existingStart, newBlock)
-            } else {
-                lines.addAll(patchIdx + 1, newBlock)
+                val indent = raw.indexOfFirst { !it.isWhitespace() }
+                if (indent == 0) break // 离开 patch: 块
+                val keyPart = stripInlineComment(trimmed).trim()
+                val colon = keyPart.indexOf(':')
+                val key = if (colon > 0) unquoteYamlScalar(keyPart.substring(0, colon)) else null
+                if (key in CUSTOM_ALGEBRA_PATCH_KEYS) {
+                    var end = scan + 1
+                    while (end < lines.size) {
+                        val nextRaw = lines[end]
+                        val nextTrimmed = nextRaw.trim()
+                        if (nextTrimmed.isEmpty()) {
+                            end++
+                            continue
+                        }
+                        val nextIndent = nextRaw.indexOfFirst { !it.isWhitespace() }
+                        if (nextIndent <= indent) break
+                        end++
+                    }
+                    while (end > scan + 1 && lines[end - 1].isBlank()) end--
+                    if (insertAt == null) insertAt = scan
+                    lines.subList(scan, end).clear()
+                    continue
+                }
+                scan++
             }
+            lines.addAll(insertAt ?: (patchIdx + 1), newBlock)
         }
 
         // 2. 更新开关 reset 补丁（仅写偏离默认值的项；恢复默认的移除旧覆盖行）
@@ -656,7 +744,8 @@ object ExternalSchemaConfigManager {
 
     /** 移除 `<schemaId>.custom.yaml` 恢复原方案默认配置并触发增量部署。 */
     fun resetCustomYaml(context: Context, schemaId: String): Result<Unit> = runCatching {
-        val customFile = File(SchemaManager.getRimeDir(context), "$schemaId.custom.yaml")
+        val targetId = resolveTargetSchemaId(schemaId)
+        val customFile = File(SchemaManager.getRimeDir(context), "$targetId.custom.yaml")
         if (customFile.isFile) {
             check(customFile.delete()) { "无法删除 ${customFile.name}" }
         }
@@ -668,7 +757,7 @@ object ExternalSchemaConfigManager {
         model: ExternalSchemaConfigModel,
         switchResets: Map<Int, Int>,
     ) {
-        if (SettingsPreferences.getCurrentSchema(context) != model.schemaId) return
+        if (resolveTargetSchemaId(SettingsPreferences.getCurrentSchema(context)) != model.schemaId) return
         val engine = RimeEngine.getInstance()
         model.switches.forEach { sw ->
             val target = switchResets[sw.index] ?: return@forEach

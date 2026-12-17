@@ -406,6 +406,7 @@ internal fun isUnclaimedTopRowFlick(down: Offset, up: Offset, keyHeight: Float, 
 
 /** 旧算法：整条按键宽均分，从第一项起（两项的上下角标还用它，手感不变）。 */
 internal fun longPressIndexByKeyWidth(dx: Float, keyWidth: Float, count: Int): Int {
+    if (count <= 1 || !(keyWidth > 0f) || dx.isNaN()) return 0
     val itemWidth = (keyWidth / count).coerceAtLeast(1f)
     return ((dx / itemWidth) + if (count > 1) 0.5f else 0f).toInt().coerceIn(0, count - 1)
 }

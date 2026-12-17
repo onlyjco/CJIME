@@ -52,12 +52,36 @@ internal data class HardwareToolbarGeometry(
         y: Float,
         previous: HardwareToolbarPosition,
         snapX: Boolean = true,
+        /** 侧边吸附容差（像素）；传 null 时沿用默认 20%/snapDistancePx（语音悬浮条共用），物理键盘浮条传 1f 以自由停放。 */
+        sideSnapPx: Float? = null,
     ): HardwareToolbarPosition {
         val bounded = constrain(x, y)
         val xFraction = if (maxX > minX) (bounded.x - minX) / (maxX - minX)
             else fraction(previous.xFraction, 0.5f)
         val yFraction = if (maxY > minY) (bounded.y - minY) / (maxY - minY)
             else fraction(previous.yFraction, 1f)
+        // 物理键盘浮条（传了 sideSnapPx）：左、右、底三边统一「真正贴边才激活」，且侧边优先于底边，
+        // 避免靠下横向浮条拖向左右边时被底部 32dp 吸附区误截或偶发失效；未贴边时严格避开 0/1 自由停放。
+        if (sideSnapPx != null) {
+            if (!snapX) {
+                return HardwareToolbarPosition(xFraction, minOf(yFraction, Math.nextDown(1f)))
+            }
+            val toLeft = bounded.x - minX
+            val toRight = maxX - bounded.x
+            val toBottom = maxY - bounded.y
+            val hitLeft = maxX > minX && toLeft <= sideSnapPx && toLeft <= toRight
+            val hitRight = maxX > minX && toRight <= sideSnapPx && toRight < toLeft
+            val hitBottom = !hitLeft && !hitRight && maxY > minY && toBottom <= sideSnapPx
+            return when {
+                hitLeft -> HardwareToolbarPosition(0f, minOf(yFraction, Math.nextDown(1f)))
+                hitRight -> HardwareToolbarPosition(1f, minOf(yFraction, Math.nextDown(1f)))
+                hitBottom -> HardwareToolbarPosition(0.5f, 1f)
+                else -> HardwareToolbarPosition(
+                    xFraction.coerceIn(Math.nextUp(0f), Math.nextDown(1f)),
+                    minOf(yFraction, Math.nextDown(1f)),
+                )
+            }
+        }
         val nearBottom = snapX && maxY > minY && maxY - bounded.y <= minOf(snapDistancePx, (maxY - minY) * 0.2f)
         // 与 Windows 端一致：只有拖到底部中间那一点附近才贴底边；底部其余位置照常吸侧边或自由停放，
         // 否则通栏的吸附范围伸到两侧，想停在侧边靠下时总被吸到底部中间（用户 2026-10-12 要求）。

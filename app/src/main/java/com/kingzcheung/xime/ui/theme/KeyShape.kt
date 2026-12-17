@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
  * Honeycomb letter keys keep their hexagons. IDs are stored; keep them upgrade compatible.
  */
 enum class KeyShape(val id: String, val title: String, private val maxRadius: Int?, private val minRadius: Int? = null) {
-    ROUNDED("rounded", "圆角", null),
+    ROUNDED("rounded", "圆角矩形", null),
     /** Rounder caps: 12 dp, about a third of a phone key's width, like a small-screen merged keyboard. */
     ROUNDER("rounder", "大圆角", null, ROUNDER_RADIUS),
     /** iOS 18 and earlier: small corners, same proportion to the key width. */

@@ -656,8 +656,11 @@ val prepareChineseDictionaries by tasks.registering {
             if (capitals.isNotEmpty()) { if (syllables.isEmpty()) syllables += capitals else syllables[syllables.lastIndex] += capitals }
             return syllables.joinToString(" ")
         }
+        // These acronyms stay out of sentences: on 14 keys their letters match common pinyin prefixes (e.g. chi f / xia ch).
+        val aloneOnly = setOf("ACG", "UED", "CET", "OOC")
         val sentenceMixedWords = cnEnWords.mapNotNull { row ->
             val (text, code, weight) = row.split('\t')
+            if (text in aloneOnly) return@mapNotNull null
             // Capitals and Chinese (B站), or an acronym of capitals only (PPT), which no pinyin spells.
             val acronym = text.length >= 2 && text.all { it in 'A'..'Z' }
             if (code != code.lowercase(java.util.Locale.ROOT) || text.none { it in 'A'..'Z' } ||

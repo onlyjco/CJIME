@@ -573,6 +573,10 @@ data class KeyCustomStyleConfig(
     val stickers: List<StudioStickerItem> = emptyList(),
     /** 一键无按键边框（全键透明键帽）：所有按键底色与框线设为全透明，仍允许单键单独设色/贴图覆盖。 */
     val transparentKeys: Boolean = false,
+    /** 全局深浅色共用一套自定义皮肤（调色、单键皮肤、整图覆盖、编码区样式共用基准一套）。 */
+    val shareLightDarkSkin: Boolean = false,
+    /** 开启 [shareLightDarkSkin] 时的基准外观（false=共用浅色套，true=共用深色套）。 */
+    val sharedSkinBaseDark: Boolean = false,
     /** 贴边一体编码显示区独立外观配置。 */
     val dockedPreedit: StudioPreeditStyleConfig = StudioPreeditStyleConfig.EMPTY,
     /** 悬浮编码显示区独立外观配置。 */
@@ -612,6 +616,7 @@ data class KeyCustomStyleConfig(
             !skinImages.isEmpty ||
             stickers.isNotEmpty() ||
             transparentKeys ||
+            shareLightDarkSkin ||
             !dockedPreedit.isEmpty ||
             !floatingPreedit.isEmpty ||
             hiddenKeys.isNotEmpty() ||
@@ -711,6 +716,17 @@ data class KeyCustomStyleConfig(
     fun withTransparentKeys(transparent: Boolean): KeyCustomStyleConfig =
         copy(enabled = if (transparent) true else enabled, transparentKeys = transparent)
 
+    /** 深浅色共用自定义皮肤开启时统一落到基准套，关闭时原样返回 [isDark]。 */
+    fun effectiveSkinDark(isDark: Boolean): Boolean =
+        if (shareLightDarkSkin) sharedSkinBaseDark else isDark
+
+    fun withShareLightDarkSkin(shared: Boolean, currentDark: Boolean): KeyCustomStyleConfig =
+        if (shared) {
+            copy(enabled = true, shareLightDarkSkin = true, sharedSkinBaseDark = currentDark)
+        } else {
+            copy(shareLightDarkSkin = false)
+        }
+
     fun activeSkinImages(): StudioSkinImagesConfig = if (isActive) skinImages else StudioSkinImagesConfig.EMPTY
 
     /** 当前生效的可见装饰贴纸列表。 */
@@ -736,7 +752,7 @@ data class KeyCustomStyleConfig(
 
     /** 「整图覆盖按键皮肤」是否处于实际生效状态（开关打开且已配置覆盖图）。 */
     fun isUnifiedKeyOverlayActive(isDark: Boolean): Boolean =
-        isActive && skinImages.unifiedKeyOverlayEnabled && skinImages.unifiedKeyOverlayFileFor(isDark) != null
+        isActive && skinImages.unifiedKeyOverlayEnabled && skinImages.unifiedKeyOverlayFileFor(effectiveSkinDark(isDark)) != null
 
     /** 单键皮肤编辑页是否应暂停并隐藏背景色与单键贴图（仅整图生效且未允许单键叠加时暂停）。 */
     fun isUnifiedOverlayPausedForSingleKey(isDark: Boolean): Boolean =
@@ -752,13 +768,13 @@ data class KeyCustomStyleConfig(
     fun resolveUnifiedKeyOverlayFile(isDark: Boolean, keyId: String? = null): String? {
         if (!isActive || !skinImages.unifiedKeyOverlayEnabled) return null
         if (keyId != null && !shouldDrawUnifiedOverlayForKey(keyId, isDark)) return null
-        return skinImages.unifiedKeyOverlayFileFor(isDark)
+        return skinImages.unifiedKeyOverlayFileFor(effectiveSkinDark(isDark))
     }
 
     fun resolveUnifiedKeyOverlayCrop(isDark: Boolean, keyId: String? = null): StudioImageCropTransform? {
         if (!isActive || !skinImages.unifiedKeyOverlayEnabled) return null
         if (keyId != null && !shouldDrawUnifiedOverlayForKey(keyId, isDark)) return null
-        return skinImages.unifiedKeyOverlayCropFor(isDark)?.normalized()
+        return skinImages.unifiedKeyOverlayCropFor(effectiveSkinDark(isDark))?.normalized()
     }
 
     fun resolveUnifiedKeyOverlayAlpha(): Float =
@@ -868,9 +884,10 @@ data class KeyCustomStyleConfig(
     }
 
     fun paletteFor(isDark: Boolean): StudioPaletteOverride =
-        if (!isActive) StudioPaletteOverride() else if (isDark) darkPalette else lightPalette
+        if (!isActive) StudioPaletteOverride() else if (effectiveSkinDark(isDark)) darkPalette else lightPalette
 
-    fun rawPaletteFor(isDark: Boolean): StudioPaletteOverride = if (isDark) darkPalette else lightPalette
+    fun rawPaletteFor(isDark: Boolean): StudioPaletteOverride =
+        if (effectiveSkinDark(isDark)) darkPalette else lightPalette
 
     fun activeTypography(): StudioTypographyConfig {
         if (!isActive) return StudioTypographyConfig.EMPTY
@@ -882,12 +899,13 @@ data class KeyCustomStyleConfig(
     }
 
     fun withPalette(isDark: Boolean, update: (StudioPaletteOverride) -> StudioPaletteOverride): KeyCustomStyleConfig {
-        val next = update(rawPaletteFor(isDark))
-        return if (isDark) copy(enabled = true, darkPalette = next) else copy(enabled = true, lightPalette = next)
+        val targetDark = effectiveSkinDark(isDark)
+        val next = update(rawPaletteFor(targetDark))
+        return if (targetDark) copy(enabled = true, darkPalette = next) else copy(enabled = true, lightPalette = next)
     }
 
     fun resetPalette(isDark: Boolean): KeyCustomStyleConfig =
-        if (isDark) copy(darkPalette = StudioPaletteOverride()) else copy(lightPalette = StudioPaletteOverride())
+        if (effectiveSkinDark(isDark)) copy(darkPalette = StudioPaletteOverride()) else copy(lightPalette = StudioPaletteOverride())
 
     fun withTypography(update: (StudioTypographyConfig) -> StudioTypographyConfig): KeyCustomStyleConfig {
         val raw = update(typography)
@@ -923,7 +941,8 @@ data class KeyCustomStyleConfig(
 
     fun resetTypography(): KeyCustomStyleConfig = copy(typography = StudioTypographyConfig.EMPTY)
 
-    fun skinsFor(isDark: Boolean): Map<String, KeySkinOverride> = if (isDark) darkSkins else lightSkins
+    fun skinsFor(isDark: Boolean): Map<String, KeySkinOverride> =
+        if (effectiveSkinDark(isDark)) darkSkins else lightSkins
 
     private fun isMergedKeyId(keyId: String?): Boolean =
         keyId != null && keyId.length in 2..3 && keyId.all { it in 'a'..'z' || it == ';' }
@@ -1173,6 +1192,45 @@ data class KeyCustomStyleConfig(
         return if (paletteBg.alpha < 0.99f) paletteBg to (globalTextOverrideArgb?.let(::Color) ?: baseText) else null
     }
 
+    /**
+     * 解析该键在未设置单键覆写时实际继承到的背景色 ARGB（组批量色 > 外层外观调色板），
+     * 均未配置时返回 null（表示跟随主题默认）。
+     */
+    fun inheritedBgArgb(keyId: String?, isDark: Boolean, isFunctionKey: Boolean = false): Int? {
+        val fnKey = isFunctionKey || (keyId != null && (keyId in ALL_FUNCTION_IDS || keyId in EXTRA_FUNCTION_IDS))
+        val uncataloguedKey = keyId == null || (keyId !in ALL_LETTER_IDS && keyId !in ALL_FUNCTION_IDS)
+        if (uncataloguedKey) {
+            groupSkinFor(isDark, fnKey)?.let { group ->
+                val rgb = group.bgColorArgb
+                if (rgb != null) {
+                    val a = ((group.bgAlpha ?: 1f).coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+                    return (a shl 24) or (rgb and 0x00FFFFFF)
+                }
+            }
+        }
+        val p = paletteFor(isDark)
+        return when {
+            keyId == "enter" -> p.enterKeyBgArgb ?: p.functionKeyBgArgb
+            fnKey -> p.functionKeyBgArgb
+            else -> p.keyBgArgb
+        }
+    }
+
+    /**
+     * 解析该键在未设置单键覆写时实际继承到的文字/图标色 ARGB（组批量色 > 外层外观调色板），
+     * 均未配置时返回 null（表示跟随主题默认）。
+     */
+    fun inheritedTextArgb(keyId: String?, isDark: Boolean, isFunctionKey: Boolean = false): Int? {
+        val fnKey = isFunctionKey || (keyId != null && (keyId in ALL_FUNCTION_IDS || keyId in EXTRA_FUNCTION_IDS))
+        val uncataloguedKey = keyId == null || (keyId !in ALL_LETTER_IDS && keyId !in ALL_FUNCTION_IDS)
+        if (uncataloguedKey) {
+            groupSkinFor(isDark, fnKey)?.textColorArgb?.let { return it }
+        }
+        val p = paletteFor(isDark)
+        val usesSpecialTextSlot = isFunctionKey || (keyId != null && keyId in SPECIAL_TEXT_FUNCTION_IDS)
+        return if (usesSpecialTextSlot) p.functionKeyTextArgb else p.keyTextArgb
+    }
+
     /** 侧栏符号条（数字/九键/笔画左侧栏）实际背景色与文字色：支持独立单键皮肤、全键透明、批量按键底色及自动高对比反色。 */
     fun resolveSideRailSkin(sideKeyId: String?, isDark: Boolean, baseBg: Color, baseText: Color): Pair<Color, Color>? {
         if (!isActive) return null
@@ -1221,7 +1279,8 @@ data class KeyCustomStyleConfig(
     }
 
     fun withSkin(keyId: String, isDark: Boolean, update: (KeySkinOverride) -> KeySkinOverride): KeyCustomStyleConfig {
-        val currentMap = skinsFor(isDark)
+        val targetDark = effectiveSkinDark(isDark)
+        val currentMap = skinsFor(targetDark)
         val targetKey = scopedSkinKey(keyId)
         val prev = currentMap[targetKey] ?: KeySkinOverride()
         val raw = update(prev)
@@ -1236,11 +1295,12 @@ data class KeyCustomStyleConfig(
             hideUnifiedOverlay = raw.hideUnifiedOverlay,
         )
         val nextMap = if (normalized.isEmpty) currentMap - targetKey else currentMap + (targetKey to normalized)
-        return if (isDark) copy(enabled = true, darkSkins = nextMap) else copy(enabled = true, lightSkins = nextMap)
+        return if (targetDark) copy(enabled = true, darkSkins = nextMap) else copy(enabled = true, lightSkins = nextMap)
     }
 
     fun applySkinToKeys(keyIds: Collection<String>, isDark: Boolean, skin: KeySkinOverride?): KeyCustomStyleConfig {
-        val nextMap = skinsFor(isDark).toMutableMap()
+        val targetDark = effectiveSkinDark(isDark)
+        val nextMap = skinsFor(targetDark).toMutableMap()
         val clear = skin == null || skin.isEmpty
         for (id in keyIds) {
             val targetKey = scopedSkinKey(id)
@@ -1261,8 +1321,11 @@ data class KeyCustomStyleConfig(
             if (clear || colorOnlyGroup == null) nextMap.remove(GROUP_FUNCTION_SKIN_ID)
             else nextMap[GROUP_FUNCTION_SKIN_ID] = colorOnlyGroup
         }
-        return if (isDark) copy(enabled = true, darkSkins = nextMap) else copy(enabled = true, lightSkins = nextMap)
+        return if (targetDark) copy(enabled = true, darkSkins = nextMap) else copy(enabled = true, lightSkins = nextMap)
     }
+
+    fun clearAllSkins(isDark: Boolean): KeyCustomStyleConfig =
+        if (effectiveSkinDark(isDark)) copy(darkSkins = emptyMap()) else copy(lightSkins = emptyMap())
 
     fun resetKey(keyId: String): KeyCustomStyleConfig {
         val targetSkin = scopedSkinKey(keyId)
@@ -1467,6 +1530,10 @@ object KeyCustomStyleStore {
         val root = JSONObject()
         root.put("enabled", config.enabled)
         if (config.transparentKeys) root.put("tKeys", true)
+        if (config.shareLightDarkSkin) {
+            root.put("shareLD", true)
+            if (config.sharedSkinBaseDark) root.put("shareLDDark", true)
+        }
         if (config.hiddenKeys.isNotEmpty()) {
             val arr = org.json.JSONArray()
             config.hiddenKeys.sorted().forEach { arr.put(it) }
@@ -1884,6 +1951,8 @@ object KeyCustomStyleStore {
                 skinImages = decodeSkinImages(root.optJSONObject("skinImages")),
                 stickers = stickers,
                 transparentKeys = transparentKeys,
+                shareLightDarkSkin = root.optBoolean("shareLD", false),
+                sharedSkinBaseDark = root.optBoolean("shareLDDark", false),
                 dockedPreedit = decodePreedit(root.optJSONObject("dockedPreedit")),
                 floatingPreedit = decodePreedit(root.optJSONObject("floatingPreedit")),
                 hiddenKeys = hiddenSet,

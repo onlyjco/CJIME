@@ -36,6 +36,7 @@ import androidx.compose.material3.SwitchDefaults
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -861,7 +862,7 @@ fun CodeDisplayCard(
 fun CodeDisplayCardPreview_SelectedWithCode() {
     XimeTheme {
         CodeDisplayCard(
-            title = "CJIME",
+            title = "CJ输入法",
             isSelected = true,
             showCodeInInputBox = true,
             onClick = {},
@@ -877,7 +878,7 @@ fun CodeDisplayCardPreview_SelectedWithCode() {
 fun CodeDisplayCardPreview_NotSelectedNoCode() {
     XimeTheme {
         CodeDisplayCard(
-            title = "CJIME",
+            title = "CJ输入法",
             isSelected = true,
             showCodeInInputBox = false,
             onClick = {},
@@ -1289,5 +1290,110 @@ fun CandidateTextSizeCardPreview() {
                 .padding(16.dp)
                 .fillMaxWidth()
         )
+    }
+}
+
+/**
+ * 统一的词库首次部署防呆与方案更改生效提示条：
+ * - 首次全量部署中：温和告知可继续浏览配置，部署完即可流畅输入（不阻断交互）；
+ * - 方案更改应用中：展示轻量转圈进度；
+ * - 应用完成：短暂展示 1.8 秒「方案更改已生效」形成闭环反馈，失败时保留错误提示。
+ */
+@Composable
+internal fun DeploymentStatusBanner(
+    modifier: Modifier = Modifier,
+    forceDeploying: Boolean = false,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val initialDeploying = com.kingzcheung.xime.rime.RimeConfigHelper.initialDeploying.collectAsState().value
+    val applying = com.kingzcheung.xime.rime.SchemaChangeApplier.applying.collectAsState().value
+    val doneMessage = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.kingzcheung.xime.rime.SchemaChangeApplier.finished.collect { usable ->
+            if (usable) {
+                doneMessage.value = true to "方案更改已生效"
+                kotlinx.coroutines.delay(1800L)
+                if (doneMessage.value?.first == true) doneMessage.value = null
+            } else {
+                val reason = com.kingzcheung.xime.rime.RimeConfigHelper.deploymentProblem(context).orEmpty()
+                doneMessage.value = false to if (reason.isNotBlank()) "方案应用未完全生效：$reason" else "方案应用遇到问题，可在「已安装的方案」重试部署"
+            }
+        }
+    }
+
+    val activeBanner: Triple<Color, Color, @Composable androidx.compose.foundation.layout.RowScope.() -> Unit>? = when {
+        initialDeploying -> Triple(
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(15.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "正在首次初始化词库，可先浏览配置，完成后即可流畅输入",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        forceDeploying || applying -> Triple(
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(15.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = if (forceDeploying) "正在重新部署词库…" else "正在应用方案更改…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        doneMessage.value != null -> {
+            val (ok, msg) = doneMessage.value!!
+            Triple(
+                if (ok) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+                if (ok) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+            ) {
+                val fg = if (ok) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+                if (ok) {
+                    Icon(Icons.Default.Check, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = fg,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!ok) {
+                    TextButton(onClick = { doneMessage.value = null }) { Text("知道了", color = fg) }
+                }
+            }
+        }
+        else -> null
+    }
+
+    if (activeBanner != null) {
+        Surface(
+            modifier = modifier.fillMaxWidth().testTag("deployment-status-banner"),
+            shape = RoundedCornerShape(12.dp),
+            color = activeBanner.first,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                activeBanner.third(this)
+            }
+        }
     }
 }

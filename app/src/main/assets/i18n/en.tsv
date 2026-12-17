@@ -1490,14 +1490,11 @@ CyIME(CJIME 基于它开发)	CyIME (CJIME is based on it)
 检查更新	Check for updates
 请允许 CJIME 安装应用，回来后再点一次「检查更新」	Please allow CJIME to install apps, then come back and tap “Check for updates” again
 自动检查更新	Check for updates automatically
-更新后提示更新内容	Show what's new after updating
 用移动数据下载？	Download on mobile data?
 现在用的是移动数据，{0} {1} 安装包约 {2}。	You're on mobile data; the {0} {1} installer is about {2}.
 等 Wi-Fi	Wait for Wi-Fi
 CJIME {0} 可以更新	CJIME {0} is available
 现在是 {0}，点这里到「关于」下载安装	You have {0}. Tap here to download and install it from “About”
-已更新到 CJIME {0}	Updated to CJIME {0}
-点这里看这一版改了什么	Tap here to see what changed in this version
 不再提示这一版	Don't remind me about this version
 完整版	Full
 轻量版	Light

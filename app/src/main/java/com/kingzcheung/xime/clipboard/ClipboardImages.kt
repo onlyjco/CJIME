@@ -506,14 +506,21 @@ class ClipboardImages private constructor(private val context: Context) {
         refreshRequests.trySend(Unit)
     }
 
+    private fun mediaUriAvailable(uri: String): Boolean = runCatching {
+        val parsed = Uri.parse(uri)
+        val descriptor = context.contentResolver.openAssetFileDescriptor(parsed, "r") ?: return false
+        descriptor.use { it.length != 0L }
+    }.getOrDefault(false)
+
     private suspend fun refreshNow() {
         mutex.withLock {
             // 同步剔除磁盘文件已丢失或空文件的历史项，避免残留空白图片卡片。
-            val aliveHistory = history.filter { item ->
+            val (aliveHistory, deadHistory) = history.partition { item ->
                 cachedFile(item)?.let { it.isFile && it.length() > 0L } == true
             }
-            if (aliveHistory.size != history.size) {
+            if (deadHistory.isNotEmpty()) {
                 history = aliveHistory
+                deadHistory.forEach { dismissPreview(it.uri) }
                 save()
             }
             // Disabling the automatic feed does not discard explicitly pinned images.
@@ -524,7 +531,8 @@ class ClipboardImages private constructor(private val context: Context) {
                         includeGalleryPhotos = includeRecent && recentPhotosWanted()) to mediaSizes
                 }
                 else emptyList<ClipboardImage>() to emptyMap()
-            media = queried.first
+            // 相册/截图被删后 MediaStore 可能仍短暂残留记录；打开失败的条目不再展示。
+            media = if (hasPhotoAccess()) queried.first.filter { mediaUriAvailable(it.uri) } else queried.first
             mediaSizes = queried.second
             if (linkCopiedScreenshotsToMediaLocked()) save()
             // A screenshot taken in the last minute gets the same paste hint as a copied image.

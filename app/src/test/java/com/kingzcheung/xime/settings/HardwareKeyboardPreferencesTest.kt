@@ -14,6 +14,7 @@ class HardwareKeyboardPreferencesTest {
     private val prefs = mock<SharedPreferences>()
     private val editor = mock<SharedPreferences.Editor>()
     private val values = mutableMapOf<String, Boolean>()
+    private val floatValues = mutableMapOf<String, Float>()
     private val sets = mutableMapOf<String, Set<String>>()
     private val strings = mutableMapOf<String, String>()
 
@@ -25,6 +26,13 @@ class HardwareKeyboardPreferencesTest {
         }
         whenever(editor.putBoolean(any(), any())).thenAnswer {
             values[it.getArgument(0)] = it.getArgument<Boolean>(1)
+            editor
+        }
+        whenever(prefs.getFloat(any(), any())).thenAnswer {
+            floatValues[it.getArgument<String>(0)] ?: it.getArgument<Float>(1)
+        }
+        whenever(editor.putFloat(any(), any())).thenAnswer {
+            floatValues[it.getArgument(0)] = it.getArgument<Float>(1)
             editor
         }
         whenever(prefs.getStringSet(any(), org.mockito.kotlin.anyOrNull())).thenAnswer { sets[it.getArgument<String>(0)] }
@@ -49,26 +57,32 @@ class HardwareKeyboardPreferencesTest {
         assertEquals(setOf("com.example.emu"), HardwareKeyboardPreferences.read(context).passthroughApps)
     }
 
-    @Test fun lastAppIsRememberedForTheSettingsPage() {
+    @Test fun lastAppAndRecentAppsAreRememberedForTheSettingsPage() {
         assertNull(HardwareKeyboardPreferences.lastApp(context))
-        HardwareKeyboardPreferences.noteLastApp(context, "com.example.remote")
-        assertEquals("com.example.remote", HardwareKeyboardPreferences.lastApp(context))
+        assertEquals(emptyList<String>(), HardwareKeyboardPreferences.recentApps(context))
+        HardwareKeyboardPreferences.noteLastApp(context, "com.example.one")
+        HardwareKeyboardPreferences.noteLastApp(context, "com.example.two")
+        HardwareKeyboardPreferences.noteLastApp(context, "com.example.three")
+        HardwareKeyboardPreferences.noteLastApp(context, "com.example.four")
+        HardwareKeyboardPreferences.noteLastApp(context, "com.example.five")
+        HardwareKeyboardPreferences.noteLastApp(context, "com.example.six")
+        HardwareKeyboardPreferences.noteLastApp(context, "com.example.three")
+        assertEquals("com.example.three", HardwareKeyboardPreferences.lastApp(context))
+        assertEquals(
+            listOf("com.example.three", "com.example.six", "com.example.five", "com.example.four", "com.example.two"),
+            HardwareKeyboardPreferences.recentApps(context),
+        )
     }
 
     @Test fun existingUsersKeepAllPagingGroupsWithoutWritingPreferences() {
-        values[HardwareKeyboardPreferences.PREFIX + "shift_tap"] = false
         values[HardwareKeyboardPreferences.PREFIX + "follow_cursor"] = false
         val original = values.toMap()
 
-        assertEquals(HardwareKeyboardOptions(shiftTap = false, followCursor = false),
-            HardwareKeyboardPreferences.read(context))
+        val read = HardwareKeyboardPreferences.read(context)
+        assertEquals(HardwareKeyboardOptions(followCursor = false), read)
+        assertTrue(read.shiftTap)
+        assertTrue(read.avoidEditor)
         assertEquals(original, values)
-    }
-
-    @Test fun associationInWindowIsOffByDefaultAndPersists() {
-        assertFalse(HardwareKeyboardPreferences.read(context).associationInWindow)
-        HardwareKeyboardPreferences.set(context, "association_in_window", true)
-        assertEquals(HardwareKeyboardOptions(associationInWindow = true), HardwareKeyboardPreferences.read(context))
     }
 
     @Test fun gamePassthroughIsOffByDefaultAndPersists() {
@@ -99,5 +113,70 @@ class HardwareKeyboardPreferencesTest {
             ), HardwareKeyboardPreferences.read(context))
         }
         assertEquals(3, values.size)
+    }
+
+    @Test fun quickCandidateShortcutsAreOffByDefaultAndPersistIndependently() {
+        val initial = HardwareKeyboardPreferences.read(context)
+        assertFalse(initial.selectSecondSemicolon)
+        assertFalse(initial.selectThirdApostrophe)
+
+        HardwareKeyboardPreferences.set(context, "select_second_semicolon", true)
+        assertEquals(HardwareKeyboardOptions(selectSecondSemicolon = true), HardwareKeyboardPreferences.read(context))
+
+        HardwareKeyboardPreferences.set(context, "select_third_apostrophe", true)
+        assertEquals(
+            HardwareKeyboardOptions(selectSecondSemicolon = true, selectThirdApostrophe = true),
+            HardwareKeyboardPreferences.read(context),
+        )
+
+        HardwareKeyboardPreferences.set(context, "select_second_semicolon", false)
+        assertEquals(HardwareKeyboardOptions(selectThirdApostrophe = true), HardwareKeyboardPreferences.read(context))
+    }
+
+    @Test fun rightAltVoiceHoldCollapseIdleFadeScaleAndPositionPersist() {
+        val defaults = HardwareKeyboardPreferences.read(context)
+        assertTrue(defaults.rightAltVoiceHold)
+        assertFalse(defaults.showAssociations)
+        assertFalse(defaults.collapseKeyboard)
+        assertFalse(defaults.collapseLanguage)
+        assertTrue(defaults.collapseEmoji)
+        assertTrue(defaults.collapseClipboard)
+        assertTrue(defaults.collapseVoice)
+        assertFalse(defaults.collapseSettings)
+        assertTrue(defaults.idleFade)
+        assertEquals(1f, defaults.toolbarScale, 0.0001f)
+        assertNull(HardwareKeyboardPreferences.readToolbarPosition(context))
+
+        HardwareKeyboardPreferences.set(context, "right_alt_voice_hold", false)
+        HardwareKeyboardPreferences.set(context, "show_associations", true)
+        HardwareKeyboardPreferences.set(context, "collapse_keyboard", true)
+        HardwareKeyboardPreferences.set(context, "collapse_emoji", false)
+        HardwareKeyboardPreferences.set(context, "collapse_settings", true)
+        HardwareKeyboardPreferences.set(context, "idle_fade", false)
+        HardwareKeyboardPreferences.setFloat(context, "toolbar_scale", 0.85f)
+        HardwareKeyboardPreferences.setToolbarPosition(
+            context,
+            com.kingzcheung.xime.ui.keyboard.HardwareToolbarPosition(0.25f, 0.7f),
+        )
+
+        val changed = HardwareKeyboardPreferences.read(context)
+        assertFalse(changed.rightAltVoiceHold)
+        assertTrue(changed.showAssociations)
+        assertTrue(changed.collapseKeyboard)
+        assertFalse(changed.collapseLanguage)
+        assertFalse(changed.collapseEmoji)
+        assertTrue(changed.collapseClipboard)
+        assertTrue(changed.collapseVoice)
+        assertTrue(changed.collapseSettings)
+        assertFalse(changed.idleFade)
+        assertEquals(0.85f, changed.toolbarScale, 0.0001f)
+        assertEquals(
+            com.kingzcheung.xime.ui.keyboard.HardwareToolbarPosition(0.25f, 0.7f),
+            HardwareKeyboardPreferences.readToolbarPosition(context),
+        )
+        // 验证标准 QWERTY 物理键盘邻键表覆盖 q/e 等相邻键。
+        val qwerty = com.kingzcheung.xime.keyboard.standardQwertyLetterNeighbors()
+        assertTrue(qwerty.contains("q:wa") || qwerty.contains("q:aw"))
+        assertTrue(qwerty.contains("e:") && qwerty.substringAfter("e:").substringBefore(";").contains('w'))
     }
 }

@@ -7,6 +7,8 @@ import com.kingzcheung.xime.ui.keyboard.LocalUnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.UnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.drawKeyCapSkinImage
 import com.kingzcheung.xime.ui.keyboard.registerUnifiedKeyOverlayHost
+import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.theme.keyboardBackground
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.twotone.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -146,7 +149,8 @@ internal enum class KeyboardFormChip(val label: String) {
     CUSTOM("自定义布局"),
     NUMBER("数字"),
     STROKE("笔画"),
-    HANDWRITING("手写/符号"),
+    SYMBOL("符号"),
+    HANDWRITING("手写"),
 }
 
 private fun detectActiveExtraSection(context: Context): String? {
@@ -274,14 +278,36 @@ internal fun SpatialHomeKeyboardCanvas(
                 }
             }
             Spacer(Modifier.weight(1f))
-            Text(
-                text = "点击对应部位进入相关设置",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.TwoTone.TouchApp,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "点击键盘对应部位进入设置",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
         }
 
         // 整块键盘画布容器
+        val homePalette = customStyle.paletteFor(isDark)
+        val homeUsesSchemeBg = homePalette.keyboardBgArgb == null && previewBgImg == null && scheme.keyboardBackground != null
+        val homeCandTransparent = homePalette.candidateBarBgArgb == null && (previewBgImg != null || homeUsesSchemeBg)
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = colors.kbBg,
@@ -289,7 +315,20 @@ internal fun SpatialHomeKeyboardCanvas(
             tonalElevation = 1.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (homeUsesSchemeBg) {
+                            Modifier.keyboardBackground(
+                                scheme.keyboardBackground,
+                                isDark,
+                                colors.kbBg,
+                                frostedGlass = FrostedGlassConfig(enabled = false),
+                            )
+                        } else Modifier,
+                    ),
+            ) {
                 if (previewBgImg != null) {
                     Image(
                         bitmap = previewBgImg,
@@ -309,14 +348,48 @@ internal fun SpatialHomeKeyboardCanvas(
                     modifier = Modifier.padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // 2. 候选栏与工具栏热块（高度与文字规格统一对齐底栏留白标准）
+                    // 2. 候选栏与工具栏热块（高度与文字规格统一对齐底栏留白标准，并确保浅/深底色下清晰可读）
+                    fun contrastRatio(a: Color, b: Color): Float {
+                        val l1 = maxOf(a.luminance(), b.luminance())
+                        val l2 = minOf(a.luminance(), b.luminance())
+                        return (l1 + 0.05f) / (l2 + 0.05f)
+                    }
+                    val homeCandSurfaceBg = when {
+                        homeCandTransparent && previewBgImg != null -> Color.Transparent
+                        homeCandTransparent && contrastRatio(colors.candSelectedText, colors.kbBg) >= 3.0f -> Color.Transparent
+                        colors.candBg.alpha < 0.25f -> homeBarBg
+                        else -> colors.candBg
+                    }
+                    val candContrastRef = if (homeCandSurfaceBg == Color.Transparent) {
+                        if (previewBgImg != null && previewBgVeil > 0.001f) {
+                            if (isDark) Color.Black else Color.White
+                        } else {
+                            colors.kbBg
+                        }
+                    } else {
+                        homeCandSurfaceBg
+                    }
+                    val readableCandSelected = if (contrastRatio(colors.candSelectedText, candContrastRef) >= 3.0f) {
+                        colors.candSelectedText
+                    } else if (candContrastRef.luminance() > 0.45f) {
+                        Color(0xFF1C1C1E)
+                    } else {
+                        Color(0xFFF5F5F7)
+                    }
+                    val readableCandNormal = if (contrastRatio(colors.candText, candContrastRef) >= 3.0f) {
+                        colors.candText
+                    } else if (candContrastRef.luminance() > 0.45f) {
+                        Color(0xFF48484A)
+                    } else {
+                        Color(0xFFD0D0D4)
+                    }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(32.dp)
                             .clickable { onOpenZone(SettingsZone.CANDIDATE) },
                         shape = RoundedCornerShape(8.dp),
-                        color = colors.candBg,
+                        color = homeCandSurfaceBg,
                         border = homeZoneBorder,
                     ) {
                         Row(
@@ -326,7 +399,7 @@ internal fun SpatialHomeKeyboardCanvas(
                         ) {
                             Text(
                                 "明天",
-                                color = colors.candSelectedText,
+                                color = readableCandSelected,
                                 fontWeight = typo.candidateWeightOr(FontWeight.SemiBold, isSelected = true),
                                 fontFamily = candFont,
                                 style = homeSampleTextStyle,
@@ -334,7 +407,7 @@ internal fun SpatialHomeKeyboardCanvas(
                             )
                             Text(
                                 "明天下午",
-                                color = colors.candText,
+                                color = readableCandNormal,
                                 fontWeight = typo.candidateWeightOr(FontWeight.Normal, isSelected = false),
                                 fontFamily = candFont,
                                 style = homeSampleTextStyle,
@@ -342,7 +415,7 @@ internal fun SpatialHomeKeyboardCanvas(
                             )
                             Text(
                                 "明天见",
-                                color = colors.candText,
+                                color = readableCandNormal,
                                 fontWeight = typo.candidateWeightOr(FontWeight.Normal, isSelected = false),
                                 fontFamily = candFont,
                                 style = homeSampleTextStyle,
@@ -509,7 +582,7 @@ internal fun SpatialZoneSettingsScreen(
             SettingsZone.CANDIDATE -> listOf("display" to "候选显示", "smart" to "联想与纠错", "toolbar" to "工具栏")
             SettingsZone.KEYBOARD -> listOf(
                 "skin" to "外观",
-                "keys" to "按键",
+                "keys" to "布局",
                 "size" to "尺寸",
                 "function" to "功能",
                 "sound" to "音震光效",
@@ -526,6 +599,7 @@ internal fun SpatialZoneSettingsScreen(
     var activeSubTabKey by rememberSaveable(zone.key, initialTabKey) { mutableStateOf(initialSubTabKey) }
     var previewExpanded by rememberSaveable(zone.key) { mutableStateOf(true) }
     var preeditPreviewDarkOverride by remember(effectiveDark) { mutableStateOf<Boolean?>(null) }
+    var keysPreviewDarkOverride by remember(effectiveDark, customStyle.shareLightDarkSkin) { mutableStateOf<Boolean?>(null) }
     val contentScrollState = rememberScrollState()
     var jumpToken by remember { mutableIntStateOf(0) }
     LaunchedEffect(activeTabIdx) {
@@ -719,10 +793,12 @@ internal fun SpatialZoneSettingsScreen(
             Column(modifier = contentMod) {
                 // 区域专属局部预览（只画和当前区域相关的部分，省空间！）
                 if (!hideTopPreview && previewExpanded) {
-                    val topPreviewDark = if (zone == SettingsZone.PREEDIT && currentTabKey == "display") {
-                        preeditPreviewDarkOverride ?: effectiveDark
-                    } else {
-                        effectiveDark
+                    val topPreviewDark = when {
+                        zone == SettingsZone.PREEDIT && currentTabKey == "display" ->
+                            preeditPreviewDarkOverride ?: effectiveDark
+                        zone == SettingsZone.KEYBOARD && currentTabKey == "keys" && !customStyle.shareLightDarkSkin ->
+                            keysPreviewDarkOverride ?: effectiveDark
+                        else -> effectiveDark
                     }
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                         ZoneLocalPreviewStrip(
@@ -845,13 +921,18 @@ internal fun SpatialZoneSettingsScreen(
                             tick = tick,
                             themeId = themeId,
                             darkMode = darkMode,
-                            isDark = effectiveDark,
+                            isDark = if (currentTabKey == "keys" && !customStyle.shareLightDarkSkin) {
+                                keysPreviewDarkOverride ?: effectiveDark
+                            } else {
+                                effectiveDark
+                            },
                             scheme = scheme,
                             inputSettings = inputSettings,
                             customStyle = customStyle,
                             hintsUp = hints.up,
                             hintsDown = hints.down,
                             onThemeChanged = onThemeChanged,
+                            onEditKeysDarkChange = { keysPreviewDarkOverride = it },
                             onExportSkin = { exportDialogOpen = true },
                             onImportSkin = ::launchImportPicker,
                             onNavigate = onNavigate,
@@ -1133,6 +1214,7 @@ private fun KeyboardZoneBody(
     hintsUp: Boolean,
     hintsDown: Boolean,
     onThemeChanged: () -> Unit,
+    onEditKeysDarkChange: (Boolean) -> Unit = {},
     onExportSkin: () -> Unit,
     onImportSkin: () -> Unit,
     onNavigate: (String) -> Unit,
@@ -1151,7 +1233,7 @@ private fun KeyboardZoneBody(
             jumpToken = jumpToken,
         )
         "size" -> {
-            StudioPanelCard(title = "整盘尺寸与边框", scope = "竖屏高度、各排高度比例、宽按键、悬浮锁定与分体设置") {
+            StudioPanelCard(title = "整盘尺寸与边框", scope = "竖屏高度、各排高度比例、宽按键、悬浮锁定与分体设置", searchKeys = listOf("键盘尺寸与位置")) {
                 FrameAndSizePanel(context, tick, inputSettings, customStyle)
             }
         }
@@ -1173,13 +1255,13 @@ private fun KeyboardZoneBody(
                 0 -> StudioPanelCard(title = "全自由调色板", scope = "逐区域调节背景、键帽、候选与强调色") {
                     StudioFullColorPalettePanel(context, scheme, isDark, customStyle)
                 }
-                2 -> StudioPanelCard(title = "背景图、键帽贴图与配置包", scope = "支持主题皮肤保存位、可视化预览与自定义布局一键导出/导入", searchKeys = listOf("背景图片", "用自己的图片", "浅色遮罩", "深色遮罩", "动态背景", "轮播图片")) {
+                2 -> StudioPanelCard(title = "背景图、键帽贴图与配置包", scope = "支持主题皮肤保存位、可视化预览与自定义布局一键导出/导入", searchKeys = listOf("背景图片")) {
                     StudioSkinImagesPanel(context, isDark, customStyle, onExportSkin, onImportSkin, onAppliedSlot = onThemeChanged)
                 }
                 3 -> StudioPanelCard(title = "字体库、键帽文字与 Emoji 大小", scope = "自定义字体导入分配、键帽主副字、角标与 Emoji 大小", searchKeys = listOf("角标与气泡")) {
                     StudioTypographyAndFontPanel(context, customStyle, inputSettings)
                 }
-                else -> StudioPanelCard(title = "主题、材质与键帽形状", scope = "深浅色、配色、视觉样式、圆角与玻璃材质预设", searchKeys = listOf("主题与外观", "材质效果", "玻璃效果", "透明度与模糊", "液态玻璃", "液态玻璃强度")) {
+                else -> StudioPanelCard(title = "主题、材质与键帽形状", scope = "深浅色、配色、视觉样式、圆角与玻璃材质预设", searchKeys = listOf("主题与外观", "材质效果", "透明度与模糊")) {
                     SkinAndKeyLookPanel(
                         context = context,
                         tick = tick,
@@ -1209,7 +1291,8 @@ private fun KeyboardZoneBody(
                 "14" -> KeyboardFormChip.FOURTEEN.ordinal
                 "stroke" -> KeyboardFormChip.STROKE.ordinal
                 "number" -> KeyboardFormChip.NUMBER.ordinal
-                "symbol" -> KeyboardFormChip.HANDWRITING.ordinal
+                "symbol" -> KeyboardFormChip.SYMBOL.ordinal
+                "handwriting" -> KeyboardFormChip.HANDWRITING.ordinal
                 "custom" -> KeyboardFormChip.CUSTOM.ordinal
                 else -> detectActiveFormChip(context).ordinal
             }
@@ -1222,14 +1305,20 @@ private fun KeyboardZoneBody(
             ScrollableRowWithHint(
                 fadeColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
-                    .settingsSearchAnchor("键盘布局", bleed = 4.dp, bleedVertical = 4.dp)
-                    .settingsSearchAnchor("九键与 14 键", bleed = 4.dp, bleedVertical = 4.dp),
+                    .settingsSearchAnchor("键盘布局", bleed = 4.dp, bleedVertical = 4.dp),
             ) {
                 KeyboardFormChip.entries.forEachIndexed { idx, chip ->
+                    val chipAnchor = when (chip) {
+                        KeyboardFormChip.QWERTY -> "26 键"
+                        KeyboardFormChip.T9 -> "九键"
+                        KeyboardFormChip.FOURTEEN -> "14 键"
+                        else -> chip.label
+                    }
                     SettingsChoiceChip(
                         selected = activeExtra == null && formIdx == idx,
                         onClick = { selectedExtraSection = null; formIdx = idx; onResetScroll() },
                         label = chip.label,
+                        modifier = Modifier.settingsSearchAnchor(chipAnchor, bleed = 4.dp, bleedVertical = 4.dp),
                     )
                     if (chip == KeyboardFormChip.CUSTOM) {
                         extraSections.forEach { ext ->
@@ -1242,33 +1331,38 @@ private fun KeyboardZoneBody(
                     }
                 }
             }
-            if (activeExtra != null) {
-                SectionLayoutStudioTab(
-                    context = context,
-                    layout = activeExtra,
-                    tick = tick,
-                    inputSettings = inputSettings,
-                    isDark = isDark,
-                )
-            } else when (currentForm) {
-                KeyboardFormChip.QWERTY -> QwertyStudioTab(
-                    context = context,
-                    tick = tick,
-                    inputSettings = inputSettings,
-                    customStyle = customStyle,
-                    isDark = isDark,
-                    hintsUp = hintsUp,
-                    hintsDown = hintsDown,
-                    onOpenCustomLayout = { selectedExtraSection = null; formIdx = KeyboardFormChip.CUSTOM.ordinal },
-                )
-                KeyboardFormChip.T9 -> T9StudioTab(context, tick, inputSettings, isDark)
-                KeyboardFormChip.FOURTEEN -> FourteenStudioTab(context, tick, inputSettings, isDark)
-                KeyboardFormChip.CUSTOM -> CustomLayoutStudioTab(context, tick, inputSettings, isDark)
-                KeyboardFormChip.NUMBER -> NumberKeyboardStudioSection(context, tick, inputSettings, isDark)
-                KeyboardFormChip.STROKE -> StrokeKeyboardStudioSection(context, tick, inputSettings, isDark)
-                KeyboardFormChip.HANDWRITING -> {
-                    SymbolKeyboardStudioSection(context, tick, inputSettings, isDark)
-                    SideSymbolEditor(SideSymbolTarget.HANDWRITING)
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalStudioKeysDarkSetter provides onEditKeysDarkChange,
+            ) {
+                if (activeExtra != null) {
+                    SectionLayoutStudioTab(
+                        context = context,
+                        layout = activeExtra,
+                        tick = tick,
+                        inputSettings = inputSettings,
+                        isDark = isDark,
+                    )
+                } else when (currentForm) {
+                    KeyboardFormChip.QWERTY -> QwertyStudioTab(
+                        context = context,
+                        tick = tick,
+                        inputSettings = inputSettings,
+                        customStyle = customStyle,
+                        isDark = isDark,
+                        hintsUp = hintsUp,
+                        hintsDown = hintsDown,
+                        onOpenCustomLayout = { selectedExtraSection = null; formIdx = KeyboardFormChip.CUSTOM.ordinal },
+                    )
+                    KeyboardFormChip.T9 -> T9StudioTab(context, tick, inputSettings, isDark)
+                    KeyboardFormChip.FOURTEEN -> FourteenStudioTab(context, tick, inputSettings, isDark)
+                    KeyboardFormChip.CUSTOM -> CustomLayoutStudioTab(context, tick, inputSettings, isDark)
+                    KeyboardFormChip.NUMBER -> NumberKeyboardStudioSection(context, tick, inputSettings, isDark)
+                    KeyboardFormChip.STROKE -> StrokeKeyboardStudioSection(context, tick, inputSettings, isDark)
+                    KeyboardFormChip.SYMBOL -> SymbolKeyboardStudioSection(context, tick, inputSettings, isDark)
+                    KeyboardFormChip.HANDWRITING -> {
+                        HandwritingSettingsBody(onOpenModels = { onNavigate(SettingsRoutes.ModelLocal) })
+                        SideSymbolEditor(SideSymbolTarget.HANDWRITING)
+                    }
                 }
             }
         }
@@ -1509,7 +1603,7 @@ private fun KeyboardFunctionTabBody(
                     searchAliases = listOf("按键区挡住屏幕边缘手势"),
                 ) { KeyboardInputPreferences.update(context) { copy(edgeGestureExclusion = it) } }
             }
-            StudioPanelCard(title = "删除、回车、Shift 与语言键", scope = "各功能键滑动与点按行为", searchKeys = listOf("删除键", "时长与距离")) {
+            StudioPanelCard(title = "删除、回车、Shift 与语言键", scope = "各功能键滑动与点按行为", searchKeys = listOf("删除键", "时长与距离", "删除、回车、Shift 与语言键")) {
                 StudioSwitchRow(
                     "删除键左右滑动连删",
                     "按住删除键左右滑批量删字",
@@ -1682,74 +1776,13 @@ private fun KeyboardFunctionTabBody(
             }
         }
         else -> {
-            StudioPanelCard(title = "26 键与双拼专属功能", scope = "英文候选、整句混输、邻键纠错、双拼辅助与错位", searchKeys = listOf("26 键")) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().settingsSearchAnchor("中文键盘英文候选"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text("中文键盘英文候选", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                    Text(
-                        text = when (inputSettings.chineseEnglishCandidates) {
-                            KeyboardInputPreferences.CHINESE_ENGLISH_OFF ->
-                                "已关闭：中文模式下隐藏英文单词与内置中英词候选（仍保留自定义短语）"
-                            KeyboardInputPreferences.CHINESE_ENGLISH_ALL ->
-                                "全部英文词：中文模式下可直打任意英文词，常用中文词仍优先于低频英文词"
-                            else ->
-                                "仅常用词：中文模式下保留 ok、wifi、B站 等常用词，不常用英文词不干扰中文（如 bug 排在不过后）"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        listOf(
-                            KeyboardInputPreferences.CHINESE_ENGLISH_OFF to "关闭",
-                            KeyboardInputPreferences.CHINESE_ENGLISH_COMMON to "仅常用词",
-                            KeyboardInputPreferences.CHINESE_ENGLISH_ALL to "全部英文词",
-                        ).forEach { (mode, label) ->
-                            SettingsChoiceChip(
-                                selected = inputSettings.chineseEnglishCandidates == mode,
-                                onClick = { KeyboardInputPreferences.update(context) { copy(chineseEnglishCandidates = mode) } },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
-                }
-                StudioSwitchRow(
-                    "整句中英混输",
-                    "支持全拼、双拼与 14 键在中文句子中无缝连打英文单词（如 nihaohello、woxxydvegefeature）",
-                    inputSettings.mixedInput,
-                    searchAliases = listOf("中英混输", "中文全拼中英混输"),
-                ) {
-                    KeyboardInputPreferences.update(context) { copy(mixedInput = it) }
-                }
-                StudioSwitchRow(
-                    "26 键邻键纠错",
-                    "偏键误触时自动结合相邻字母纠错",
-                    inputSettings.neighborCorrection,
-                    searchAliases = listOf("邻键纠错"),
-                ) {
-                    KeyboardInputPreferences.update(context) { copy(neighborCorrection = it) }
-                }
+            StudioPanelCard(title = "26 键与双拼专属功能", scope = "双拼键位提示、微软双拼 Shift 复用与语言规则入口", searchKeys = listOf("26 键")) {
                 val activeSchemaId = remember(tick) { SettingsPreferences.getCurrentSchema(context) }
                 val activeDpScheme = remember(activeSchemaId) {
                     com.kingzcheung.xime.settings.DoublePinyinSchemes.find(activeSchemaId)
                 }
                 val isDoublePinyinActive = activeDpScheme != null
                 if (isDoublePinyinActive) {
-                    StudioSwitchRow(
-                        "双拼邻键纠错",
-                        "双拼 26 键开启邻键纠错（需先开启上方「邻键纠错」）",
-                        inputSettings.doublePinyinCorrection,
-                        enabled = inputSettings.neighborCorrection,
-                    ) { enabled ->
-                        KeyboardInputPreferences.update(context) { copy(doublePinyinCorrection = enabled) }
-                        fnScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                            runCatching { com.kingzcheung.xime.settings.SpellingPatches.apply(context) }
-                        }
-                    }
                     StudioSwitchRow("双拼键位提示", "在字母键上显示当前双拼方案的声韵母提示", inputSettings.doublePinyinKeyHints) {
                         KeyboardInputPreferences.update(context) { copy(doublePinyinKeyHints = it) }
                     }
@@ -1765,22 +1798,14 @@ private fun KeyboardFunctionTabBody(
                         applyGestureToggle { com.kingzcheung.xime.ui.keyboard.InputGestureConflicts.setDoublePinyinSemicolonOnShift(it, enabled) }
                     }
                 }
-                StudioSwitchRow(
-                    "英文选词后自动加空格",
-                    "英文候选上屏后自动追加空格",
-                    inputSettings.englishAutoSpace,
-                    searchAliases = listOf("选词后自动加空格"),
-                ) {
-                    KeyboardInputPreferences.update(context) { copy(englishAutoSpace = it) }
+                if (isDoublePinyinActive) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 }
-                StudioSwitchRow(
-                    "英文句首自动大写",
-                    "句号换行后自动切为首字母大写",
-                    inputSettings.englishSentenceCaps,
-                    searchAliases = listOf("首字母大写"),
-                ) {
-                    KeyboardInputPreferences.update(context) { copy(englishSentenceCaps = it) }
-                }
+                StudioJumpLinkRow(
+                    title = "更多中英文输入与纠错规则",
+                    subtitle = "中英混输、邻键纠错、模糊音、英文自动空格与句首大写已统一收敛至语言与方案",
+                    onClick = { onNavigate("languages") },
+                )
             }
         }
     }
@@ -1810,7 +1835,7 @@ private fun SoundHapticVisualTabBody(
         0 -> {
             val soundOn = remember(tick) { SettingsPreferences.isSoundEnabled(context) }
             val soundVol = remember(tick) { SettingsPreferences.getSoundVolume(context) }
-            StudioPanelCard(title = "按键音效与自定义音效包", scope = "支持内置音效与多套自定义 WAV/OGG/MP3/M4A 方案管理", searchKeys = listOf("按键音效", "按键音色", "录屏时包含按键音")) {
+            StudioPanelCard(title = "按键音效与自定义音效包", scope = "支持内置音效与多套自定义 WAV/OGG/MP3/M4A 方案管理", searchKeys = listOf("按键音效")) {
                 StudioSwitchRow("启用按键音", "打字按键时播放提示音效", soundOn) {
                     SettingsPreferences.setSoundEnabled(context, it)
                 }
@@ -2012,9 +2037,9 @@ private fun resolveCanvasColors(
     )
     val preeditBg = if (preeditPreview.isInlineLine) candBg else preeditPreview.bgColor
     val preeditText = preeditPreview.textColor
-    val candText = p.candidateTextArgb?.let(::Color) ?: if (isDark) scheme.candidateTextColorDark else scheme.candidateTextColorLight
-    val candSelectedText = p.candidateSelectedTextArgb?.let(::Color) ?: p.accentArgb?.let(::Color)
-        ?: if (isDark) scheme.accentDark else scheme.accentLight
+    val neutralUiPalette = com.kingzcheung.xime.ui.theme.resolveNeutralCandidateInputPalette(isDark)
+    val candText = p.candidateTextArgb?.let(::Color) ?: neutralUiPalette.candidateText
+    val candSelectedText = p.candidateSelectedTextArgb?.let(::Color) ?: neutralUiPalette.selectedText
     val bottomBg = p.bottomBarBgArgb?.let(::Color) ?: specialBg.copy(alpha = 0.45f)
     return CanvasPalette(kbBg, keyBg, specialBg, enterBg, keyText, specialText, candBg, preeditBg, preeditText, candText, candSelectedText, bottomBg)
 }
@@ -2030,6 +2055,7 @@ private fun ZoneLocalPreviewStrip(
     customStyle: KeyCustomStyleConfig,
 ) {
     val colors = resolveCanvasColors(scheme, isDark, customStyle, inputSettings)
+    val paletteOverride = customStyle.paletteFor(isDark)
     val typo = customStyle.activeTypography()
     val candFont = AppFonts.candidateFontFamily
     val keyFont = AppFonts.keyFontFamily
@@ -2041,6 +2067,15 @@ private fun ZoneLocalPreviewStrip(
     val previewBgVeil = remember(tick, isDark) {
         com.kingzcheung.xime.ui.theme.CustomImageTheme.activeDisplayVeil(context, isDark)
     }
+    val useSchemeBg = paletteOverride.keyboardBgArgb == null && previewBgImg == null && scheme.keyboardBackground != null
+    val schemeBgModifier = if (useSchemeBg) {
+        Modifier.keyboardBackground(
+            scheme.keyboardBackground,
+            isDark,
+            colors.kbBg,
+            frostedGlass = FrostedGlassConfig(enabled = false),
+        )
+    } else Modifier
     val previewUnifiedImg = rememberStudioSkinImage(customStyle.resolveUnifiedKeyOverlayFile(isDark))
     val previewUnifiedAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
 
@@ -2097,22 +2132,35 @@ private fun ZoneLocalPreviewStrip(
             }
         }
         SettingsZone.CANDIDATE -> {
+            val candInheritsBg = paletteOverride.candidateBarBgArgb == null && (previewBgImg != null || useSchemeBg)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
-                color = colors.candBg,
+                color = if (candInheritsBg) colors.kbBg else colors.candBg,
                 border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (candInheritsBg) schemeBgModifier else Modifier),
                 ) {
-                    Text("明天", color = colors.candSelectedText, fontWeight = typo.candidateWeightOr(FontWeight.SemiBold, true), fontFamily = candFont)
-                    Text("明天下午", color = colors.candText, fontWeight = typo.candidateWeightOr(FontWeight.Normal, false), fontFamily = candFont)
-                    Text("明天见", color = colors.candText, fontWeight = typo.candidateWeightOr(FontWeight.Normal, false), fontFamily = candFont)
-                    Spacer(Modifier.weight(1f))
-                    Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.candText.copy(alpha = 0.65f))
+                    if (candInheritsBg && previewBgImg != null) {
+                        Image(bitmap = previewBgImg, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                        if (previewBgVeil > 0.001f) {
+                            Box(Modifier.matchParentSize().background((if (isDark) Color.Black else Color.White).copy(alpha = previewBgVeil)))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("明天", color = colors.candSelectedText, fontWeight = typo.candidateWeightOr(FontWeight.SemiBold, true), fontFamily = candFont)
+                        Text("明天下午", color = colors.candText, fontWeight = typo.candidateWeightOr(FontWeight.Normal, false), fontFamily = candFont)
+                        Text("明天见", color = colors.candText, fontWeight = typo.candidateWeightOr(FontWeight.Normal, false), fontFamily = candFont)
+                        Spacer(Modifier.weight(1f))
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.candText.copy(alpha = 0.65f))
+                    }
                 }
             }
         }
@@ -2127,7 +2175,7 @@ private fun ZoneLocalPreviewStrip(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Box(modifier = Modifier.fillMaxWidth().visualEnvironment(previewVisualStyle)) {
+                    Box(modifier = Modifier.fillMaxWidth().then(schemeBgModifier).visualEnvironment(previewVisualStyle)) {
                         if (previewBgImg != null) {
                             Image(bitmap = previewBgImg, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
                             if (previewBgVeil > 0.001f) {
@@ -2167,43 +2215,51 @@ private fun ZoneLocalPreviewStrip(
                 color = colors.kbBg,
                 border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
             ) {
-                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PreviewRealBottomRow(
-                        context = context,
-                        colors = colors,
-                        inputSettings = inputSettings,
-                        customStyle = customStyle,
-                        isDark = isDark,
-                        effectiveCorner = keyCorner,
-                        effectiveGap = 4.dp,
-                        keyWeight = typo.keyWeightOr(FontWeight.Normal),
-                        keyFont = keyFont,
-                        unifiedOverlayImg = previewUnifiedImg,
-                        unifiedOverlayAlpha = previewUnifiedAlpha,
-                        showActionTag = false,
-                        rowModifier = Modifier.fillMaxWidth().height(26.dp),
-                        keySurfaceModifier = { Modifier },
-                    )
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        color = colors.bottomBg,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                Box(modifier = Modifier.fillMaxWidth().then(schemeBgModifier)) {
+                    if (previewBgImg != null) {
+                        Image(bitmap = previewBgImg, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                        if (previewBgVeil > 0.001f) {
+                            Box(Modifier.matchParentSize().background((if (isDark) Color.Black else Color.White).copy(alpha = previewBgVeil)))
+                        }
+                    }
+                    Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PreviewRealBottomRow(
+                            context = context,
+                            colors = colors,
+                            inputSettings = inputSettings,
+                            customStyle = customStyle,
+                            isDark = isDark,
+                            effectiveCorner = keyCorner,
+                            effectiveGap = 4.dp,
+                            keyWeight = typo.keyWeightOr(FontWeight.Normal),
+                            keyFont = keyFont,
+                            unifiedOverlayImg = previewUnifiedImg,
+                            unifiedOverlayAlpha = previewUnifiedAlpha,
+                            showActionTag = false,
+                            rowModifier = Modifier.fillMaxWidth().height(26.dp),
+                            keySurfaceModifier = { Modifier },
+                        )
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.bottomBg,
                         ) {
-                            Text(
-                                if (inputSettings.bottomLiftActions) inputSettings.bottomLiftLeftAction.label else "（未启用左按钮）",
-                                color = colors.keyText.copy(alpha = 0.85f),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                if (inputSettings.bottomLiftActions) inputSettings.bottomLiftRightAction.label else "（未启用右按钮）",
-                                color = colors.keyText.copy(alpha = 0.85f),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    if (inputSettings.bottomLiftActions) inputSettings.bottomLiftLeftAction.label else "（未启用左按钮）",
+                                    color = colors.keyText.copy(alpha = 0.85f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    if (inputSettings.bottomLiftActions) inputSettings.bottomLiftRightAction.label else "（未启用右按钮）",
+                                    color = colors.keyText.copy(alpha = 0.85f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
                         }
                     }
                 }
@@ -2747,17 +2803,21 @@ internal fun ZonePackageExportDialog(
     var includeAppearance by remember { mutableStateOf(true) }
     var includeGeometry by remember { mutableStateOf(true) }
     var includeFonts by remember { mutableStateOf(exportStats.fontCount > 0) }
+    var includeKeySounds by remember { mutableStateOf(false) }
     var includeCustomLayouts by remember { mutableStateOf(savedCustomLayouts.isNotEmpty()) }
     var selectedLayoutIds by remember(savedCustomLayouts) { mutableStateOf(savedCustomLayouts.map { it.id }.toSet()) }
     val effectiveLayoutIds = if (includeCustomLayouts) selectedLayoutIds else emptySet()
     val hasAnySelection = includeStyle || includeAppearance || includeGeometry ||
-        (includeFonts && exportStats.fontCount > 0) || effectiveLayoutIds.isNotEmpty()
+        (includeFonts && exportStats.fontCount > 0) ||
+        (includeKeySounds && exportStats.keySoundCount > 0) ||
+        effectiveLayoutIds.isNotEmpty()
     fun buildOpts() = SkinExportOptions(
         skinName = skinName.trim().ifEmpty { "自定义配置包" },
         includeStyle = includeStyle,
         includeAppearance = includeAppearance,
         includeGeometry = includeGeometry,
         includeFonts = includeFonts && exportStats.fontCount > 0,
+        includeKeySounds = includeKeySounds && exportStats.keySoundCount > 0,
         customLayoutIds = effectiveLayoutIds,
         customGeometryOnly = !includeStyle && !includeAppearance && effectiveLayoutIds.isNotEmpty(),
     )
@@ -2786,7 +2846,7 @@ internal fun ZonePackageExportDialog(
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                     ) {
                         Text(
-                            text = "提示：当前背景包含$skippedDesc。为控制分享包体积，导出时仅打包静态背景图与配色参数，动图和轮播列表不打入压缩包。",
+                            text = "提示：当前背景包含$skippedDesc。为控制分享包体积，超过 16 MB 的动图和轮播列表不会打入压缩包；16 MB 以内的动图背景可正常导出。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -2796,6 +2856,14 @@ internal fun ZonePackageExportDialog(
                 StudioSwitchRow("包含单键宽窄与行高几何", "含自定义布局独立功能键尺寸", includeGeometry) { includeGeometry = it }
                 if (exportStats.fontCount > 0) {
                     StudioSwitchRow("包含自定义字体（${exportStats.fontCount} 个，${exportStats.formattedFontSize()}）", "群内轻分享可关闭", includeFonts) { includeFonts = it }
+                }
+                if (exportStats.keySoundCount > 0) {
+                    val packSuffix = exportStats.keySoundPackName?.let { "$it，" }.orEmpty()
+                    StudioSwitchRow(
+                        "包含自定义按键音效（${packSuffix}${exportStats.keySoundCount} 项，${exportStats.formattedKeySoundSize()}）",
+                        "含默认按键音与单键自定义音效，群内轻分享可关闭",
+                        includeKeySounds,
+                    ) { includeKeySounds = it }
                 }
                 if (savedCustomLayouts.isNotEmpty()) {
                     StudioSwitchRow("包含自定义布局（已选 ${effectiveLayoutIds.size}/${savedCustomLayouts.size}）", "连同键位、键宽与自定义符号一起打包", includeCustomLayouts) { includeCustomLayouts = it }
@@ -2836,7 +2904,10 @@ internal fun ZonePackageImportDialog(
     var applyAppearance by remember(preview) { mutableStateOf(preview.appearance != null) }
     var applyBottomLift by remember(preview) { mutableStateOf(false) }
     var applyGeometry by remember(preview) { mutableStateOf(preview.hasGeometry) }
-    var applyFonts by remember(preview) { mutableStateOf(preview.fontFiles.isNotEmpty() || preview.hasStyle || preview.appearance != null) }
+    var applyFonts by remember(preview) {
+        mutableStateOf(preview.fontFiles.isNotEmpty() || preview.hasTypography || preview.hasStyle || preview.appearance != null)
+    }
+    var applyKeySounds by remember(preview) { mutableStateOf(preview.hasKeySounds) }
     var applyCustomLayouts by remember(preview) { mutableStateOf(preview.hasCustomLayouts) }
     var selectedLayoutIndices by remember(preview) { mutableStateOf(preview.customLayouts.indices.toSet()) }
     val effectiveIndices = if (applyCustomLayouts) selectedLayoutIndices else emptySet()
@@ -2844,7 +2915,8 @@ internal fun ZonePackageImportDialog(
         (applyAppearance && preview.appearance != null) ||
         (applyBottomLift && preview.appearance?.hasBottomLiftSettings == true) ||
         (applyGeometry && preview.hasGeometry) ||
-        (applyFonts && preview.fontFiles.isNotEmpty()) ||
+        (applyFonts && (preview.fontFiles.isNotEmpty() || preview.hasTypography)) ||
+        (applyKeySounds && preview.hasKeySounds) ||
         effectiveIndices.isNotEmpty()
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -2867,8 +2939,18 @@ internal fun ZonePackageImportDialog(
                 if (preview.hasGeometry) StudioSwitchRow("套用单键宽窄与行高几何", "关闭则保留当前键宽", applyGeometry) { applyGeometry = it }
                 if (preview.fontFiles.isNotEmpty()) {
                     StudioSwitchRow("导入并套用包内字体（${preview.fontFiles.size} 个）", "关闭则保留当前字体", applyFonts) { applyFonts = it }
+                } else if (preview.hasTypography) {
+                    StudioSwitchRow("套用包内字重与字体排版设置", "关闭则保留当前字体排版", applyFonts) { applyFonts = it }
                 } else if (preview.hasStyle || preview.appearance != null) {
                     StudioSwitchRow("同步清除原皮肤字体（恢复默认）", "此皮肤包不含自定义字体，开启后不沿用上一套皮肤的字体", applyFonts) { applyFonts = it }
+                }
+                if (preview.hasKeySounds) {
+                    val packLabel = preview.keySoundPackName?.let { "（$it）" }.orEmpty()
+                    StudioSwitchRow(
+                        "导入并启用包内按键音效$packLabel",
+                        "保存为独立音效方案并立即启用，不覆盖现有方案",
+                        applyKeySounds,
+                    ) { applyKeySounds = it }
                 }
                 if (preview.hasCustomLayouts) {
                     StudioSwitchRow("导入自定义布局（已选 ${effectiveIndices.size}/${preview.customLayouts.size}）", "自动避开重名，不会覆盖现有布局", applyCustomLayouts) { applyCustomLayouts = it }
@@ -2898,6 +2980,7 @@ internal fun ZonePackageImportDialog(
                             applyBottomLift = applyBottomLift,
                             applyGeometry = applyGeometry,
                             applyFonts = applyFonts,
+                            applyKeySounds = applyKeySounds && preview.hasKeySounds,
                             applyCustomLayouts = applyCustomLayouts && effectiveIndices.isNotEmpty(),
                             selectedLayoutIndices = effectiveIndices,
                         ),

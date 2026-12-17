@@ -4,6 +4,7 @@ import com.kingzcheung.xime.ui.common.CompactMenuStyle
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.DisposableEffect
@@ -146,6 +147,9 @@ fun LanguageKeyButton(
     shadowElevation: Dp = 1.dp,
     shadowShapeRadius: Dp = 8.dp,
     languageLabel: String? = null,
+    /** 实体键盘浮条使用与其余图标按钮一致的圆形按压底圈，同时保留长按语言菜单。 */
+    circularToolbarPress: Boolean = false,
+    circularPressDiameter: Dp = 26.dp,
 ) {
     val actions = LocalKeyboardInputActions.current
     val context = LocalContext.current
@@ -245,7 +249,8 @@ fun LanguageKeyButton(
     val menuPanel = if (menuGeometry.bounds.top < keyboardPanel.top)
         keyboardPanel.copy(top = menuGeometry.bounds.top) else keyboardPanel
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
-    val blurBehind = glass.enabled && glass.normalized().blurRadiusDp >= 1f && rememberLanguageMenuBlurAvailable()
+    val menuBlurAvailable = rememberLanguageMenuBlurAvailable()
+    val blurBehind = glass.enabled && glass.normalized().blurRadiusDp >= 1f && menuBlurAvailable
     // 玻璃下菜单和面板一样透出后面：菜单区域先叠一层实时模糊（盖在按键上面），再画半透明主题色。
     // 必须先于下面的 Popup 加入窗口，同类子窗口按加入顺序叠放。
     if (menuOpen && blurBehind) {
@@ -353,24 +358,52 @@ fun LanguageKeyButton(
                 }
             }
     ) {
-        SwipeableKeyButton(
-            text = languageLabel ?: "语言切换",
-            icon = if (languageLabel == null) rememberVectorPainter(Icons.Default.Language) else null, onClick = onClick,
-            backgroundColor = backgroundColor,
-            textColor = if (icon != null) iconColor else textColor,
-            modifier = Modifier.fillMaxSize().testTag("language-key-control"), layoutMode = ButtonLayout.STANDARD,
-            fontSize = fontSize, swipeFontSize = swipeFontSize,
-            swipeText = null, swipeDownText = null,
-            swipeUpKeyLabel = null, swipeDownKeyLabel = null,
-            badgeText = null, onSwipe = null, onSwipeDown = null,
-            onSwipeStateChange = null,
-            onPress = onPress, onRelease = onRelease,
-            longPressItems = null,
-            onLongPressSelect = null,
-            shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
-            shadowShapeRadius = shadowShapeRadius,
-            styleKeyIdOverride = "language",
-        )
+        if (circularToolbarPress) {
+            val pressSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            val pressed by pressSource.collectIsPressedAsState()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(pressSource, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+                    .testTag("language-key-control"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(circularPressDiameter)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(textColor.copy(alpha = if (pressed || menuOpen) 0.12f else 0f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = languageLabel ?: "语言切换",
+                        color = textColor,
+                        fontSize = fontSize,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        } else {
+            SwipeableKeyButton(
+                text = languageLabel ?: "语言切换",
+                icon = if (languageLabel == null) rememberVectorPainter(Icons.Default.Language) else null, onClick = onClick,
+                backgroundColor = backgroundColor,
+                textColor = if (icon != null) iconColor else textColor,
+                modifier = Modifier.fillMaxSize().testTag("language-key-control"), layoutMode = ButtonLayout.STANDARD,
+                fontSize = fontSize, swipeFontSize = swipeFontSize,
+                swipeText = null, swipeDownText = null,
+                swipeUpKeyLabel = null, swipeDownKeyLabel = null,
+                badgeText = null, onSwipe = null, onSwipeDown = null,
+                onSwipeStateChange = null,
+                onPress = onPress, onRelease = onRelease,
+                longPressItems = null,
+                onLongPressSelect = null,
+                shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
+                shadowShapeRadius = shadowShapeRadius,
+                styleKeyIdOverride = "language",
+            )
+        }
         if (menuOpen) {
             // 弹窗铺满整块面板：常驻时点菜单外任何地方只关菜单，不会顺手打出下面的键。
             val positionProvider = remember(menuPanel) {

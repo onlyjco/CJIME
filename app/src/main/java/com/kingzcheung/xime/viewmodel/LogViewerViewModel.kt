@@ -185,7 +185,7 @@ class LogViewerViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 _events.emit(LogViewerEvent.ShareFile(
                     uri = uri,
-                    subject = "CJIME 日志 - ${file.name}",
+                    subject = "CJ输入法 日志 - ${file.name}",
                     mimeType = "text/plain"
                 ))
             } catch (e: Exception) {

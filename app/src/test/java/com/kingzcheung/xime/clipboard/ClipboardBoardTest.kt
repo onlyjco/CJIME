@@ -125,4 +125,15 @@ class ClipboardBoardTest {
         assertTrue(clipboardMatches(text("朝阳区建国路88号3栋2单元501室"), ClipboardFilter.ADDRESS))
         assertFalse(clipboardMatches(text("北京市今天降温了，我发你微信号"), ClipboardFilter.ADDRESS))
     }
+
+    @Test fun longTextWithoutAtSignScansLinearlyForEmailPhoneAndLink() {
+        val longBase64 = "A".repeat(40_000)
+        val started = System.nanoTime()
+        assertFalse(clipboardMatches(text(longBase64), ClipboardFilter.EMAIL))
+        assertFalse(clipboardMatches(text(longBase64), ClipboardFilter.PHONE))
+        assertFalse(clipboardMatches(text(longBase64), ClipboardFilter.LINK))
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+        assertTrue("Expected linear scan < 1000ms, took ${elapsedMs}ms", elapsedMs < 1000L)
+        assertTrue(clipboardMatches(text(longBase64 + " user@example.com"), ClipboardFilter.EMAIL))
+    }
 }

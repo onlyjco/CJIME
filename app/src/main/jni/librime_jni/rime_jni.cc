@@ -154,7 +154,7 @@ public:
         return instance;
     }
 
-    void startup(const char* user_data_dir, const char* shared_data_dir) {
+    void startup(const char* user_data_dir, const char* shared_data_dir, const char* app_version = nullptr) {
         if (!rime) {
             LOGE("Rime API not available");
             return;
@@ -164,6 +164,7 @@ public:
 
         user_data_dir_ = user_data_dir;
         shared_data_dir_ = shared_data_dir;
+        distribution_version_ = (app_version && app_version[0] != '\0') ? app_version : "1.0.0";
         rime::T9SetPersonalWordFreqDir(user_data_dir_);
 
         std::string log_dir = std::string(user_data_dir) + "/logs";
@@ -174,9 +175,9 @@ public:
         traits.log_dir = log_dir.c_str();
         traits.min_log_level = 1;
         traits.app_name = "rime.kime";
-        traits.distribution_name = "Xime";
-        traits.distribution_code_name = "kime";
-        traits.distribution_version = "1.0.0";
+        traits.distribution_name = "CJ输入法";
+        traits.distribution_code_name = "CJIME";
+        traits.distribution_version = distribution_version_.c_str();
 
         LOGI("Setting up Rime with shared_data_dir=%s, user_data_dir=%s, log_dir=%s", 
              shared_data_dir, user_data_dir, log_dir.c_str());
@@ -195,7 +196,7 @@ public:
     }
 
     Bool startMaintenance(bool full) {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("startMaintenance: rime not available");
             return false;
         }
@@ -208,7 +209,7 @@ public:
     }
 
     bool createSession() {
-        if (!rime) return false;
+        if (!rime || !initialized_) return false;
         session_id_ = rime->create_session();
         if (session_id_ != 0) {
             LOGI("Session created: %lu", (unsigned long)session_id_);
@@ -228,7 +229,7 @@ public:
     }
 
     bool isMaintaining() {
-        if (!rime) return false;
+        if (!rime || !initialized_) return false;
         // librime API 使用 is_maintenance_mode
         return rime->is_maintenance_mode();
     }
@@ -1759,7 +1760,7 @@ public:
     }
 
     RimeSessionId ensurePreviewSession(const std::string& schema) {
-        if (!rime || schema.empty()) return 0;
+        if (!rime || !initialized_ || schema.empty()) return 0;
         if (preview_session_id_) {
             auto existing = rime::Service::instance().GetSession(static_cast<rime::SessionId>(preview_session_id_));
             if (!existing || !existing->context()) {
@@ -2559,7 +2560,7 @@ public:
 
     bool reloadSessionAfterMaintenance() {
         destroyPreviewSession();
-        if (!rime || rime->is_maintenance_mode()) return false;
+        if (!rime || !initialized_ || rime->is_maintenance_mode()) return false;
         const auto schema = session_id_ ? getCurrentSchema() : schema_before_maintenance_;
         schema_before_maintenance_.clear();
         if (session_id_) {
@@ -2743,7 +2744,7 @@ public:
     }
 
     void getAvailableSchemas(std::vector<std::pair<std::string, std::string>>& schemas) {
-        if (!rime) return;
+        if (!rime || !initialized_) return;
         
         RimeSchemaList schema_list = {0};
         if (rime->get_schema_list(&schema_list)) {
@@ -2763,7 +2764,7 @@ public:
     // 查找词汇的编码
     // 使用 reverse_lookup_dictionary API 反查字符编码
     bool lookupText(const char* text, std::string& outCode, bool primary_only) {
-        if (!rime || !text) return false;
+        if (!rime || !initialized_ || !text) return false;
         LOGD("lookupText: word='%s'", text);
         
         auto* component = rime::ReverseLookupDictionary::Require("reverse_lookup_dictionary");
@@ -2821,7 +2822,7 @@ public:
     }
     
     bool deploy() {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("deploy: rime not available");
             return false;
         }
@@ -2885,7 +2886,7 @@ public:
     // 编译会原地改写 build 里的文件（mapped_file.cc Resize），所以照旧先关会话、编完再开。任何一步失败返回 false，
     // 由调用方退回原来的维护部署。
     bool deploySchemaListChange(const std::vector<std::string>& added) {
-        if (!rime || rime->is_maintenance_mode()) return false;
+        if (!rime || !initialized_ || rime->is_maintenance_mode()) return false;
         rime::LoadModules(rime::kDeployerModules);
         std::vector<std::string> sources;
         for (const auto& id : added) {
@@ -2916,7 +2917,7 @@ public:
     }
 
     bool deploySchema(const char* schemaId) {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("deploySchema: rime not available");
             return false;
         }
@@ -2974,7 +2975,7 @@ public:
     }
 
     void updateLastBuildTime() {
-        if (!rime) return;
+        if (!rime || !initialized_) return;
         RimeConfig config;
         if (rime->config_open("user", &config)) {
             int now = (int)(time(nullptr));
@@ -2992,7 +2993,7 @@ public:
     //    Schema 无效。旧实现只有第 1 步，部署/会话重建后无人再调 setPageSize 时
     //    候选数漂移回方案自带值（内置/第三方方案多为 PC 默认 5，不适配手机）。
     void applyPageSizeOverride(const char* schema_id) {
-        if (!rime || page_size_override_ <= 0 || !schema_id) return;
+        if (!rime || !initialized_ || page_size_override_ <= 0 || !schema_id) return;
         // The caller may pass a pointer owned by the schema that ApplySchema replaces.
         const std::string target_schema_id(schema_id);
         schema_id = target_schema_id.c_str();
@@ -3031,7 +3032,7 @@ public:
     }
 
     void setPageSize(const char* schema_id, int page_size) {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("setPageSize: rime not available");
             return;
         }
@@ -3218,6 +3219,7 @@ private:
     bool incognito_ = false;
     std::string user_data_dir_;
     std::string shared_data_dir_;
+    std::string distribution_version_ = "1.0.0";
     bool initialized_ = false;
     // app 设置的每页候选数覆盖值（<=0 表示未设置）；会话重建后由
     // reapplyPageSizeIfNeeded 重新对齐，保证不被方案自带值（PC 默认 5）漂移
@@ -3396,13 +3398,16 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeInitialize(
     JNIEnv* env,
     jobject thiz,
     jstring user_data_dir,
-    jstring shared_data_dir
+    jstring shared_data_dir,
+    jstring distribution_version
 ) {
     const char* user_dir = env->GetStringUTFChars(user_data_dir, nullptr);
     const char* shared_dir = env->GetStringUTFChars(shared_data_dir, nullptr);
+    const char* dist_ver = distribution_version ? env->GetStringUTFChars(distribution_version, nullptr) : nullptr;
     
-    LOGI("Initializing Rime engine with user_dir=%s, shared_dir=%s", user_dir, shared_dir);
-    Rime::Instance().startup(user_dir, shared_dir);
+    LOGI("Initializing Rime engine with user_dir=%s, shared_dir=%s, version=%s",
+         user_dir, shared_dir, dist_ver ? dist_ver : "");
+    Rime::Instance().startup(user_dir, shared_dir, dist_ver);
 
     // 初始化 T9 数字序列用户词典持久化路径（全局唯一，不依赖 schema 部署）。
     // SetFilePath 内部 loaded_ 标志防重复 Open。
@@ -3417,6 +3422,9 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeInitialize(
 
     env->ReleaseStringUTFChars(user_data_dir, user_dir);
     env->ReleaseStringUTFChars(shared_data_dir, shared_dir);
+    if (distribution_version && dist_ver) {
+        env->ReleaseStringUTFChars(distribution_version, dist_ver);
+    }
 }
 
 // 创建会话（startup 只初始化引擎，session 延迟创建）

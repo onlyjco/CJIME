@@ -43,3 +43,11 @@
 -keepclassmembers,allowobfuscation,allowshrinking class com.kingzcheung.xime.ui.keyboard.T9KeyboardLayoutKt {
     *** T9KeyboardContent*(...);
 }
+# 主字母键盘 KeyboardLayout 及其 lambda 同样钉住，防止 R8 跨类合并或过度内联使寄存器超 256 引发参数错乱闪退。
+-keepclassmembers,allowobfuscation,allowshrinking class com.kingzcheung.xime.ui.keyboard.KeyboardLayoutKt {
+    *** KeyboardLayout*(...);
+}
+# 核心按键组件 SwipeableKeyButton 钉住，防止 R8 过度内联使其突破 DEX 256 寄存器上限。
+-keepclassmembers,allowobfuscation,allowshrinking class com.kingzcheung.xime.ui.keyboard.KeyButtonKt {
+    *** SwipeableKeyButton*(...);
+}

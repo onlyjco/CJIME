@@ -43,7 +43,10 @@ enum class FloatingVoiceOrbAction(
     DELETE("delete", "删除（支持滑动连删）", "删除", "删"),
     CLEAR_ALL("clear_all", "清空输入", "清空", "清"),
     UNDO_CLEAR("undo_clear", "撤回", "撤回", "撤"),
-    SEND("send", "发送 / 回车", "发送", "发"),
+    SEND("send", "发送", "发送", "发"),
+    ENTER("enter", "回车", "回车", "回"),
+    NEWLINE("newline", "换行", "换行", "换"),
+    SPACE("space", "空格", "空格", "空"),
     CUSTOM_TEXT("custom_text", "自定义输入", "自定义", "字"),
     EXPAND_BAR("expand_bar", "展开语音条", "展开", "展"),
     SWITCH_KEYBOARD("switch_keyboard", "切回完整键盘", "键盘", "键"),
@@ -75,20 +78,24 @@ enum class FloatingVoiceBarEnterAction(
     val microHint: String,
 ) {
     NONE("none", "关闭", "", ""),
-    SEND("send", "发送 / 回车", "发送", "发"),
+    ENTER("enter", "回车", "回车", "回"),
+    FORCE_SEND("force_send", "发送", "发送", "发"),
     NEWLINE("newline", "换行", "换行", "换"),
     SPACE("space", "空格", "空格", "空"),
     CLEAR_ALL("clear_all", "清空输入", "清空", "清"),
     UNDO_CLEAR("undo_clear", "撤回", "撤回", "撤"),
+    LOCK_VOICE("lock_voice", "连续语音锁定 / 解除", "锁麦", "麦"),
     CUSTOM_TEXT("custom_text", "自定义输入", "自定义", "字"),
     ;
 
     companion object {
-        val TAP_OPTIONS: List<FloatingVoiceBarEnterAction> = listOf(SEND, NEWLINE, SPACE, CLEAR_ALL, UNDO_CLEAR, CUSTOM_TEXT)
-        val SWIPE_OPTIONS: List<FloatingVoiceBarEnterAction> = listOf(NONE, SEND, NEWLINE, SPACE, CLEAR_ALL, UNDO_CLEAR, CUSTOM_TEXT)
+        val TAP_OPTIONS: List<FloatingVoiceBarEnterAction> = listOf(ENTER, FORCE_SEND, NEWLINE, SPACE, CLEAR_ALL, UNDO_CLEAR, LOCK_VOICE, CUSTOM_TEXT)
+        val SWIPE_OPTIONS: List<FloatingVoiceBarEnterAction> = listOf(NONE, ENTER, FORCE_SEND, NEWLINE, SPACE, CLEAR_ALL, UNDO_CLEAR, LOCK_VOICE, CUSTOM_TEXT)
 
-        fun fromId(id: String?, fallback: FloatingVoiceBarEnterAction): FloatingVoiceBarEnterAction =
-            entries.firstOrNull { it.id == id } ?: fallback
+        fun fromId(id: String?, fallback: FloatingVoiceBarEnterAction): FloatingVoiceBarEnterAction = when (id) {
+            "send" -> ENTER // 兼容旧版「发送 / 回车」：原逻辑即普通回车，不破坏老配置
+            else -> entries.firstOrNull { it.id == id } ?: fallback
+        }
     }
 }
 
@@ -163,7 +170,7 @@ data class FloatingVoicePadConfig(
     val swipeRightAction: FloatingVoiceOrbAction = FloatingVoiceOrbAction.EXPAND_BAR,
     val swipeRightCustomText: String = "",
     /** 语音条右侧发送/换行键的点按与上下滑自定义动作与文本。 */
-    val barEnterTapAction: FloatingVoiceBarEnterAction = FloatingVoiceBarEnterAction.SEND,
+    val barEnterTapAction: FloatingVoiceBarEnterAction = FloatingVoiceBarEnterAction.ENTER,
     val barEnterTapCustomText: String = "",
     val barEnterUpAction: FloatingVoiceBarEnterAction = FloatingVoiceBarEnterAction.NONE,
     val barEnterUpCustomText: String = "",
@@ -302,7 +309,7 @@ data class FloatingVoicePadConfig(
     }
 
     fun withBarEnterAction(trigger: FloatingVoiceBarEnterTrigger, action: FloatingVoiceBarEnterAction): FloatingVoicePadConfig = when (trigger) {
-        FloatingVoiceBarEnterTrigger.TAP -> copy(barEnterTapAction = if (action == FloatingVoiceBarEnterAction.NONE) FloatingVoiceBarEnterAction.SEND else action)
+        FloatingVoiceBarEnterTrigger.TAP -> copy(barEnterTapAction = if (action == FloatingVoiceBarEnterAction.NONE) FloatingVoiceBarEnterAction.ENTER else action)
         FloatingVoiceBarEnterTrigger.SWIPE_UP -> copy(barEnterUpAction = action)
         FloatingVoiceBarEnterTrigger.SWIPE_DOWN -> copy(barEnterDownAction = action)
     }
@@ -314,7 +321,7 @@ data class FloatingVoicePadConfig(
     }
 
     fun resetBarEnterDefaults(): FloatingVoicePadConfig = copy(
-        barEnterTapAction = FloatingVoiceBarEnterAction.SEND,
+        barEnterTapAction = FloatingVoiceBarEnterAction.ENTER,
         barEnterTapCustomText = "",
         barEnterUpAction = FloatingVoiceBarEnterAction.NONE,
         barEnterUpCustomText = "",
@@ -358,6 +365,9 @@ object FloatingVoicePadPreferences {
     internal const val PREFS_NAME = "xime_settings"
 
     private const val KEY_STYLE = "floating_voice_pad_style"
+    private const val KEY_STYLE_LANDSCAPE = "floating_voice_pad_style_landscape"
+    private const val KEY_ACTIVE_PORTRAIT = "floating_voice_pad_active_portrait"
+    private const val KEY_ACTIVE_LANDSCAPE = "floating_voice_pad_active_landscape"
     private const val KEY_RELEASE_AUTO_SEND = "floating_voice_pad_release_auto_send"
     private const val KEY_HOLD_SWIPE_SEND_CANCEL = "floating_voice_pad_hold_swipe_send_cancel"
     private const val KEY_HOLD_SWIPE_REVERSE = "floating_voice_pad_hold_swipe_reverse"
@@ -528,8 +538,8 @@ object FloatingVoicePadPreferences {
             swipeRightCustomText = prefs.getString(KEY_SWIPE_RIGHT_CUSTOM_TEXT, "").orEmpty(),
             barEnterTapAction = FloatingVoiceBarEnterAction.fromId(
                 prefs.getString(KEY_BAR_ENTER_TAP_ACTION, null),
-                FloatingVoiceBarEnterAction.SEND,
-            ).let { if (it == FloatingVoiceBarEnterAction.NONE) FloatingVoiceBarEnterAction.SEND else it },
+                FloatingVoiceBarEnterAction.ENTER,
+            ).let { if (it == FloatingVoiceBarEnterAction.NONE) FloatingVoiceBarEnterAction.ENTER else it },
             barEnterTapCustomText = prefs.getString(KEY_BAR_ENTER_TAP_CUSTOM_TEXT, "").orEmpty(),
             barEnterUpAction = FloatingVoiceBarEnterAction.fromId(
                 prefs.getString(KEY_BAR_ENTER_UP_ACTION, null),
@@ -614,6 +624,40 @@ object FloatingVoicePadPreferences {
         val next = read(context).transform()
         save(context, next)
         return next
+    }
+
+    /** 横竖屏独立记忆是否处于悬浮语音小键盘，防止竖屏和横屏互相串台。 */
+    fun isActive(context: Context, isLandscape: Boolean): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = if (isLandscape) KEY_ACTIVE_LANDSCAPE else KEY_ACTIVE_PORTRAIT
+        return prefs.getBoolean(key, false)
+    }
+
+    fun setActive(context: Context, isLandscape: Boolean, active: Boolean) {
+        val key = if (isLandscape) KEY_ACTIVE_LANDSCAPE else KEY_ACTIVE_PORTRAIT
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(key, active)
+            .apply()
+        revision++
+    }
+
+    /** 横竖屏独立记忆悬浮语音形态（语音条 / 单钮语音球）；横屏未单独设置过时沿用竖屏默认。 */
+    fun getStyle(context: Context, isLandscape: Boolean): FloatingVoicePadStyle {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = if (isLandscape && prefs.contains(KEY_STYLE_LANDSCAPE)) {
+            prefs.getString(KEY_STYLE_LANDSCAPE, null)
+        } else {
+            prefs.getString(KEY_STYLE, null)
+        }
+        return FloatingVoicePadStyle.fromId(raw)
+    }
+
+    fun setStyle(context: Context, isLandscape: Boolean, style: FloatingVoicePadStyle) {
+        val key = if (isLandscape) KEY_STYLE_LANDSCAPE else KEY_STYLE
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(key, style.id)
+            .apply()
+        revision++
     }
 
     fun getPosition(context: Context, isLandscape: Boolean): FloatingVoicePadPosition {

@@ -1,16 +1,21 @@
 package com.kingzcheung.xime.ui.settings
 
-import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.twotone.BatterySaver
+import androidx.compose.material.icons.twotone.BugReport
 import androidx.compose.material.icons.twotone.QueryStats
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -22,92 +27,38 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kingzcheung.xime.BuildConfig
 import com.kingzcheung.xime.R
-import com.kingzcheung.xime.settings.PerformanceCosts
-import com.kingzcheung.xime.settings.PerformanceProfile
 import com.kingzcheung.xime.settings.SettingsPreferences
-import com.kingzcheung.xime.settings.SpellingPatches
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-
-private data class OtherCostFacts(
-    val on: Set<String>,
-    val nineKey: Boolean,
-    val t9Model: Boolean,
-    val dictionaryWords: Int,
-)
-
-private fun readOtherCostFacts(context: Context): OtherCostFacts {
-    val nineKey = PerformanceCosts.nineKey(context)
-    val words = runCatching {
-        val state = com.kingzcheung.xime.settings.CellDictionaryManager.store(context).read()
-        state.installed.filter { it.id in state.applied }.sumOf { it.count }
-    }.getOrDefault(0)
-    return OtherCostFacts(
-        on = PerformanceCosts.enabled(context),
-        nineKey = nineKey,
-        t9Model = nineKey && PerformanceCosts.t9ModelActive(context),
-        dictionaryWords = words,
-    )
-}
+import com.kingzcheung.xime.ui.theme.MaterialLevel
+import com.kingzcheung.xime.ui.theme.VisualStyles
+import com.kingzcheung.xime.ui.theme.visualMaterial
+import com.kingzcheung.xime.util.FileLogger
 
 /**
- * 首页「系统 › 其他设置」：界面语言、打字统计、后台防清理与当前各项开关的性能开销总计。
+ * 首页「通用与系统」：界面语言、打字统计、后台防清理与诊断设备信息。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OtherSettingsContent(onBack: () -> Unit, onNavigateToRoute: (String) -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val backgroundSteps = remember {
         com.kingzcheung.xime.platform.OemBackgroundGuide.steps(
             com.kingzcheung.xime.platform.AndroidPlatform.vendor,
             com.kingzcheung.xime.platform.AndroidPlatform.rom,
         )
     }
-    var costVersion by remember { mutableIntStateOf(0) }
-    var shownOff by remember { mutableStateOf(emptySet<String>()) }
-    val perfSettings = remember(costVersion) { PerformanceProfile.read(context) }
-    val speechEnabled = remember(costVersion) { SettingsPreferences.isSttEnabled(context) }
-    val voiceResident = speechEnabled && perfSettings.speechEngineIdleMinutes == 0
-    val costSource = rememberPerformanceCostSource()
-    val facts by produceState<OtherCostFacts?>(null, costVersion) {
-        value = withContext(Dispatchers.IO) { runCatching { readOtherCostFacts(context) }.getOrNull() }
-    }
-    val currentLoad = facts?.let { f ->
-        costSource?.let { source ->
-            PerformanceCosts.load(source.device, f.on, voiceResident, f.t9Model, f.dictionaryWords)
-        }
-    }
-    fun toggleCostItem(item: PerformanceCosts.Item, on: Boolean) {
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                when {
-                    item.nineKey && item.id.startsWith(PerformanceCosts.T9_PREFIX + "fuzzy_") -> {
-                        SpellingPatches.setFuzzyT9Digits(context, on)
-                        SpellingPatches.apply(context)
-                    }
-                    item == PerformanceCosts.Item.GLASS && !on -> {
-                        PerformanceCosts.set(context, PerformanceCosts.Item.LIQUID_GLASS, false)
-                        PerformanceCosts.set(context, item, false)
-                    }
-                    else -> PerformanceCosts.set(context, item, on)
-                }
-            }
-            if (!on) shownOff = shownOff + item.id
-            costVersion++
-        }
+    var verboseLoggingEnabled by remember {
+        mutableStateOf(SettingsPreferences.isVerboseLoggingEnabled(context))
     }
 
     Scaffold(
@@ -161,18 +112,78 @@ fun OtherSettingsContent(onBack: () -> Unit, onNavigateToRoute: (String) -> Unit
                     )
                 })
             }
-            val f = facts
-            PerformanceCostTotalSection(
-                source = costSource,
-                on = f?.on.orEmpty(),
-                load = currentLoad.takeIf { f != null },
-                voiceResident = voiceResident,
-                t9Model = f?.t9Model == true,
-                dictionaryWords = f?.dictionaryWords ?: 0,
-                shownOff = shownOff,
-                onToggle = ::toggleCostItem,
-            )
+            SettingsSection(title = "诊断与日志", content = {
+                SettingsItem(
+                    icon = Icons.TwoTone.BugReport,
+                    title = "日志查看器",
+                    searchKey = "日志查看器",
+                    subtitle = "查看或导出运行日志，便于排查异常",
+                    onClick = { onNavigateToRoute(SettingsRoutes.LogViewer) },
+                    showArrow = true,
+                )
+                if (BuildConfig.DEBUG) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 56.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                    SettingsToggleItem(
+                        icon = Icons.TwoTone.BugReport,
+                        title = "调试日志",
+                        subtitle = "记录更详细的调试信息",
+                        checked = verboseLoggingEnabled,
+                        onCheckedChange = { enabled ->
+                            verboseLoggingEnabled = enabled
+                            SettingsPreferences.setVerboseLoggingEnabled(context, enabled)
+                            FileLogger.setVerboseLoggingEnabled(enabled)
+                        },
+                    )
+                }
+            })
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .visualMaterial(VisualStyles.current, 12.dp, level = MaterialLevel.RAISED)
+                        .padding(16.dp),
+                ) {
+                    Text(
+                        text = "设备信息",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OtherDeviceInfoRow(label = "系统版本", value = AppInfo.androidVersion)
+                    OtherDeviceInfoRow(label = "设备型号", value = AppInfo.deviceModel)
+                }
+            }
             Spacer(Modifier.height(12.dp))
         }
+    }
+}
+
+@Composable
+private fun OtherDeviceInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

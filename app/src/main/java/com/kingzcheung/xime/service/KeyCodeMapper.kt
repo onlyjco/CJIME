@@ -127,3 +127,21 @@ internal fun hardwareCandidateDigitIndex(keyCode: Int, shifted: Boolean): Int? {
         else -> null
     }
 }
+
+/**
+ * 物理键盘可选快选键：未按修饰键的 `;` 选当前页第 2 候选（下标 1），`'` 选第 3 候选（下标 2）。
+ * 具体是否拦截需在按键队列中结合组词状态、候选数量与方案编码键判断。
+ */
+internal fun hardwareQuickCandidateIndex(
+    keyCode: Int,
+    shifted: Boolean,
+    modified: Boolean,
+    options: HardwareKeyboardOptions = HardwareKeyboardOptions(),
+): Int? {
+    if (shifted || modified) return null
+    return when (keyCode) {
+        KeyEvent.KEYCODE_SEMICOLON -> if (options.selectSecondSemicolon) 1 else null
+        KeyEvent.KEYCODE_APOSTROPHE -> if (options.selectThirdApostrophe) 2 else null
+        else -> null
+    }
+}

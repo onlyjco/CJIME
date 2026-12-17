@@ -199,7 +199,7 @@ internal fun KeySoundCapturableSetting(embedded: Boolean = false) {
     }
     Row(
         Modifier
-            .then(if (embedded) Modifier else Modifier.settingsSearchAnchor("录屏时包含按键音"))
+            .settingsSearchAnchor("录屏时包含按键音")
             .fillMaxWidth()
             .toggleable(value = capturable, role = Role.Switch, onValueChange = onChange)
             .then(if (embedded) Modifier.padding(vertical = 4.dp) else Modifier.padding(16.dp)),
@@ -245,7 +245,11 @@ internal fun KeySoundStyleSetting(
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    Column(modifier = Modifier.then(if (embedded) Modifier else Modifier.settingsSearchAnchor("按键音色").padding(16.dp))) {
+    Column(
+        modifier = Modifier
+            .settingsSearchAnchor("按键音色")
+            .then(if (embedded) Modifier else Modifier.padding(16.dp)),
+    ) {
         Text(text = "按键音色", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
         Text(text = "换一种整体按键音色，或管理自定义音效方案包；单键独立音效仅在选中「自定义音效」时生效", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)

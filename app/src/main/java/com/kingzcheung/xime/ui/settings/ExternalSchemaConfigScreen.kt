@@ -98,15 +98,16 @@ internal fun ExternalSchemaConfigScreen(
     val schemaUiState by schemaViewModel.uiState.collectAsState()
     val keyboardPrefs = rememberKeyboardInputPreferences()
 
+    val resolvedSchemaId = remember(schemaId) { ExternalSchemaConfigManager.resolveTargetSchemaId(schemaId) }
     var reloadTick by remember { mutableIntStateOf(0) }
-    var model by remember(schemaId) { mutableStateOf<ExternalSchemaConfigManager.ExternalSchemaConfigModel?>(null) }
-    var loaded by remember(schemaId) { mutableStateOf(false) }
-    var auditResult by remember(schemaId) { mutableStateOf<ImportedSchemaLayoutSupport.AuditResult?>(null) }
+    var model by remember(resolvedSchemaId) { mutableStateOf<ExternalSchemaConfigManager.ExternalSchemaConfigModel?>(null) }
+    var loaded by remember(resolvedSchemaId) { mutableStateOf(false) }
+    var auditResult by remember(resolvedSchemaId) { mutableStateOf<ImportedSchemaLayoutSupport.AuditResult?>(null) }
 
-    var switchDraft by remember(schemaId) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
-    var selectedScheme by remember(schemaId) { mutableStateOf<String?>(null) }
-    var selectedAuxMode by remember(schemaId) { mutableStateOf<String?>(null) }
-    var selectedFuzzy by remember(schemaId) { mutableStateOf<Set<String>>(emptySet()) }
+    var switchDraft by remember(resolvedSchemaId) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
+    var selectedScheme by remember(resolvedSchemaId) { mutableStateOf<String?>(null) }
+    var selectedAuxMode by remember(resolvedSchemaId) { mutableStateOf<String?>(null) }
+    var selectedFuzzy by remember(resolvedSchemaId) { mutableStateOf<Set<String>>(emptySet()) }
 
     var expandSchemePicker by remember { mutableStateOf(false) }
     var expandFuzzyPicker by remember { mutableStateOf(false) }
@@ -115,15 +116,15 @@ internal fun ExternalSchemaConfigScreen(
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showGlideDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(schemaId, reloadTick) {
+    LaunchedEffect(resolvedSchemaId, reloadTick) {
         val (loadedModel, loadedAudit) = withContext(Dispatchers.IO) {
-            val m = ExternalSchemaConfigManager.inspect(context, schemaId)
+            val m = ExternalSchemaConfigManager.inspect(context, resolvedSchemaId)
             val rimeDir = SchemaManager.getRimeDir(context)
-            val schemaText = File(rimeDir, "$schemaId.schema.yaml").takeIf { it.isFile }
+            val schemaText = File(rimeDir, "$resolvedSchemaId.schema.yaml").takeIf { it.isFile }
                 ?.let { runCatching { it.readText() }.getOrNull() }
-            val customText = File(rimeDir, "$schemaId.custom.yaml").takeIf { it.isFile }
+            val customText = File(rimeDir, "$resolvedSchemaId.custom.yaml").takeIf { it.isFile }
                 ?.let { runCatching { it.readText() }.getOrNull() }
-            val audit = schemaText?.let { ImportedSchemaLayoutSupport.audit(schemaId, it, customText) }
+            val audit = schemaText?.let { ImportedSchemaLayoutSupport.audit(resolvedSchemaId, it, customText) }
             m to audit
         }
         model = loadedModel
@@ -149,10 +150,10 @@ internal fun ExternalSchemaConfigScreen(
         )
     val hasChanges = switchesDirty || wanxiangDirty
 
-    val schemaMeta = remember(schemaUiState.allSchemas, schemaId) {
-        schemaUiState.allSchemas.firstOrNull { it.schemaId == schemaId }
+    val schemaMeta = remember(schemaUiState.allSchemas, resolvedSchemaId) {
+        schemaUiState.allSchemas.firstOrNull { it.schemaId == resolvedSchemaId }
     }
-    val profile = remember(schemaId) { InputProfiles.describe(schemaId) }
+    val profile = remember(resolvedSchemaId) { InputProfiles.describe(resolvedSchemaId) }
     val supportsGlide = profile.scheme == InputScheme.EXTERNAL && profile.layout.kind == LayoutKind.ALPHABETIC
     val glideEncodings = remember(context) {
         listOf(ExternalGlideEncodings.PINYIN to "全拼") +

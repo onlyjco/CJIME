@@ -686,3 +686,18 @@ internal class PinyinMultiTap {
         return next to previousCaret
     }
 }
+
+/**
+ * 合并键（14 键/自定义合键）计算显示编码前，核对引擎返回的 [preedit] 是否真的以已确认汉字 [prefix] 开头。
+ * 局部改词确认态（`cyime_sentence_edit`）会由 C++ 层将 [preedit] 格式化为纯拼音（不含汉字前缀），
+ * 若不校验而直接 `prefix + preedit.removePrefix(prefix)`，会把整句汉字硬贴在纯拼音前造成重复残留。
+ */
+internal fun resolveMergedPreeditPrefix(
+    preedit: String,
+    confirmed: Int,
+    prefix: String,
+): Pair<Int, String> = if (prefix.isNotEmpty() && preedit.startsWith(prefix)) {
+    confirmed to prefix
+} else {
+    0 to ""
+}

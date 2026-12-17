@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.rime.UNDOABLE_FORGET_RESULTS
@@ -33,7 +35,7 @@ class ForgetUndoLayerTest {
         var undone = 0
         rule.setContent {
             Box(Modifier.fillMaxWidth().height(240.dp)) {
-                KeyboardForgetUndoLayer("已忘记「银行」，以后再选会重新学习", Color.Black, Color.White) { undone++ }
+                KeyboardForgetUndoLayer("已忘记「银行」，以后再选会重新学习", Color.Black, Color.White, onUndo = { undone++ })
             }
         }
         rule.onNodeWithText("已忘记「银行」，以后再选会重新学习").assertIsDisplayed()
@@ -49,6 +51,26 @@ class ForgetUndoLayerTest {
         }
         rule.onNodeWithTag("forget-undo").assertIsDisplayed()
         assertTrue(rule.onAllNodesWithText("撤销").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun swipingHorizontallyDismissesWithoutUndoing() {
+        var undone = 0
+        var dismissed = 0
+        rule.setContent {
+            Box(Modifier.fillMaxWidth().height(240.dp)) {
+                KeyboardForgetUndoLayer(
+                    message = "已忘记「银行」",
+                    keyTextColor = Color.Black,
+                    keyboardBgColor = Color.White,
+                    onUndo = { undone++ },
+                    onDismiss = { dismissed++ },
+                )
+            }
+        }
+        rule.onNodeWithTag("forget-undo").performTouchInput { swipeRight(startX = 20f, endX = 240f) }
+        rule.waitForIdle()
+        assertEquals(0, undone)
+        assertEquals(1, dismissed)
     }
 
     @Test fun onlyResultsThatChangedSomethingCanBeUndone() {

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_title">CJIME Settings</string>
+    <string name="settings_title">Settings</string>
     <string name="section_model_download">Model downloads</string>
     <string name="item_wait_wifi_title">Download models on Wi-Fi</string>
     <string name="item_wait_wifi_summary">Voice, prediction and handwriting models, about %1$s in total. You are on mobile data; tap to download now anyway</string>

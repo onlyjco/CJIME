@@ -952,7 +952,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             prefs.getString(KeyboardInputPreferences.CHINESE_ENGLISH_CANDIDATES_KEY, KeyboardInputPreferences.CHINESE_ENGLISH_COMMON)
         )
         val options = buildList {
-            add("cyime_mixed_input" to prefs.getBoolean(KeyboardInputPreferences.MIXED_INPUT_KEY, false))
+            add("cyime_mixed_input" to prefs.getBoolean(KeyboardInputPreferences.MIXED_INPUT_KEY, true))
             add("cyime_english_candidates_off" to (chineseEnglishMode == KeyboardInputPreferences.CHINESE_ENGLISH_OFF))
             add("cyime_english_candidates_all" to (chineseEnglishMode == KeyboardInputPreferences.CHINESE_ENGLISH_ALL))
             add("traditionalization" to traditional)
@@ -961,7 +961,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 add("zh_tw" to true) // 声调表使用台湾字形，简体输出在声调筛选后转换。
                 add("zhuyin_simplified" to !traditional) // 注音也跟「繁体输出」：关时转简体。
             }
-            add("_cyime_datetime_off" to !prefs.getBoolean(KeyboardInputPreferences.DATETIME_CANDIDATES_KEY, false))
+            add("_cyime_datetime_off" to !prefs.getBoolean(KeyboardInputPreferences.DATETIME_CANDIDATES_KEY, true))
             add("emoji" to prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, false))
             add("cyime_symbol_names" to prefs.getBoolean(KeyboardInputPreferences.SYMBOL_NAMES_KEY, true))
             add("cyime_greek_letters" to prefs.getBoolean(KeyboardInputPreferences.GREEK_LETTERS_KEY, false))
@@ -1006,7 +1006,8 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
 
     /** 将方案选项状态写入 librime user.yaml（var/option/<name>）。 */
     internal fun persistSchemaOption(name: String, value: Boolean) {
-        if (service.editorInputPolicy.scoped && name == "ascii_mode") return
+        // 中/英状态只属于当前会话，不写入 user.yaml；否则下次冷启动会被恢复成上次的英文。
+        if (name == "ascii_mode") return
         if (RimeEngine.isInitialized()) {
             service.rimeEngine.setUserConfigBool("var/option/$name", value)
         }
@@ -1025,6 +1026,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         for (def in defs) {
             // 标点宽度不从 user.yaml 恢复：它的权威来源是用户的「全角／半角」选择，
             // 由 applyPunctuationWidth 统一回写（否则这里会把用户选择覆盖成旧值）。
+            if (def.name == "ascii_mode") continue
             if (isPunctuationWidthSwitch(def)) continue
             // 简繁、表情也不从 user.yaml 恢复：权威来源是设置页的开关，由下面的 applyCandidateOptions 写回。
             if (def.name in SETTING_SWITCHES || def.name == "simplification" && scheme == InputScheme.CANGJIE) continue

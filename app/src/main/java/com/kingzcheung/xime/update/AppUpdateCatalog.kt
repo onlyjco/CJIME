@@ -16,6 +16,8 @@ data class AppRelease(
     val pageUrl: String,
     /** 这台设备该装的安装包（同版本类型、同架构）；发布里没有时为 null，只能去发布页。 */
     val asset: AppReleaseAsset?,
+    /** GitHub Releases 发布说明正文（Markdown 原文，空字符串表示无说明）。 */
+    val releaseNotes: String = "",
 )
 
 data class AppReleaseAsset(
@@ -141,7 +143,60 @@ object AppUpdateCatalog {
                 match.groupValues[2] to AppReleaseAsset(name, url, asset.number("size") ?: 0L, sha)
             }
         val chosen = (abis + "universal").firstNotNullOfOrNull { abi -> assets.firstOrNull { it.first == abi }?.second }
-        return AppRelease(version, tag, page, chosen)
+        val notes = release.text("body").orEmpty().trim()
+        return AppRelease(version, tag, page, chosen, notes)
+    }
+
+    /** 从 GitHub 网页版发布页 HTML 提取 markdown-body 更新说明纯文本（供 API 限流兜底路径使用）。 */
+    fun extractReleaseNotesFromHtml(html: String): String {
+        val match = Regex("""<div[^>]*class=["'][^"']*markdown-body[^"']*["'][^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
+            .find(html) ?: return ""
+        val raw = match.groupValues[1]
+            .replace(Regex("""<\s*br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""</\s*(p|li|h[1-6]|div)\s*>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""<\s*li[^>]*>""", RegexOption.IGNORE_CASE), "- ")
+            .replace(Regex("""<[^>]+>"""), "")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&nbsp;", " ")
+        return formatReleaseNotesForDisplay(raw)
+    }
+
+    /** 将 GitHub Release Markdown 说明整理为适合弹窗直接阅读的清晰段落。 */
+    fun formatReleaseNotesForDisplay(markdown: String): String {
+        if (markdown.isBlank()) return ""
+        val cleanedLines = markdown.replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .lineSequence()
+            .map { line ->
+                var s = line.trim()
+                // 去掉常见 Markdown 标题井号、加粗和行内代码符号，保留可读层次
+                s = s.replace(Regex("""^#{1,6}\s*"""), "")
+                s = s.replace(Regex("""^[*+]\s+"""), "- ")
+                s = s.replace(Regex("""\*\*(.+?)\*\*"""), "$1")
+                s = s.replace(Regex("""__(.+?)__"""), "$1")
+                s = s.replace("`", "")
+                // Markdown 链接 [文本](url) 只保留可读文本
+                s = s.replace(Regex("""\[([^]]+)]\([^)]+\)"""), "$1")
+                s
+            }
+            .filterNot { it.startsWith("<!--") && it.endsWith("-->") }
+            .toList()
+        val out = mutableListOf<String>()
+        var lastBlank = true
+        for (line in cleanedLines) {
+            if (line.isBlank()) {
+                if (!lastBlank) out.add("")
+                lastBlank = true
+            } else {
+                out.add(line)
+                lastBlank = false
+            }
+        }
+        return out.joinToString("\n").trim()
     }
 
     private fun JsonObject.text(key: String): String? =

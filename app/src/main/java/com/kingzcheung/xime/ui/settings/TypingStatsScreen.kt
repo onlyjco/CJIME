@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.twotone.CalendarMonth
 import androidx.compose.material.icons.twotone.QueryStats
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -70,7 +71,10 @@ import kotlinx.coroutines.withContext
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TypingStatsScreen(onBack: () -> Unit) {
+fun TypingStatsScreen(
+    onBack: () -> Unit,
+    onOpenMonthlyReport: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     var data by remember { mutableStateOf<TypingStatsData?>(null) }
     var enabled by remember { mutableStateOf(TypingStats.isEnabled(context)) }
@@ -119,6 +123,16 @@ fun TypingStatsScreen(onBack: () -> Unit) {
                     checked = enabled, onCheckedChange = { enabled = it; TypingStats.setEnabled(context, it); notifyTypingStatsChanged() },
                     costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.TYPING_STATS)
             })
+            if (onOpenMonthlyReport != null) {
+                SettingsSection(title = "月度回顾", content = {
+                    SettingsItem(
+                        icon = Icons.TwoTone.CalendarMonth,
+                        title = "打字月报",
+                        subtitle = "按月查看字数、每日节奏、手速与纠错救回次数，支持生成分享长图",
+                        onClick = onOpenMonthlyReport,
+                    )
+                })
+            }
             TodayCard(stats, today)
             DailyCard(stats, today)
             HoursCard(stats)

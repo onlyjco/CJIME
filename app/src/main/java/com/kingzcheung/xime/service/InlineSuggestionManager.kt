@@ -50,6 +50,14 @@ internal class InlineSuggestionKey(val suggestion: InlineSuggestion) {
 internal const val MAX_INLINE_SUGGESTION_SPECS = 9
 internal const val INLINE_FOCUS_SETTLE_MS = 1500L
 
+/**
+ * 自动填充建议 inflate 时单边（宽或高，像素）约束到该建议自己的 [min]..[max] 规格内，
+ * 避免平板/自定义候选栏高度/窄悬浮窗下系统抛出 IllegalArgumentException 导致输入法崩溃。
+ * WRAP_CONTENT（-2）系统直接接受，原样返回；若 max < min 则按 min 兜底。
+ */
+internal fun fitInlineSuggestionSide(actual: Int, min: Int, max: Int): Int =
+    if (actual == android.view.ViewGroup.LayoutParams.WRAP_CONTENT) actual else actual.coerceIn(min, maxOf(min, max))
+
 internal object InlineSuggestionViews {
     // Android 14+ 上 InlineSuggestion.inflate() 会修改参与自身 hashCode() 的内部字段（#834/#920）；
     // 必须按实例引用身份作为键，否则异步 inflate 回调及重组读取会因哈希变化而丢失已生成的视图。
@@ -92,6 +100,23 @@ internal object InlineSuggestionViews {
         if (views.containsKey(key)) return
         // null 表示已向系统请求。撤下建议时会移除此项，迟到的回调不能把它加回来。
         views[key] = null
+        val fitted = runCatching { suggestion.info.inlinePresentationSpec }.getOrNull()?.let { spec ->
+            Size(
+                fitInlineSuggestionSide(size.width, spec.minSize.width, spec.maxSize.width),
+                fitInlineSuggestionSide(size.height, spec.minSize.height, spec.maxSize.height),
+            )
+        } ?: size
+        try {
+            inflateFitted(suggestion, context, fitted, key)
+        } catch (e: IllegalArgumentException) {
+            Log.w("InlineSuggestion", "inflate rejected size $fitted: ${e.message}")
+            views.remove(key)
+            widths.remove(key)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun inflateFitted(suggestion: InlineSuggestion, context: Context, size: Size, key: InlineSuggestionKey) {
         suggestion.inflate(context, size, inflateExecutor) { contentView ->
             if (!views.containsKey(key)) return@inflate
             if (contentView == null) {

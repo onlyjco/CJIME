@@ -32,6 +32,29 @@ class HardwareToolbarGeometryTest {
         }
     }
 
+    @Test fun strictEdgeSnapOnlyDocksWhenTouchingLeftRightOrBottomEdge() {
+        val geometry = hardwareToolbarGeometry(900, 600, 232, 56, 8)
+        for ((fraction, dock) in listOf(0f to 0f, 0.05f to 0.05f, 0.24f to 0.24f,
+                0.5f to 0.5f, 0.55f to 0.55f, 0.98f to 0.98f, 1f to 1f)) {
+            val offset = geometry.offset(HardwareToolbarPosition(fraction, 0.35f))
+            val result = geometry.positionAt(offset.x, offset.y, HardwareToolbarPosition(), sideSnapPx = 2f)
+            assertEquals(dock, result.xFraction, 0.0001f)
+            assertEquals(0.35f, result.yFraction, 0.0001f)
+        }
+        // 靠下区域（离底 20px）拖到左右侧边必须触发竖条贴边，不被底部吞掉；离底 20px 中间仍保持自由悬浮不误吸底。
+        val nearBottomLeft = geometry.positionAt(geometry.minX, geometry.maxY - 20f, HardwareToolbarPosition(), sideSnapPx = 2f)
+        assertEquals(0f, nearBottomLeft.xFraction, 0f)
+        assertTrue(!nearBottomLeft.isBottomDocked(true))
+        val nearBottomRight = geometry.positionAt(geometry.maxX, geometry.maxY, HardwareToolbarPosition(), sideSnapPx = 2f)
+        assertEquals(1f, nearBottomRight.xFraction, 0f)
+        assertTrue(!nearBottomRight.isBottomDocked(true))
+        val nearBottomCenter = geometry.positionAt((geometry.minX + geometry.maxX) / 2f, geometry.maxY - 20f, HardwareToolbarPosition(), sideSnapPx = 2f)
+        assertTrue(!nearBottomCenter.isBottomDocked(true))
+        // 真正推到底边（非左右角）才激活底部停靠。
+        val touchedBottom = geometry.positionAt((geometry.minX + geometry.maxX) / 2f, geometry.maxY, HardwareToolbarPosition(), sideSnapPx = 2f)
+        assertTrue(touchedBottom.isBottomDocked(true))
+    }
+
     @Test fun movingBeforeReleaseDoesNotSnapOrLeaveHost() {
         val geometry = hardwareToolbarGeometry(900, 600, 232, 56, 8)
         val offset = geometry.offset(HardwareToolbarPosition(0.37f, 0.62f))

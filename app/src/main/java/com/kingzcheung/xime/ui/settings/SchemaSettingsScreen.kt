@@ -4,6 +4,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.material3.TextButton
@@ -298,6 +300,10 @@ fun SchemaSettingsContent(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
+            DeploymentStatusBanner(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                forceDeploying = uiState.isDeploying,
+            )
             val installedIds = uiState.allSchemas.map { it.schemaId }.toSet()
             val visibleSchemas = uiState.allSchemas.filter {
                 com.kingzcheung.xime.settings.CyimeInputDefaults.hasIndependentToggle(it.schemaId, installedIds)
@@ -384,7 +390,7 @@ fun SchemaSettingsContent(
                         onToggle = { if (!isEnglish) viewModel.toggleSchema(schema) },
                         onSelect = { if (!isEnglish) viewModel.selectSchema(schema) },
                         onChooseLanguage = { languageFor = schema },
-                        onConfigure = if (!isEnglish && id in configurableExternalIds) ({ onConfigureExternalSchema(id) }) else null,
+                        onConfigure = if (!isEnglish && id in configurableExternalIds) ({ onConfigureExternalSchema(ExternalSchemaConfigManager.resolveTargetSchemaId(id)) }) else null,
                         isBuiltIn = isEnglish,
                         isDragging = dragOrder.dragging == id,
                         isDropTarget = false,
@@ -417,7 +423,7 @@ fun SchemaSettingsContent(
                         onToggle = { viewModel.toggleSchema(schema) },
                         onSelect = { viewModel.selectSchema(schema) },
                         onChooseLanguage = { languageFor = schema },
-                        onConfigure = if (schema.schemaId in configurableExternalIds) ({ onConfigureExternalSchema(schema.schemaId) }) else null,
+                        onConfigure = if (schema.schemaId in configurableExternalIds) ({ onConfigureExternalSchema(ExternalSchemaConfigManager.resolveTargetSchemaId(schema.schemaId)) }) else null,
                         groupIndex = row,
                         groupSize = listedOff.size,
                     )
@@ -462,7 +468,7 @@ fun SchemaSettingsContent(
                         onToggle = { viewModel.toggleSchema(schema) },
                         onSelect = { viewModel.selectSchema(schema) },
                         onChooseLanguage = { languageFor = schema },
-                        onConfigure = if (schema.schemaId in configurableExternalIds) ({ onConfigureExternalSchema(schema.schemaId) }) else null,
+                        onConfigure = if (schema.schemaId in configurableExternalIds) ({ onConfigureExternalSchema(ExternalSchemaConfigManager.resolveTargetSchemaId(schema.schemaId)) }) else null,
                         groupIndex = row,
                         groupSize = extraOff.size,
                     )
@@ -483,10 +489,12 @@ fun SchemaSettingsContent(
                         }
                     }
                 }
-                // 直接看、改 Rime 文件只用来排错，放在高级方案后面。
-                item {
-                    TextButton(onClick = onNavigateToRimeFileBrowser) {
-                        Text("Rime 配置文件(高级)")
+                if (com.kingzcheung.xime.BuildConfig.DEV_TOOLS || com.kingzcheung.xime.BuildConfig.DEBUG) {
+                    // 直接看、改 Rime 文件只用来排错，仅开发版/调试包显示。
+                    item {
+                        TextButton(onClick = onNavigateToRimeFileBrowser) {
+                            Text("Rime 配置文件(高级)")
+                        }
                     }
                 }
                 // 启停、导入已自动应用（#340）；全量重新部署只用来修坏掉的编译结果，或手动改了 Rime 文件之后。
@@ -500,19 +508,6 @@ fun SchemaSettingsContent(
                     }
                 }
                 item { Spacer(Modifier.height(8.dp)) }
-            }
-
-            // 以前这里是「应用方案更改」按钮，要用户自己点（#340）；现在改动自动应用，只在应用时显示一行进度。
-            if (uiState.isApplying || uiState.isDeploying) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("schema-applying"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (uiState.isDeploying) "正在重新部署…" else "正在应用方案更改…",
-                        style = MaterialTheme.typography.bodyMedium)
-                }
             }
         }
     }
@@ -667,15 +662,33 @@ internal fun SchemaToggleItem(
             }
 
             if (onConfigure != null && !isBuiltIn) {
-                IconButton(
+                Surface(
                     onClick = onConfigure,
-                    modifier = Modifier.testTag("schema-config:${schema.schemaId}"),
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .testTag("schema-config:${schema.schemaId}"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = "方案配置",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "方案配置",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = "配置",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
 

@@ -411,7 +411,7 @@ fun BackupSettingsContent(
                             Button(
                                 onClick = {
                                     val date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-                                    exportLauncher.launch("CJIME备份-$date.zip")
+                                    exportLauncher.launch("CJ输入法备份-$date.zip")
                                 },
                                 modifier = Modifier.weight(1f),
                                 enabled = !busy
@@ -489,7 +489,7 @@ fun BackupSettingsContent(
                             putExtra(Intent.EXTRA_STREAM, shareUri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                        runCatching { context.startActivity(Intent.createChooser(intent, "分享 CJIME 配置包")) }
+                        runCatching { context.startActivity(Intent.createChooser(intent, "分享 CJ输入法 配置包")) }
                     }.onFailure { err ->
                         pkgMessage = "打包失败：${err.message ?: "未知错误"}"
                         Toast.makeText(context, pkgMessage, Toast.LENGTH_LONG).show()

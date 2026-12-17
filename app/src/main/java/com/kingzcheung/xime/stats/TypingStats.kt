@@ -80,8 +80,10 @@ object TypingStats {
             dirty = true
             if (isPaste) { data.add(today, Day.PASTED, chars); clearPendingLocked(); return }
             data.add(today, Day.CHARS, chars)
-            data.hours[hourOf(now)] += chars
+            val h = hourOf(now)
+            data.hours[h] += chars
             data.sources[source.ordinal] += chars
+            data.recordMonthCommit(today, h, source, chars)
             val keyed = softKeyboard && source != TypingStatsData.Source.VOICE && source != TypingStatsData.Source.HANDWRITING
             if (keyed) data.add(today, Day.KEY_CHARS, chars)
             val c = (combo ?: if (source == TypingStatsData.Source.VOICE) TypingStatsCombo.VOICE else null)
@@ -199,14 +201,18 @@ object TypingStats {
 
     fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(PREF_ENABLED, true)
 
+    private val _alertRevision = kotlinx.coroutines.flow.MutableStateFlow(0)
+    internal val alertRevision: kotlinx.coroutines.flow.StateFlow<Int> = _alertRevision
+
     fun setEnabled(context: Context, value: Boolean) {
         init(context)
         enabled = value
         prefs(context).edit().putBoolean(PREF_ENABLED, value).apply()
+        _alertRevision.value++
     }
 
     /**
-     * 清空统计（文件一起删）。只给测试用：页面上不提供重置，统计只增不减，数字才准（用户 11-01 要求）。
+     * 清空统计（文件一起删）。
      */
     internal fun clear(context: Context) {
         init(context)
@@ -217,6 +223,7 @@ object TypingStats {
             clearPendingLocked()
         }
         io.execute { runCatching { file()?.delete() } }
+        _alertRevision.value++
     }
 
     fun today(): Int = dayIndex(System.currentTimeMillis())

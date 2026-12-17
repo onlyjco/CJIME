@@ -36,7 +36,7 @@ object BuiltinModelCatalog {
         // 语音引擎：sherpa-onnx 1.13.8（静态链接 onnxruntime 的 AAR，tasks-speech.gradle.kts 固定哈希）里的 libsherpa-onnx-jni.so，
         // 和以前打进安装包的逐字节相同，每个 ABI 打成一个 tar.bz2 传到 Release `models` 和魔搭。轻量版和语音模型一起下载；
         // 完整版、离线包仍在安装包里。32 位 x86 那份要安装包里的 libonnxruntime.so（和以前一样）。
-        ModelInfo(SPEECH_ENGINE, "语音引擎", "语音输入和字幕识别用的程序库（sherpa-onnx）。轻量版下载语音模型时一起下载，完整版已内置。", ModelCategory.OTHER,
+        ModelInfo(SPEECH_ENGINE, "语音引擎", "离线语音输入和字幕识别用的底层引擎（sherpa-onnx），下载离线语音模型时按需配齐。", ModelCategory.OTHER,
             versions = listOf(when (NativeAbi.current) {
                 "armeabi-v7a" -> ModelVersion(version = "1.13.8", size = "7.3 MB",
                     archiveUrl = RELEASE + "speech-engine-sherpa-onnx-1.13.8-armeabi-v7a.tar.bz2", sha256 = "7894451dbe5b40aa4d9aeba0037a7863a4ea32aa9c4c332c71ff770405348882",
@@ -57,7 +57,7 @@ object BuiltinModelCatalog {
             })),
         // 手写生僻字模板、日语手写模板：app/src/main/assets/handwriting 里的原文件（scripts/packs/make_packs.py 打包，
         // 换了文件重跑它并改这里，HandwritingPackCatalogTest 对得上才过）。轻量版不带，完整版、离线包仍在安装包里。
-        ModelInfo(HANDWRITING_RARE, "手写生僻字", "手写时认字表外的生僻字用的笔顺模板。轻量版下载手写模型时一起下载，完整版已内置。", ModelCategory.OTHER,
+        ModelInfo(HANDWRITING_RARE, "手写生僻字", "手写时识别常用字表之外生僻字所需的笔顺模板，下载手写模型时按需配齐。", ModelCategory.OTHER,
             versions = listOf(ModelVersion(version = "c2f28f4e", size = "3.8 MB",
                 archiveUrl = RELEASE + "handwriting-rare-c2f28f4e.tar.bz2", sha256 = "c2f28f4eefede9b70f844d2db84083b26ddbd76e9ec3f85525d559e98826438d",
                 archiveMirrors = listOf(DownloadMirrors.CYIME_MODELSCOPE + "handwriting-rare-c2f28f4e.tar.bz2"),

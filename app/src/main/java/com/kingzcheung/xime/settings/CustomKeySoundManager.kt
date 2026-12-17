@@ -683,6 +683,13 @@ object CustomKeySoundManager {
         gcUnusedPackAudioFiles(packDir(context, packId), updatedRecord)
     }
 
+    /** 整机备份恢复后主动递增音效版本号，促使 FeedbackManager 立即热重载 SoundPool。 */
+    internal fun bumpRevision(context: Context) {
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        val next = prefs.getLong(KEY_CUSTOM_SOUND_REVISION, 0L) + 1L
+        prefs.edit().putLong(KEY_CUSTOM_SOUND_REVISION, next).apply()
+    }
+
     /** 导出当前激活音效方案为完整 `.zip`（含 `manifest.json` 与去重音频文件），返回导出的音频条目总数。 */
     fun exportActivePackZipToUri(context: Context, uri: Uri): Int {
         val pack = activePack(context)

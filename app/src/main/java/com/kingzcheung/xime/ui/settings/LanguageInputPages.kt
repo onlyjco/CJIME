@@ -1,6 +1,10 @@
 package com.kingzcheung.xime.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -9,11 +13,15 @@ import androidx.compose.material.icons.twotone.AlternateEmail
 import androidx.compose.material.icons.twotone.EmojiEmotions
 import androidx.compose.material.icons.twotone.FontDownload
 import androidx.compose.material.icons.twotone.Functions
+import androidx.compose.material.icons.twotone.KeyboardCapslock
 import androidx.compose.material.icons.twotone.Link
 import androidx.compose.material.icons.twotone.Schedule
 import androidx.compose.material.icons.twotone.SpaceBar
 import androidx.compose.material.icons.twotone.Translate
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import com.kingzcheung.xime.ui.i18n.Text
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,8 +40,14 @@ import androidx.compose.ui.unit.dp
 /** 中文输入：中文输出、拼音纠错、模糊音。 */
 @Composable
 fun ChineseInputSettingsContent(onBack: () -> Unit) {
+    val context = LocalContext.current
     val list = rememberLazyListState()
     val keyboardPrefs = com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences()
+    val searchTarget = SettingsSearchFocus.request
+    val showZhuyinSection = remember(context, searchTarget) {
+        "cyime_zhuyin" in com.kingzcheung.xime.settings.SchemaManager.getEnabledSchemas(context) ||
+            searchTarget?.keys?.any { it == "交错排列注音键盘" || it == "注音" } == true
+    }
     KeyboardSettingsScaffold("中文输入", onBack, preview = true, modifier = Modifier.testTag("chinese-input-settings")) { modifier ->
         SettingsSearchAutoScroll(list)
         LazyColumn(modifier = modifier.settingsGutterScroll(list).testTag("chinese-input-settings-list")
@@ -41,10 +55,28 @@ fun ChineseInputSettingsContent(onBack: () -> Unit) {
             state = list, verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = keyboardPreviewContentPadding()) {
             item(key = "chinese-output") { ChineseOutputSection() }
+            if (showZhuyinSection) item(key = "zhuyin-layout") { ZhuyinLayoutSection(keyboardPrefs) }
+            item(key = "chinese-mixed") { ChineseMixedEnglishSection() }
             item(key = "aux-code") { SettingsSection(title = "辅助码") { DoublePinyinAuxCodeSetting(keyboardPrefs) } }
             item(key = "neighbor-correction") { NeighborCorrectionSection() }
             item(key = "fuzzy-pinyin") { FuzzyPinyinSection() }
         }
+    }
+}
+
+@Composable
+private fun ZhuyinLayoutSection(input: com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences) {
+    val context = LocalContext.current
+    SettingsSection(title = "注音") {
+        SettingsToggleItem(
+            Icons.TwoTone.Translate,
+            "交错排列注音键盘",
+            "切换直列和列交错配置。全尺寸键盘一律采用交错配置。",
+            checked = input.zhuyinStaggeredLayout,
+            onCheckedChange = {
+                com.kingzcheung.xime.settings.SettingsPreferences.setZhuyinStaggeredLayoutEnabled(context, it)
+            },
+        )
     }
 }
 
@@ -147,6 +179,68 @@ private fun ChineseOutputSection() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChineseMixedEnglishSection() {
+    val context = LocalContext.current
+    val input = com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences()
+    SettingsSection(title = "中英混输") {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .settingsSearchAnchor("中文键盘英文候选")
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("中文键盘英文候选", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(
+                text = when (input.chineseEnglishCandidates) {
+                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_ENGLISH_OFF ->
+                        "已关闭：中文模式下隐藏英文单词与内置中英词候选（仍保留自定义短语）"
+                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_ENGLISH_ALL ->
+                        "全部英文词：中文模式下可直打任意英文词，常用中文词仍优先于低频英文词"
+                    else ->
+                        "仅常用词：中文模式下保留 ok、wifi、B站 等常用词，不常用英文词不干扰中文（如 bug 排在不过后）"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(
+                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_ENGLISH_OFF to "关闭",
+                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_ENGLISH_COMMON to "仅常用词",
+                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_ENGLISH_ALL to "全部英文词",
+                ).forEach { (mode, label) ->
+                    SettingsChoiceChip(
+                        selected = input.chineseEnglishCandidates == mode,
+                        onClick = {
+                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) {
+                                copy(chineseEnglishCandidates = mode)
+                            }
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+        }
+        HorizontalDivider()
+        SettingsToggleItem(
+            Icons.TwoTone.Translate,
+            "整句中英混输",
+            "支持全拼、双拼与 14 键在中文句子中无缝连打英文单词（如 nihaohello）",
+            checked = input.mixedInput,
+            onCheckedChange = {
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) {
+                    copy(mixedInput = it)
+                }
+            },
+        )
+    }
+}
+
 /** #101 英文下一词（默认关）；输入法每次按空格时读这个开关，改了马上生效。 */
 @Composable
 private fun EnglishNextWordToggle() {
@@ -223,6 +317,11 @@ private fun EnglishInputSection() {
             "英文选词后自动加一个空格",
             checked = input.englishAutoSpace, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(englishAutoSpace = it) } })
         AutoSpaceLegend("english-auto-space-legend", "点 world", "hello world", "|", input.englishAutoSpace)
+        HorizontalDivider()
+        SettingsToggleItem(Icons.TwoTone.KeyboardCapslock, "英文句首自动大写",
+            "句号换行后自动切为首字母大写",
+            checked = input.englishSentenceCaps, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(englishSentenceCaps = it) } },
+            searchKey = "首字母大写")
         HorizontalDivider()
         EnglishNextWordToggle()
         HorizontalDivider()

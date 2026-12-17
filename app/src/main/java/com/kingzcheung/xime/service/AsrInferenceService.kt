@@ -326,6 +326,8 @@ class AsrInferenceService : Service() {
                 val selection = when (languageId) {
                     "yue" -> base.copy(recognitionLanguage = "yue")
                     "en" -> base.copy(recognitionLanguage = "en")
+                    "ja" -> base.copy(recognitionLanguage = "ja")
+                    "ko" -> base.copy(recognitionLanguage = "ko")
                     else -> base.copy(recognitionLanguage = "zh")
                 }
                 check(selection.ready) { "所选语音模型尚未完整下载" }

@@ -254,7 +254,7 @@ internal fun KeyboardSettingsScaffold(
                         }
                         autoShow = true
                     },
-                ) { Text(if (selected) "显示键盘" else if (enabled) "选择 CJIME" else "启用 CJIME") }
+                ) { Text(if (selected) "显示键盘" else if (enabled) "选择 CJ输入法" else "启用 CJ输入法") }
               }
             }
         }

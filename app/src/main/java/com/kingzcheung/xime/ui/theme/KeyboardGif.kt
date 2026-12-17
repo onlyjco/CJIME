@@ -36,9 +36,10 @@ internal fun rememberKeyboardGif(background: BackgroundConfig?, dark: Boolean, r
         ?.takeIf { it.endsWith(".gif", ignoreCase = true) || it.endsWith(".webp", ignoreCase = true) }
         ?: return null
     val context = LocalContext.current.applicationContext
-    var gif by remember(context, src) { mutableStateOf<KeyboardGif?>(null) }
+    // 切换新动图时，在新动图解码完成前沿用上一帧动画对象，避免中间闪底色。
+    var loaded by remember(context) { mutableStateOf<Pair<String, KeyboardGif?>?>(null) }
     LaunchedEffect(context, src) {
-        gif = withContext(Dispatchers.IO) {
+        val decoded = withContext(Dispatchers.IO) {
             try {
                 val file = themeImageFile(context, src) ?: return@withContext null
                 if (com.kingzcheung.xime.settings.StudioSkinImageManager.detectAnimatedFile(file) == null) {
@@ -52,9 +53,12 @@ internal fun rememberKeyboardGif(background: BackgroundConfig?, dark: Boolean, r
                 null // 单帧 GIF/WebP 或平台解码器不支持时，保留原来的静态背景路径。
             }
         }
+        loaded = src to decoded
     }
-    val player = gif ?: return null
-    val playing = running && rememberScreenInteractive() && rememberSystemAllowsBackgroundMotion(true)
+    val player = loaded?.second ?: return null
+    val screenInteractive = rememberScreenInteractive()
+    val motionAllowed = rememberSystemAllowsBackgroundMotion(true)
+    val playing = running && screenInteractive && motionAllowed
     DisposableEffect(player, playing) {
         if (playing) player.start()
         onDispose { if (playing) player.stop() }

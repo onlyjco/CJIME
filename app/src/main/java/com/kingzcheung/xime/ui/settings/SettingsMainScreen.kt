@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,11 +21,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.twotone.MenuBook
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.twotone.AppSettingsAlt
 import androidx.compose.material.icons.twotone.Backup
 import androidx.compose.material.icons.twotone.CloudDownload
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.twotone.Info
 import androidx.compose.material.icons.twotone.KeyboardAlt
 import androidx.compose.material.icons.twotone.Language
 import androidx.compose.material.icons.twotone.MoreHoriz
+import androidx.compose.material.icons.twotone.Storage
 import androidx.compose.material.icons.twotone.Storefront
 import androidx.compose.material.icons.twotone.ToggleOn
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +82,7 @@ import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(
@@ -120,9 +126,11 @@ fun SettingsMainContent(
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    var resumeVisitTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             prefRev++
+            resumeVisitTick++
             while (true) {
                 entryStatus = readMainEntryStatus(context)
                 kotlinx.coroutines.delay(500)
@@ -132,11 +140,91 @@ fun SettingsMainContent(
 
     val waitingModelBytes by com.kingzcheung.xime.model.DefaultModelInstaller.waitingForWifiBytes.collectAsState()
     val updateState by com.kingzcheung.xime.update.AppUpdater.state.collectAsState()
-    LaunchedEffect(Unit) { com.kingzcheung.xime.update.AppUpdater.checkIfDue(context) }
-    var showReleaseNotesNotice by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        showReleaseNotesNotice = withContext(Dispatchers.IO) {
-            com.kingzcheung.xime.update.ReleaseNotes.shouldPromptNow(context)
+    val scope = rememberCoroutineScope()
+    var showTopBarSponsorDialog by remember { mutableStateOf(false) }
+    var debugForceToolbarAlert by remember { mutableStateOf(SponsorSupportPreferences.isDebugForceToolbarAlert(context)) }
+    var popupConsumedVisitTick by remember { mutableIntStateOf(-1) }
+    var updatePopupRelease by remember { mutableStateOf<Pair<com.kingzcheung.xime.update.AppRelease, Boolean>?>(null) }
+    var autoMonthlyReportPopup by remember { mutableStateOf<com.kingzcheung.xime.stats.TypingMonthlyReport?>(null) }
+    var milestoneSponsorPopup by remember { mutableStateOf<com.kingzcheung.xime.stats.MilestoneSponsorSnapshot?>(null) }
+
+    fun hasActiveHomePopup(): Boolean =
+        updatePopupRelease != null || autoMonthlyReportPopup != null ||
+            milestoneSponsorPopup != null || showTopBarSponsorDialog
+
+    // 检测到新版本后：立刻消掉键盘侧红标；仅在本次回前台尚未弹出其它主动弹窗时弹出更新内容窗。
+    LaunchedEffect(updateState, resumeVisitTick) {
+        if (resumeVisitTick <= 0) return@LaunchedEffect
+        val pending = pendingUpdate(updateState) ?: return@LaunchedEffect
+        com.kingzcheung.xime.update.AppUpdater.markUpdateBadgeSeen(context, pending.version)
+        if (popupConsumedVisitTick != resumeVisitTick &&
+            !hasActiveHomePopup() &&
+            com.kingzcheung.xime.update.AppUpdater.shouldShowUpdatePopup(context, pending.version)
+        ) {
+            popupConsumedVisitTick = resumeVisitTick
+            com.kingzcheung.xime.update.AppUpdater.markUpdatePopupShown(context, pending.version)
+            updatePopupRelease = pending to false
+        }
+    }
+
+    // 每次回到前台（含冷启动与 SINGLE_TOP 跨月复访）统一做一次更新检查 + 单弹窗仲裁，
+    // 严格先在主线程确认未消费再落盘已读/已弹标记，杜绝更新窗与月报/里程碑窗并发叠弹。
+    LaunchedEffect(resumeVisitTick) {
+        if (resumeVisitTick <= 0) return@LaunchedEffect
+        val visitTick = resumeVisitTick
+        com.kingzcheung.xime.update.AppUpdater.checkIfDue(context)
+        val pendingNow = pendingUpdate(com.kingzcheung.xime.update.AppUpdater.state.value)
+        if (pendingNow != null) {
+            com.kingzcheung.xime.update.AppUpdater.markUpdateBadgeSeen(context, pendingNow.version)
+        }
+        val updateWillPopup = pendingNow != null &&
+            com.kingzcheung.xime.update.AppUpdater.shouldShowUpdatePopup(context, pendingNow.version)
+        if (updateWillPopup && pendingNow != null) {
+            if (popupConsumedVisitTick != visitTick && !hasActiveHomePopup()) {
+                popupConsumedVisitTick = visitTick
+                com.kingzcheung.xime.update.AppUpdater.markUpdatePopupShown(context, pendingNow.version)
+                updatePopupRelease = pendingNow to false
+            }
+        } else if (popupConsumedVisitTick != visitTick && !hasActiveHomePopup()) {
+            val popupDecision = withContext(Dispatchers.IO) {
+                val statsEnabled = com.kingzcheung.xime.stats.TypingStats.isEnabled(context)
+                if (!statsEnabled) {
+                    null to null
+                } else {
+                    val snap = com.kingzcheung.xime.stats.TypingStats.snapshot(context)
+                    val today = com.kingzcheung.xime.stats.TypingStats.today()
+                    val monthly = com.kingzcheung.xime.stats.TypingMonthlyReportCalculator.autoPopupCandidate(
+                        stats = snap,
+                        todayEpochDay = today,
+                        lastAutoShownYearMonthCode = SponsorSupportPreferences.lastAutoShownMonthlyReportYm(context),
+                    )
+                    if (monthly != null) {
+                        monthly to null
+                    } else if (SponsorSupportPreferences.ENABLED) {
+                        val milestone = com.kingzcheung.xime.stats.TypingMonthlyReportCalculator.milestoneCandidate(
+                            stats = snap,
+                            isSupporter = SponsorSupportPreferences.isSupporter(context),
+                            alreadyShown = SponsorSupportPreferences.isMilestonePopupShown(context),
+                        )
+                        null to milestone
+                    } else {
+                        null to null
+                    }
+                }
+            }
+            // 返回主线程后再二次校验：若等待 IO 期间异步更新检查已先弹了更新窗，则本次不叠弹、也不提前落盘已读。
+            if (popupConsumedVisitTick == visitTick || hasActiveHomePopup()) return@LaunchedEffect
+            val monthly = popupDecision.first
+            val milestone = popupDecision.second
+            if (monthly != null) {
+                popupConsumedVisitTick = visitTick
+                SponsorSupportPreferences.markMonthlyReportAutoShown(context, monthly.yearMonthCode)
+                autoMonthlyReportPopup = monthly
+            } else if (milestone != null) {
+                popupConsumedVisitTick = visitTick
+                SponsorSupportPreferences.markMilestonePopupShown(context)
+                milestoneSponsorPopup = milestone
+            }
         }
     }
 
@@ -158,6 +246,26 @@ fun SettingsMainContent(
                     )
                 },
                 actions = {
+                    if (SponsorSupportPreferences.ENABLED) {
+                        TextButton(
+                            onClick = { showTopBarSponsorDialog = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Favorite,
+                                contentDescription = null,
+                                tint = SponsorHeartRed,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "赞助",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     TypingStatsTitleEntry { onNavigateToRoute(SettingsRoutes.TypingStats) }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -189,6 +297,9 @@ fun SettingsMainContent(
             item(key = "search_bar") {
                 SettingsSearchField(searchQuery, { searchQuery = it })
             }
+            item(key = "deploy_banner") {
+                DeploymentStatusBanner()
+            }
 
             if (searchQuery.isNotBlank()) {
                 item(key = "search_results") {
@@ -219,20 +330,6 @@ fun SettingsMainContent(
                 }
                 pendingUpdate(updateState)?.let { release ->
                     item(key = "app_update") { AppUpdateHomeNotice(release, onNavigateToAbout) }
-                }
-                if (showReleaseNotesNotice) {
-                    item(key = "release_notes") {
-                        ReleaseNotesHomeNotice(
-                            onOpen = {
-                                showReleaseNotesNotice = false
-                                onNavigateToRoute(SettingsRoutes.ReleaseNotes)
-                            },
-                            onDismiss = {
-                                showReleaseNotesNotice = false
-                                com.kingzcheung.xime.update.ReleaseNotes.markSeen(context)
-                            },
-                        )
-                    }
                 }
                 if (!entryStatus.imeEnabled || !entryStatus.imeSelected) {
                     item(key = "ime_setup") {
@@ -290,11 +387,17 @@ fun SettingsMainContent(
                 }
 
                 item(key = "module_grid") {
+                    val availableRelease = pendingUpdate(updateState)
+                    val showAboutUpdateBadge = availableRelease != null || debugForceToolbarAlert
+                    val isDarkTheme = MaterialTheme.colorScheme.background.red * 0.299f +
+                        MaterialTheme.colorScheme.background.green * 0.587f +
+                        MaterialTheme.colorScheme.background.blue * 0.114f < 0.5f
+                    val hardwareConnectedBlue = if (isDarkTheme) Color(0xFF64B5F6) else Color(0xFF1976D2)
                     val modules = listOf(
                         HomeModuleItem(
                             icon = Icons.TwoTone.Language,
                             title = stringResource(R.string.item_languages_title),
-                            subtitle = "方案与双拼",
+                            subtitle = "双拼与中英规则",
                             onClick = onNavigateToLanguages,
                         ),
                         HomeModuleItem(
@@ -316,17 +419,16 @@ fun SettingsMainContent(
                             onClick = onNavigateToClipboard,
                         ),
                         HomeModuleItem(
-                            icon = Icons.TwoTone.Draw,
-                            title = stringResource(R.string.item_handwriting_title),
-                            subtitle = "笔迹与模型",
-                            onClick = { onNavigateToRoute(SettingsRoutes.Handwriting) },
+                            icon = Icons.TwoTone.Storage,
+                            title = "存储空间",
+                            subtitle = "空间占用与清理",
+                            onClick = { onNavigateToRoute(SettingsRoutes.StorageSpace) },
                         ),
                         HomeModuleItem(
                             icon = Icons.TwoTone.KeyboardAlt,
                             title = stringResource(R.string.item_hardware_title),
                             subtitle = if (entryStatus.keyboardConnected) "实体键盘已连" else "外接与蓝牙",
-                            badge = if (entryStatus.keyboardConnected) "已连" else null,
-                            badgePositive = entryStatus.keyboardConnected,
+                            subtitleHighlightColor = if (entryStatus.keyboardConnected) hardwareConnectedBlue else null,
                             onClick = onNavigateToHardwareKeyboard,
                         ),
                         HomeModuleItem(
@@ -350,7 +452,12 @@ fun SettingsMainContent(
                         HomeModuleItem(
                             icon = Icons.TwoTone.Info,
                             title = stringResource(R.string.item_about_title),
-                            subtitle = "版本与日志",
+                            subtitle = when {
+                                availableRelease != null -> "发现 ${availableRelease.version}"
+                                debugForceToolbarAlert -> "发现新版本"
+                                else -> "版本与鸣谢"
+                            },
+                            subtitleAlert = showAboutUpdateBadge,
                             onClick = onNavigateToAbout,
                         ),
                     )
@@ -374,9 +481,232 @@ fun SettingsMainContent(
                         }
                     }
                 }
+
+                if (com.kingzcheung.xime.BuildConfig.DEBUG) {
+                    item(key = "onboarding_debug_preview_bar") {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "调试预览（仅 Debug 可见）",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    TextButton(
+                                        onClick = { onNavigateToRoute(SettingsRoutes.SetupWizardPreview) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) {
+                                        Text("向导", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    TextButton(
+                                        onClick = { onNavigateToRoute(SettingsRoutes.FeatureHighlights) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) {
+                                        Text("亮点", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            val next = !debugForceToolbarAlert
+                                            debugForceToolbarAlert = next
+                                            SponsorSupportPreferences.setDebugForceToolbarAlert(context, next)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) {
+                                        Text(
+                                            text = if (debugForceToolbarAlert) "提醒红标：开" else "提醒红标：关",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (debugForceToolbarAlert) SponsorHeartRed else MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            val real = pendingUpdate(updateState)
+                                            updatePopupRelease = if (real != null) {
+                                                real to false
+                                            } else {
+                                                com.kingzcheung.xime.update.AppRelease(
+                                                    version = "V2.0",
+                                                    tag = "V2.0",
+                                                    pageUrl = com.kingzcheung.xime.update.AppUpdateCatalog.RELEASES_PAGE,
+                                                    asset = com.kingzcheung.xime.update.AppReleaseAsset(
+                                                        name = "CJIME-V2.0-arm64-v8a.apk",
+                                                        url = com.kingzcheung.xime.update.AppUpdateCatalog.RELEASES_PAGE,
+                                                        sizeBytes = 46L * 1024 * 1024,
+                                                        sha256 = null,
+                                                    ),
+                                                    releaseNotes = """
+                                                        ### 本次更新内容（预览示例）
+                                                        - 全新 CJ 桌面图标与工具栏品牌菜单按钮
+                                                        - 打字月报新增组合人设、指尖运动量与冤家键位盘点
+                                                        - 横屏游戏悬浮键盘支持更大调节范围并修复保存失效问题
+                                                        - 优化语音听写中途移光标时的残句处理
+                                                    """.trimIndent(),
+                                                ) to true
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) {
+                                        Text("更新弹窗", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                autoMonthlyReportPopup = withContext(Dispatchers.IO) {
+                                                    val snap = com.kingzcheung.xime.stats.TypingStats.snapshot(context)
+                                                    val today = com.kingzcheung.xime.stats.TypingStats.today()
+                                                    val months = com.kingzcheung.xime.stats.TypingMonthlyReportCalculator.availableMonths(snap, today)
+                                                    val preferred = months.firstOrNull { (y, m) ->
+                                                        com.kingzcheung.xime.stats.TypingMonthlyReportCalculator.build(snap, y, m, today).totalChars > 0L
+                                                    } ?: months.first()
+                                                    val built = com.kingzcheung.xime.stats.TypingMonthlyReportCalculator.build(
+                                                        snap,
+                                                        preferred.first,
+                                                        preferred.second,
+                                                        today,
+                                                    )
+                                                    if (built.totalChars > 0L) {
+                                                        built
+                                                    } else {
+                                                        buildDebugSampleMonthlyReport(today)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) {
+                                        Text("月报弹窗", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                milestoneSponsorPopup = withContext(Dispatchers.IO) {
+                                                    val snap = com.kingzcheung.xime.stats.TypingStats.snapshot(context)
+                                                    val real = com.kingzcheung.xime.stats.TypingMonthlyReportCalculator.buildMilestoneSnapshot(snap)
+                                                    if (real.totalChars > 0L) {
+                                                        real
+                                                    } else {
+                                                        com.kingzcheung.xime.stats.MilestoneSponsorSnapshot(
+                                                            activeDays = 10,
+                                                            totalChars = 18_640L,
+                                                            totalCorrections = 236L,
+                                                            totalActiveMs = 9_600_000L,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) {
+                                        Text("里程碑弹窗", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+
+    if (showTopBarSponsorDialog) {
+        SponsorSupportDialog(onDismiss = { showTopBarSponsorDialog = false })
+    }
+    updatePopupRelease?.let { (release, isPreview) ->
+        AppUpdateAvailableDialog(
+            release = release,
+            updateState = updateState,
+            onDismiss = { updatePopupRelease = null },
+            previewOnly = isPreview,
+        )
+    }
+    autoMonthlyReportPopup?.let { report ->
+        TypingMonthlyReportPopupDialog(
+            report = report,
+            onDismiss = { autoMonthlyReportPopup = null },
+            onOpenFullHistory = {
+                autoMonthlyReportPopup = null
+                onNavigateToRoute(SettingsRoutes.TypingMonthlyReport)
+            },
+        )
+    }
+    milestoneSponsorPopup?.let { milestone ->
+        SponsorSupportDialog(
+            onDismiss = { milestoneSponsorPopup = null },
+            milestone = milestone,
+        )
+    }
+}
+
+private fun buildDebugSampleMonthlyReport(todayEpochDay: Int): com.kingzcheung.xime.stats.TypingMonthlyReport {
+    val today = java.time.LocalDate.ofEpochDay(todayEpochDay.toLong())
+    val ym = java.time.YearMonth.of(today.year, today.monthValue).minusMonths(1)
+    val len = ym.lengthOfMonth()
+    val daily = List(len) { idx -> if (idx % 5 == 4) 0L else 620L + ((idx * 173) % 1480) }
+    return com.kingzcheung.xime.stats.TypingMonthlyReport(
+        year = ym.year,
+        month = ym.monthValue,
+        isCurrentMonth = false,
+        totalChars = daily.sum(),
+        activeDays = daily.count { it > 0L },
+        daysInPeriod = len,
+        avgCharsPerActiveDay = daily.sum() / daily.count { it > 0L }.coerceAtLeast(1),
+        longestStreakInMonth = 9,
+        bestDayOfMonth = daily.indices.maxByOrNull { daily[it] }?.plus(1),
+        bestDayChars = daily.maxOrNull() ?: 0L,
+        avgSpeed = 68L,
+        firstPickRate = 0.84,
+        deleteRate = 0.08,
+        keysPerChar = 1.92,
+        activeMs = 15_420_000L,
+        corrections = 342L,
+        assocChars = 1_280L,
+        pastedChars = 460L,
+        totalKeys = 46_200L,
+        dailyChars = daily,
+        weekdayChars = listOf(4200L, 4800L, 5100L, 4600L, 5900L, 3100L, 2800L),
+        busiestWeekdayIndex = 4,
+        prevMonthChars = (daily.sum() * 0.86).toLong(),
+        hourlyChars = List(24) { h ->
+            when (h) {
+                in 0..2 -> 420L
+                in 9..11 -> 1_650L
+                in 14..17 -> 1_900L
+                in 20..23 -> 2_480L
+                else -> 320L
+            }
+        },
+        peakHour = 22,
+        chronotypeLabel = "夜间畅聊派",
+        sourceBreakdown = listOf(
+            com.kingzcheung.xime.stats.TypingStatsData.Source.DOUBLE_PINYIN to 18_200L,
+            com.kingzcheung.xime.stats.TypingStatsData.Source.VOICE to 3_400L,
+            com.kingzcheung.xime.stats.TypingStatsData.Source.ENGLISH to 1_920L,
+        ),
+        fixBreakdown = listOf(
+            com.kingzcheung.xime.stats.TypingStatsData.Fix.REPLACE to 196L,
+            com.kingzcheung.xime.stats.TypingStatsData.Fix.SWAP to 68L,
+            com.kingzcheung.xime.stats.TypingStatsData.Fix.MISSING to 49L,
+            com.kingzcheung.xime.stats.TypingStatsData.Fix.EXTRA to 29L,
+        ),
+        topWrongPairs = listOf(
+            Triple('n', 'm', 42L),
+            Triple('i', 'o', 31L),
+            Triple('e', 'r', 24L),
+        ),
+    )
 }
 
 private data class HomeModuleItem(
@@ -385,6 +715,9 @@ private data class HomeModuleItem(
     val subtitle: String,
     val badge: String? = null,
     val badgePositive: Boolean = false,
+    val badgeAlert: Boolean = false,
+    val subtitleAlert: Boolean = false,
+    val subtitleHighlightColor: Color? = null,
     val onClick: () -> Unit,
 )
 
@@ -438,19 +771,19 @@ private fun HomeModuleCard(
                     if (item.badge != null) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = if (item.badgePositive) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
+                            color = when {
+                                item.badgeAlert -> SponsorHeartRed
+                                item.badgePositive -> MaterialTheme.colorScheme.primaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceVariant
                             },
                         ) {
                             Text(
                                 text = item.badge,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (item.badgePositive) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                color = when {
+                                    item.badgeAlert -> Color.White
+                                    item.badgePositive -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                                 maxLines = 1,
@@ -462,7 +795,12 @@ private fun HomeModuleCard(
                 Text(
                     text = item.subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (item.subtitleAlert || item.subtitleHighlightColor != null) FontWeight.Medium else FontWeight.Normal,
+                    color = when {
+                        item.subtitleAlert -> SponsorHeartRed
+                        item.subtitleHighlightColor != null -> item.subtitleHighlightColor
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

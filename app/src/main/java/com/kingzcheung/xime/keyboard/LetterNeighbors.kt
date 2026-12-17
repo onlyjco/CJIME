@@ -92,3 +92,21 @@ fun letterNeighborsForEngine(encoded: String, correction: Boolean, unreadableOnl
 fun letterNeighborsForEngine(encoded: String, neighborCorrection: Boolean, doublePinyin: Boolean, doublePinyinCorrection: Boolean): String =
     letterNeighborsForEngine(encoded, correction = neighborCorrection && (!doublePinyin || doublePinyinCorrection),
         unreadableOnly = neighborCorrection && doublePinyin && !doublePinyinCorrection)
+
+private val cachedStandardQwertyNeighbors: String by lazy {
+    val rows = listOf(
+        "qwertyuiop" to 0f,
+        "asdfghjkl" to 0.25f,
+        "zxcvbnm" to 0.75f,
+    )
+    val rects = LinkedHashMap<Char, LetterKeyRect>(26)
+    rows.forEachIndexed { rowIdx, (letters, xOffset) ->
+        letters.forEachIndexed { colIdx, ch ->
+            rects[ch] = LetterKeyRect(x = xOffset + colIdx.toFloat(), y = rowIdx.toFloat(), width = 1f, height = 1f)
+        }
+    }
+    encodeLetterNeighbors(rects)
+}
+
+/** 标准物理 QWERTY 键盘邻键表（与软键盘 26 键同一套编码格式），外接键盘未弹软键盘时也可直接用于中/英文邻键纠错。 */
+fun standardQwertyLetterNeighbors(): String = cachedStandardQwertyNeighbors

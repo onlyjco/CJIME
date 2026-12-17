@@ -1,6 +1,7 @@
 ﻿package com.kingzcheung.xime.ui.settings
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,14 +32,16 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.SentimentSatisfiedAlt
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.outlined.Gesture
+import androidx.compose.material.icons.twotone.Update
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ButtonDefaults
@@ -78,11 +81,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -107,7 +115,7 @@ import com.kingzcheung.xime.viewmodel.SchemaMarketViewModel
 
 /**
  * 扩展：方案、模型、插件的统一入口，三页左右滑动。
- * 右上角按当前页进入对应的本地管理。
+ * 已安装与本地管理直接整合进各自标签页中。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,6 +129,7 @@ fun MarketHubContent(
     onNavigateToModelLocal: () -> Unit = {},
     /** 内置方案（全拼、双拼、九键、14 键）在「语言与方案」里选。 */
     onNavigateToLanguages: () -> Unit = {},
+    onNavigateToClipboardSync: () -> Unit = {},
     initialTab: Int = 0,
 ) {
     // 三页可左右滑动切换，标签跟随；分页状态随返回栈保存，进详情再返回仍回到刚才那页。
@@ -132,15 +141,6 @@ fun MarketHubContent(
         title = "扩展",
         onBack = onBack,
         preview = true,
-        actions = {
-            TextButton(modifier = Modifier.testTag("market-installed"), onClick = when (tabIndex) {
-                0 -> onNavigateToLocal
-                1 -> onNavigateToModelLocal
-                else -> onNavigateToPlugins
-            }) {
-                Text("已安装", style = MaterialTheme.typography.labelMedium)
-            }
-        },
     ) { scaffoldModifier ->
         Column(
             modifier = scaffoldModifier.fillMaxSize(),
@@ -171,11 +171,15 @@ fun MarketHubContent(
                     0 -> SchemesMarketTab(
                         onNavigateToDetail = onNavigateToDetail,
                         onNavigateToLanguages = onNavigateToLanguages,
+                        onNavigateToLocal = onNavigateToLocal,
                     )
                     1 -> ModelsMarketTab(
                         onNavigateToDetail = onNavigateToModelDetail,
                     )
-                    else -> PluginsMarketTab(onNavigateToPluginDetail)
+                    else -> PluginsMarketTab(
+                        onInstalledDetail = onNavigateToPluginDetail,
+                        onNavigateToClipboardSync = onNavigateToClipboardSync,
+                    )
                 }
             }
         }
@@ -189,6 +193,7 @@ fun MarketHubContent(
 private fun SchemesMarketTab(
     onNavigateToDetail: (String) -> Unit,
     onNavigateToLanguages: () -> Unit,
+    onNavigateToLocal: () -> Unit,
 ) {
     val context = LocalContext.current
     val viewModel: SchemaMarketViewModel = viewModel()
@@ -232,8 +237,8 @@ private fun SchemesMarketTab(
                 contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp + LocalKeyboardPreviewInset.current),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // 有人在市场里找双拼、14 键（B站评论 11-01）：内置的不用下载，这里写明并直接带过去选（用户 11-01 批准）。
-                item(key = "builtin-schemes") { BuiltinSchemesCard(onNavigateToLanguages) }
+                // 有人在市场里找双拼、14 键（B站评论 11-01）：内置的不用下载，同时提供已安装方案管理入口。
+                item(key = "builtin-schemes") { BuiltinSchemesCard(onNavigateToLanguages, onNavigateToLocal) }
                 when {
                     uiState.isLoading && uiState.schemes.isEmpty() -> item {
                         MarketCenterBox(
@@ -321,7 +326,7 @@ private fun SchemesMarketTab(
                         item {
                             Spacer(Modifier.height(8.dp))
                             val updatedAt = uiState.updatedAt.takeIf { it.isNotBlank() }
-                            val sourceLabel = if (uiState.source.isNotBlank()) "来源：${uiState.source}" else "来自 CJIME 官方源"
+                            val sourceLabel = if (uiState.source.isNotBlank()) "来源：${uiState.source}" else "来自 CJ输入法 官方源"
                             val footerText = buildString {
                                 append("共 ${uiState.filteredSchemes.size} 个方案($sourceLabel")
                                 if (updatedAt != null) append(" · 更新于 $updatedAt")
@@ -341,18 +346,33 @@ private fun SchemesMarketTab(
     }
 }
 
-/** 方案市场顶部：内置方案不用下载，点「去选」到「语言与方案」。 */
+/** 方案市场顶部：内置方案不用下载，同时提供已安装方案管理入口。 */
 @Composable
-private fun BuiltinSchemesCard(onOpen: () -> Unit) {
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth().testTag("market-builtin-schemes")) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("已内置，不用下载", style = MaterialTheme.typography.titleSmall)
-                Text("全拼、九键、14 键，小鹤、自然码、微软等 6 种双拼", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun BuiltinSchemesCard(onOpenLanguages: () -> Unit, onOpenInstalled: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().testTag("market-builtin-schemes"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("内置与已安装方案", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "全拼、九键、14 键及 6 种双拼已内置，无需下载；已导入或下载的方案也可直接管理",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            FilledTonalButton(onClick = onOpen) { Text("去选") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = onOpenLanguages) { Text("选择内置方案") }
+                OutlinedButton(
+                    onClick = onOpenInstalled,
+                    modifier = Modifier.testTag("market-schemes-manage"),
+                ) { Text("管理已安装") }
+            }
         }
     }
 }
@@ -494,6 +514,13 @@ private fun ModelsMarketTab(
             )
 
             val listState = rememberLazyListState()
+            val searchReq = SettingsSearchFocus.request
+            LaunchedEffect(searchReq?.at, uiState.filteredModels.size) {
+                if (searchReq != null && "下载设置与本地导入" in searchReq.keys) {
+                    val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                    listState.animateScrollToItem(lastIdx)
+                }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.settingsGutterScroll(listState).fillMaxSize(),
@@ -565,15 +592,100 @@ private fun ModelsMarketTab(
                             }
                         }
                         item {
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                "共 ${uiState.filteredModels.size} 个模型 · 在本机运行，较耗电",
+                                "共 ${uiState.filteredModels.size} 个模型，在本机运行较耗电",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.outline,
-                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                             )
                         }
                     }
+                }
+                item(key = "model-local-settings") {
+                    ModelLocalToolsCollapsible(viewModel = viewModel, uiState = uiState)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelLocalToolsCollapsible(
+    viewModel: ModelManagementViewModel,
+    uiState: ModelManagementUiState,
+) {
+    val context = LocalContext.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val searchReq = SettingsSearchFocus.request
+    LaunchedEffect(searchReq?.at) {
+        if (searchReq != null && "下载设置与本地导入" in searchReq.keys) {
+            expanded = true
+        }
+    }
+    var autoUpdate by remember { mutableStateOf(com.kingzcheung.xime.model.ModelAutoUpdater.isEnabled(context)) }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 12.dp)
+            .settingsSearchAnchor("下载设置与本地导入", bleed = 8.dp, bleedVertical = 4.dp)
+            .testTag("market-model-local-tools"),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "下载设置与本地导入",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        "自动更新、切换下载线路、从本机文件或文件夹导入模型",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "收起" else "展开",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    SettingsSection(title = "自动更新") {
+                        SettingsToggleItem(
+                            icon = Icons.TwoTone.Update,
+                            title = "自动更新模型",
+                            subtitle = "有新版本时连着 Wi-Fi 自动更新",
+                            checked = autoUpdate,
+                            onCheckedChange = { enabled ->
+                                autoUpdate = enabled
+                                com.kingzcheung.xime.model.ModelAutoUpdater.setEnabled(context, enabled)
+                            },
+                        )
+                    }
+                    DownloadRegionSection(
+                        region = uiState.downloadRegion,
+                        detectedChina = uiState.detectedChina,
+                        onRegion = viewModel::setDownloadRegion,
+                    )
+                    ModelImportSection(
+                        isImporting = uiState.isImporting,
+                        onImportFiles = viewModel::importDocuments,
+                        onImportFolder = viewModel::importTree,
+                    )
                 }
             }
         }
@@ -819,26 +931,46 @@ internal fun MarketVersionSelector(
     }
 }
 
-/** 横向滚动的分类 FilterChip 行（二级分类导航）。 */
+/** 横向滚动的分类 FilterChip 行（二级分类导航）；滑到头时消费剩余水平滚动，防止误触发外层标签翻页。 */
 @Composable
 private fun CategoryChips(
     categories: List<String>,
     selected: String?,
     onSelect: (String) -> Unit,
 ) {
-    LazyRow(
+    val blockHorizontalPagerBleed = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset = Offset(available.x, 0f)
+
+            override suspend fun onPostFling(
+                consumed: Velocity,
+                available: Velocity,
+            ): Velocity = Velocity(available.x, 0f)
+        }
+    }
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
-        contentPadding = PaddingValues(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .nestedScroll(blockHorizontalPagerBleed),
     ) {
-        itemsIndexed(categories) { _, category ->
-            SettingsChoiceChip(
-                selected = category == selected,
-                onClick = { onSelect(category) },
-                label = category,
-            )
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            contentPadding = PaddingValues(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            itemsIndexed(categories) { _, category ->
+                SettingsChoiceChip(
+                    selected = category == selected,
+                    onClick = { onSelect(category) },
+                    label = category,
+                )
+            }
         }
     }
 }

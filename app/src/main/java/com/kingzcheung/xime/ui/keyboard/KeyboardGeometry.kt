@@ -26,8 +26,10 @@ internal const val FLOATING_RESIZE_MIN_HEIGHT_DP = 220
 internal fun floatingResizeHeightBounds(hostHeightDp: Int, landscape: Boolean): IntRange {
     val host = hostHeightDp.coerceAtLeast(1)
     val min = FLOATING_RESIZE_MIN_HEIGHT_DP
-    // 放宽大屏纵向调节空间；独立的高宽比上限继续防止拉成长柱。
-    val maxByScreen = (host * 70 / 100) - FLOATING_DRAG_BAR_HEIGHT_DP
+    // 横屏游戏等场景视口较矮，放宽上限至可用高度的 92% 扣去底部拖条，让用户拖大后能完整保存；
+    // 竖屏维持 70% 上限，同时外层仍会按实际可见高度与高宽比上限兜底，不会顶出屏幕。
+    val percent = if (landscape) 92 else 70
+    val maxByScreen = (host * percent / 100) - FLOATING_DRAG_BAR_HEIGHT_DP
     val max = maxByScreen.coerceAtLeast(min)
     return min..max
 }

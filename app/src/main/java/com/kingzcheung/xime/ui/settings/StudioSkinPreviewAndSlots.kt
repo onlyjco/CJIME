@@ -63,6 +63,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.theme.keyboardBackground
 import com.kingzcheung.xime.settings.KeyCustomStyleConfig
 import com.kingzcheung.xime.settings.SavedSkinSlot
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -117,17 +119,19 @@ internal fun SkinPackageVisualPreviewCard(
     val specialBgColor = palette.functionKeyBgArgb?.let(::Color) ?: if (previewDark) baseScheme.specialKeyDark else baseScheme.specialKeyLight
     val specialTextColor = palette.functionKeyTextArgb?.let(::Color) ?: (if (previewDark) baseScheme.specialKeyTextColorDark else baseScheme.specialKeyTextColorLight) ?: keyTextColor
     val enterBgColor = palette.enterKeyBgArgb?.let(::Color) ?: (if (previewDark) baseScheme.enterKeyDark else baseScheme.enterKeyLight) ?: if (previewDark) baseScheme.accentDark else baseScheme.accentLight
+    val neutralUiPalette = com.kingzcheung.xime.ui.theme.resolveNeutralCandidateInputPalette(previewDark)
     val candBgColor = palette.candidateBarBgArgb?.let(::Color) ?: if (previewDark) baseScheme.candidateBarBgDark else baseScheme.candidateBarBgLight
-    val candTextColor = palette.candidateTextArgb?.let(::Color) ?: if (previewDark) baseScheme.candidateTextColorDark else baseScheme.candidateTextColorLight
-    val accentColor = palette.accentArgb?.let(::Color) ?: if (previewDark) baseScheme.accentDark else baseScheme.accentLight
+    val candTextColor = palette.candidateTextArgb?.let(::Color) ?: neutralUiPalette.candidateText
+    val candSelectedTextColor = palette.candidateSelectedTextArgb?.let(::Color) ?: neutralUiPalette.selectedText
 
+    val effectiveDark = preview.style.effectiveSkinDark(previewDark)
     val bgFile = preview.appearance?.let { app ->
-        if (previewDark && app.customBgDarkSeparate == true) app.customBgDarkFile ?: app.customBgLightFile
+        if (effectiveDark && app.customBgDarkSeparate == true) app.customBgDarkFile ?: app.customBgLightFile
         else app.customBgLightFile
     }
     val bgImg = rememberStagedSkinBitmap(preview.stagingDir, bgFile)
     val bgVeil = preview.appearance?.let { app ->
-        (if (previewDark) app.customBgVeilDark else app.customBgVeilLight)?.coerceIn(0f, 0.9f)
+        (if (effectiveDark) app.customBgVeilDark else app.customBgVeilLight)?.coerceIn(0f, 0.9f)
     } ?: 0f
     val unifiedOverlayImg = rememberStagedSkinBitmap(
         preview.stagingDir,
@@ -151,13 +155,28 @@ internal fun SkinPackageVisualPreviewCard(
             }
         }
 
+        val useSchemeBg = palette.keyboardBgArgb == null && bgImg == null && baseScheme.keyboardBackground != null
+        val candTransparent = palette.candidateBarBgArgb == null && (bgImg != null || useSchemeBg)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             color = bgColor,
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
         ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (useSchemeBg) {
+                            Modifier.keyboardBackground(
+                                baseScheme.keyboardBackground,
+                                previewDark,
+                                bgColor,
+                                frostedGlass = FrostedGlassConfig(enabled = false),
+                            )
+                        } else Modifier,
+                    ),
+            ) {
                 if (bgImg != null) {
                     Image(
                         bitmap = bgImg,
@@ -217,12 +236,12 @@ internal fun SkinPackageVisualPreviewCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
-                            .background(candBgColor.copy(alpha = if (bgImg != null) 0.82f else 1f))
+                            .background(if (candTransparent) Color.Transparent else candBgColor)
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("预览", color = accentColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text("预览", color = candSelectedTextColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text("皮肤", color = candTextColor, fontSize = 11.sp, maxLines = 1)
                         Text("效果", color = candTextColor.copy(alpha = 0.82f), fontSize = 11.sp, maxLines = 1)
                         Text("配色", color = candTextColor.copy(alpha = 0.72f), fontSize = 11.sp, maxLines = 1)

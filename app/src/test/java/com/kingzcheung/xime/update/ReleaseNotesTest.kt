@@ -37,16 +37,6 @@ class ReleaseNotesTest {
         assertEquals(setOf("V1.5"), ReleaseNotes.expandedVersions(versions, "V1.5", "V1.5"))
     }
 
-    @Test fun promptOnlyOncePerUpdateAndNeverOnFreshInstall() {
-        assertTrue(ReleaseNotes.shouldPrompt("V1.5", "V1.6", hasCurrentNote = true, enabled = true, freshInstall = false))
-        // 从没有这个功能的旧版升上来：也提示。
-        assertTrue(ReleaseNotes.shouldPrompt(null, "V1.6", hasCurrentNote = true, enabled = true, freshInstall = false))
-        assertFalse(ReleaseNotes.shouldPrompt("V1.6", "V1.6", hasCurrentNote = true, enabled = true, freshInstall = false))
-        assertFalse(ReleaseNotes.shouldPrompt(null, "V1.6", hasCurrentNote = true, enabled = true, freshInstall = true))
-        assertFalse(ReleaseNotes.shouldPrompt("V1.5", "V1.6", hasCurrentNote = false, enabled = true, freshInstall = false))
-        assertFalse(ReleaseNotes.shouldPrompt("V1.5", "V1.6", hasCurrentNote = true, enabled = false, freshInstall = false))
-    }
-
     @Test fun parsesTheFewMarkdownFormsTheNotesUse() {
         val blocks = ReleaseNoteMarkdown.blocks(
             """

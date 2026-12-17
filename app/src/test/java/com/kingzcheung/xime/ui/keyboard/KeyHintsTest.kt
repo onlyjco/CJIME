@@ -33,4 +33,20 @@ class KeyHintsTest {
         // 平板最大约 13sp（旧版到 17sp）。
         assertEquals(13.05f, swipeHintFontSp(10f, 3f), 0.01f)
     }
+
+    @Test fun defaultCornerHintScalesProportionallyWithShortKeysAndSmallMainLabels() {
+        // 正常手机高度与默认 18sp 主字保持原 9sp。
+        assertEquals(9f, resolvedSwipeHintFontSp(10f, 1f, 18f, 46f, 1f, null), 0.01f)
+        // 5 排矮键帽（32dp）下，默认角标自动按高度比例收敛。
+        val shortHint = resolvedSwipeHintFontSp(10f, 1f, 18f, 32f, 1f, null)
+        assertTrue("expected < 7.5sp on 32dp key, got $shortHint", shortHint in 6.5f..7.5f)
+        // 主字调小时，默认角标跟随主字按比例缩小但不低于 6.5sp 保底。
+        assertEquals(6.75f, resolvedSwipeHintFontSp(10f, 1f, 13.5f, 46f, 1f, null), 0.01f)
+        assertEquals(6.5f, resolvedSwipeHintFontSp(10f, 1f, 10f, 30f, 1f, null), 0.01f)
+        // 用户手动调过角标字号时，尊重用户设定；图标尺寸同步放开下限至 7.5dp。
+        assertEquals(6.3f, resolvedSwipeHintFontSp(10f, 1f, 18f, 46f, 1f, 0.7f), 0.01f)
+        assertEquals(12.6f, resolvedSwipeHintFontSp(10f, 1f, 18f, 32f, 1f, 1.4f), 0.01f)
+        assertEquals(7.56f, cornerActionIconSizeDp(6.3f), 0.01f)
+        assertEquals(7.5f, cornerActionIconSizeDp(5.5f), 0.01f)
+    }
 }

@@ -267,10 +267,9 @@ internal fun rememberFrostedBackgroundImage(
 
     val resizeCache = remember { ClipboardBackdropSizeCache() }
     val cachedSize = resizeCache.resolve(renderSize, clipboardInMotion)
-    var blurredImage by remember(background?.copy(src = null, srcDark = null, fit = null, zoom = null, alignX = null, alignY = null),
-        isDark, fallbackColor) { mutableStateOf<ImageBitmap?>(null) }
-    var renderedFor by remember(background?.copy(src = null, srcDark = null, fit = null, zoom = null, alignX = null, alignY = null),
-        isDark, fallbackColor) { mutableStateOf(IntSize.Zero) }
+    // 换图、改遮罩或切深浅色时保留上一帧已渲染位图直到新帧在后台渲染完成，避免切图闪一帧底色。
+    var blurredImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    var renderedFor by remember { mutableStateOf(IntSize.Zero) }
     LaunchedEffect(background, isDark, fallbackColor, sourceImage, sourceReady, cachedSize, density, normalized.blurRadiusDp) {
         if (cachedSize.width <= 0 || cachedSize.height <= 0 || !sourceReady) return@LaunchedEffect
         blurredImage = withContext(Dispatchers.Default) {

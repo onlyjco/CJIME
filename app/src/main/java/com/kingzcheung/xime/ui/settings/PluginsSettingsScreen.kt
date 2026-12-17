@@ -270,7 +270,7 @@ internal fun InstalledPluginsList(
 }
 
 @Composable
-private fun ExtensionItem(
+internal fun ExtensionItem(
     extension: PluginInfo,
     pluginInstance: Any?,
     icon: PluginIcon?,

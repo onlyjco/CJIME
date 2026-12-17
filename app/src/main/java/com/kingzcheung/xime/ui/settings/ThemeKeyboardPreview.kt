@@ -210,7 +210,7 @@ private fun CandidateBarPreview(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PreviewCandidate("CJIME", true, accent, textColor, selectedTextColor, textSize)
+            PreviewCandidate("CJ输入法", true, accent, textColor, selectedTextColor, textSize)
             Spacer(modifier = Modifier.width(4.dp))
             PreviewCandidate("输入法", false, accent, textColor, selectedTextColor, textSize)
         }

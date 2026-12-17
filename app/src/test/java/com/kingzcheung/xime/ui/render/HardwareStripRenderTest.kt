@@ -97,8 +97,14 @@ class HardwareStripRenderTest {
             File(out, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
         shot("strip-collapsed")
-        val expands = rule.onAllNodesWithTag("hardware-candidate-expand")
-        for (i in 0 until expands.fetchSemanticsNodes().size) expands[i].performClick()
+        // 点击展开后节点标签会切换为 hardware-candidate-collapse，逐次重查首节点直到全部展开。
+        var guard = 0
+        while (guard++ < 16) {
+            val expands = rule.onAllNodesWithTag("hardware-candidate-expand")
+            if (expands.fetchSemanticsNodes().isEmpty()) break
+            expands[0].performClick()
+            rule.waitForIdle()
+        }
         var elapsed = 0L
         for (t in listOf(0L, 80L, 160L, 240L)) {
             rule.mainClock.advanceTimeBy(t - elapsed + if (t == 0L) 16 else 0)

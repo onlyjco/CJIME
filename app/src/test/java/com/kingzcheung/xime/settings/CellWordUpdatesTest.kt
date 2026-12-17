@@ -121,5 +121,8 @@ class CellWordUpdatesTest {
         assertFalse(CellWordAutoUpdate.shouldApply(ready.copy(appliedWordRevision = 3)))
         assertFalse(CellWordAutoUpdate.shouldApply(ready.copy(selected = setOf("builtin_arknights"))))
         assertFalse(CellWordAutoUpdate.shouldApply(ready.copy(selectedEnglish = true)))
+        assertTrue(CellWordAutoUpdate.canApplyNow(visible = false, currentGeneration = 5L, scheduledGeneration = 5L, state = ready))
+        assertFalse(CellWordAutoUpdate.canApplyNow(visible = true, currentGeneration = 5L, scheduledGeneration = 5L, state = ready))
+        assertFalse(CellWordAutoUpdate.canApplyNow(visible = false, currentGeneration = 6L, scheduledGeneration = 5L, state = ready))
     }
 }

@@ -493,6 +493,8 @@ class KeyboardResizeGeometryTest {
         // 旧实现横屏下限 130，比竖屏还小；现在两个方向共用同一手机基准
         assertEquals(FLOATING_RESIZE_MIN_HEIGHT_DP, floatingResizeHeightBounds(360, landscape = true).first)
         assertEquals(FLOATING_RESIZE_MIN_HEIGHT_DP, floatingResizeHeightBounds(900, landscape = false).first)
+        // 横屏游戏上限放宽至可用高度 92% 扣拖条，393dp 横屏手机可调大到 320dp 以上而不再被 243dp 夹回
+        assertTrue(floatingResizeHeightBounds(393, landscape = true).last >= 320)
         // 上限仍按屏幕比例收窄，但不低于下限
         assertEquals(FLOATING_RESIZE_MIN_HEIGHT_DP, floatingResizeHeightBounds(200, landscape = true).last)
     }

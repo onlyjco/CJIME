@@ -131,6 +131,7 @@ internal fun StudioHsvaColorPicker(
     currentArgb: Int?,
     fallbackArgb: Int,
     includeAlpha: Boolean = true,
+    fallbackLabel: String = "当前跟随主题默认",
     onColorChange: (Int) -> Unit,
     onReset: (() -> Unit)? = null,
 ) {
@@ -167,7 +168,7 @@ internal fun StudioHsvaColorPicker(
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    text = if (currentArgb == null) "当前跟随主题默认" else formatArgbHex(effectiveArgb, includeAlpha),
+                    text = if (currentArgb == null) fallbackLabel else formatArgbHex(effectiveArgb, includeAlpha),
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

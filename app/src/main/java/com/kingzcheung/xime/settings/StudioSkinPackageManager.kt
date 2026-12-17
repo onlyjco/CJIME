@@ -88,13 +88,15 @@ data class SkinExportOptions(
     val includeAppearance: Boolean = true,
     val includeGeometry: Boolean = true,
     val includeFonts: Boolean = true,
+    /** 是否一并打包当前激活的自定义按键音效方案（含默认音与单键音效）。 */
+    val includeKeySounds: Boolean = false,
     /** 要一并打包导出的自定义布局 ID 集合（为空则不打包自定义布局）。 */
     val customLayoutIds: Set<String> = emptySet(),
     /** 仅导出 custom:* 作用域下的几何（用于从布局页导出纯布局包时只带走自定义布局功能键尺寸）。 */
     val customGeometryOnly: Boolean = false,
 ) {
     val hasAnyContent: Boolean
-        get() = includeStyle || includeAppearance || includeGeometry || includeFonts || customLayoutIds.isNotEmpty()
+        get() = includeStyle || includeAppearance || includeGeometry || includeFonts || includeKeySounds || customLayoutIds.isNotEmpty()
 }
 
 data class SkinExportStats(
@@ -103,12 +105,16 @@ data class SkinExportStats(
     val fontCount: Int,
     val fontBytes: Long,
     val layoutCount: Int = 0,
+    val keySoundCount: Int = 0,
+    val keySoundPackName: String? = null,
+    val keySoundBytes: Long = 0L,
     val skippedGifBackground: Boolean = false,
     val skippedSlideCount: Int = 0,
 ) {
-    val totalBytes: Long get() = imageBytes + fontBytes
+    val totalBytes: Long get() = imageBytes + fontBytes + keySoundBytes
     fun formattedFontSize(): String = formatBytes(fontBytes)
     fun formattedImageSize(): String = formatBytes(imageBytes)
+    fun formattedKeySoundSize(): String = formatBytes(keySoundBytes)
     companion object {
         internal fun formatBytes(bytes: Long): String = when {
             bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
@@ -465,6 +471,9 @@ data class SkinImportPreview(
     val fontFiles: List<String>,
     val customLayouts: List<ExportedCustomLayout> = emptyList(),
     val voicePadSkin: VoicePadSkinPackage? = null,
+    val keySoundPackFile: File? = null,
+    val keySoundPackName: String? = null,
+    val manifestHasStyle: Boolean? = null,
 ) {
     val hasGeometry: Boolean
         get() = style.globalCornerRadiusDp != null || style.rowHeightWeights.isNotEmpty() || style.geometry.isNotEmpty() ||
@@ -472,17 +481,20 @@ data class SkinImportPreview(
             style.upCornerAlign != null || style.downCornerAlign != null
     val hasVoicePadSkin: Boolean
         get() = voicePadSkin != null && !voicePadSkin.isEmpty
+    val hasKeySounds: Boolean
+        get() = keySoundPackFile != null
     val hasPaletteOrSkins: Boolean
         get() = !style.lightPalette.isEmpty || !style.darkPalette.isEmpty ||
             style.lightSkins.isNotEmpty() || style.darkSkins.isNotEmpty() ||
             !style.skinImages.isEmpty || style.stickers.isNotEmpty() || style.transparentKeys ||
+            style.shareLightDarkSkin ||
             !style.dockedPreedit.isEmpty || !style.floatingPreedit.isEmpty ||
             !style.customSpaceLabel.isNullOrEmpty() || !style.customEnglishSpaceLabel.isNullOrEmpty() || !style.showSpaceIcon ||
             !style.customDeleteLabel.isNullOrEmpty() || !style.showDeleteIcon || hasVoicePadSkin
     val hasTypography: Boolean
         get() = !style.typography.isEmpty
     val hasStyle: Boolean
-        get() = hasPaletteOrSkins || hasTypography || imageFiles.isNotEmpty()
+        get() = manifestHasStyle ?: (hasPaletteOrSkins || imageFiles.isNotEmpty())
     val hasCustomLayouts: Boolean
         get() = customLayouts.isNotEmpty()
 }
@@ -493,6 +505,7 @@ data class SkinImportOptions(
     val applyBottomLift: Boolean = false,
     val applyGeometry: Boolean = true,
     val applyFonts: Boolean = true,
+    val applyKeySounds: Boolean = true,
     val applyCustomLayouts: Boolean = true,
     /** 为 true 时保留本机空格/删除文字习惯（导入他人皮肤包）；为 false 时完整还原槽位自身设定。 */
     val preserveLocalKeyHabits: Boolean = true,
@@ -579,6 +592,7 @@ object StudioSkinPackageManager {
     private const val ENTRY_APPEARANCE = "appearance.json"
     private const val ENTRY_CUSTOM_LAYOUTS = "custom_layouts.json"
     private const val ENTRY_VOICE_PAD_SKIN = "voice_pad_skin.json"
+    private const val ENTRY_KEY_SOUND_PACK = "key_sound_pack.zip"
     private const val DIR_SKINS = "skins/"
     private const val DIR_FONTS = "fonts/"
 
@@ -638,11 +652,20 @@ object StudioSkinPackageManager {
             skippedSlides = com.kingzcheung.xime.ui.theme.CustomImageTheme.activeSlideCount(context)
         }
         val fonts = referencedFontNames(style).mapNotNull { StudioFontManager.resolveFile(context, it) }
+        val activeSoundPack = runCatching { CustomKeySoundManager.activePack(context) }.getOrNull()
+            ?.takeIf { it.totalConfiguredCount > 0 }
+        val soundBytes = if (activeSoundPack != null) {
+            runCatching { CustomKeySoundManager.exportPackZipBytes(context, activeSoundPack.id).size.toLong() }
+                .getOrDefault(0L)
+        } else 0L
         return SkinExportStats(
             imageCount = imgs.size,
             imageBytes = imgs.sumOf { it.length() },
             fontCount = fonts.size,
             fontBytes = fonts.sumOf { it.length() },
+            keySoundCount = if (soundBytes > 0L) activeSoundPack?.totalConfiguredCount ?: 0 else 0,
+            keySoundPackName = if (soundBytes > 0L) activeSoundPack?.name else null,
+            keySoundBytes = soundBytes,
             skippedGifBackground = skippedGif,
             skippedSlideCount = skippedSlides,
         )
@@ -662,6 +685,7 @@ object StudioSkinPackageManager {
         val appearance = if (options.includeAppearance) SkinPackageAppearance.captureCurrent(context) else null
         val voicePadSkin = if (options.includeStyle) VoicePadSkinPackage.captureCurrent(context).takeUnless { it.isEmpty } else null
         val exportedLayouts = captureSelectedCustomLayouts(context, options.customLayoutIds)
+        val exportedKeySound = captureActiveKeySoundPack(context, options.includeKeySounds)
         val out = context.contentResolver.openOutputStream(uri) ?: error("无法写入目标文件")
         out.use { stream ->
             writePackageZip(
@@ -673,6 +697,8 @@ object StudioSkinPackageManager {
                 resolveFontFile = { StudioFontManager.resolveFile(context, it) },
                 customLayouts = exportedLayouts,
                 voicePadSkin = voicePadSkin,
+                keySoundPackName = exportedKeySound?.first,
+                keySoundPackBytes = exportedKeySound?.second,
             )
         }
     }
@@ -692,6 +718,7 @@ object StudioSkinPackageManager {
         val appearance = if (options.includeAppearance) SkinPackageAppearance.captureCurrent(context) else null
         val voicePadSkin = if (options.includeStyle) VoicePadSkinPackage.captureCurrent(context).takeUnless { it.isEmpty } else null
         val exportedLayouts = captureSelectedCustomLayouts(context, options.customLayoutIds)
+        val exportedKeySound = captureActiveKeySoundPack(context, options.includeKeySounds)
         val stats = file.outputStream().use { stream ->
             writePackageZip(
                 output = stream,
@@ -702,10 +729,21 @@ object StudioSkinPackageManager {
                 resolveFontFile = { StudioFontManager.resolveFile(context, it) },
                 customLayouts = exportedLayouts,
                 voicePadSkin = voicePadSkin,
+                keySoundPackName = exportedKeySound?.first,
+                keySoundPackBytes = exportedKeySound?.second,
             )
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         uri to stats
+    }
+
+    private fun captureActiveKeySoundPack(context: Context, includeKeySounds: Boolean): Pair<String, ByteArray>? {
+        if (!includeKeySounds) return null
+        val pack = runCatching { CustomKeySoundManager.activePack(context) }.getOrNull()
+            ?.takeIf { it.totalConfiguredCount > 0 } ?: return null
+        val bytes = runCatching { CustomKeySoundManager.exportPackZipBytes(context, pack.id) }.getOrNull()
+            ?.takeIf { it.isNotEmpty() } ?: return null
+        return pack.name to bytes
     }
 
     private fun captureSelectedCustomLayouts(context: Context, ids: Set<String>): List<ExportedCustomLayout> {
@@ -730,6 +768,8 @@ object StudioSkinPackageManager {
         resolveFontFile: (String) -> File?,
         customLayouts: List<ExportedCustomLayout> = emptyList(),
         voicePadSkin: VoicePadSkinPackage? = null,
+        keySoundPackName: String? = null,
+        keySoundPackBytes: ByteArray? = null,
     ): SkinExportStats {
         // 按导出勾选裁剪 style（不污染本地原配置）
         val skinRenameMap = linkedMapOf<String, String>()
@@ -863,6 +903,8 @@ object StudioSkinPackageManager {
             put("hasStyle", options.includeStyle)
             put("hasAppearance", effectiveAppearance != null)
             put("hasGeometry", options.includeGeometry)
+            put("hasKeySounds", keySoundPackBytes != null)
+            if (!keySoundPackName.isNullOrBlank()) put("keySoundPackName", keySoundPackName)
         }
         val manifestText = manifest.toString(2)
         val styleText = KeyCustomStyleStore.encode(normalizedStyle)
@@ -878,8 +920,10 @@ object StudioSkinPackageManager {
         } else null
 
         // 导出上限与导入上限严格对齐，避免导出后软件自身无法打开或覆盖破坏已有槽位。
+        val soundBytes = keySoundPackBytes?.size?.toLong() ?: 0L
         val plannedEntries = 2 + (if (appearanceText != null) 1 else 0) + (if (layoutsText != null) 1 else 0) +
-            (if (voicePadSkinText != null) 1 else 0) + skinFilesToPack.size + fontFilesToPack.size
+            (if (voicePadSkinText != null) 1 else 0) + (if (keySoundPackBytes != null) 1 else 0) +
+            skinFilesToPack.size + fontFilesToPack.size
         require(plannedEntries <= MAX_ENTRIES) { "皮肤包内文件数量超过上限（$MAX_ENTRIES）" }
         for ((name, file) in skinFilesToPack) {
             require(file.length() <= MAX_SINGLE_IMAGE_BYTES) { "贴图 $name 超过单张 ${MAX_SINGLE_IMAGE_BYTES / (1024 * 1024)} MB 上限" }
@@ -893,8 +937,8 @@ object StudioSkinPackageManager {
             (appearanceText?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L) +
             (layoutsText?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L) +
             (voicePadSkinText?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L)
-        require(jsonBytes + imageBytes + fontBytes <= MAX_TOTAL_BYTES) {
-            "皮肤包展开总大小超过 ${MAX_TOTAL_BYTES / (1024 * 1024)} MB 上限，请减少字体或贴图后重试"
+        require(jsonBytes + imageBytes + fontBytes + soundBytes <= MAX_TOTAL_BYTES) {
+            "皮肤包展开总大小超过 ${MAX_TOTAL_BYTES / (1024 * 1024)} MB 上限，请减少字体、音效或贴图后重试"
         }
 
         ZipOutputStream(BufferedOutputStream(output)).use { zip ->
@@ -909,6 +953,11 @@ object StudioSkinPackageManager {
             if (voicePadSkinText != null) {
                 writeJsonEntry(zip, ENTRY_VOICE_PAD_SKIN, voicePadSkinText)
             }
+            if (keySoundPackBytes != null) {
+                zip.putNextEntry(ZipEntry(ENTRY_KEY_SOUND_PACK))
+                zip.write(keySoundPackBytes)
+                zip.closeEntry()
+            }
             for ((name, file) in skinFilesToPack) {
                 writeFileEntry(zip, "$DIR_SKINS$name", file)
             }
@@ -922,6 +971,9 @@ object StudioSkinPackageManager {
             fontCount = fontFilesToPack.size,
             fontBytes = fontBytes,
             layoutCount = customLayouts.size,
+            keySoundCount = if (keySoundPackBytes != null) 1 else 0,
+            keySoundPackName = keySoundPackName,
+            keySoundBytes = soundBytes,
         )
     }
 
@@ -967,6 +1019,7 @@ object StudioSkinPackageManager {
         var appearanceRaw: String? = null
         var customLayoutsRaw: String? = null
         var voicePadSkinRaw: String? = null
+        var keySoundPackFile: File? = null
         val imageNames = mutableListOf<String>()
         val fontNames = mutableListOf<String>()
         val seenEntries = hashSetOf<String>()
@@ -1018,6 +1071,13 @@ object StudioSkinPackageManager {
                         totalBytes += bytes.size
                         voicePadSkinRaw = bytes.toString(Charsets.UTF_8)
                     }
+                    name == ENTRY_KEY_SOUND_PACK -> {
+                        val dest = File(stagingDir, ENTRY_KEY_SOUND_PACK)
+                        val written = copyLimited(zip, dest, MAX_SINGLE_IMAGE_BYTES, totalBytes)
+                        totalBytes += written
+                        require(written > 0L) { "自定义音效包数据为空" }
+                        keySoundPackFile = dest
+                    }
                     name.startsWith(DIR_SKINS) -> {
                         val leaf = sanitizeLeafName(name.removePrefix(DIR_SKINS))
                             ?: error("贴图文件名不合法：$name")
@@ -1026,7 +1086,9 @@ object StudioSkinPackageManager {
                         val written = copyLimited(zip, dest, MAX_SINGLE_IMAGE_BYTES, totalBytes)
                         totalBytes += written
                         totalImageBytes += written
-                        require(totalImageBytes <= MAX_TOTAL_IMAGE_BYTES) { "贴图总大小超过 32 MB 上限" }
+                        require(totalImageBytes <= MAX_TOTAL_IMAGE_BYTES) {
+                            "贴图总大小超过 ${MAX_TOTAL_IMAGE_BYTES / (1024 * 1024)} MB 上限"
+                        }
                         require(verifyImage(dest)) { "贴图文件损坏或格式无效：$leaf" }
                         imageNames.add(leaf)
                     }
@@ -1065,7 +1127,7 @@ object StudioSkinPackageManager {
                 throw IllegalArgumentException("custom_layouts.json 已损坏：${e.message ?: "格式错误"}")
             }
         }.orEmpty()
-        val rawStyle = styleRaw ?: if (parsedLayouts.isNotEmpty()) null else error("这不是有效的 CyIME 配置包（缺少 style.json）")
+        val rawStyle = styleRaw ?: if (parsedLayouts.isNotEmpty() || keySoundPackFile != null) null else error("这不是有效的 CJ输入法 配置包（缺少 style.json）")
         val manifestObj = manifestRaw?.let { raw ->
             try {
                 JSONObject(raw)
@@ -1113,6 +1175,12 @@ object StudioSkinPackageManager {
             }
         }
 
+        val keySoundPackName = manifestObj?.optString("keySoundPackName")?.trim()?.takeIf { it.isNotEmpty() }
+        val manifestHasStyle = if (manifestObj != null && manifestObj.has("hasStyle")) {
+            manifestObj.optBoolean("hasStyle")
+        } else {
+            null
+        }
         return SkinImportPreview(
             stagingDir = stagingDir,
             skinName = skinName,
@@ -1124,6 +1192,9 @@ object StudioSkinPackageManager {
             fontFiles = fontNames.sorted(),
             customLayouts = parsedLayouts,
             voicePadSkin = parsedVoicePadSkin,
+            keySoundPackFile = keySoundPackFile,
+            keySoundPackName = keySoundPackName,
+            manifestHasStyle = manifestHasStyle,
         )
     }
 
@@ -1227,6 +1298,10 @@ object StudioSkinPackageManager {
             val newlyCopiedSkins = mutableListOf<String>()
             val newlyCopiedFonts = mutableListOf<String>()
             val newlyImportedLayoutIds = mutableListOf<String>()
+            var importedSoundPackId: String? = null
+            val prevActiveSoundPackId = runCatching { CustomKeySoundManager.activePackId(context) }.getOrNull()
+            val prevSoundStyle = SettingsPreferences.getPrefsPublic(context)
+                .getString(com.kingzcheung.xime.service.FeedbackManager.KEY_SOUND_STYLE, null)
             var savedStyleStore = false
             var savedVoicePadSkin = false
             var touchedAppearancePrefs = false
@@ -1422,13 +1497,8 @@ object StudioSkinPackageManager {
                         nextVoicePad = remappedVoice.applyTo(prevVoicePad)
                         check(FloatingVoicePadPreferences.saveSync(context, nextVoicePad)) { "无法保存悬浮语音皮肤配置" }
                         savedVoicePadSkin = true
-                    } else if (!options.preserveLocalKeyHabits &&
-                        (prevVoicePad.hasCustomBarSkin || prevVoicePad.hasCustomOrbSkin || prevVoicePad.orbHideOutline)
-                    ) {
-                        nextVoicePad = prevVoicePad.clearBarSkin().clearOrbSkin().copy(orbHideOutline = false)
-                        check(FloatingVoicePadPreferences.saveSync(context, nextVoicePad)) { "无法重置悬浮语音皮肤配置" }
-                        savedVoicePadSkin = true
                     }
+                    // 未携带悬浮语音皮肤的普通皮肤包/旧本地槽位只换主键盘皮肤，绝不清空用户已配好的语音球动图与轮廓开关。
                     val newImages = referencedSkinImageNames(finalConfig) + nextVoicePad.referencedSkinFiles()
                     obsoleteOldSkins = oldImages - newImages
                 }
@@ -1607,6 +1677,25 @@ object StudioSkinPackageManager {
                 }
             }
 
+            // 导入勾选的自定义按键音效包（新建独立方案并激活，失败时按事务回滚删除）
+            if (options.applyKeySounds) {
+                val stagedSound = preview.keySoundPackFile?.takeIf { it.isFile && it.length() > 0L }
+                if (stagedSound != null) {
+                    val res = CustomKeySoundManager.importPackZipBytes(
+                        context = context,
+                        zipBytes = stagedSound.readBytes(),
+                        packName = preview.keySoundPackName ?: preview.skinName,
+                    )
+                    importedSoundPackId = res.packId.takeIf { it.isNotBlank() }
+                    SettingsPreferences.getPrefsPublic(context).edit()
+                        .putString(
+                            com.kingzcheung.xime.service.FeedbackManager.KEY_SOUND_STYLE,
+                            CustomKeySoundManager.STYLE_CUSTOM,
+                        )
+                        .apply()
+                }
+            }
+
             // 全部持久化阶段成功后再回收旧贴图并按代发布主线程主题/字体状态。
             if (obsoleteOldSkins.isNotEmpty()) {
                 for (obsolete in obsoleteOldSkins) {
@@ -1655,6 +1744,21 @@ object StudioSkinPackageManager {
                 // 本次失败发生在主线程字体发布之前，绝不递增 fontApplyGeneration 以免吞掉先前成功导入的字体刷新；
                 // 仅在触及外观偏好时递增 appearanceApplyGeneration 并回滚刷新。
                 val rollbackAppGen = if (touchedAppearancePrefs) appearanceApplyGeneration.incrementAndGet() else -1L
+                importedSoundPackId?.let { packId ->
+                    runCatching { CustomKeySoundManager.deletePack(context, packId) }
+                    runCatching {
+                        if (prevActiveSoundPackId != null) {
+                            CustomKeySoundManager.selectPack(context, prevActiveSoundPackId)
+                        }
+                        val editor = SettingsPreferences.getPrefsPublic(context).edit()
+                        if (prevSoundStyle != null) {
+                            editor.putString(com.kingzcheung.xime.service.FeedbackManager.KEY_SOUND_STYLE, prevSoundStyle)
+                        } else {
+                            editor.remove(com.kingzcheung.xime.service.FeedbackManager.KEY_SOUND_STYLE)
+                        }
+                        editor.apply()
+                    }
+                }
                 for (layoutId in newlyImportedLayoutIds.asReversed()) {
                     runCatching { CustomKeyboardLayouts.delete(context, layoutId) }
                 }

@@ -1295,4 +1295,34 @@ class KeyCustomStyleStoreTest {
         assertEquals(t9Color, cfg.withGeometryScope(KeyCustomStyleConfig.SCOPE_T9).skinFor("1", false)?.bgColorArgb)
         assertEquals(numColor, cfg.withGeometryScope(KeyCustomStyleConfig.SCOPE_NUMBER).skinFor("1", false)?.bgColorArgb)
     }
+
+    @Test
+    fun inheritedPaletteColorsFlowIntoNumberAndSymbolKeysWhenSingleKeyUnset() {
+        val keyBg = 0xFF3C2B73.toInt()
+        val keyText = 0xFFFFFFFF.toInt()
+        val fnBg = 0xFF15386B.toInt()
+        val fnText = 0xFFFFF0D4.toInt()
+        val enterBg = 0xFF0A4DA2.toInt()
+        val cfg = KeyCustomStyleConfig.EMPTY.withPalette(isDark = false) {
+            it.copy(
+                keyBgArgb = keyBg,
+                keyTextArgb = keyText,
+                functionKeyBgArgb = fnBg,
+                functionKeyTextArgb = fnText,
+                enterKeyBgArgb = enterBg,
+            )
+        }
+        val numCfg = cfg.withGeometryScope(KeyCustomStyleConfig.SCOPE_NUMBER)
+        assertEquals(keyBg, numCfg.inheritedBgArgb("2", isDark = false))
+        assertEquals(keyText, numCfg.inheritedTextArgb("2", isDark = false))
+        assertEquals(fnBg, numCfg.inheritedBgArgb("back", isDark = false))
+        assertEquals(fnText, numCfg.inheritedTextArgb("back", isDark = false))
+        assertEquals(enterBg, numCfg.inheritedBgArgb("enter", isDark = false))
+
+        val symCfg = cfg.withGeometryScope(KeyCustomStyleConfig.SCOPE_SYMBOL)
+        assertEquals(keyBg, symCfg.inheritedBgArgb("_symbol_cell", isDark = false))
+        assertEquals(keyText, symCfg.inheritedTextArgb("_symbol_cell", isDark = false))
+        assertEquals(fnBg, symCfg.inheritedBgArgb("back", isDark = false))
+        assertEquals(fnText, symCfg.inheritedTextArgb("back", isDark = false))
+    }
 }

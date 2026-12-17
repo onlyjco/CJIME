@@ -98,11 +98,12 @@ class AsrModelManager(private val context: Context) {
         }
         // SenseVoice's automatic language detection turns short, phone-quality Mandarin into Japanese
         // (2026-10-18: up to 23% of 0.5 s telephone-band clips with "auto", none with "zh"). Chinese and
-        // an unspecified language always decode as Chinese, in every build. Detection stays only when the
-        // voice language is explicitly Japanese or English (one shared engine for both, as before).
+        // an unspecified language always lock to "zh"; Cantonese/Japanese/Korean lock to their own codes.
         val languageId = when (language) {
             InputLanguage.ENGLISH -> "auto"
             InputLanguage.CANTONESE -> "yue"
+            InputLanguage.JAPANESE -> "ja"
+            InputLanguage.KOREAN -> "ko"
             else -> "zh"
         }
         fun dir(id: String): File {
@@ -165,7 +166,7 @@ class AsrModelManager(private val context: Context) {
         if (SpeechLanguages.supports(legacy, language)) return withDefaultCorrection(legacy, language)
         return runCatching { SpeechLanguages.select(language, legacy) { selection(it, language).ready } }.getOrElse {
             when (language) {
-                InputLanguage.CANTONESE -> SpeechModelCatalog.SENSEVOICE
+                InputLanguage.CANTONESE, InputLanguage.JAPANESE, InputLanguage.KOREAN -> SpeechModelCatalog.SENSEVOICE
                 InputLanguage.ENGLISH -> SpeechModelCatalog.PARAFORMER
                 else -> com.kingzcheung.xime.model.DeviceDefaults.voiceModel(context)
             }

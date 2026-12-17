@@ -453,5 +453,8 @@ object CustomKeyboardLayouts {
     private fun notifyChanged(context: Context) {
         SettingsPreferences.getPrefsPublic(context).edit().putString(STATUS, "等待应用布局")
             .putLong(REVISION, System.currentTimeMillis()).apply()
+        if (context.applicationContext != null) {
+            com.kingzcheung.xime.rime.SchemaChangeApplier.request(context)
+        }
     }
 }

@@ -26,7 +26,8 @@ internal object ClipboardImport {
     const val MAX_FILE_BYTES = 16 * 1024 * 1024
 
     private const val TXT_SEPARATOR = "\n\n----------\n\n"
-    private const val MD_TITLE = "# CJIME 剪贴板"
+    private const val MD_TITLE = "# CJ输入法 剪贴板"
+    private const val LEGACY_CJIME_MD_TITLE = "# CJIME 剪贴板"
     private const val LEGACY_MD_TITLE = "# CyIME 剪贴板"
     private val FENCE = Regex("^`{3,}$")
     private val PINNED_SUFFIX = Regex("（固定）$")
@@ -37,7 +38,9 @@ internal object ClipboardImport {
         val content = normalize(raw)
         val head = content.trimStart()
         if (head.startsWith("{") || head.startsWith("[")) parseJson(head)?.let { return it }
-        if (head.startsWith(MD_TITLE) || head.startsWith(LEGACY_MD_TITLE)) return parseMarkdown(content)
+        if (head.startsWith(MD_TITLE) || head.startsWith(LEGACY_CJIME_MD_TITLE) || head.startsWith(LEGACY_MD_TITLE)) {
+            return parseMarkdown(content)
+        }
         return parseText(content)
     }
 

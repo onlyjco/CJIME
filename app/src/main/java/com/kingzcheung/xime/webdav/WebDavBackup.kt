@@ -9,8 +9,8 @@ import java.util.Locale
 /** WebDAV 上的备份：上传「导出备份」同一个包，列出、下载恢复、删除。都在后台线程调。 */
 object WebDavBackup {
     const val DIR = "backups/"
-    private const val PREFIX = "CJIME备份-"
-    private const val AUTO_PREFIX = "CJIME自动备份-"
+    private const val PREFIX = "CJ输入法备份-"
+    private const val AUTO_PREFIX = "CJ输入法自动备份-"
     private val uploadLock = Any()
 
     data class Entry(val name: String, val size: Long, val modifiedAt: Long)
@@ -60,6 +60,7 @@ object WebDavBackup {
                 targetFile = staged,
                 options = options,
                 includeSensitivePrefs = false,
+                failOnClipboardError = true,
             )
             val response = WebDavClient(WebDav.config(context)).putFile(DIR + targetName, staged, "application/zip")
             if (!response.ok) throw DavException(davStatusMessage(response.status), response.status)

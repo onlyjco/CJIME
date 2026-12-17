@@ -87,4 +87,14 @@ class KeyboardResponsiveSizingTest {
         assertEquals(KeyboardKeyMetrics.labelSizeSp("変換", 16f, 67f, 58.42f, 1f, 1.2f),
             KeyboardKeyMetrics.labelSizeSp("記号", 16f, 67.4f, 58.79f, 1f, 1.2f), tolerance)
     }
+
+    @Test fun qwertySingleLetterScalesUniformlyAcrossStandardAndExtendedKeys() {
+        val standardKey = KeyboardKeyMetrics.labelSizeSp("s", 18f, 32f, 36f, 1f, 1.5f)
+        val extendedKey = KeyboardKeyMetrics.labelSizeSp("a", 18f, 48f, 36f, 1f, 1.5f)
+        assertEquals(27f, extendedKey, tolerance)
+        assertEquals(extendedKey, standardKey, tolerance)
+        // 压低到 5 排矮键帽（34dp）时，150% 主字仍明显大于默认 18sp。
+        val shortRow = KeyboardKeyMetrics.labelSizeSp("s", 18f, 32f, 34f, 1f, 1.5f)
+        assertTrue("expected > 25sp on 34dp key, got $shortRow", shortRow > 25f)
+    }
 }
