@@ -112,6 +112,8 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.file(finalParticles)
     val measureWords = file("data/sentence_measure_words.txt")
     inputs.file(measureWords)
+    val emojiFrequency = file("data/emoji_frequency_unicode.tsv")
+    inputs.file(emojiFrequency)
     outputs.dir(chineseRoot)
     doLast {
         val archive = File(rootProject.projectDir, ".gradle/chinese-data/$chineseRevision.zip")
@@ -144,11 +146,12 @@ val prepareChineseDictionaries by tasks.registering {
         // 候选里显示表情只给表情（#496）。雾凇的 emoji.json 还套着 others.txt（英文月份、偏旁、化学式、数学和单位符号……），
         // 只开表情也出符号，开着「打符号名出符号」时加号、平方这些出两遍。只留 emoji.txt，再去掉里面的货币符号和 © ® ™
         // （符号表里有人民币符号、版权符号这些）。
+        // 候选里的表情读 cyime_emoji.txt（下面从 emoji.txt 筛出常用的）；emoji.txt 留全，表情面板的搜索还读它（EmojiSearch）。
         File(root, "opencc/emoji.json").writeText("""
             {
-              "name": "Chinese to Emoji (CyIME: emoji only)",
-              "segmentation": { "type": "mmseg", "dict": { "type": "text", "file": "emoji.txt" } },
-              "conversion_chain": [ { "dict": { "type": "text", "file": "emoji.txt" } } ]
+              "name": "Chinese to Emoji (CyIME: common emoji only)",
+              "segmentation": { "type": "mmseg", "dict": { "type": "text", "file": "cyime_emoji.txt" } },
+              "conversion_chain": [ { "dict": { "type": "text", "file": "cyime_emoji.txt" } } ]
             }
         """.trimIndent() + "\n")
         val emojiTable = File(root, "opencc/emoji.txt")
@@ -166,6 +169,37 @@ val prepareChineseDictionaries by tasks.registering {
             if (kept.size < 2) null else line.substring(0, tab + 1) + kept.joinToString(" ")
         }.joinToString("\n", postfix = "\n"))
         check(droppedSymbols in 1..100) { "Upstream emoji table changed: $droppedSymbols non-emoji values" }
+        // 候选里只出常用表情：按 Unicode 公开的表情使用频率（data/emoji_frequency_unicode.tsv）统一定门槛，
+        // 只留第 0–10 档（中位数以上）；肤色、性别、男女职业合并到同一表情上。emoji.txt 留全给表情面板搜索。
+        val usageGroup = HashMap<String, Int>()
+        emojiFrequency.readLines().filter { it.isNotBlank() && !it.startsWith("#") }.forEach { line ->
+            val (group, emoji) = line.split('\t')
+            usageGroup.putIfAbsent(emoji.replace("\uFE0F", ""), group.toInt())
+        }
+        check(usageGroup.size == 1467 && usageGroup["\uD83D\uDE02"] == 0) { "Emoji frequency table changed" }
+        val genderSuffix = Regex("\u200D[\u2640\u2642]")
+        fun usage(emoji: String): Int? {
+            val plain = emoji.replace("\uFE0F", "").replace("\uFE0E", "")
+            val toneless = plain.codePoints().filter { it !in 0x1F3FB..0x1F3FF }.toArray()
+            val untoned = String(toneless, 0, toneless.size)
+            val neutral = untoned.replace(genderSuffix, "")
+            return listOf(
+                plain,
+                untoned,
+                neutral,
+                neutral.replace("\uD83D\uDC68", "\uD83D\uDC69"),
+                neutral.replace("\uD83E\uDDD1", "\uD83D\uDC69"),
+            ).firstNotNullOfOrNull { usageGroup[it] }
+        }
+        var commonRows = 0
+        File(root, "opencc/cyime_emoji.txt").writeText(emojiTable.readLines().mapNotNull { line ->
+            val tab = line.indexOf('\t')
+            if (tab < 0) return@mapNotNull null
+            val values = line.substring(tab + 1).split(' ')
+            val common = values.drop(1).filter { emoji -> usage(emoji)?.let { it <= 10 } == true }
+            if (common.isEmpty()) null else line.substring(0, tab + 1) + (values.take(1) + common).joinToString(" ")
+        }.also { commonRows = it.size }.joinToString("\n", postfix = "\n"))
+        check(commonRows in 1500..4000) { "Common emoji table changed: $commonRows rows" }
         fun reweight(name: String, table: File) {
             val estimated = java.util.zip.GZIPInputStream(table.inputStream()).bufferedReader().useLines { lines ->
                 lines.associate { line -> line.substringBeforeLast('\t') to line.substringAfterLast('\t') }
@@ -907,9 +941,11 @@ val prepareChineseDictionaries by tasks.registering {
             // choice overturned by a fixed rule, Rime's weight the largest of them. 6457 clauses, this alone: 45 fixed,
             // 16 broken; with sixteen sentences 141 / 47.
             "  ngram_sentence_start: false\n  rescore_rime_weight: 0.15\n  ngram_eos_weight: 0\n  ngram_user_weight: 0.3\n" +
+            "  learned_evidence_prior: 3000\n  learned_code_prior: 10\n  learned_evidence_share: 0.5\n" +
             // 2026-12-04 停顿后让词组模型自己再拼句（991ccf21d），2026-12-11 接入树注意力 KV 神经重排（92728fdc9）：只在停顿后算一次，每键候选与耗时不变。
             "  model_sentences: 16\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n  reading_table: cyime_readings\n" +
             "  sentence_model: t9_rerank\n  sentence_weight: 2.05\n  sentence_margin: 1.15\n  sentence_min_syllables: 4\n  sentence_max_candidates: 24\n  sentence_use_context: true\n" +
+            "  pause_eos_weight: 1\n" +
             // tail_correction_margin: a slip in the last syllable (nihso 你好, jintisn 今天, xiexir 谢谢) leads the typed
             // abbreviations when the corrected sentence beats them by this margin (ln units; ln 20 like the other typo gates).
             // 11-11 tablet: the typed readings 你受 / 近体是你 / 歇息人 came first. To be swept on the computer (0 = off).
@@ -1197,11 +1233,13 @@ val prepareChineseDictionaries by tasks.registering {
                     "  menu_sentences: 2\n  menu_sentence_margin: 1.8\n  menu_prefixes: 3\n" +
                     "  model_sentences: 16\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n" +
                     "  sentence_model: t9_rerank\n  sentence_weight: 2.05\n  sentence_margin: 1.15\n  sentence_min_syllables: 4\n  sentence_max_candidates: 24\n  sentence_use_context: true\n" +
+                    "  pause_eos_weight: 1\n" +
                     "  joint_requires_ngram: true\n  source_budget: 16\n  pool_budget: 16\n" +
                     "  dictionary_beam: 64\n  sentence_beam: 8\n  result_budget: 12\n" +
                     "  spelling_penalty: 0\n  word_penalty: 8.0\n  whole_input_phrases: 16\n" +
                     "  prefer_user_entries: true\n  ngram_user_weight: 0.3\n  ngram_dictionary_prior: 0.02\n" +
-                    "  reading_table: cyime_readings\n"
+                    "  reading_table: cyime_readings\n" +
+                    "  learned_evidence_prior: 3000\n  learned_code_prior: 10\n  learned_evidence_share: 0.5\n"
             })
         // Double pinyin after a pause (2026-11-16): one key left out, a key pressed twice, two keys swapped. A helper
         // prism spells every two-key code those ways as well; it is read only after a pause, and candidate_policy.cc
@@ -1220,9 +1258,23 @@ val prepareChineseDictionaries by tasks.registering {
             "translator:\n  dictionary: rime_ice\n  prism: $pauseId\n  enable_user_dict: false\n  enable_correction: true\n" +
             "speller:\n  alphabet: zyxwvutsrqponmlkjihgfedcba\n  delimiter: \" '\"\n  algebra:\n" + flypyAlgebra +
             listOf("\$1", "\$2", "\$1\$1\$2", "\$1\$2\$2", "\$2\$1").joinToString("") { "    - fuzz/^([a-z])([a-z])\$/$it/\n" })
+        // uU 部件拆字索引：按单个读音算拼写规则（cyime_algebra_by_part），重建不再耗时。
+        val radicalId = "cyime_radical_double_pinyin_flypy"
+        check(File(root, "radical_pinyin.schema.yaml").readText().contains("\nalgebra_double_pinyin_flypy:\n")) {
+            "Upstream radical_pinyin flypy algebra changed"
+        }
+        File(root, "$radicalId.schema.yaml").writeText(
+            "schema:\n  schema_id: $radicalId\n  name: 双拼部件拆字索引\n  version: '1'\n" +
+            "translator:\n  dictionary: radical_pinyin\n  prism: $radicalId\n  enable_user_dict: false\n" +
+            "speller:\n  alphabet: zyxwvutsrqponmlkjihgfedcba\n  delimiter: \" '\"\n" +
+            "  cyime_algebra_by_part: \"'\"\n" +
+            "  algebra:\n    __include: radical_pinyin.schema:/algebra_double_pinyin_flypy\n")
+        val radicalLookup = "radical_lookup:\n  tag: radical_lookup\n  dictionary: radical_pinyin\n"
+        check(doublePinyin.readText().split(radicalLookup).size == 2) { "Upstream double_pinyin_flypy radical_lookup changed" }
+        doublePinyin.writeText(doublePinyin.readText().replace(radicalLookup, radicalLookup + "  prism: $radicalId\n"))
         check(doublePinyin.readText().split("  dependencies:\n").size == 2) { "Upstream double_pinyin_flypy dependencies changed" }
-        doublePinyin.writeText(doublePinyin.readText().replace("  dependencies:\n", "  dependencies:\n    - $pauseId\n    - $flypyCnEnDict\n") +
-            "\ncyime_omission_schema: $pauseId\n\ncyime_pause_correction:\n  margin: 3.0\n  max_keys: 24\n")
+        doublePinyin.writeText(doublePinyin.readText().replace("  dependencies:\n", "  dependencies:\n    - $pauseId\n    - $radicalId\n    - $flypyCnEnDict\n") +
+            "\ncyime_omission_schema: $pauseId\n\ncyime_pause_correction:\n  margin: 3.0\n  max_keys: 80\n")
         // 14-key full pinyin after a pause (2026-11-20, 九键14键纠错方案 A): 14 keys had no correction at all. The input
         // is merged keys (QETUOADGJZCB, l and m alone), so this prism spells every syllable with merged keys only and
         // adds it with one key left out, one key pressed twice and two keys typed in the wrong order, inside one

@@ -29,7 +29,9 @@ class EmailSuffixesTest {
     @Test
     fun typedPartKeepsOnlyMatchingSuffixes() {
         assertEquals(listOf("gmail.com"), EmailSuffixes.suggestions("abc@g"))
-        assertEquals(listOf("163.com", "126.com"), EmailSuffixes.suggestions("abc@1"))
+        assertEquals(listOf("163.com", "126.com", "139.com"), EmailSuffixes.suggestions("abc@1"))
+        assertEquals(listOf("vip.qq.com"), EmailSuffixes.suggestions("abc@v"))
+        assertEquals(listOf("yahoo.com", "yeah.net"), EmailSuffixes.suggestions("abc@y"))
         assertEquals(listOf("hotmail.com"), EmailSuffixes.suggestions("abc@HO"))
         assertEquals(emptyList<String>(), EmailSuffixes.suggestions("abc@company"))
         // 打完了就不再给。

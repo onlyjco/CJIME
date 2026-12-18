@@ -230,6 +230,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         val profile = ui.inputProfile
         // 双拼 26 键（11-16）停一下后也补：少打一个键、同一个键多按一下、两个键打反。
         val doublePinyin = profile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN
+        val zhuyin = profile.scheme == com.kingzcheung.xime.settings.InputScheme.ZHUYIN
         val encoding = com.kingzcheung.xime.settings.InputEncodingResolver.resolve(profile, ui.currentSchemaId)
         val exactLetterLayout = encoding.protocol == com.kingzcheung.xime.settings.InputEncodingProtocol.EXACT_LETTERS
         // 内置 14 键全拼与 14 键双拼均挂载了停顿整句补算与 t9_rerank 神经重排；自建异构合并键不误套固定 14 键白名单。
@@ -237,10 +238,12 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             encoding.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
         if (ascii || !service.isChineseMode || !state.isComposing || state.hasPrevPage ||
             profile.language != InputLanguage.CHINESE ||
-            (profile.scheme != com.kingzcheung.xime.settings.InputScheme.PINYIN && !doublePinyin) ||
-            (!exactLetterLayout && !merged14) ||
+            (profile.scheme != com.kingzcheung.xime.settings.InputScheme.PINYIN && !doublePinyin && !zhuyin) ||
+            (!exactLetterLayout && !merged14 && !zhuyin) ||
             profile.mode != com.kingzcheung.xime.settings.InputMode.KEYBOARD ||
-            state.inputText.length !in 4..80 || !pauseInputLetters(state.inputText, encoding, allowSeparator = doublePinyin)) return
+            state.inputText.length !in 4..80 ||
+            (!zhuyin && !pauseInputLetters(state.inputText, encoding, allowSeparator = doublePinyin)) ||
+            (zhuyin && !ZhuyinKeys.isPauseRefinableInput(state.inputText))) return
         // 26 键全拼/双拼与内置 14 键全拼/双拼均配置了停顿整句补算（t9/model_sentences_on_pause）与树注意力重排（t9/sentence_model），
         // 即使关闭纠错开关仍需触发停顿补算（底层若未安装模型或无规则会直接零开销返回）。
         val length = state.inputText.length
@@ -1001,7 +1004,91 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 service.rimeEngine.setUserConfigBool("var/option/$name", value)
             }
         }
+        if (syncDirectAuxTable()) changed = true
         return changed
+    }
+
+    private data class DirectAuxKey(
+        val schemaId: String,
+        val auxSchemaId: String,
+        val localStamp: Long,
+        val fullPinyin: Boolean,
+        val mergedGroups: List<String>,
+    )
+
+    @Volatile
+    private var lastDirectAuxKey: DirectAuxKey? = null
+
+    /**
+     * 按当前方案与开关同步句中直接辅助码表到 Rime（`cyime_aux_auto`）。
+     * 内置码表（自然码、小鹤、首右 2.0、首右 Plus）与用户导入的自定义码表走同一条链路。
+     */
+    internal fun syncDirectAuxTable(
+        schemaId: String = service.rimeEngine.getCurrentSchema().ifEmpty { service.uiState.value.currentSchemaId },
+    ): Boolean {
+        if (!RimeEngine.isInitialized()) return false
+        val prefs = SettingsPreferences.getPrefsPublic(service)
+        val doubleDirect = prefs.getBoolean(KeyboardInputPreferences.DOUBLE_PINYIN_DIRECT_AUX_KEY, false)
+        val fullDirect = prefs.getBoolean(KeyboardInputPreferences.FULL_PINYIN_DIRECT_AUX_KEY, false)
+        val aux = if (doubleDirect || fullDirect) com.kingzcheung.xime.settings.SpellingPatches.selectedAuxCode(service) else null
+        val nextKey = if (aux != null && schemaId.isNotEmpty()) {
+            val profile = com.kingzcheung.xime.settings.InputProfiles.describe(schemaId)
+            val isDoublePinyin = profile.scheme == InputScheme.DOUBLE_PINYIN &&
+                !com.kingzcheung.xime.settings.DoublePinyinSchemes.isT9(schemaId)
+            val isFullPinyin26 = profile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+                profile.scheme == InputScheme.PINYIN &&
+                profile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC
+            val rimeDir = SchemaManager.getRimeDir(service)
+            val localDict = java.io.File(rimeDir, "${aux.schemaId}.dict.yaml")
+            val stamp = if (localDict.isFile) (localDict.lastModified() * 31L + localDict.length()) else 0L
+            when {
+                isDoublePinyin && doubleDirect -> {
+                    val groups = when {
+                        com.kingzcheung.xime.settings.DoublePinyinSchemes.isK14(schemaId) ->
+                            com.kingzcheung.xime.rime.AuxCodeTables.K14_GROUPS
+                        else -> {
+                            val layoutId = com.kingzcheung.xime.settings.DoublePinyinScheme.splitLayoutVariant(schemaId)?.second
+                            if (layoutId != null) {
+                                runCatching { com.kingzcheung.xime.settings.CustomKeyboardLayouts.load(service) }
+                                    .getOrDefault(emptyList())
+                                    .firstOrNull { it.id == layoutId }
+                                    ?.mergedGroups
+                                    .orEmpty()
+                            } else emptyList()
+                        }
+                    }
+                    DirectAuxKey(schemaId, aux.schemaId, stamp, fullPinyin = false, mergedGroups = groups)
+                }
+                isFullPinyin26 && fullDirect -> {
+                    val hasMerged = if (com.kingzcheung.xime.settings.CustomKeyboardLayouts.isCustom(schemaId)) {
+                        runCatching { com.kingzcheung.xime.settings.CustomKeyboardLayouts.load(service) }
+                            .getOrDefault(emptyList())
+                            .firstOrNull { it.id == schemaId }
+                            ?.mergedGroups
+                            ?.isNotEmpty() == true
+                    } else false
+                    if (hasMerged) null else DirectAuxKey(schemaId, aux.schemaId, stamp, fullPinyin = true, mergedGroups = emptyList())
+                }
+                else -> null
+            }
+        } else null
+
+        if (nextKey == lastDirectAuxKey) return false
+        val tableBytes = if (nextKey == null) {
+            ByteArray(0)
+        } else {
+            runCatching {
+                com.kingzcheung.xime.rime.AuxCodeTables.directTable(
+                    context = service,
+                    shapeSchema = nextKey.auxSchemaId,
+                    groups = nextKey.mergedGroups,
+                    fullPinyin = nextKey.fullPinyin,
+                )
+            }.getOrElse { ByteArray(0) }
+        }
+        service.rimeEngine.setAuxAuto(tableBytes)
+        lastDirectAuxKey = if (nextKey != null && tableBytes.isNotEmpty()) nextKey else null
+        return true
     }
 
     /** 将方案选项状态写入 librime user.yaml（var/option/<name>）。 */

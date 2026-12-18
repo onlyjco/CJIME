@@ -848,7 +848,7 @@ internal fun rememberImeKeyboardCallbacks(
             },
             canEditEnglishWord = { word ->
                 com.kingzcheung.xime.settings.EnglishWordMemory.isEditableCandidate(word) &&
-                    (supportsEnglishMemorySchema(service.uiState.value.currentSchemaId) ||
+                    (supportsEnglishMemoryRecallSchema(service.uiState.value.currentSchemaId) ||
                         service.uiState.value.inputProfile.typesLettersDirectly)
             },
             onEditEnglishMemoryWord = { word -> service.openEnglishMemoryEdit(word) },

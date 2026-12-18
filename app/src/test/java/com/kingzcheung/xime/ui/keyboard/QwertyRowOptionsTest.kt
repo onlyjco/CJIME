@@ -55,12 +55,13 @@ class QwertyRowOptionsTest {
         // 默认关：任何布局都和以前一样。
         assertFalse(syllableSplitActive(false, ascii = false, profile = pinyin))
         assertTrue(syllableSplitActive(true, ascii = false, profile = pinyin))
-        // 14 键全拼、双拼 26/14 键同样有拼音音节。
-        for (id in listOf("pinyin_14jian", "double_pinyin_flypy", "double_pinyin_flypy_14jian"))
+        // 14 键全拼、双拼 26/14 键、仓颉/速成与五笔均支持以 ' 分隔编码连打。
+        for (id in listOf("pinyin_14jian", "double_pinyin_flypy", "double_pinyin_flypy_14jian", "cyime_cangjie", "cyime_quick", "wubi86"))
             assertTrue(id, syllableSplitActive(true, ascii = false, profile = InputProfiles.describe(id)))
-        // 英文状态、注音、仓颉、日文没有拼音音节：反例，开关开着也不加。
+        // 英文状态、注音、日文不支持此分词：反例，开关开着也不加。
         assertFalse(syllableSplitActive(true, ascii = true, profile = pinyin))
-        for (id in listOf("cyime_zhuyin", "cyime_cangjie", "japanese"))
+        assertFalse(syllableSplitActive(true, ascii = true, profile = InputProfiles.describe("cyime_cangjie")))
+        for (id in listOf("cyime_zhuyin", "japanese"))
             assertFalse(id, syllableSplitActive(true, ascii = false, profile = InputProfiles.describe(id)))
     }
 

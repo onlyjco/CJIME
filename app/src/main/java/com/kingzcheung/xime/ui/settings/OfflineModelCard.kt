@@ -140,6 +140,7 @@ private fun SpeechPipeline(language: InputLanguage, mode: String, ready: Set<Str
     val chinese = language == InputLanguage.CHINESE
     val primary = SpeechModelSelection.primary(mode)
     val senseVoiceAlone = primary == SpeechModelCatalog.SENSEVOICE
+    val fireRedAlone = primary == SpeechModelCatalog.FIRERED_ASR2
     val divider = @Composable { HorizontalDivider(Modifier.padding(horizontal = 16.dp),
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f)) }
     Row(Modifier.fillMaxWidth().testTag("speech-language:${language.id}").clickable(onClick = onPick)
@@ -164,8 +165,15 @@ private fun SpeechPipeline(language: InputLanguage, mode: String, ready: Set<Str
         // 没得选时也写出来，整条流程一眼看全。
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text("说完后：不再校正", style = MaterialTheme.typography.bodyLarge)
-            Text(if (senseVoiceAlone) "SenseVoice 停顿出的字就是定稿" else "${language.displayName}没有二次校正",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                when {
+                    senseVoiceAlone -> "SenseVoice 停顿出的字就是定稿"
+                    fireRedAlone -> "FireRedASR2 停顿出的字就是定稿（支持普通话、英文及 20 多种方言）"
+                    else -> "${language.displayName}没有二次校正"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         return
     }
@@ -232,6 +240,7 @@ private fun SpeechPipeline(language: InputLanguage, mode: String, ready: Set<Str
 internal fun speechModelTiming(id: String): String = when (id) {
     SpeechModelCatalog.PARAFORMER -> "边说边出字 (226 MB)"
     SpeechModelCatalog.SENSEVOICE -> "停顿后才出字 (228 MB)"
+    SpeechModelCatalog.FIRERED_ASR2 -> "20+ 方言增强 / 停顿出字 (740 MB，建议大内存)"
     SpeechModelCatalog.ZIPFORMER -> "边说边出字 (133 MB)"
     else -> speechModelFacts(id)
 }
@@ -302,6 +311,7 @@ private fun SpeechModelChoice(language: InputLanguage, id: String, checked: Bool
 internal fun speechModelFacts(id: String): String = when (id) {
     SpeechModelCatalog.PARAFORMER -> "中英 / 边说边出字 / 226 MB"
     SpeechModelCatalog.SENSEVOICE -> "中英日粤韩 / 停顿出字 / 228 MB"
+    SpeechModelCatalog.FIRERED_ASR2 -> "普通话/英文/20+ 方言 / 停顿出字 / 740 MB (建议大内存)"
     SpeechModelCatalog.ZIPFORMER -> "中文 / 边说边出字 / 133 MB"
     SpeechModelCatalog.XASR -> "中英 / 说完整句定稿 / 136 MB"
     else -> ""

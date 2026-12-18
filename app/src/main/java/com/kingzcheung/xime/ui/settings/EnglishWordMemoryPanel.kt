@@ -164,7 +164,7 @@ internal fun EnglishWordMemoryPanel(
                         }
                     }
                     Text(
-                        text = message ?: "仅列出个人自造词与自定义大小写词（${EnglishWordMemory.FILE_NAME}，当前 ${words.size} 条）；内置英文词会自动记频排前，可在「查词」中核对收录。",
+                        text = message ?: "仅列出个人自造词与自定义大小写词（${EnglishWordMemory.FILE_NAME}，当前 ${words.size} 条）。26 键手打英文后按回车（3 字母纯小写打 2 次）自动记住；此处词条在 26 键、九键、14 键与英文模式下通用，候选栏长按可改大小写或删除。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

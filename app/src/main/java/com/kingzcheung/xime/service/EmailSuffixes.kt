@@ -16,6 +16,7 @@ internal object EmailSuffixes {
     val DOMAINS = listOf(
         "qq.com", "163.com", "gmail.com", "126.com", "outlook.com",
         "foxmail.com", "icloud.com", "hotmail.com", "sina.com", "yahoo.com",
+        "vip.qq.com", "139.com", "yeah.net", "aliyun.com", "sohu.com",
     )
 
     // @（中文符号面板给全角 ＠）+ 已经打了的一段后缀，都在光标前的最后；空打 @ 或中文后打 @ 同样给后缀。

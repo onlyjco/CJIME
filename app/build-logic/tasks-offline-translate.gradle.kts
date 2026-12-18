@@ -11,9 +11,9 @@ import java.security.MessageDigest
 // <dir>/libcytranslate-<hash8>-<abi>.so, with <dir> from -Pcyime.translateLibDir, CYIME_TRANSLATE_LIB_DIR or
 // .codex-artifacts/offline-translate/libs. Otherwise it is downloaded from Release `models` / ModelScope.
 // Empty map = no library yet: the APK builds without it (offline translation unsupported everywhere).
+// 仅打包正式发布架构 arm64-v8a；库已托管在 app/prebuilt/offline-translate/arm64-v8a/libcytranslate.so，不依赖外部网络下载。
 val offlineTranslateLibraryHashes = mapOf<String, String>(
-    "arm64-v8a" to "fbc9172835c1d860f146685d1e77b79e11cc2e4f2aa6c027a9e8023c88a23f55",
-    "x86_64" to "78f1b569ce0d59628a4482059dc4b8cb1714ae86bbb50ecf9833110ec3286ae4",
+    "arm64-v8a" to "a95f931495a5e87e5af29b04b7fbee09ce7fce2231c5c1e86c2363b3a99eb252",
 )
 val offlineTranslateLibraryRoot = layout.buildDirectory.dir("generated/translate-jniLibs")
 fun offlineTranslateSha256(file: File): String {
@@ -47,18 +47,31 @@ val prepareOfflineTranslateLibraries by tasks.registering {
     inputs.property("checksums", offlineTranslateLibraryHashes)
     val targetRoot = offlineTranslateLibraryRoot.get().asFile
     val libraries = offlineTranslateLibraryHashes.mapValues { (abi, _) -> File(targetRoot, "$abi/libcytranslate.so") }
-    val localDirs = listOfNotNull(providers.gradleProperty("cyime.translateLibDir").orNull,
-        providers.environmentVariable("CYIME_TRANSLATE_LIB_DIR").orNull).map { File(it) } +
+    val localDirs = listOf(rootProject.file("app/prebuilt/offline-translate")) +
+        listOfNotNull(providers.gradleProperty("cyime.translateLibDir").orNull,
+            providers.environmentVariable("CYIME_TRANSLATE_LIB_DIR").orNull).map { File(it) } +
         rootProject.file(".codex-artifacts/offline-translate/libs")
+    val manualLibraries = offlineTranslateLibraryHashes.mapValues { (abi, _) -> file("src/main/jniLibs/$abi/libcytranslate.so") }
     outputs.dir(targetRoot)
     outputs.upToDateWhen {
-        offlineTranslateLibraryHashes.all { (abi, hash) -> libraries.getValue(abi).let { it.isFile && offlineTranslateSha256(it) == hash } }
+        offlineTranslateLibraryHashes.all { (abi, hash) ->
+            val manual = manualLibraries.getValue(abi)
+            val generated = libraries.getValue(abi)
+            if (manual.isFile && offlineTranslateSha256(manual) == hash) !generated.exists()
+            else generated.isFile && offlineTranslateSha256(generated) == hash
+        }
     }
     doLast {
         // A library no longer listed (ABI dropped, map emptied) must not stay in the APK.
         targetRoot.listFiles()?.filter { it.isDirectory && it.name !in offlineTranslateLibraryHashes }?.forEach { it.deleteRecursively() }
         offlineTranslateLibraryHashes.forEach { (abi, hash) ->
             val target = libraries.getValue(abi)
+            val manual = manualLibraries.getValue(abi)
+            if (manual.isFile && offlineTranslateSha256(manual) == hash) {
+                if (target.exists()) target.delete()
+                logger.lifecycle("Using verified src/main/jniLibs/$abi/libcytranslate.so (skipping duplicate generated copy)")
+                return@forEach
+            }
             if (target.isFile && offlineTranslateSha256(target) == hash) return@forEach
             target.parentFile.mkdirs()
             val name = "libcytranslate-${hash.take(8)}-$abi.so"
@@ -78,8 +91,13 @@ val prepareOfflineTranslateLibraries by tasks.registering {
                         offlineTranslateSha256(pending) == hash
                 }
                 if (!fetched) {
-                    // Building from source without the prebuilt library: the APK is still usable, only offline
-                    // translation reports itself unsupported on this ABI (GitHub #377).
+                    if (abi == "arm64-v8a") {
+                        throw GradleException(
+                            "Required offline translation library missing or checksum mismatch: $abi ($name). " +
+                                "Expected app/prebuilt/offline-translate/$abi/libcytranslate.so with sha256=$hash."
+                        )
+                    }
+                    // x86_64 仅用于本机模拟器调试，缺失时不阻断 arm64-v8a 正式包构建。
                     logger.warn("offline translation library $abi unavailable ($name); building without downloading for $abi")
                     return@forEach
                 }

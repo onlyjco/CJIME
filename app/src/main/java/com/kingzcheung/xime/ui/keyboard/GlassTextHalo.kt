@@ -94,7 +94,7 @@ internal fun Modifier.glassTextHalo(halo: GlassTextHalo?, invalidationKey: Any? 
         keyState.value
         layer.record { this@drawWithContent.drawContent() }
         layer.renderEffect = effect
-        layer.alpha = halo.alpha
+        layer.alpha = (halo.alpha * GLASS_HALO_RENDER_ALPHA_SCALE).coerceIn(0f, GLASS_HALO_MAX_RENDER_ALPHA)
         drawLayer(layer)
         drawContent()
     }
@@ -117,10 +117,13 @@ private fun glassHaloEffect(color: Color, corePx: Float, softPx: Float): android
 internal const val GLASS_HALO_MASK_GAIN = 2f
 /** 选字门槛：选中高亮（主题色 20%）这类淡填充落在门槛下，不生晕。 */
 internal const val GLASS_HALO_MASK_THRESHOLD = 0.5f
-/** 第一次模糊后的取满倍数：一个词的笔画和字间空隙连成一整块。 */
-internal const val GLASS_HALO_CORE_GAIN = 10f
-/** 软边后的取满倍数：块的里面（字所在处）回到满浓度，只有外缘柔和过渡。 */
-internal const val GLASS_HALO_SPREAD_GAIN = 2f
+/** 第一次模糊后的取满倍数：适度收敛，避免字后糊成厚白团。 */
+internal const val GLASS_HALO_CORE_GAIN = 5.5f
+/** 软边后的取满倍数：收敛外扩光晕强度，减少过曝发虚感。 */
+internal const val GLASS_HALO_SPREAD_GAIN = 1.7f
+/** 渲染层透明度收敛比例与上限，防止纯白/纯黑强光晕抢戏。 */
+internal const val GLASS_HALO_RENDER_ALPHA_SCALE = 0.6f
+internal const val GLASS_HALO_MAX_RENDER_ALPHA = 0.55f
 
 /**
  * Android ColorMatrix（未预乘，0-255）。白晕时字比背景深：A' = g·(A − L) − t；

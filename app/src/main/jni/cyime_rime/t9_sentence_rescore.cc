@@ -17,7 +17,9 @@
 #include <unordered_set>
 #include <vector>
 
+#include <learned_evidence.h>
 #include <rime/dict/dictionary.h>
+#include <rime/dict/user_dictionary.h>
 #include <rime/gear/poet.h>
 #include <rime/gear/script_translator.h>
 #include <rime/gear/translator_commons.h>
@@ -968,7 +970,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
                         vector<std::pair<double, an<Sentence>>>* runners_up,
                         const deque<an<Sentence>>* built, double built_rime_weight, bool* stray_decided,
                         const vector<int>* built_fuzzy, double fuzzy_penalty, const string& left_context,
-                        double context_weight, const T9KvRescoreOptions* kv_opts) {
+                        double context_weight, const T9KvRescoreOptions* kv_opts, double eos_weight) {
   // translator/max_sentences gave the n-best to choose from; the menu keeps one sentence, as with
   // max_sentences: 1 (followed by Rime's best when that one is a correction).
   auto corrected = [&](const an<Sentence>& sentence) {
@@ -1242,11 +1244,12 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         }
       }
       double total = -std::numeric_limits<double>::infinity();
-      const int32_t eos_id = use_particle_eos ? ngram->Eos() : ::T9NgramModel::kUnseen;
+      const double effective_eos = std::max(use_particle_eos ? kParticleEosWeight : 0.0, eos_weight);
+      const int32_t eos_id = effective_eos > 0 ? ngram->Eos() : ::T9NgramModel::kUnseen;
       for (const State& s : states[n]) {
         double v = s.value;
-        if (use_particle_eos && eos_id != ::T9NgramModel::kUnseen && s.started) {
-          v += kParticleEosWeight * ngram->LogProb3(s.prev2, s.prev1, eos_id);
+        if (effective_eos > 0 && eos_id != ::T9NgramModel::kUnseen && s.started) {
+          v += effective_eos * ngram->LogProb3(s.prev2, s.prev1, eos_id);
         }
         total = log_add(total, v);
       }
@@ -1369,9 +1372,25 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       }
       return penalty;
     };
+    // CyIME (learned_evidence.h): a learned word's picks raised its dictionary weight by evidence_bonus.
+    const double learned_share = q.translator ? q.translator->learned_evidence_share() : 0.0;
+    const double learned_prior = q.translator && q.translator->user_dict()
+        ? q.translator->user_dict()->evidence_prior() : 0.0;
+    auto learned_bonus = [&](const Sentence& sentence) {
+      double bonus = 0;
+      if (learned_share > 0 && learned_prior > 0)
+        for (const auto& word : sentence.components()) {
+          if (!(word.evidence_bonus > 0)) continue;
+          const int32_t id = word_id(word.text);
+          if (id == ::T9NgramModel::kUnseen) continue;
+          bonus += cyime::LearnedTextBonus(word.evidence_bonus, word.evidence / learned_prior,
+                                           ngram->LogProb(::T9NgramModel::kUnseen, id));
+        }
+      return bonus;
+    };
     auto total = [&](const Sentence& sentence) {
       return score(sentence) + user_word_extra(sentence) + rime_weight * sentence.weight() -
-             effective_near_penalty(sentence);
+             effective_near_penalty(sentence) + learned_share * learned_bonus(sentence);
     };
     deque<an<Sentence>> pool;
     for (const auto& sentence : *sentences)
@@ -1540,8 +1559,9 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         const int min_c = std::max(4, kv_opts->min_syllables);
         if (nchars < min_c || nchars > 36) return false;
         if (nchars == 4 && s->components().size() < 2) return false;
-        return std::none_of(s->components().begin(), s->components().end(), [](const DictEntry& w) {
-          return w.commit_count > 0 || w.IsPredictiveMatch();
+        const bool learned_out = !(q.translator && q.translator->learned_evidence());
+        return std::none_of(s->components().begin(), s->components().end(), [&](const DictEntry& w) {
+          return (learned_out && w.commit_count > 0) || w.IsPredictiveMatch();
         });
       };
       if (kv_ok(incumbent) && std::isfinite(incumbent_score)) {
@@ -2075,16 +2095,22 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       vector<Eligible> eligible;
       constexpr double kSlipRunnerUpMinGain = 3.0;
       double best_alt_score = chosen_score + kSlipRunnerUpMinGain;
+      an<Sentence> kept_fix;
+      double kept_score = -std::numeric_limits<double>::infinity();
       for (const auto& sentence : *sentences) {
         if (!corrected(sentence)) continue;
         const std::ptrdiff_t sc = slips_of(sentence);
         const double raw_score = total(*sentence);
         const double value = raw_score - slip_margin * sc;
         if (value > chosen_score) eligible.push_back({value, sc, sentence});
+        if (value > kept_score) { kept_score = value; kept_fix = sentence; }
         if (sc == 1 && sentence->text() != chosen->text() && raw_score > best_alt_score) {
           best_alt_score = raw_score;
           slip_runner_up = sentence;
         }
+      }
+      if (!slip_runner_up && kept_fix && kept_fix->text() != chosen->text()) {
+        slip_runner_up = kept_fix;
       }
       if (!eligible.empty()) {
         std::stable_sort(eligible.begin(), eligible.end(),
@@ -2120,6 +2146,9 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       sentences->push_back(chosen);
       if (fuzzy_choice && fuzzy_choice->text() != chosen->text() && fuzzy_choice->text() != near_choice->text())
         sentences->push_back(fuzzy_choice);
+      if (slip_runner_up && slip_runner_up->text() != chosen->text() && slip_runner_up->text() != near_choice->text() &&
+          (!fuzzy_choice || slip_runner_up->text() != fuzzy_choice->text()))
+        sentences->push_back(slip_runner_up);
       return;
     }
     sentences->clear();

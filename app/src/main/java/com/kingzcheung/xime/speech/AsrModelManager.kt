@@ -40,10 +40,19 @@ class AsrModelManager(private val context: Context) {
                 id = info.id,
                 name = SpeechModelSelection.displayName(info.id) ?: info.name,
                 description = info.description,
-                language = when (info.id) { SpeechModelCatalog.SENSEVOICE -> "auto"; SpeechModelCatalog.PARAFORMER -> "zh-en"; else -> "zh" },
+                language = when (info.id) {
+                    SpeechModelCatalog.SENSEVOICE -> "auto"
+                    SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.FIRERED_ASR2 -> "zh-en"
+                    else -> "zh"
+                },
                 size = version?.size ?: info.size,
                 downloadUrl = info.archiveUrl ?: "",
-                modelType = when (info.id) { SpeechModelCatalog.PARAFORMER -> "paraformer"; SpeechModelCatalog.SENSEVOICE -> "sensevoice"; else -> "transducer" },
+                modelType = when (info.id) {
+                    SpeechModelCatalog.PARAFORMER -> "paraformer"
+                    SpeechModelCatalog.SENSEVOICE -> "sensevoice"
+                    SpeechModelCatalog.FIRERED_ASR2 -> "firered_ctc"
+                    else -> "transducer"
+                },
                 files = fileNames,
                 encoderFile = "encoder.int8.onnx",
                 decoderFile = if (info.id == SpeechModelCatalog.PARAFORMER) "decoder.int8.onnx" else "decoder.onnx",
@@ -118,7 +127,7 @@ class AsrModelManager(private val context: Context) {
         if (firstId != null) return Selection(mode,
             getAsrModels().first { it.id == firstId }, dir(firstId), dir(SpeechModelCatalog.SENSEVOICE), languageId)
         val info = getAsrModels().firstOrNull { it.id == mode } ?: error("不支持的语音模型：$mode")
-        return if (info.modelType == "sensevoice") Selection(mode, null, null, dir(mode), languageId)
+        return if (info.modelType == "sensevoice" || info.modelType == "firered_ctc") Selection(mode, null, null, dir(mode), languageId)
         else Selection(mode, info, dir(mode), null, languageId)
     }
 

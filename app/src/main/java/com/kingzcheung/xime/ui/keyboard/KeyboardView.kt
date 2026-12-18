@@ -2461,8 +2461,8 @@ fun KeyboardView(
             val barIndices = if (!expandedDataMode || cs.showsCalculator) {
                 cs.candidates.indices.filter { !strokeActive || strokeTable!!.matches(cs.candidates[it], strokeCode) }
             } else emptyList()
-            // 释义模式只换显示用注释；点选仍按索引回到原候选数据（九键靠其中的拼音定位）。
-            val glossRevision = CandidateGlossary.revision
+            // 释义/辅助码模式只换显示用注释；点选仍按索引回到原候选数据（九键靠其中的拼音定位）。
+            val glossRevision = CandidateGlossary.revision * 31 + com.kingzcheung.xime.rime.AuxCodeComments.revision
             val glossChinese = CandidateGlossary.shouldUseChineseGloss(
                 isAsciiMode = state.isAsciiMode,
                 isRadicalLookupMode = state.isRadicalLookupMode,
@@ -2532,7 +2532,8 @@ fun KeyboardView(
                     val comments = liveGlide.candidates.map { it.comment }
                     val (shownTexts, shownComments) = when {
                         glossSwap -> CandidateGlossary.swapped(texts, comments)
-                        glossChinese -> texts to CandidateGlossary.annotate(texts, comments)
+                        glossChinese && CandidateGlossary.isLoaded -> texts to CandidateGlossary.annotate(texts, comments)
+                        glossChinese && com.kingzcheung.xime.rime.AuxCodeComments.isActive -> texts to com.kingzcheung.xime.rime.AuxCodeComments.annotate(texts, comments)
                         else -> texts to comments
                     }
                     CandidateBarState.ChineseCandidates(
@@ -2555,7 +2556,8 @@ fun KeyboardView(
                         else cs.candidateComments
                     val (shownTexts, shownComments) = when {
                         glossSwap -> CandidateGlossary.swapped(barTexts, barComments)
-                        glossChinese -> barTexts to CandidateGlossary.annotate(barTexts, barComments)
+                        glossChinese && CandidateGlossary.isLoaded -> barTexts to CandidateGlossary.annotate(barTexts, barComments)
+                        glossChinese && com.kingzcheung.xime.rime.AuxCodeComments.isActive -> barTexts to com.kingzcheung.xime.rime.AuxCodeComments.annotate(barTexts, barComments)
                         else -> barTexts to barComments
                     }
                     if (strokeActive && !cs.isComposing && cs.associationCandidates.isNotEmpty() && visibleAssociations.isEmpty())
@@ -2623,7 +2625,7 @@ fun KeyboardView(
                     }
                 }
             }
-            val correctionMarks = if (correctionVisible) allCorrectionMarks else emptyMap()
+            val correctionMarks = if (correctionVisible && !com.kingzcheung.xime.rime.AuxCodeComments.prefersOverCorrection) allCorrectionMarks else emptyMap()
             // 「显示自造词角标」关着时不画小铅笔，候选宽度也按没角标算；学习照常。
             val learnedMarkVisible = rememberLearnedMarkVisible()
             androidx.compose.runtime.CompositionLocalProvider(
@@ -3042,10 +3044,11 @@ fun KeyboardView(
                 // 左栏符号复刻当前键盘左栏：九键/笔画各自的可自定义 side_symbols
                 // （configVersion 参与重组，保证设置改动后刷新）；其余布局用默认快捷符号
                 val configVersion by KeysConfigHelper.configVersion.collectAsStateWithLifecycle()
-                val customRailSymbols = remember(configVersion, keyboardState) {
+                val railFullWidth = LocalKeyboardPunctuation.current?.full ?: true
+                val customRailSymbols = remember(configVersion, keyboardState, railFullWidth) {
                     when (keyboardState) {
-                        is KeyboardLayoutState.T9Pinyin -> KeysConfigHelper.getT9SideSymbols()
-                        is KeyboardLayoutState.Stroke -> KeysConfigHelper.getStrokeSideSymbols()
+                        is KeyboardLayoutState.T9Pinyin -> SideSymbolTarget.T9.defaults(railFullWidth)
+                        is KeyboardLayoutState.Stroke -> SideSymbolTarget.STROKE.defaults(railFullWidth)
                         else -> null
                     }
                 }
@@ -3089,14 +3092,18 @@ fun KeyboardView(
                     profile = state.inputProfile,
                     preeditText = cs.preeditText,
                 )
-                val expandedGlossRevision = CandidateGlossary.revision
+                val expandedGlossRevision = CandidateGlossary.revision * 31 + com.kingzcheung.xime.rime.AuxCodeComments.revision
                 val currentEntries = remember(allExpanded, singleCharFilter, visibleBarCandidates, glossExpanded, expandedGlossRevision, strokeCode, strokeTable, strokeActive) {
                     ExpandedCandidatePager.filterIndices(allExpanded, singleCharFilter).filter { gi ->
                         !strokeActive || strokeTable!!.matches(allExpanded[gi].text, strokeCode)
                     }.map { gi ->
                         val comment = allExpanded[gi].comment
-                        CandidateEntry(allExpanded[gi].text,
-                            if (glossExpanded) CandidateGlossary.annotate(allExpanded[gi].text, comment) else comment, gi)
+                        val displayComment = when {
+                            glossExpanded && CandidateGlossary.isLoaded -> CandidateGlossary.annotate(allExpanded[gi].text, comment)
+                            glossExpanded && com.kingzcheung.xime.rime.AuxCodeComments.isActive -> com.kingzcheung.xime.rime.AuxCodeComments.annotate(allExpanded[gi].text, comment)
+                            else -> comment
+                        }
+                        CandidateEntry(allExpanded[gi].text, displayComment, gi)
                     }.let { entries ->
                         // Exclude only the exact rendered prefix; preserve native selection indices.
                         remainingCandidates(entries, visibleBarCandidates)
@@ -4575,6 +4582,7 @@ private fun KeyboardStatusOverlays(
         }
         if (isDeploying) {
             val isError = deploymentMessage.contains("超时") || deploymentMessage.contains("失败")
+            val autoRetrying = deploymentMessage.contains("自动重试") || deploymentMessage.contains("自动校验修复")
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -4611,8 +4619,8 @@ private fun KeyboardStatusOverlays(
                     if (isError) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "正在自动处理，未就绪前无法输入",
-                            color = keyTextColor.copy(alpha = 0.5f),
+                            text = if (autoRetrying) "正在自动处理，未就绪前无法输入" else "自动恢复未成功，可点下方「重新启动输入法」或先切换其他输入法",
+                            color = keyTextColor.copy(alpha = 0.65f),
                             style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
                         )
@@ -4625,6 +4633,14 @@ private fun KeyboardStatusOverlays(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (isError && !autoRetrying) {
+                            TextButton(
+                                onClick = { android.os.Process.killProcess(android.os.Process.myPid()) },
+                                modifier = Modifier.testTag("deploy-restart"),
+                            ) {
+                                Text("重新启动输入法", color = keyTextColor)
+                            }
+                        }
                         TextButton(onClick = { onSwitchKeyboard?.invoke() }) {
                             Text("切换输入法", color = keyTextColor)
                         }

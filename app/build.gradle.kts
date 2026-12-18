@@ -101,8 +101,8 @@ android {
         // 按发布批次定号：兼容修复升 PATCH，兼容功能升 MINOR 并归零 PATCH。
         // 不兼容变更升 MAJOR；日常编辑不逐次升号。完整规则见 docs/packaging.md。
         // versionCode 是独立递增的交付序号；同批普通版与内置版共用。
-        versionCode = 9
-        versionName = "V2.0"
+        versionCode = 10
+        versionName = "V2.1"
 
 
         // Isolated Compose rendering on a local x86 emulator; ordinary device tests keep the full app.
@@ -218,6 +218,7 @@ android {
             // The Java OCR binding contributes an identical copy plus onnxruntime4j_jni.
             pickFirsts.add("**/libonnxruntime.so")
             pickFirsts.add("**/libc++_shared.so")
+            pickFirsts.add("**/libcytranslate.so")
         }
     }
     // 九键长句重排已停用（t9_pinyin.schema.yaml），两种包都不再带这个模型；源文件只留给电脑回放对照。
@@ -225,6 +226,10 @@ android {
     androidResources.ignoreAssetsPatterns.add("t9_sentence.onnx")
     // 英文直输 Trie 运行时直接复用 rime_ice/cyime_english.dict.yaml 并缓存到 cacheDir，不再打包冗余的 english_trie.bin。
     androidResources.ignoreAssetsPatterns.add("english_trie.bin")
+    // 基础联想表构建期已预打包为定长二进制 association/lccc-base-v1.packed（tasks-word-association.gradle.kts），
+    // 运行时直读 packed 文件；跳过原始文本源表与补全标记文件，避免 APK 携带双份冗余（约省 2.4 MB），源文件保留供构建与单测使用。
+    androidResources.ignoreAssetsPatterns.add("lccc-base-v1.bin")
+    androidResources.ignoreAssetsPatterns.add("lccc-base-v1.completions.gz")
     // 语音引擎 libsherpa-onnx-jni.so（arm64 约 8.6 MB）：轻量版和语音模型一起下载（模型目录 speech-engine，
     // speech/SherpaLibrary.kt；sherpa 类里的加载调用在 tasks-speech.gradle.kts 改写），带模型的安装包照旧内置。
     if (providers.gradleProperty("bundleModels").orNull != "true")

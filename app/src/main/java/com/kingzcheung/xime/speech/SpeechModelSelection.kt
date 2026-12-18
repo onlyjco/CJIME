@@ -2,7 +2,7 @@ package com.kingzcheung.xime.speech
 
 /** One primary recognizer, optionally followed by SenseVoice. Existing stored IDs remain valid. */
 internal object SpeechModelSelection {
-    val primaryIds = listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.SENSEVOICE, SpeechModelCatalog.ZIPFORMER)
+    val primaryIds = listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.SENSEVOICE, SpeechModelCatalog.FIRERED_ASR2, SpeechModelCatalog.ZIPFORMER)
 
     /**
      * 语音页里能选的主模型。中文 Zipformer 2026-11-03 起不再提供（效果不如 SenseVoice / X-ASR，边说边出字已有 Paraformer）；
@@ -39,8 +39,8 @@ internal object SpeechModelSelection {
     fun withCorrection(mode: String, enabled: Boolean): String = when (val model = primary(mode)) {
         SpeechModelCatalog.ZIPFORMER -> if (enabled) SpeechModelCatalog.ZIPFORMER_TWO_PASS else model
         SpeechModelCatalog.PARAFORMER -> if (enabled) SpeechModelCatalog.TWO_PASS else model
-        // SenseVoice is a complete standalone choice and never corrects itself.
-        SpeechModelCatalog.SENSEVOICE -> model
+        // SenseVoice / FireRedASR2 are complete standalone offline models and never self-correct.
+        SpeechModelCatalog.SENSEVOICE, SpeechModelCatalog.FIRERED_ASR2 -> model
         else -> error("不支持的语音模型：$model")
     }
 
@@ -111,9 +111,10 @@ internal object SpeechModelSelection {
     }
 
     fun displayName(model: String): String? = when (model) {
-        SpeechModelCatalog.ZIPFORMER -> "Zipformer · 中文"
-        SpeechModelCatalog.PARAFORMER -> "Paraformer · 中英"
-        SpeechModelCatalog.SENSEVOICE -> "SenseVoice · 多语言"
+        SpeechModelCatalog.ZIPFORMER -> "Zipformer 中文"
+        SpeechModelCatalog.PARAFORMER -> "Paraformer 中英"
+        SpeechModelCatalog.SENSEVOICE -> "SenseVoice 多语言"
+        SpeechModelCatalog.FIRERED_ASR2 -> "FireRedASR2 方言增强"
         else -> null
     }
 }

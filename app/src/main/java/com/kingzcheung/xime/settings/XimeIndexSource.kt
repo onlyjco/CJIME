@@ -143,7 +143,10 @@ object XimeIndexSource {
     internal val RETIRED_PLUGIN_IDS = setOf(
         "online_asr", "typing_stats", "ai_translate", "ai_write", "kaomoji", "meme_bunny", "quick_send_demo",
         "funasr_asr", "tencent_asr", "volc_asr", "webdav_backup", "webdav_clipboard_sync", "ximed_sync",
-    ).mapTo(HashSet()) { "com.kingzcheung.xime.plugin.$it" }
+    ).mapTo(HashSet()) { "com.kingzcheung.xime.plugin.$it" } + setOf(
+        // 上游 CyIME 1.16.12 新增的录音转文字插件依赖宿主内置 Qwen3-ASR 0.6B 运行时，CJIME 未接入，不在插件市场展示。
+        "com.cyletix.cyime.plugin.transcribe",
+    )
 
     /** 已下架的插件；老包的 manifest 里也有只写短 id（如 ai_translate）的。 */
     internal fun isRetiredPlugin(pluginId: String): Boolean =

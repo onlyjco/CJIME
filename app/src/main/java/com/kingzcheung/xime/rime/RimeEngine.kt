@@ -599,6 +599,9 @@ class RimeEngine {
     /** Called on the serial input executor; stateless per-key tap spatial evidence for the next query. */
     internal fun setTapSpatial(encoded: String) = locked { nativeSetTapSpatial(encoded) }
 
+    /** 直接辅助码表（空数组表示关闭），由引擎通过 cyime_aux_auto 复用。 */
+    internal fun setAuxAuto(table: ByteArray) = locked { nativeSetAuxAuto(table) }
+
     fun getProcessResult(processed: Boolean): RimeProcessResult {
         if (!isInitialized) return RimeProcessResult(false, "", "", "", emptyArray(), false, false, false)
         // 必须持 rimeLock：nativeGetProcessResult 内部 RimeGetContext → Menu::Prepare
@@ -1208,7 +1211,14 @@ class RimeEngine {
 
     /** 每段 Rime 上屏文字只从原生层取出一次，在这里记下；没有上屏时不动。 */
     private fun noteCommit(text: String) {
-        if (text.isNotEmpty()) rejectedCommit.committed(text, learned = !learningOff)
+        if (text.isEmpty()) return
+        rejectedCommit.committed(text, learned = !learningOff)
+        // 手选上屏了挪下去的整句：回到原位。无痕模式不写盘。
+        if (!learningOff && userDataDir.isNotEmpty()) {
+            runCatching {
+                com.kingzcheung.xime.settings.SentenceBlockList.unblockCommitted(java.io.File(userDataDir), text)
+            }
+        }
     }
 
     fun getOption(option: String): Boolean = tryLocked(false) {
@@ -1729,6 +1739,7 @@ class RimeEngine {
     private external fun nativeSetOption(option: String, value: Boolean)
     private external fun nativeSetNeighborMap(encoded: String)
     private external fun nativeSetTapSpatial(encoded: String)
+    private external fun nativeSetAuxAuto(table: ByteArray)
     private external fun nativeSetT9LeftContext(text: String?)
     private external fun nativeGetOption(option: String): Boolean
     private external fun nativeSwitchSchema(schemaId: String): Boolean
@@ -2068,6 +2079,7 @@ class RimeEngine {
         val actual = if (global) nativeGetCandidateBatch(index, 1).firstOrNull()?.firstOrNull()
             else nativeGetCandidates()?.getOrNull(index)
         if (actual != expectedText) return@locked ForgetOutcome(0, null)
+        val sentenceCode = composedSentenceCode(expectedText)
         val snapshot = runCatching {
             snapshotFile.parentFile?.mkdirs()
             snapshotFile.delete()
@@ -2076,6 +2088,7 @@ class RimeEngine {
             val english = listOf(
                 com.kingzcheung.xime.settings.EnglishWordMemory.FILE_NAME,
                 com.kingzcheung.xime.settings.EnglishWordMemory.DEMOTED_FILE_NAME,
+                com.kingzcheung.xime.settings.SentenceBlockList.FILE_NAME,
             ).associateWith { name ->
                 java.io.File(dir, name).takeIf { it.isFile }?.readBytes()
             }
@@ -2089,9 +2102,33 @@ class RimeEngine {
                 pin,
             )
         }.getOrNull()
-        val result = nativeForgetCandidate(index, global)
-        if (result == 1 || result == 3) candidateRevision.incrementAndGet()
+        val rawResult = nativeForgetCandidate(index, global)
+        val result = if ((rawResult == 1 || rawResult == 2) && sentenceCode != null &&
+            com.kingzcheung.xime.settings.SentenceBlockList.block(java.io.File(userDataDir), sentenceCode, expectedText)
+        ) {
+            nativeRefreshComposition()
+            FORGET_SENTENCE_BLOCKED
+        } else {
+            rawResult
+        }
+        if (result == 1 || result == 3 || result == FORGET_SENTENCE_BLOCKED) candidateRevision.incrementAndGet()
         ForgetOutcome(result, snapshot.takeIf { result in UNDOABLE_FORGET_RESULTS })
+    }
+
+    /** [text] 是引擎前几个候选里现拼的整句时，它盖住的那段编码（去掉分隔符）；不是整句或对不上时 null。须在锁内调用。 */
+    private fun composedSentenceCode(text: String): String? {
+        if (userDataDir.isEmpty() || nativeIsAsciiMode()) return null
+        val input = nativeGetInput().orEmpty()
+        val row = nativeInspectCandidates(10).firstOrNull { candidateRow ->
+            if (candidateRow.getOrNull(0) != text) return@firstOrNull false
+            val componentCount = candidateRow.getOrNull(9).orEmpty().split(';').count { it.isNotEmpty() }
+            componentCount >= 2
+        } ?: return null
+        val start = row.getOrNull(5)?.toIntOrNull() ?: return null
+        val end = row.getOrNull(6)?.toIntOrNull() ?: return null
+        if (start !in 0..end || end > input.length) return null
+        return com.kingzcheung.xime.settings.SentenceBlockList.normalizeCode(input.substring(start, end))
+            .takeIf { it.isNotEmpty() }
     }
 
     /** 撤销刚才的长按删除：还原用户词库、英文记忆文件与固定位置，再重出候选。 */
@@ -2352,8 +2389,11 @@ internal inline fun backspaceComposition(
     return reread(result)
 }
 
-/** 忘掉后能撤销的结果：1 已忘掉仍有候选、3 已忘掉未再看到、4 英文词后移。 */
-internal val UNDOABLE_FORGET_RESULTS = setOf(1, 3, 4)
+/** 删的是现算整句：同一串编码不再把它排第一，手选一次或撤销就回到原位。 */
+internal const val FORGET_SENTENCE_BLOCKED = 5
+
+/** 忘掉后能撤销的结果：1 已忘掉仍有候选、3 已忘掉未再看到、4 英文词后移、5 整句不再首选。 */
+internal val UNDOABLE_FORGET_RESULTS = setOf(1, 3, 4, FORGET_SENTENCE_BLOCKED)
 
 /** 繁体输出时将九键学习/退格减学习的词条转回简体对齐底表词库（#698）。 */
 internal inline fun resolveLearnedText(text: String, learnAsSimplified: Boolean, simplify: (String) -> String): String =

@@ -20,3 +20,23 @@ internal fun narrowKeyboardLeavesEditorUncovered(
     if (!editorLeft.isFinite() || !editorRight.isFinite() || editorRight <= editorLeft) return false
     return editorRight <= cardLeft || editorLeft >= cardRight
 }
+
+/** 键盘窗口左右两边不算键盘的宽度（窗口坐标，像素）。 */
+internal data class ImeSideInsets(val left: Int, val right: Int) {
+    companion object {
+        val NONE = ImeSideInsets(0, 0)
+    }
+}
+
+/**
+ * 窄固定键盘：键盘窗口是整屏宽，卡片只占其中横向一段。
+ * 这里给出左右两边要让出去的宽度，键盘范围只剩 [coveredLeft]..[coveredRight] 那一段，
+ * 避免分屏另一边或旁边小窗被系统当成被键盘盖住而整页抬高。
+ */
+internal fun imeSideInsets(windowWidth: Int, coveredLeft: Int, coveredRight: Int, sidesFilled: Boolean): ImeSideInsets {
+    if (sidesFilled || windowWidth <= 0 || coveredRight <= coveredLeft) return ImeSideInsets.NONE
+    val left = coveredLeft.coerceIn(0, windowWidth)
+    val right = (windowWidth - coveredRight).coerceIn(0, windowWidth)
+    if (left + right >= windowWidth) return ImeSideInsets.NONE
+    return ImeSideInsets(left, right)
+}

@@ -177,7 +177,25 @@ data class DoublePinyinScheme(
         text = text.replace(FLYPY_CN_EN_DICT, cnEnDictName(id))
         // 停一下后的纠错索引按本方案的键位另有一份（[pauseSchema]），依赖和 cyime_omission_schema 都指过去。
         text = text.replace(pauseId(FLYPY.id), pauseId(id))
+        // uU 部件拆字的索引同样按本方案的键位另有一份（[radicalSchema]）。
+        text = text.replace(radicalId(FLYPY.id), radicalId(id))
+        // ing 在分号上的方案：uU 后面也认分号。
+        if (usesSemicolon) text = text.replace("radical_lookup: \"^uU[a-z]+\$\"", "radical_lookup: \"^uU[a-z;]+\$\"")
         return "$GENERATED_MARK$id\n$text"
+    }
+
+    /**
+     * uU 部件拆字的索引：按单个读音算拼写规则（[BY_PART]，jni/cyime_rime/algebra_by_part.cc），
+     * 重建速度快且与本方案键位完全对齐。
+     */
+    fun radicalSchema(): String {
+        require(this == FLYPY || valid())
+        val radical = radicalId(id)
+        val alphabet = "zyxwvutsrqponmlkjihgfedcba" + if (usesSemicolon) ";" else ""
+        return "$GENERATED_MARK$radical\nschema:\n  schema_id: $radical\n  name: 双拼部件拆字索引\n  version: '1'\n" +
+            "translator:\n  dictionary: radical_pinyin\n  prism: $radical\n  enable_user_dict: false\n" +
+            "speller:\n  alphabet: \"$alphabet\"\n  delimiter: \" '\"\n$BY_PART  algebra:\n" +
+            algebra().joinToString("") { "    - \"" + it.replace("\\", "\\\\").replace("\"", "\\\"") + "\"\n" }
     }
 
     /**
@@ -235,6 +253,11 @@ data class DoublePinyinScheme(
             |  - name: ascii_punct
             |    reset: 0
             |    states: [ 。，, ．， ]
+            |  - name: traditionalization
+            |    states: [ 简, 繁 ]
+            |  - name: emoji
+            |    reset: 0
+            |    states: [ 无表情, 表情 ]
             |
             |engine:
             |  processors:
@@ -260,6 +283,13 @@ data class DoublePinyinScheme(
             |  filters:
             |    - cyime_candidate_policy
             |    - t9_filter
+            |    - lua_filter@*cyime_en_memory
+            |    - cyime_datetime
+            |    - simplifier@emoji
+            |    - simplifier@cyime_symbols
+            |    - lua_filter@*cyime_greek_letters
+            |    - simplifier@traditionalize
+            |    - simplifier@traditionalize_user
             |    - uniquifier
             |
             |speller:
@@ -307,9 +337,32 @@ data class DoublePinyinScheme(
             |  enable_sentence: false
             |  enable_user_dict: true
             |  initial_quality: 0.2
+            |  exact_quality: 1.01
             |  comment_format: []
             |  digit_suffixes: false
             |  completion_limit: 3
+            |
+            |emoji:
+            |  option_name: emoji
+            |  opencc_config: emoji.json
+            |  inherit_comment: false
+            |
+            |cyime_symbols:
+            |  option_name: cyime_symbol_names
+            |  opencc_config: cyime_symbols.json
+            |  inherit_comment: false
+            |
+            |traditionalize:
+            |  option_name: traditionalization
+            |  opencc_config: cyime_s2tw.json
+            |  tips: none
+            |  excluded_types: [user_table]
+            |
+            |traditionalize_user:
+            |  option_name: traditionalization
+            |  opencc_config: cyime_s2tw_user.json
+            |  tips: none
+            |  excluded_types: [simplified]
             |""".trimMargin()
     }
 
@@ -517,6 +570,11 @@ data class DoublePinyinScheme(
         /** 停一下后的纠错索引（[pauseSchema]）：每个 26 键双拼方案一个，名字是这个前缀加方案 id。不是输入方式。 */
         const val PAUSE_PREFIX = "cyime_pause_"
         fun pauseId(id: String) = PAUSE_PREFIX + id
+        /** uU 部件拆字的索引（[radicalSchema]）：每个 26 键双拼方案一个，名字是这个前缀加方案 id。不是输入方式。 */
+        const val RADICAL_PREFIX = "cyime_radical_"
+        fun radicalId(id: String) = RADICAL_PREFIX + id
+        /** speller 里的一行：拼写规则按 ' 隔开的单个音节算。只有 CyIME 的引擎认得。 */
+        private const val BY_PART = "  cyime_algebra_by_part: \"'\"\n"
         /** 两键编码的另外五种读法：只留第一键、只留第二键、第一键多按一下、第二键多按一下、两键打反。 */
         private val PAUSE_RULES = listOf("\$1", "\$2", "\$1\$1\$2", "\$1\$2\$2", "\$2\$1").map { "fuzz/^([a-z])([a-z])\$/$it/" }
         const val T9_SUFFIX = "_t9"

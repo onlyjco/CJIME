@@ -49,13 +49,16 @@ internal fun resolveFrostedTextSurface(
     softBackingAvailable: Boolean = glassHaloSupported(),
     preserveTextColor: Boolean = false,
     preserveSelectedTextColor: Boolean = false,
+    allowTextHalo: Boolean = config.textHaloEnabled,
 ): FrostedTextSurface {
     val surface = background.copy(alpha = 1f)
     val highlight = accent.copy(alpha = 0.2f)
     val normalText = if (preserveTextColor) text.copy(alpha = 1f) else readableThemeText(text, surface)
     val activeText = if (preserveSelectedTextColor) selectedText.copy(alpha = 1f)
         else readableThemeText(selectedText, highlight.compositeOver(surface))
-    val halo = glassTextHalo(listOf(normalText, activeText), surface, config.normalized().backgroundOpacity)
+    val halo = if (allowTextHalo) {
+        glassTextHalo(listOf(normalText, activeText), surface, config.normalized().backgroundOpacity)
+    } else null
     // 贴字的细阴影会把字描出一圈毛边，看着廉价（用户 10-31）；字本来就清楚或有柔光托底时不画。
     val shadow = if (halo == null || softBackingAvailable) null
         else Shadow(color = glassHaloColor(normalText).copy(alpha = 0.8f), blurRadius = shadowRadiusPx)

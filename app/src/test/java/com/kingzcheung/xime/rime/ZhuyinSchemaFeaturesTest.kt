@@ -30,5 +30,11 @@ class ZhuyinSchemaFeaturesTest {
         val text = File("src/main/assets/rime_chinese/cyime_zhuyin.schema.yaml").readText()
         assertTrue(text.contains("\nemoji:\n  option_name: emoji\n  opencc_config: emoji.json\n"))
         assertTrue(text.contains("\ncyime_symbols:\n  option_name: cyime_symbol_names\n  opencc_config: cyime_symbols.json\n"))
+        assertTrue(text.contains("- abbrev/^([iuv]).+\$/\$1/"))
+        assertTrue(text.contains("- abbrev/^([iuv]).+([0-9])\$/\$1\$2/"))
+
+        val toneLua = File("src/main/assets/rime_chinese/lua/cyime_zhuyin_tone.lua").readText()
+        assertTrue("声调滤镜应按候选跨度 _end 分段刷新", toneLua.contains("cand._end") && toneLua.contains("flush_later"))
+        assertTrue("简体输出应覆盖一简多繁多音并集（含干/发/只/斗等）", toneLua.contains("SIMP_MULTI_TONES") && toneLua.contains("干"))
     }
 }

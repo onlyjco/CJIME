@@ -171,6 +171,82 @@ data class CandidatePageCallbacks(
     val onUndoClear: (() -> Unit)? = null,
 )
 
+internal data class CandidatePageVisibleRow(
+    val index: Int,
+    val offset: Int,
+    val size: Int,
+)
+
+internal sealed interface CandidatePageScrollTarget {
+    data class ToItem(val index: Int) : CandidatePageScrollTarget
+    data class ByPixels(val deltaPx: Float) : CandidatePageScrollTarget
+}
+
+/**
+ * 展开页按行对齐翻页目标：
+ * - 下一页：把底部被裁成半截的第一行完整滚到下一页顶部，避免两页都只看到半行；
+ *   底边已完整对齐时从下一行顶起；单条超长句高于整屏时按 85% 视口推进防止卡死。
+ * - 上一页：按当前完整可见行数整行回退并顶边对齐，顶部已有半行时将该行完整留进上一页。
+ */
+internal fun computeCandidatePageScrollTarget(
+    direction: Int,
+    visibleRows: List<CandidatePageVisibleRow>,
+    totalItemCount: Int,
+    viewportTopPx: Int,
+    viewportBottomPx: Int,
+): CandidatePageScrollTarget? {
+    if (direction == 0 || visibleRows.isEmpty() || viewportBottomPx <= viewportTopPx) return null
+    val contentHeight = (viewportBottomPx - viewportTopPx).coerceAtLeast(1)
+    val tolerancePx = 2
+    if (direction > 0) {
+        val firstClipped = visibleRows.firstOrNull { it.offset + it.size > viewportBottomPx + tolerancePx }
+        if (firstClipped != null) {
+            return if (firstClipped.offset > viewportTopPx + tolerancePx) {
+                CandidatePageScrollTarget.ToItem(firstClipped.index)
+            } else {
+                CandidatePageScrollTarget.ByPixels(contentHeight * 0.85f)
+            }
+        }
+        val nextIndex = visibleRows.last().index + 1
+        return if (nextIndex < totalItemCount) {
+            CandidatePageScrollTarget.ToItem(nextIndex)
+        } else {
+            CandidatePageScrollTarget.ByPixels(contentHeight.toFloat())
+        }
+    }
+
+    val first = visibleRows.first()
+    if (first.offset < viewportTopPx - tolerancePx && first.size > contentHeight) {
+        val hiddenTop = viewportTopPx - first.offset
+        return if (hiddenTop > contentHeight * 0.85f) {
+            CandidatePageScrollTarget.ByPixels(-contentHeight * 0.85f)
+        } else {
+            CandidatePageScrollTarget.ToItem(first.index)
+        }
+    }
+    if (first.index == 0) return CandidatePageScrollTarget.ToItem(0)
+    val fullRows = visibleRows.count {
+        it.offset >= viewportTopPx - tolerancePx && it.offset + it.size <= viewportBottomPx + tolerancePx
+    }
+    val topClipped = first.offset < viewportTopPx - tolerancePx
+    val step = if (topClipped) (fullRows - 1).coerceAtLeast(1) else fullRows.coerceAtLeast(1)
+    return CandidatePageScrollTarget.ToItem((first.index - step).coerceAtLeast(0))
+}
+
+/** 独占整行且估算宽度超出单行容量的超长折行候选，需要横分隔线明确条目边界。 */
+internal fun isWrappedLongCandidateRow(
+    row: List<CandidateEntry>,
+    showComments: Boolean,
+    rowWidthUnits: Float,
+): Boolean {
+    if (row.size != 1) return false
+    val entry = row[0]
+    val units = ExpandedCandidatePager.estimateItemUnits(
+        RimeCandidate(entry.text, if (showComments) entry.comment else "")
+    )
+    return units > rowWidthUnits
+}
+
 /** One horizontal gesture clears the filter once and never deletes underlying input. */
 internal fun strokeFilterDeleteDrag(clear: () -> Unit): DeleteDragSession {
     var cleared = false
@@ -323,9 +399,23 @@ private fun CandidatePageContent(
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     val scrollScope = rememberCoroutineScope()
     fun scrollPage(direction: Int) {
-        val viewport = viewportHeightPx
-        if (viewport > 0) {
-            scrollScope.launch { listState.animateScrollBy(direction.toFloat() * viewport) }
+        val info = listState.layoutInfo
+        val visibleRows = info.visibleItemsInfo.map {
+            CandidatePageVisibleRow(index = it.index, offset = it.offset, size = it.size)
+        }
+        val viewportBottom = info.viewportEndOffset.takeIf { it > 0 } ?: viewportHeightPx
+        val target = computeCandidatePageScrollTarget(
+            direction = direction,
+            visibleRows = visibleRows,
+            totalItemCount = info.totalItemsCount,
+            viewportTopPx = 0,
+            viewportBottomPx = viewportBottom,
+        ) ?: return
+        scrollScope.launch {
+            when (target) {
+                is CandidatePageScrollTarget.ToItem -> listState.animateScrollToItem(target.index, 0)
+                is CandidatePageScrollTarget.ByPixels -> listState.animateScrollBy(target.deltaPx)
+            }
         }
     }
     // 硬件键盘 DPAD 上/下的翻页联动
@@ -333,11 +423,15 @@ private fun CandidatePageContent(
         pageScrollEvents?.collect { direction -> scrollPage(direction) }
     }
 
-    // 与候选栏同一规则：玻璃太薄时候选字垫反色光晕（侧栏键帽本身已够清楚，不生晕）。
+    // 与候选栏同一规则：玻璃太薄时候选字垫反色光晕（有自定义背景图或用户关闭光晕时不画）。
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
-    val halo = remember(glass, state.backgroundColor, state.textColor) {
-        if (glass.enabled) glassTextHalo(listOf(state.textColor), state.backgroundColor.copy(alpha = 1f),
-            glass.normalized().backgroundOpacity) else null
+    val hasCustomBackgroundImage = com.kingzcheung.xime.ui.theme.LocalSharedKeyboardBackdrop.current?.image != null ||
+        com.kingzcheung.xime.ui.theme.LocalKeyboardGif.current != null
+    val halo = remember(glass, state.backgroundColor, state.textColor, hasCustomBackgroundImage) {
+        if (glass.enabled && glass.textHaloEnabled && !hasCustomBackgroundImage) {
+            glassTextHalo(listOf(state.textColor), state.backgroundColor.copy(alpha = 1f),
+                glass.normalized().backgroundOpacity)
+        } else null
     }
     val surface = modifier.fillMaxSize()
     Column((if (paintBackground) surface.keyboardPanelBackground(state.backgroundColor) else surface).glassTextHalo(halo)) {
@@ -376,11 +470,13 @@ private fun CandidatePageContent(
                 baseTextColor = state.textColor,
                 isDarkTheme = state.backgroundColor.luminance() < 0.5f,
             )
-            val candidateRows = remember(state.candidates, rowWidthUnits, showComments) {
+            val (candidateRows, wrappedLongRows) = remember(state.candidates, rowWidthUnits, showComments) {
                 // Only layout measurements omit annotations; selection keeps the original entry.
                 val all = state.candidates.map { RimeCandidate(it.text, if (showComments) it.comment else "") }
-                ExpandedCandidatePager.flowRows(all.indices.toList(), all, rowWidthUnits)
+                val rows = ExpandedCandidatePager.flowRows(all.indices.toList(), all, rowWidthUnits)
                     .map { row -> row.map { state.candidates[it] } }
+                val wrapped = rows.map { row -> isWrappedLongCandidateRow(row, showComments, rowWidthUnits) }
+                rows to wrapped
             }
             val approxRowHeightDp = (candidateTextSize * density.fontScale * 1.25f + 16f).coerceAtLeast(32f)
             val estimatedAssocRows = if (state.associationCandidates.isEmpty()) 0
@@ -563,25 +659,40 @@ private fun CandidatePageContent(
                             // Reflow changes row membership; do not reuse a cached row by its first word alone.
                             key = { _, row -> row.joinToString(",") { it.globalIndex.toString() } },
                             contentType = { _, _ -> "candidateRow" }
-                        ) { _, row ->
-                            // 估算只负责惰性分组；最终按真实文字宽度分配空间，长短词不会等分挤压。
-                            FlexRow(Modifier.fillMaxWidth(), horizontalSpacing = 6.dp, verticalSpacing = 0.dp) {
-                                row.forEachIndexed { colIndex, entry ->
-                                    if (colIndex > 0) FlexRowDivider(dividerColor)
-                                    val diffIndices = if (diffHighlightVisible && entry.globalIndex > 0) {
-                                        alternativeSentenceDiffIndices(entry.text, primaryCandidateText)
-                                    } else emptyList()
-                                    CandidatePageItem(
-                                        entry = entry,
-                                        textSizeSp = candidateTextSize,
-                                        showComment = showComments,
-                                        onClick = { callbacks.onCandidateSelect(entry) },
-                                        onLongClick = { callbacks.onCandidateLongPress?.invoke(entry) },
-                                        textColor = state.textColor,
-                                        diffIndices = diffIndices,
-                                        diffAccentColor = diffAccentColor,
-                                        modifier = Modifier.testTag("expanded-candidate:${entry.globalIndex}")
+                        ) { rowIndex, row ->
+                            val showTopDivider = rowIndex > 0 &&
+                                (wrappedLongRows.getOrElse(rowIndex) { false } ||
+                                    wrappedLongRows.getOrElse(rowIndex - 1) { false })
+                            Column(Modifier.fillMaxWidth()) {
+                                if (showTopDivider) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp)
+                                            .height(1.dp)
+                                            .background(dividerColor)
+                                            .testTag("expanded-long-candidate-divider:$rowIndex")
                                     )
+                                }
+                                // 估算只负责惰性分组；最终按真实文字宽度分配空间，长短词不会等分挤压。
+                                FlexRow(Modifier.fillMaxWidth(), horizontalSpacing = 6.dp, verticalSpacing = 0.dp) {
+                                    row.forEachIndexed { colIndex, entry ->
+                                        if (colIndex > 0) FlexRowDivider(dividerColor)
+                                        val diffIndices = if (diffHighlightVisible && entry.globalIndex > 0) {
+                                            alternativeSentenceDiffIndices(entry.text, primaryCandidateText)
+                                        } else emptyList()
+                                        CandidatePageItem(
+                                            entry = entry,
+                                            textSizeSp = candidateTextSize,
+                                            showComment = showComments,
+                                            onClick = { callbacks.onCandidateSelect(entry) },
+                                            onLongClick = { callbacks.onCandidateLongPress?.invoke(entry) },
+                                            textColor = state.textColor,
+                                            diffIndices = diffIndices,
+                                            diffAccentColor = diffAccentColor,
+                                            modifier = Modifier.testTag("expanded-candidate:${entry.globalIndex}")
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -237,14 +237,17 @@ private fun CandidateCancelContent(show: Boolean) {
     }
 }
 
-/** 候选注释内容：拼音／编码，或中英释义。 */
+/** 候选注释内容：拼音／编码、中英释义或辅助码。 */
 @Composable
 internal fun CandidateCommentContentIllustration(content: com.kingzcheung.xime.settings.CandidateCommentContent) {
     val hint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-    val gloss = content == com.kingzcheung.xime.settings.CandidateCommentContent.GLOSS
+    val items = when (content) {
+        com.kingzcheung.xime.settings.CandidateCommentContent.GLOSS -> listOf("你好" to " hello", "apple" to " 苹果")
+        com.kingzcheung.xime.settings.CandidateCommentContent.AUX_CODE -> listOf("好" to " nz", "我" to " pd")
+        com.kingzcheung.xime.settings.CandidateCommentContent.PINYIN -> listOf("你好" to " nǐ hǎo", "苹果" to " píng guǒ")
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-        listOf(if (gloss) "你好" to " hello" else "你好" to " nǐ hǎo",
-            if (gloss) "apple" to " 苹果" else "苹果" to " píng guǒ").forEachIndexed { index, (word, note) ->
+        items.forEachIndexed { index, (word, note) ->
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surface)
                 .padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.Bottom) {
                 androidx.compose.material3.Text(word, fontSize = 13.sp, maxLines = 1, fontWeight = if (index == 0) FontWeight.Medium else null,

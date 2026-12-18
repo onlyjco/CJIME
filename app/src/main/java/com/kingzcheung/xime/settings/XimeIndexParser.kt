@@ -114,9 +114,9 @@ object XimeIndexParser {
         )
     }
 
-    /** 取版本号的数值核心 major.minor.patch（忽略 -beta/+build 后缀，缺位补 0）；无法解析返回 null。 */
+    /** 取版本号的数值核心 major.minor.patch（忽略前导 v/V 与 -beta/+build 后缀，缺位补 0）；无法解析返回 null。 */
     private fun numericCore(v: String): List<Int>? {
-        val core = v.trim().takeWhile { it != '-' && it != '+' }
+        val core = v.trim().removePrefix("v").removePrefix("V").takeWhile { it != '-' && it != '+' }
         if (core.isEmpty()) return null
         val parts = core.split('.').map { it.toIntOrNull() ?: return null }
         return (parts + listOf(0, 0, 0)).take(3)

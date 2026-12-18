@@ -47,11 +47,18 @@ internal fun spacePunctuationKeys(comma: Boolean, period: Boolean, fullWidth: Bo
 internal const val SYLLABLE_SEPARATOR = "'"
 
 /**
- * 拼音分词（含「Shift 键分词」与中文组码中输入半角 '）只管中文全拼、双拼：英文、日文、注音、仓颉等没有拼音音节，照旧。
+ * 组码分词（含「Shift 键分词」与中文组码中输入半角 '）：
+ * 支持中文全拼、双拼（editablePinyin）以及以 ' 为分词符的仓颉/速成与五笔方案；
+ * 英文、日文、注音等不适用。
  */
 internal fun syllableSplitActive(setting: Boolean, ascii: Boolean, profile: com.kingzcheung.xime.settings.InputProfile): Boolean =
     setting && !ascii && profile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
-        profile.capabilities.editablePinyin
+        (profile.capabilities.editablePinyin ||
+            profile.scheme in setOf(
+                com.kingzcheung.xime.settings.InputScheme.CANGJIE,
+                com.kingzcheung.xime.settings.InputScheme.WUBI,
+                com.kingzcheung.xime.settings.InputScheme.WUBI_PINYIN,
+            ))
 
 /**
  * 英文（含中文键盘的英文状态）和西、德、法、意语也用「Shift 键分词」开关：

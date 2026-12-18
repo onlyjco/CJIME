@@ -51,6 +51,8 @@ engine:
   # 与 26 键、九键同一套候选规则：长按删掉的候选不再出现（cyime_candidate_policy）。
   filters:
     - cyime_candidate_policy
+    # 个人英文词库（cyime_en_memory.txt）按 14 键合并码/精确字母召回与前缀补全，见 lua/cyime_en_memory.lua。
+    - lua_filter@*cyime_en_memory
     # 时间、日期、星期后面接当前时间和日期（设置 › 语言与方案 › 中文输出，默认关）。
     - cyime_datetime
     - simplifier@emoji
@@ -240,6 +242,7 @@ t9:
   sentence_min_syllables: 4
   sentence_max_candidates: 24
   sentence_use_context: true
+  pause_eos_weight: 1
   joint_requires_ngram: true
   source_budget: 16
   pool_budget: 16
@@ -251,5 +254,8 @@ t9:
   whole_input_phrases: 16
   prefer_user_entries: true
   ngram_user_weight: 0.3
+  learned_evidence_prior: 3000
+  learned_code_prior: 10
+  learned_evidence_share: 0.5
   ngram_dictionary_prior: 0.02
   reading_table: cyime_readings

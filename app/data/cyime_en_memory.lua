@@ -17,9 +17,54 @@ local FILE = "/cyime_en_memory.txt"
 local FREQ_FILE = "/cyime_en_memory_freq.txt"
 local DEMOTED_FILE = "/cyime_en_demoted.txt"
 local MAX_PREFIX = 2
+local MAX_ENCODED_EXACT = 2
 -- Same limit and compaction as EnglishWordMemory.kt: past twice the limit the file is rewritten with the
 -- latest spelling of each word, the newest MAX_WORDS kept.
 local MAX_WORDS = 2000
+
+local T9_MAP = {
+    a = "2", b = "2", c = "2", d = "3", e = "3", f = "3", g = "4", h = "4", i = "4",
+    j = "5", k = "5", l = "5", m = "6", n = "6", o = "6", p = "7", q = "7", r = "7", s = "7",
+    t = "8", u = "8", v = "8", w = "9", x = "9", y = "9", z = "9",
+    ["0"] = "0", ["1"] = "1", ["2"] = "2", ["3"] = "3", ["4"] = "4",
+    ["5"] = "5", ["6"] = "6", ["7"] = "7", ["8"] = "8", ["9"] = "9",
+}
+
+local K14_MAP = {
+    q = "Q", w = "Q", e = "E", r = "E", t = "T", y = "T", u = "U", i = "U", o = "O", p = "O",
+    a = "A", s = "A", d = "D", f = "D", g = "G", h = "G", j = "J", k = "J", l = "l",
+    z = "Z", x = "Z", c = "C", v = "C", b = "B", n = "B", m = "m",
+}
+
+local function schema_mode(schema_id)
+    if not schema_id then return "qwerty" end
+    if schema_id == "t9_pinyin" or schema_id:sub(-3) == "_t9" then return "t9" end
+    if schema_id == "pinyin_14jian" or schema_id:sub(-7) == "_14jian" then return "k14" end
+    return "qwerty"
+end
+
+local function match_encoded_prefix(word, code, mode)
+    if #word < #code then return false end
+    local wl = word:lower()
+    if mode == "t9" then
+        for i = 1, #code do
+            if T9_MAP[wl:sub(i, i)] ~= code:sub(i, i) then return false end
+        end
+        return true
+    elseif mode == "k14" then
+        for i = 1, #code do
+            local cc = code:sub(i, i)
+            local wc = wl:sub(i, i)
+            if cc >= "a" and cc <= "z" then
+                if wc ~= cc then return false end
+            else
+                if K14_MAP[wc] ~= cc then return false end
+            end
+        end
+        return true
+    end
+    return false
+end
 
 local cache = { key = nil, words = {} }
 local freq_cache = { key = nil, counts = {}, order = {} }
@@ -209,10 +254,24 @@ local function has_word_ignore_case(word)
 end
 
 local function init(env)
+    local mode = schema_mode(env.engine.schema and env.engine.schema.schema_id)
     env.commit_connection = env.engine.context.commit_notifier:connect(function(ctx)
         -- 全局无痕/私密会话不得改写任何永久偏好（包括撤销降权），必须在最前面拦截。
         if ctx:get_option("_cyime_incognito") then return end
         local text, input = ctx:get_commit_text(), ctx.input
+        if mode ~= "qwerty" then
+            -- 九键 / 14 键再次选到被降权的内置英文词时恢复原位（个人大写变体不顺带撤销内置小写词降权）。
+            if text:match("^%a+$") and not (text:find("%u") and has_exact_word(text)) then
+                undemote(text)
+            end
+            -- 九键 / 14 键点选个人记忆里的英文词后刷新顺位与频次，越用越靠前。
+            if #text >= 2 and #text <= 52 and text:match("^%a+%d*$") and #input >= 2 and
+                has_exact_word(text) and match_encoded_prefix(text, input, mode) then
+                remember(text)
+                bump_freq(text)
+            end
+            return
+        end
         -- 删过的内置小写词再选它就回到原位；但选个人记忆里带大写的变体（如 Gemini）
         -- 不顺带撤销内置小写词（如 gemini）的降权。
         if text:match("^%a+$") and not (text:find("%u") and has_exact_word(text)) then
@@ -243,7 +302,131 @@ local function fini(env)
     if env.commit_connection then env.commit_connection:disconnect() end
 end
 
+local function emit_remembered_encoded(input, env, yield, mode)
+    local ctx = env.engine.context
+    if ctx:get_option("cyime_english_candidates_off") then
+        for cand in input:iter() do yield(cand) end
+        return
+    end
+    local comp = ctx.composition
+    local seg = comp and not comp:empty() and comp:back() or nil
+    if seg and seg.start > 0 then
+        for cand in input:iter() do yield(cand) end
+        return
+    end
+    local code = ctx.input
+    local valid = (mode == "t9" and #code >= 2 and #code <= 40 and code:match("^[2-9][0-9]*$") ~= nil) or
+        (mode == "k14" and #code >= 2 and #code <= 40 and code:match("^[a-zQETUOADGJZCB]+$") ~= nil)
+    if not valid then
+        for cand in input:iter() do yield(cand) end
+        return
+    end
+    local words = load_words()
+    if #words == 0 then
+        for cand in input:iter() do yield(cand) end
+        return
+    end
+    local exacts, prefixes, seen = {}, {}, {}
+    for i = #words, 1, -1 do
+        local w = words[i]
+        if not seen[w] and match_encoded_prefix(w, code, mode) then
+            seen[w] = true
+            if #w == #code then
+                if #exacts < MAX_ENCODED_EXACT then exacts[#exacts + 1] = w end
+            elseif #code >= 4 and #prefixes < MAX_PREFIX then
+                prefixes[#prefixes + 1] = w
+            end
+        end
+    end
+    if #exacts == 0 and #prefixes == 0 then
+        for cand in input:iter() do yield(cand) end
+        return
+    end
+
+    local freq = load_freq()
+    local head, rest_started = {}, false
+    local function emit_head()
+        local chinese_partial = (head[1] == nil) or ((head[1]._end or #code) < #code)
+        local chinese_sentence = head[1] ~= nil and head[1].type == "sentence"
+        local out, inserted = {}, {}
+        local function add(text)
+            if inserted[text] then return end
+            inserted[text] = true
+            out[#out + 1] = Candidate("cyime_en", 0, #code, text, "")
+        end
+        local slots = {}
+        local exact_slot = nil
+        if #exacts > 0 then
+            local exact_count = freq[exacts[1]:lower()] or 0
+            if #code >= 4 then
+                if exact_count >= 2 or chinese_partial or (exact_count >= 1 and chinese_sentence) then
+                    exact_slot = 1
+                elseif exact_count >= 1 then
+                    exact_slot = 2
+                else
+                    exact_slot = 5
+                end
+            else
+                if exact_count >= 5 then
+                    exact_slot = 2
+                else
+                    exact_slot = 5
+                end
+            end
+            slots[exact_slot] = exacts
+        end
+        if #prefixes > 0 then
+            local top_prefix_count = freq[prefixes[1]:lower()] or 0
+            local prefix_slot = top_prefix_count >= 3 and 4 or 7
+            if exact_slot and prefix_slot >= exact_slot and prefix_slot < exact_slot + #exacts then
+                prefix_slot = exact_slot + #exacts
+            end
+            slots[prefix_slot] = prefixes
+        end
+        local pos, i = 1, 1
+        while i <= #head or next(slots) do
+            if slots[pos] then
+                for _, text in ipairs(slots[pos]) do add(text) end
+                slots[pos] = nil
+            elseif i <= #head then
+                if not inserted[head[i].text] then out[#out + 1] = head[i] end
+                i = i + 1
+            else
+                local keys = {}
+                for k in pairs(slots) do keys[#keys + 1] = k end
+                table.sort(keys)
+                for _, k in ipairs(keys) do
+                    for _, text in ipairs(slots[k]) do add(text) end
+                    slots[k] = nil
+                end
+            end
+            pos = #out + 1
+        end
+        for _, cand in ipairs(out) do yield(cand) end
+        return inserted
+    end
+
+    local inserted
+    for cand in input:iter() do
+        if rest_started then
+            if not inserted[cand.text] then yield(cand) end
+        else
+            head[#head + 1] = cand
+            if #head >= 4 then
+                inserted = emit_head()
+                rest_started = true
+            end
+        end
+    end
+    if not rest_started then emit_head() end
+end
+
 local function remembered_order(input, env, yield)
+    local mode = schema_mode(env.engine.schema and env.engine.schema.schema_id)
+    if mode ~= "qwerty" then
+        emit_remembered_encoded(input, env, yield, mode)
+        return
+    end
     local code = env.engine.context.input
     if #code < 2 or #code > 40 or not code:match("^%a+$") then
         for cand in input:iter() do yield(cand) end
@@ -375,14 +558,21 @@ end
 -- Pushed-back dictionary English words (lowercase input only) wait until four other candidates have gone out; when
 -- the input itself is such a word (mean), its English completions (means, meaning) wait too, or one of them led.
 local function cyime_en_memory(input, env)
+    local schema_id = env.engine.schema and env.engine.schema.schema_id
+    local mode = schema_mode(schema_id)
     local code = env.engine.context.input
-    local demoted = (code:match("^%l+$") and env.engine.schema.schema_id ~= "cyime_english") and load_demoted() or nil
+    local check_demoted = schema_id ~= "cyime_english" and (
+        (mode == "qwerty" and code:match("^%l+$") ~= nil) or
+        (mode == "t9" and code:match("^[2-9][0-9]*$") ~= nil) or
+        (mode == "k14" and code:match("^[a-zQETUOADGJZCB]+$") ~= nil)
+    )
+    local demoted = check_demoted and load_demoted() or nil
     if not demoted or next(demoted) == nil then
         remembered_order(input, env, yield)
         return
     end
     local held, emitted = {}, 0
-    local typed_demoted = demoted[code] == true
+    local typed_demoted = mode == "qwerty" and demoted[code] == true
     local function emit(cand)
         -- 个人记忆注入的候选（type == "cyime_en"，例如个人大写 Gemini）不受内置词降权列表压制。
         local lower = cand.type ~= "cyime_en" and cand.text:match("^%a+$") and cand.text:lower()

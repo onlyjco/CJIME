@@ -681,6 +681,7 @@ object KeysConfigHelper {
         val symbolOverridesK14: Map<String, String> = emptyMap(),
         val symbolOverridesCustom: Map<String, Map<String, String>> = emptyMap(),
         val symbolOverridesSection: Map<String, Map<String, String>> = emptyMap(),
+        val symbolOverridesZhuyin: Map<String, String> = emptyMap(),
         val bottomPunctuationZh: Map<String, String> = emptyMap(),
         val bottomPunctuationEn: Map<String, String> = emptyMap(),
         val keyGestureConfigZhDefault: Map<String, KeyGestureConfig> = emptyMap(),
@@ -1194,6 +1195,7 @@ object KeysConfigHelper {
                 .filterKeys { it != InputLayout.MERGED14.id }
                 .mapValues { (sec, rows) -> SectionLayoutSymbols.load(context, sec, rows) }
                 .filterValues { it.isNotEmpty() }
+            val nextSymbolOverridesZhuyin = ZhuyinSwipeSymbols.load(context)
             val parsedSectionLayouts = parseSectionButtonLayouts(context, mergedRowsMap.keys)
             val nextPkgSchemaButtonLayouts = parsePackageButtonLayouts(pkgEntries)
             val nextPkgSchemaGestures = parsePackageSchemaGestures(pkgEntries)
@@ -1228,6 +1230,7 @@ object KeysConfigHelper {
                 symbolOverridesK14 = nextSymbolOverridesK14,
                 symbolOverridesCustom = nextSymbolOverridesCustom,
                 symbolOverridesSection = nextSymbolOverridesSection,
+                symbolOverridesZhuyin = nextSymbolOverridesZhuyin,
                 bottomPunctuationZh = nextBottomPunctuationZh,
                 bottomPunctuationEn = nextBottomPunctuationEn,
                 keyGestureConfigZhDefault = nextZhDefault,
@@ -2373,6 +2376,23 @@ object KeysConfigHelper {
         }
     }
 
+    internal fun zhuyinSymbolEditorValues(context: Context): Map<String, String> {
+        val snap = _snapshot
+        val overrides = ZhuyinSwipeSymbols.load(context)
+        val configured = snap.mergedGestureConfigs["zhuyin"].orEmpty()
+        return buildMap {
+            for (key in ZhuyinSwipeSymbols.keys) {
+                val gesture = ZhuyinSwipeSymbols.apply(key, configured[key], overrides)
+                val up = gesture?.swipeUp?.takeUnless { it.action == GestureAction.NONE }
+                    ?.let { it.value.ifEmpty { it.label } }.orEmpty()
+                val down = gesture?.swipeDown?.takeUnless { it.action == GestureAction.NONE }
+                    ?.let { it.value.ifEmpty { it.label } }.orEmpty()
+                put("up.$key", up)
+                put("down.$key", down)
+            }
+        }
+    }
+
     /**
      * 西班牙、德、法、俄、韩语键盘（[LetterLanguage]）长按字母总是弹出 á ä ß ё ㄲ 这些字母（打这些语言离不开），
      * 不受「长按弹出字母气泡」开关影响；返回长按选中后当作字母打进去的那些字母，其他键盘为空。
@@ -2484,6 +2504,10 @@ object KeysConfigHelper {
                 val symbols = MergedKeySymbols.apply(keys, owner, configured, overrides)
                 if (owner == normalized) symbols
                 else (config[normalized] ?: KeyGestureConfig()).copy(swipeUp = symbols?.swipeUp, swipeDown = symbols?.swipeDown)
+            }
+            LayoutKind.ZHUYIN -> {
+                if (englishKeyboard) config[normalized]
+                else ZhuyinSwipeSymbols.apply(key, config[normalized], snap.symbolOverridesZhuyin)
             }
             else -> config[normalized]
         }

@@ -404,8 +404,9 @@ private fun StrokeKeyboardContent(
     val inputActions = LocalKeyboardInputActions.current
     val commitSymbol = (if (customSymbols != null) inputActions.onCommitExactText else null)
         ?: inputActions.onCommitText ?: onKeyPress
+    val fullWidth = LocalKeyboardPunctuation.current?.full ?: true
     val strokeSideSymbols = customSymbols
-        ?: remember(configVersion) { KeysConfigHelper.getStrokeSideSymbols() }
+        ?: remember(configVersion, fullWidth) { SideSymbolTarget.STROKE.defaults(fullWidth) }
 
     // 符号面板统一阴影（与九键左栏候选面板同款样式）
     val density = LocalDensity.current
@@ -482,6 +483,8 @@ private fun StrokeKeyboardContent(
     val strokeSymbolHidden = customStyleForRail.isKeyHidden("symbol")
     val strokeNumberHidden = customStyleForRail.isKeyHidden("number")
     val strokeLanguageHidden = customStyleForRail.isKeyHidden("language")
+    val strokeNumberInLeftRail = strokeSymbolHidden && !strokeNumberHidden
+    val showStrokeBottomNumber = !strokeNumberHidden && !strokeNumberInLeftRail
 
     Row(
         modifier = Modifier.fillMaxSize(),
@@ -493,10 +496,11 @@ private fun StrokeKeyboardContent(
             verticalArrangement = Arrangement.Top
         ) {
             val railBorderless = railUnifiedOverlayImage == null && railSkinImage == null && railSkinBg != null && railSkinBg.alpha < 0.05f
+            val hasStrokeLeftModeKey = !strokeSymbolHidden || strokeNumberInLeftRail
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .weight(if (strokeSymbolHidden) 1f else NineGridFrame.SIDE_PANEL_ROWS)
+                    .weight(if (hasStrokeLeftModeKey) NineGridFrame.SIDE_PANEL_ROWS else 1f)
                     .padding(scaledKeyVisualPadding())
                     // 键缝动效：左栏不是键，按它不画；登记位置是为了线能绕着它走。
                     .then(keyGapLightSource(GapLightKind.NONE))
@@ -549,6 +553,14 @@ private fun StrokeKeyboardContent(
                     backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
                     modifier = Modifier.fillMaxWidth().weight(1f), onKeyPressDown = onKeyPressDown,
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                )
+            } else if (strokeNumberInLeftRail) {
+                KeyboardModeKey(
+                    slot = 2, onKeyPress = onKeyPress,
+                    backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
+                    modifier = Modifier.fillMaxWidth().weight(1f), onKeyPressDown = onKeyPressDown,
+                    shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                    allowMergedCtrlDrag = true,
                 )
             }
         }
@@ -616,7 +628,7 @@ private fun StrokeKeyboardContent(
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) {
                 val languageOnLeft = LocalKeyboardInputPreferences.current.languageKeyOnLeft
-                val spaceBonusWeight = (if (strokeNumberHidden) NineGridFrame.BOTTOM_MODE else 0f) +
+                val spaceBonusWeight = (if (!showStrokeBottomNumber) NineGridFrame.BOTTOM_MODE else 0f) +
                     (if (strokeLanguageHidden) NineGridFrame.BOTTOM_LANGUAGE else 0f)
                 @Composable
                 fun StrokeLanguageKey() {
@@ -631,7 +643,7 @@ private fun StrokeKeyboardContent(
                         )
                     }
                 }
-                if (!strokeNumberHidden) {
+                if (showStrokeBottomNumber) {
                     KeyboardModeKey(
                         slot = 2, onKeyPress = onKeyPress,
                         backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,

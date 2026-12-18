@@ -227,8 +227,55 @@ data class CustomKeyboardLayout(
                 "cyime_particle_shortcuts:/common\n  alphabet: $letters",
                 "cyime_particle_shortcuts:/common\n  alphabet: ${encodeParticleAlphabet(letters)}",
             )
+            englishSchemaId?.let { text = withLayoutEnglish(text, it) }
         }
         return text
+    }
+
+    /**
+     * 英文词（雾凇 melt_eng）在这个布局上的拼写表方案：合并键点按送大写代表字母（或旧版小写代表字母），
+     * 雾凇原生英文只认原字母，这里生成布局专属英文棱镜表让合并键也能正常匹配英文单词（如 helli -> hello）。
+     */
+    val englishSchemaId: String? get() = if (mergedGroups.isNotEmpty()) ENGLISH_PREFIX + id else null
+
+    /**
+     * 只给本布局编英文拼写表、不是输入方式的方案（同 melt_eng 列在依赖里）。
+     *
+     * 严禁对 `melt_eng`（10 万+ 英文长词）逐组叠加多条全局 `derive/` 规则（在 10～13 组并键布局上会产生
+     * 2^N 级组合爆炸导致部署期 OOM）。这里严格保持 O(1) 每词 2 条拼写：
+     * 1) 保留全小写精确拼写（供侧滑精确字母/外接键盘匹配）；
+     * 2) 仅派生 1 份全大写副本，再用单条 `xlit` 一次性映到本布局点按码（合并键→大写代表字母，单字母键→小写）。
+     */
+    fun englishSchema(): String? = englishSchemaId?.let { schemaId ->
+        val upperSrc = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        val mappedDst = ('a'..'z').joinToString("") { letter ->
+            val group = mergedGroups.firstOrNull { it.length > 1 && letter in it }
+            (group?.first()?.uppercaseChar() ?: letter).toString()
+        }
+        "# CyIME 生成：自建布局 ${JSONObject.quote(name)} 的英文词拼写表，改布局时重写，不要手改。\n" +
+            "schema:\n  schema_id: $schemaId\n  name: ${JSONObject.quote("$name English")}\n  version: \"1\"\n" +
+            "speller:\n  alphabet: zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA\n  delimiter: \" '\"\n" +
+            "  algebra:\n" +
+            "    - erase/[^a-zA-Z]/\n" +
+            "    - xform/^(.+)\$/\\L\$1/\n" +
+            "    - erase/^[a-z]\$/\n" +
+            "    - derive/^([a-z]+)\$/\\U\$1/\n" +
+            "    - xlit/$upperSrc/$mappedDst/\n" +
+            "translator:\n  dictionary: melt_eng\n  prism: $schemaId\n"
+    }
+
+    /** 主方案里的英文翻译器改查 [prism]，并把它列进依赖让部署编出来（不开启英文补全，只给拼全词）。 */
+    internal fun withLayoutEnglish(text: String, prism: String): String {
+        val section = Regex("(?ms)^melt_eng:[ \\t]*\\r?\\n.*?(?=^[a-zA-Z_][a-zA-Z_0-9]*:|\\z)")
+        val block = section.find(text) ?: return text
+        if (!Regex("(?m)^  dependencies:[ \\t]*\\r?\\n").containsMatchIn(text)) return text
+        val body = block.value.substringAfter('\n').replace(Regex("(?m)^  (?:prism|enable_completion):.*\\r?\\n"), "")
+        val rewired = text.replaceRange(
+            block.range,
+            "melt_eng:\n  prism: $prism\n  enable_completion: false\n$body",
+        )
+        if (Regex("(?m)^    - ${Regex.escape(prism)}[ \\t]*\\r?$").containsMatchIn(rewired)) return rewired
+        return rewired.replaceFirst(Regex("(?m)^  dependencies:[ \\t]*\\r?\\n"), "  dependencies:\n    - $prism\n")
     }
     /**
      * 雾凇「自动纠错」那段拼错的写法（hzi → zhi、shou 写成 hsou 再省成 hso）原来是 derive，和打对的同权。26 键上这些写法
@@ -275,6 +322,8 @@ data class CustomKeyboardLayout(
 
     companion object {
         const val EMPTY_SLOT = "_"
+        /** 自建合并键布局的英文拼写表方案名前缀（[englishSchemaId]），只给部署编表用，不在方案列表里。 */
+        const val ENGLISH_PREFIX = "cyime_layout_eng_"
         /** 雾凇方案「v u 转换」的最后一条；它后面到拼写器结束都是「自动纠错」的拼错写法。 */
         internal const val TYPO_RULES_AFTER = "- abbrev/^(.*[A-Z].*)\$/\\L\$1/"
         /** 单键可调的最窄/最宽格数；再宽会挤压同排其它键的可点区域。 */
@@ -337,6 +386,12 @@ object CustomKeyboardLayouts {
             .put("widths", JSONObject().apply { layout.widths.forEach { (key, width) -> put(key, width.toDouble()) } })) }
         writeAtomically(File(context.filesDir, "custom-keyboard-layouts.json"), array.toString())
     }
+    /** 布局的英文拼写表方案（[CustomKeyboardLayout.englishSchema]）；拆回没有合并键时删掉旧的。内容没变不重写。 */
+    private fun writeEnglishSchema(dir: File, layout: CustomKeyboardLayout) {
+        val file = File(dir, "${CustomKeyboardLayout.ENGLISH_PREFIX}${layout.id}.schema.yaml")
+        val text = layout.englishSchema() ?: run { file.delete(); return }
+        if (file.takeIf { it.isFile }?.readText() != text) writeAtomically(file, text)
+    }
     private fun writeAtomically(file: File, content: String) {
         val pending = File(file.parentFile, file.name + ".pending")
         try {
@@ -359,6 +414,7 @@ object CustomKeyboardLayouts {
             val schema = File(dir, "${layout.id}.schema.yaml")
             val previous = schema.takeIf { it.isFile }?.readText()
             try {
+                writeEnglishSchema(dir, layout)
                 writeAtomically(schema, layout.schema(base.readText()))
                 persist(context, updated)
             } catch (e: Exception) {
@@ -399,6 +455,7 @@ object CustomKeyboardLayouts {
             for (id in BuiltinLetterLayouts.ids + saved.keys) {
                 val file = File(dir, "$id.schema.yaml")
                 if (!file.isFile) continue
+                saved[id]?.takeIf { it.valid() }?.let { writeEnglishSchema(dir, it) }
                 val old = file.readText()
                 val updated = refreshedSchema(base, old, saved[id]) ?: continue
                 if (updated == old) continue
@@ -439,6 +496,7 @@ object CustomKeyboardLayouts {
             val previous = schema.takeIf { it.isFile }?.readText()
             // Remove only the schema we own; user dictionaries and learned data are retained.
             check(!schema.exists() || schema.delete()) { "无法删除布局配置" }
+            File(schema.parentFile, "${CustomKeyboardLayout.ENGLISH_PREFIX}$id.schema.yaml").delete()
             try { persist(context, old.filterNot { it.id == id }) }
             catch (e: Exception) { if (previous != null) writeAtomically(schema, previous); throw e }
             cached = old.filterNot { it.id == id }

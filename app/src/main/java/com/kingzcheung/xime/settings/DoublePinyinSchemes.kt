@@ -228,6 +228,7 @@ object DoublePinyinSchemes {
         if (scheme.ownLayout != null) {
             if (base.readText().contains(DoublePinyinScheme.pauseId(BASE)))
                 writeIfChanged(File(rimeDir, "${DoublePinyinScheme.pauseId(scheme.id)}.schema.yaml"), scheme.pauseSchema())
+            writeRadicalSchema(rimeDir, scheme, base.readText())
             writeIfChanged(File(rimeDir, "${scheme.id}.schema.yaml"), scheme.schema(base.readText()))
             val flypyTable = File(rimeDir, "en_dicts/cn_en_flypy.txt")
             if (flypyTable.isFile) writeIfChanged(File(rimeDir, "en_dicts/${DoublePinyinScheme.cnEnName(scheme.id)}.txt"),
@@ -240,6 +241,7 @@ object DoublePinyinSchemes {
             // 停顿纠错索引先写：方案文件里把它列为依赖，部署时得已经在。小鹤方案还没带这项（旧安装包的文件）时不写。
             if (base.readText().contains(DoublePinyinScheme.pauseId(BASE)))
                 writeIfChanged(File(rimeDir, "${DoublePinyinScheme.pauseId(scheme.id)}.schema.yaml"), scheme.pauseSchema())
+            writeRadicalSchema(rimeDir, scheme, base.readText())
             writeIfChanged(File(rimeDir, "${scheme.id}.schema.yaml"), scheme.schema(base.readText()))
             val base14 = File(rimeDir, "${DoublePinyinScheme.k14Id(BASE)}.schema.yaml")
             // 14 键、九键没有分号键：ing 在分号上的方案（微软双拼）把分号并到 L 键（DoublePinyinScheme.k14Schema、t9Schema）。
@@ -253,6 +255,13 @@ object DoublePinyinSchemes {
             writeCnEnDict(rimeDir, scheme)
         }
         writeIfChanged(File(rimeDir, "${DoublePinyinScheme.t9Id(scheme.id)}.schema.yaml"), scheme.t9Schema())
+    }
+
+    /** uU 拆字索引同停顿纠错索引：方案文件把它列为依赖，先写；小鹤方案还没带这项时不写。 */
+    private fun writeRadicalSchema(rimeDir: File, scheme: DoublePinyinScheme, base: String) {
+        if (base.contains(DoublePinyinScheme.radicalId(BASE))) {
+            writeIfChanged(File(rimeDir, "${DoublePinyinScheme.radicalId(scheme.id)}.schema.yaml"), scheme.radicalSchema())
+        }
     }
 
     /**
@@ -487,6 +496,7 @@ object DoublePinyinSchemes {
             File(rimeDir, "${DoublePinyinScheme.t9Id(id)}.schema.yaml").delete()
             File(rimeDir, "${DoublePinyinScheme.k14Id(id)}.schema.yaml").delete()
             File(rimeDir, "${DoublePinyinScheme.pauseId(id)}.schema.yaml").delete()
+            File(rimeDir, "${DoublePinyinScheme.radicalId(id)}.schema.yaml").delete()
             File(rimeDir, "en_dicts/${DoublePinyinScheme.cnEnName(id)}.txt").delete()
             File(rimeDir, "${DoublePinyinScheme.cnEnDictName(id)}.dict.yaml").delete()
             File(rimeDir, "${DoublePinyinScheme.cnEnDictName(id)}.schema.yaml").delete()

@@ -374,3 +374,11 @@
 你带着吧	ni dai zhe ba	297
 和好了吧	he hao le ba	201
 定酒店了吗	ding jiu dian le ma	285
+# 错词勘误：上游 ext.dict 误收「我傻时候」已加入 cyime_removed_fragments.txt 剔除，补齐高频口语「我/他/她啥时候」
+我啥时候	wo sha shi hou	1000
+他啥时候	ta sha shi hou	1000
+她啥时候	ta sha shi hou	800
+# 错词/规范词形勘误：补齐正音「消费券」「折价券」，按《第一批异形词整理表》提权规范词「厮打」（撕打 895 + 1）
+消费券	xiao fei quan	3000
+折价券	zhe jia quan	500
+厮打	si da	896

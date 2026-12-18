@@ -443,6 +443,7 @@ internal fun CandidateSettingsPanel(
                 onClick = {
                     SettingsPreferences.setCandidateCommentContent(context, CandidateCommentContent.PINYIN)
                     com.kingzcheung.xime.gloss.CandidateGlossary.prepare(context)
+                    com.kingzcheung.xime.rime.AuxCodeComments.prepare(context)
                 },
                 label = { Text("显示读音", maxLines = 1) },
             )
@@ -457,12 +458,33 @@ internal fun CandidateSettingsPanel(
                     }
                     SettingsPreferences.setCandidateCommentContent(context, CandidateCommentContent.GLOSS)
                     com.kingzcheung.xime.gloss.CandidateGlossary.prepare(context)
+                    com.kingzcheung.xime.rime.AuxCodeComments.prepare(context)
                 },
                 label = { Text("显示中英释义", maxLines = 1) },
+            )
+            SettingsChoiceChip(
+                selected = commentContent == CandidateCommentContent.AUX_CODE,
+                onClick = {
+                    if (commentMode == CandidateCommentMode.AUTO) {
+                        SettingsPreferences.setCandidateCommentMode(context, CandidateCommentMode.SHOW)
+                    }
+                    SettingsPreferences.setCandidateCommentContent(context, CandidateCommentContent.AUX_CODE)
+                    com.kingzcheung.xime.gloss.CandidateGlossary.prepare(context)
+                    com.kingzcheung.xime.rime.AuxCodeComments.prepare(context)
+                },
+                label = { Text("显示辅助码", maxLines = 1) },
             )
         }
         if (commentContent == CandidateCommentContent.GLOSS) {
             GlossDictionaryStatus(glossDownloadRequest)
+        } else if (commentContent == CandidateCommentContent.AUX_CODE &&
+            com.kingzcheung.xime.settings.SpellingPatches.selectedAuxCode(context) == null
+        ) {
+            Text(
+                text = "当前未选择辅助码表，将保留方案原注释；可在「语言与方案 › 双拼方案 › 辅助码」选择内置码表或导入外部 .txt 码表。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
         StudioSliderRow(
             title = "候选注释大小",
@@ -477,10 +499,13 @@ internal fun CandidateSettingsPanel(
             KeyCustomStyleStore.save(context, customStyle.withTypography { it.copy(commentTextScale = v) })
         }
         Text(
-            text = if (commentContent == CandidateCommentContent.GLOSS) {
-                "拼音显示英文释义（英文候选显示中文），手写与拆字自动显示读音，笔画保持原样。"
-            } else {
-                "拼音、手写与拆字均显示读音，笔画显示剩余笔画。"
+            text = when (commentContent) {
+                CandidateCommentContent.GLOSS ->
+                    "拼音显示英文释义（英文候选显示中文），手写与拆字自动显示读音，笔画保持原样。"
+                CandidateCommentContent.AUX_CODE ->
+                    "仅对 1～3 字纯汉字词显示所选辅助码（支持内置与导入码表，优先于纠错提示）；4 字以上长句不标，未选码表时保留方案原注释。"
+                CandidateCommentContent.PINYIN ->
+                    "拼音、手写与拆字均显示读音，笔画显示剩余笔画。"
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -766,6 +791,14 @@ internal fun SkinAndKeyLookPanel(
                 SettingsPreferences.setGlassLiquidStrength(context, level.id)
                 onThemeChanged()
             }
+        }
+        StudioSwitchRow(
+            "候选与图标防遮挡光晕",
+            "纯透明玻璃下为候选词与图标垫柔光托底；使用自定义背景图时自动关闭",
+            glassConfig.textHaloEnabled,
+        ) { enabled ->
+            FrostedGlassPreferences.saveProfiles(context, glassProfiles.withTextHaloEnabled(enabled))
+            onThemeChanged()
         }
         Row(
             modifier = Modifier

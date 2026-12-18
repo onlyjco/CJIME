@@ -18,6 +18,7 @@ class PluginAsrBackendAdapter(
     private val pluginBackend: AsrPluginBackend,
     private val capabilities: PluginCapabilities.SpeechCapabilities = PluginCapabilities.SpeechCapabilities(),
     private val localFallback: () -> AsrBackend? = { null },
+    private val hasLocalFallback: () -> Boolean = { false },
     private val onNotice: (String) -> Unit = {},
 ) : AsrBackend {
 
@@ -40,7 +41,9 @@ class PluginAsrBackendAdapter(
     private val audio = BoundedPcmFallbackBuffer(MAX_FALLBACK_AUDIO_BYTES)
     private val fallbackLock = Any()
     private var language = InputLanguage.CHINESE
+    @Volatile private var sessionActive = false
     @Volatile private var stopping = false
+    @Volatile private var midSessionFailure: String? = null
     @Volatile private var stopFailure: String? = null
     @Volatile private var finalDelivered = false
     @Volatile private var awaitingAsyncFinal = false
@@ -73,6 +76,12 @@ class PluginAsrBackendAdapter(
                     awaitingAsyncFinal = false
                     suppressNextErrorState = true
                     takeAudioLocked()
+                } else if (sessionActive && !finalDelivered && hasLocalFallback()) {
+                    // 流式插件在录音中途断网/连不上（如豆包 DNS 失败）：不打断当前说话，
+                    // 继续把录音留在本地缓存里，松手收尾时无缝交给本地离线模型补识别。
+                    if (midSessionFailure == null) midSessionFailure = message
+                    suppressNextErrorState = true
+                    return
                 } else {
                     null
                 }
@@ -113,14 +122,34 @@ class PluginAsrBackendAdapter(
     override fun start(): Boolean {
         language = InputLanguage.CHINESE
         resetSessionState()
-        return pluginBackend.start()
+        synchronized(fallbackLock) { sessionActive = true }
+        val started = pluginBackend.start()
+        if (!started && hasLocalFallback()) {
+            synchronized(fallbackLock) {
+                if (midSessionFailure == null) midSessionFailure = "连接失败"
+                suppressNextErrorState = true
+            }
+            return true
+        }
+        if (!started) synchronized(fallbackLock) { sessionActive = false }
+        return started
     }
 
     override fun start(language: InputLanguage): Boolean {
         if (!capabilities.anyLanguage) return super.start(language)
         this.language = language
         resetSessionState()
-        return pluginBackend.start(language.id)
+        synchronized(fallbackLock) { sessionActive = true }
+        val started = pluginBackend.start(language.id)
+        if (!started && hasLocalFallback()) {
+            synchronized(fallbackLock) {
+                if (midSessionFailure == null) midSessionFailure = "连接失败"
+                suppressNextErrorState = true
+            }
+            return true
+        }
+        if (!started) synchronized(fallbackLock) { sessionActive = false }
+        return started
     }
 
     override fun canContinueIn(language: InputLanguage): Boolean =
@@ -128,23 +157,32 @@ class PluginAsrBackendAdapter(
 
     override fun processAudioChunk(buffer: ByteArray) {
         audio.append(buffer)
-        pluginBackend.processAudioChunk(buffer)
+        if (midSessionFailure == null) {
+            pluginBackend.processAudioChunk(buffer)
+        }
     }
 
     override fun stop() {
-        synchronized(fallbackLock) {
+        val alreadyFailed = synchronized(fallbackLock) {
+            sessionActive = false
             stopFailure = null
             stopping = true
             awaitingAsyncFinal = false
+            midSessionFailure != null
         }
         try {
-            pluginBackend.stop()
+            if (!alreadyFailed) {
+                pluginBackend.stop()
+            } else {
+                runCatching { pluginBackend.cancel() }
+            }
         } finally {
             synchronized(fallbackLock) { stopping = false }
         }
         val (failure, pcm) = synchronized(fallbackLock) {
-            val fail = stopFailure
+            val fail = stopFailure ?: midSessionFailure
             stopFailure = null
+            midSessionFailure = null
             when {
                 fail != null -> fail to takeAudioLocked()
                 capabilities.isBatch || finalDelivered -> null to takeAudioLocked()
@@ -192,7 +230,9 @@ class PluginAsrBackendAdapter(
 
     private fun resetSessionState() {
         synchronized(fallbackLock) {
+            sessionActive = false
             stopFailure = null
+            midSessionFailure = null
             stopping = false
             finalDelivered = false
             awaitingAsyncFinal = false

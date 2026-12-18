@@ -63,6 +63,10 @@ t9:
   particle_eos_weight: 0
   particle_bigram_after_start: false
   particle_alternative_margin: 0
+  # 学习证据权重（learned_evidence.h）：与 26 键、14 键同一套参数，单次误选仅算同音词权重的十分之一，不再硬插队。
+  learned_evidence_prior: 3000
+  learned_code_prior: 10
+  learned_evidence_share: 0.5
   # 用户学习层占比 λ：词分数 = ln((1-λ)·P底座 + λ·P用户)，P用户取用户词库的上屏占比（近期选过的更高）；底座模型不被改写，0 为不学习。
   ngram_user_weight: 0.05
   # 整段输入就是一个两字以上、拼全了的词时（944326 = 指导/知道/直到），按用户最近选过哪个分这些词的概率，占比 κ。
@@ -171,6 +175,8 @@ engine:
   filters:
     - cyime_candidate_policy
     - t9_filter
+    # 个人英文词库（cyime_en_memory.txt）按九键数字码召回与前缀补全，见 lua/cyime_en_memory.lua。
+    - lua_filter@*cyime_en_memory
     # 时间、日期、星期后面接当前时间和日期（设置 › 语言与方案 › 中文输出，默认关）。
     - cyime_datetime
     - simplifier@emoji

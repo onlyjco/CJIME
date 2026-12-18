@@ -58,7 +58,7 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
             // Beside a streaming model it loads in the background (prepareRefinement), so the first words
             // do not wait for it: 2026-10-30, sherpa-onnx 1.13.8 on x86, SenseVoice int8 takes 1.2–2.2 s to load.
             if (selection.secondDir != null && selection.finalizerDir == null) {
-                if (online == null) offline = createSenseVoice(selection.secondDir)
+                if (online == null) offline = createOfflinePrimary(selection.secondDir)
             } else if (selection.finalizerDir != null && online == null) {
                 // SenseVoice alone with X-ASR downloaded: X-ASR decodes every Chinese sentence, so it loads now
                 // (instead of SenseVoice) and the first pause does not wait for it.
@@ -155,7 +155,7 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
     }
     override fun reset() { stream?.release(); stream = null; vad?.reset() }
     private fun refiner(): OfflineRecognizer = offline ?: run {
-        createSenseVoice(checkNotNull(selection.secondDir)).also { offline = it }
+        createOfflinePrimary(checkNotNull(selection.secondDir)).also { offline = it }
     }
     override val refinementLoaded: Boolean get() = online == null ||
         (if (selection.finalizerDir != null) finalizer != null && finalizerHotwordSig == currentHotwordSig()
@@ -262,6 +262,22 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
             )
         )
     }
+    private fun createOfflinePrimary(dir: File): OfflineRecognizer =
+        if (selection.mode == SpeechModelCatalog.FIRERED_ASR2) createFireRedAsrCtc(dir)
+        else createSenseVoice(dir)
+
+    private fun createFireRedAsrCtc(dir: File) = OfflineRecognizer(
+        config = OfflineRecognizerConfig(
+            modelConfig = OfflineModelConfig(
+                fireRedAsrCtc = OfflineFireRedAsrCtcModelConfig(model = requireFile(dir, "model.int8.onnx")),
+                tokens = requireFile(dir, "tokens.txt"),
+                numThreads = 2,
+                provider = "cpu",
+            ),
+            decodingMethod = "greedy_search",
+        )
+    )
+
     private fun createSenseVoice(dir: File) = OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = OfflineModelConfig(
         senseVoice = OfflineSenseVoiceModelConfig(
             model = requireFile(dir, "model.int8.onnx"), language = selection.recognitionLanguage, useInverseTextNormalization = true),

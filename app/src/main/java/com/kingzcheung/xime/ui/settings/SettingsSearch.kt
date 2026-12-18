@@ -170,6 +170,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
     val keysNumber = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:number")
     val keysSymbol = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:symbol")
     val keysHandwriting = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:handwriting")
+    val keysZhuyin = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:zhuyin")
     val effectPage = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound")
     val effectHaptic = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound:haptic")
     val effectVisual = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound:visual")
@@ -224,15 +225,19 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         page("英文输入", languages, english, "英文 英语 网址 邮箱 自动空格 空格 邮箱后缀"),
         SettingsSearchEntry("导入方案", languages, "languages", "导入 导入方案 rime 方案文件 压缩包 zip yaml 外部方案 第三方方案 自定义方案 万象 雾凇 白霜 怎么导入 导入在哪"),
         page("已安装的方案", languages, SettingsRoutes.Schema, "下载 导入 启停 方案 部署 输入资源 排序 方案资源 启用14键 中文14键"),
+        SettingsSearchEntry("Rime 配置文件", languages, SettingsRoutes.Schema, "rime 配置文件 yaml 高级 编辑 查看 源码 custom", anchor = "Rime 配置文件"),
         SettingsSearchEntry("外部方案配置", languages, SettingsRoutes.Schema, "外部方案 导入方案 配置 万象 雾凇 白霜 直接辅助 间接辅助 方案自带开关 键盘联动 方案语言", anchor = "已安装的方案"),
         page("双拼方案", languages, SettingsRoutes.DoublePinyin, "双拼 自定义双拼 首道双拼 小鹤双拼 自然码 智能ABC 拼音加加 微软双拼 乱序十七 乱序17 乱十七 17键双拼 分号 九键双拼 14键双拼 键位 韵母 零声母 新建 编辑 小鹤14 小鹤14键 双拼14键"),
         SettingsSearchEntry("双拼键位提示", qwertyPath, qwerty, "双拼 键位 提示 键位图 记不住 韵母 声母 显示 键盘上 主题 双拼主题 小鹤 自然码 乱序十七"),
         SettingsSearchEntry("ing 放在 Shift 键上", "$languages › 双拼方案", SettingsRoutes.DoublePinyin, "微软双拼 分号 ing Shift 大写键 分词键 L 最右边 布局 搜狗 讯飞 微信"),
         SettingsSearchEntry("微软双拼 ing 放 Shift 键", qwertyPath, qwerty, "微软双拼 分号 ing Shift 大写键 分词键"),
-        SettingsSearchEntry("辅助码", "$languages › 双拼方案", SettingsRoutes.DoublePinyin, "辅助码 辅码 形码 音形 自然码辅助码 小鹤形码 鹤形 双拼辅助码 全拼辅助码 14键辅助码 自定义布局辅助码 手心 筛选 选字 导入 自定义辅助码 码表 txt 首右 墨奇 虎码", section = "辅助码"),
+        SettingsSearchEntry("辅助码", "$languages › 双拼方案", SettingsRoutes.DoublePinyin, "辅助码 辅码 形码 音形 自然码辅助码 小鹤形码 鹤形 双拼辅助码 全拼辅助码 14键辅助码 自定义布局辅助码 手心 筛选 选字 导入 自定义辅助码 码表 txt 首右 墨奇 虎码 直接辅助 句中辅助 连打", section = "辅助码"),
+        SettingsSearchEntry("双拼直接辅助", "$languages › 双拼方案", SettingsRoutes.DoublePinyin, "双拼直接辅助 直接辅助 句中辅助 连打 辅助码 形码 首右 自然码 小鹤 14键 合并键", section = "辅助码"),
+        SettingsSearchEntry("全拼直接辅助", "$languages › 双拼方案", SettingsRoutes.DoublePinyin, "全拼直接辅助 直接辅助 全拼辅助码 形码 首右 自然码 小鹤 26键", section = "辅助码"),
         // 输入 › 键盘布局
         page("26 键", layouts, keysQwerty, "26键 全键盘 全拼 qwerty 中英混输"),
         page("九键", layouts, nine, "九键 9键 九宫格 拂动 触发距离 九键与 14 键"),
+        SettingsSearchEntry("注音角标符号", layouts, keysZhuyin, "注音 大千 角标 上滑 下滑 符号 自定义 ㄅㄆㄇ ㄦ"),
         page("14 键", layouts, keysFourteen, "14键 十四键 双字母 左右滑动 合并键 九键与 14 键"),
         // 滑行输入提升到首页「输入」一级入口。
         page("滑行输入", input, glide, "滑行 划词 滑动输入 手势输入 swype 英文滑行 中文滑行 九键滑行 26键 九键"),
@@ -362,6 +367,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("透明度与模糊", theme, themeMaterial, "透明度 模糊 模糊强度 背景不透明度 按键不透明度 玻璃", section = "玻璃效果"),
         SettingsSearchEntry("液态玻璃", theme, themeMaterial, "液态 液体 玻璃 高光 亮边 反光 iOS 苹果 Liquid Glass", section = "玻璃效果"),
         SettingsSearchEntry("液态玻璃强度", theme, themeMaterial, "液态 液体 玻璃 强度 加强 最强 标准 更强 更明显 折射 厚度 高光 亮边 色散 透镜 彩虹", section = "液态玻璃"),
+        SettingsSearchEntry("候选与图标防遮挡光晕", theme, themeMaterial, "光晕 发光 白边 白光 托底 柔光 候选光晕 玻璃光晕 阴影", section = "玻璃效果"),
         SettingsSearchEntry("浅色遮罩", theme, themeImage, "遮罩 变暗 暗度 压暗 变淡 发白 图片太暗 图片太淡 图片看不清 背景亮度 背景暗度 白天", section = "背景图片"),
         SettingsSearchEntry("深色遮罩", theme, themeImage, "遮罩 变暗 暗度 压暗 变淡 图片太暗 图片太淡 图片看不清 背景亮度 背景暗度 黑夜 夜间", section = "背景图片"),
         SettingsSearchEntry("配色方案", theme, themeMaterial, "配色 颜色 主题色 皮肤 预览"),
@@ -413,7 +419,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("候选注释", candidates, candidatePage, "注释 显示 自动 隐藏 候选显示"),
         SettingsSearchEntry("候选差异字高亮", candidates, candidatePage, "候选 高亮 差异字 差异高亮 替代候选 长句 颜色 变色 关闭"),
         SettingsSearchEntry("手写候选显示五笔编码", candidates, candidatePage, "手写 五笔 五笔编码 反查 编码 候选注释", section = "候选注释"),
-        SettingsSearchEntry("候选注释内容", candidates, candidatePage, "注释 拼音 释义 翻译 编码 中英 英文意思 词典 英文 单词 英文单词 选英文 出英文 上屏英文 打英文 中译英 下一项 长按下一项 shift", section = "候选注释"),
+        SettingsSearchEntry("候选注释内容", candidates, candidatePage, "注释 拼音 释义 辅助码 辅码 形码 翻译 编码 中英 英文意思 词典 英文 单词 英文单词 选英文 出英文 上屏英文 打英文 中译英 下一项 长按下一项 shift", section = "候选注释"),
         SettingsSearchEntry("候选首词划选改错", candidates, candidateSmart, "首候选拖动局部修改 长句首词划选改错 局部修改 首候选 拖动 拖选 划选 句内改错 改错 误触 候选栏"),
         // 九键的「下一项」键：搜「下一项」时排在上面「候选注释内容」后面（同分按先后）
         SettingsSearchEntry("去掉 0 键，回车加高", ninePath, nine, "九键 0键 零键 数字0 去掉0 大回车 回车加高 合并 下一项 上一项 回车键 确定键"),
@@ -486,7 +492,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("保存语音调优录音", speech, SettingsRoutes.SpeechToText, "录音 保存 调优 回放 分析", section = "本地识别"),
         SettingsSearchEntry("X-ASR", speech, SettingsRoutes.SpeechToText, "X-ASR XASR 中文 定稿 整句 准确 错字 模型 下载 语音", anchor = "整句定稿", section = "中文语音"),
         SettingsSearchEntry("整句定稿", speech, SettingsRoutes.SpeechToText, "整句 定稿 校正 二次校正 不校正 说完后 断句 分段 准确 SenseVoice X-ASR 说完", section = "中文语音"),
-        SettingsSearchEntry("语音模型", speech, SettingsRoutes.SpeechToText, "语音模型 说话时 主模型 边说边出字 Paraformer SenseVoice Zipformer 粤语 日语 韩语 英文 二次校正 SenseVoice 校正 换模型 本地识别 本地 离线 无需网络", anchor = null, section = "中文语音"),
+        SettingsSearchEntry("语音模型", speech, SettingsRoutes.SpeechToText, "语音模型 说话时 主模型 边说边出字 Paraformer SenseVoice FireRedASR2 方言 四川话 粤语 上海话 河南话 Zipformer 日语 韩语 英文 二次校正 SenseVoice 校正 换模型 本地识别 本地 离线 无需网络", anchor = null, section = "中文语音"),
         SettingsSearchEntry("自动加标点", speech, SettingsRoutes.SpeechToText, "标点 逗号 句号 问号 感叹号 顿号 分号 自动标点 去掉标点 不加标点 部分标点 只要逗号 不要句号 末尾标点 句末标点 最后不带标点 空格 在线接口 语音", section = "语音标点"),
         SettingsSearchEntry("停顿处加空格", speech, SettingsRoutes.SpeechToText, "空格 不加空格 去掉空格 没有空格 不要空格 停顿 断句 中文空格 语音", section = "语音标点"),
         SettingsSearchEntry("数字转阿拉伯数字", speech, SettingsRoutes.SpeechToText, "数字 阿拉伯数字 中文数字 大写数字 小写数字 ITN 金额 年份 电话 百分比 小数 时间 语音", section = "数字"),

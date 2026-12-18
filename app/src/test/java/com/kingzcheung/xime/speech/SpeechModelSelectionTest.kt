@@ -111,6 +111,22 @@ class SpeechModelSelectionTest {
         val c = SpeechModelCatalog
         assertFalse(c.ZIPFORMER in SpeechModelSelection.offeredIds(c.SENSEVOICE))
         assertTrue(c.ZIPFORMER in SpeechModelSelection.offeredIds(c.ZIPFORMER))
-        assertTrue(listOf(c.PARAFORMER, c.SENSEVOICE).all { it in SpeechModelSelection.offeredIds(c.SENSEVOICE) })
+        assertTrue(listOf(c.PARAFORMER, c.SENSEVOICE, c.FIRERED_ASR2).all { it in SpeechModelSelection.offeredIds(c.SENSEVOICE) })
+    }
+
+    @Test fun fireRedAsr2SupportsChineseCantoneseEnglishAsStandaloneOfflineModel() {
+        val c = SpeechModelCatalog
+        assertTrue(SpeechLanguages.supports(c.FIRERED_ASR2, com.kingzcheung.xime.settings.InputLanguage.CHINESE))
+        assertTrue(SpeechLanguages.supports(c.FIRERED_ASR2, com.kingzcheung.xime.settings.InputLanguage.CANTONESE))
+        assertTrue(SpeechLanguages.supports(c.FIRERED_ASR2, com.kingzcheung.xime.settings.InputLanguage.ENGLISH))
+        assertFalse(SpeechLanguages.supports(c.FIRERED_ASR2, com.kingzcheung.xime.settings.InputLanguage.JAPANESE))
+        assertFalse(SpeechLanguages.supports(c.FIRERED_ASR2, com.kingzcheung.xime.settings.InputLanguage.KOREAN))
+        assertEquals(c.FIRERED_ASR2, SpeechModelSelection.withCorrection(c.FIRERED_ASR2, true))
+        assertFalse(SpeechModelSelection.wholeSentenceApplies(c.FIRERED_ASR2, chinese = true))
+        assertEquals(listOf(Finish.NONE), SpeechModelSelection.finishOptions(c.FIRERED_ASR2, chinese = true))
+        assertEquals(c.FIRERED_ASR2, SpeechModelSelection.pipeline(c.FIRERED_ASR2, chinese = true, wholeSentenceOn = true, xasrReady = true).finalizer)
+        assertEquals("今天吃火锅", cleanSenseVoiceText("<sichuan><zh>今天吃火锅<sil>"))
+        val info = c.models.first { it.id == c.FIRERED_ASR2 }
+        assertTrue(info.files.size == 2 && info.files.all { it.sha256.length == 64 && it.sizeBytes > 0L })
     }
 }

@@ -201,7 +201,7 @@ internal class SpeechSegmenter(
     }
 }
 
-private val richTags = Regex("<\\|[^|]*\\|>")
+private val richTags = Regex("<\\|[^|]*\\|>|<[a-z][a-z0-9_]{1,19}>")
 private val speechPunctuation = Regex("[\\p{P}]")
 private val speechWhitespace = Regex("[\\p{Z}\\s]+")
 

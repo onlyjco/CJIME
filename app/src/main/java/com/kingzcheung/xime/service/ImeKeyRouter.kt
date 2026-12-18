@@ -107,6 +107,18 @@ internal fun supportsEnglishMemorySchema(id: String): Boolean {
     return id.startsWith("double_pinyin")
 }
 
+/**
+ * 挂载了 lua/cyime_en_memory.lua 召回个人英文词库（cyime_en_memory.txt）的方案：
+ * 除 26 键全拼/双拼/英文单词方案外，还覆盖九键与 14 键（按数字码/合并键码召回），
+ * 用于允许在候选栏长按删除或编辑个人英文词。
+ */
+internal fun supportsEnglishMemoryRecallSchema(id: String): Boolean =
+    supportsEnglishMemorySchema(id) ||
+        id == "t9_pinyin" ||
+        id == "pinyin_14jian" ||
+        com.kingzcheung.xime.settings.DoublePinyinSchemes.isT9(id) ||
+        com.kingzcheung.xime.settings.DoublePinyinSchemes.isK14(id)
+
 /** 雾凇的 Unicode 码（recognizer `^U[a-f0-9]+`，U2603 → ☃）：大写 U 起头，后面只有数字和小写 a–f。 */
 internal fun isUnicodeCodeInput(input: String) =
     input.firstOrNull() == 'U' && input.drop(1).all { it in '0'..'9' || it in 'a'..'f' }
@@ -2442,6 +2454,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                     if (result.processed) {
                                         if (isLetter && result.inputText.isNotEmpty() && !result.isAsciiMode) {
                                             service.sessionController.recordTypedLetters(1, fromGlide = fromGlide)
+                                        }
+                                        val committed = result.committedText.orEmpty()
+                                        if (committed.isNotEmpty()) {
+                                            withEditorForTarget(targetSnapshot) {
+                                                target.replaceSelectionInEditor(committed, clearToolComposing = true)
+                                            }
                                         }
                                         if (!batchGlide) {
                                             sendTransformedResult(result)
@@ -5854,7 +5872,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     /** A remembered hand-typed English word (lua/cyime_en_memory.lua) has no Rime record: forget it from its file. */
     private suspend fun forgetEnglishWord(text: String): Boolean {
-        if (!supportsEnglishMemorySchema(service.uiState.value.currentSchemaId)) return false
+        if (!supportsEnglishMemoryRecallSchema(service.uiState.value.currentSchemaId)) return false
         val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
         // 精确大小写匹配：忘掉内置小写 gemini 时不误删个人记忆里的大写 Gemini。
         if (!com.kingzcheung.xime.settings.EnglishWordMemory.forget(rimeDir, text, exactCase = true)) return false
@@ -5871,13 +5889,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /**
-     * 长按删除一个没有学习记录的词库英文词（中文 26 键的 melt_eng 词，没有用户词库）：以前只提示「没有学习记录」，
-     * 删不掉（2026-11-13）。现在记进 cyime_en_demoted.txt，lua/cyime_en_memory.lua 把它排到前四个候选之后；
-     * 再选它或回车打它就回到原位。只在挂载了 cyime_en_memory.lua 的中文 26 键（全拼/双拼）；英文单词方案全是英文，不放后面。
+     * 长按删除一个没有学习记录的词库英文词：记进 cyime_en_demoted.txt，lua/cyime_en_memory.lua 把它排到前四个候选之后；
+     * 再选它或回车打它就回到原位。覆盖所有挂载 cyime_en_memory.lua 的中文方案（26 键、九键、14 键）；英文单词方案全是英文，不放后面。
      */
     private suspend fun demoteEnglishWord(text: String, displayText: String = text): Boolean {
         val uiState = service.uiState.value
-        val allowSchema = supportsEnglishMemorySchema(uiState.currentSchemaId) ||
+        val allowSchema = supportsEnglishMemoryRecallSchema(uiState.currentSchemaId) ||
             uiState.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.EXTERNAL
         if (!allowSchema) return false
         val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
@@ -5923,6 +5940,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         1 -> "已忘掉「$text」的学习记录，回到词库原来的位置"
         3 -> "已删除自造的「$text」，以后再用会重新记住"
         4 -> "「$text」以后排到后面，再选它就回到原位"
+        com.kingzcheung.xime.rime.FORGET_SENTENCE_BLOCKED -> "这串编码不再首选这条整句「$text」，手选一次就回到原位"
         else -> "「$text」没有学习记录，不会删掉，排序不变"
     }
 

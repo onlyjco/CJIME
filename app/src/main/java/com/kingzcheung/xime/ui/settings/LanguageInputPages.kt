@@ -198,9 +198,9 @@ private fun ChineseMixedEnglishSection() {
                     com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_ENGLISH_OFF ->
                         "已关闭：中文模式下隐藏英文单词与内置中英词候选（仍保留自定义短语）"
                     com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_ENGLISH_ALL ->
-                        "全部英文词：中文模式下可直打任意英文词，常用中文词仍优先于低频英文词"
+                        "全部英文词：中文模式下可直打任意英文词，26 键生词回车即记，九键/14 键同步「英文词库」，不想要的词可长按压后"
                     else ->
-                        "仅常用词：中文模式下保留 ok、wifi、B站 等常用词，不常用英文词不干扰中文（如 bug 排在不过后）"
+                        "仅常用词：中文模式下保留 ok、wifi、B站 等常用词，26 键生词回车即记，九键/14 键同步「英文词库」，不想要的词可长按压后"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

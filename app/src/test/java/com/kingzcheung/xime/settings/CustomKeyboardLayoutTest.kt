@@ -269,4 +269,21 @@ class CustomKeyboardLayoutTest {
         assertEquals("bubble", longPress?.display)
         assertEquals(listOf("w", "W", "e", "E", "é", "è"), longPress?.values?.map { it.label })
     }
+
+    @Test fun mergedEnglishSchemaUsesConstantTimeXlitWithoutExponentialDerives() {
+        val layout = CustomKeyboardLayout(
+            id = "custom_pinyin_" + "1".repeat(32),
+            name = "14键自建",
+            rows = listOf(
+                listOf("qw", "er", "ty", "ui", "op"),
+                listOf("as", "df", "gh", "jk", "l"),
+                listOf("zx", "cv", "bn", "m"),
+            ),
+        )
+        val schema = layout.englishSchema()!!
+        val deriveLines = schema.lines().filter { it.trimStart().startsWith("- derive/") }
+        assertEquals("英文棱镜表只允许 1 条全大写派生，禁止逐组叠加 derive 引发 2^N OOM", 1, deriveLines.size)
+        assertTrue(schema.contains("- derive/^([a-z]+)\$/\\U\$1/"))
+        assertTrue(schema.contains("- xlit/ABCDEFGHIJKLMNOPQRSTUVWXYZ/ABCDEDGGUJJlmBOOQEATUCQZTZ/"))
+    }
 }

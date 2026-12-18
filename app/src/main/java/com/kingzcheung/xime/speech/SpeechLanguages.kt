@@ -7,6 +7,7 @@ object SpeechLanguages {
     fun supports(mode: String, language: InputLanguage): Boolean = when (SpeechModelSelection.primary(mode)) {
         SpeechModelCatalog.ZIPFORMER -> language == InputLanguage.CHINESE
         SpeechModelCatalog.PARAFORMER -> language in setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH)
+        SpeechModelCatalog.FIRERED_ASR2 -> language in setOf(InputLanguage.CHINESE, InputLanguage.CANTONESE, InputLanguage.ENGLISH)
         SpeechModelCatalog.SENSEVOICE -> language in InputLanguage.speech
         else -> false
     }

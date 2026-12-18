@@ -21,6 +21,13 @@ class SideSymbolTargetTest {
         assertEquals(listOf("；", "：", "！", "？", "，", "。"), SideSymbolTarget.HANDWRITING_ROW.resolve(null))
     }
 
+    @Test fun defaultPunctuationFollowsFullAndHalfWidth() {
+        assertEquals(listOf(";", ":", "!", "?", ",", "."), SideSymbolTarget.HANDWRITING_ROW.resolve(null, full = false))
+        assertEquals(listOf("；", "：", "！", "？", "，", "。"), SideSymbolTarget.HANDWRITING_ROW.resolve(null, full = true))
+        assertEquals(listOf("！", ",", "."), SideSymbolTarget.HANDWRITING.resolve(listOf("！"), full = false))
+        assertEquals(listOf("+", "-", "*", "/"), SideSymbolTarget.NUMBER.resolve(null, full = true))
+    }
+
     @Test fun numberRailKeepsItsOperatorsUntilEditedAlone() {
         // 旧的共用列表不顶掉数字键盘左栏：没单独改过就是原来的 + - * /。
         val shared = KeyboardInputPreferences(fixedSymbols = "，\n。\n……")

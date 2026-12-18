@@ -39,4 +39,17 @@ class CandidateEmojiSchemaTest {
         assertTrue("人民币" !in rows && "版权符号" !in rows)
         assertTrue(rows.values.flatten().none { it in setOf("¥", "$", "€", "£", "©", "®", "™") })
     }
+
+    @Test fun candidateEmojiAreCommonOnes() {
+        val root = File("build/generated/chinese-assets/rime_ice/opencc")
+        val config = File(root, "emoji.json").readText()
+        assertTrue(config.contains("\"file\": \"cyime_emoji.txt\"") && !config.contains("\"file\": \"emoji.txt\""))
+        val rows = File(root, "cyime_emoji.txt").readLines().filter { '\t' in it }.associate { row ->
+            row.substringBefore('\t') to row.substringAfter('\t').split(' ').drop(1)
+        }
+        assertTrue("悬浮" !in rows && "奶茶" !in rows)
+        assertTrue(rows.getValue("开心").contains("😄") && rows.getValue("点赞").contains("👍"))
+        assertTrue(rows.getValue("捂脸").isNotEmpty())
+        assertTrue(File(root, "emoji.txt").readLines().any { it.startsWith("悬浮\t") })
+    }
 }

@@ -51,9 +51,11 @@ class PluginMarketViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun showCatalog(source: String, index: PluginsDirectIndex) {
         val installed = installedVersions()
+        val hostCompatVersion = com.kingzcheung.xime.plugin.core.util.VersionUtil.getHostVersionName(context)
+            ?: BuildConfig.VERSION_NAME
         val items = index.plugins.distinctBy { it.id }
             .filter { it.id.isNotBlank() && it.id !in XimeIndexSource.RETIRED_PLUGIN_IDS }.map {
-            XimeIndexParser.toPluginItem(it, BuildConfig.VERSION_NAME, installed)
+            XimeIndexParser.toPluginItem(it, hostCompatVersion, installed)
         }
         state.update { it.copy(plugins = items, source = source) }
     }

@@ -104,9 +104,11 @@ speller:
     - derive/^([^0-9]+)$/${1}3/
     - derive/^([^0-9]+)$/${1}4/
     - derive/^([^0-9]+)$/${1}5/
-    # 只打声母（ㄋㄏ → 你好），也可以声母加声调。
+    # 只打声母（ㄋㄏ → 你好）或零声母介母（ㄋㄧˇ ㄧ → 你要/你有/你也，ㄨ ㄒ ㄋ → 我想你），也可以带声调。
     - abbrev/^([bpmfdtnlgkhjqxZCSrzcs]).+$/$1/
     - abbrev/^([bpmfdtnlgkhjqxZCSrzcs]).+([0-9])$/$1$2/
+    - abbrev/^([iuv]).+$/$1/
+    - abbrev/^([iuv]).+([0-9])$/$1$2/
     # 注音 → 大千键位
     - 'xlit|bpmfdtnlgkhjqxZCSrzcsiuvaoeEAIOUMNKGR12345|1qaz2wsxedcrfv5tgbyhnujm8ik,9ol.0p;/- 6347|'
 
@@ -128,11 +130,35 @@ translator:
   preedit_format:
     - "xlit|1qaz2wsxedcrfv5tgbyhnujm8ik,9ol.0p;/- 6347'|ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦˉˊˇˋ˙ |"
 
-# 词组模型给 Rime 的四条整句重新打分，同 26 键、14 键。
+# 词组模型与树注意力神经重排给 Rime 的多条整句重新打分，同 26 键、14 键（无模型文件时自动回退 Rime 原生整句）。
 t9:
   sentence_rescore: true
   ngram_model: t9_ngram
   ngram_sentence_start: false
+  rescore_rime_weight: 0.15
+  ngram_eos_weight: 0
+  ngram_user_weight: 0.3
+  ngram_dictionary_prior: 0.02
+  menu_prefixes: 3
+  model_sentences: 16
+  model_sentences_on_pause: true
+  model_sentences_rime_weight: 0.15
+  reading_table: cyime_readings
+  sentence_model: t9_rerank
+  sentence_weight: 2.05
+  sentence_margin: 1.15
+  sentence_min_syllables: 4
+  sentence_max_candidates: 24
+  sentence_use_context: true
+  source_budget: 16
+  pool_budget: 16
+  dictionary_beam: 64
+  sentence_beam: 8
+  result_budget: 12
+  spelling_penalty: 0
+  word_penalty: 8.0
+  whole_input_phrases: 16
+  prefer_user_entries: true
 
 zh_tw:
   option_name: zh_tw

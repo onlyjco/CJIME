@@ -50,3 +50,16 @@ class NarrowKeyboardAvoidanceTest {
         assertFalse(beside(250f, Float.POSITIVE_INFINITY))
     }
 }
+
+class ImeSideInsetsTest {
+    @org.junit.Test
+    fun narrowCardReportsOnlyItsOwnSpan() {
+        org.junit.Assert.assertEquals(ImeSideInsets(1043, 14), imeSideInsets(2800, 1043, 2786, sidesFilled = false))
+    }
+
+    @org.junit.Test
+    fun fullWidthOrFilledReturnsNone() {
+        org.junit.Assert.assertEquals(ImeSideInsets.NONE, imeSideInsets(2800, 0, 2800, sidesFilled = false))
+        org.junit.Assert.assertEquals(ImeSideInsets.NONE, imeSideInsets(2800, 1043, 2786, sidesFilled = true))
+    }
+}

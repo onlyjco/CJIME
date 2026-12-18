@@ -5,11 +5,15 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 
 import androidx.annotation.RequiresPermission
+import com.kingzcheung.xime.model.ModelCategory
+import com.kingzcheung.xime.model.ModelManager
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.InputLanguage
@@ -27,6 +31,8 @@ class SpeechRecognitionManager(
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
     private val audioRecordFactory: (() -> AudioRecord?)? = null,
     private val releaseTailMs: Long = RELEASE_TAIL_MS,
+    private val networkOfflineProvider: () -> Boolean = { isSpeechNetworkOffline(context) },
+    private val localModelReadyProvider: () -> Boolean = { hasLocalOfflineAsrModel(context) },
 ) {
 
     companion object {
@@ -70,8 +76,15 @@ class SpeechRecognitionManager(
 
     @Volatile private var backend: AsrBackend? = null
     @Volatile private var backendConfiguration: String? = null
+    private fun shouldPreferLocalBecauseOffline(): Boolean =
+        backendFactory == null &&
+            !SettingsPreferences.isSttUseLocal(context) &&
+            networkOfflineProvider() &&
+            localModelReadyProvider()
+
     private fun selectedBackendConfiguration(): String {
         if (SettingsPreferences.isSttUseLocal(context)) return "local:${AsrSupport.generation}"
+        if (shouldPreferLocalBecauseOffline()) return "offline_fallback:${AsrSupport.generation}"
         val pluginId = SettingsPreferences.getSttOnlinePluginId(context)
         return if (OnlineSpeechApi.isSelected(context)) {
             val cfg = OnlineSpeechApi.config(context)
@@ -153,14 +166,19 @@ class SpeechRecognitionManager(
             FileLogger.w(TAG, "Recognition already running, ignoring start request")
             return
         }
+        val offlineFallbackActive = shouldPreferLocalBecauseOffline()
         if (language == InputLanguage.UNSPECIFIED ||
             language != InputLanguage.CHINESE && !SettingsPreferences.isSttUseLocal(context) &&
+            !offlineFallbackActive &&
             !OnlineSpeechPlugin.supports(context, language) && backendFactory == null) {
             releasePreStart()
             errorCallback?.invoke(if (language == InputLanguage.UNSPECIFIED) "当前方案未标注语言，请在「已安装的方案」里给它选语言"
                 else "当前在线语音插件尚未声明${language.displayName}支持，请使用本地多语言模型", true)
             setState(RecognitionState.ERROR)
             return
+        }
+        if (offlineFallbackActive) {
+            mainHandler.post { noticeCallback?.invoke("当前无网络，已自动改用本地离线模型") }
         }
         recognitionLanguage = language
 
@@ -495,10 +513,10 @@ class SpeechRecognitionManager(
         // 选「本地离线」时严格只用本地离线模型，绝不静默回退到在线接口；
         // 只有选了「在线优先」才先走在线，在线不可用或识别失败时这段改用本地模型。
         val useLocal = SettingsPreferences.isSttUseLocal(context)
-        return if (useLocal) {
+        return if (useLocal || shouldPreferLocalBecauseOffline()) {
             AsrBackendFactory.create(context)
         } else {
-            // 优先在线：内置在线语音或选中的语音插件。整段上传失败时，这段录音改用本地模型并提示。
+            // 优先在线：内置在线语音或选中的语音插件。整段上传或中途断连失败时，这段录音改用本地模型并提示。
             createOnlineAsrBackend() ?: AsrBackendFactory.create(context)
         }
     }
@@ -529,6 +547,7 @@ class SpeechRecognitionManager(
             .firstOrNull { it.id == selected?.first }?.name ?: selected?.first ?: "语音识别"
         return PluginAsrBackendAdapter(pluginName, backend, plugin.getCapabilities(),
             localFallback = { AsrBackendFactory.create(context) },
+            hasLocalFallback = { localModelReadyProvider() },
             onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } })
     }
 
@@ -938,3 +957,17 @@ class SpeechRecognitionManager(
         )
     }
 }
+
+/** 当前设备是否处于完全断网状态（仅判断无活跃网络或无 INTERNET 能力，避免误伤国内无法连通 Google 探测页的 Wi-Fi）。 */
+internal fun isSpeechNetworkOffline(context: Context): Boolean = runCatching {
+    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    val active = cm.activeNetwork ?: return true
+    val caps = cm.getNetworkCapabilities(active) ?: return true
+    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}.getOrDefault(false)
+
+/** 本地是否已准备好至少一个离线语音模型（且不缺推理引擎）。 */
+internal fun hasLocalOfflineAsrModel(context: Context): Boolean = runCatching {
+    if (SpeechEnginePack.missing(context)) return false
+    ModelManager.getModelsByCategory(ModelCategory.ASR).any { ModelManager.isModelDownloaded(context, it) }
+}.getOrDefault(false)

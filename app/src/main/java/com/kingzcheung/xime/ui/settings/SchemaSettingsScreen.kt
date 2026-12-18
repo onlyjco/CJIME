@@ -489,12 +489,13 @@ fun SchemaSettingsContent(
                         }
                     }
                 }
-                if (com.kingzcheung.xime.BuildConfig.DEV_TOOLS || com.kingzcheung.xime.BuildConfig.DEBUG) {
-                    // 直接看、改 Rime 文件只用来排错，仅开发版/调试包显示。
-                    item {
-                        TextButton(onClick = onNavigateToRimeFileBrowser) {
-                            Text("Rime 配置文件(高级)")
-                        }
+                // 直接查看、编辑 Rime 配置文件，常态化保留方便进阶用户调整方案。
+                item {
+                    TextButton(
+                        onClick = onNavigateToRimeFileBrowser,
+                        modifier = Modifier.settingsSearchAnchor("Rime 配置文件", bleed = 4.dp, bleedVertical = 2.dp),
+                    ) {
+                        Text("Rime 配置文件(高级)")
                     }
                 }
                 // 启停、导入已自动应用（#340）；全量重新部署只用来修坏掉的编译结果，或手动改了 Rime 文件之后。

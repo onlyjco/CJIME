@@ -2060,7 +2060,15 @@ private fun RowScope.ZhuyinStraightBottomKeys(
             modifier = Modifier.weight(1.15f)
         )
     } else {
-        val erUp = KeysConfigHelper.getKeyGesture("ㄦ", false)?.swipeUp?.value?.ifEmpty { "-" } ?: "-"
+        val erGesture = KeysConfigHelper.getKeyGesture("ㄦ", false)
+        val erUpRaw = erGesture?.swipeUp?.takeUnless { it.action == GestureAction.NONE }
+            ?.let { it.value.ifEmpty { it.label } }?.takeIf { it.isNotEmpty() }
+        val erDownRaw = erGesture?.swipeDown?.takeUnless { it.action == GestureAction.NONE }
+            ?.let { it.value.ifEmpty { it.label } }?.takeIf { it.isNotEmpty() }
+        val inputPrefs = LocalKeyboardInputPreferences.current
+        val erDownHints = inputPrefs.swipeDownHints
+        val disableUp = inputPrefs.hideCornerDisablesSwipe && !swipeUpHintsEnabled
+        val disableDown = inputPrefs.hideCornerDisablesSwipe && !erDownHints
         SwipeableKeyButton(
             layoutMode = KeysConfigHelper.getButtonLayout(false),
             followSymbolSwipeDirection = true,
@@ -2070,9 +2078,14 @@ private fun RowScope.ZhuyinStraightBottomKeys(
             backgroundColor = keyBackgroundColor,
             textColor = keyTextColor,
             modifier = Modifier.weight(1.0f).testTag("zhuyin-er-key"),
-            swipeText = erUp.takeIf { swipeUpHintsEnabled },
-            symbolInputText = erUp,
-            onSwipe = { (onCommitText ?: onKeyPress)(erUp) },
+            swipeText = erUpRaw?.takeIf { swipeUpHintsEnabled },
+            swipeUpKeyLabel = erUpRaw?.takeIf { swipeUpHintsEnabled } ?: "",
+            symbolInputText = if (disableUp) null else erUpRaw,
+            onSwipe = if (!disableUp && erUpRaw != null) { { (onCommitText ?: onKeyPress)(erUpRaw) } } else null,
+            swipeDownText = erDownRaw?.takeIf { erDownHints },
+            swipeDownKeyLabel = erDownRaw?.takeIf { erDownHints },
+            symbolInputDownText = if (disableDown) null else erDownRaw,
+            onSwipeDown = if (!disableDown && erDownRaw != null) { { _: String -> (onCommitText ?: onKeyPress)(erDownRaw) } } else null,
             onSwipeStateChange = onSwipeStateChange,
             onPress = { onKeyPressDown?.invoke("ㄦ") },
             onRelease = { onKeyRelease?.invoke("ㄦ") },

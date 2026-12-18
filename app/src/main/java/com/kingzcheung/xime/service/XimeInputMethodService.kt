@@ -1556,8 +1556,21 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.KOREAN_HANJA_KEY,
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CANTONESE_CHARACTERS_KEY,
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.MIXED_INPUT_KEY,
-                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_ENGLISH_CANDIDATES_KEY -> inputCommands.submit {
-                    if (sessionController.applyCandidateOptions(persist = true)) withContext(Dispatchers.Main) { updateUI() }
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_ENGLISH_CANDIDATES_KEY,
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_DIRECT_AUX_KEY,
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.FULL_PINYIN_DIRECT_AUX_KEY,
+                com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY,
+                com.kingzcheung.xime.settings.CustomAuxCodeManager.PREF_KEY -> {
+                    com.kingzcheung.xime.rime.AuxCodeComments.prepare(this@XimeInputMethodService)
+                    inputCommands.submit {
+                        if (sessionController.applyCandidateOptions(persist = true)) withContext(Dispatchers.Main) { updateUI() }
+                    }
+                }
+                SettingsPreferences.KEY_SHOW_CANDIDATE_COMMENTS,
+                SettingsPreferences.KEY_CANDIDATE_COMMENT_MODE,
+                SettingsPreferences.KEY_CANDIDATE_COMMENT_CONTENT -> {
+                    com.kingzcheung.xime.gloss.CandidateGlossary.prepare(this@XimeInputMethodService)
+                    com.kingzcheung.xime.rime.AuxCodeComments.prepare(this@XimeInputMethodService)
                 }
                 SettingsPreferences.KEY_KEY_SHAPE -> {
                     com.kingzcheung.xime.ui.theme.KeyShapes.current = SettingsPreferences.getKeyShape(this@XimeInputMethodService)
@@ -1787,6 +1800,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false)
     
     private var rimeInitializationJob: kotlinx.coroutines.Job? = null
+    private var rimeInitConsecutiveFailures = 0
 
     /** [languagesOnly]：设置里只改了启用的语言。方案已部署好时静默刷新语言列表，不弹「正在准备」遮罩；
      * 真要部署（新开的语言带方案）时由 prepareAutomatically 报出在准备哪种语言。 */
@@ -1874,32 +1888,24 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             withContext(Dispatchers.IO) { schemaController.applyPageSizeSetting(savedSchema) }
                             FileLogger.w(TAG, "initRimeEngine: kept live schema $savedSchema")
                         }
-                        savedSchema in availableSchemas -> {
-                            // 即使 savedSchema == currentSchema 也要调用 switchSchema，
-                            // 因为 nativeCreateSession 后 schema 的 processor/translator 等
-                            // 可能未完全初始化，switchSchema 会触发完整的初始化流程
-                            Log.d(TAG, "initRimeEngine: Switching to saved schema: $savedSchema")
-                            withContext(Dispatchers.IO) {
-                                schemaController.applyPageSizeSetting(savedSchema)
-                                check(rimeEngine.switchSchema(savedSchema)) { "输入方案加载失败" }
+                        savedSchema in availableSchemas || SchemaManager.isSchemaCompiled(this@XimeInputMethodService, savedSchema) ||
+                            availableSchemas.isNotEmpty() -> {
+                            val preferred = when {
+                                savedSchema in availableSchemas -> savedSchema
+                                SchemaManager.isSchemaCompiled(this@XimeInputMethodService, savedSchema) -> savedSchema
+                                else -> availableSchemas.first()
                             }
-                        }
-                        SchemaManager.isSchemaCompiled(this@XimeInputMethodService, savedSchema) -> {
-                            Log.d(TAG, "initRimeEngine: Schema compiled but not in get_schema_list, switching anyway")
-                            withContext(Dispatchers.IO) {
-                                schemaController.applyPageSizeSetting(savedSchema)
-                                check(rimeEngine.switchSchema(savedSchema)) { "输入方案加载失败" }
+                            Log.d(TAG, "initRimeEngine: Activating schema (preferred=$preferred, saved=$savedSchema)")
+                            val activated = withContext(Dispatchers.IO) {
+                                RimeInitRecoveryPolicy.switchWithFallback(preferred, availableSchemas.toList()) { candidate ->
+                                    schemaController.applyPageSizeSetting(candidate)
+                                    rimeEngine.switchSchema(candidate)
+                                } ?: error("输入方案加载失败")
                             }
-                        }
-                        availableSchemas.isNotEmpty() -> {
-                            // savedSchema 不可用且未编译，退而求其次用第一个可用方案
-                            val fallbackSchema = availableSchemas.first()
-                            Log.d(TAG, "initRimeEngine: savedSchema '$savedSchema' not available, falling back to '$fallbackSchema'")
-                            withContext(Dispatchers.IO) {
-                                schemaController.applyPageSizeSetting(fallbackSchema)
-                                check(rimeEngine.switchSchema(fallbackSchema)) { "输入方案加载失败" }
+                            if (activated != savedSchema) {
+                                FileLogger.w(TAG, "initRimeEngine: schema '$savedSchema' unavailable/failed, fell back to '$activated'")
+                                SettingsPreferences.setCurrentSchema(this@XimeInputMethodService, activated)
                             }
-                            SettingsPreferences.setCurrentSchema(this@XimeInputMethodService, fallbackSchema)
                         }
                     }
                     
@@ -1912,6 +1918,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     keyboardViewModel.dispatch(com.kingzcheung.xime.ui.keyboard.KeyboardDispatchAction.AsciiModeChanged(
                         ascii, rimeEngine.getCurrentSchema()))
                     updateUI()
+                    rimeInitConsecutiveFailures = 0
                     inputReadiness.completeStartup()
                     uiState.value = uiState.value.copy(isDeploying = false, deploymentMessage = "")
                     // 部署期间点了还没编译好的方案：现在换上（用户 11-23）。
@@ -1927,10 +1934,22 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                FileLogger.e(TAG, "initRimeEngine: Failed to initialize Rime engine", e)
-                notifyDeploymentStatus(true, "输入准备未完成，3 秒后自动重试")
-                delay(3_000)
-                withContext(Dispatchers.Main) { rimeInitializationJob = null; initRimeEngine() }
+                FileLogger.e(TAG, "initRimeEngine: Failed to initialize Rime engine (failures=$rimeInitConsecutiveFailures)", e)
+                when (val decision = RimeInitRecoveryPolicy.decideOnFailure(rimeInitConsecutiveFailures, e.message ?: e.javaClass.simpleName)) {
+                    is RimeInitRecoveryPolicy.RetryDecision.Retry -> {
+                        rimeInitConsecutiveFailures = decision.attempt
+                        if (decision.forceRedeployRepair) {
+                            runCatching { SettingsPreferences.setDeploymentDone(this@XimeInputMethodService, false) }
+                        }
+                        notifyDeploymentStatus(true, decision.statusMessage)
+                        delay(decision.delayMs)
+                        withContext(Dispatchers.Main) { rimeInitializationJob = null; initRimeEngine() }
+                    }
+                    is RimeInitRecoveryPolicy.RetryDecision.Halt -> {
+                        notifyDeploymentStatus(true, decision.statusMessage)
+                        withContext(Dispatchers.Main) { rimeInitializationJob = null }
+                    }
+                }
             }
         }
         
@@ -3278,6 +3297,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             // 只打了大写字母（N、AGENTS）时数字原样接在后面上屏（#528），按了选不中，就不画编号。
                             val hardwareNumbers = !hardwareEnglish && !compositionIsAllCapitals(cand.inputText)
                             com.kingzcheung.xime.gloss.CandidateGlossary.revision // 词典加载完成后重组
+                            com.kingzcheung.xime.rime.AuxCodeComments.revision // 辅助码表加载完成后重组
                             val hardwareAllowGloss = com.kingzcheung.xime.gloss.CandidateGlossary.shouldUseChineseGloss(
                                 isAsciiMode = hardwareEnglish,
                                 isRadicalLookupMode = state.isRadicalLookupMode,
@@ -3294,13 +3314,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             )
                             val rawHardwareCandidates = fullHardwarePresentation.window(hardwareWindow,
                                     if (hardwareExample) HARDWARE_PAGE_SIZE else keyRouter.hardwareWindowStep(cand, hardwareWindow)).let { shown ->
-                                    // 释义只换显示用注释，与屏幕候选栏同一规则。
+                                    // 释义/辅助码只换显示用注释，与屏幕候选栏同一规则。
                                     if (shown.association || !hardwareAllowGloss) shown
-                                    else if (com.kingzcheung.xime.gloss.CandidateGlossary.physicalShiftHeld.value) {
+                                    else if (com.kingzcheung.xime.gloss.CandidateGlossary.physicalShiftHeld.value &&
+                                        com.kingzcheung.xime.gloss.CandidateGlossary.isLoaded) {
                                         val (words, notes) = com.kingzcheung.xime.gloss.CandidateGlossary.swapped(shown.words, shown.comments)
                                         shown.copy(words = words, comments = notes)
-                                    }
-                                    else shown.copy(comments = com.kingzcheung.xime.gloss.CandidateGlossary.annotate(shown.words, shown.comments))
+                                    } else if (com.kingzcheung.xime.gloss.CandidateGlossary.isLoaded) {
+                                        shown.copy(comments = com.kingzcheung.xime.gloss.CandidateGlossary.annotate(shown.words, shown.comments))
+                                    } else if (com.kingzcheung.xime.rime.AuxCodeComments.isActive) {
+                                        shown.copy(comments = com.kingzcheung.xime.rime.AuxCodeComments.annotate(shown.words, shown.comments))
+                                    } else shown
                                 }
                             val hardwareEnglishHold = remember(state.inputSessionId) {
                                 arrayOfNulls<HardwareCandidatePresentation>(1)
@@ -5369,8 +5393,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         applyWindowBackground()
         requestHardwareCursorUpdates()
         openPendingKeyboardPanel()
-        // 释义词典随设置与下载状态后台加载/释放；选拼音时不占内存。
+        // 释义词典与辅助码注释表随设置后台加载/释放；选拼音时不占内存。
         com.kingzcheung.xime.gloss.CandidateGlossary.prepare(this)
+        com.kingzcheung.xime.rime.AuxCodeComments.prepare(this)
         // 通讯录插件：启用且授权时后台读入（只在内存），关了就丢掉。
         com.kingzcheung.xime.contacts.ContactSuggestions.sync(this)
         keyRouter.syncEnglishAutoShift()
@@ -6187,8 +6212,20 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         closeQuickSend()
     }
 
+    /**
+     * 挂上写左右范围的监听（[ImeSideInsetsHook]）。窗口第一次显示时还没 attach（第一轮遍历才 attach），
+     * 这时排到 attach 之后再挂；已经挂在同一个窗口上就什么都不做。
+     */
+    private fun installImeSideInsetsHook() {
+        if (!com.kingzcheung.xime.platform.AndroidPlatform.windowInsetTypes) return
+        val decor = window.window?.decorView ?: return
+        if (decor.isAttachedToWindow) imeSideInsetsHook.install(decor)
+        else decor.post { imeSideInsetsHook.install(decor) }
+    }
+
     override fun onWindowShown() {
         super.onWindowShown()
+        installImeSideInsetsHook()
         // 键盘重新弹出：上次收起时没收到的 Shift 抬起不再算按住（否则候选一直中英对调，空格上屏英文）。
         com.kingzcheung.xime.gloss.CandidateGlossary.physicalShiftHeld.value = false
         backgroundMotionWindowShown.value = true
@@ -7033,6 +7070,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     override fun onDestroy() {
+        imeSideInsetsHook.uninstall()
         runCatching { unregisterReceiver(screenStateReceiver) }
         if (EnterProbe.service?.get() === this) EnterProbe.service = null
         if (com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.apply === highRefreshVote) {
@@ -7464,7 +7502,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     /** 调节键盘期间报给应用的顶线停在进调节前（见 [ResizeInsetsFreeze]）。 */
     private val resizeInsetsFreeze = ResizeInsetsFreeze()
 
+    /** 窄固定键盘报给系统的左右两边（见 [imeSideInsets]）；每次算避让时重算，其他模式都是 0。 */
+    @Volatile private var imeSideInsetsWanted = ImeSideInsets.NONE
+    private var imeInsetsComputeSeq = 0
+    private val imeSideInsetsHook = ImeSideInsetsHook({ imeSideInsetsWanted }, { imeInsetsComputeSeq })
+
     override fun onComputeInsets(outInsets: Insets) {
+        imeSideInsetsWanted = ImeSideInsets.NONE
+        imeInsetsComputeSeq++
         computeImeInsets(outInsets)
         if (!uiState.value.showKeyboardResize)
             resizeInsetsFreeze.noteReported(outInsets.contentTopInsets, outInsets.visibleTopInsets)
@@ -7638,8 +7683,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     // 避让整张卡片（包含工具栏/候选栏），不能仅依赖编辑框的自动平移。
                     outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
                     val touchBottom = card?.bottom ?: containerBottom
+                    val wholeWidth = card == null || card.width() >= keyboardContainer.width || SettingsPreferences.isKeyboardBlankFilled(this)
+                    if (card != null && com.kingzcheung.xime.platform.AndroidPlatform.windowInsetTypes) {
+                        imeSideInsetsWanted = imeSideInsets(
+                            window.window?.decorView?.width ?: 0,
+                            card.left,
+                            card.right,
+                            wholeWidth,
+                        )
+                    }
                     // 「填满留空处」或满宽卡片时整宽收触摸；否则按卡片左右收触摸；顶部统一从 keyboardTopPx 开始，超界贴纸带完全穿透。
-                    if (card == null || card.width() >= keyboardContainer.width || SettingsPreferences.isKeyboardBlankFilled(this)) {
+                    if (wholeWidth) {
                         outInsets.touchableRegion.set(loc[0], keyboardTopPx, loc[0] + keyboardContainer.width, touchBottom)
                     } else {
                         outInsets.touchableRegion.set(card.left, keyboardTopPx, card.right, touchBottom)

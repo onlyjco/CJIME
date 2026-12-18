@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -111,6 +112,12 @@ internal fun DoublePinyinAuxCodeSetting(
     fun selectAndApply(id: String?, title: String?, customPrefixMsg: String? = null) {
         selectedId = id
         SpellingPatches.setAuxCodeId(appContext, id)
+        if (id != null) {
+            val prefs = SettingsPreferences.getPrefsPublic(appContext)
+            if (!prefs.contains(KeyboardInputPreferences.DOUBLE_PINYIN_DIRECT_AUX_KEY)) {
+                KeyboardInputPreferences.update(appContext) { copy(doublePinyinDirectAux = true) }
+            }
+        }
         val token = ++applyToken
         applyStatus = customPrefixMsg ?: if (id == null) "正在关闭并重新应用…" else "正在写入并应用「$title」…"
         auxCodeApplyScope.launch {
@@ -119,7 +126,7 @@ internal fun DoublePinyinAuxCodeSetting(
                 if (token == applyToken) {
                     applyStatus = if (result.isSuccess) {
                         if (id == null) "已提交关闭，切回键盘后生效"
-                        else "${customPrefixMsg?.let { "$it；" } ?: ""}已提交应用，切回键盘稍等数秒即可在候选栏看到「辅」"
+                        else "${customPrefixMsg?.let { "$it；" } ?: ""}已提交应用，切回键盘稍等数秒即可生效"
                     } else {
                         "应用失败：${result.exceptionOrNull()?.message ?: "请稍后重试"}"
                     }
@@ -139,6 +146,10 @@ internal fun DoublePinyinAuxCodeSetting(
             val importResult = CustomAuxCodeManager.importFromUri(appContext, uri)
             importResult.onSuccess { entry ->
                 SpellingPatches.setAuxCodeId(appContext, entry.id)
+                val prefs = SettingsPreferences.getPrefsPublic(appContext)
+                if (!prefs.contains(KeyboardInputPreferences.DOUBLE_PINYIN_DIRECT_AUX_KEY)) {
+                    KeyboardInputPreferences.update(appContext) { copy(doublePinyinDirectAux = true) }
+                }
                 val applyResult = runCatching { SpellingPatches.apply(appContext) }
                 withContext(Dispatchers.Main) {
                     importing = false
@@ -220,7 +231,8 @@ internal fun DoublePinyinAuxCodeSetting(
         }
     }
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("double-pinyin-aux-code")) {
+    Column(Modifier.fillMaxWidth().testTag("double-pinyin-aux-code")) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         if (externalAuxSchemas.isNotEmpty()) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
@@ -271,7 +283,7 @@ internal fun DoublePinyinAuxCodeSetting(
         }
         Text("辅助码", style = MaterialTheme.typography.bodyLarge)
         SettingsJumpText(
-            "支持全拼、双拼、14 键与自定义布局：打完拼音后点候选栏右侧「辅」键再打形码筛候选（合并键支持点按模糊筛、左右滑精准筛；乱序十七仅支持导入 17 键专属码表；不支持九键），可与「Shift 键分词」共存",
+            "内置自然码、小鹤形码，并支持导入首右、墨奇等外部 .txt 码表。开启下方「直接辅助」可在句中连打消歧，也可点候选栏右侧「辅」键按形码筛选（支持全拼、双拼、14 键与合并键布局；不支持九键），可与「Shift 键分词」共存",
             jumps = listOf("Shift 键分词"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -346,5 +358,29 @@ internal fun DoublePinyinAuxCodeSetting(
             Spacer(Modifier.height(4.dp))
             Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         }
+        }
+        val needsAuxTable = if (selectedId == null) "请先在上方选择或导入辅助码表" else null
+        HorizontalDivider()
+        SettingsToggleItem(
+            icon = Icons.Outlined.Tune,
+            title = "双拼直接辅助",
+            subtitle = "双拼免按「辅」键，在字音后直接接 1～2 码形码句中连打消歧（26 键、14 键、合并键及导入码表均支持）",
+            checked = keyboardPrefs.doublePinyinDirectAux,
+            onCheckedChange = { enabled ->
+                KeyboardInputPreferences.update(appContext) { copy(doublePinyinDirectAux = enabled) }
+            },
+            lockMessage = needsAuxTable,
+        )
+        HorizontalDivider()
+        SettingsToggleItem(
+            icon = Icons.Outlined.Tune,
+            title = "全拼直接辅助",
+            subtitle = "26 键全拼完整音节后直接跟 2 码形码精准选字（内置与导入码表均支持）",
+            checked = keyboardPrefs.fullPinyinDirectAux,
+            onCheckedChange = { enabled ->
+                KeyboardInputPreferences.update(appContext) { copy(fullPinyinDirectAux = enabled) }
+            },
+            lockMessage = needsAuxTable,
+        )
     }
 }

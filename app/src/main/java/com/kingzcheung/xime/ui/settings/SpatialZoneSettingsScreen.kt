@@ -1279,10 +1279,19 @@ private fun KeyboardZoneBody(
             }
         }
         "keys" -> {
-            // 只在「按键」Tab 内部展示形态子标签，自动纳入已导入/方案自带扩展布局（如乱序17键），默认选中当前正在用的布局
+            // 只在「按键」Tab 内部展示形态子标签，自动纳入已导入/方案自带扩展布局（如乱序17键）与已启用的注音角标
             val extraSections = remember(tick) { KeysConfigHelper.availableExtraSectionLayouts(context) }
-            val defaultExtraSection = remember(subTabKey, extraSections) {
-                if (subTabKey != null) null
+            val zhuyinTabAvailable = remember(tick, subTabKey) {
+                subTabKey == "zhuyin" ||
+                    SettingsPreferences.getCurrentSchema(context) == "cyime_zhuyin" ||
+                    "cyime_zhuyin" in com.kingzcheung.xime.settings.SchemaManager.getEnabledSchemas(context)
+            }
+            val defaultZhuyinSelected = remember(subTabKey, zhuyinTabAvailable) {
+                subTabKey == "zhuyin" ||
+                    (subTabKey == null && zhuyinTabAvailable && SettingsPreferences.getCurrentSchema(context) == "cyime_zhuyin")
+            }
+            val defaultExtraSection = remember(subTabKey, extraSections, defaultZhuyinSelected) {
+                if (subTabKey != null || defaultZhuyinSelected) null
                 else detectActiveExtraSection(context)?.takeIf { sec -> extraSections.any { it.section == sec } }
             }
             val defaultFormIdx = when (subTabKey) {
@@ -1300,7 +1309,10 @@ private fun KeyboardZoneBody(
             var selectedExtraSection by rememberSaveable(subTabKey, defaultExtraSection) {
                 mutableStateOf(defaultExtraSection)
             }
-            val activeExtra = selectedExtraSection?.let { sec -> extraSections.firstOrNull { it.section == sec } }
+            var zhuyinSelected by rememberSaveable(subTabKey, defaultZhuyinSelected) {
+                mutableStateOf(defaultZhuyinSelected)
+            }
+            val activeExtra = if (zhuyinSelected) null else selectedExtraSection?.let { sec -> extraSections.firstOrNull { it.section == sec } }
             val currentForm = KeyboardFormChip.entries.getOrElse(formIdx) { KeyboardFormChip.QWERTY }
             ScrollableRowWithHint(
                 fadeColor = MaterialTheme.colorScheme.surface,
@@ -1315,17 +1327,25 @@ private fun KeyboardZoneBody(
                         else -> chip.label
                     }
                     SettingsChoiceChip(
-                        selected = activeExtra == null && formIdx == idx,
-                        onClick = { selectedExtraSection = null; formIdx = idx; onResetScroll() },
+                        selected = !zhuyinSelected && activeExtra == null && formIdx == idx,
+                        onClick = { zhuyinSelected = false; selectedExtraSection = null; formIdx = idx; onResetScroll() },
                         label = chip.label,
                         modifier = Modifier.settingsSearchAnchor(chipAnchor, bleed = 4.dp, bleedVertical = 4.dp),
                     )
                     if (chip == KeyboardFormChip.CUSTOM) {
                         extraSections.forEach { ext ->
                             SettingsChoiceChip(
-                                selected = activeExtra?.section == ext.section,
-                                onClick = { selectedExtraSection = ext.section; onResetScroll() },
+                                selected = !zhuyinSelected && activeExtra?.section == ext.section,
+                                onClick = { zhuyinSelected = false; selectedExtraSection = ext.section; onResetScroll() },
                                 label = ext.displayName,
+                            )
+                        }
+                        if (zhuyinTabAvailable) {
+                            SettingsChoiceChip(
+                                selected = zhuyinSelected,
+                                onClick = { zhuyinSelected = true; selectedExtraSection = null; onResetScroll() },
+                                label = "注音",
+                                modifier = Modifier.settingsSearchAnchor("注音", bleed = 4.dp, bleedVertical = 4.dp),
                             )
                         }
                     }
@@ -1334,7 +1354,14 @@ private fun KeyboardZoneBody(
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalStudioKeysDarkSetter provides onEditKeysDarkChange,
             ) {
-                if (activeExtra != null) {
+                if (zhuyinSelected) {
+                    ZhuyinCornerStudioTab(
+                        context = context,
+                        tick = tick,
+                        inputSettings = inputSettings,
+                        isDark = isDark,
+                    )
+                } else if (activeExtra != null) {
                     SectionLayoutStudioTab(
                         context = context,
                         layout = activeExtra,

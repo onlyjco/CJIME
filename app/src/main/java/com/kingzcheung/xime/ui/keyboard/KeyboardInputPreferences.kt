@@ -217,6 +217,10 @@ data class KeyboardInputPreferences(
      * 放在这里是为了设置互锁（InputGestureLocks：打字时和「Shift 键分词」都要占 Shift 键）。
      */
     val doublePinyinAuxCode: Boolean = false,
+    /** 双拼句中直接辅助码：打双拼时免按「辅」键，字音后直接接 1～2 码形码连打消歧。 */
+    val doublePinyinDirectAux: Boolean = false,
+    /** 全拼直接辅助码：26 键全拼完整音节后直接接 2 码形码精准选字。 */
+    val fullPinyinDirectAux: Boolean = false,
     /** 中文 26 键全拼、双拼与 14 键整句中英混输（nihaohello → 你好hello），默认开；见 app/data/cyime_mixed_input.lua。 */
     val mixedInput: Boolean = true,
     /** 中文键盘英文候选模式："off"=关闭英文词库候选，"common"=仅常用英文词（默认，按常用度排位），"all"=全部英文词。 */
@@ -547,6 +551,10 @@ data class KeyboardInputPreferences(
         /** 首候选拖动局部修改开关，见 [sentencePartialEditEnabled]。 */
         const val SENTENCE_PARTIAL_EDIT_KEY = "sentence_partial_edit_enabled"
         const val HANDWRITING_RECOGNIZE_EARLY_KEY = "handwriting_recognize_while_writing"
+        /** 双拼句中直接辅助码开关，见 [doublePinyinDirectAux]。 */
+        const val DOUBLE_PINYIN_DIRECT_AUX_KEY = "double_pinyin_direct_aux"
+        /** 全拼直接辅助码开关，见 [fullPinyinDirectAux]。 */
+        const val FULL_PINYIN_DIRECT_AUX_KEY = "full_pinyin_direct_aux"
         const val LANGUAGE_KEY_IME_PICKER_KEY = "language_key_ime_picker"
         const val LANGUAGE_KEY_ON_LEFT_KEY = "language_key_on_left"
         const val SYMBOL_KEY_CTRL_ENABLED_KEY = "symbol_key_ctrl_enabled"
@@ -588,6 +596,8 @@ data class KeyboardInputPreferences(
                 DOUBLE_PINYIN_KEY_HINTS_KEY, DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY,
                 com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY,
                 com.kingzcheung.xime.settings.CustomAuxCodeManager.PREF_KEY,
+                DOUBLE_PINYIN_DIRECT_AUX_KEY,
+                FULL_PINYIN_DIRECT_AUX_KEY,
                 SettingsPreferences.KEY_SWIPE_UP_HINTS_ENABLED, SettingsPreferences.KEY_SWIPE_DOWN_HINTS_ENABLED,
                 *SideSymbolTarget.entries.map { it.prefKey }.toTypedArray(),
                 com.kingzcheung.xime.settings.NumberRowBindings.PREF_KEY,
@@ -675,6 +685,12 @@ data class KeyboardInputPreferences(
             ifChanged(before.doublePinyinKeyHints, after.doublePinyinKeyHints) { editor.putBoolean(DOUBLE_PINYIN_KEY_HINTS_KEY, it) }
             ifChanged(before.doublePinyinSemicolonOnShift, after.doublePinyinSemicolonOnShift) {
                 editor.putBoolean(DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, it)
+            }
+            ifChanged(before.doublePinyinDirectAux, after.doublePinyinDirectAux) {
+                editor.putBoolean(DOUBLE_PINYIN_DIRECT_AUX_KEY, it)
+            }
+            ifChanged(before.fullPinyinDirectAux, after.fullPinyinDirectAux) {
+                editor.putBoolean(FULL_PINYIN_DIRECT_AUX_KEY, it)
             }
             ifChanged(before.mixedInput, after.mixedInput) { editor.putBoolean(MIXED_INPUT_KEY, it) }
             ifChanged(normalizeChineseEnglishMode(before.chineseEnglishCandidates), normalizeChineseEnglishMode(after.chineseEnglishCandidates)) {
@@ -917,6 +933,8 @@ data class KeyboardInputPreferences(
                 swipeDownHints = SettingsPreferences.isSwipeDownHintsEnabled(context),
                 doublePinyinSemicolonOnShift = prefs.getBoolean(DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, false),
                 doublePinyinAuxCode = com.kingzcheung.xime.settings.SpellingPatches.isAuxCodeEnabled(context),
+                doublePinyinDirectAux = prefs.getBoolean(DOUBLE_PINYIN_DIRECT_AUX_KEY, false),
+                fullPinyinDirectAux = prefs.getBoolean(FULL_PINYIN_DIRECT_AUX_KEY, false),
                 mixedInput = prefs.getBoolean(MIXED_INPUT_KEY, true),
                 chineseEnglishCandidates = normalizeChineseEnglishMode(prefs.getString(CHINESE_ENGLISH_CANDIDATES_KEY, CHINESE_ENGLISH_COMMON)),
                 rareCharacters = prefs.getBoolean(RARE_CHARACTERS_KEY, false),

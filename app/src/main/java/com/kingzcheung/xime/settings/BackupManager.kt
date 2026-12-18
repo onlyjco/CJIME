@@ -408,6 +408,8 @@ object BackupManager {
             relative == "cyime_zh_demoted.txt" ||
             relative == com.kingzcheung.xime.service.SentenceEditPairLearning.FILE_NAME ||
             relative == "cyime_pins.txt" ||
+            // 删掉的现算整句（同一串编码不再首选，SentenceBlockList）
+            relative == SentenceBlockList.FILE_NAME ||
             relative == "cylm_learned.tsv" ||
             // 补充词库生成的 user_cyime_cells_* 由补充词库设置重建，不算个人词库
             (relative.startsWith("user_") && !relative.startsWith("user_cyime_cells_") && relative.endsWith(".dict.yaml"))
@@ -1036,44 +1038,81 @@ object BackupManager {
         return hasManifest && !hasBackupMeta
     }
 
-    private fun detectJsonBackupKind(bytes: ByteArray): String? {
-        if (bytes.isEmpty() || bytes.size > MAX_JSON_PROBE_BYTES) return null
-        val firstNonWs = bytes.firstOrNull {
-            it != ' '.code.toByte() && it != '\n'.code.toByte() &&
-                it != '\r'.code.toByte() && it != '\t'.code.toByte() &&
-                it != 0xEF.toByte() && it != 0xBB.toByte() && it != 0xBF.toByte()
-        } ?: return null
-        if (firstNonWs != '{'.code.toByte()) return null
-        return runCatching {
-            val root = org.json.JSONObject(bytes.toString(Charsets.UTF_8))
-            when {
-                root.optString("format") == "cyime-key-settings" -> "cyime-key-settings"
-                root.has("schema") && root.has("phrases") -> "cyime-portable"
-                else -> null
+    private val KEY_BACKUP_MARKER_REGEX = Regex(""""format"\s*:\s*"cyime-key-settings"""")
+    private val PORTABLE_SCHEMA_REGEX = Regex(""""schema"\s*:\s*\d+""")
+    private val PORTABLE_PHRASES_REGEX = Regex(""""phrases"\s*:\s*\[""")
+
+    /**
+     * 流式探测输入流是否为 JSON 备份（自定义按键或跨端备份）：
+     * 非 `{` 开头（如 ZIP `PK` 头）在首批非空白字节即返回 `null`；固定 8 KB 窗口扫描，支持任意大小 JSON。
+     */
+    internal fun probeJsonBackupKind(
+        input: java.io.InputStream,
+        maxScanBytes: Long = MAX_JSON_PROBE_BYTES.toLong(),
+    ): String? {
+        val chunk = ByteArray(8 * 1024)
+        var startedJson = false
+        var bomState = 0
+        var scanned = 0L
+        var tail = ""
+        var sawSchema = false
+        var sawPhrases = false
+        while (scanned < maxScanBytes) {
+            val toRead = minOf(chunk.size.toLong(), maxScanBytes - scanned).toInt()
+            val n = input.read(chunk, 0, toRead)
+            if (n < 0) break
+            if (n == 0) continue
+            var offset = 0
+            if (!startedJson) {
+                while (offset < n) {
+                    val b = chunk[offset].toInt() and 0xFF
+                    if (bomState == 0 && b == 0xEF) { bomState = 1; offset++; continue }
+                    if (bomState == 1 && b == 0xBB) { bomState = 2; offset++; continue }
+                    if (bomState == 2 && b == 0xBF) { bomState = 3; offset++; continue }
+                    if (bomState in 1..2) return null
+                    bomState = 3
+                    if (b == ' '.code || b == '\n'.code || b == '\r'.code || b == '\t'.code) {
+                        offset++
+                        continue
+                    }
+                    if (b != '{'.code) return null
+                    startedJson = true
+                    break
+                }
             }
-        }.getOrNull()
+            scanned += n
+            if (!startedJson) continue
+            val piece = tail + String(chunk, offset, n - offset, Charsets.UTF_8)
+            if (KEY_BACKUP_MARKER_REGEX.containsMatchIn(piece)) return "cyime-key-settings"
+            if (!sawSchema && PORTABLE_SCHEMA_REGEX.containsMatchIn(piece)) sawSchema = true
+            if (!sawPhrases && PORTABLE_PHRASES_REGEX.containsMatchIn(piece)) sawPhrases = true
+            if (sawSchema && sawPhrases) return "cyime-portable"
+            tail = if (piece.length > 128) piece.substring(piece.length - 128) else piece
+        }
+        return null
     }
 
     internal fun unrecognizedBackupMessage(bytes: ByteArray, downloaded: Boolean = false): String {
         if (isSkinPackageZip(bytes)) {
             return "所选文件是「皮肤与布局配置包」，请使用页面中的「导入皮肤/布局配置包」入口"
         }
-        return when (detectJsonBackupKind(bytes)) {
-            "cyime-key-settings" -> "所选文件是「自定义按键备份」（JSON），暂不支持在完整备份恢复中导入"
-            "cyime-portable" -> "所选文件是「跨端备份」（JSON），暂不支持在完整备份恢复中导入"
-            else -> if (downloaded) "这个文件不是 CJ输入法 备份" else "所选文件不是 CJ输入法 备份"
-        }
+        return unrecognizedMessageForKind(probeJsonBackupKind(bytes.inputStream()), downloaded)
     }
 
     internal fun unrecognizedBackupMessage(archiveFile: File, downloaded: Boolean = false): String {
         if (isSkinPackageZip(archiveFile)) {
             return "所选文件是「皮肤与布局配置包」，请使用页面中的「导入皮肤/布局配置包」入口"
         }
-        if (archiveFile.isFile && archiveFile.length() in 1..MAX_JSON_PROBE_BYTES) {
-            val head = runCatching { archiveFile.readBytes() }.getOrNull()
-            if (head != null) return unrecognizedBackupMessage(head, downloaded)
-        }
-        return if (downloaded) "这个文件不是 CJ输入法 备份" else "所选文件不是 CJ输入法 备份"
+        val kind = if (archiveFile.isFile && archiveFile.length() > 0L) {
+            runCatching { archiveFile.inputStream().buffered().use { probeJsonBackupKind(it) } }.getOrNull()
+        } else null
+        return unrecognizedMessageForKind(kind, downloaded)
+    }
+
+    private fun unrecognizedMessageForKind(kind: String?, downloaded: Boolean): String = when (kind) {
+        "cyime-key-settings" -> "所选文件是「自定义按键备份」（JSON），暂不支持在完整备份恢复中导入"
+        "cyime-portable" -> "所选文件是「跨端备份」（JSON），暂不支持在完整备份恢复中导入"
+        else -> if (downloaded) "这个文件不是 CJ输入法 备份" else "所选文件不是 CJ输入法 备份"
     }
 
     internal fun isCyimeBackup(bytes: ByteArray): Boolean = isCyimeBackup(bytes.inputStream())
@@ -1088,32 +1127,53 @@ object BackupManager {
         }
     }.getOrDefault(false)
 
-    /** 从暂存文件恢复备份并在结束时清理暂存，保持低堆内存峰值。 */
+    /** 从暂存文件恢复备份并在结束时清理暂存，保持低堆内存峰值；若重部署失败则自动回滚至恢复前状态。 */
     suspend fun importBackup(
         context: Context,
         archiveFile: File,
         options: BackupOptions = BackupOptions(includePersonal = true),
-    ): Result<BackupImportReport> = try {
-        restoreArchive(context, archiveFile, options).onFailure { return Result.failure(it) }
-        val clipboardStatus = if (options.includeClipboard) {
-            importClipboardEntry(context) { readClipboardEntry(archiveFile) }
-        } else ClipboardRestoreStatus.Absent
-        finalizeImport(context, clipboardStatus)
-    } finally {
-        discardStagedBackup(archiveFile)
+    ): Result<BackupImportReport> {
+        val rollbackOptions = options.copy(includeClipboard = false, includeClipboardHistory = false)
+        val rollbackSnapshot = runCatching {
+            val dir = File(context.cacheDir, "backup-rollback").apply { mkdirs() }
+            val file = File(dir, "pre-restore-${System.nanoTime()}.zip")
+            writeArchiveToFile(context, file, rollbackOptions, includeSensitivePrefs = true)
+        }.getOrNull()
+        return try {
+            restoreArchive(context, archiveFile, options).onFailure { return Result.failure(it) }
+            finalizeImport(context, rollbackSnapshot, rollbackOptions) {
+                if (options.includeClipboard) {
+                    importClipboardEntry(context) { readClipboardEntry(archiveFile) }
+                } else ClipboardRestoreStatus.Absent
+            }
+        } finally {
+            discardStagedBackup(archiveFile)
+            rollbackSnapshot?.delete()
+        }
     }
 
-    /** 恢复后重新部署 Rime 并刷新自定义布局缓存，使设置立即生效。 */
+    /** 恢复后重新部署 Rime 并刷新自定义布局缓存，使设置立即生效；若重部署失败则自动回滚至恢复前状态。 */
     suspend fun importBackup(
         context: Context,
         bytes: ByteArray,
         options: BackupOptions = BackupOptions(includePersonal = true),
     ): Result<BackupImportReport> {
-        restoreArchive(context, bytes, options).onFailure { return Result.failure(it) }
-        val clipboardStatus = if (options.includeClipboard) {
-            importClipboardEntry(context) { readClipboardEntry(bytes) }
-        } else ClipboardRestoreStatus.Absent
-        return finalizeImport(context, clipboardStatus)
+        val rollbackOptions = options.copy(includeClipboard = false, includeClipboardHistory = false)
+        val rollbackSnapshot = runCatching {
+            val dir = File(context.cacheDir, "backup-rollback").apply { mkdirs() }
+            val file = File(dir, "pre-restore-${System.nanoTime()}.zip")
+            writeArchiveToFile(context, file, rollbackOptions, includeSensitivePrefs = true)
+        }.getOrNull()
+        return try {
+            restoreArchive(context, bytes, options).onFailure { return Result.failure(it) }
+            finalizeImport(context, rollbackSnapshot, rollbackOptions) {
+                if (options.includeClipboard) {
+                    importClipboardEntry(context) { readClipboardEntry(bytes) }
+                } else ClipboardRestoreStatus.Absent
+            }
+        } finally {
+            rollbackSnapshot?.delete()
+        }
     }
 
     private suspend fun importClipboardEntry(
@@ -1140,10 +1200,7 @@ object BackupManager {
         ClipboardRestoreStatus.Failed(it.message)
     }
 
-    private suspend fun finalizeImport(
-        context: Context,
-        clipboardStatus: ClipboardRestoreStatus,
-    ): Result<BackupImportReport> {
+    private fun reloadRestoredCaches(context: Context) {
         runCatching { CustomKeyboardLayouts.load(context) }
             .onFailure { Log.w(TAG, "reload custom layouts failed", it) }
         runCatching { com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.getInstance(context).reload() }
@@ -1189,9 +1246,29 @@ object BackupManager {
         // 自定义双拼只备份键位表，方案文件按它重新生成。
         runCatching { DoublePinyinSchemes.install(context, SchemaManager.getRimeDir(context)) }
             .onFailure { Log.w(TAG, "regenerate double pinyin schemes failed", it) }
+    }
+
+    private suspend fun finalizeImport(
+        context: Context,
+        rollbackSnapshot: File?,
+        rollbackOptions: BackupOptions,
+        importClipboard: suspend () -> ClipboardRestoreStatus,
+    ): Result<BackupImportReport> {
+        reloadRestoredCaches(context)
         val deployed = runCatching { com.kingzcheung.xime.rime.RimeConfigHelper.redeploy(context) }.getOrDefault(false)
-        return if (deployed) Result.success(BackupImportReport(clipboardStatus = clipboardStatus))
-        else Result.failure(Exception("设置已恢复，但输入方案重新部署失败，请在方案设置中重新部署"))
+        if (!deployed) {
+            val rolledBack = rollbackSnapshot != null && rollbackSnapshot.isFile && runCatching {
+                restoreArchive(context, rollbackSnapshot, rollbackOptions).isSuccess && run {
+                    reloadRestoredCaches(context)
+                    com.kingzcheung.xime.rime.RimeConfigHelper.redeploy(context)
+                }
+            }.getOrDefault(false)
+            val suffix = if (rolledBack) "（已自动回滚至恢复前状态）" else "，请在方案设置中重新部署"
+            return Result.failure(Exception("输入方案重新部署失败$suffix"))
+        }
+        // 仅在文件、配置加载与引擎部署全部成功后合并剪贴板记录。
+        val clipboardStatus = importClipboard()
+        return Result.success(BackupImportReport(clipboardStatus = clipboardStatus))
     }
 
     /** 校验 zip 条目路径并解压覆盖（rime 文件 + META 元数据路由），Android 入口。 */

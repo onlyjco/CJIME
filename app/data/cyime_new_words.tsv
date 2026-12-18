@@ -1,7 +1,9 @@
 # 新词：游戏名、网络流行语、新产品名。由 tools/dictionaries/new_words.py 从候选表生成，请勿手改。
 # 构建时和 cyime_domain_terms.tsv 一样只往上提权重；publish_word_updates.py 在线下发。词<TAB>拼音<TAB>权重
+一人公司	yi ren gong si	3000
 七日世界	qi ri shi jie	3000
 三角洲行动	san jiao zhou xing dong	3000
+上下文窗口	shang xia wen chuang kou	3000
 上分	shang fen	3000
 不河里	bu he li	3000
 世界是个草台班子	shi jie shi ge cao tai ban zi	3000
@@ -12,14 +14,19 @@
 人机感	ren ji gan	3000
 人权卡	ren quan ka	3000
 优雅永不过时	you ya yong bu guo shi	3000
+低空经济	di kong jing ji	3000
+偷感	tou gan	3000
+先享后付	xian xiang hou fu	3000
 光遇	guang yu	1110
 公主请上车	gong zhu qing shang che	3000
 公主连结	gong zhu lian jie	3000
+具身智能	ju shen zhi neng	3000
 冲鸭	chong ya	2227
 出圈	chu quan	2174
 功德加一	gong de jia yi	3000
 包浆	bao jiang	3000
 十连	shi lian	3000
+千问	qian wen	2680
 单抽	dan chou	3000
 南方小土豆	nan fang xiao tu dou	3000
 卡拉彼丘	ka la bi qiu	3000
@@ -29,13 +36,19 @@
 原生鸿蒙	yuan sheng hong meng	3000
 原石	yuan shi	3000
 原神	yuan shen	12000
+去班味	qu ban wei	3000
 双影奇境	shuang ying qi jing	3000
 反向旅游	fan xiang lv you	3000
 反向种草	fan xiang zhong cao	3000
 可灵	ke ling	1985
 吃谷	chi gu	3000
+向量数据库	xiang liang shu ju ku	3000
+哪吒之魔童闹海	ne zha zhi mo tong nao hai	3000
 喷射战士	pen she zhan shi	3000
 嘴替	zui ti	3000
+国补	guo bu	3000
+国补价	guo bu jia	3000
+图生图	tu sheng tu	3000
 图生视频	tu sheng shi pin	3000
 城市领航	cheng shi ling hang	3000
 塌房	ta fang	3000
@@ -43,32 +56,42 @@
 多巴胺穿搭	duo ba an chuan da	3000
 大保底	da bao di	3000
 大反转	da fan zhuan	3000
+大语言模型	da yu yan mo xing	3000
+夯爆了	hang bao le	1000
 夺笋	duo sun	742
 好运莲莲	hao yun lian lian	161
 孔乙己文学	kong yi ji wen xue	3000
+宇树	yu shu	1193
+宇树科技	yu shu ke ji	3000
 宝可梦朱紫	bao ke meng zhu zi	3000
 宝藏博主	bao zang bo zhu	3000
 家人们谁懂啊	jia ren men shui dong a	3000
+尊界	zun jie	3000
 尔滨	er bin	3000
 巫师三	wu shi san	3000
 干饭	gan fan	1453
 幻塔	huan ta	1660
 库洛游戏	ku luo you xi	3000
+库迪咖啡	ku di ka fei	3000
 异环	yi huan	3000
 强度党	qiang du dang	3000
 归龙潮	gui long chao	3000
 微氪	wei ke	1448
+思维链	si wei lian	3000
 怪物猎人荒野	guai wu lie ren huang ye	3000
 悦己消费	yue ji xiao fei	3000
 情绪内耗	qing xu nei hao	3000
 情绪消费	qing xu xiao fei	3000
+护眼屏	hu yan ping	3000
 抽象文化	chou xiang wen hua	3000
 掉分	diao fen	3000
 掉大分	diao da fen	3000
+推理模型	tui li mo xing	3000
 搭子文化	da zi wen hua	3000
 搭子社交	da zi she jiao	3000
 搭子经济	da zi jing ji	3000
 散爆网络	san bao wang luo	3000
+数字游民	shu zi you min	3000
 整活	zheng huo	526
 整顿职场	zheng dun zhi chang	3000
 文生图	wen sheng tu	3000
@@ -76,6 +99,7 @@
 断亲	duan qin	3000
 斯普拉遁	si pu la dun	3000
 新梗	xin geng	2699
+方程豹	fang cheng bao	3000
 旅游搭子	lv you da zi	3000
 无尽冬日	wu jin dong ri	3000
 无语子	wu yu zi	3000
@@ -88,21 +112,32 @@
 曼波	man bo	511
 极氪	ji ke	3000
 森空岛	sen kong dao	3000
+氛围编程	fen wei bian cheng	3000
 泰裤辣	tai ku la	1741
+活人感	huo ren gan	3000
 浓人	nong ren	3000
 淡人	dan ren	3000
+深度求索	shen du qiu suo	3000
+混元	hun yuan	1153
 清醒消费	qing xing xiao fei	3000
+漫剧	man ju	3000
 火影忍者手游	huo ying ren zhe shou you	3000
+燕云十六声	yan yun shi liu sheng	3000
 爱你老己	ai ni lao ji	3000
 版本之子	ban ben zhi zi	3000
 物华弥新	wu hua mi xin	3000
+特种兵旅游	te zhong bing lv you	3000
 班味	ban wei	3000
+瑞幸	rui xing	3000
 电子乞丐	dian zi qi gai	3000
 痛包	tong bao	3000
 硬核	ying he	3000
 秘塔搜索	mi ta sou suo	3000
+端侧模型	duan ce mo xing	3000
+算力中心	suan li zhong xin	3000
 精神离职	jing shen li zhi	3000
 精致穷	jing zhi qiong	3000
+红温	hong wen	3000
 纳米搜索	na mi sou suo	3000
 终末地	zhong mo di	3000
 羊了个羊	yang le ge yang	3000
@@ -110,26 +145,41 @@
 美拉德穿搭	mei la de chuan da	3000
 老己	lao ji	3000
 老梗	lao geng	3000
+联网搜索	lian wang sou suo	3000
 肝度	gan du	856
 脆皮大学生	cui pi da xue sheng	3000
 脆皮年轻人	cui pi nian qing ren	3000
+腾势	teng shi	3000
 腾讯元宝	teng xun yuan bao	3000
 舔包	tian bao	3000
+苏超	su chao	3000
+蒸馏模型	zheng liu mo xing	3000
 蔚来	wei lai	3000
 蚌埠住了	beng bu zhu le	506
+词元	ci yuan	3000
 谷子经济	gu zi jing ji	3000
+质价比	zhi jia bi	3000
 赛博乞丐	sai bo qi gai	3000
+赛博对账	sai bo dui zhang	1000
 赛博菩萨	sai bo pu sa	3000
 跑刀	pao dao	3000
 这河里吗	zhe he li ma	3000
 逆水寒手游	ni shui han shou you	3000
+通义千问	tong yi qian wen	3000
 造梗	zao geng	3000
 遗器	yi qi	3000
+邪修	xie xiu	3000
 金铲铲之战	jin chan chan zhi zhan	3000
+闪购	shan gou	3000
+问界	wen jie	3000
 难蚌	nan beng	3000
 集合啦动物森友会	ji he la dong wu sen you hui	3000
 雾锁王国	wu suo wang guo	3000
+预制人	yu zhi ren	1000
 首充	shou chong	3000
+高阶智驾	gao jie zhi jia	3000
 鸣潮	ming chao	3000
+鸿蒙智行	hong meng zhi xing	3000
 鹰角	ying jiao	1759
+黑神话悟空	hei shen hua wu kong	3000
 鼠鼠我啊	shu shu wo a	3000

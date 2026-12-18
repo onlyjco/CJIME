@@ -298,6 +298,29 @@ public:
         if ((rime->get_option(session_id_, "_cyime_incognito") != 0) != incognito_) {
             rime->set_option(session_id_, "_cyime_incognito", incognito_ ? True : False);
         }
+        syncAuxAuto();
+    }
+
+    // 句中直接辅助码（双拼/全拼开关默认关）：形码表放进上下文属性 cyime_aux_auto，
+    // 会话重建或切方案后自动补上；关掉时传空串。
+    void syncAuxAuto() {
+        if (aux_auto_table_.empty() && !aux_auto_dirty_) return;
+        if (!rime || !session_id_) return;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context()) return;
+        auto ctx = session->context();
+        const std::string& current = ctx->get_property("cyime_aux_auto");
+        if (current.size() != aux_auto_table_.size() || (aux_auto_dirty_ && current != aux_auto_table_)) {
+            ctx->set_property("cyime_aux_auto", aux_auto_table_);
+        }
+        aux_auto_dirty_ = false;
+    }
+
+    void setAuxAuto(std::string table) {
+        if (table == aux_auto_table_) return;
+        aux_auto_table_ = std::move(table);
+        aux_auto_dirty_ = true;
+        syncAuxAuto();
     }
 
     void setIncognito(bool on) {
@@ -934,6 +957,7 @@ public:
         ctx->set_property(cyime::pinyin_selection::kAppliedProperty, "");
         ctx->set_property(cyime::pinyin_selection::kAllowAbbreviationProperty, "1");
         ctx->set_property("_cyime_tap_spatial", "");
+        ctx->set_property("cyime_aux_auto", "");
         struct TapSpatialProbeGuard {
             std::string saved;
             TapSpatialProbeGuard() : saved(rime::T9GetTapSpatial()) { rime::T9SetTapSpatial(""); }
@@ -1230,6 +1254,7 @@ public:
         for (const auto& property : ctx->properties()) local->set_property(property.first, property.second);
         // 与 sentenceEditCandidates 保持一致：局部片段回放不复用原整句的点按空间偏移，防止候选排位漂移或找不到精确匹配。
         local->set_property("_cyime_tap_spatial", "");
+        local->set_property("cyime_aux_auto", "");
         struct TapSpatialProbeGuard {
             std::string saved;
             TapSpatialProbeGuard() : saved(rime::T9GetTapSpatial()) { rime::T9SetTapSpatial(""); }
@@ -1819,8 +1844,10 @@ public:
         }
         for (const auto& k : staleProps) ctx->set_property(k, "");
         for (const auto& property : origProps) {
+            if (property.first == "cyime_aux_auto") continue;
             if (ctx->get_property(property.first) != property.second) ctx->set_property(property.first, property.second);
         }
+        if (!ctx->get_property("cyime_aux_auto").empty()) ctx->set_property("cyime_aux_auto", "");
         ctx->set_input(input);
         auto composition = original->composition();
         const size_t confirmed = composition.GetConfirmedPosition();
@@ -3217,6 +3244,8 @@ private:
     uint64_t en_mem_rev_ = 0;
     std::string schema_before_maintenance_;
     bool incognito_ = false;
+    std::string aux_auto_table_;
+    bool aux_auto_dirty_ = false;
     std::string user_data_dir_;
     std::string shared_data_dir_;
     std::string distribution_version_ = "1.0.0";
@@ -4763,6 +4792,17 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetTapSpatial(JNIEnv* env, jobje
     if (!encoded) return;
     Rime::Instance().setTapSpatial(encoded);
     env->ReleaseStringUTFChars(value, encoded);
+}
+
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetAuxAuto(JNIEnv* env, jobject, jbyteArray table) {
+    std::string value;
+    if (table) {
+        const jsize length = env->GetArrayLength(table);
+        value.resize(static_cast<size_t>(length));
+        if (length > 0) env->GetByteArrayRegion(table, 0, length, reinterpret_cast<jbyte*>(&value[0]));
+    }
+    Rime::Instance().setAuxAuto(std::move(value));
 }
 
 // 组词前已上屏的文字；null 表示未知（不提供上文）。

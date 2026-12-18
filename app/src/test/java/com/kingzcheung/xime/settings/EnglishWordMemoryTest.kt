@@ -234,6 +234,52 @@ class EnglishWordMemoryTest {
     }
 
     @Test
+    fun t9And14KeySchemasMountEnglishMemoryRecallAndSupportForgetOrEdit() {
+        for (id in listOf(
+            "rime_ice",
+            "double_pinyin_flypy",
+            "t9_pinyin",
+            "pinyin_14jian",
+            "double_pinyin_flypy_14jian",
+            "double_pinyin_shoudao_t9",
+            "double_pinyin_ziranma_14jian",
+        )) {
+            assertTrue(id, com.kingzcheung.xime.service.supportsEnglishMemoryRecallSchema(id))
+        }
+        assertFalse(com.kingzcheung.xime.service.supportsEnglishMemoryRecallSchema("stroke"))
+        assertFalse(com.kingzcheung.xime.service.supportsEnglishMemoryRecallSchema("cyime_zhuyin"))
+
+        val filterLine = "    - lua_filter@*cyime_en_memory"
+        for (path in listOf(
+            "src/main/assets/rime_chinese/t9_pinyin.schema.yaml",
+            "src/main/assets/rime_chinese/pinyin_14jian.schema.yaml",
+            "src/main/assets/rime_chinese/double_pinyin_flypy_14jian.schema.yaml",
+        )) {
+            val schemaText = File(path).readText()
+            assertTrue(path, schemaText.contains(filterLine))
+        }
+        val generatedT9 = DoublePinyinScheme.ZIRANMA.t9Schema()
+        assertTrue("double pinyin t9 should mount cyime_en_memory", generatedT9.contains(filterLine))
+        for (expected in listOf(
+            "    - cyime_datetime\n",
+            "    - simplifier@emoji\n",
+            "    - simplifier@cyime_symbols\n",
+            "    - lua_filter@*cyime_greek_letters\n",
+            "    - simplifier@traditionalize\n",
+            "    - simplifier@traditionalize_user\n",
+            "  exact_quality: 1.01\n",
+        )) {
+            assertTrue("double pinyin t9 missing: $expected", generatedT9.contains(expected))
+        }
+
+        val luaText = File("data/cyime_en_memory.lua").readText()
+        assertTrue(luaText.contains("T9_MAP"))
+        assertTrue(luaText.contains("K14_MAP"))
+        assertTrue(luaText.contains("cyime_english_candidates_off"))
+        assertTrue(luaText.contains("check_demoted"))
+    }
+
+    @Test
     fun threeLetterLowercaseWordPromotesOnSecondEnterAndIgnoresTwoLetter() {
         val dir = tempDir.root
         val memFile = File(dir, EnglishWordMemory.FILE_NAME)

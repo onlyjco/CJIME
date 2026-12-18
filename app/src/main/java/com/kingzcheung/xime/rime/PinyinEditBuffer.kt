@@ -443,7 +443,14 @@ internal fun restorePreeditTailSeparators(
 }
 
 internal fun editablePreeditText(text: String, schema: String, isAscii: Boolean): String =
-    if (!isAscii && PinyinEditBuffer.supports(schema)) pinyinPreviewText(text) else text
+    when {
+        isAscii -> text
+        com.kingzcheung.xime.settings.InputProfiles.describe(schema).scheme ==
+            com.kingzcheung.xime.settings.InputScheme.ZHUYIN ->
+            com.kingzcheung.xime.service.ZhuyinKeys.formatPreedit(text)
+        PinyinEditBuffer.supports(schema) -> pinyinPreviewText(text)
+        else -> text
+    }
 
 internal val merged14Groups = listOf("qw", "er", "ty", "ui", "op", "as", "df", "gh", "jk", "l", "zx", "cv", "bn", "m")
 internal fun merged14Representative(c: Char): Char = merged14Groups.firstOrNull { c in it }?.first() ?: c

@@ -374,16 +374,20 @@ fun CandidateBar(
     val stripBoost = if (glassEnabled && !glass.lightPanelCustom) glassStripBoostAlpha(panelOpacity, glassNormalized.keyOpacity) else 0f
     val stripGlass = if (stripBoost > 0f)
         glass.copy(backgroundOpacity = maxOf(panelOpacity, glassNormalized.keyOpacity)) else glass
+    val hasCustomBackgroundImage = com.kingzcheung.xime.ui.theme.LocalSharedKeyboardBackdrop.current?.image != null ||
+        com.kingzcheung.xime.ui.theme.LocalKeyboardGif.current != null
     val textSurface = remember(
         stripGlass, themeSurface, themeKey, shadowRadius,
         visuals.textColor, visuals.selectedTextColor, visuals.accentColor,
         visuals.preserveTextColor, visuals.preserveSelectedTextColor,
+        hasCustomBackgroundImage,
     ) {
         if (glassEnabled) resolveFrostedTextSurface(
             themeSurface, visuals.textColor, visuals.selectedTextColor, visuals.accentColor,
             stripGlass, themeKey, shadowRadius,
             preserveTextColor = visuals.preserveTextColor,
             preserveSelectedTextColor = visuals.preserveSelectedTextColor,
+            allowTextHalo = stripGlass.textHaloEnabled && !hasCustomBackgroundImage,
         ) else null
     }
     val protectedVisuals = visuals.withTextSurface(textSurface)
@@ -1617,7 +1621,7 @@ fun CandidateItem(
         modifier = modifier
             .then(if (interactive) Modifier.onGloballyPositioned {
                 CandidateDropTargets.shared.put(dropId, dragSpace.bounds(it)) { currentClick() } } else Modifier)
-            .height(if (fit?.twoLines == true) maxOf(candidateItemHeight(fontSize), LocalCandidateRowHeight.current - 4.dp)
+            .height(if (fit?.twoLines == true) maxOf(candidateItemHeight(fontSize), candidateTwoLineHeight(LocalCandidateRowHeight.current))
                 else candidateItemHeight(fontSize))
             .clip(RoundedCornerShape(5.dp))
             .drawBehind {
@@ -2876,21 +2880,43 @@ private class CandidateStripWindow(val split: CandidateWindowSplit, val complete
 
 /**
  * 比整条候选栏还宽的长候选（多为整句）怎么放下：先缩小字号，最小到原字号的 3/4；还放不下就缩到两行。
- * 两行也放不下的仍照旧一行，滑着看完。放得下的候选不受影响。[textWidth] 只在两行时用于折行。
+ * 极长句连最小两行字号也放不下时，保底维持最小两行字号并在栏宽内加省略号截断，不弹回原字号单行溢出。
+ * 放得下的候选不受影响。[textWidth] 只在两行时用于折行。
  */
 class CandidateFit(val fontSize: androidx.compose.ui.unit.TextUnit, val twoLines: Boolean,
     val textWidth: Int, val totalWidth: Int,
     /** 带着拼音注释（或纠错）怎么缩都放不下：这个候选不画注释，字本身缩字或折两行露全。拼音在拼音栏里还看得到。 */
-    val hideSecondary: Boolean = false)
+    val hideSecondary: Boolean = false,
+    /** 极长句保底截断（末尾带省略号）：栏里未完整展示，展开页仍从该候选开始排以便看全。 */
+    val ellipsized: Boolean = false)
 
 /** 两行时的行高（字号的倍数）。 */
-private const val CANDIDATE_TWO_LINE_SPACING = 1.2f
+private const val CANDIDATE_TWO_LINE_SPACING = 1.12f
 
 /** 长候选一行缩字的下限（原字号的倍数）。 */
 private const val CANDIDATE_SHRINK_FLOOR = 0.75f
 
-/** 长候选缩到两行时字号的下限（原字号的倍数）：再小就照旧一行、滑着看。 */
+/** 长候选缩到两行时字号的下限（原字号的倍数）。 */
 private const val CANDIDATE_TWO_LINE_FLOOR = 0.6f
+
+/** 两行候选允许占用的高度：普通 44dp 留 4dp 上下空隙；极简拼音行 32dp 不再二次扣减。 */
+internal fun candidateTwoLineHeight(rowHeight: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp =
+    (rowHeight - 4.dp).coerceAtLeast(minOf(rowHeight, 32.dp))
+
+/** 计算长候选两行缩放的字号区间 (maxSp, minSp)，按单次内边距扣减避免极简拼音行下限倒挂。 */
+internal fun candidateTwoLineFontRange(
+    fontSizeSp: Float,
+    twoLineHeightDp: Float,
+    fontScale: Float,
+): Pair<Float, Float> {
+    val safeScale = fontScale.coerceAtLeast(0.5f)
+    val contentDp = (twoLineHeightDp - CANDIDATE_ITEM_VERTICAL_PADDING.value * 2f).coerceAtLeast(16f)
+    val capSp = contentDp / (2f * CANDIDATE_TWO_LINE_SPACING * safeScale)
+    val maxSp = kotlin.math.floor(minOf(fontSizeSp * CANDIDATE_SHRINK_FLOOR, capSp) * 2f) / 2f
+    val minSp = (kotlin.math.floor(minOf(fontSizeSp * CANDIDATE_TWO_LINE_FLOOR, maxSp) * 2f) / 2f)
+        .coerceAtLeast(9.5f)
+    return maxOf(maxSp, minSp) to minSp
+}
 
 /** One measured row. Keyboard focus can move its window without changing candidate identities. */
 @Composable
@@ -3019,7 +3045,7 @@ internal fun FixedCandidateStrip(
         val correctedCandidates = shownCorrections(LocalCorrectedCandidates.current, commentsShown)
         val fullCorrectionScheme = LocalCorrectionFullScheme.current
         val diffHighlightVisible = rememberCandidateDiffHighlightVisible()
-        val twoLineHeight = LocalCandidateRowHeight.current - 4.dp
+        val twoLineHeight = candidateTwoLineHeight(LocalCandidateRowHeight.current)
         val stripTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
         val commentScale = stripTypo.commentTextScale ?: 1f
         val window = remember(twoLineHeight, viewport, all, candidates.size, shownComments, commentsAreGlosses, scrollable, focused, fontSize, density, measurer, textWidths, inheritedTextStyle, showNumberLabels, itemSpacing, itemPadding, constraints.maxWidth, AppFonts.candidateFontFamily, AppFonts.commentFontFamily, localGap, learnedCandidates, correctedCandidates, fullCorrectionScheme, diffHighlightVisible, stripTypo.candidateTextWeight, commentScale) {
@@ -3061,7 +3087,14 @@ internal fun FixedCandidateStrip(
                 if (index !in candidates.indices || shownComments.getOrNull(index).isNullOrEmpty() || !correctedCandidates[all[index]].isNullOrEmpty()) null
                 else bodyWidth(index)
             } else null
-            fun fitIn(index: Int, text: AnnotatedString, primary: Int, others: Int, hideSecondary: Boolean): CandidateFit? {
+            fun fitIn(
+                index: Int,
+                text: AnnotatedString,
+                primary: Int,
+                others: Int,
+                hideSecondary: Boolean,
+                clampToTwoLines: Boolean,
+            ): CandidateFit? {
                 val room = constraints.maxWidth - others
                 if (room <= 0) return null
                 val weight = primaryWeightFor(index)
@@ -3073,20 +3106,22 @@ internal fun FixedCandidateStrip(
                     if (width <= room) return CandidateFit(size.sp, twoLines = false, width, others + width, hideSecondary)
                     size -= 0.5f
                 }
-                // 两行：字号最大取原字号 3/4，两行要真的放进候选的高度（扣掉上下留白），按实际排版量高度。
+                // 两行：按实际可用净高定字号区间，避免极简拼音行下重复扣高度导致永远不进两行。
                 val twoLineRoom = with(density) { (twoLineHeight - CANDIDATE_ITEM_VERTICAL_PADDING * 2).roundToPx() }
-                val twoLineCap = with(density) { ((twoLineHeight - 4.dp) / (2 * CANDIDATE_TWO_LINE_SPACING)).toSp().value }
-                var twoSize = kotlin.math.floor(minOf(fontSize.value * CANDIDATE_SHRINK_FLOOR, twoLineCap) * 2f) / 2f
-                while (twoSize >= fontSize.value * CANDIDATE_TWO_LINE_FLOOR) {
+                val (twoLineMaxSp, twoLineMinSp) = candidateTwoLineFontRange(fontSize.value, twoLineHeight.value, density.fontScale)
+                var twoSize = twoLineMaxSp
+                while (twoSize >= twoLineMinSp) {
                     val wrapped = measurer.measure(text, candidateTwoLineTextStyle(candidatePrimaryTextStyle(twoSize.sp,
                         AppFonts.candidateFontFamily, index == focused, weight), twoSize.sp)
                             .let { st -> inheritedTextStyle.localeList?.let { st.copy(localeList = it) } ?: st }, maxLines = 2,
                         constraints = androidx.compose.ui.unit.Constraints(maxWidth = room))
-                    if (!wrapped.hasVisualOverflow && wrapped.size.height <= twoLineRoom)
+                    if (!wrapped.hasVisualOverflow && wrapped.size.height <= twoLineRoom + 2)
                         return CandidateFit(twoSize.sp, twoLines = true, room, others + room, hideSecondary)
                     twoSize -= 0.5f
                 }
-                return null
+                return if (clampToTwoLines) {
+                    CandidateFit(twoLineMinSp.sp, twoLines = true, room, others + room, hideSecondary, ellipsized = true)
+                } else null
             }
             fun measureFit(index: Int): CandidateFit? {
                 val full = widthAt(index)
@@ -3095,11 +3130,12 @@ internal fun FixedCandidateStrip(
                 val primary = textWidths.of(text, candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily,
                     index == focused, primaryWeightFor(index)))
                 if (primary <= 0) return null
-                fitIn(index, text, primary, full - primary, hideSecondary = false)?.let { return it }
                 val bare = bodyWidth(index)
-                if (bare == full) return null
+                val hasSecondary = bare != full
+                fitIn(index, text, primary, full - primary, hideSecondary = false, clampToTwoLines = !hasSecondary)?.let { return it }
+                if (!hasSecondary) return null
                 if (bare <= constraints.maxWidth) return CandidateFit(fontSize, twoLines = false, primary, bare, hideSecondary = true)
-                return fitIn(index, text, primary, bare - primary, hideSecondary = true)
+                return fitIn(index, text, primary, bare - primary, hideSecondary = true, clampToTwoLines = true)
             }
             // 比整条还宽的长候选先缩字、再缩到两行（用户 11-01：整句候选后半截看不到）。分体中缝时照旧。
             val fits = HashMap<Int, CandidateFit?>()
@@ -3131,8 +3167,8 @@ internal fun FixedCandidateStrip(
                 for (index in split.range) {
                     if (localGap != null && count == split.leftCount) available = constraints.maxWidth - localGap.second
                     val width = shownWidth(index)
-                    if (width > available) {
-                        if (glossEdgeCounts && localGap == null && (glossBodyWidthAt?.invoke(index) ?: Int.MAX_VALUE) <= available) count++
+                    if (width > available || fitAt(index)?.ellipsized == true) {
+                        if (fitAt(index)?.ellipsized != true && glossEdgeCounts && localGap == null && (glossBodyWidthAt?.invoke(index) ?: Int.MAX_VALUE) <= available) count++
                         break
                     }
                     available -= width + spacing
@@ -3294,13 +3330,15 @@ private fun ScrollableCandidateRow(
     }
     // The expanded page skips only the actual readable prefix. Resting estimates include touch padding.
     // 不在组合期直接读 .value，避免每次排版测量完成后触发整行二次重组；由下方 snapshotFlow 异步上报变化。
-    val readablePrefix = remember(listState, labelPadding) {
+    val readablePrefix = remember(listState, labelPadding, fits) {
         androidx.compose.runtime.derivedStateOf {
             val info = listState.layoutInfo
             val items = info.visibleItemsInfo
             if (listState.isScrollInProgress || items.firstOrNull()?.index != 0) 0 else {
-                val clipped = items.indexOfFirst { !candidateLabelFits(it.offset, it.size, labelPadding,
-                    info.viewportStartOffset, info.viewportEndOffset) }
+                val clipped = items.indexOfFirst {
+                    fits[it.index]?.ellipsized == true || !candidateLabelFits(it.offset, it.size, labelPadding,
+                        info.viewportStartOffset, info.viewportEndOffset)
+                }
                 if (clipped < 0) items.size else clipped
             }
         }

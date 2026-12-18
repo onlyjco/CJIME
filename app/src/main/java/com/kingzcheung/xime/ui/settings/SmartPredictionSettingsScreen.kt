@@ -199,7 +199,7 @@ fun SmartPredictionSettingsContent(
                     SettingsToggleItem(
                         icon = androidx.compose.material.icons.Icons.TwoTone.FiberManualRecord,
                         title = "显示自造词角标",
-                        subtitle = "学到的词在候选右上角显示小圆点；关掉只是不显示，照常学习",
+                        subtitle = "学到的词在候选右上角显示小圆点；提示：候选栏长按支持忘记/降权、固定排位或修改英文大小写",
                         checked = showLearnedMark,
                         onCheckedChange = {
                             showLearnedMark = it
