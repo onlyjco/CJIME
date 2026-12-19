@@ -92,6 +92,109 @@ class StudioKeyboardGeometryTest {
     }
 
     @Test
+    fun numberKeypadZeroAndNumberRowUseActualWidthsAndRowHeightWeight() {
+        val metrics = resolveStudioKeyBodyMetrics(
+            screenWidthDp = 393f,
+            totalHeightDp = 280f,
+            wideKeys = false,
+            seamless = false,
+        )
+        val numStyle = KeyCustomStyleConfig().withGeometryScope("number")
+        val bottom = resolveStudioBottomRowWeights(
+            metrics,
+            QwertyBottomRowWeights.Standard,
+            numStyle,
+            KeyboardInputPreferences(),
+        )
+        val zeroStandard = resolveStudioSingleKeyAspectRatio(
+            keyId = "0",
+            bodyMetrics = metrics,
+            bottomRow = bottom,
+            customStyle = numStyle,
+            numberKeyboardEqualWidth = false,
+        )
+        val zeroAligned = resolveStudioSingleKeyAspectRatio(
+            keyId = "0",
+            bodyMetrics = metrics,
+            bottomRow = bottom,
+            customStyle = numStyle,
+            numberKeyboardEqualWidth = true,
+        )
+        val digitOne = resolveStudioSingleKeyAspectRatio(
+            keyId = "1",
+            bodyMetrics = metrics,
+            bottomRow = bottom,
+            customStyle = numStyle,
+            numberKeyboardEqualWidth = false,
+        )
+        assertTrue("Standard keypad 0 ($zeroStandard) should be wider than digit 1 ($digitOne)", zeroStandard > digitOne * 1.4f)
+        assertEquals("Aligned keypad 0 should match digit 1 width", digitOne, zeroAligned, 0.001f)
+
+        val baseStyle = KeyCustomStyleConfig()
+        val numRow10 = resolveStudioSingleKeyAspectRatio("numrow_0", metrics, bottom, baseStyle, numberRowKeyCount = 10)
+        val numRow11 = resolveStudioSingleKeyAspectRatio("numrow_0", metrics, bottom, baseStyle, numberRowKeyCount = 11)
+        assertTrue("11-slot number row ($numRow11) should be narrower than 10-slot ($numRow10)", numRow11 < numRow10)
+        val tallerNumStyle = baseStyle.withRowHeight(KeyCustomStyleConfig.ROW_NUM, 1.3f)
+        val numRowTaller = resolveStudioSingleKeyAspectRatio("numrow_0", metrics, bottom, tallerNumStyle, numberRowKeyCount = 10)
+        assertTrue("Taller ROW_NUM ($numRowTaller) should reduce aspect ratio vs default ($numRow10)", numRowTaller < numRow10)
+
+        // 对齐模式下底排小数点（或互换后的空格）应与 0 键宽度一致；右侧操作列按 0.8 权重计算。
+        val periodAligned = resolveStudioSingleKeyAspectRatio(
+            "period", metrics, bottom, numStyle,
+            numberKeyboardEqualWidth = true, numberKeyboardSwapSpaceDot = false,
+        )
+        assertEquals("Aligned period should match 0 aspect", zeroAligned, periodAligned, 0.001f)
+        val spaceSwapped = resolveStudioSingleKeyAspectRatio(
+            "space", metrics, bottom, numStyle,
+            numberKeyboardEqualWidth = true, numberKeyboardSwapSpaceDot = true,
+        )
+        assertEquals("Swapped space should match 0 aspect", zeroAligned, spaceSwapped, 0.001f)
+        val periodSwapped = resolveStudioSingleKeyAspectRatio(
+            "period", metrics, bottom, numStyle,
+            numberKeyboardEqualWidth = true, numberKeyboardSwapSpaceDot = true,
+        )
+        val enterAligned = resolveStudioSingleKeyAspectRatio(
+            "enter", metrics, bottom, numStyle,
+            numberKeyboardEqualWidth = true, numberKeyboardSwapSpaceDot = true,
+        )
+        assertEquals("Swapped period should move to action column matching enter", enterAligned, periodSwapped, 0.001f)
+
+        // 14 键作用域 k14 下单字母键按合并五列 0.20 比例计算（而非 0.10）。
+        val k14Style = KeyCustomStyleConfig.EMPTY.withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN)
+        val k14L = resolveStudioSingleKeyAspectRatio("l", metrics, bottom, k14Style)
+        val qwertyL = resolveStudioSingleKeyAspectRatio("l", metrics, bottom, KeyCustomStyleConfig.EMPTY)
+        assertTrue("k14 single letter L ($k14L) should be wider than qwerty L ($qwertyL)", k14L > qwertyL * 1.6f)
+    }
+
+    @Test
+    fun outlinePreviewSyncsNumberRowHeightAndCustomModeLabels() {
+        val metrics = resolveStudioKeyBodyMetrics(393f, 280f, false, false)
+        for (scale in listOf(0.7f, 1f, 1.3f, 1.65f)) {
+            val style = KeyCustomStyleConfig.EMPTY.withRowHeight(KeyCustomStyleConfig.ROW_NUM, scale)
+            val cells = buildStudioKeyboardOutlineCells(
+                KeyboardFormChip.QWERTY,
+                style,
+                KeyboardInputPreferences(numberRow = true),
+                metrics,
+            )
+            val num = cells.first { it.keyId == "numrow_1" }
+            val firstLetter = cells.first { it.keyId == "q" }
+            val weight = 0.8f * scale
+            val expected = weight / (weight + 4f)
+            assertEquals("scale=$scale num height", expected, num.heightFraction, 0.0001f)
+            assertEquals("scale=$scale q y", expected, firstLetter.yFraction, 0.0001f)
+        }
+        val labeled = KeyCustomStyleConfig.EMPTY.withSymbolLabel("符").withNumberLabel("数")
+        for (form in listOf(KeyboardFormChip.QWERTY, KeyboardFormChip.FOURTEEN)) {
+            val cells = buildStudioKeyboardOutlineCells(form, labeled, KeyboardInputPreferences(), metrics)
+            assertEquals("符", cells.single { it.keyId == "symbol" }.label)
+            assertEquals("数", cells.single { it.keyId == "number" }.label)
+        }
+        val t9Cells = buildStudioKeyboardOutlineCells(KeyboardFormChip.T9, labeled, KeyboardInputPreferences(), metrics)
+        assertEquals("数", t9Cells.single { it.keyId == "number" }.label)
+    }
+
+    @Test
     fun nineGridMergedZeroHasSingleDoubleHeightEnterAndMatchesNineGridFrame() {
         val normal = resolveNineGridPreviewPlan(mergeZeroIntoEnter = false, symbolHidden = false, enterLabel = "↵")
         val merged = resolveNineGridPreviewPlan(mergeZeroIntoEnter = true, symbolHidden = true, enterLabel = "↵")

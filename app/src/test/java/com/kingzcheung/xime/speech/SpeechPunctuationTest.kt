@@ -177,4 +177,31 @@ class SpeechPunctuationTest {
         assertEquals("はい分かりました", withoutCjkSpaces("はい 分かりました"))
         assertEquals("体温36.5度", withoutCjkSpaces("体温 36.5度"))
     }
+
+    @Test fun `dictated comma replaces adjacent ASCII model punctuation and keeps meta talk`() {
+        assertEquals("GitHub，继续", normalizeVoiceText("GitHub，逗号，继续", keepMarks = true))
+        assertEquals("把那个，逗号，删掉。", normalizeVoiceText("把那个，逗号，删掉。", keepMarks = true))
+        assertEquals("把那个，逗号，删掉。然后\n继续", normalizeVoiceText("把那个，逗号，删掉。然后换行继续", keepMarks = true))
+        assertEquals("请删除，句号。", normalizeVoiceText("请删除，句号。", keepMarks = true))
+        assertEquals("开启自动，换行。", normalizeVoiceText("开启自动，换行。", keepMarks = true))
+    }
+
+    @Test fun `all punctuation switch combinations preserve numeric notation and dictated marks`() {
+        for (mask in 0 until 16) {
+            val comma = mask and 1 != 0
+            val period = mask and 2 != 0
+            val question = mask and 4 != 0
+            val trailing = mask and 8 != 0
+            val marks = VoiceMarks(comma = comma, period = period, question = question, trailing = trailing)
+            val expected = buildString {
+                append("甲").append(if (comma) "，" else " ")
+                append("乙").append(if (period) "。" else " ")
+                append("丙").append(if (question) "！" else " ")
+                append("版本1.15.100 09:05 1,234.50元")
+                if (question && trailing) append("？")
+            }
+            assertEquals("mask=$mask", expected, normalizeVoiceText("甲，乙。丙！版本1.15.100 09:05 1,234.50元？", keepMarks = true, marks = marks))
+            assertEquals("mask=$mask", "继续？", normalizeVoiceText("继续问号。", keepMarks = true, marks = marks))
+        }
+    }
 }

@@ -47,6 +47,10 @@ object AppUpdateCatalog {
 
     fun githubAssetUrl(tag: String, name: String) = "https://github.com/onlyjco/CJIME/releases/download/$tag/$name"
 
+    /** APK 初始下载地址白名单：仅允许本仓库 GitHub Release 的 HTTPS 精确路径。 */
+    fun isValidAssetDownloadUrl(url: String, tag: String, name: String): Boolean =
+        versionOfTag(tag) != null && apkName.matches(name) && url == githubAssetUrl(tag, name)
+
     /**
      * F-Droid 和用它仓库的客户端。从这些商店装的包由商店推送更新：F-Droid 收录规则不许应用绕过商店自己下载安装新版，
      * 应用里就不查也不下。
@@ -138,7 +142,9 @@ object AppUpdateCatalog {
                 val name = asset.text("name") ?: return@mapNotNull null
                 val match = apkName.find(name) ?: return@mapNotNull null
                 if ((match.groupValues[1] == "-full") != full) return@mapNotNull null
-                val url = asset.text("browser_download_url") ?: return@mapNotNull null
+                val url = asset.text("browser_download_url")
+                    ?.takeIf { isValidAssetDownloadUrl(it, tag, name) }
+                    ?: return@mapNotNull null
                 val sha = asset.text("digest")?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase()
                 match.groupValues[2] to AppReleaseAsset(name, url, asset.number("size") ?: 0L, sha)
             }

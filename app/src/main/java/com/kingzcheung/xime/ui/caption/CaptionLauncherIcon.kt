@@ -94,7 +94,9 @@ object CaptionLauncherIcon {
         if (aliasEnabled(context) && aliasFor(context, themeId).let {
                 context.packageManager.getComponentEnabledSetting(it) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             }) setAlias(context, true, themeId)
-        if (pinned(context) != null) ShortcutManagerCompat.updateShortcuts(context, listOf(shortcut(context, themeId)))
+        if (pinned(context) != null) {
+            runCatching { ShortcutManagerCompat.updateShortcuts(context, listOf(shortcut(context, themeId))) }
+        }
     }
 
     private fun shortcut(context: Context, themeId: String) = ShortcutInfoCompat.Builder(context, SHORTCUT_ID)

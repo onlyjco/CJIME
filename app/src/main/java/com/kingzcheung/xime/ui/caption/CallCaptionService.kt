@@ -279,7 +279,8 @@ class CallCaptionService : AccessibilityService(), LifecycleOwner, SavedStateReg
         fun isEnabled(context: Context): Boolean {
             val enabled = android.provider.Settings.Secure.getString(context.contentResolver,
                 android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
-            return enabled.split(':').any { it.endsWith(CallCaptionService::class.java.name) }
+            val expected = android.content.ComponentName(context, CallCaptionService::class.java)
+            return enabled.split(':').any { android.content.ComponentName.unflattenFromString(it) == expected }
         }
     }
 }

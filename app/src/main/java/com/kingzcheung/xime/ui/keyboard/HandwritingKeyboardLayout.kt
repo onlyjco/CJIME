@@ -91,7 +91,7 @@ private const val SIDE_BY_SIDE_MAX_CHARS = 12
  */
 @Suppress("UNUSED_PARAMETER")
 internal fun handwritingLanguageHint(language: InputLanguage, useTemplates: Boolean, preparing: Boolean, missingKana: Boolean): String = when {
-    preparing -> "${language.displayName} · 正在准备（只在第一次较慢）…"
+    preparing -> "${language.displayName} - 正在准备（只在第一次较慢）…"
     else -> language.displayName
 }
 
@@ -484,7 +484,9 @@ fun HandwritingKeyboardLayout(
 @Composable
 internal fun handwritingKeyLabel(action: String): String = when (action) {
     "delete" -> "删除"; "enter" -> "回车"; "space" -> "空格"
-    "symbol" -> "!@#"; "number" -> "123"; "ime_switch" -> "语言切换"
+    "symbol" -> com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.resolvedSymbolLabel()
+    "number" -> com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.resolvedNumberLabel()
+    "ime_switch" -> "语言切换"
     "expand" -> "全屏手写"; "collapse" -> "收起全屏手写"; else -> punctuationKeyLabel(action)
 }
 
@@ -539,8 +541,9 @@ private fun HandwritingFunctionKey(action: String, onClick: () -> Unit, backgrou
     if (icon != null) IconKeyButton(rememberVectorPainter(icon), onClick,
         keyBackground, keyForeground, keyModifier)
     else CompositionLocalProvider(LocalKeyboardPunctuation provides null) {
-        // Labels are resolved above; mode labels must stay !@#/123 like KeyboardModeKey.
+        // Labels are resolved above; explicit styleKeyIdOverride ensures custom text still binds to symbol/number styles.
         KeyButton(label, onClick, keyBackground, keyForeground, keyModifier,
-            fontSize = (if (action == "symbol" || action == "number") 16 else 18).sp)
+            fontSize = (if (action == "symbol" || action == "number") 16 else 18).sp,
+            styleKeyIdOverride = action.takeIf { it == "symbol" || it == "number" })
     }
 }

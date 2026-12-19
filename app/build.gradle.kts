@@ -101,8 +101,8 @@ android {
         // 按发布批次定号：兼容修复升 PATCH，兼容功能升 MINOR 并归零 PATCH。
         // 不兼容变更升 MAJOR；日常编辑不逐次升号。完整规则见 docs/packaging.md。
         // versionCode 是独立递增的交付序号；同批普通版与内置版共用。
-        versionCode = 10
-        versionName = "V2.1"
+        versionCode = 13
+        versionName = "V2.2"
 
 
         // Isolated Compose rendering on a local x86 emulator; ordinary device tests keep the full app.
@@ -177,7 +177,7 @@ android {
             // :plugin-core 等 library 模块只有 debug/release，offline 变体回落到 release。
             matchingFallbacks += listOf("release")
         }
-        // 可与正式版/个人版并存安装的测试变体：独立包名后缀 .test，独立展示名称「CyIME 测试」。
+        // 可与正式版/个人版并存安装的测试变体：独立包名后缀 .test，独立展示名称「CJIME 测试」。
         create("coexist") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".test"
@@ -397,71 +397,86 @@ dependencies {
 }
 
 // Release 正式包 DEX 寄存器门禁：DEX 单方法常规寄存器上限 256，巨型 Composable 经 R8 内联超标会生成错乱指令导致正式包闪退。
-// 仅扫描本包下携带 Composer 参数的 Composable 方法与 lambda，超 250 直接阻断 assembleRelease。
-val verifyReleaseComposableRegisters by tasks.registering {
-    group = "verification"
-    description = "Verify no Release Composable method exceeds the safe DEX register limit (250)."
-    dependsOn("minifyReleaseWithR8")
-    val maxAllowedRegisters = 250
-    val dexDirProvider = layout.buildDirectory.dir("intermediates/dex/release/minifyReleaseWithR8")
-    val sdkDirectory = android.sdkDirectory
-    val buildToolsVer = android.buildToolsVersion
-    inputs.dir(dexDirProvider)
-    doLast {
-        val dexFiles = dexDirProvider.get().asFile
-            .listFiles { f -> f.isFile && f.extension == "dex" }
-            ?.sortedBy { it.name }
-            .orEmpty()
-        check(dexFiles.isNotEmpty()) { "No Release DEX files found under ${dexDirProvider.get().asFile}" }
+// 仅扫描本包下携带 Composer 参数的 Composable 方法与 lambda，超 250 直接阻断 release/offline 打包。
+fun registerComposableRegisterCheck(taskName: String, minifyTaskName: String, dexSubdir: String) =
+    tasks.register(taskName) {
+        group = "verification"
+        description = "Verify no Composable method in $minifyTaskName exceeds the safe DEX register limit (250)."
+        dependsOn(minifyTaskName)
+        val maxAllowedRegisters = 250
+        val dexDirProvider = layout.buildDirectory.dir(dexSubdir)
+        val sdkDirectory = android.sdkDirectory
+        val buildToolsVer = android.buildToolsVersion
+        inputs.dir(dexDirProvider)
+        doLast {
+            val dexFiles = dexDirProvider.get().asFile
+                .listFiles { f -> f.isFile && f.extension == "dex" }
+                ?.sortedBy { it.name }
+                .orEmpty()
+            check(dexFiles.isNotEmpty()) { "No DEX files found under ${dexDirProvider.get().asFile}" }
 
-        val btDir = File(sdkDirectory, "build-tools/$buildToolsVer")
-        val dexdump = listOf("dexdump.exe", "dexdump").map { File(btDir, it) }.firstOrNull { it.isFile }
-            ?: error("dexdump not found in ${btDir.absolutePath}")
+            val btDir = File(sdkDirectory, "build-tools/$buildToolsVer")
+            val dexdump = listOf("dexdump.exe", "dexdump").map { File(btDir, it) }.firstOrNull { it.isFile }
+                ?: error("dexdump not found in ${btDir.absolutePath}")
 
-        val classRe = Regex("""Class descriptor\s*:\s*'([^']+)'""")
-        val nameRe = Regex("""^\s+name\s*:\s*'([^']+)'""")
-        val typeRe = Regex("""^\s+type\s*:\s*'([^']+)'""")
-        val regsRe = Regex("""^\s+registers\s*:\s*(\d+)""")
+            val classRe = Regex("""Class descriptor\s*:\s*'([^']+)'""")
+            val nameRe = Regex("""^\s+name\s*:\s*'([^']+)'""")
+            val typeRe = Regex("""^\s+type\s*:\s*'([^']+)'""")
+            val regsRe = Regex("""^\s+registers\s*:\s*(\d+)""")
 
-        val composables = mutableListOf<Triple<Int, String, String>>()
-        for (dex in dexFiles) {
-            val proc = ProcessBuilder(dexdump.absolutePath, "-h", dex.absolutePath)
-                .redirectErrorStream(true)
-                .start()
-            var curClass = ""
-            var curName = ""
-            var curType = ""
-            proc.inputStream.bufferedReader().useLines { lines ->
-                for (line in lines) {
-                    classRe.find(line)?.let { curClass = it.groupValues[1]; curName = ""; curType = ""; continue }
-                    if (!curClass.startsWith("Lcom/kingzcheung/xime/")) continue
-                    nameRe.find(line)?.let { curName = it.groupValues[1]; curType = ""; continue }
-                    typeRe.find(line)?.let { curType = it.groupValues[1]; continue }
-                    regsRe.find(line)?.let { m ->
-                        if ("Landroidx/compose/runtime/Composer;" in curType) {
-                            composables += Triple(m.groupValues[1].toInt(), curClass, curName)
+            val composables = mutableListOf<Triple<Int, String, String>>()
+            for (dex in dexFiles) {
+                val proc = ProcessBuilder(dexdump.absolutePath, "-h", dex.absolutePath)
+                    .redirectErrorStream(true)
+                    .start()
+                var curClass = ""
+                var curName = ""
+                var curType = ""
+                proc.inputStream.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        classRe.find(line)?.let { curClass = it.groupValues[1]; curName = ""; curType = ""; continue }
+                        if (!curClass.startsWith("Lcom/kingzcheung/xime/")) continue
+                        nameRe.find(line)?.let { curName = it.groupValues[1]; curType = ""; continue }
+                        typeRe.find(line)?.let { curType = it.groupValues[1]; continue }
+                        regsRe.find(line)?.let { m ->
+                            if ("Landroidx/compose/runtime/Composer;" in curType) {
+                                composables += Triple(m.groupValues[1].toInt(), curClass, curName)
+                            }
                         }
                     }
                 }
+                val exit = proc.waitFor()
+                check(exit == 0) { "dexdump failed (exit=$exit) on ${dex.name}" }
             }
-            val exit = proc.waitFor()
-            check(exit == 0) { "dexdump failed (exit=$exit) on ${dex.name}" }
-        }
 
-        val violations = composables.filter { it.first > maxAllowedRegisters }.sortedByDescending { it.first }
-        val top = composables.sortedByDescending { it.first }.take(5)
-        val topSummary = top.joinToString(", ") { (r, c, n) -> "${c.substringAfterLast('/').removeSuffix(";")}.$n=$r" }
-        if (violations.isNotEmpty()) {
-            val details = violations.joinToString("\n") { (r, c, n) -> "  - regs=$r (> $maxAllowedRegisters): $c::$n" }
-            throw GradleException(
-                "Release DEX Composable register limit exceeded (limit=$maxAllowedRegisters, DEX hard cliff=256):\n$details\n" +
-                    "请拆分过大的 Composable 分支或在 app/proguard-rules.pro 钉住对应类防止 R8 过度内联。"
-            )
+            val violations = composables.filter { it.first > maxAllowedRegisters }.sortedByDescending { it.first }
+            val top = composables.sortedByDescending { it.first }.take(5)
+            val topSummary = top.joinToString(", ") { (r, c, n) -> "${c.substringAfterLast('/').removeSuffix(";")}.$n=$r" }
+            if (violations.isNotEmpty()) {
+                val details = violations.joinToString("\n") { (r, c, n) -> "  - regs=$r (> $maxAllowedRegisters): $c::$n" }
+                throw GradleException(
+                    "DEX Composable register limit exceeded in $taskName (limit=$maxAllowedRegisters, DEX hard cliff=256):\n$details\n" +
+                        "请拆分过大的 Composable 分支或在 app/proguard-rules.pro 钉住对应类防止 R8 过度内联。"
+                )
+            }
+            logger.lifecycle("$taskName: OK (limit=$maxAllowedRegisters, top: $topSummary)")
         }
-        logger.lifecycle("verifyReleaseComposableRegisters: OK (limit=$maxAllowedRegisters, top: $topSummary)")
     }
-}
+
+val verifyReleaseComposableRegisters = registerComposableRegisterCheck(
+    taskName = "verifyReleaseComposableRegisters",
+    minifyTaskName = "minifyReleaseWithR8",
+    dexSubdir = "intermediates/dex/release/minifyReleaseWithR8",
+)
+val verifyOfflineComposableRegisters = registerComposableRegisterCheck(
+    taskName = "verifyOfflineComposableRegisters",
+    minifyTaskName = "minifyOfflineWithR8",
+    dexSubdir = "intermediates/dex/offline/minifyOfflineWithR8",
+)
 
 tasks.matching { it.name == "assembleRelease" }.configureEach {
     dependsOn(verifyReleaseComposableRegisters)
+}
+tasks.matching { it.name == "assembleOffline" }.configureEach {
+    dependsOn(verifyOfflineComposableRegisters)
 }

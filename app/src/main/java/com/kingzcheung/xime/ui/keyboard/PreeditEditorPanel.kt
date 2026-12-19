@@ -49,9 +49,11 @@ import com.kingzcheung.xime.rime.PinyinEditDisplay
 internal fun snapPreeditTap(layout: TextLayoutResult, position: Offset, slopPx: Float,
     isSeparator: (Char) -> Boolean): Int {
     val text = layout.layoutInput.text.text
-    val exact = layout.getOffsetForPosition(position)
+    val maxY = (layout.size.height - 1).coerceAtLeast(0).toFloat()
+    val clamped = Offset(position.x, position.y.coerceIn(0f, maxY))
+    val exact = layout.getOffsetForPosition(clamped)
     if (text.isEmpty()) return exact
-    val line = layout.getLineForVerticalPosition(position.y)
+    val line = layout.getLineForVerticalPosition(clamped.y)
     val start = layout.getLineStart(line)
     val end = layout.getLineEnd(line)
     var best = exact
@@ -60,7 +62,7 @@ internal fun snapPreeditTap(layout: TextLayoutResult, position: Offset, slopPx: 
         val boundary = offset == 0 || offset == text.length ||
             isSeparator(text[offset - 1]) || isSeparator(text[offset])
         if (!boundary) continue
-        val distance = kotlin.math.abs(layout.getHorizontalPosition(offset, true) - position.x)
+        val distance = kotlin.math.abs(layout.getHorizontalPosition(offset, true) - clamped.x)
         if (distance < bestDistance) { bestDistance = distance; best = offset }
     }
     return if (bestDistance <= slopPx) best else exact
@@ -153,12 +155,57 @@ internal fun PreeditEditorContent(
     val rowSurface = if (floatingColor == null) Modifier
         else Modifier.heightIn(min = PreeditStyle.SurfaceHeight).clip(RoundedCornerShape(4.dp))
             .background(floatingColor)
+    var touchCoordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var textCoordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var closeCoordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    fun isPointInClose(point: Offset): Boolean {
+        val outer = touchCoordinates?.takeIf { it.isAttached } ?: return false
+        val close = closeCoordinates?.takeIf { it.isAttached } ?: return false
+        val local = close.localPositionOf(outer, point)
+        return local.x >= 0f && local.x <= close.size.width && local.y >= 0f && local.y <= close.size.height
+    }
+    fun mapPointToText(point: Offset, result: TextLayoutResult): Offset {
+        val outer = touchCoordinates?.takeIf { it.isAttached }
+        val inner = textCoordinates?.takeIf { it.isAttached }
+        val raw = if (outer != null && inner != null) inner.localPositionOf(outer, point) else point
+        val maxY = (result.size.height - 1).coerceAtLeast(0).toFloat()
+        return Offset(raw.x, raw.y.coerceIn(0f, maxY))
+    }
+    val editPointerModifier = Modifier
+        .onGloballyPositioned { touchCoordinates = it }
+        .pointerInput(code) {
+            // 挂在整高 44dp 外层容器上，消除上下 10dp 留白死区；点在关闭按钮区域交由按钮本身处理。
+            val slop = PreeditTapSlop.toPx()
+            detectTapGestures { point ->
+                if (isPointInClose(point)) return@detectTapGestures
+                layout?.let {
+                    currentCaret(display.rawOffset(snapPreeditTap(it, mapPointToText(point, it), slop) { c -> c == '\'' }))
+                }
+            }
+        }
+        .pointerInput(code) {
+            var draggingClose = false
+            detectDragGestures(
+                onDragStart = { start -> draggingClose = isPointInClose(start) },
+                onDragEnd = { draggingClose = false },
+                onDragCancel = { draggingClose = false },
+            ) { change, _ ->
+                if (draggingClose) return@detectDragGestures
+                change.consume()
+                layout?.let {
+                    currentCaret(display.rawOffset(it.getOffsetForPosition(mapPointToText(change.position, it))))
+                }
+            }
+        }
     val outerModifier = if (floatingColor == null) {
         modifier.height(44.dp).testTag("preedit-editor")
+            .then(editPointerModifier)
             .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
     } else {
-        // 与 PreeditLabel 保持完全一致的上下留白（44dp 最小高、上下各 6dp），文字起点与基线不位移。
-        modifier.heightIn(min = 44.dp).padding(vertical = 6.dp).testTag("preedit-editor")
+        // 外层保持 44dp 全高感应，视觉留白放在 pointerInput 之后，文字起点与基线不位移。
+        modifier.heightIn(min = 44.dp).testTag("preedit-editor")
+            .then(editPointerModifier)
+            .padding(vertical = 6.dp)
     }
     Row(outerModifier, verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).then(rowSurface), verticalAlignment = Alignment.CenterVertically) {
@@ -170,6 +217,7 @@ internal fun PreeditEditorContent(
                     maxLines = 1, softWrap = false, style = textStyle,
                     onTextLayout = { layout = it }, modifier = Modifier.fillMaxWidth().horizontalScroll(scroll)
                         .padding(vertical = if (floatingColor != null) 4.dp else 0.dp)
+                        .onGloballyPositioned { textCoordinates = it }
                         .testTag("preedit-editor-code")
                         .semantics {
                             editableText = AnnotatedString(session.text)
@@ -179,26 +227,15 @@ internal fun PreeditEditorContent(
                             }
                             setText { onReplace(it.text); true }
                         }
-                        .pointerInput(code) {
-                            // 点：靠近音节分界就落在分界上；拖：照字走，细调用。
-                            val slop = PreeditTapSlop.toPx()
-                            detectTapGestures { point -> layout?.let {
-                                currentCaret(display.rawOffset(snapPreeditTap(it, point, slop) { c -> c == '\'' }))
-                            } }
-                        }
-                        .pointerInput(code) {
-                            detectDragGestures { change, _ ->
-                                change.consume()
-                                layout?.let { currentCaret(display.rawOffset(it.getOffsetForPosition(change.position))) }
-                            }
-                        }
                         .drawBehind {
                             layout?.takeIf { it.layoutInput.text.text == code }?.getCursorRect(displayCaret.coerceIn(0, code.length))?.let {
                                 drawLine(accentColor, Offset(it.left, it.top), Offset(it.left, it.bottom), 2.dp.toPx())
                             }
                         })
             }
-            Box(Modifier.padding(start = 4.dp).size(32.dp).clip(RoundedCornerShape(4.dp))
+            Box(Modifier.padding(start = 4.dp).size(32.dp)
+                .onGloballyPositioned { closeCoordinates = it }
+                .clip(RoundedCornerShape(4.dp))
                 .then(if (floatingColor == null) Modifier.background(keyColor.copy(alpha = 0.62f)) else Modifier)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },

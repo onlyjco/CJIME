@@ -174,4 +174,40 @@ class LuaScriptRuntimeTest {
         runtime.load()
         assertTrue("debug 库应被剥离", runtime.call("getDebug").isnil())
     }
+
+    @Test
+    fun `package is removed and load only accepts text mode`() {
+        val dir = File("build/lua-sec05"); dir.mkdirs()
+        val runtime = runtimeFor(
+            """
+            return {
+              hasPackage = function() return package ~= nil end,
+              hasLoadstring = function() return loadstring ~= nil end,
+              loadText = function()
+                local fn = load("return 42")
+                return fn()
+              end,
+              loadTextExplicit = function()
+                local fn = load("return 7", "ok", "t")
+                return fn()
+              end,
+              loadRejectBinaryMode = function()
+                return load("return 1", "bad", "b")
+              end,
+              loadRejectBytecode = function()
+                local fn, err = load("\27LuaQ\0\1\4\4\4\8\0")
+                return fn == nil and err ~= nil
+              end,
+            }
+            """.trimIndent(),
+            dir
+        )
+        assertTrue(runtime.load())
+        assertTrue("package 全局应已移除", !runtime.call("hasPackage").toboolean())
+        assertTrue("loadstring 全局应已移除", !runtime.call("hasLoadstring").toboolean())
+        assertEquals(42, runtime.call("loadText").toint())
+        assertEquals(7, runtime.call("loadTextExplicit").toint())
+        assertTrue("显式二进制模式应被拒绝", runtime.call("loadRejectBinaryMode").isnil())
+        assertTrue("Lua 字节码应被拒绝加载", runtime.call("loadRejectBytecode").toboolean())
+    }
 }

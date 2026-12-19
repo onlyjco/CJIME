@@ -33,7 +33,7 @@ internal class SecondPassGate(
                 else (if (r.s0 < s.start.size) s.start[r.s0] else trailingMarks(second)).let { it to it }
             out.append(second, pos, a0)
             if (r.f1 > r.f0) {
-                val replacement = first.substring(f.start[r.f0], f.end[r.f1 - 1])
+                val replacement = replacementWithPreservedMarks(first, second, f, s, r)
                 if (out.isNotEmpty() && replacement.isNotEmpty() && isAsciiAlpha(out.last()) && isAsciiAlpha(replacement.first())) {
                     out.append(' ')
                 }
@@ -65,19 +65,22 @@ internal class SecondPassGate(
         val firstNum = parseSimpleNumber(firstSpan)
         val secondNum = parseSimpleNumber(secondSpan)
         if (firstNum != null && secondNum != null && firstNum == secondNum) return true
-        if (secondSpan.isEmpty() && firstSpan.isNotEmpty() && firstSpan.all(::isAsciiDigit) &&
+        if (secondSpan.isEmpty() && firstSpan.isNotEmpty() &&
+            firstSpan.any(::isAsciiDigit) && firstSpan.all(::isNumericUnit) &&
             hasAdjacentDigit(s.keys, r.s0, r.s1)) {
             return false
         }
 
-        // 4. 否定词丢失保护：首遍出现「不/没/别/不要/没有」等否定词、二遍直接删空时，
+        // 4. 否定词丢失保护：首遍删除区间包含「不/没/别/不要/没有」等否定词时，
         //    除非二遍在词组模型上明显更通顺（高出 NEGATION_DROP_MARGIN），否则保留首遍否定。
-        if (secondSpan.isEmpty() && firstSpan.isNotEmpty() && firstSpan.joinToString("") in NEGATION_DROPS) {
+        val firstJoined = firstSpan.joinToString("")
+        if (secondSpan.isEmpty() && firstSpan.isNotEmpty() &&
+            (firstJoined in NEGATION_DROPS || NEGATION_DROPS.any { it in firstJoined })) {
             val lm = model ?: return false
             val left = s.keys.subList(maxOf(0, r.s0 - CONTEXT), r.s0).filter(::isHan).joinToString("")
             val right = s.keys.subList(r.s1, minOf(s.keys.size, r.s1 + CONTEXT)).filter(::isHan).joinToString("")
             val a = score(lm, left + right)
-            val b = score(lm, left + firstSpan.joinToString("") + right)
+            val b = score(lm, left + firstJoined + right)
             return a.unseen <= b.unseen && a.logp > b.logp + NEGATION_DROP_MARGIN
         }
 
@@ -260,28 +263,23 @@ internal class SecondPassGate(
             return out.also { cachedEnWords = it }
         }
 
-        private fun loadKnownTerms(filesDir: File, context: Context?): Pair<String, Set<String>> {
+        private fun loadKnownTerms(filesDir: File, options: AsrSessionOptions): Pair<String, Set<String>> {
+            if (options.privateSession) return "private" to emptySet()
             val rimeDir = File(filesDir, "rime")
-            val privateSession = context != null && com.kingzcheung.xime.settings.SettingsPreferences.isIncognito(context)
-            val rules = if (!privateSession && context != null) {
-                com.kingzcheung.xime.settings.SettingsPreferences.getSttCorrectionsText(context)
-            } else ""
+            val rules = options.correctionRules
             val enFile = File(rimeDir, "cyime_en_memory.txt")
             val zhFile = File(rimeDir, "cyime_zh_word_freq.txt")
-            val sig = "$privateSession|${rules.hashCode()}|${enFile.lastModified()}|${zhFile.lastModified()}"
-            val knownTerms = if (privateSession) emptySet() else {
-                val built = OnlineSpeechApi.buildVolcengineContext(
-                    rimeUserDir = rimeDir,
-                    voiceCorrectionRules = rules,
-                    textBeforeCursor = "",
-                    useHotwords = true,
-                    useDialogContext = false,
-                    privateSession = false,
-                ).first
-                val explicit = com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(rules)
-                (explicit + built).map { it.lowercase(java.util.Locale.US) }.toSet()
-            }
-            return sig to knownTerms
+            val sig = "public|${rules.length}|${rules.hashCode()}|${enFile.lastModified()}|${zhFile.lastModified()}"
+            val built = OnlineSpeechApi.buildVolcengineContext(
+                rimeUserDir = rimeDir,
+                voiceCorrectionRules = rules,
+                textBeforeCursor = "",
+                useHotwords = true,
+                useDialogContext = false,
+                privateSession = false,
+            ).first
+            val explicit = com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(rules)
+            return sig to (explicit + built).map { it.lowercase(java.util.Locale.US) }.toSet()
         }
 
         /** rime/t9_ngram.lm（九键词组模型，完整或精简版）；没装或读不了时为 null（兼容性入口）。 */
@@ -289,17 +287,17 @@ internal class SecondPassGate(
             val file = File(filesDir, "rime/t9_ngram.lm")
             if (!file.isFile) return null
             val enWords = context?.let { loadAssetEnWords(it.assets) } ?: emptySet()
-            val (termSig, knownTerms) = loadKnownTerms(filesDir, context)
+            val (termSig, knownTerms) = loadKnownTerms(filesDir, AsrSessionOptions.PRIVATE_DEFAULT)
             val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}|$termSig|en=${enWords.size}"
             cached?.let { if (it.first == key) return it.second }
             return runCatching { SecondPassGate(WordNgram.open(file), knownTerms, enWords) }.getOrNull()?.also { cached = key to it }
         }
 
         /** 始终返回把关器：即使未安装九键词组模型，仍保留首遍个人专名、英文词、数字与否定词保护。 */
-        fun forContext(context: Context): SecondPassGate {
+        internal fun forContext(context: Context, options: AsrSessionOptions = AsrSessionOptions.PRIVATE_DEFAULT): SecondPassGate {
             val filesDir = context.filesDir
             val enWords = loadAssetEnWords(context.assets)
-            val (termSig, knownTerms) = loadKnownTerms(filesDir, context)
+            val (termSig, knownTerms) = loadKnownTerms(filesDir, options)
             val file = File(filesDir, "rime/t9_ngram.lm")
             if (!file.isFile) return SecondPassGate(null, knownTerms, enWords)
             val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}|$termSig|en=${enWords.size}"
@@ -416,6 +414,82 @@ private fun trailingMarks(text: String): Int {
     var end = text.length
     while (end > 0 && (text[end - 1] in "，。？！、；：,.?!;: ")) end--
     return end
+}
+
+private const val GATE_PRESERVED_MARKS = "，。？！、；：,.;:?!"
+private const val GATE_MARK_STRENGTH = "、，；：。？！"
+
+private fun gateMarkRank(c: Char): Int = when (c) {
+    '、' -> 0
+    '，', ',' -> 1
+    '；', ';' -> 2
+    '：', ':' -> 3
+    '。', '.' -> 4
+    '！', '!' -> 5
+    '？', '?' -> 6
+    else -> -1
+}
+
+private fun pickStrongerGateMark(existing: Char?, incoming: String): Char? {
+    var best = existing
+    for (c in incoming) {
+        if (c in GATE_PRESERVED_MARKS && (best == null || gateMarkRank(c) > gateMarkRank(best))) {
+            best = c
+        }
+    }
+    return best
+}
+
+/**
+ * 驳回第二遍改动并回退到第一遍切片时，保留原本夹在第二遍被替换区间内部的断句标点，
+ * 避免无标点的流式预览把「去，买财」这类跨标点片段的逗号一并抹掉。
+ * 仅允许插入纯空白间隔（不破坏英文 don't 等撇号词内字符），同一目标间隔按最强断句符去重合并。
+ */
+private fun replacementWithPreservedMarks(
+    first: String,
+    second: String,
+    f: Units,
+    s: Units,
+    r: Region,
+): String {
+    val rawReplacement = first.substring(f.start[r.f0], f.end[r.f1 - 1])
+    val fCount = r.f1 - r.f0
+    val sCount = r.s1 - r.s0
+    if (fCount < 2 || sCount < 2) return rawReplacement
+
+    val marksByTargetGap = HashMap<Int, Char>()
+    for (k in r.s0 until (r.s1 - 1)) {
+        val gapStart = s.end[k]
+        val gapEnd = s.start[k + 1]
+        if (gapEnd <= gapStart) continue
+        val marks = second.substring(gapStart, gapEnd).filter { it in GATE_PRESERVED_MARKS }
+        if (marks.isEmpty()) continue
+        val rel = k - r.s0 + 1
+        val targetGap = if (fCount == sCount) rel else ((rel * fCount) / sCount).coerceIn(1, fCount - 1)
+        pickStrongerGateMark(marksByTargetGap[targetGap], marks)?.let { marksByTargetGap[targetGap] = it }
+    }
+    if (marksByTargetGap.isEmpty()) return rawReplacement
+
+    val base = f.start[r.f0]
+    return buildString(rawReplacement.length + marksByTargetGap.size) {
+        var pos = 0
+        for (gap in 1 until fCount) {
+            val mark = marksByTargetGap[gap] ?: continue
+            val gapStart = (f.end[r.f0 + gap - 1] - base).coerceIn(pos, rawReplacement.length)
+            val gapEnd = (f.start[r.f0 + gap] - base).coerceIn(gapStart, rawReplacement.length)
+            val gapText = rawReplacement.substring(gapStart, gapEnd)
+            // 仅在纯空白或紧邻间隔内插回标点，不覆盖英文缩写撇号等词内符号。
+            if (gapText.any { it in GATE_PRESERVED_MARKS } || gapText.any { !it.isWhitespace() }) {
+                append(rawReplacement, pos, gapEnd)
+                pos = gapEnd
+            } else {
+                append(rawReplacement, pos, gapStart)
+                append(mark)
+                pos = if (mark in GATE_MARK_STRENGTH) gapEnd else gapStart
+            }
+        }
+        append(rawReplacement, pos, rawReplacement.length)
+    }
 }
 
 internal data class Region(val f0: Int, val f1: Int, val s0: Int, val s1: Int)

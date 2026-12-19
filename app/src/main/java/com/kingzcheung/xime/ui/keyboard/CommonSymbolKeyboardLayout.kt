@@ -309,7 +309,7 @@ fun CommonSymbolKeyboardLayout(
                                 shadowShapeRadius = shadowShapeRadius,
                             )
                             KeyButton(
-                                text = "123",
+                                text = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.resolvedNumberLabel(),
                                 onClick = { onKeyPress("number") },
                                 backgroundColor = specialKeyBackgroundColor,
                                 textColor = specialKeyTextColor,
@@ -319,6 +319,7 @@ fun CommonSymbolKeyboardLayout(
                                 shadowElevation = shadowElevation,
                                 shadowShapeRadius = shadowShapeRadius,
                                 fontSize = 14.sp,
+                                styleKeyIdOverride = "number",
                             )
                             SpaceKeyButton(
                                 schemaName = "空格",
@@ -450,7 +451,7 @@ internal fun CommonSymbolLandscapeContent(
                     .fillMaxWidth()
                     .weight(1f)) {
                     KeyButton(
-                        text = "符号",
+                        text = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.resolvedSymbolLabel("符号"),
                         onClick = { onKeyPress("symbol") },
                         backgroundColor = specialKeyBackgroundColor,
                         textColor = specialKeyTextColor,
@@ -460,6 +461,7 @@ internal fun CommonSymbolLandscapeContent(
                         shadowElevation = shadowElevation,
                         shadowShapeRadius = shadowShapeRadius,
                         fontSize = 12.sp,
+                        styleKeyIdOverride = "symbol",
                     )
                     row3Keys.take(4).forEach { sym ->
                         val ch = sym.resolve(isAsciiMode)
@@ -492,7 +494,7 @@ internal fun CommonSymbolLandscapeContent(
                         shadowShapeRadius = shadowShapeRadius,
                     )
                     KeyButton(
-                        text = "123",
+                        text = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.resolvedNumberLabel(),
                         onClick = { onKeyPress("number") },
                         backgroundColor = specialKeyBackgroundColor,
                         textColor = specialKeyTextColor,
@@ -502,6 +504,7 @@ internal fun CommonSymbolLandscapeContent(
                         shadowElevation = shadowElevation,
                         shadowShapeRadius = shadowShapeRadius,
                         fontSize = 12.sp,
+                        styleKeyIdOverride = "number",
                     )
                     SpaceKeyButton(
                         schemaName = "空格",

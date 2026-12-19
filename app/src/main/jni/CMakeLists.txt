@@ -198,6 +198,7 @@ add_library(onnx_jni SHARED
 
 target_include_directories(onnx_jni PRIVATE
     ${ONNXRUNTIME_DIR}/include
+    ${CMAKE_SOURCE_DIR}
 )
 
 target_link_libraries(onnx_jni
@@ -215,6 +216,7 @@ add_library(handwriting_jni SHARED
 
 target_include_directories(handwriting_jni PRIVATE
     ${ONNXRUNTIME_DIR}/include
+    ${CMAKE_SOURCE_DIR}
 )
 
 target_link_libraries(handwriting_jni

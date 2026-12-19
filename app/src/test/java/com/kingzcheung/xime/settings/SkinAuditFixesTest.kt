@@ -66,5 +66,109 @@ class SkinAuditFixesTest {
 
         val overlayResults = searchSettings("整图覆盖按键皮肤")
         assertTrue(overlayResults.any { it.anchor == "整图覆盖按键皮肤" })
+
+        assertTrue(searchSettings("卸载皮肤").any { it.anchor == "本地皮肤保存位" })
+        assertTrue(searchSettings("还原默认外观").any { it.anchor == "本地皮肤保存位" })
+    }
+
+    @Test fun resetSkinAppearanceFieldsClearsLookAndPreservesHabits() {
+        val full = KeyCustomStyleConfig(
+            enabled = true,
+            globalCornerRadiusDp = 12f,
+            rowHeightWeights = mapOf(KeyCustomStyleConfig.ROW_0 to 1.2f),
+            geometry = mapOf("a" to KeyGeometryOverride(widthScale = 1.1f)),
+            lightSkins = mapOf("a" to KeySkinOverride(bgColorArgb = 0xFF112233.toInt())),
+            darkSkins = mapOf("a" to KeySkinOverride(bgColorArgb = 0xFF445566.toInt())),
+            lightPalette = StudioPaletteOverride(keyboardBgArgb = 0xFFFFFFFF.toInt()),
+            darkPalette = StudioPaletteOverride(keyboardBgArgb = 0xFF000000.toInt()),
+            typography = StudioTypographyConfig(globalFontFile = "custom.ttf"),
+            skinImages = StudioSkinImagesConfig(unifiedKeyOverlayEnabled = true),
+            stickers = listOf(StudioStickerItem(id = "s1", imageFile = "st.png")),
+            transparentKeys = true,
+            shareLightDarkSkin = true,
+            sharedSkinBaseDark = true,
+            dockedPreedit = StudioPreeditStyleConfig(fontFile = "p.ttf"),
+            floatingPreedit = StudioPreeditStyleConfig(fontFile = "fp.ttf"),
+            hiddenKeys = setOf("comma"),
+            customSpaceLabel = "空格自定义",
+            customEnglishSpaceLabel = "EN",
+            showSpaceIcon = false,
+            customDeleteLabel = "删",
+            showDeleteIcon = false,
+            customSymbolLabel = "符",
+            customNumberLabel = "数",
+            upCornerAlign = "center",
+            downCornerAlign = "end",
+            row2LeftGapMode = KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW,
+            row2RightGapMode = KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR,
+            scopedRow2Gaps = mapOf(KeyCustomStyleConfig.SCOPE_FOURTEEN to Row2GapOverride(left = KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW)),
+            geometryScope = KeyCustomStyleConfig.SCOPE_NUMBER,
+        )
+        val resetWithHabits = StudioSkinPackageManager.resetSkinAppearanceFields(full)
+        assertTrue(resetWithHabits.enabled)
+        assertEquals(null, resetWithHabits.globalCornerRadiusDp)
+        assertTrue(resetWithHabits.lightSkins.isEmpty() && resetWithHabits.darkSkins.isEmpty())
+        assertEquals(StudioPaletteOverride(), resetWithHabits.lightPalette)
+        assertEquals(StudioPaletteOverride(), resetWithHabits.darkPalette)
+        assertEquals(StudioTypographyConfig.EMPTY, resetWithHabits.typography)
+        assertEquals(StudioSkinImagesConfig.EMPTY, resetWithHabits.skinImages)
+        assertTrue(resetWithHabits.stickers.isEmpty())
+        assertFalse(resetWithHabits.transparentKeys)
+        assertFalse(resetWithHabits.shareLightDarkSkin)
+        assertFalse(resetWithHabits.sharedSkinBaseDark)
+        assertEquals(StudioPreeditStyleConfig.EMPTY, resetWithHabits.dockedPreedit)
+        assertEquals(StudioPreeditStyleConfig.EMPTY, resetWithHabits.floatingPreedit)
+        assertEquals(null, resetWithHabits.geometryScope)
+        assertEquals(full.rowHeightWeights, resetWithHabits.rowHeightWeights)
+        assertEquals(full.geometry, resetWithHabits.geometry)
+        assertEquals(full.hiddenKeys, resetWithHabits.hiddenKeys)
+        assertEquals(full.customSpaceLabel, resetWithHabits.customSpaceLabel)
+        assertEquals(full.customEnglishSpaceLabel, resetWithHabits.customEnglishSpaceLabel)
+        assertEquals(full.showSpaceIcon, resetWithHabits.showSpaceIcon)
+        assertEquals(full.customDeleteLabel, resetWithHabits.customDeleteLabel)
+        assertEquals(full.showDeleteIcon, resetWithHabits.showDeleteIcon)
+        assertEquals(full.customSymbolLabel, resetWithHabits.customSymbolLabel)
+        assertEquals(full.customNumberLabel, resetWithHabits.customNumberLabel)
+        assertEquals(full.upCornerAlign, resetWithHabits.upCornerAlign)
+        assertEquals(full.downCornerAlign, resetWithHabits.downCornerAlign)
+        assertEquals(full.row2LeftGapMode, resetWithHabits.row2LeftGapMode)
+        assertEquals(full.row2RightGapMode, resetWithHabits.row2RightGapMode)
+        assertEquals(full.scopedRow2Gaps, resetWithHabits.scopedRow2Gaps)
+
+        val lookOnly = KeyCustomStyleConfig(
+            enabled = true,
+            lightSkins = mapOf("a" to KeySkinOverride(bgColorArgb = 0xFF112233.toInt())),
+            transparentKeys = true,
+        )
+        val resetEmpty = StudioSkinPackageManager.resetSkinAppearanceFields(lookOnly)
+        assertFalse(resetEmpty.enabled)
+        assertFalse(resetEmpty.hasAnyOverride)
+    }
+
+    @Test fun mergeRow2GapSettingsPreservesOtherScopesOnIncrementalGeometryImport() {
+        val current = KeyCustomStyleConfig(
+            enabled = true,
+            row2LeftGapMode = KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW,
+            scopedRow2Gaps = mapOf(
+                KeyCustomStyleConfig.SCOPE_FOURTEEN to Row2GapOverride(left = KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR),
+                KeyCustomStyleConfig.SCOPE_CUSTOM to Row2GapOverride(right = KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW),
+            ),
+        )
+        val incomingCustomOnly = KeyCustomStyleConfig(
+            enabled = true,
+            scopedRow2Gaps = mapOf(
+                KeyCustomStyleConfig.SCOPE_CUSTOM to Row2GapOverride(left = KeyCustomStyleConfig.ROW2_GAP_KEEP),
+            ),
+        )
+        val (left, right, scoped) = StudioSkinPackageManager.mergeRow2GapSettings(
+            current = current,
+            incoming = incomingCustomOnly,
+            replaceAll = false,
+        )
+        assertEquals(KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW, left)
+        assertEquals(null, right)
+        assertEquals(KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR, scoped[KeyCustomStyleConfig.SCOPE_FOURTEEN]?.left)
+        assertEquals(KeyCustomStyleConfig.ROW2_GAP_KEEP, scoped[KeyCustomStyleConfig.SCOPE_CUSTOM]?.left)
+        assertEquals(KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW, scoped[KeyCustomStyleConfig.SCOPE_CUSTOM]?.right)
     }
 }

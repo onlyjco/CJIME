@@ -67,10 +67,11 @@ object NativeOnnxEngine {
         return false
     }
 
-    fun initVocab(vocab: Map<String, Int>) {
-        val keys = vocab.keys.toTypedArray()
-        val values = vocab.values.toIntArray()
-        nativeInitVocab(keys, values)
+    fun initVocab(vocab: Map<String, Int>): Boolean {
+        val entries = vocab.entries.toList()
+        val keys = Array(entries.size) { entries[it].key }
+        val values = IntArray(entries.size) { entries[it].value }
+        return nativeInitVocab(keys, values)
     }
 
     fun initialize(context: Context, modelPath: String): Boolean {
@@ -100,7 +101,9 @@ object NativeOnnxEngine {
     fun predict(inputText: String, topK: Int = 20): List<AssociationCandidate> {
         if (inputText.isBlank() || topK <= 0) return emptyList()
         val trimmed = if (inputText.length > MAX_CONTEXT_LENGTH) {
-            inputText.takeLast(MAX_CONTEXT_LENGTH)
+            val start = inputText.length - MAX_CONTEXT_LENGTH
+            val safeStart = if (start < inputText.length && inputText[start].isLowSurrogate()) start + 1 else start
+            inputText.substring(safeStart)
         } else {
             inputText
         }
@@ -134,7 +137,7 @@ object NativeOnnxEngine {
         nativeReleaseSharedEnv()
     }
 
-    private external fun nativeInitVocab(keys: Array<String>, values: IntArray)
+    private external fun nativeInitVocab(keys: Array<String>, values: IntArray): Boolean
     private external fun nativeEncode(text: String): LongArray?
     private external fun nativeInitialize(modelPath: String): Boolean
     private external fun nativePredict(inputIds: LongArray, topK: Int): Array<String>?

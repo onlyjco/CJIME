@@ -684,6 +684,7 @@ object KeysConfigHelper {
         val symbolOverridesZhuyin: Map<String, String> = emptyMap(),
         val bottomPunctuationZh: Map<String, String> = emptyMap(),
         val bottomPunctuationEn: Map<String, String> = emptyMap(),
+        val bottomPunctuationJa: Map<String, String> = emptyMap(),
         val keyGestureConfigZhDefault: Map<String, KeyGestureConfig> = emptyMap(),
         val keyGestureConfigZhBase: Map<String, KeyGestureConfig> = emptyMap(),
         val keyGestureConfigEnBase: Map<String, KeyGestureConfig> = emptyMap(),
@@ -1152,8 +1153,9 @@ object KeysConfigHelper {
             val nextSymbolOverridesK14 = FourteenKeySymbols.load(context)
             val nextSymbolOverridesCustom = customLayouts.filter(CustomLayoutSymbols::editable)
                 .associate { it.id to CustomLayoutSymbols.load(context, it) }
-            val nextBottomPunctuationZh = QwertySwipeSymbols.loadBottomPunctuation(context, english = false)
-            val nextBottomPunctuationEn = QwertySwipeSymbols.loadBottomPunctuation(context, english = true)
+            val nextBottomPunctuationZh = QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.ZH)
+            val nextBottomPunctuationEn = QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.EN)
+            val nextBottomPunctuationJa = QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.JA)
             // 键盘手势（从原始 YAML 手动解析）
             val parsed = parseKeyboardFromAssets(context)
             val nextZhDefault = readAssetText(context, XIME_CONFIG_FILE)
@@ -1233,6 +1235,7 @@ object KeysConfigHelper {
                 symbolOverridesZhuyin = nextSymbolOverridesZhuyin,
                 bottomPunctuationZh = nextBottomPunctuationZh,
                 bottomPunctuationEn = nextBottomPunctuationEn,
+                bottomPunctuationJa = nextBottomPunctuationJa,
                 keyGestureConfigZhDefault = nextZhDefault,
                 keyGestureConfigZhBase = nextZhBase,
                 keyGestureConfigEnBase = nextEnBase,
@@ -2262,15 +2265,24 @@ object KeysConfigHelper {
      *  键 id 为键面标签：一、丨、丿、丶、乛、*、分词、，、。 */
     fun getStrokeKeyGesture(key: String): KeyGestureConfig? = _snapshot.strokeGestureConfigs[key]
 
-    internal fun bottomPunctuationCustom(key: String, english: Boolean): Pair<String?, String?> {
+    internal fun bottomPunctuationCustom(key: String, english: Boolean, japanese: Boolean = false): Pair<String?, String?> {
         val snap = _snapshot
-        val map = if (english) snap.bottomPunctuationEn else snap.bottomPunctuationZh
+        val map = when {
+            english -> snap.bottomPunctuationEn
+            japanese -> snap.bottomPunctuationJa
+            else -> snap.bottomPunctuationZh
+        }
         return map["up.$key"] to map["down.$key"]
     }
 
-    internal fun bottomPunctuationTap(key: String, english: Boolean): String? {
+    internal fun bottomPunctuationTap(key: String, english: Boolean, japanese: Boolean = false): String? {
         val snap = _snapshot
-        return (if (english) snap.bottomPunctuationEn else snap.bottomPunctuationZh)["tap.$key"]
+        val map = when {
+            english -> snap.bottomPunctuationEn
+            japanese -> snap.bottomPunctuationJa
+            else -> snap.bottomPunctuationZh
+        }
+        return map["tap.$key"]
     }
 
     internal fun qwertySymbolEditorValues(context: Context, english: Boolean,

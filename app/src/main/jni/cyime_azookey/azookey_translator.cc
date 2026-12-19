@@ -9,11 +9,16 @@
 #include <unistd.h>
 #include <cstdlib>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cctype>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 #include <rime/candidate.h>
 #include <rime/common.h>
@@ -121,58 +126,159 @@ struct Row {
   int32_t id = 0;
 };
 
+bool AppendUtf8(uint32_t cp, string& out) {
+  if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+    return false;
+  }
+  if (cp <= 0x7F) {
+    out.push_back(static_cast<char>(cp));
+  } else if (cp <= 0x7FF) {
+    out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  } else if (cp <= 0xFFFF) {
+    out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  } else {
+    out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  }
+  return true;
+}
+
+bool ReadHex4(const string& s, size_t& i, uint32_t& out) {
+  if (i > s.size() || s.size() - i < 4) return false;
+  const char* first = s.data() + i;
+  const char* last = first + 4;
+  uint32_t value = 0;
+  const auto result = std::from_chars(first, last, value, 16);
+  if (result.ec != std::errc{} || result.ptr != last) return false;
+  i += 4;
+  out = value;
+  return true;
+}
+
 bool ReadString(const string& s, size_t& i, string& out) {
   if (i >= s.size() || s[i] != '"') return false;
-  for (++i; i < s.size(); ++i) {
-    char c = s[i];
-    if (c == '"') { ++i; return true; }
-    if (c != '\\') { out += c; continue; }
-    if (++i >= s.size()) return false;
-    switch (s[i]) {
-      case 'n': out += '\n'; break;
-      case 'r': out += '\r'; break;
-      case 't': out += '\t'; break;
+  ++i;
+  string value;
+  while (i < s.size()) {
+    const unsigned char c = static_cast<unsigned char>(s[i++]);
+    if (c == '"') {
+      out = std::move(value);
+      return true;
+    }
+    if (c < 0x20) return false;
+    if (c != '\\') {
+      value.push_back(static_cast<char>(c));
+      continue;
+    }
+    if (i >= s.size()) return false;
+    const char escaped = s[i++];
+    switch (escaped) {
+      case '"': value.push_back('"'); break;
+      case '\\': value.push_back('\\'); break;
+      case '/': value.push_back('/'); break;
+      case 'b': value.push_back('\b'); break;
+      case 'f': value.push_back('\f'); break;
+      case 'n': value.push_back('\n'); break;
+      case 'r': value.push_back('\r'); break;
+      case 't': value.push_back('\t'); break;
       case 'u': {
-        if (i + 4 >= s.size()) return false;
-        out += static_cast<char>(std::stoi(s.substr(i + 1, 4), nullptr, 16));
-        i += 4;
+        uint32_t cp = 0;
+        if (!ReadHex4(s, i, cp)) return false;
+        if (cp >= 0xD800 && cp <= 0xDBFF) {
+          if (s.size() - i < 6 || s[i] != '\\' || s[i + 1] != 'u') {
+            return false;
+          }
+          i += 2;
+          uint32_t low = 0;
+          if (!ReadHex4(s, i, low) || low < 0xDC00 || low > 0xDFFF) {
+            return false;
+          }
+          cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+        } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+          return false;
+        }
+        if (!AppendUtf8(cp, value)) return false;
         break;
       }
-      default: out += s[i];
+      default:
+        return false;
     }
   }
   return false;
 }
 
-bool ReadInt(const string& s, size_t& i, long& out) {
-  size_t start = i;
-  if (i < s.size() && s[i] == '-') ++i;
-  while (i < s.size() && isdigit(static_cast<unsigned char>(s[i]))) ++i;
-  if (i == start) return false;
-  out = std::stol(s.substr(start, i - start));
+void SkipJsonSpace(const string& s, size_t& i) {
+  while (i < s.size()) {
+    const char c = s[i];
+    if (c != ' ' && c != '\n' && c != '\r' && c != '\t') break;
+    ++i;
+  }
+}
+
+bool ReadInt(const string& s, size_t& i, int64_t& out) {
+  SkipJsonSpace(s, i);
+  if (i >= s.size()) return false;
+  const size_t start = i;
+  size_t p = i;
+  if (s[p] == '-') ++p;
+  if (p >= s.size() || s[p] < '0' || s[p] > '9') return false;
+  if (s[p] == '0') {
+    ++p;
+    if (p < s.size() && s[p] >= '0' && s[p] <= '9') return false;
+  } else {
+    while (p < s.size() && s[p] >= '0' && s[p] <= '9') ++p;
+  }
+  const char* first = s.data() + start;
+  const char* last = s.data() + p;
+  int64_t value = 0;
+  const auto result = std::from_chars(first, last, value, 10);
+  if (result.ec != std::errc{} || result.ptr != last) return false;
+  i = p;
+  out = value;
   return true;
 }
 
 std::vector<Row> ParseRows(const string& s) {
   std::vector<Row> rows;
   size_t i = 0;
-  auto skip = [&](char c) {
-    while (i < s.size() && (s[i] == ' ' || s[i] == '\n')) ++i;
-    if (i < s.size() && s[i] == c) { ++i; return true; }
-    return false;
+  auto take = [&](char c) {
+    SkipJsonSpace(s, i);
+    if (i >= s.size() || s[i] != c) return false;
+    ++i;
+    SkipJsonSpace(s, i);
+    return true;
   };
-  if (!skip('[')) return rows;
-  while (skip('[')) {
+  if (!take('[')) return {};
+  if (take(']')) return {};
+  while (true) {
     Row row;
-    long consumed = 0, id = 0;
-    if (!ReadString(s, i, row.text) || !skip(',') || !ReadInt(s, i, consumed) || !skip(',') ||
-        !ReadString(s, i, row.reading) || !skip(',') || !ReadInt(s, i, id) || !skip(']'))
-      break;
+    int64_t consumed = 0;
+    int64_t id = 0;
+    if (!take('[') || !ReadString(s, i, row.text) || !take(',') ||
+        !ReadInt(s, i, consumed) || !take(',') ||
+        !ReadString(s, i, row.reading) || !take(',') ||
+        !ReadInt(s, i, id) || !take(']')) {
+      return {};
+    }
+    if (consumed < 0 ||
+        static_cast<uint64_t>(consumed) > std::numeric_limits<size_t>::max() ||
+        id < std::numeric_limits<int32_t>::min() ||
+        id > std::numeric_limits<int32_t>::max()) {
+      return {};
+    }
     row.consumed = static_cast<size_t>(consumed);
     row.id = static_cast<int32_t>(id);
     rows.push_back(std::move(row));
-    if (!skip(',')) break;
+    if (take(']')) break;
+    if (!take(',')) return {};
   }
+  SkipJsonSpace(s, i);
+  if (i != s.size()) return {};
   return rows;
 }
 
@@ -241,9 +347,10 @@ class AzooKeyTranslator : public Translator {
     if (!api.ready) return nullptr;
     composing_ = true;
     bool learning = !engine_->context()->get_option("_cyime_incognito");
-    char* raw = api.query(romaji.c_str(), 60, 1, learning ? 1 : 0);
-    std::vector<Row> rows = ParseRows(raw ? raw : "[]");
-    if (raw) api.release(raw);
+    std::unique_ptr<char, decltype(api.release)> raw(
+        api.query(romaji.c_str(), 60, 1, learning ? 1 : 0),
+        api.release);
+    std::vector<Row> rows = ParseRows(raw ? raw.get() : "[]");
     if (rows.empty()) return nullptr;
     auto translation = New<FifoTranslation>();
     if (katakana) {

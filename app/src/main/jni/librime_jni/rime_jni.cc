@@ -46,6 +46,10 @@ std::string T9GetTapSpatial();
 }
 #include <android/log.h>
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -57,11 +61,9 @@ std::string T9GetTapSpatial();
 #include <cstring>   // for strcmp
 #include <utility>   // for std::pair
 #include <ctime>     // for time
-#include <signal.h>  // native crash 捕获
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
-#include <unwind.h>  // 信号安全的 native 调用栈采集
 
 #define LOG_TAG "XimeRime"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -1123,6 +1125,7 @@ public:
         if (snapshot.size() < 5 || snapshot[0] != input || snapshot[1] != sentence ||
             begin >= end || end + 2 >= snapshot.size() || code.empty() != replacement.empty()) return false;
         auto source = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!source || !source->context()) return false;
         auto ctx = source->context();
         const auto& liveComp = ctx->composition();
         size_t activeCount = liveComp.size();
@@ -3264,28 +3267,57 @@ static jmethodID gRimeCompositionCtor = nullptr;
 static jclass gRimeCandidateClass = nullptr;
 static jmethodID gRimeCandidateCtor = nullptr;
 
-static void ensureJniCache(JNIEnv* env) {
-    if (!gRimeCandidateClass) {
-        jclass cls = env->FindClass("com/kingzcheung/xime/rime/RimeCandidate");
-        gRimeCandidateClass = (jclass)env->NewGlobalRef(cls);
-        gRimeCandidateCtor = env->GetMethodID(gRimeCandidateClass, "<init>",
-            "(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V");
-        env->DeleteLocalRef(cls);
+static std::mutex gJniCacheMutex;
+
+static bool ensureJniCache(JNIEnv* env) {
+    if (!env || env->ExceptionCheck()) return false;
+    std::lock_guard<std::mutex> lock(gJniCacheMutex);
+    if (gRimeCandidateClass && gRimeCandidateCtor &&
+        gRimeProcessResultClass && gRimeProcessResultCtor &&
+        gRimeCompositionClass && gRimeCompositionCtor) {
+        return true;
     }
-    if (!gRimeProcessResultClass) {
-        jclass cls = env->FindClass("com/kingzcheung/xime/rime/RimeProcessResult");
-        gRimeProcessResultClass = (jclass)env->NewGlobalRef(cls);
-        gRimeProcessResultCtor = env->GetMethodID(gRimeProcessResultClass, "<init>",
-            "(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;[Lcom/kingzcheung/xime/rime/RimeCandidate;ZZZLjava/lang/String;Ljava/lang/String;)V");
-        env->DeleteLocalRef(cls);
+    jclass candidate = nullptr;
+    jclass process = nullptr;
+    jclass composition = nullptr;
+    jmethodID candidateCtor = nullptr;
+    jmethodID processCtor = nullptr;
+    jmethodID compositionCtor = nullptr;
+    auto load = [&](const char* name, const char* signature, jclass& cls, jmethodID& ctor) -> bool {
+        jclass local = env->FindClass(name);
+        if (!local || env->ExceptionCheck()) return false;
+        ctor = env->GetMethodID(local, "<init>", signature);
+        if (!ctor || env->ExceptionCheck()) {
+            env->DeleteLocalRef(local);
+            return false;
+        }
+        cls = static_cast<jclass>(env->NewGlobalRef(local));
+        env->DeleteLocalRef(local);
+        return cls != nullptr && !env->ExceptionCheck();
+    };
+    const bool ok =
+        load("com/kingzcheung/xime/rime/RimeCandidate",
+             "(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V",
+             candidate, candidateCtor) &&
+        load("com/kingzcheung/xime/rime/RimeProcessResult",
+             "(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;[Lcom/kingzcheung/xime/rime/RimeCandidate;ZZZLjava/lang/String;Ljava/lang/String;)V",
+             process, processCtor) &&
+        load("com/kingzcheung/xime/rime/RimeComposition",
+             "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Lcom/kingzcheung/xime/rime/RimeCandidate;ZZZ)V",
+             composition, compositionCtor);
+    if (!ok) {
+        if (candidate) env->DeleteGlobalRef(candidate);
+        if (process) env->DeleteGlobalRef(process);
+        if (composition) env->DeleteGlobalRef(composition);
+        return false;
     }
-    if (!gRimeCompositionClass) {
-        jclass cls = env->FindClass("com/kingzcheung/xime/rime/RimeComposition");
-        gRimeCompositionClass = (jclass)env->NewGlobalRef(cls);
-        gRimeCompositionCtor = env->GetMethodID(gRimeCompositionClass, "<init>",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Lcom/kingzcheung/xime/rime/RimeCandidate;ZZZ)V");
-        env->DeleteLocalRef(cls);
-    }
+    gRimeCandidateClass = candidate;
+    gRimeCandidateCtor = candidateCtor;
+    gRimeProcessResultClass = process;
+    gRimeProcessResultCtor = processCtor;
+    gRimeCompositionClass = composition;
+    gRimeCompositionCtor = compositionCtor;
+    return true;
 }
 
 // 运行时切换 verbose 日志（仅 Debug 构建生效，Release 下为空操作）
@@ -3314,10 +3346,10 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativePrefetchFile(
     jstring path
 ) {
     (void)thiz;
-    const char* p = env->GetStringUTFChars(path, nullptr);
-    if (!p) return -1;
-    const int fd = open(p, O_RDONLY | O_CLOEXEC);
-    env->ReleaseStringUTFChars(path, p);
+    if (!path) return -1;
+    const std::string p = CandidateUtf8(env, path);
+    if (env->ExceptionCheck() || p.empty() || JniHasNullByte(p)) return -1;
+    const int fd = open(p.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return -1;
     struct stat st;
     if (fstat(fd, &st) != 0) { close(fd); return -1; }
@@ -3396,10 +3428,10 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeResidentFraction(
     jint stride
 ) {
     (void)thiz;
-    const char* p = env->GetStringUTFChars(path, nullptr);
-    if (!p) return -1;
-    const int fd = open(p, O_RDONLY | O_CLOEXEC);
-    env->ReleaseStringUTFChars(path, p);
+    if (!path) return -1;
+    const std::string p = CandidateUtf8(env, path);
+    if (env->ExceptionCheck() || p.empty() || JniHasNullByte(p)) return -1;
+    const int fd = open(p.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return -1;
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return -1; }
@@ -3430,29 +3462,30 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeInitialize(
     jstring shared_data_dir,
     jstring distribution_version
 ) {
-    const char* user_dir = env->GetStringUTFChars(user_data_dir, nullptr);
-    const char* shared_dir = env->GetStringUTFChars(shared_data_dir, nullptr);
-    const char* dist_ver = distribution_version ? env->GetStringUTFChars(distribution_version, nullptr) : nullptr;
-    
+    if (!user_data_dir || !shared_data_dir) return;
+    const std::string user_dir = CandidateUtf8(env, user_data_dir);
+    if (env->ExceptionCheck() || user_dir.empty() || JniHasNullByte(user_dir)) return;
+    const std::string shared_dir = CandidateUtf8(env, shared_data_dir);
+    if (env->ExceptionCheck() || shared_dir.empty() || JniHasNullByte(shared_dir)) return;
+    std::string dist_ver;
+    if (distribution_version) {
+        dist_ver = CandidateUtf8(env, distribution_version);
+        if (env->ExceptionCheck() || JniHasNullByte(dist_ver)) return;
+    }
+
     LOGI("Initializing Rime engine with user_dir=%s, shared_dir=%s, version=%s",
-         user_dir, shared_dir, dist_ver ? dist_ver : "");
-    Rime::Instance().startup(user_dir, shared_dir, dist_ver);
+         user_dir.c_str(), shared_dir.c_str(), dist_ver.c_str());
+    Rime::Instance().startup(user_dir.c_str(), shared_dir.c_str(),
+                             distribution_version ? dist_ver.c_str() : nullptr);
 
     // 初始化 T9 数字序列用户词典持久化路径（全局唯一，不依赖 schema 部署）。
     // SetFilePath 内部 loaded_ 标志防重复 Open。
     {
         static bool t9_db_initialized = false;
         if (!t9_db_initialized) {
-            rime::T9DigitUserDict::SetFilePath(
-                std::string(user_dir) + "/t9_digit.userdb");
+            rime::T9DigitUserDict::SetFilePath(user_dir + "/t9_digit.userdb");
             t9_db_initialized = true;
         }
-    }
-
-    env->ReleaseStringUTFChars(user_data_dir, user_dir);
-    env->ReleaseStringUTFChars(shared_data_dir, shared_dir);
-    if (distribution_version && dist_ver) {
-        env->ReleaseStringUTFChars(distribution_version, dist_ver);
     }
 }
 
@@ -3490,7 +3523,7 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetCurrentSchema(
     jobject thiz
 ) {
     std::string schema = Rime::Instance().getCurrentSchema();
-    return env->NewStringUTF(schema.c_str());
+    return CandidateString(env, schema);
 }
 
 // 处理按键输入
@@ -3511,32 +3544,48 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeProcessKeyAndGetResult(
     jint keycode,
     jint mask
 ) {
-    ensureJniCache(env);
+    if (!ensureJniCache(env)) return nullptr;
 
     ProcessResult result = Rime::Instance().processKeyAndGetResult(keycode, mask);
 
     jobjectArray candidateArray = env->NewObjectArray(
-        result.candidates.size(), gRimeCandidateClass, nullptr);
+        static_cast<jsize>(result.candidates.size()), gRimeCandidateClass, nullptr);
+    if (!candidateArray || env->ExceptionCheck()) return nullptr;
 
     for (size_t i = 0; i < result.candidates.size(); ++i) {
         jstring text = CandidateString(env, result.candidates[i].first);
+        if (!text || env->ExceptionCheck()) return nullptr;
         jstring comment = CandidateString(env, result.candidates[i].second);
-        jstring correction = env->NewStringUTF(
-            i < result.corrections.size() ? result.corrections[i].c_str() : "");
+        if (!comment || env->ExceptionCheck()) { env->DeleteLocalRef(text); return nullptr; }
+        jstring correction = i < result.corrections.size()
+            ? CandidateString(env, result.corrections[i])
+            : env->NewStringUTF("");
+        if (!correction || env->ExceptionCheck()) {
+            env->DeleteLocalRef(text);
+            env->DeleteLocalRef(comment);
+            return nullptr;
+        }
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
             static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
-        env->SetObjectArrayElement(candidateArray, i, candidate);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
         env->DeleteLocalRef(correction);
+        if (!candidate || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(candidateArray, static_cast<jsize>(i), candidate);
         env->DeleteLocalRef(candidate);
+        if (env->ExceptionCheck()) return nullptr;
     }
 
     jstring jCommitted = CandidateString(env, result.committedText);
+    if (!jCommitted || env->ExceptionCheck()) return nullptr;
     jstring jInput = CandidateString(env, result.inputText);
+    if (!jInput || env->ExceptionCheck()) return nullptr;
     jstring jPreedit = CandidateString(env, result.preeditText);
-    jstring jT9Panel = env->NewStringUTF(result.t9PanelState.c_str());
-    jstring jT9Options = env->NewStringUTF(result.t9SyllableOptions.c_str());
+    if (!jPreedit || env->ExceptionCheck()) return nullptr;
+    jstring jT9Panel = CandidateString(env, result.t9PanelState);
+    if (!jT9Panel || env->ExceptionCheck()) return nullptr;
+    jstring jT9Options = CandidateString(env, result.t9SyllableOptions);
+    if (!jT9Options || env->ExceptionCheck()) return nullptr;
 
     jobject jResult = env->NewObject(gRimeProcessResultClass, gRimeProcessResultCtor,
         result.processed ? JNI_TRUE : JNI_FALSE,
@@ -3566,32 +3615,48 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetProcessResult(
     jobject thiz,
     jboolean processed
 ) {
-    ensureJniCache(env);
+    if (!ensureJniCache(env)) return nullptr;
 
     ProcessResult result = Rime::Instance().readResult(processed);
 
     jobjectArray candidateArray = env->NewObjectArray(
-        result.candidates.size(), gRimeCandidateClass, nullptr);
+        static_cast<jsize>(result.candidates.size()), gRimeCandidateClass, nullptr);
+    if (!candidateArray || env->ExceptionCheck()) return nullptr;
 
     for (size_t i = 0; i < result.candidates.size(); ++i) {
         jstring text = CandidateString(env, result.candidates[i].first);
+        if (!text || env->ExceptionCheck()) return nullptr;
         jstring comment = CandidateString(env, result.candidates[i].second);
-        jstring correction = env->NewStringUTF(
-            i < result.corrections.size() ? result.corrections[i].c_str() : "");
+        if (!comment || env->ExceptionCheck()) { env->DeleteLocalRef(text); return nullptr; }
+        jstring correction = i < result.corrections.size()
+            ? CandidateString(env, result.corrections[i])
+            : env->NewStringUTF("");
+        if (!correction || env->ExceptionCheck()) {
+            env->DeleteLocalRef(text);
+            env->DeleteLocalRef(comment);
+            return nullptr;
+        }
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
             static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
-        env->SetObjectArrayElement(candidateArray, i, candidate);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
         env->DeleteLocalRef(correction);
+        if (!candidate || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(candidateArray, static_cast<jsize>(i), candidate);
         env->DeleteLocalRef(candidate);
+        if (env->ExceptionCheck()) return nullptr;
     }
 
     jstring jCommitted = CandidateString(env, result.committedText);
+    if (!jCommitted || env->ExceptionCheck()) return nullptr;
     jstring jInput = CandidateString(env, result.inputText);
+    if (!jInput || env->ExceptionCheck()) return nullptr;
     jstring jPreedit = CandidateString(env, result.preeditText);
-    jstring jT9Panel = env->NewStringUTF(result.t9PanelState.c_str());
-    jstring jT9Options = env->NewStringUTF(result.t9SyllableOptions.c_str());
+    if (!jPreedit || env->ExceptionCheck()) return nullptr;
+    jstring jT9Panel = CandidateString(env, result.t9PanelState);
+    if (!jT9Panel || env->ExceptionCheck()) return nullptr;
+    jstring jT9Options = CandidateString(env, result.t9SyllableOptions);
+    if (!jT9Options || env->ExceptionCheck()) return nullptr;
 
     jobject jResult = env->NewObject(gRimeProcessResultClass, gRimeProcessResultCtor,
         result.processed ? JNI_TRUE : JNI_FALSE,
@@ -3628,36 +3693,51 @@ JNIEXPORT jobjectArray JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeSentenceEditSnapshot(JNIEnv* env, jobject) {
     const auto values = Rime::Instance().sentenceEditSnapshot();
     jclass stringClass = env->FindClass("java/lang/String");
-    auto result = env->NewObjectArray(values.size(), stringClass, nullptr);
+    if (!stringClass) return nullptr;
+    auto result = env->NewObjectArray(static_cast<jsize>(values.size()), stringClass, nullptr);
+    env->DeleteLocalRef(stringClass);
+    if (!result || env->ExceptionCheck()) return nullptr;
     for (size_t i = 0; i < values.size(); ++i) {
         auto value = CandidateString(env, values[i]);
-        env->SetObjectArrayElement(result, i, value);
+        if (!value || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), value);
         env->DeleteLocalRef(value);
+        if (env->ExceptionCheck()) return nullptr;
     }
-    env->DeleteLocalRef(stringClass);
     return result;
 }
 
 JNIEXPORT jobjectArray JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeSentenceEditCandidates(JNIEnv* env, jobject, jstring code, jintArray selected,
     jint originalBegin, jint originalEnd) {
-    const char* raw = code ? env->GetStringUTFChars(code, nullptr) : nullptr;
+    std::string raw;
+    if (code) {
+        raw = CandidateUtf8(env, code);
+        if (env->ExceptionCheck()) return nullptr;
+    }
     std::vector<int> selections;
     if (selected) {
         const auto count = env->GetArrayLength(selected);
-        selections.resize(count);
-        env->GetIntArrayRegion(selected, 0, count, selections.data());
+        if (env->ExceptionCheck() || count < 0) return nullptr;
+        selections.resize(static_cast<size_t>(count));
+        if (count > 0) {
+            env->GetIntArrayRegion(selected, 0, count, selections.data());
+            if (env->ExceptionCheck()) return nullptr;
+        }
     }
-    const auto values = raw ? Rime::Instance().sentenceEditCandidates(raw, selections, originalBegin, originalEnd) : std::vector<std::string>{};
-    if (raw) env->ReleaseStringUTFChars(code, raw);
+    const auto values = code ? Rime::Instance().sentenceEditCandidates(raw, selections, originalBegin, originalEnd) : std::vector<std::string>{};
     jclass stringClass = env->FindClass("java/lang/String");
-    auto result = env->NewObjectArray(values.size(), stringClass, nullptr);
+    if (!stringClass) return nullptr;
+    auto result = env->NewObjectArray(static_cast<jsize>(values.size()), stringClass, nullptr);
+    env->DeleteLocalRef(stringClass);
+    if (!result || env->ExceptionCheck()) return nullptr;
     for (size_t i = 0; i < values.size(); ++i) {
         auto value = CandidateString(env, values[i]);
-        env->SetObjectArrayElement(result, i, value);
+        if (!value || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), value);
         env->DeleteLocalRef(value);
+        if (env->ExceptionCheck()) return nullptr;
     }
-    env->DeleteLocalRef(stringClass);
     return result;
 }
 
@@ -3666,22 +3746,29 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeApplySentenceEdit(JNIEnv* env, j
     jstring input, jstring sentence, jint begin, jint end, jstring code, jstring replacement, jintArray sizes, jintArray choices) {
     if (!input || !sentence || !code || !replacement || !sizes || !choices || begin < 0 || end < 0) return JNI_FALSE;
     const auto count = env->GetArrayLength(sizes);
-    std::vector<int> lengths(count);
-    if (count) env->GetIntArrayRegion(sizes, 0, count, lengths.data());
+    if (env->ExceptionCheck() || count < 0) return JNI_FALSE;
+    std::vector<int> lengths(static_cast<size_t>(count));
+    if (count > 0) {
+        env->GetIntArrayRegion(sizes, 0, count, lengths.data());
+        if (env->ExceptionCheck()) return JNI_FALSE;
+    }
     const auto choiceCount = env->GetArrayLength(choices);
-    std::vector<int> selections(choiceCount);
-    if (choiceCount) env->GetIntArrayRegion(choices, 0, choiceCount, selections.data());
-    const char* rawInput = env->GetStringUTFChars(input, nullptr);
-    const char* rawSentence = env->GetStringUTFChars(sentence, nullptr);
-    const char* rawCode = env->GetStringUTFChars(code, nullptr);
-    const char* rawReplacement = env->GetStringUTFChars(replacement, nullptr);
-    const bool success = rawInput && rawSentence && rawCode && rawReplacement &&
-        Rime::Instance().applySentenceEdit(rawInput, rawSentence, begin, end, rawCode, rawReplacement, lengths, selections);
-    if (rawInput) env->ReleaseStringUTFChars(input, rawInput);
-    if (rawSentence) env->ReleaseStringUTFChars(sentence, rawSentence);
-    if (rawCode) env->ReleaseStringUTFChars(code, rawCode);
-    if (rawReplacement) env->ReleaseStringUTFChars(replacement, rawReplacement);
-    return success ? JNI_TRUE : JNI_FALSE;
+    if (env->ExceptionCheck() || choiceCount < 0) return JNI_FALSE;
+    std::vector<int> selections(static_cast<size_t>(choiceCount));
+    if (choiceCount > 0) {
+        env->GetIntArrayRegion(choices, 0, choiceCount, selections.data());
+        if (env->ExceptionCheck()) return JNI_FALSE;
+    }
+    const auto rawInput = CandidateUtf8(env, input);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    const auto rawSentence = CandidateUtf8(env, sentence);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    const auto rawCode = CandidateUtf8(env, code);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    const auto rawReplacement = CandidateUtf8(env, replacement);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return Rime::Instance().applySentenceEdit(rawInput, rawSentence, begin, end, rawCode, rawReplacement, lengths, selections)
+        ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -3693,41 +3780,46 @@ JNIEXPORT jobjectArray JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativePinyinEditSnapshot(JNIEnv* env, jobject) {
     auto values = Rime::Instance().pinyinEditSnapshot();
     jclass stringClass = env->FindClass("java/lang/String");
-    auto result = env->NewObjectArray(values.size(), stringClass, nullptr);
+    if (!stringClass) return nullptr;
+    auto result = env->NewObjectArray(static_cast<jsize>(values.size()), stringClass, nullptr);
+    env->DeleteLocalRef(stringClass);
+    if (!result || env->ExceptionCheck()) return nullptr;
     for (size_t i = 0; i < values.size(); ++i) {
         auto value = CandidateString(env, values[i]);
-        env->SetObjectArrayElement(result, i, value);
+        if (!value || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), value);
         env->DeleteLocalRef(value);
+        if (env->ExceptionCheck()) return nullptr;
     }
-    env->DeleteLocalRef(stringClass);
     return result;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeInsertGlideCode(JNIEnv* env, jobject, jstring code) {
     if (!code) return JNI_FALSE;
-    const char* raw = env->GetStringUTFChars(code, nullptr);
-    if (!raw) return JNI_FALSE;
-    const bool ok = Rime::Instance().insertGlideCode(raw);
-    env->ReleaseStringUTFChars(code, raw);
-    return ok ? JNI_TRUE : JNI_FALSE;
+    const auto raw = CandidateUtf8(env, code);
+    if (env->ExceptionCheck() || raw.empty()) return JNI_FALSE;
+    return Rime::Instance().insertGlideCode(raw) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jobjectArray JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeGlidePreview(JNIEnv* env, jobject, jstring code) {
     if (!code) return nullptr;
-    const char* raw = env->GetStringUTFChars(code, nullptr);
-    if (!raw) return nullptr;
+    const auto raw = CandidateUtf8(env, code);
+    if (env->ExceptionCheck()) return nullptr;
     const auto values = Rime::Instance().glidePreview(raw);
-    env->ReleaseStringUTFChars(code, raw);
     jclass stringClass = env->FindClass("java/lang/String");
-    auto result = env->NewObjectArray(values.size(), stringClass, nullptr);
+    if (!stringClass) return nullptr;
+    auto result = env->NewObjectArray(static_cast<jsize>(values.size()), stringClass, nullptr);
+    env->DeleteLocalRef(stringClass);
+    if (!result || env->ExceptionCheck()) return nullptr;
     for (size_t i = 0; i < values.size(); ++i) {
         auto value = CandidateString(env, values[i]);
-        env->SetObjectArrayElement(result, i, value);
+        if (!value || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), value);
         env->DeleteLocalRef(value);
+        if (env->ExceptionCheck()) return nullptr;
     }
-    env->DeleteLocalRef(stringClass);
     return result;
 }
 
@@ -3775,17 +3867,11 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSelectPinyinSyllable(
         JNIEnv* env, jobject, jstring expectedInput, jstring expectedSchema,
         jint start, jint end, jint syllableId) {
     if (!expectedInput || !expectedSchema) return JNI_FALSE;
-    const char* input = env->GetStringUTFChars(expectedInput, nullptr);
-    if (!input) return JNI_FALSE;
-    const char* schema = env->GetStringUTFChars(expectedSchema, nullptr);
-    if (!schema) {
-        env->ReleaseStringUTFChars(expectedInput, input);
-        return JNI_FALSE;
-    }
-    const bool selected = Rime::Instance().selectPinyinSyllable(input, schema, start, end, syllableId);
-    env->ReleaseStringUTFChars(expectedSchema, schema);
-    env->ReleaseStringUTFChars(expectedInput, input);
-    return selected ? JNI_TRUE : JNI_FALSE;
+    const auto input = CandidateUtf8(env, expectedInput);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    const auto schema = CandidateUtf8(env, expectedSchema);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return Rime::Instance().selectPinyinSyllable(input, schema, start, end, syllableId) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
@@ -3796,35 +3882,27 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativePinyinSyllablesChosen(JNIEnv*, j
 JNIEXPORT jstring JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeLastChosenPinyinSyllable(JNIEnv* env, jobject) {
     const auto pinyin = Rime::Instance().lastChosenPinyinSyllable();
-    return pinyin.empty() ? nullptr : env->NewStringUTF(pinyin.c_str());
+    return pinyin.empty() ? nullptr : CandidateString(env, pinyin);
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeUndoPinyinSyllable(
         JNIEnv* env, jobject, jstring expectedInput, jstring expectedSchema) {
     if (!expectedInput || !expectedSchema) return JNI_FALSE;
-    const char* input = env->GetStringUTFChars(expectedInput, nullptr);
-    if (!input) return JNI_FALSE;
-    const char* schema = env->GetStringUTFChars(expectedSchema, nullptr);
-    if (!schema) {
-        env->ReleaseStringUTFChars(expectedInput, input);
-        return JNI_FALSE;
-    }
-    const bool undone = Rime::Instance().undoPinyinSyllable(input, schema);
-    env->ReleaseStringUTFChars(expectedSchema, schema);
-    env->ReleaseStringUTFChars(expectedInput, input);
-    return undone ? JNI_TRUE : JNI_FALSE;
+    const auto input = CandidateUtf8(env, expectedInput);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    const auto schema = CandidateUtf8(env, expectedSchema);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return Rime::Instance().undoPinyinSyllable(input, schema) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9ReplaceEditableSuffix(JNIEnv* env, jobject, jstring input) {
     auto processor = rime::T9ProcessorRequire();
     if (!processor || !input) return JNI_FALSE;
-    const char* value = env->GetStringUTFChars(input, nullptr);
-    if (!value) return JNI_FALSE;
-    const bool replaced = processor->ReplaceEditableSuffix(value);
-    env->ReleaseStringUTFChars(input, value);
-    return replaced ? JNI_TRUE : JNI_FALSE;
+    const auto value = CandidateUtf8(env, input);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return processor->ReplaceEditableSuffix(value) ? JNI_TRUE : JNI_FALSE;
 }
 
 // 设置输入字符串（替代逐字符 processKey，减少 JNI 调用次数）
@@ -3834,14 +3912,13 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetInput(
     jobject thiz,
     jstring input
 ) {
-    const char* input_str = env->GetStringUTFChars(input, nullptr);
-    if (!input_str) {
+    if (!input) {
         LOGE("nativeSetInput: null input");
         return JNI_FALSE;
     }
-    bool result = Rime::Instance().setInput(input_str);
-    env->ReleaseStringUTFChars(input, input_str);
-    return result ? JNI_TRUE : JNI_FALSE;
+    const auto input_str = CandidateUtf8(env, input);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return Rime::Instance().setInput(input_str.c_str()) ? JNI_TRUE : JNI_FALSE;
 }
 
 // 强制重算当前未确认合成（不改输入串，刷新 translator/filter 候选）
@@ -3860,30 +3937,44 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetComposition(
     JNIEnv* env,
     jobject thiz
 ) {
-    ensureJniCache(env);
+    if (!ensureJniCache(env)) return nullptr;
 
     CompositionResult result = Rime::Instance().getComposition();
 
     jobjectArray candidateArray = env->NewObjectArray(
-        result.candidates.size(), gRimeCandidateClass, nullptr);
+        static_cast<jsize>(result.candidates.size()), gRimeCandidateClass, nullptr);
+    if (!candidateArray || env->ExceptionCheck()) return nullptr;
 
     for (size_t i = 0; i < result.candidates.size(); ++i) {
         jstring text = CandidateString(env, result.candidates[i].first);
+        if (!text || env->ExceptionCheck()) return nullptr;
         jstring comment = CandidateString(env, result.candidates[i].second);
-        jstring correction = env->NewStringUTF(
-            i < result.corrections.size() ? result.corrections[i].c_str() : "");
+        if (!comment || env->ExceptionCheck()) { env->DeleteLocalRef(text); return nullptr; }
+        jstring correction = i < result.corrections.size()
+            ? CandidateString(env, result.corrections[i])
+            : env->NewStringUTF("");
+        if (!correction || env->ExceptionCheck()) {
+            env->DeleteLocalRef(text);
+            env->DeleteLocalRef(comment);
+            return nullptr;
+        }
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
             static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
-        env->SetObjectArrayElement(candidateArray, i, candidate);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
         env->DeleteLocalRef(correction);
+        if (!candidate || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(candidateArray, static_cast<jsize>(i), candidate);
         env->DeleteLocalRef(candidate);
+        if (env->ExceptionCheck()) return nullptr;
     }
 
     jstring jInput = CandidateString(env, result.input);
+    if (!jInput || env->ExceptionCheck()) return nullptr;
     jstring jPreedit = CandidateString(env, result.preedit);
+    if (!jPreedit || env->ExceptionCheck()) return nullptr;
     jstring jCommitted = CandidateString(env, result.committedText);
+    if (!jCommitted || env->ExceptionCheck()) return nullptr;
 
     jobject jComposition = env->NewObject(gRimeCompositionClass, gRimeCompositionCtor,
         jInput,
@@ -3912,14 +4003,19 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetCandidates(
     Rime::Instance().getCandidates(candidates);
     
     jclass stringClass = env->FindClass("java/lang/String");
-    jobjectArray result = env->NewObjectArray(candidates.size(), stringClass, nullptr);
-    
+    if (!stringClass) return nullptr;
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(candidates.size()), stringClass, nullptr);
+    env->DeleteLocalRef(stringClass);
+    if (!result || env->ExceptionCheck()) return nullptr;
+
     for (size_t i = 0; i < candidates.size(); ++i) {
         jstring str = CandidateString(env, candidates[i]);
-        env->SetObjectArrayElement(result, i, str);
+        if (!str || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), str);
         env->DeleteLocalRef(str);
+        if (env->ExceptionCheck()) return nullptr;
     }
-    
+
     return result;
 }
 
@@ -3931,24 +4027,32 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetCandidatesWithComments(
 ) {
     std::vector<std::pair<std::string, std::string>> candidates;
     Rime::Instance().getCandidatesWithComments(candidates);
-    
+
     jclass stringClass = env->FindClass("java/lang/String");
+    if (!stringClass) return nullptr;
     jclass stringArrayClass = env->FindClass("[Ljava/lang/String;");
-    
-    jobjectArray result = env->NewObjectArray(candidates.size(), stringArrayClass, nullptr);
-    
+    if (!stringArrayClass) { env->DeleteLocalRef(stringClass); return nullptr; }
+
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(candidates.size()), stringArrayClass, nullptr);
+    env->DeleteLocalRef(stringArrayClass);
+    if (!result || env->ExceptionCheck()) { env->DeleteLocalRef(stringClass); return nullptr; }
+
     for (size_t i = 0; i < candidates.size(); ++i) {
         jobjectArray pair = env->NewObjectArray(2, stringClass, nullptr);
+        if (!pair || env->ExceptionCheck()) { env->DeleteLocalRef(stringClass); return nullptr; }
         jstring text = CandidateString(env, candidates[i].first);
+        if (!text || env->ExceptionCheck()) { env->DeleteLocalRef(pair); env->DeleteLocalRef(stringClass); return nullptr; }
         jstring comment = CandidateString(env, candidates[i].second);
+        if (!comment || env->ExceptionCheck()) { env->DeleteLocalRef(text); env->DeleteLocalRef(pair); env->DeleteLocalRef(stringClass); return nullptr; }
         env->SetObjectArrayElement(pair, 0, text);
         env->SetObjectArrayElement(pair, 1, comment);
-        env->SetObjectArrayElement(result, i, pair);
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), pair);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
         env->DeleteLocalRef(pair);
+        if (env->ExceptionCheck()) { env->DeleteLocalRef(stringClass); return nullptr; }
     }
-    
+    env->DeleteLocalRef(stringClass);
     return result;
 }
 
@@ -3958,7 +4062,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetInput(
     JNIEnv* env,
     jobject thiz
 ) {
-    return env->NewStringUTF(Rime::Instance().getInput());
+    const char* input = Rime::Instance().getInput();
+    return input ? CandidateString(env, input) : env->NewStringUTF("");
 }
 
 // 选择候选词
@@ -3979,25 +4084,35 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetAllCandidates(
     jint maxCount
 ) {
     std::vector<std::pair<std::string, std::string>> candidates;
-    Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount));
+    if (maxCount > 0) {
+        Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount));
+    }
 
     jclass stringClass = env->FindClass("java/lang/String");
+    if (!stringClass) return nullptr;
     jclass stringArrayClass = env->FindClass("[Ljava/lang/String;");
+    if (!stringArrayClass) { env->DeleteLocalRef(stringClass); return nullptr; }
 
-    jobjectArray result = env->NewObjectArray(candidates.size(), stringArrayClass, nullptr);
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(candidates.size()), stringArrayClass, nullptr);
+    env->DeleteLocalRef(stringArrayClass);
+    if (!result || env->ExceptionCheck()) { env->DeleteLocalRef(stringClass); return nullptr; }
 
     for (size_t i = 0; i < candidates.size(); ++i) {
         jobjectArray pair = env->NewObjectArray(2, stringClass, nullptr);
+        if (!pair || env->ExceptionCheck()) { env->DeleteLocalRef(stringClass); return nullptr; }
         jstring text = CandidateString(env, candidates[i].first);
+        if (!text || env->ExceptionCheck()) { env->DeleteLocalRef(pair); env->DeleteLocalRef(stringClass); return nullptr; }
         jstring comment = CandidateString(env, candidates[i].second);
+        if (!comment || env->ExceptionCheck()) { env->DeleteLocalRef(text); env->DeleteLocalRef(pair); env->DeleteLocalRef(stringClass); return nullptr; }
         env->SetObjectArrayElement(pair, 0, text);
         env->SetObjectArrayElement(pair, 1, comment);
-        env->SetObjectArrayElement(result, i, pair);
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), pair);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
         env->DeleteLocalRef(pair);
+        if (env->ExceptionCheck()) { env->DeleteLocalRef(stringClass); return nullptr; }
     }
-
+    env->DeleteLocalRef(stringClass);
     return result;
 }
 
@@ -4009,25 +4124,35 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetCandidateBatch(
     jint maxCount
 ) {
     std::vector<std::pair<std::string, std::string>> candidates;
-    Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount), offset);
+    if (offset >= 0 && maxCount > 0) {
+        Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount), offset);
+    }
 
     jclass stringClass = env->FindClass("java/lang/String");
+    if (!stringClass) return nullptr;
     jclass stringArrayClass = env->FindClass("[Ljava/lang/String;");
+    if (!stringArrayClass) { env->DeleteLocalRef(stringClass); return nullptr; }
 
-    jobjectArray result = env->NewObjectArray(candidates.size(), stringArrayClass, nullptr);
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(candidates.size()), stringArrayClass, nullptr);
+    env->DeleteLocalRef(stringArrayClass);
+    if (!result || env->ExceptionCheck()) { env->DeleteLocalRef(stringClass); return nullptr; }
 
     for (size_t i = 0; i < candidates.size(); ++i) {
         jobjectArray pair = env->NewObjectArray(2, stringClass, nullptr);
+        if (!pair || env->ExceptionCheck()) { env->DeleteLocalRef(stringClass); return nullptr; }
         jstring text = CandidateString(env, candidates[i].first);
+        if (!text || env->ExceptionCheck()) { env->DeleteLocalRef(pair); env->DeleteLocalRef(stringClass); return nullptr; }
         jstring comment = CandidateString(env, candidates[i].second);
+        if (!comment || env->ExceptionCheck()) { env->DeleteLocalRef(text); env->DeleteLocalRef(pair); env->DeleteLocalRef(stringClass); return nullptr; }
         env->SetObjectArrayElement(pair, 0, text);
         env->SetObjectArrayElement(pair, 1, comment);
-        env->SetObjectArrayElement(result, i, pair);
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), pair);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
         env->DeleteLocalRef(pair);
+        if (env->ExceptionCheck()) { env->DeleteLocalRef(stringClass); return nullptr; }
     }
-
+    env->DeleteLocalRef(stringClass);
     return result;
 }
 
@@ -4035,18 +4160,27 @@ JNIEXPORT jobjectArray JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeInspectCandidates(JNIEnv* env, jobject, jint limit) {
     auto rows = Rime::Instance().inspectCandidates(static_cast<size_t>(std::max(0, std::min(500, (int)limit))));
     auto strings = env->FindClass("java/lang/String");
+    if (!strings) return nullptr;
     auto arrays = env->FindClass("[Ljava/lang/String;");
-    auto result = env->NewObjectArray(rows.size(), arrays, nullptr);
+    if (!arrays) { env->DeleteLocalRef(strings); return nullptr; }
+    auto result = env->NewObjectArray(static_cast<jsize>(rows.size()), arrays, nullptr);
+    env->DeleteLocalRef(arrays);
+    if (!result || env->ExceptionCheck()) { env->DeleteLocalRef(strings); return nullptr; }
     for (size_t i = 0; i < rows.size(); ++i) {
-        auto row = env->NewObjectArray(rows[i].size(), strings, nullptr);
+        auto row = env->NewObjectArray(static_cast<jsize>(rows[i].size()), strings, nullptr);
+        if (!row || env->ExceptionCheck()) { env->DeleteLocalRef(strings); return nullptr; }
         for (size_t j = 0; j < rows[i].size(); ++j) {
             auto value = CandidateString(env, rows[i][j]);
-            env->SetObjectArrayElement(row, j, value);
+            if (!value || env->ExceptionCheck()) { env->DeleteLocalRef(row); env->DeleteLocalRef(strings); return nullptr; }
+            env->SetObjectArrayElement(row, static_cast<jsize>(j), value);
             env->DeleteLocalRef(value);
+            if (env->ExceptionCheck()) { env->DeleteLocalRef(row); env->DeleteLocalRef(strings); return nullptr; }
         }
-        env->SetObjectArrayElement(result, i, row);
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), row);
         env->DeleteLocalRef(row);
+        if (env->ExceptionCheck()) { env->DeleteLocalRef(strings); return nullptr; }
     }
+    env->DeleteLocalRef(strings);
     return result;
 }
 
@@ -4134,13 +4268,17 @@ JNIEXPORT jobjectArray JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeListPins(JNIEnv* env, jobject) {
     const auto pins = cyime::pins::All();
     auto strings = env->FindClass("java/lang/String");
-    auto result = env->NewObjectArray(pins.size(), strings, nullptr);
+    if (!strings) return nullptr;
+    auto result = env->NewObjectArray(static_cast<jsize>(pins.size()), strings, nullptr);
+    env->DeleteLocalRef(strings);
+    if (!result || env->ExceptionCheck()) return nullptr;
     for (size_t i = 0; i < pins.size(); ++i) {
         auto line = CandidateString(env, pins[i].code + "\t" + pins[i].text + "\t" + std::to_string(pins[i].place));
-        env->SetObjectArrayElement(result, i, line);
+        if (!line || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), line);
         env->DeleteLocalRef(line);
+        if (env->ExceptionCheck()) return nullptr;
     }
-    env->DeleteLocalRef(strings);
     return result;
 }
 
@@ -4149,11 +4287,16 @@ JNIEXPORT jobjectArray JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetHiddenCandidates(JNIEnv* env, jobject) {
     const auto words = cyime::HiddenCandidates();
     auto strings = env->FindClass("java/lang/String");
-    auto result = env->NewObjectArray(words.size(), strings, nullptr);
+    if (!strings) return nullptr;
+    auto result = env->NewObjectArray(static_cast<jsize>(words.size()), strings, nullptr);
+    env->DeleteLocalRef(strings);
+    if (!result || env->ExceptionCheck()) return nullptr;
     for (size_t i = 0; i < words.size(); ++i) {
         auto text = CandidateString(env, words[i]);
-        env->SetObjectArrayElement(result, i, text);
+        if (!text || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), text);
         env->DeleteLocalRef(text);
+        if (env->ExceptionCheck()) return nullptr;
     }
     return result;
 }
@@ -4187,19 +4330,23 @@ JNIEXPORT jobjectArray JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetSuppressedCandidates(JNIEnv* env, jobject) {
     const auto words = rime::GetT9SuppressionStore()->List("t9_pinyin");
     auto strings = env->FindClass("java/lang/String");
-    auto result = env->NewObjectArray(words.size(), strings, nullptr);
+    if (!strings) return nullptr;
+    auto result = env->NewObjectArray(static_cast<jsize>(words.size()), strings, nullptr);
+    env->DeleteLocalRef(strings);
+    if (!result || env->ExceptionCheck()) return nullptr;
     for (size_t i = 0; i < words.size(); ++i) {
         auto text = CandidateString(env, words[i]);
-        env->SetObjectArrayElement(result, i, text);
+        if (!text || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), text);
         env->DeleteLocalRef(text);
+        if (env->ExceptionCheck()) return nullptr;
     }
-    env->DeleteLocalRef(strings);
     return result;
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9ScoringStatus(JNIEnv* env, jobject) {
-    return env->NewStringUTF(rime::T9ScoringStatus().c_str());
+    return CandidateString(env, rime::T9ScoringStatus());
 }
 
 // 翻页 - 下一页
@@ -4282,28 +4429,31 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSwitchSchema(
     jobject thiz,
     jstring schema_id
 ) {
-    const char* schema = env->GetStringUTFChars(schema_id, nullptr);
-    bool result = Rime::Instance().switchSchema(schema);
-    env->ReleaseStringUTFChars(schema_id, schema);
-    return result ? JNI_TRUE : JNI_FALSE;
+    if (!schema_id) return JNI_FALSE;
+    const auto schema = CandidateUtf8(env, schema_id);
+    if (env->ExceptionCheck() || schema.empty()) return JNI_FALSE;
+    return Rime::Instance().switchSchema(schema.c_str()) ? JNI_TRUE : JNI_FALSE;
 }
 
-// 确保个人词库源文件存在（pack_name 形如 user_t9 → user_t9.dict.yaml）。
-// 与 Kotlin PersonalDictManager.DEFAULT_HEADER 的 dict 头保持一致，
-// 供 librime 编译 translator/packs 引用的用户词典。
-static void EnsureT9PackDictFile(const std::string& user_data_dir,
+// 确保个人词库源文件存在（pack_name 形如 user_t9 -> user_t9.dict.yaml）。
+// 使用排他创建避免覆盖已有个人词库。
+static bool EnsureT9PackDictFile(const std::string& user_data_dir,
                                  const std::string& pack_name) {
-    if (pack_name.empty()) return;
+    if (pack_name.empty()) return false;
     std::string path = user_data_dir + "/" + pack_name + ".dict.yaml";
-    FILE* f = fopen(path.c_str(), "r");
-    if (f) {
-        fclose(f);
-        return;
+    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd < 0) {
+        if (errno == EEXIST) return true;
+        LOGE("T9Patches: failed to create pack dict file '%s' errno=%d", path.c_str(), errno);
+        return false;
     }
-    f = fopen(path.c_str(), "w");
+    FILE* f = fdopen(fd, "wb");
     if (!f) {
-        LOGE("T9Patches: failed to create pack dict file '%s'", path.c_str());
-        return;
+        const int error = errno;
+        close(fd);
+        unlink(path.c_str());
+        LOGE("T9Patches: fdopen pack dict failed '%s' errno=%d", path.c_str(), error);
+        return false;
     }
     const std::string header =
         "# Rime dict\n"
@@ -4313,9 +4463,65 @@ static void EnsureT9PackDictFile(const std::string& user_data_dir,
         "sort: original\n"
         "use_preset_vocabulary: false\n"
         "...\n";
-    fwrite(header.c_str(), 1, header.size(), f);
-    fclose(f);
+    bool ok = fwrite(header.data(), 1, header.size(), f) == header.size();
+    if (fflush(f) != 0) ok = false;
+    if (ok && fsync(fileno(f)) != 0) ok = false;
+    if (fclose(f) != 0) ok = false;
+    if (!ok) {
+        unlink(path.c_str());
+        LOGE("T9Patches: failed to flush pack dict file '%s'", path.c_str());
+        return false;
+    }
     LOGI("T9Patches: created pack dict file '%s'", path.c_str());
+    return true;
+}
+
+static bool WriteFileAtomically(const std::string& path, const std::string& content) {
+    std::string tmp = path + ".tmp.XXXXXX";
+    int fd = mkstemp(tmp.data());
+    if (fd < 0) {
+        LOGE("T9Patches: mkstemp failed errno=%d", errno);
+        return false;
+    }
+    fchmod(fd, 0644);
+    FILE* f = fdopen(fd, "wb");
+    if (!f) {
+        const int error = errno;
+        close(fd);
+        unlink(tmp.c_str());
+        LOGE("T9Patches: fdopen failed errno=%d", error);
+        return false;
+    }
+    bool ok = true;
+    int error = 0;
+    if (!content.empty() && fwrite(content.data(), 1, content.size(), f) != content.size()) {
+        ok = false;
+        error = errno;
+    }
+    if (fflush(f) != 0) {
+        if (ok) error = errno;
+        ok = false;
+    }
+    if (ok && fsync(fileno(f)) != 0) {
+        error = errno;
+        ok = false;
+    }
+    if (fclose(f) != 0) {
+        if (ok) error = errno;
+        ok = false;
+    }
+    if (!ok) {
+        unlink(tmp.c_str());
+        LOGE("T9Patches: write failed errno=%d", error);
+        return false;
+    }
+    if (rename(tmp.c_str(), path.c_str()) != 0) {
+        error = errno;
+        unlink(tmp.c_str());
+        LOGE("T9Patches: rename failed errno=%d", error);
+        return false;
+    }
+    return true;
 }
 
 // 判断个人词库是否尚未编译（build/<pack_name>.table.bin 缺失）。
@@ -4333,17 +4539,24 @@ static bool T9PackTableBinMissing(const std::string& user_data_dir,
     return true;
 }
 
-// 读取文件全文到 out（文件不存在或读取失败返回 false）。
-static bool ReadFileToString(const std::string& path, std::string& out) {
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f) return false;
+enum class FileReadResult { Ok, Missing, Error };
+
+static FileReadResult ReadFileToString(const std::string& path, std::string& out) {
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) {
+        return errno == ENOENT ? FileReadResult::Missing : FileReadResult::Error;
+    }
+    std::string tmp;
     char buf[8192];
     size_t n;
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-        out.append(buf, n);
+        tmp.append(buf, n);
     }
-    fclose(f);
-    return true;
+    const bool readError = ferror(f) != 0;
+    const bool closeError = fclose(f) != 0;
+    if (readError || closeError) return FileReadResult::Error;
+    out = std::move(tmp);
+    return FileReadResult::Ok;
 }
 
 // 从文本中剔除含任一 needle 的行。
@@ -4402,18 +4615,25 @@ static std::optional<std::vector<std::string>> ConfiguredDictionaryPacks(
 //     t9/isDisplayOriginalPreedit / t9/enable_date_translator（schema 已有则尊重）。
 //   - 修复畸形 translator/packs（个人词库），合法补丁尊重、缺失交由 PersonalDictManager。
 // 返回 true 表示写入后词库/补丁尚未编译，调用方可据此触发部署。
+static std::mutex gT9PatchMutex;
+
 static jboolean DoEnsureT9SchemaPatches(
     JNIEnv* env,
     const char* schema,
     const std::string& user_data_dir,
     const std::string& shared_data_dir) {
+    (void)env;
+    std::lock_guard<std::mutex> lock(gT9PatchMutex);
+    if (!schema || !*schema) return JNI_FALSE;
     // 读 schema.yaml（先 user_data_dir 后 shared_data_dir，兼容 .schema.yaml/.yaml）。
     std::string schema_content;
     for (const auto& ext : {".schema.yaml", ".yaml"}) {
-        if (ReadFileToString(user_data_dir + "/" + schema + ext, schema_content) ||
-            ReadFileToString(shared_data_dir + "/" + schema + ext, schema_content)) {
-            break;
-        }
+        const auto userRes = ReadFileToString(user_data_dir + "/" + schema + ext, schema_content);
+        if (userRes == FileReadResult::Ok) break;
+        if (userRes == FileReadResult::Error) return JNI_FALSE;
+        const auto sharedRes = ReadFileToString(shared_data_dir + "/" + schema + ext, schema_content);
+        if (sharedRes == FileReadResult::Ok) break;
+        if (sharedRes == FileReadResult::Error) return JNI_FALSE;
         schema_content.clear();
     }
 
@@ -4445,10 +4665,14 @@ static jboolean DoEnsureT9SchemaPatches(
         return JNI_FALSE;
     }
 
-    // 读 custom.yaml 已有补丁。
+    // 读 custom.yaml 已有补丁；仅文件确实不存在时才按空补丁继续，读取失败直接中止避免覆盖旧补丁。
     std::string custom_path = user_data_dir + "/" + schema + ".custom.yaml";
     std::string existing_content;
-    ReadFileToString(custom_path, existing_content);
+    const auto existingRes = ReadFileToString(custom_path, existing_content);
+    if (existingRes == FileReadResult::Error) {
+        LOGE("T9Patches: failed to read existing custom.yaml '%s'", custom_path.c_str());
+        return JNI_FALSE;
+    }
 
     // 收集需要追加的补丁行（幂等：schema 或 custom 已含该组件则跳过）。
     std::vector<std::string> patch_lines;
@@ -4573,18 +4797,17 @@ static jboolean DoEnsureT9SchemaPatches(
         new_content += "\n\npatch:\n" + patch_content;
     }
 
-    FILE* f = fopen(custom_path.c_str(), "w");
-    if (!f) {
-        LOGE("T9Patches: failed to write custom.yaml '%s'", custom_path.c_str());
-        return JNI_FALSE;
-    }
-    fwrite(new_content.c_str(), 1, new_content.size(), f);
-    fclose(f);
-
-    // 写入合法 packs 补丁后，确保对应个人词库文件存在（否则 librime 编译时 pack 源缺失）。
+    // 需要新建个人词库时先确保词库源文件存在，再原子发布引用它的 custom.yaml。
     if (need_packs_patch) {
-        EnsureT9PackDictFile(user_data_dir, packs_name);
+        if (!EnsureT9PackDictFile(user_data_dir, packs_name)) {
+            return JNI_FALSE;
+        }
         actual_pack_name = packs_name;
+    }
+
+    if (!WriteFileAtomically(custom_path, new_content)) {
+        LOGE("T9Patches: atomic write failed '%s'", custom_path.c_str());
+        return JNI_FALSE;
     }
 
     LOGI("T9Patches: applied '%s' (packs=%s)", schema,
@@ -4603,12 +4826,12 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeEnsureT9SchemaPatches(
     jobject thiz,
     jstring schema_id
 ) {
-    const char* schema = env->GetStringUTFChars(schema_id, nullptr);
-    jboolean result = DoEnsureT9SchemaPatches(env, schema,
+    if (!schema_id) return JNI_FALSE;
+    const auto schema = CandidateUtf8(env, schema_id);
+    if (env->ExceptionCheck() || schema.empty()) return JNI_FALSE;
+    return DoEnsureT9SchemaPatches(env, schema.c_str(),
         Rime::Instance().get_user_data_dir(),
         Rime::Instance().get_shared_data_dir());
-    env->ReleaseStringUTFChars(schema_id, schema);
-    return result;
 }
 
 // 获取可用方案列表
@@ -4623,13 +4846,16 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetAvailableSchemas(
     jclass stringClass = env->FindClass("java/lang/String");
     if (!stringClass) return nullptr;
     
-    jobjectArray result = env->NewObjectArray(schemas.size(), stringClass, nullptr);
-    if (!result) return nullptr;
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(schemas.size()), stringClass, nullptr);
+    env->DeleteLocalRef(stringClass);
+    if (!result || env->ExceptionCheck()) return nullptr;
     
     for (size_t i = 0; i < schemas.size(); ++i) {
-        jstring str = env->NewStringUTF(schemas[i].first.c_str());
-        env->SetObjectArrayElement(result, i, str);
+        jstring str = CandidateString(env, schemas[i].first);
+        if (!str || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), str);
         env->DeleteLocalRef(str);
+        if (env->ExceptionCheck()) return nullptr;
     }
     
     return result;
@@ -4643,27 +4869,26 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetSchemaList(
     jstring schema_id,
     jstring key
 ) {
-    const char* schema = env->GetStringUTFChars(schema_id, nullptr);
-    if (!schema) return nullptr;
-    const char* key_ptr = env->GetStringUTFChars(key, nullptr);
-    if (!key_ptr) {
-        env->ReleaseStringUTFChars(schema_id, schema);
-        return nullptr;
-    }
-    std::vector<std::string> items = Rime::Instance().getSchemaList(schema, key_ptr);
-    env->ReleaseStringUTFChars(schema_id, schema);
-    env->ReleaseStringUTFChars(key, key_ptr);
+    if (!schema_id || !key) return nullptr;
+    const auto schema = CandidateUtf8(env, schema_id);
+    if (env->ExceptionCheck()) return nullptr;
+    const auto key_str = CandidateUtf8(env, key);
+    if (env->ExceptionCheck()) return nullptr;
+    std::vector<std::string> items = Rime::Instance().getSchemaList(schema.c_str(), key_str.c_str());
 
     jclass stringClass = env->FindClass("java/lang/String");
     if (!stringClass) return nullptr;
 
-    jobjectArray result = env->NewObjectArray(items.size(), stringClass, nullptr);
-    if (!result) return nullptr;
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(items.size()), stringClass, nullptr);
+    env->DeleteLocalRef(stringClass);
+    if (!result || env->ExceptionCheck()) return nullptr;
 
     for (size_t i = 0; i < items.size(); ++i) {
-        jstring str = env->NewStringUTF(items[i].c_str());
-        env->SetObjectArrayElement(result, i, str);
+        jstring str = CandidateString(env, items[i]);
+        if (!str || env->ExceptionCheck()) return nullptr;
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), str);
         env->DeleteLocalRef(str);
+        if (env->ExceptionCheck()) return nullptr;
     }
     return result;
 }
@@ -4676,17 +4901,13 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetSchemaString(
     jstring schema_id,
     jstring key
 ) {
-    const char* schema = env->GetStringUTFChars(schema_id, nullptr);
-    if (!schema) return nullptr;
-    const char* key_ptr = env->GetStringUTFChars(key, nullptr);
-    if (!key_ptr) {
-        env->ReleaseStringUTFChars(schema_id, schema);
-        return nullptr;
-    }
-    std::string value = Rime::Instance().getSchemaString(schema, key_ptr);
-    env->ReleaseStringUTFChars(schema_id, schema);
-    env->ReleaseStringUTFChars(key, key_ptr);
-    return value.empty() ? nullptr : env->NewStringUTF(value.c_str());
+    if (!schema_id || !key) return nullptr;
+    const auto schema = CandidateUtf8(env, schema_id);
+    if (env->ExceptionCheck()) return nullptr;
+    const auto key_str = CandidateUtf8(env, key);
+    if (env->ExceptionCheck()) return nullptr;
+    std::string value = Rime::Instance().getSchemaString(schema.c_str(), key_str.c_str());
+    return value.empty() ? nullptr : CandidateString(env, value);
 }
 
 // 读取 user.yaml 用户状态字符串
@@ -4696,11 +4917,11 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetUserConfigString(
     jobject thiz,
     jstring key
 ) {
-    const char* key_ptr = env->GetStringUTFChars(key, nullptr);
-    if (!key_ptr) return nullptr;
-    std::string value = Rime::Instance().getUserConfigString(key_ptr);
-    env->ReleaseStringUTFChars(key, key_ptr);
-    return value.empty() ? nullptr : env->NewStringUTF(value.c_str());
+    if (!key) return nullptr;
+    const auto key_str = CandidateUtf8(env, key);
+    if (env->ExceptionCheck()) return nullptr;
+    std::string value = Rime::Instance().getUserConfigString(key_str.c_str());
+    return value.empty() ? nullptr : CandidateString(env, value);
 }
 
 // 读取 user.yaml 用户状态布尔值
@@ -4710,11 +4931,10 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetUserConfigBool(
     jobject thiz,
     jstring key
 ) {
-    const char* key_ptr = env->GetStringUTFChars(key, nullptr);
-    if (!key_ptr) return JNI_FALSE;
-    bool value = Rime::Instance().getUserConfigBool(key_ptr);
-    env->ReleaseStringUTFChars(key, key_ptr);
-    return value ? JNI_TRUE : JNI_FALSE;
+    if (!key) return JNI_FALSE;
+    const auto key_str = CandidateUtf8(env, key);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return Rime::Instance().getUserConfigBool(key_str.c_str()) ? JNI_TRUE : JNI_FALSE;
 }
 
 // 写 user.yaml 用户状态字符串
@@ -4725,17 +4945,12 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetUserConfigString(
     jstring key,
     jstring value
 ) {
-    const char* key_ptr = env->GetStringUTFChars(key, nullptr);
-    if (!key_ptr) return JNI_FALSE;
-    const char* value_ptr = env->GetStringUTFChars(value, nullptr);
-    if (!value_ptr) {
-        env->ReleaseStringUTFChars(key, key_ptr);
-        return JNI_FALSE;
-    }
-    bool result = Rime::Instance().setUserConfigString(key_ptr, value_ptr);
-    env->ReleaseStringUTFChars(key, key_ptr);
-    env->ReleaseStringUTFChars(value, value_ptr);
-    return result ? JNI_TRUE : JNI_FALSE;
+    if (!key || !value) return JNI_FALSE;
+    const auto key_str = CandidateUtf8(env, key);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    const auto value_str = CandidateUtf8(env, value);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return Rime::Instance().setUserConfigString(key_str.c_str(), value_str.c_str()) ? JNI_TRUE : JNI_FALSE;
 }
 
 // 写 user.yaml 用户状态布尔值
@@ -4746,11 +4961,10 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetUserConfigBool(
     jstring key,
     jboolean value
 ) {
-    const char* key_ptr = env->GetStringUTFChars(key, nullptr);
-    if (!key_ptr) return JNI_FALSE;
-    bool result = Rime::Instance().setUserConfigBool(key_ptr, value == JNI_TRUE);
-    env->ReleaseStringUTFChars(key, key_ptr);
-    return result ? JNI_TRUE : JNI_FALSE;
+    if (!key) return JNI_FALSE;
+    const auto key_str = CandidateUtf8(env, key);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return Rime::Instance().setUserConfigBool(key_str.c_str(), value == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 
 // 设置 Rime 选项
@@ -4761,10 +4975,10 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetOption(
     jstring option,
     jboolean value
 ) {
-    const char* option_ptr = env->GetStringUTFChars(option, nullptr);
-    if (!option_ptr) return;
-    Rime::Instance().setOption(option_ptr, value == JNI_TRUE);
-    env->ReleaseStringUTFChars(option, option_ptr);
+    if (!option) return;
+    const auto option_str = CandidateUtf8(env, option);
+    if (env->ExceptionCheck() || option_str.empty()) return;
+    Rime::Instance().setOption(option_str.c_str(), value == JNI_TRUE);
 }
 
 // 无痕：不从上屏学习（主翻译器与九键用户词典），已有词库照常使用
@@ -4780,18 +4994,18 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetIncognito(
 // 读取 Rime 选项
 JNIEXPORT void JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetNeighborMap(JNIEnv* env, jobject, jstring value) {
-    const char* encoded = env->GetStringUTFChars(value, nullptr);
-    if (!encoded) return;
-    Rime::Instance().setNeighborMap(encoded);
-    env->ReleaseStringUTFChars(value, encoded);
+    if (!value) return;
+    const auto encoded = CandidateUtf8(env, value);
+    if (env->ExceptionCheck()) return;
+    Rime::Instance().setNeighborMap(encoded.c_str());
 }
 
 JNIEXPORT void JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetTapSpatial(JNIEnv* env, jobject, jstring value) {
-    const char* encoded = env->GetStringUTFChars(value, nullptr);
-    if (!encoded) return;
-    Rime::Instance().setTapSpatial(encoded);
-    env->ReleaseStringUTFChars(value, encoded);
+    if (!value) return;
+    const auto encoded = CandidateUtf8(env, value);
+    if (env->ExceptionCheck()) return;
+    Rime::Instance().setTapSpatial(encoded.c_str());
 }
 
 JNIEXPORT void JNICALL
@@ -4799,8 +5013,12 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetAuxAuto(JNIEnv* env, jobject,
     std::string value;
     if (table) {
         const jsize length = env->GetArrayLength(table);
+        if (env->ExceptionCheck() || length < 0) return;
         value.resize(static_cast<size_t>(length));
-        if (length > 0) env->GetByteArrayRegion(table, 0, length, reinterpret_cast<jbyte*>(&value[0]));
+        if (length > 0) {
+            env->GetByteArrayRegion(table, 0, length, reinterpret_cast<jbyte*>(&value[0]));
+            if (env->ExceptionCheck()) return;
+        }
     }
     Rime::Instance().setAuxAuto(std::move(value));
 }
@@ -4810,10 +5028,9 @@ JNIEXPORT void JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetT9LeftContext(JNIEnv* env, jobject, jstring text) {
     std::string value;
     if (text) {
-        const char* chars = env->GetStringUTFChars(text, nullptr);
-        if (!chars) return;
-        value = std::string("\x1e") + chars;
-        env->ReleaseStringUTFChars(text, chars);
+        auto converted = CandidateUtf8(env, text);
+        if (env->ExceptionCheck()) return;
+        value = std::string("\x1e") + converted;
     }
     Rime::Instance().setT9LeftContext(value);
 }
@@ -4824,11 +5041,10 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetOption(
     jobject thiz,
     jstring option
 ) {
-    const char* option_ptr = env->GetStringUTFChars(option, nullptr);
-    if (!option_ptr) return JNI_FALSE;
-    Bool result = Rime::Instance().getOption(option_ptr);
-    env->ReleaseStringUTFChars(option, option_ptr);
-    return result ? JNI_TRUE : JNI_FALSE;
+    if (!option) return JNI_FALSE;
+    const auto option_str = CandidateUtf8(env, option);
+    if (env->ExceptionCheck() || option_str.empty()) return JNI_FALSE;
+    return Rime::Instance().getOption(option_str.c_str()) ? JNI_TRUE : JNI_FALSE;
 }
 
 // 销毁引擎
@@ -4897,15 +5113,15 @@ JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeDeploySchemaListChange(JNIEnv* env, jobject, jobjectArray added) {
     std::vector<std::string> ids;
     const jsize count = added ? env->GetArrayLength(added) : 0;
+    if (env->ExceptionCheck() || count < 0) return JNI_FALSE;
     for (jsize i = 0; i < count; ++i) {
         auto item = static_cast<jstring>(env->GetObjectArrayElement(added, i));
+        if (env->ExceptionCheck()) return JNI_FALSE;
         if (!item) continue;
-        const char* chars = env->GetStringUTFChars(item, nullptr);
-        if (chars) {
-            ids.emplace_back(chars);
-            env->ReleaseStringUTFChars(item, chars);
-        }
+        auto value = CandidateUtf8(env, item);
         env->DeleteLocalRef(item);
+        if (env->ExceptionCheck()) return JNI_FALSE;
+        if (!value.empty()) ids.push_back(std::move(value));
     }
     return Rime::Instance().deploySchemaListChange(ids) ? JNI_TRUE : JNI_FALSE;
 }
@@ -4926,15 +5142,14 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeDeploySchema(
     jobject thiz,
     jstring schema_id
 ) {
-    const char* schema_id_ptr = env->GetStringUTFChars(schema_id, nullptr);
-    if (!schema_id_ptr) return JNI_FALSE;
+    if (!schema_id) return JNI_FALSE;
+    const auto schema_id_str = CandidateUtf8(env, schema_id);
+    if (env->ExceptionCheck() || schema_id_str.empty()) return JNI_FALSE;
     
-    LOGI("Deploying schema: %s", schema_id_ptr);
+    LOGI("Deploying schema: %s", schema_id_str.c_str());
     
     // 构建 schema 文件路径
-    Rime::Instance().deploySchema(schema_id_ptr);
-    
-    env->ReleaseStringUTFChars(schema_id, schema_id_ptr);
+    Rime::Instance().deploySchema(schema_id_str.c_str());
     return JNI_TRUE;
 }
 
@@ -4945,13 +5160,13 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeLookupText(
     jobject thiz,
     jstring text, jboolean primary_only
 ) {
-    const char* text_ptr = env->GetStringUTFChars(text, nullptr);
+    if (!text) return env->NewStringUTF("");
+    const auto input = CandidateUtf8(env, text);
+    if (env->ExceptionCheck()) return nullptr;
     std::string code;
-    bool found = Rime::Instance().lookupText(text_ptr, code, primary_only == JNI_TRUE);
-    env->ReleaseStringUTFChars(text, text_ptr);
-    
+    bool found = Rime::Instance().lookupText(input.c_str(), code, primary_only == JNI_TRUE);
     if (found && !code.empty()) {
-        return env->NewStringUTF(code.c_str());
+        return CandidateString(env, code);
     }
     return env->NewStringUTF("");
 }
@@ -4971,8 +5186,10 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeOpenccConvert(
     jstring config_path, jstring text
 ) {
     const std::string path = CandidateUtf8(env, config_path);
+    if (env->ExceptionCheck()) return text;
     const std::string input = CandidateUtf8(env, text);
-    if (path.empty() || input.empty()) return text;
+    if (env->ExceptionCheck()) return text;
+    if (path.empty() || JniHasNullByte(path) || input.empty()) return text;
     std::lock_guard<std::mutex> lock(g_openccMutex);
     if (g_openccFailed.count(path)) return text;
     try {
@@ -5000,10 +5217,10 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetPageSize(
     jstring schema_id,
     jint page_size
 ) {
-    const char* schema = env->GetStringUTFChars(schema_id, nullptr);
-    if (!schema) return;
-    Rime::Instance().setPageSize(schema, page_size);
-    env->ReleaseStringUTFChars(schema_id, schema);
+    if (!schema_id) return;
+    const auto schema = CandidateUtf8(env, schema_id);
+    if (env->ExceptionCheck() || schema.empty()) return;
+    Rime::Instance().setPageSize(schema.c_str(), page_size);
 }
 
 // 检查 Rime 模块是否已注册（用于测试插件集成）
@@ -5013,21 +5230,21 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeIsModuleRegistered(
     jobject thiz,
     jstring module_name
 ) {
-    const char* name = env->GetStringUTFChars(module_name, nullptr);
-    if (!name) return JNI_FALSE;
+    if (!module_name) return JNI_FALSE;
+    const auto name = CandidateUtf8(env, module_name);
+    if (env->ExceptionCheck() || name.empty()) return JNI_FALSE;
     
     bool found = false;
     RimeApi* api = rime_get_api();
     if (api && RIME_API_AVAILABLE(api, find_module)) {
-        RimeModule* m = api->find_module(name);
+        RimeModule* m = api->find_module(name.c_str());
         found = (m != nullptr);
     } else {
-        RimeModule* m = RimeFindModule(name);
+        RimeModule* m = RimeFindModule(name.c_str());
         found = (m != nullptr);
     }
     
-    LOGI("Module check: '%s' -> %s", name, found ? "FOUND" : "NOT FOUND");
-    env->ReleaseStringUTFChars(module_name, name);
+    LOGI("Module check: '%s' -> %s", name.c_str(), found ? "FOUND" : "NOT FOUND");
     return found ? JNI_TRUE : JNI_FALSE;
   }
 
@@ -5052,12 +5269,12 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9SelectCandidate(
         LOGE("nativeT9SelectCandidate: no active T9Processor");
         return JNI_FALSE;
     }
-    const char* p = env->GetStringUTFChars(pinyin, nullptr);
-    if (!p) return JNI_FALSE;
+    if (!pinyin) return JNI_FALSE;
+    const auto p = CandidateUtf8(env, pinyin);
+    if (env->ExceptionCheck()) return JNI_FALSE;
     const auto candidate_text = CandidateUtf8(env, text);
-    bool result = proc->SelectCandidate(std::string(p), candidate_text, text_length);
-    env->ReleaseStringUTFChars(pinyin, p);
-    return result ? JNI_TRUE : JNI_FALSE;
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return proc->SelectCandidate(p, candidate_text, text_length) ? JNI_TRUE : JNI_FALSE;
 }
 
 // T9 用户词典写入/回滚公共实现（memorize=true → commits=+1；false → commits=-1）。
@@ -5069,14 +5286,11 @@ static jboolean T9DictUpdate(JNIEnv* env, jstring text, jstring pinyin, bool mem
         return JNI_FALSE;
     }
     const auto t = CandidateUtf8(env, text);
-    if (t.empty()) return JNI_FALSE;
+    if (env->ExceptionCheck() || t.empty()) return JNI_FALSE;
     std::string p;
     if (pinyin) {
-        const char* pp = env->GetStringUTFChars(pinyin, nullptr);
-        if (pp) {
-            p.assign(pp);
-            env->ReleaseStringUTFChars(pinyin, pp);
-        }
+        p = CandidateUtf8(env, pinyin);
+        if (env->ExceptionCheck()) return JNI_FALSE;
     }
     bool result = memorize ? proc->MemorizeEntry(t, p)
                            : proc->ForgetEntry(t, p);
@@ -5095,41 +5309,41 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9Memorize(
 
 JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeExportUserDict(JNIEnv* env, jobject, jstring file) {
-    const char* text = env->GetStringUTFChars(file, nullptr);
-    const std::string copy(text ? text : "");
-    if (text) env->ReleaseStringUTFChars(file, text);
+    if (!file) return JNI_FALSE;
+    const auto copy = CandidateUtf8(env, file);
+    if (env->ExceptionCheck() || copy.empty() || JniHasNullByte(copy)) return JNI_FALSE;
     return Rime::Instance().exportUserDict(copy) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeExportUserDictForUndo(JNIEnv* env, jobject, jstring file) {
-    const char* text = env->GetStringUTFChars(file, nullptr);
-    const std::string copy(text ? text : "");
-    if (text) env->ReleaseStringUTFChars(file, text);
+    if (!file) return JNI_FALSE;
+    const auto copy = CandidateUtf8(env, file);
+    if (env->ExceptionCheck() || copy.empty() || JniHasNullByte(copy)) return JNI_FALSE;
     return Rime::Instance().exportUserDict(copy, true) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeRestoreUserDict(JNIEnv* env, jobject, jstring file) {
-    const char* text = env->GetStringUTFChars(file, nullptr);
-    const std::string copy(text ? text : "");
-    if (text) env->ReleaseStringUTFChars(file, text);
+    if (!file) return -1;
+    const auto copy = CandidateUtf8(env, file);
+    if (env->ExceptionCheck() || copy.empty() || JniHasNullByte(copy)) return -1;
     return Rime::Instance().restoreUserDict(copy);
 }
 
 JNIEXPORT jint JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeUnlearn(JNIEnv* env, jobject, jstring rows) {
-    const char* text = env->GetStringUTFChars(rows, nullptr);
-    const std::string copy(text ? text : "");
-    if (text) env->ReleaseStringUTFChars(rows, text);
+    if (!rows) return -1;
+    const auto copy = CandidateUtf8(env, rows);
+    if (env->ExceptionCheck()) return -1;
     return Rime::Instance().unlearn(copy);
 }
 
 JNIEXPORT jint JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeLearn(JNIEnv* env, jobject, jstring rows) {
-    const char* text = env->GetStringUTFChars(rows, nullptr);
-    const std::string copy(text ? text : "");
-    if (text) env->ReleaseStringUTFChars(rows, text);
+    if (!rows) return -1;
+    const auto copy = CandidateUtf8(env, rows);
+    if (env->ExceptionCheck()) return -1;
     return Rime::Instance().learn(copy);
 }
 
@@ -5148,11 +5362,11 @@ JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9FixLetter(JNIEnv* env, jobject, jstring letter) {
     rime::T9Processor* proc = rime::T9ProcessorRequire();
     if (!proc || !letter) return JNI_FALSE;
-    const char* chars = env->GetStringUTFChars(letter, nullptr);
-    if (!chars) return JNI_FALSE;
-    const bool result = chars[0] != '\0' && proc->FixLetter(chars[0]);
-    env->ReleaseStringUTFChars(letter, chars);
-    return result ? JNI_TRUE : JNI_FALSE;
+    const auto value = CandidateUtf8(env, letter);
+    if (env->ExceptionCheck() || value.size() != 1) return JNI_FALSE;
+    const unsigned char c = static_cast<unsigned char>(value[0]);
+    if (!std::isalpha(c)) return JNI_FALSE;
+    return proc->FixLetter(value[0]) ? JNI_TRUE : JNI_FALSE;
 }
 
 // 直接选择拼音（替代 SelectSyllable 的候选索引方式）
@@ -5164,11 +5378,10 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9SelectPinyinDirect(
     jint digit_length
 ) {
     rime::T9Processor* proc = rime::T9ProcessorRequire();
-    if (!proc) return JNI_FALSE;
-    const char* p = env->GetStringUTFChars(pinyin, nullptr);
-    if (!p) return JNI_FALSE;
-    proc->SelectPinyinDirect(std::string(p), digit_length);
-    env->ReleaseStringUTFChars(pinyin, p);
+    if (!proc || !pinyin) return JNI_FALSE;
+    const auto p = CandidateUtf8(env, pinyin);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    proc->SelectPinyinDirect(p, digit_length);
     return JNI_TRUE;
 }
 
@@ -5234,7 +5447,7 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9GetLeftPanelState(
     rime::T9Processor* proc = rime::T9ProcessorRequire();
     if (!proc) return env->NewStringUTF("IDLE;;;;;0");
     std::string state = proc->GetLeftPanelState();
-    return env->NewStringUTF(state.c_str());
+    return CandidateString(env, state);
 }
 
 // 获取首音节候选列表（P3 方案 A：替代 Kotlin T9PinyinMap.firstSyllableOptions）
@@ -5246,18 +5459,17 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9GetFirstSyllableOptions(
     jstring j_digits,
     jint j_max_results
 ) {
-    const char* digits = env->GetStringUTFChars(j_digits, nullptr);
-    if (!digits) return env->NewStringUTF("");
+    if (!j_digits) return env->NewStringUTF("");
+    const auto digits = CandidateUtf8(env, j_digits);
+    if (env->ExceptionCheck()) return nullptr;
 
     rime::T9Processor* proc = rime::T9ProcessorRequire();
     if (!proc) {
-        env->ReleaseStringUTFChars(j_digits, digits);
         return env->NewStringUTF("");
     }
 
     std::vector<std::string> options;
-    proc->GetFirstSyllableOptions(digits, j_max_results, options);
-    env->ReleaseStringUTFChars(j_digits, digits);
+    proc->GetFirstSyllableOptions(digits.c_str(), j_max_results, options);
 
     // 序列化为 "pinyin|digitLength,pinyin|digitLength,..."
     std::string result;
@@ -5265,129 +5477,7 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9GetFirstSyllableOptions(
         if (i > 0) result += ",";
         result += options[i];
     }
-    return env->NewStringUTF(result.c_str());
-}
-
-// ===== Native 崩溃捕获 =====
-// librime 部署/编译发生在 native 层，SIGSEGV 等信号崩溃不经过 Java 的
-// UncaughtExceptionHandler，日志文件里不会留下任何痕迹。这里在进程内注册
-// 信号处理器，把信号号、出错地址和 native 调用栈写入预打开的文件描述符。
-// 信号处理函数内只使用异步信号安全的调用（write / _Unwind_Backtrace /
-// 手工格式化），不触碰 Java（JNI/ART 均非信号安全）、不调用 malloc。
-// 写入后恢复默认处理器并 re-raise，保证系统 tombstone 照常生成。
-
-static int g_native_crash_fd = -1;
-static bool g_signal_handler_installed = false;
-
-static void xime_safe_write(const char* s) {
-    if (g_native_crash_fd < 0 || !s) return;
-    size_t len = strlen(s);
-    size_t off = 0;
-    while (off < len) {
-        ssize_t n = write(g_native_crash_fd, s + off, len - off);
-        if (n <= 0) return;
-        off += (size_t)n;
-    }
-}
-
-static void xime_safe_write_hex(uintptr_t v) {
-    char buf[2 + sizeof(uintptr_t) * 2 + 1];
-    size_t n = 0;
-    buf[n++] = '0';
-    buf[n++] = 'x';
-    if (v == 0) buf[n++] = '0';
-    char tmp[sizeof(uintptr_t) * 2];
-    int t = 0;
-    while (v) {
-        int d = v & 0xf;
-        tmp[t++] = d < 10 ? ('0' + d) : ('a' + d - 10);
-        v >>= 4;
-    }
-    while (t) buf[n++] = tmp[--t];
-    buf[n] = '\0';
-    xime_safe_write(buf);
-}
-
-struct XimeBacktraceState {
-    uintptr_t frames[32];
-    int count;
-};
-
-static _Unwind_Reason_Code xime_trace_fn(struct _Unwind_Context* ctx, void* data) {
-    XimeBacktraceState* state = (XimeBacktraceState*)data;
-    if (state->count >= 32) return _URC_END_OF_STACK;
-    uintptr_t pc = _Unwind_GetIP(ctx);
-    if (pc) state->frames[state->count++] = pc;
-    return _URC_NO_REASON;
-}
-
-static void xime_native_crash_handler(int sig, siginfo_t* info, void* /*uctx*/) {
-    if (g_native_crash_fd >= 0) {
-        xime_safe_write("\n==== NATIVE CRASH ====\nsignal=");
-        xime_safe_write_hex((uintptr_t)sig);
-        xime_safe_write(" fault_addr=");
-        xime_safe_write_hex((uintptr_t)info->si_addr);
-        xime_safe_write("\nbacktrace:\n");
-        XimeBacktraceState bt;
-        bt.count = 0;
-        _Unwind_Backtrace(xime_trace_fn, &bt);
-        for (int i = 0; i < bt.count; i++) {
-            xime_safe_write("  #");
-            xime_safe_write_hex((uintptr_t)i);
-            xime_safe_write(" ");
-            xime_safe_write_hex(bt.frames[i]);
-            xime_safe_write("\n");
-        }
-        xime_safe_write("==== END ====\n");
-        fsync(g_native_crash_fd);
-    }
-    // 恢复默认处理器后重发信号，交还系统生成 tombstone
-    signal(sig, SIG_DFL);
-    raise(sig);
-}
-
-// 预打开崩溃日志文件并注册信号处理器。fd 在初始化期打开（而非 handler 内），
-// 避免 signal-unsafe 的 open 调用。
-JNIEXPORT void JNICALL
-Java_com_kingzcheung_xime_rime_RimeEngine_nativeInstallSignalHandler(
-    JNIEnv* env,
-    jobject thiz,
-    jstring user_data_dir
-) {
-    if (g_signal_handler_installed) return;
-    const char* user_dir = env->GetStringUTFChars(user_data_dir, nullptr);
-    if (!user_dir) return;
-
-    // 崩溃日志与 FileLogger 同放 {filesDir}/logs/（rime 目录的上一级）
-    std::string logs_dir = std::string(user_dir) + "/../logs";
-    mkdir(logs_dir.c_str(), 0755);
-    std::string log_path = logs_dir + "/native_crash.log";
-    struct stat st;
-    if (stat(log_path.c_str(), &st) == 0 && st.st_size > 1024 * 1024) {
-        unlink(log_path.c_str());
-    }
-    g_native_crash_fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
-
-    // 预热 unwinder，避免信号处理函数内首次执行触发惰性初始化分配内存
-    {
-        XimeBacktraceState warmup;
-        warmup.count = 0;
-        _Unwind_Backtrace(xime_trace_fn, &warmup);
-    }
-
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_sigaction = xime_native_crash_handler;
-    sa.sa_flags = SA_SIGINFO;
-    sigaction(SIGSEGV, &sa, nullptr);
-    sigaction(SIGABRT, &sa, nullptr);
-    sigaction(SIGBUS, &sa, nullptr);
-    sigaction(SIGFPE, &sa, nullptr);
-    sigaction(SIGILL, &sa, nullptr);
-
-    g_signal_handler_installed = true;
-    LOGI("native crash signal handler installed, log: %s", log_path.c_str());
-    env->ReleaseStringUTFChars(user_data_dir, user_dir);
+    return CandidateString(env, result);
 }
 
 } // extern "C"

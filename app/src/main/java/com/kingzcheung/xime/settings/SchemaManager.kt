@@ -139,8 +139,10 @@ object SchemaManager {
         File(context.filesDir, "market")
 
     /** 每个方案在 market 下的独立子目录：market/{schemeId}/ */
-    fun getMarketDir(context: Context, schemeId: String): File =
-        File(getMarketDir(context), schemeId)
+    fun getMarketDir(context: Context, schemeId: String): File {
+        val root = getMarketDir(context)
+        return requireNotNull(safeChild(root, schemeId)) { "非法方案 id: $schemeId" }
+    }
 
     /** 检查方案的压缩包是否已下载（market/{schemeId}/ 存在且包含文件）。 */
     fun isSchemeDownloaded(context: Context, schemeId: String): Boolean {
@@ -1556,7 +1558,7 @@ object SchemaManager {
         try {
             val schemeDir = getMarketDir(context, schemeId)
             if (!schemeDir.exists()) schemeDir.mkdirs()
-            val targetFile = File(schemeDir, fileName)
+            val targetFile = requireNotNull(safeChild(schemeDir, fileName)) { "非法文件名: $fileName" }
 
             downloadClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
                 if (!response.isSuccessful) {

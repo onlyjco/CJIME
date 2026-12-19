@@ -44,6 +44,12 @@ internal class SpeechTuningRecorder(private val dir: File, private val meta: Map
         event("region") { put("id", id).put("duration_ms", samples / 16).put("boundary", boundary.name) }
     fun error(message: String) = event("error") { put("message", message) }
 
+    /** Discards buffered audio without writing anything to disk (e.g. cancelled or private escalation). */
+    @Synchronized fun discard() {
+        closed = true
+        pcm.reset()
+    }
+
     /** Writes once; storage failure never affects recognition. */
     fun close(outcome: String, finalText: String) {
         val (audio, timeline) = synchronized(this) {

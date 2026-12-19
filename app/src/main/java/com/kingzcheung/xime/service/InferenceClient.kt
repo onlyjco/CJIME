@@ -45,6 +45,7 @@ class InferenceClient(context: Context) {
         override fun onServiceDisconnected(name: ComponentName) {
             service = null
             bound = false
+            connectLatch.countDown()
             onDisconnected?.invoke()
             FileLogger.w(TAG, "InferenceService disconnected (crash?)")
         }

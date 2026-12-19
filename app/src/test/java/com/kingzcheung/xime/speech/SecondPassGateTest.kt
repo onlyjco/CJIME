@@ -98,4 +98,23 @@ class SecondPassGateTest {
         assertEquals("Gemini Claude 都好用。", enGate.merge("Gemini Claude 都好用", "Germanymanclo 都好用。"))
         assertEquals("打开 WiFi。", enGate.merge("打开 why fi", "打开 WiFi。"))
     }
+
+    @Test fun `rejected multi-character span keeps internal punctuation from second pass`() {
+        val termGate = SecondPassGate(null, knownTerms = setOf("首道双拼"))
+        assertEquals("切到首道，双拼。", termGate.merge("切到首道双拼", "切到手打，霜品。"))
+        val enGate = SecondPassGate(null, enWords = setOf("github", "codex"))
+        assertEquals("用GitHub，codex。", enGate.merge("用 GitHub codex", "用给它，代码。"))
+        assertEquals("don't stop", enGate.merge("don't stop", "别，停下"))
+        assertEquals("用GitHub，codex。", enGate.merge("用 GitHub codex", "用给，它、代码。"))
+    }
+
+    @Test fun `dropping a complete version tail segment or negation with adverb is rejected`() {
+        val g = SecondPassGate(null)
+        assertEquals("版本1.15.100。", g.merge("版本1.15.100", "版本1.15。"))
+        assertEquals("版本1.15.100。", g.merge("版本1.15.100", "版本1.15.10。"))
+        assertEquals("请不要立即发送。", g.merge("请不要立即发送", "请发送。"))
+        assertEquals("我不会？", g.merge("我不会", "我？"))
+        assertEquals("版本1.15.100.", g.merge("版本1.15.100", "版本1.15."))
+        assertEquals("版本", g.merge("版本。", "版本"))
+    }
 }

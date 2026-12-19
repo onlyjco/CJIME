@@ -50,8 +50,14 @@ internal fun KeyboardModeKey(
         "number" -> "number"
         else -> "back"
     }
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val resolvedLabel = when (target.action) {
+        "symbol" -> customStyle.resolvedSymbolLabel(target.label)
+        "number" -> customStyle.resolvedNumberLabel(target.label)
+        else -> target.label
+    }
     if (useCtrlDrag) CtrlSymbolKeyButton(
-        text = target.label,
+        text = resolvedLabel,
         targets = ctrlTargets,
         holdMillis = inputPrefs.symbolKeyHoldMs,
         onOpenSymbols = { onKeyPress(target.action) },
@@ -66,7 +72,7 @@ internal fun KeyboardModeKey(
         onLongPress = mergedLongPressSymbol,
         styleKeyIdOverride = modeStyleId,
     ) else KeyButton(
-        text = target.label,
+        text = resolvedLabel,
         fontSize = 16.sp,
         onClick = { onKeyPress(target.action) },
         onPress = { onKeyPressDown?.invoke("mode_change") },

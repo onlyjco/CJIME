@@ -2,6 +2,8 @@
 #include <android/log.h>
 #include <onnxruntime_c_api.h>
 #include "onnx_env.h"
+#include "librime_jni/jni_text.h"
+#include <limits>
 #include <string>
 #include <vector>
 #include <cstring>
@@ -25,91 +27,124 @@ static std::mutex g_hw_mutex;
 static char g_hw_input_name[256] = {0};
 static char g_hw_mask_name[256] = {0};
 static char g_hw_output_name[256] = {0};
+static size_t g_hw_input_count = 0;
+static ONNXTensorElementDataType g_hw_mask_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
 
 static constexpr int FIXED_LEN = 200;
 static constexpr int FEAT_DIM = 5;
 
-static void QueryIONames() {
+static bool QueryIONames() {
+    g_hw_input_name[0] = '\0';
+    g_hw_mask_name[0] = '\0';
+    g_hw_output_name[0] = '\0';
+    g_hw_input_count = 0;
+    g_hw_mask_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+
     const OrtApi* api = OnnxGetApi();
-    if (!api || !g_hw_session) return;
+    if (!api || !g_hw_session || !g_hw_allocator) return false;
 
     OrtStatus* status = nullptr;
     OrtAllocator* allocator = g_hw_allocator;
 
     size_t input_count = 0;
     status = api->SessionGetInputCount(g_hw_session, &input_count);
-    if (status) {
-        LOGE("Failed to get input count: %s", api->GetErrorMessage(status));
-        api->ReleaseStatus(status);
-        return;
+    if (status || (input_count != 1 && input_count != 2)) {
+        LOGE("Invalid handwriting input count: %zu (%s)",
+             input_count, status ? api->GetErrorMessage(status) : "expected 1 or 2");
+        if (status) api->ReleaseStatus(status);
+        return false;
     }
     LOGD("Input count: %zu", input_count);
 
     for (size_t i = 0; i < input_count; i++) {
         char* name = nullptr;
         status = api->SessionGetInputName(g_hw_session, i, allocator, &name);
-        if (status) {
-            LOGE("Failed to get input %zu name: %s", i, api->GetErrorMessage(status));
-            api->ReleaseStatus(status);
-            continue;
+        if (status || !name || name[0] == '\0') {
+            LOGE("Failed to get input %zu name: %s", i, status ? api->GetErrorMessage(status) : "empty");
+            if (status) api->ReleaseStatus(status);
+            if (name) api->AllocatorFree(allocator, name);
+            return false;
         }
         LOGD("Input %zu name: %s", i, name);
 
         OrtTypeInfo* type_info = nullptr;
         status = api->SessionGetInputTypeInfo(g_hw_session, i, &type_info);
-        if (status) {
-            LOGE("Failed to get input %zu type info: %s", i, api->GetErrorMessage(status));
-            api->ReleaseStatus(status);
+        if (status || !type_info) {
+            LOGE("Failed to get input %zu type info: %s", i, status ? api->GetErrorMessage(status) : "null");
+            if (status) api->ReleaseStatus(status);
             api->AllocatorFree(allocator, name);
-            continue;
+            return false;
         }
 
         const OrtTensorTypeAndShapeInfo* tensor_info = nullptr;
         status = api->CastTypeInfoToTensorInfo(type_info, &tensor_info);
-        if (!status) {
-            ONNXTensorElementDataType elem_type;
-            api->GetTensorElementType(tensor_info, &elem_type);
-
-            if (elem_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && i == 0) {
-                strncpy(g_hw_input_name, name, sizeof(g_hw_input_name) - 1);
-                LOGI("Found data input: %s", g_hw_input_name);
-            } else if (elem_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL) {
-                strncpy(g_hw_mask_name, name, sizeof(g_hw_mask_name) - 1);
-                LOGI("Found mask input: %s", g_hw_mask_name);
-            } else if (elem_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && i > 0) {
-                strncpy(g_hw_mask_name, name, sizeof(g_hw_mask_name) - 1);
-                LOGI("Fallback mask input: %s (float)", g_hw_mask_name);
-            }
+        ONNXTensorElementDataType elem_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+        if (!status && tensor_info) {
+            status = api->GetTensorElementType(tensor_info, &elem_type);
+        }
+        const bool ok_type = !status && tensor_info != nullptr;
+        if (status) {
+            LOGE("Failed to inspect input %zu type: %s", i, api->GetErrorMessage(status));
+            api->ReleaseStatus(status);
         }
 
-        if (type_info) api->ReleaseTypeInfo(type_info);
+        api->ReleaseTypeInfo(type_info);
+        if (!ok_type) {
+            api->AllocatorFree(allocator, name);
+            return false;
+        }
+
+        if (i == 0) {
+            if (elem_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+                LOGE("Handwriting data input must be FLOAT");
+                api->AllocatorFree(allocator, name);
+                return false;
+            }
+            strncpy(g_hw_input_name, name, sizeof(g_hw_input_name) - 1);
+            g_hw_input_name[sizeof(g_hw_input_name) - 1] = '\0';
+            LOGI("Found data input: %s", g_hw_input_name);
+        } else {
+            if (elem_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL &&
+                elem_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+                LOGE("Unsupported handwriting mask input type: %d", static_cast<int>(elem_type));
+                api->AllocatorFree(allocator, name);
+                return false;
+            }
+            strncpy(g_hw_mask_name, name, sizeof(g_hw_mask_name) - 1);
+            g_hw_mask_name[sizeof(g_hw_mask_name) - 1] = '\0';
+            g_hw_mask_type = elem_type;
+            LOGI("Found mask input: %s (type=%d)", g_hw_mask_name, static_cast<int>(elem_type));
+        }
+
         api->AllocatorFree(allocator, name);
     }
 
     size_t output_count = 0;
     status = api->SessionGetOutputCount(g_hw_session, &output_count);
-    if (status) {
-        LOGE("Failed to get output count: %s", api->GetErrorMessage(status));
-        api->ReleaseStatus(status);
-        return;
+    if (status || output_count == 0) {
+        LOGE("Failed to get output count: %s", status ? api->GetErrorMessage(status) : "zero");
+        if (status) api->ReleaseStatus(status);
+        return false;
     }
     LOGD("Output count: %zu", output_count);
 
-    for (size_t i = 0; i < output_count; i++) {
-        char* name = nullptr;
-        status = api->SessionGetOutputName(g_hw_session, i, allocator, &name);
-        if (status) {
-            LOGE("Failed to get output %zu name: %s", i, api->GetErrorMessage(status));
-            api->ReleaseStatus(status);
-            continue;
-        }
-        LOGD("Output %zu name: %s", i, name);
-        strncpy(g_hw_output_name, name, sizeof(g_hw_output_name) - 1);
-        api->AllocatorFree(allocator, name);
+    char* out_name = nullptr;
+    status = api->SessionGetOutputName(g_hw_session, 0, allocator, &out_name);
+    if (status || !out_name || out_name[0] == '\0') {
+        LOGE("Failed to get output 0 name: %s", status ? api->GetErrorMessage(status) : "empty");
+        if (status) api->ReleaseStatus(status);
+        if (out_name) api->AllocatorFree(allocator, out_name);
+        return false;
     }
+    strncpy(g_hw_output_name, out_name, sizeof(g_hw_output_name) - 1);
+    g_hw_output_name[sizeof(g_hw_output_name) - 1] = '\0';
+    api->AllocatorFree(allocator, out_name);
 
-    LOGI("QueryIONames done: input='%s', mask='%s', output='%s'",
-         g_hw_input_name, g_hw_mask_name, g_hw_output_name);
+    g_hw_input_count = input_count;
+    LOGI("QueryIONames done: count=%zu, input='%s', mask='%s', output='%s'",
+         g_hw_input_count, g_hw_input_name, g_hw_mask_name, g_hw_output_name);
+    return g_hw_input_name[0] != '\0' && g_hw_output_name[0] != '\0' &&
+        (g_hw_input_count == 1 || g_hw_mask_name[0] != '\0');
 }
 
 extern "C"
@@ -130,7 +165,12 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativeInitialize(
         return JNI_TRUE;
     }
 
-    const char* modelPathStr = env->GetStringUTFChars(model_path, nullptr);
+    if (!model_path) return JNI_FALSE;
+    const std::string modelPath = CandidateUtf8(env, model_path);
+    if (env->ExceptionCheck() || modelPath.empty() || JniHasNullByte(modelPath)) {
+        return JNI_FALSE;
+    }
+    const char* modelPathStr = modelPath.c_str();
     LOGI("Initializing Handwriting ONNX model: %s", modelPathStr);
 
     OrtStatus* status = nullptr;
@@ -138,7 +178,6 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativeInitialize(
     OrtEnv* ort_env = OnnxGetSharedEnv();
     if (!ort_env) {
         LOGE("Failed to get shared ONNX Runtime environment");
-        env->ReleaseStringUTFChars(model_path, modelPathStr);
         return JNI_FALSE;
     }
 
@@ -146,7 +185,6 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativeInitialize(
     if (status) {
         LOGE("Failed to get allocator: %s", api->GetErrorMessage(status));
         api->ReleaseStatus(status);
-        env->ReleaseStringUTFChars(model_path, modelPathStr);
         return JNI_FALSE;
     }
 
@@ -155,7 +193,6 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativeInitialize(
     if (status) {
         LOGE("Failed to create session options: %s", api->GetErrorMessage(status));
         api->ReleaseStatus(status);
-        env->ReleaseStringUTFChars(model_path, modelPathStr);
         return JNI_FALSE;
     }
 
@@ -164,7 +201,6 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativeInitialize(
         LOGE("Failed to disable CPU mem arena: %s", api->GetErrorMessage(status));
         api->ReleaseStatus(status);
         api->ReleaseSessionOptions(session_options);
-        env->ReleaseStringUTFChars(model_path, modelPathStr);
         return JNI_FALSE;
     }
 
@@ -173,7 +209,6 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativeInitialize(
 
     status = api->CreateSession(ort_env, modelPathStr, session_options, &g_hw_session);
     api->ReleaseSessionOptions(session_options);
-    env->ReleaseStringUTFChars(model_path, modelPathStr);
 
     if (status) {
         LOGE("Failed to create session: %s", api->GetErrorMessage(status));
@@ -181,12 +216,12 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativeInitialize(
         return JNI_FALSE;
     }
 
-    QueryIONames();
-
-    if (g_hw_input_name[0] == '\0' || g_hw_output_name[0] == '\0') {
-        LOGE("Failed to query model IO names");
+    if (!QueryIONames()) {
+        LOGE("Invalid handwriting model IO");
         api->ReleaseSession(g_hw_session);
         g_hw_session = nullptr;
+        g_hw_input_count = 0;
+        g_hw_mask_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
         return JNI_FALSE;
     }
 
@@ -209,11 +244,26 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativePredict(
 
     if (top_k <= 0) top_k = 10;
 
-    jsize stroke_len = env->GetArrayLength(stroke_data);
-    jfloat* stroke_elems = env->GetFloatArrayElements(stroke_data, nullptr);
+    const bool hasMask = g_hw_input_count == 2;
+    if (!stroke_data || env->GetArrayLength(stroke_data) != FIXED_LEN * FEAT_DIM) return nullptr;
+    if (env->ExceptionCheck()) return nullptr;
+    if (hasMask) {
+        if (!mask_data || env->GetArrayLength(mask_data) != FIXED_LEN || env->ExceptionCheck()) return nullptr;
+    }
 
-    jsize mask_len = env->GetArrayLength(mask_data);
-    jbyte* mask_elems = env->GetByteArrayElements(mask_data, nullptr);
+    jfloat stroke_elems[FIXED_LEN * FEAT_DIM];
+    jbyte mask_elems[FIXED_LEN] = {};
+    float float_mask[FIXED_LEN] = {};
+    env->GetFloatArrayRegion(stroke_data, 0, FIXED_LEN * FEAT_DIM, stroke_elems);
+    if (env->ExceptionCheck()) return nullptr;
+    if (hasMask) {
+        env->GetByteArrayRegion(mask_data, 0, FIXED_LEN, mask_elems);
+        if (env->ExceptionCheck()) return nullptr;
+        for (int i = 0; i < FIXED_LEN; ++i) {
+            if (mask_elems[i] != 0 && mask_elems[i] != 1) return nullptr;
+            float_mask[i] = mask_elems[i] ? 1.0f : 0.0f;
+        }
+    }
 
     int64_t input_shape[3] = {1, FIXED_LEN, FEAT_DIM};
     int64_t mask_shape[2] = {1, FIXED_LEN};
@@ -223,8 +273,6 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativePredict(
     if (status) {
         LOGE("Failed to create memory info: %s", api->GetErrorMessage(status));
         api->ReleaseStatus(status);
-        env->ReleaseFloatArrayElements(stroke_data, stroke_elems, JNI_ABORT);
-        env->ReleaseByteArrayElements(mask_data, mask_elems, JNI_ABORT);
         return nullptr;
     }
 
@@ -232,7 +280,7 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativePredict(
     status = api->CreateTensorWithDataAsOrtValue(
         memory_info,
         stroke_elems,
-        stroke_len * sizeof(jfloat),
+        sizeof(stroke_elems),
         input_shape, 3,
         ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
         &input_tensor
@@ -241,28 +289,29 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativePredict(
         LOGE("Failed to create input tensor: %s", api->GetErrorMessage(status));
         api->ReleaseStatus(status);
         api->ReleaseMemoryInfo(memory_info);
-        env->ReleaseFloatArrayElements(stroke_data, stroke_elems, JNI_ABORT);
-        env->ReleaseByteArrayElements(mask_data, mask_elems, JNI_ABORT);
         return nullptr;
     }
 
     OrtValue* mask_tensor = nullptr;
-    status = api->CreateTensorWithDataAsOrtValue(
-        memory_info,
-        mask_elems,
-        mask_len * sizeof(jbyte),
-        mask_shape, 2,
-        ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL,
-        &mask_tensor
-    );
+    if (hasMask) {
+        const bool floatMask = g_hw_mask_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
+        void* data = floatMask ? static_cast<void*>(float_mask) : static_cast<void*>(mask_elems);
+        const size_t bytes = floatMask ? sizeof(float_mask) : sizeof(mask_elems);
+        status = api->CreateTensorWithDataAsOrtValue(
+            memory_info,
+            data,
+            bytes,
+            mask_shape, 2,
+            g_hw_mask_type,
+            &mask_tensor
+        );
+    }
     api->ReleaseMemoryInfo(memory_info);
 
     if (status) {
         LOGE("Failed to create mask tensor: %s", api->GetErrorMessage(status));
         api->ReleaseStatus(status);
         api->ReleaseValue(input_tensor);
-        env->ReleaseFloatArrayElements(stroke_data, stroke_elems, JNI_ABORT);
-        env->ReleaseByteArrayElements(mask_data, mask_elems, JNI_ABORT);
         return nullptr;
     }
 
@@ -271,13 +320,11 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativePredict(
     const OrtValue* input_tensors[] = {input_tensor, mask_tensor};
 
     OrtValue* output_tensor = nullptr;
-    status = api->Run(g_hw_session, nullptr, input_names, input_tensors, 2,
+    status = api->Run(g_hw_session, nullptr, input_names, input_tensors, hasMask ? 2u : 1u,
                       output_names, 1, &output_tensor);
 
     api->ReleaseValue(input_tensor);
-    api->ReleaseValue(mask_tensor);
-    env->ReleaseFloatArrayElements(stroke_data, stroke_elems, JNI_ABORT);
-    env->ReleaseByteArrayElements(mask_data, mask_elems, JNI_ABORT);
+    if (mask_tensor) api->ReleaseValue(mask_tensor);
 
     if (status) {
         LOGE("Failed to run session: %s", api->GetErrorMessage(status));
@@ -287,15 +334,32 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativePredict(
 
     OrtTensorTypeAndShapeInfo* output_info = nullptr;
     status = api->GetTensorTypeAndShape(output_tensor, &output_info);
-    if (status) {
-        LOGE("Failed to get output info: %s", api->GetErrorMessage(status));
-        api->ReleaseStatus(status);
+    if (status || !output_info) {
+        LOGE("Failed to get output info: %s", status ? api->GetErrorMessage(status) : "null");
+        if (status) api->ReleaseStatus(status);
+        api->ReleaseValue(output_tensor);
+        return nullptr;
+    }
+
+    ONNXTensorElementDataType out_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    status = api->GetTensorElementType(output_info, &out_type);
+    if (status || out_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+        LOGE("Handwriting output must be FLOAT");
+        if (status) api->ReleaseStatus(status);
+        api->ReleaseTensorTypeAndShapeInfo(output_info);
         api->ReleaseValue(output_tensor);
         return nullptr;
     }
 
     size_t dims_count = 0;
-    api->GetDimensionsCount(output_info, &dims_count);
+    status = api->GetDimensionsCount(output_info, &dims_count);
+    if (status || dims_count == 0) {
+        LOGE("Failed to get dimensions count: %s", status ? api->GetErrorMessage(status) : "zero");
+        if (status) api->ReleaseStatus(status);
+        api->ReleaseTensorTypeAndShapeInfo(output_info);
+        api->ReleaseValue(output_tensor);
+        return nullptr;
+    }
     std::vector<int64_t> output_dims(dims_count);
     status = api->GetDimensions(output_info, output_dims.data(), dims_count);
     api->ReleaseTensorTypeAndShapeInfo(output_info);
@@ -306,6 +370,13 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativePredict(
         api->ReleaseValue(output_tensor);
         return nullptr;
     }
+    for (size_t i = 0; i + 1 < dims_count; ++i) {
+        if (output_dims[i] != 1) {
+            LOGE("Invalid handwriting batch dimension");
+            api->ReleaseValue(output_tensor);
+            return nullptr;
+        }
+    }
 
 #ifdef XIME_HW_VERBOSE
     LOGD("Output shape: [%ld]", (long)output_dims[0]);
@@ -315,57 +386,94 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativePredict(
 #endif
 
     int64_t num_classes = output_dims[dims_count - 1];
-
-    float* logits = nullptr;
-    status = api->GetTensorMutableData(output_tensor, (void**)&logits);
-    if (status) {
-        LOGE("Failed to get output data: %s", api->GetErrorMessage(status));
-        api->ReleaseStatus(status);
+    if (num_classes <= 0 || num_classes > 1'000'000) {
         api->ReleaseValue(output_tensor);
         return nullptr;
     }
 
-    float max_logit = logits[0];
-    for (int64_t i = 1; i < num_classes; i++) {
+    float* logits = nullptr;
+    status = api->GetTensorMutableData(output_tensor, (void**)&logits);
+    if (status || !logits) {
+        LOGE("Failed to get output data: %s", status ? api->GetErrorMessage(status) : "null");
+        if (status) api->ReleaseStatus(status);
+        api->ReleaseValue(output_tensor);
+        return nullptr;
+    }
+
+    float max_logit = -std::numeric_limits<float>::infinity();
+    for (int64_t i = 0; i < num_classes; i++) {
+        if (!std::isfinite(logits[i])) {
+            api->ReleaseValue(output_tensor);
+            return nullptr;
+        }
         if (logits[i] > max_logit) max_logit = logits[i];
     }
 
-    std::vector<float> probs(num_classes);
-    float sum_exp = 0.0f;
+    std::vector<float> probs(static_cast<size_t>(num_classes));
+    double sum_exp = 0.0;
     for (int64_t i = 0; i < num_classes; i++) {
-        probs[i] = expf(logits[i] - max_logit);
-        sum_exp += probs[i];
+        const double p = std::exp(static_cast<double>(logits[i]) - static_cast<double>(max_logit));
+        probs[static_cast<size_t>(i)] = static_cast<float>(p);
+        sum_exp += p;
+    }
+    if (!(sum_exp > 0.0) || !std::isfinite(sum_exp)) {
+        api->ReleaseValue(output_tensor);
+        return nullptr;
     }
     for (int64_t i = 0; i < num_classes; i++) {
-        probs[i] /= sum_exp;
+        probs[static_cast<size_t>(i)] = static_cast<float>(probs[static_cast<size_t>(i)] / sum_exp);
     }
 
     std::vector<std::pair<int, float>> scores;
-    scores.reserve(num_classes);
+    scores.reserve(static_cast<size_t>(num_classes));
     for (int64_t i = 0; i < num_classes; i++) {
-        scores.emplace_back(static_cast<int>(i), probs[i]);
+        scores.emplace_back(static_cast<int>(i), probs[static_cast<size_t>(i)]);
     }
 
-    std::partial_sort(scores.begin(), scores.begin() + std::min((int64_t)top_k, num_classes), scores.end(),
+    int64_t k = std::min((int64_t)top_k, num_classes);
+    std::partial_sort(scores.begin(), scores.begin() + k, scores.end(),
         [](const auto& a, const auto& b) { return a.second > b.second; });
 
-    int64_t k = std::min((int64_t)top_k, num_classes);
-
     jclass string_class = env->FindClass("java/lang/String");
-    jobjectArray result = env->NewObjectArray(k * 2, string_class, nullptr);
+    if (!string_class) {
+        api->ReleaseValue(output_tensor);
+        return nullptr;
+    }
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(k * 2), string_class, nullptr);
+    env->DeleteLocalRef(string_class);
+    if (!result || env->ExceptionCheck()) {
+        api->ReleaseValue(output_tensor);
+        return nullptr;
+    }
 
     for (int64_t i = 0; i < k; i++) {
         char idx_str[32];
-        snprintf(idx_str, sizeof(idx_str), "%d", scores[i].first);
+        snprintf(idx_str, sizeof(idx_str), "%d", scores[static_cast<size_t>(i)].first);
         jstring j_idx = env->NewStringUTF(idx_str);
-        env->SetObjectArrayElement(result, i * 2, j_idx);
+        if (!j_idx || env->ExceptionCheck()) {
+            api->ReleaseValue(output_tensor);
+            return nullptr;
+        }
+        env->SetObjectArrayElement(result, static_cast<jsize>(i * 2), j_idx);
         env->DeleteLocalRef(j_idx);
+        if (env->ExceptionCheck()) {
+            api->ReleaseValue(output_tensor);
+            return nullptr;
+        }
 
         char score_str[32];
-        snprintf(score_str, sizeof(score_str), "%f", scores[i].second);
+        snprintf(score_str, sizeof(score_str), "%f", scores[static_cast<size_t>(i)].second);
         jstring j_score = env->NewStringUTF(score_str);
-        env->SetObjectArrayElement(result, i * 2 + 1, j_score);
+        if (!j_score || env->ExceptionCheck()) {
+            api->ReleaseValue(output_tensor);
+            return nullptr;
+        }
+        env->SetObjectArrayElement(result, static_cast<jsize>(i * 2 + 1), j_score);
         env->DeleteLocalRef(j_score);
+        if (env->ExceptionCheck()) {
+            api->ReleaseValue(output_tensor);
+            return nullptr;
+        }
     }
 
     api->ReleaseValue(output_tensor);
@@ -384,6 +492,10 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativeRelease(
     std::lock_guard<std::mutex> lock(g_hw_mutex);
 
     const OrtApi* api = OnnxGetApi();
+    if (!api) {
+        LOGE("ONNX Runtime API unavailable during release");
+        return;
+    }
 
     if (g_hw_session) {
         api->ReleaseSession(g_hw_session);
@@ -394,6 +506,8 @@ Java_com_kingzcheung_xime_handwriting_HandwritingNativeEngine_nativeRelease(
     g_hw_input_name[0] = '\0';
     g_hw_mask_name[0] = '\0';
     g_hw_output_name[0] = '\0';
+    g_hw_input_count = 0;
+    g_hw_mask_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
 }
 
 extern "C"

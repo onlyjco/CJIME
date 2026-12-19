@@ -48,6 +48,9 @@ class OfflineAsrBackend(
     @Volatile private var initialized = false
     @Volatile private var retired = false
     @Volatile private var activeMode: String? = null
+    @Volatile private var keepsPunctuation = false
+    override val resultKeepsPunctuation: Boolean get() = keepsPunctuation
+    override val partialKeepsPunctuation: Boolean get() = keepsPunctuation
     private val sessionGeneration = java.util.concurrent.atomic.AtomicLong()
 
     /**
@@ -161,15 +164,21 @@ class OfflineAsrBackend(
             val selection = modelManager.selectionForLanguage(language)
             activeMode = selection.mode
             val wholeSentence = SettingsPreferences.isSttWholeSentence(context)
+            keepsPunctuation = wholeSentence &&
+                SpeechModelSelection.wholeSentenceApplies(selection.mode, language == InputLanguage.CHINESE)
             finishTimeoutMs = if (wholeSentence) WHOLE_SENTENCE_DECODE_TIMEOUT_MS + WHOLE_SESSION_BUDGET_MS + 3000L else 8000L
             // 每次会话开始都重新 startAsr：服务端会重置语音会话并重设回调，
             // 否则 preload 预热时 stop() 清空的 callback 会导致 partial 结果丢失
             runBlocking {
                 if (!client.ensureBound()) return@runBlocking false
                 client.setKeepModelAlive(SettingsPreferences.isSttKeepEngineAlive(context))
-                client.setSaveTuningAudio(SettingsPreferences.isSttDebugRecord(context))
-                client.setWholeSentenceFinal(wholeSentence)
-                client.startAsr(selection.mode, asrCallback, language)
+                client.startAsr(
+                    selection.mode,
+                    asrCallback,
+                    language,
+                    saveTuningAudio = SettingsPreferences.isSttDebugRecord(context),
+                    wholeSentenceFinal = wholeSentence,
+                )
             }
         } catch (e: InterruptedException) {
             // 快速取消竞态：stopRecognition/cancelRecognition 会 interrupt 录音线程，

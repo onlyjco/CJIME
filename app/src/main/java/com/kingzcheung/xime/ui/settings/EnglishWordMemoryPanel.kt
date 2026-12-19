@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +64,9 @@ internal fun EnglishWordMemoryPanel(
     var showEditor by remember { mutableStateOf(false) }
     var draftText by remember { mutableStateOf("") }
     var draftError by remember { mutableStateOf<String?>(null) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedWords by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
 
     fun reload() {
         scope.launch {
@@ -152,15 +156,49 @@ internal fun EnglishWordMemoryPanel(
             item(key = "en_memory_actions") {
                 Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
-                            onClick = { importLauncher.launch(arrayOf("text/*", "*/*")) },
-                            modifier = Modifier.testTag("en-memory-import"),
-                        ) { Text("从文件导入") }
-                        if (words.isNotEmpty()) {
+                        if (selectionMode) {
+                            val allFilteredSelected = filteredWords.isNotEmpty() && filteredWords.all { it in selectedWords }
                             TextButton(
-                                onClick = { exportLauncher.launch(EnglishWordMemory.FILE_NAME) },
-                                modifier = Modifier.testTag("en-memory-export"),
-                            ) { Text("导出 cyime_en_memory.txt") }
+                                onClick = {
+                                    selectedWords = if (allFilteredSelected) {
+                                        selectedWords - filteredWords.toSet()
+                                    } else {
+                                        selectedWords + filteredWords
+                                    }
+                                },
+                                enabled = filteredWords.isNotEmpty(),
+                            ) { Text(if (allFilteredSelected) "取消全选" else "全选当前") }
+                            TextButton(
+                                onClick = { confirmBatchDelete = true },
+                                enabled = selectedWords.isNotEmpty(),
+                            ) {
+                                Text(
+                                    "删除所选(${selectedWords.size})",
+                                    color = if (selectedWords.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = {
+                                selectionMode = false
+                                selectedWords = emptySet()
+                            }) { Text("完成") }
+                        } else {
+                            TextButton(
+                                onClick = { importLauncher.launch(arrayOf("text/*", "*/*")) },
+                                modifier = Modifier.testTag("en-memory-import"),
+                            ) { Text("从文件导入") }
+                            if (words.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { exportLauncher.launch(EnglishWordMemory.FILE_NAME) },
+                                    modifier = Modifier.testTag("en-memory-export"),
+                                ) { Text("导出") }
+                                TextButton(
+                                    onClick = {
+                                        selectionMode = true
+                                        selectedWords = emptySet()
+                                    },
+                                    modifier = Modifier.testTag("en-memory-batch-delete"),
+                                ) { Text("批量删除") }
+                            }
                         }
                     }
                     Text(
@@ -179,32 +217,46 @@ internal fun EnglishWordMemoryPanel(
                 words.isEmpty() -> item { DictionaryEmptyLine("还没有英文自造词，点右下角 + 添加") }
                 filteredWords.isEmpty() -> item { DictionaryEmptyLine("没有找到匹配的英文词") }
                 else -> itemsIndexed(filteredWords, key = { _, w -> "enw_$w" }) { row, word ->
+                    val checked = word in selectedWords
                     SettingsGroupRow(row, filteredWords.size) {
                         SettingsListRow(
                             title = word,
-                            detail = "点击修改大小写或拼写",
+                            detail = if (selectionMode) (if (checked) "已选中" else "点击选中") else "点击修改大小写或拼写",
                             modifier = Modifier.clickable {
-                                editingOriginal = word
-                                draftText = word
-                                draftError = null
-                                showEditor = true
+                                if (selectionMode) {
+                                    selectedWords = if (checked) selectedWords - word else selectedWords + word
+                                } else {
+                                    editingOriginal = word
+                                    draftText = word
+                                    draftError = null
+                                    showEditor = true
+                                }
                             },
                         ) {
-                            IconButton(onClick = {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        val rimeDir = SchemaManager.getRimeDir(context)
-                                        EnglishWordMemory.forget(rimeDir, word, exactCase = true)
-                                        EnglishCandidatePins.unpinWordEverywhere(rimeDir, word)
-                                    }
-                                    reload()
-                                }
-                            }) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "删除$word",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (selectionMode) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
+                                        selectedWords = if (isChecked) selectedWords + word else selectedWords - word
+                                    },
                                 )
+                            } else {
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            val rimeDir = SchemaManager.getRimeDir(context)
+                                            EnglishWordMemory.forget(rimeDir, word, exactCase = true)
+                                            EnglishCandidatePins.unpinWordEverywhere(rimeDir, word)
+                                        }
+                                        reload()
+                                    }
+                                }) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "删除$word",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -234,6 +286,35 @@ internal fun EnglishWordMemoryPanel(
         }
     }
 
+    if (confirmBatchDelete) {
+        val targets = selectedWords.toList()
+        AlertDialog(
+            onDismissRequest = { confirmBatchDelete = false },
+            title = { Text("确认删除所选英文词？") },
+            text = { Text("将删除选中的 ${targets.size} 条个人英文词及其固定候选记录，此操作不可撤销。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBatchDelete = false
+                    scope.launch {
+                        val deleted = withContext(Dispatchers.IO) {
+                            val rimeDir = SchemaManager.getRimeDir(context)
+                            val removed = EnglishWordMemory.forgetBatch(rimeDir, targets, exactCase = true)
+                            targets.forEach { EnglishCandidatePins.unpinWordEverywhere(rimeDir, it) }
+                            removed
+                        }
+                        selectionMode = false
+                        selectedWords = emptySet()
+                        message = "已批量删除 $deleted 个英文词"
+                        reload()
+                    }
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBatchDelete = false }) { Text("取消") }
+            },
+        )
+    }
+
     if (showEditor) {
         val original = editingOriginal
         AlertDialog(
@@ -245,7 +326,7 @@ internal fun EnglishWordMemoryPanel(
                         value = draftText,
                         onValueChange = { draftText = it; draftError = null },
                         singleLine = true,
-                        label = { Text("英文词（如 CyIME、GPT4、Obsidian）") },
+                        label = { Text("英文词（如 CJIME、GPT4、Obsidian）") },
                         isError = draftError != null,
                         modifier = Modifier.fillMaxWidth(),
                     )

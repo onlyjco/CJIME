@@ -35,6 +35,8 @@ fun Modifier.tolerantClick(
     showRipple: Boolean = true,
     interactionSource: MutableInteractionSource? = null,
     longPressTimeoutMillis: Long? = null,
+    /** 仅在父层需要在 Initial 阶段主动抢占手势的调用方（如剪贴板工具栏上拉展开）开启，避免误吞候选词轻点。 */
+    cancelOnConsumed: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onPress: (() -> Unit)? = null,
     onClick: () -> Unit,
@@ -56,11 +58,11 @@ fun Modifier.tolerantClick(
     indicationModifier
         .onGloballyPositioned { layoutCoords = it }
         .then(
-            Modifier.pointerInput(currentEnabled, onLongClick != null, longPressTimeoutMillis) {
+            Modifier.pointerInput(currentEnabled, onLongClick != null, longPressTimeoutMillis, cancelOnConsumed) {
                 if (!currentEnabled) return@pointerInput
                 val slopPx = maxOf(2f * viewConfiguration.touchSlop, 12.dp.toPx())
-                // 父滚动容器只要把当前条目本身带偏超过 4dp，就证明用户正在滚动列表，不再判为点击或长按。
-                val containerScrollCancelPx = 4.dp.toPx()
+                // 与手指容差对齐：避开候选词异步刷宽或气泡收起带来的 4..10dp 布局抖动误杀正常轻点。
+                val containerScrollCancelPx = slopPx
                 val longPressTimeoutMs = longPressTimeoutMillis ?: viewConfiguration.longPressTimeoutMillis
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -108,7 +110,7 @@ fun Modifier.tolerantClick(
                         }
                         val tracked = event.changes.firstOrNull { it.id == down.id }
                         val activeChange = tracked ?: event.changes.firstOrNull { it.pressed } ?: event.changes.firstOrNull()
-                        if (activeChange?.isConsumed == true) {
+                        if (cancelOnConsumed && activeChange?.isConsumed == true) {
                             // 父层在 Initial 阶段主动接管了该手势（如剪贴板工具栏上拉展开），取消本次点击与长按。
                             source.tryEmit(PressInteraction.Cancel(press))
                             break

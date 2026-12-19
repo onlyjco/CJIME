@@ -27,7 +27,11 @@ class PluginAsrBackendAdapterTest {
         override fun release() {}
     }
 
-    private class FakeLocal(val text: String = "本地结果") : AsrBackend {
+    private class FakeLocal(
+        val text: String = "本地结果",
+        override val resultKeepsPunctuation: Boolean = false,
+        override var finishTimeoutMs: Long = 8000L,
+    ) : AsrBackend {
         override val name = "本地"
         var bytes = 0
         private var onResult: ((String) -> Unit)? = null
@@ -249,5 +253,96 @@ class PluginAsrBackendAdapterTest {
         assertFalse(defaultAdapter.canContinueIn(InputLanguage.CHINESE))
         assertFalse(defaultAdapter.canContinueIn(InputLanguage.ENGLISH))
         assertFalse(defaultAdapter.partialKeepsPunctuation)
+    }
+
+    @Test
+    fun `插件失败兜底到本地整句标点模型时保留标点标记`() {
+        val sink = Sink()
+        val local = FakeLocal(text = "你好，世界。", resultKeepsPunctuation = true)
+        val plugin = FakePlugin(error = "网络断开")
+        val adapter = PluginAsrBackendAdapter("豆包语音", plugin, batch, localFallback = { local },
+            onNotice = { sink.notices += it })
+        sink.bind(adapter)
+        assertTrue(adapter.start(InputLanguage.CHINESE))
+        adapter.processAudioChunk(ByteArray(3200))
+        adapter.stop()
+
+        assertEquals(listOf("你好，世界。"), sink.results)
+        assertTrue(adapter.resultKeepsPunctuation)
+    }
+
+    @Test
+    fun `流式插件异步兜底期间开启新会话时旧结果不得串入新会话`() {
+        val enteredFallback = java.util.concurrent.CountDownLatch(1)
+        val releaseFallback = java.util.concurrent.CountDownLatch(1)
+        val sink1 = Sink()
+        val sink2 = Sink()
+        val local = FakeLocal(text = "旧会话补认。", resultKeepsPunctuation = true)
+        val streamingCaps = PluginCapabilities.SpeechCapabilities(
+            inputMode = "streaming",
+            supportsPartialResults = true,
+            keepsPunctuation = true,
+            anyLanguage = true,
+        )
+        val streamingPlugin = object : AsrPluginBackend {
+            var callback: AsrPluginListener? = null
+            override val isRunning: Boolean = false
+            override fun setListener(listener: AsrPluginListener) { callback = listener }
+            override fun initialize(): Boolean = true
+            override fun start(): Boolean = true
+            override fun start(languageId: String): Boolean = true
+            override fun processAudioChunk(pcm: ByteArray) {}
+            override fun stop() { /* 非阻塞返回，等待异步回调 */ }
+            override fun cancel() {}
+            override fun release() {}
+        }
+        val adapter = PluginAsrBackendAdapter(
+            "豆包语音",
+            streamingPlugin,
+            streamingCaps,
+            localFallback = {
+                enteredFallback.countDown()
+                releaseFallback.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                local
+            },
+            onNotice = { sink1.notices += it },
+        )
+        sink1.bind(adapter)
+        assertTrue(adapter.start(InputLanguage.CHINESE))
+        adapter.processAudioChunk(ByteArray(3200))
+        adapter.stop()
+
+        val worker = Thread {
+            streamingPlugin.callback?.onError("异步断连")
+        }.apply { start() }
+        assertTrue(enteredFallback.await(3, java.util.concurrent.TimeUnit.SECONDS))
+
+        sink2.bind(adapter)
+        assertTrue(adapter.start(InputLanguage.ENGLISH))
+        releaseFallback.countDown()
+        worker.join(3000)
+
+        assertTrue(sink1.results.isEmpty())
+        assertTrue(sink2.results.isEmpty())
+        assertTrue(sink1.notices.isEmpty())
+        assertFalse(adapter.resultKeepsPunctuation)
+    }
+
+    @Test fun `local fallback extends deadline budget for whole-sentence decoding`() {
+        val budgets = ArrayList<Long>()
+        val local = FakeLocal(text = "补认完成。", resultKeepsPunctuation = true, finishTimeoutMs = 33_000L)
+        val adapter = PluginAsrBackendAdapter(
+            "插件",
+            FakePlugin(error = "网络超时"),
+            batch,
+            localFallback = { local },
+            onFallbackStarted = { budgets += it },
+        )
+        val sink = Sink().also { it.bind(adapter) }
+        assertTrue(adapter.start(InputLanguage.CHINESE))
+        adapter.processAudioChunk(ByteArray(3200))
+        adapter.stop()
+        assertEquals(listOf("补认完成。"), sink.results)
+        assertEquals(33_500L, budgets.last())
     }
 }

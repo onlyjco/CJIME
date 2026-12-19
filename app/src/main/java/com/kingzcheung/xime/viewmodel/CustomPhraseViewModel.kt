@@ -250,18 +250,79 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    private val writeMutex = kotlinx.coroutines.sync.Mutex()
+
     fun deleteEntry(index: Int) {
         viewModelScope.launch {
-            val current = _uiState.value.entries.toMutableList()
-            if (index < 0 || index >= current.size) return@launch
-            val old = current.removeAt(index)
-            withContext(Dispatchers.IO) { PersonalDictManager.saveCustomPhrases(context, schemaId, current) }
-            _uiState.update {
-                val query = it.searchQuery
-                it.copy(entries = current, filteredEntries = filterEntries(current, query))
+            writeMutex.lock()
+            try {
+                val current = _uiState.value.entries.toMutableList()
+                if (index < 0 || index >= current.size) return@launch
+                val old = current.removeAt(index)
+                withContext(Dispatchers.IO) { PersonalDictManager.saveCustomPhrases(context, schemaId, current) }
+                _uiState.update {
+                    val query = it.searchQuery
+                    it.copy(entries = current, filteredEntries = filterEntries(current, query))
+                }
+                withContext(Dispatchers.IO) { PersonalDictManager.applyCustomPhrases(context, schemaId) }
+                applyPlace(old, null, null)
+            } finally {
+                writeMutex.unlock()
             }
-            withContext(Dispatchers.IO) { PersonalDictManager.applyCustomPhrases(context, schemaId) }
-            applyPlace(old, null, null)
+        }
+    }
+
+    /** 按条目快照批量删除短语，一次性落盘并清理关联固定候选，避免并发删除导致的索引漂移。 */
+    fun deleteEntries(targets: Collection<DictEntry>) {
+        if (targets.isEmpty()) return
+        val remainingCounts = HashMap<DictEntry, Int>()
+        targets.forEach { entry -> remainingCounts[entry] = (remainingCounts[entry] ?: 0) + 1 }
+        viewModelScope.launch {
+            writeMutex.lock()
+            try {
+                val all = _uiState.value.entries
+                val removed = ArrayList<DictEntry>(targets.size)
+                val kept = ArrayList<DictEntry>(all.size)
+                for (entry in all) {
+                    val count = remainingCounts[entry] ?: 0
+                    if (count > 0) {
+                        remainingCounts[entry] = count - 1
+                        removed.add(entry)
+                    } else {
+                        kept.add(entry)
+                    }
+                }
+                if (removed.isEmpty()) return@launch
+                withContext(Dispatchers.IO) { PersonalDictManager.saveCustomPhrases(context, schemaId, kept) }
+                _uiState.update {
+                    val query = it.searchQuery
+                    it.copy(
+                        entries = kept,
+                        filteredEntries = filterEntries(kept, query),
+                        importMessage = "已批量删除 ${removed.size} 条短语",
+                    )
+                }
+                withContext(Dispatchers.IO) { PersonalDictManager.applyCustomPhrases(context, schemaId) }
+                val pinnedRemoved = removed.filter { placeOf(it) != null }
+                if (pinnedRemoved.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            if (!RimeConfigHelper.prepareEngine(context)) return@withContext
+                            val engine = RimeEngine.getInstance()
+                            pinnedRemoved.forEach { old ->
+                                PersonalDictManager.phraseTypedCodes(context, old.code).forEach { code ->
+                                    engine.unpinCode(code, old.word)
+                                }
+                            }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {}
+                    }
+                    loadPins()
+                }
+            } finally {
+                writeMutex.unlock()
+            }
         }
     }
 

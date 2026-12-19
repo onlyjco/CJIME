@@ -353,13 +353,16 @@ internal class SpeechTranscript(private val keepMarks: Boolean = false, private 
         if (boundary != null) region.boundary = boundary
         return text()
     }
-    private fun shown(region: Region): String =
-        if (keepMarks && !pauseMarks && region.boundary != SpeechBoundary.STOP) region.text.trimEnd(*pauseOnlyMarks)
-        else region.text
-    fun text(): String = buildString {
+    private fun shown(region: Region, keepPauseMarks: Boolean): String =
+        if (keepMarks && (region.boundary == SpeechBoundary.LIMIT || (!keepPauseMarks && region.boundary == SpeechBoundary.PAUSE))) {
+            region.text.trimEnd(*pauseOnlyMarks)
+        } else {
+            region.text
+        }
+    fun text(keepPauseMarks: Boolean = pauseMarks): String = buildString {
         var previous = SpeechBoundary.STOP
         for (region in regions.values) {
-            val regionText = shown(region)
+            val regionText = shown(region, keepPauseMarks)
             if (regionText.isNotEmpty()) {
                 // The second pass ends every pause segment with a full stop, but most pauses fall inside a
                 // sentence (on the user's recordings the whole re-read keeps a stop at 108 of 397). Once more

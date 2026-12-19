@@ -523,7 +523,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 service.lastSwipeDelete = null
                 service.currentInputConnection?.let { connection ->
                     if (com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(service).getBoolean(
-                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_BEFORE_CURSOR_ONLY_KEY, false)) {
+                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_BEFORE_CURSOR_ONLY_KEY, true)) {
                         // 「只清空光标前的内容」：不读密码，删掉选中的和光标前的，光标后的留着。
                         connection.beginBatchEdit()
                         try {
@@ -2881,9 +2881,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     val clearPrefs = com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(service)
                     val wholeField = clearPrefs.getBoolean(
                         com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_ALL_WHILE_COMPOSING_KEY, false)
-                    // 「只清空光标前的内容」（默认关）：清输入框时光标后的字留着。
+                    // 「只清空光标前的内容」（默认开）：清输入框时光标后的字留着。
                     val beforeOnly = clearPrefs.getBoolean(
-                        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_BEFORE_CURSOR_ONLY_KEY, false)
+                        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_BEFORE_CURSOR_ONLY_KEY, true)
                     // 「退格直接删字」同时管滑动清空（原「滑动清空时跳过联想」11-08 并入）。
                     val skipAssociation = SettingsPreferences.isDeleteSkipsAssociation(service)
                     val scope = if (key == "clear_composition_undoable") ClearAllScope.COMPOSITION

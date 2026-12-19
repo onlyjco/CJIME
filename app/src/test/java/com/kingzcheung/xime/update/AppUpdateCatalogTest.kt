@@ -8,20 +8,20 @@ import org.junit.Test
 
 class AppUpdateCatalogTest {
 
-    private fun asset(name: String, size: Long = 100, digest: String? = "sha256:ABCDEF") =
-        """{"name":"$name","size":$size,"browser_download_url":"https://github.com/onlyjco/CJIME/releases/download/x/$name"${digest?.let { ",\"digest\":\"$it\"" } ?: ""}}"""
+    private fun asset(name: String, size: Long = 100, digest: String? = "sha256:ABCDEF", tag: String = "V1.1") =
+        """{"name":"$name","size":$size,"browser_download_url":"https://github.com/onlyjco/CJIME/releases/download/$tag/$name"${digest?.let { ",\"digest\":\"$it\"" } ?: ""}}"""
 
     private fun release(tag: String, vararg assets: String, draft: Boolean = false, prerelease: Boolean = false) =
         """{"tag_name":"$tag","draft":$draft,"prerelease":$prerelease,"html_url":"https://github.com/onlyjco/CJIME/releases/tag/$tag","assets":[${assets.joinToString(",")}]}"""
 
     // Same mix as the real list: a draft, a Windows release, the models release and older Android releases.
     private val releases = "[" + listOf(
-        release("V1.2", asset("CJIME-V1.2-arm64-v8a.apk"), asset("CJIME-V1.2-full-arm64-v8a.apk"), draft = true),
-        release("windows-2026.10.30", asset("CJIME-Windows-Setup-2026.10.30-258D9681.exe")),
-        release("V1.1", asset("CJIME-V1.1-arm64-v8a.apk", 121031364), asset("CJIME-V1.1-full-arm64-v8a.apk", 708584112)),
-        release("models", asset("cyime_gloss-v12.tsv")),
-        release("V1.0", asset("CJIME-V1.0-arm64-v8a.apk"), asset("CJIME-V1.0-full-arm64-v8a.apk")),
-        release("V2.0", asset("CJIME-V2.0-arm64-v8a.apk"), prerelease = true),
+        release("V1.2", asset("CJIME-V1.2-arm64-v8a.apk", tag = "V1.2"), asset("CJIME-V1.2-full-arm64-v8a.apk", tag = "V1.2"), draft = true),
+        release("windows-2026.10.30", asset("CJIME-Windows-Setup-2026.10.30-258D9681.exe", tag = "windows-2026.10.30")),
+        release("V1.1", asset("CJIME-V1.1-arm64-v8a.apk", 121031364, tag = "V1.1"), asset("CJIME-V1.1-full-arm64-v8a.apk", 708584112, tag = "V1.1")),
+        release("models", asset("cyime_gloss-v12.tsv", tag = "models")),
+        release("V1.0", asset("CJIME-V1.0-arm64-v8a.apk", tag = "V1.0"), asset("CJIME-V1.0-full-arm64-v8a.apk", tag = "V1.0")),
+        release("V2.0", asset("CJIME-V2.0-arm64-v8a.apk", tag = "V2.0"), prerelease = true),
     ).joinToString(",") + "]"
 
     @Test
@@ -49,20 +49,33 @@ class AppUpdateCatalogTest {
 
     @Test
     fun universalIsTheFallback() {
-        val list = "[" + release("1.3.12", asset("CJIME-1.3.12-arm64-v8a.apk"), asset("CJIME-1.3.12-universal.apk")) + "]"
+        val list = "[" + release("1.3.12", asset("CJIME-1.3.12-arm64-v8a.apk", tag = "1.3.12"), asset("CJIME-1.3.12-universal.apk", tag = "1.3.12")) + "]"
         assertEquals("CJIME-1.3.12-universal.apk", AppUpdateCatalog.latest(list, false, listOf("x86_64"))!!.asset!!.name)
     }
 
     @Test
     fun debugApksAreNotOffered() {
-        val list = "[" + release("1.16.1", asset("CJIME-1.16.1-debug-arm64-v8a.apk")) + "]"
+        val list = "[" + release("1.16.1", asset("CJIME-1.16.1-debug-arm64-v8a.apk", tag = "1.16.1")) + "]"
         assertNull(AppUpdateCatalog.latest(list, false, listOf("arm64-v8a"))!!.asset)
     }
 
     @Test
     fun missingDigestStillOffersTheApk() {
-        val list = "[" + release("1.16.1", asset("CJIME-1.16.1-arm64-v8a.apk", digest = null)) + "]"
+        val list = "[" + release("1.16.1", asset("CJIME-1.16.1-arm64-v8a.apk", digest = null, tag = "1.16.1")) + "]"
         assertNull(AppUpdateCatalog.latest(list, false, listOf("arm64-v8a"))!!.asset!!.sha256)
+    }
+
+    @Test
+    fun rejectsUntrustedOrMismatchedAssetDownloadUrl() {
+        val badHost = """[{"tag_name":"V1.9","draft":false,"prerelease":false,"assets":[{"name":"CJIME-V1.9-arm64-v8a.apk","size":10,"browser_download_url":"https://evil.example/CJIME-V1.9-arm64-v8a.apk"}]}]"""
+        assertNull(AppUpdateCatalog.latest(badHost, false, listOf("arm64-v8a"))!!.asset)
+
+        val badTag = """[{"tag_name":"V1.9","draft":false,"prerelease":false,"assets":[{"name":"CJIME-V1.9-arm64-v8a.apk","size":10,"browser_download_url":"https://github.com/onlyjco/CJIME/releases/download/V1.8/CJIME-V1.9-arm64-v8a.apk"}]}]"""
+        assertNull(AppUpdateCatalog.latest(badTag, false, listOf("arm64-v8a"))!!.asset)
+
+        val withQuery = "https://github.com/onlyjco/CJIME/releases/download/V1.9/CJIME-V1.9-arm64-v8a.apk?foo=bar"
+        assertFalse(AppUpdateCatalog.isValidAssetDownloadUrl(withQuery, "V1.9", "CJIME-V1.9-arm64-v8a.apk"))
+        assertTrue(AppUpdateCatalog.isValidAssetDownloadUrl("https://github.com/onlyjco/CJIME/releases/download/V1.9/CJIME-V1.9-arm64-v8a.apk", "V1.9", "CJIME-V1.9-arm64-v8a.apk"))
     }
 
     @Test

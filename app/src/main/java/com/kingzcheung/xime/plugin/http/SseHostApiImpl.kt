@@ -2,6 +2,7 @@ package com.kingzcheung.xime.plugin.http
 
 import android.content.Context
 import android.util.Log
+import com.kingzcheung.xime.BuildConfig
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.plugin.PluginNetworkAuthHelper
 import com.kingzcheung.xime.plugin.core.lua.http.SseHostApi
@@ -123,13 +124,19 @@ class SseHostApiImpl(
 
             val id = nextId.getAndIncrement()
             var current: Session? = null
-            Log.d(TAG, "[$pluginId] SSE 会话 $id 建立: $url body=${body?.toString(Charsets.UTF_8)?.take(300) ?: "<空>"}")
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "[$pluginId] SSE 会话 $id 建立: $url body=${body?.toString(Charsets.UTF_8)?.take(300) ?: "<空>"}")
+            } else {
+                Log.d(TAG, "[$pluginId] SSE 会话 $id 建立: $url bodyBytes=${body?.size ?: 0}")
+            }
             val esListener = object : EventSourceListener() {
                 override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
                     val s = current ?: return
                     if (s.closed) return
                     s.totalText.append(data)
-                    Log.d(TAG, "[$pluginId] SSE 会话 ${s.id} 收到事件: ${data.take(200)}")
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "[$pluginId] SSE 会话 ${s.id} 收到事件: ${data.take(200)}")
+                    }
                     listener.onData(data)
                 }
 

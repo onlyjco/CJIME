@@ -397,8 +397,13 @@ internal class LocalSpeechSession(
                 fail("语音收尾超时，未完成的预览不会作为最终结果")
             }
             abandoned.set(true)
-            if (whole != null && whole != previous) onText(whole)
-            return whole ?: transcript.text()
+            val finalText = when {
+                whole != null -> whole
+                wholeSentenceActive && drained && refined && !failed.get() -> transcript.text(keepPauseMarks = true)
+                else -> transcript.text()
+            }
+            if (finalText != previous) onText(finalText)
+            return finalText
         }
     }
 

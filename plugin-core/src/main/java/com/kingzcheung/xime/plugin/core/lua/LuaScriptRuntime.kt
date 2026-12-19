@@ -499,6 +499,26 @@ class LuaScriptRuntime(
             override fun onReturn() {}
         })
         g.get("package").get("loaded").set("debug", LuaValue.NIL)
+        // SEC-05: 初始化清理完成后移除全局 package，禁止插件访问 package.loaded/loadlib 等能力
+        g.set("package", LuaValue.NIL)
+        // SEC-05: 全局 load 默认模式为 "bt"，收紧为仅允许文本模式 "t"，并确保 loadstring 不可用
+        val rawLoad = g.get("load")
+        g.set("loadstring", LuaValue.NIL)
+        g.set("load", luaFunction { args ->
+            val modeArg = args.arg(3)
+            if (!modeArg.isnil()) {
+                val mode = modeArg.checkjstring()
+                if (mode != "t") {
+                    throw LuaError("load only allows text mode 't', got '$mode'")
+                }
+            }
+            val forwarded = if (args.narg() >= 4 && !args.isnil(4)) {
+                arrayOf(args.arg(1), args.arg(2), LuaValue.valueOf("t"), args.arg(4))
+            } else {
+                arrayOf(args.arg(1), args.arg(2), LuaValue.valueOf("t"))
+            }
+            rawLoad.invoke(LuaValue.varargsOf(forwarded))
+        })
 
         // 危险库剥离：io/os（文件与系统调用）、luajava（Java 反射）、loadfile/dofile（任意文件加载）、
         // debug（getregistry/getmetatable 可篡改宿主注入表与注册表，扩大攻击面）

@@ -3,6 +3,8 @@ package com.kingzcheung.xime.ui.keyboard
 import android.content.res.Configuration
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -62,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,6 +95,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.collectLatest
 import com.kingzcheung.xime.clipboard.ClipboardCard
 import com.kingzcheung.xime.clipboard.ClipboardFavoriteStore
 import com.kingzcheung.xime.clipboard.ClipboardManager
@@ -1694,7 +1698,6 @@ private fun FloatingVoiceBarContent(
                                         stopPending = false
                                         holding = true
                                         voiceHolding = true
-                                        view.performKeyboardHaptic(HapticFeedbackConstants.LONG_PRESS)
                                         currentOnVoiceHoldStart()
                                         if (currentConfig.holdSwipeSendCancel) {
                                             val hint = if (currentConfig.holdSwipeReverse) "下滑发送 / 上滑取消" else "上滑发送 / 下滑取消"
@@ -1788,14 +1791,9 @@ private fun FloatingVoiceBarContent(
                         animationSpec = tween(VOICE_PAD_CANCEL_ANIM_MS),
                         label = "voiceBarHaloAlpha",
                     )
-                    val barVoiceLevel by animateFloatAsState(
-                        targetValue = if (voiceActiveUi && !cancelArmed && !sendArmed && voiceRecognitionState == RecognitionState.LISTENING) {
-                            microphoneLevel(voiceAmplitudeProvider())
-                        } else {
-                            0f
-                        },
-                        animationSpec = tween(100),
-                        label = "voiceBarMicLevel",
+                    val barVoiceLevel = rememberVoiceLevelAnimation(
+                        enabled = voiceActiveUi && !cancelArmed && !sendArmed && voiceRecognitionState == RecognitionState.LISTENING,
+                        amplitudeProvider = voiceAmplitudeProvider,
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1806,9 +1804,10 @@ private fun FloatingVoiceBarContent(
                                 .size(24.dp)
                                 .drawBehind {
                                     if (barHaloAlpha > 0.01f) {
-                                        val haloRadius = 8.dp.toPx() + 6.5.dp.toPx() * barVoiceLevel
+                                        val v = barVoiceLevel.value
+                                        val haloRadius = 8.dp.toPx() + 6.5.dp.toPx() * v
                                         drawCircle(
-                                            color = accentColor.copy(alpha = ((0.18f + 0.34f * barVoiceLevel) * barHaloAlpha).coerceIn(0f, 1f)),
+                                            color = accentColor.copy(alpha = ((0.18f + 0.34f * v) * barHaloAlpha).coerceIn(0f, 1f)),
                                             radius = haloRadius,
                                         )
                                     }
@@ -2217,15 +2216,10 @@ private fun FloatingVoiceOrbContent(
         label = "voiceOrbVisualAlpha",
     )
 
-    // 工具栏同款实时音量光圈（仅 LISTENING 时读取音量，避免空闲态高频重组）
-    val voiceLevel by animateFloatAsState(
-        targetValue = if (isVoiceMode && !cancelArmed && voiceRecognitionState == RecognitionState.LISTENING) {
-            microphoneLevel(voiceAmplitudeProvider())
-        } else {
-            0f
-        },
-        animationSpec = tween(100),
-        label = "voiceOrbMicLevel",
+    // 工具栏同款实时音量光圈：在绘制阶段读取 Animatable.value，避免高频音量变化触发重组。
+    val voiceLevel = rememberVoiceLevelAnimation(
+        enabled = isVoiceMode && !cancelArmed && !sendArmed && voiceRecognitionState == RecognitionState.LISTENING,
+        amplitudeProvider = voiceAmplitudeProvider,
     )
 
     val baseBg = customBgColor ?: if (touchLocked) specialKeyBgColor else keyBgColor
@@ -2276,14 +2270,16 @@ private fun FloatingVoiceOrbContent(
             .size(orbSizeDp)
             // 外圈呼吸光环画在 clip 之前：静音时不外扩，发声时从球缘平滑撑开，且即使前景色透明度为 0 也能看到实时音量波动。
             .drawBehind {
-                if (isVoiceMode && !cancelArmed && !sendArmed && voiceLevel > 0.01f) {
-                    val v = voiceLevel
-                    val outerExpand = (10.dp.toPx() * sizeScale).coerceAtMost(24.dp.toPx())
-                    val outerRadius = size.minDimension * 0.5f + outerExpand * v
-                    drawCircle(
-                        color = accentColor.copy(alpha = (0.34f * v * visualAlpha).coerceIn(0f, 1f)),
-                        radius = outerRadius,
-                    )
+                if (isVoiceMode && !cancelArmed && !sendArmed) {
+                    val v = voiceLevel.value
+                    if (v > 0.01f) {
+                        val outerExpand = (10.dp.toPx() * sizeScale).coerceAtMost(24.dp.toPx())
+                        val outerRadius = size.minDimension * 0.5f + outerExpand * v
+                        drawCircle(
+                            color = accentColor.copy(alpha = (0.34f * v * visualAlpha).coerceIn(0f, 1f)),
+                            radius = outerRadius,
+                        )
+                    }
                 }
             }
             .clip(CircleShape)
@@ -2311,7 +2307,7 @@ private fun FloatingVoiceOrbContent(
                 }
                 // 球内实时音量光圈：静音起始紧凑包裹麦克风（直径 20%），发声时平滑撑开至 48%。
                 if (isVoiceMode && !cancelArmed && !sendArmed) {
-                    val v = voiceLevel
+                    val v = voiceLevel.value
                     val haloRadius = size.minDimension * (0.20f + 0.28f * v)
                     drawCircle(
                         color = accentColor.copy(alpha = ((0.14f + 0.30f * v) * visualAlpha).coerceIn(0f, 1f)),
@@ -2375,7 +2371,6 @@ private fun FloatingVoiceOrbContent(
                                 mode = 1
                                 voiceHolding = true
                                 currentOnHoldingVoiceChange(true)
-                                view.performKeyboardHaptic(HapticFeedbackConstants.LONG_PRESS)
                                 currentOnVoiceHoldStart()
                                 if (currentConfig.holdSwipeSendCancel) {
                                     val hint = if (currentConfig.holdSwipeReverse) "下滑发送 / 上滑取消" else "上滑发送 / 下滑取消"
@@ -2773,4 +2768,27 @@ internal fun resolveVoiceBarDeleteStyle(
         next = next.withGeometry("delete") { it.copy(cornerRadiusDp = barKeyCornerRadiusDp) }
     }
     return next
+}
+
+/** 将高频麦克风音量变化限制在协程与绘制阶段，避免触发 Bar/Orb 主体高频重组。 */
+@Composable
+private fun rememberVoiceLevelAnimation(
+    enabled: Boolean,
+    amplitudeProvider: () -> Float,
+): Animatable<Float, AnimationVector1D> {
+    val level = remember { Animatable(0f) }
+    val latestProvider = rememberUpdatedState(amplitudeProvider)
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            level.animateTo(0f, animationSpec = tween(100))
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val peak = latestProvider.value.invoke()
+            if (peak.isFinite()) microphoneLevel(peak) else 0f
+        }.collectLatest { target ->
+            level.animateTo(target, animationSpec = tween(100))
+        }
+    }
+    return level
 }

@@ -98,6 +98,7 @@ class VoiceRecognitionHandler(
             if (partial) handlePartialResult(raw, parts) else handleSpeechResult(raw, parts)
         }
         speechRecognitionManager.noticeCallback = { showVoiceNotice(it) }
+        speechRecognitionManager.finishDeadlineExtendedCallback = { budgetMs -> extendFinishTimeout(budgetMs) }
 
         speechRecognitionManager.setCallbacks(
             onResult = { text ->
@@ -247,6 +248,7 @@ class VoiceRecognitionHandler(
     }
 
     fun release() {
+        mainHandler.removeCallbacks(clearVoiceNotice)
         abandonSession()
         cancelPreStart()
         if (::speechRecognitionManager.isInitialized) {
@@ -615,10 +617,18 @@ class VoiceRecognitionHandler(
         onStateChanged(getState().copy(voiceRecognitionState = RecognitionState.PROCESSING))
         mainHandler.removeCallbacks(finishTimeoutRunnable)
         mainHandler.postDelayed(finishTimeoutRunnable,
-            if (SettingsPreferences.isSttUseLocal(context) || com.kingzcheung.xime.speech.OnlineSpeechPlugin.isBatch(context))
+            if (SettingsPreferences.isSttUseLocal(context) ||
+                com.kingzcheung.xime.speech.OnlineSpeechPlugin.isBatch(context) ||
+                com.kingzcheung.xime.speech.OnlineSpeechApi.isBatch(context))
                 speechRecognitionManager.finishTimeoutMs + 500 else FINISH_TIMEOUT_MS)
         speechRecognitionManager.stopRecognition()
         if (toolbarSession) onRecordingStopped()
+    }
+
+    private fun extendFinishTimeout(budgetMs: Long) {
+        if (!acceptsInputSession() || !finishing) return
+        mainHandler.removeCallbacks(finishTimeoutRunnable)
+        mainHandler.postDelayed(finishTimeoutRunnable, budgetMs.coerceAtLeast(FINISH_TIMEOUT_MS))
     }
 
     private fun onFinishTimeout() {

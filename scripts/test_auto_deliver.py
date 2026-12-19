@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location('auto_deliver', Path(__file__).with_name('auto-deliver.py'))
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -254,6 +254,10 @@ class FlowTests(unittest.TestCase):
         git('init','-q');git('config','user.email','test@example.invalid');git('config','user.name','Local Test')
         git('add','.');git('commit','-qm','fixture')
         self.runner=FakeRunner(self.root)
+        self.storage_check=Mock(return_value=0)
+        storage_patch=patch.dict('sys.modules', {'storage_guard': SimpleNamespace(check_storage=self.storage_check)})
+        storage_patch.start()
+        self.addCleanup(storage_patch.stop)
     def job(self, **kwargs):
         o=SimpleNamespace(publish=False,full=False,rebuild=False,serial='')
         for key,value in kwargs.items(): setattr(o,key,value)
@@ -262,6 +266,13 @@ class FlowTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()): self.job(**kw).execute()
     def test_standard_build_install(self):
         self.execute();self.assertEqual(self.runner.build_count,1);self.assertEqual(self.runner.install_count,1)
+    def test_storage_rejection_stops_before_build_or_install(self):
+        self.storage_check.side_effect = ValueError('Storage budget: simulated rejection')
+        with self.assertRaisesRegex(ValueError, 'Storage budget'):
+            self.execute()
+        self.storage_check.assert_called_once_with(self.root)
+        self.assertEqual(self.runner.build_count, 0)
+        self.assertEqual(self.runner.install_count, 0)
     def test_default_never_publishes(self):
         self.execute();self.assertEqual(self.runner.publish_count,0);self.assertFalse(self.runner.releases)
     def test_build_only_produces_verified_apk_without_installing(self):

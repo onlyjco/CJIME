@@ -768,6 +768,7 @@ fun CandidateBar(
         val toolbarSlot = idleToolbarCell
         androidx.compose.runtime.CompositionLocalProvider(
             LocalCandidateRowHeight provides candidateRowHeight,
+            LocalCandidateItemTouchHeight provides candidateRowHeight,
             LocalSentenceMagnifierAvoidTop provides avoidTopInWindow,
         ) {
         Row(
@@ -1277,6 +1278,7 @@ internal fun ToolbarActionButton(
                     showRipple = false,
                     interactionSource = source,
                     longPressTimeoutMillis = 260L,
+                    cancelOnConsumed = true,
                     onLongClick = {
                         currentToolbarLongClickWithBounds?.invoke(buttonBoundsInRoot)
                             ?: currentToolbarLongClick?.invoke()
@@ -1530,6 +1532,8 @@ internal data class DockedPreeditSkin(
 internal val LocalDockedPreeditSkin = androidx.compose.runtime.compositionLocalOf { DockedPreeditSkin() }
 /** 候选行的高度：拼音放在上方一行时比 44dp 矮，两行长候选按它收字号。 */
 internal val LocalCandidateRowHeight = androidx.compose.runtime.staticCompositionLocalOf { 44.dp }
+/** 候选词点击热区高度：在候选栏内撑满整栏高度消除上下死区，外部场景（如硬件键盘）为 null 保持原高度。 */
+internal val LocalCandidateItemTouchHeight = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.ui.unit.Dp?> { null }
 /** 候选上方拼音行：最高 12dp，低于 9dp 放不下就退回候选栏左侧；候选行至少留 32dp（两端按钮的高度）。 */
 private val TOP_LINE_MAX = 12.dp
 private val TOP_LINE_MIN = 9.dp
@@ -1599,6 +1603,8 @@ fun CandidateItem(
     /** 英文拼写纠错候选里被改动（替换/补漏/对调）的字母下标，复用中文同款红字标出。 */
     correctionDiffIndices: List<Int> = emptyList(),
     accessibilityStateDescription: String? = null,
+    /** 视觉高亮胶囊自身的位置回调（独立于整高点击热区，确保滑动高亮底块保持紧凑字高）。 */
+    onHighlightBounds: ((androidx.compose.ui.layout.LayoutCoordinates) -> Unit)? = null,
 ) {
     // 登记位置给 Shift 拖动：从 Shift 拖到这里松手，按住 Shift 选它（释义模式上屏英文）。
     val dropId = remember { Any() }
@@ -1617,21 +1623,17 @@ fun CandidateItem(
     val hasSentenceSelection = dragSelection != null || (index == 0 && sentenceHighlight != null)
     val pressInteractionSource = remember { MutableInteractionSource() }
     val isPressed by pressInteractionSource.collectIsPressedAsState()
-    Row(
+    val visualHeight = if (fit?.twoLines == true) {
+        maxOf(candidateItemHeight(fontSize), candidateTwoLineHeight(LocalCandidateRowHeight.current))
+    } else {
+        candidateItemHeight(fontSize)
+    }
+    val touchHeight = maxOf(visualHeight, LocalCandidateItemTouchHeight.current ?: visualHeight)
+    Box(
         modifier = modifier
             .then(if (interactive) Modifier.onGloballyPositioned {
                 CandidateDropTargets.shared.put(dropId, dragSpace.bounds(it)) { currentClick() } } else Modifier)
-            .height(if (fit?.twoLines == true) maxOf(candidateItemHeight(fontSize), candidateTwoLineHeight(LocalCandidateRowHeight.current))
-                else candidateItemHeight(fontSize))
-            .clip(RoundedCornerShape(5.dp))
-            .drawBehind {
-                val fill = when {
-                    isSelected && (selectionFill == null || selectionFill()) -> candidateHighlightFill(accentColor, isDarkTheme)
-                    isPressed && !hasSentenceSelection -> candidatePressFill(accentColor, isDarkTheme)
-                    else -> Color.Transparent
-                }
-                if (fill != Color.Transparent) drawRect(fill)
-            }
+            .height(touchHeight)
             .semantics {
                 selected = isSelected
                 if (!accessibilityStateDescription.isNullOrEmpty()) {
@@ -1650,7 +1652,22 @@ fun CandidateItem(
                 longPressTimeoutMillis = CANDIDATE_LONG_PRESS_TIMEOUT_MS,
                 onLongClick = if (onSentenceSelection == null) onLongClick else null,
                 onClick = onClick,
-            ) else Modifier)
+            ) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+    Row(
+        modifier = Modifier
+            .height(visualHeight)
+            .then(if (onHighlightBounds != null) Modifier.onGloballyPositioned(onHighlightBounds) else Modifier)
+            .clip(RoundedCornerShape(5.dp))
+            .drawBehind {
+                val fill = when {
+                    isSelected && (selectionFill == null || selectionFill()) -> candidateHighlightFill(accentColor, isDarkTheme)
+                    isPressed && !hasSentenceSelection -> candidatePressFill(accentColor, isDarkTheme)
+                    else -> Color.Transparent
+                }
+                if (fill != Color.Transparent) drawRect(fill)
+            }
             .padding(horizontal = horizontalPadding, vertical = CANDIDATE_ITEM_VERTICAL_PADDING),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1818,6 +1835,7 @@ fun CandidateItem(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
     }
 }
 
@@ -2342,9 +2360,8 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
             val outerModifier = if (docked) {
                 Modifier.widthIn(max = maxWidth).then(trackWidthMod).then(if (hidden) HiddenPreeditBubble else Modifier)
             } else {
-                Modifier.widthIn(max = maxWidth).then(trackWidthMod).padding(vertical = 4.dp)
+                Modifier.widthIn(max = maxWidth).then(trackWidthMod)
                     .then(dragModifier)
-                    .then(dragHighlight)
                     .then(if (hidden) HiddenPreeditBubble else Modifier)
             }
             PreeditLabel(
@@ -2361,6 +2378,8 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
                 dockedCardWidthPx = (if (barWidthPx > 0) barWidthPx else lastAnchorWidthPx.value ?: 0).toFloat(),
                 dockedOffsetXInCardPx = dockedOffsetXInCard.value,
                 dockedStripBoost = if (docked) stripBoost else 0f,
+                outerVerticalPadding = if (docked) 0.dp else 4.dp,
+                surfaceOverlayModifier = dragHighlight,
             )
         }
     }
@@ -2586,7 +2605,7 @@ private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, on
                 val rotatedModifier = if (docked) {
                     Modifier.widthIn(max = screenWidth).then(labelModifier)
                 } else {
-                    Modifier.widthIn(max = screenWidth - 16.dp).padding(vertical = 4.dp).then(labelModifier)
+                    Modifier.widthIn(max = screenWidth - 16.dp).then(labelModifier)
                 }
                 PreeditLabel(
                     text = text,
@@ -2601,6 +2620,7 @@ private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, on
                     correctedText = correctedText,
                     dockedCardWidthPx = dockedCardWidthPx,
                     dockedStripBoost = dockedStripBoost,
+                    outerVerticalPadding = if (docked) 0.dp else 4.dp,
                 )
             }
         }
@@ -2621,7 +2641,10 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
     correctedText: String = "",
     dockedCardWidthPx: Float = 0f,
     dockedOffsetXInCardPx: Float = 0f,
-    dockedStripBoost: Float = 0f) {
+    dockedStripBoost: Float = 0f,
+    /** 悬浮气泡外层上下留白：放在 clickable 之后，避免弹窗边缘出现吞触摸死区。 */
+    outerVerticalPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    surfaceOverlayModifier: Modifier = Modifier) {
     val scrollState = rememberScrollState()
     // The input preview must expose newly typed syllables once it reaches the available width.
     // A manual scroll remains untouched until the text or viewport changes.
@@ -2714,7 +2737,7 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
     val customFontFamily = rememberStudioPreeditFontFamily(customStyle.fontFile)
 
     Box(
-        modifier.then(surfaceBg)
+        modifier
             .testTag(if (docked) "preedit-line" else "candidate-preedit")
             .then(if (onEdit != null) tap.record().clickable(
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
@@ -2722,7 +2745,10 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
                 role = Role.Button,
                 onClickLabel = "编辑拼音",
                 onClick = { onEdit(if (correctedText.isNotEmpty()) null else tap.lettersBefore(slop)) },
-            ) else Modifier),
+            ) else Modifier)
+            .then(if (outerVerticalPadding > 0.dp) Modifier.padding(vertical = outerVerticalPadding) else Modifier)
+            .then(surfaceBg)
+            .then(surfaceOverlayModifier),
         contentAlignment = Alignment.CenterStart,
     ) {
         if (bgImage != null) {
@@ -3243,8 +3269,8 @@ internal fun FixedCandidateStrip(
                     modifier = Modifier.testTag("bar-candidate:$index")
                         // 分体时中缝两边各自从头排，中缝那里不画竖线。
                         .then(if (showDividers && position > 0) Modifier.candidateLeadingDivider(itemDividerColor,
-                            itemSpacing, fontSize) else Modifier)
-                        .then(if (index == focused) Modifier.onGloballyPositioned { updateFocusedFrom(it) } else Modifier),
+                            itemSpacing, fontSize) else Modifier),
+                    onHighlightBounds = if (index == focused) { { updateFocusedFrom(it) } } else null,
                     onLongClick = callbacks.onCandidateLongPress?.let { action -> { action(index) } },
                     onSentenceSelection = stripCallbacks.onSentenceSelection.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionChange = stripCallbacks.onSentenceSelectionChange.takeIf { index == 0 && !showNumberLabels },
@@ -3408,8 +3434,8 @@ private fun ScrollableCandidateRow(
                 fontSize = fontSize, candidateFontFamily = AppFonts.candidateFontFamily,
                 commentFontFamily = AppFonts.commentFontFamily,
                 modifier = if (hidden) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier.testTag("bar-candidate:$index")
-                    .then(if (divided) Modifier.candidateLeadingDivider(itemDividerColor, itemSpacing, fontSize) else Modifier)
-                    .then(if (index == focused) Modifier.onGloballyPositioned { onFocusedBounds(it) } else Modifier),
+                    .then(if (divided) Modifier.candidateLeadingDivider(itemDividerColor, itemSpacing, fontSize) else Modifier),
+                onHighlightBounds = if (!hidden && index == focused) { { onFocusedBounds(it) } } else null,
                 onLongClick = callbacks.onCandidateLongPress?.let { action -> { action(index) } },
                 onSentenceSelection = callbacks.onSentenceSelection.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionChange = callbacks.onSentenceSelectionChange.takeIf { index == 0 && !showNumberLabels },

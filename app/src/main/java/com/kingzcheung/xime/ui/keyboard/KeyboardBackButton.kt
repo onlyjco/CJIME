@@ -39,11 +39,12 @@ internal fun KeyboardToolbarButton(
     // 去掉按下亮底与 300ms 渐隐，仅保留平时底色（如候选栏两端按钮的 restingFill）。
     // 直接使用带形状的 background 替代 .clip(shape)，避免创建隔离的子 GraphicsLayer/RenderNode 阻断父层 glassTextHalo 重录。
     val source = remember { MutableInteractionSource() }
+    val hitHeight = LocalCandidateRowHeight.current
     if (slotWidth != null) {
         val pill = if (continuousPill) edgePillSize(slotWidth) else toolbarPillSize(slotWidth)
         val shape = cornerRadius?.let { androidx.compose.foundation.shape.RoundedCornerShape(it) } ?: CircleShape
         val disc = if (restingFill.alpha > 0f) Modifier.background(restingFill, shape) else Modifier
-        Box(modifier.width(slotWidth).height(40.dp).clickable(source, indication = null, onClick = onClick),
+        Box(modifier.width(slotWidth).height(hitHeight).clickable(source, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center) {
             Box(Modifier.size(pill).then(disc),
                 contentAlignment = Alignment.Center) { content() }
@@ -51,7 +52,7 @@ internal fun KeyboardToolbarButton(
         return
     }
     val disc = if (restingFill.alpha > 0f) Modifier.background(restingFill, CircleShape) else Modifier
-    Box(modifier.size(40.dp).clickable(source, indication = null, onClick = onClick),
+    Box(modifier.width(40.dp).height(hitHeight).clickable(source, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center) {
         Box(Modifier.size(32.dp).then(disc), contentAlignment = Alignment.Center) { content() }
     }

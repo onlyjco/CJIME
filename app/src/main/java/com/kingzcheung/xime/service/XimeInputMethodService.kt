@@ -345,6 +345,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     private val lifecycleRegistry = LifecycleRegistry(this)
+    @Volatile
+    internal var destroying = false
+        private set
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
 
     override val lifecycle: Lifecycle
@@ -1538,7 +1541,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     withContext(Dispatchers.Main) { updateUI() }
                 }
                 SettingsPreferences.KEY_INCOGNITO -> {
+                    val wasPrivate = com.kingzcheung.xime.settings.IncognitoState.active
                     privacy.setManual(SettingsPreferences.isIncognito(this))
+                    if (!wasPrivate && com.kingzcheung.xime.settings.IncognitoState.active) {
+                        voiceRecognitionHandler.endInputSession()
+                    }
                 }
                 SettingsPreferences.KEY_LOCK_WORD_ORDER -> {
                     privacy.setLockWordOrder(SettingsPreferences.isLockWordOrder(this))
@@ -2405,7 +2412,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         keyboardViewModel.closeOverlay()
         // Its own flag: a new input field (restartInput, rotation) rewrites sensitiveEditor, and
         // restoring a saved copy of it on close once let a password field learn.
+        val wasPrivate = com.kingzcheung.xime.settings.IncognitoState.active
         privacy.setClipboardSearch(true)
+        if (!wasPrivate && com.kingzcheung.xime.settings.IncognitoState.active) {
+            voiceRecognitionHandler.endInputSession()
+        }
         clipboardManager.boardQuery.value = ""
         clipboardMotionActive = false
         clipboardFrozenInsetsTopPx = null
@@ -4038,19 +4049,22 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                            }
 
                            }
-                            if (!state.isFloatingMode && !activeFloatingVoicePad && navBarDp > 0.dp) {
+                            if (!state.isFloatingMode && !activeFloatingVoicePad && !state.isCompact && !state.voiceCollapsed && !settingsPreviewEditor && navBarDp > 0.dp) {
                                 val systemInsetCursorOn = keyboardPrefs.bottomLiftCursor && !state.showKeyboardResize && !handwritingExpanded
-                                com.kingzcheung.xime.ui.keyboard.BottomLiftSystemInsetCursorStrip(
-                                    heightDp = navBarDp,
-                                    cursorEnabled = systemInsetCursorOn,
-                                    cursorLongPressSelectEnabled = keyboardPrefs.bottomLiftCursorLongPressSelect,
-                                    showSliderOverlay = contentBottomPaddingDp <= 0,
-                                    sliderState = sharedBottomLiftSliderState,
-                                    iconColor = androidx.compose.ui.graphics.Color.Unspecified,
-                                    accentColor = androidx.compose.ui.graphics.Color.Unspecified,
-                                    onCursorMove = callbacks.onCursorMove,
-                                    onLongPressSelectTriggered = callbacks.onBottomLiftDragSelectHaptic,
-                                )
+                                if (systemInsetCursorOn) {
+                                    com.kingzcheung.xime.ui.keyboard.BottomLiftSystemInsetCursorStrip(
+                                        heightDp = navBarDp,
+                                        cursorEnabled = true,
+                                        cursorLongPressSelectEnabled = keyboardPrefs.bottomLiftCursorLongPressSelect,
+                                        showSliderOverlay = contentBottomPaddingDp <= 0,
+                                        sliderState = sharedBottomLiftSliderState,
+                                        iconColor = androidx.compose.ui.graphics.Color.Unspecified,
+                                        accentColor = androidx.compose.ui.graphics.Color.Unspecified,
+                                        onCursorMove = callbacks.onCursorMove,
+                                        onLongPressSelectTriggered = callbacks.onBottomLiftDragSelectHaptic,
+                                        modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
+                                    )
+                                }
                             }
                        }
                       }
@@ -5093,7 +5107,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         val voiceThroughRestart = restarting && (uiState.value.isVoiceMode || voiceRecordingStarted) &&
             !attribute?.packageName.isNullOrEmpty() && attribute?.packageName == lastEditorIdentity?.first &&
             attribute?.fieldId == lastEditorIdentity?.second &&
-            !EditorInfoClassifier.isSecretEditor(attribute)
+            !EditorInfoClassifier.isSecretEditor(attribute) &&
+            !com.kingzcheung.xime.settings.IncognitoState.isSensitiveEditor(attribute)
         val hostCaretsBeforeRestart = listOf(voiceHostCaret, voiceHostCaretBefore)
         lastEditorIdentity = identity
         // Search belongs to the field it was opened in; another field starts without it.
@@ -6424,7 +6439,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private fun beginEditorField(attribute: EditorInfo?, restarting: Boolean): EditorSessionPresentation {
         // 敏感输入框（密码等）判定；插件派发读同一结果，这里只重置 composing 去重
         pluginEvents.onStartInput()
+        val wasPrivate = com.kingzcheung.xime.settings.IncognitoState.active
         privacy.beginEditor(attribute)
+        if (!wasPrivate && com.kingzcheung.xime.settings.IncognitoState.active) {
+            voiceRecognitionHandler.endInputSession()
+        }
         // 受限输入框判定（密码/终端/NO_SUGGESTIONS）：供英文联想等补全功能短路
         editorRestricted = EditorInfoClassifier.isRestrictedEditor(attribute)
         // 秘密输入框判定（密码/终端，不含 NO_SUGGESTIONS）：英文联想/回删替换的禁用线
@@ -7070,63 +7089,73 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     override fun onDestroy() {
-        imeSideInsetsHook.uninstall()
-        runCatching { unregisterReceiver(screenStateReceiver) }
-        if (EnterProbe.service?.get() === this) EnterProbe.service = null
-        if (com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.apply === highRefreshVote) {
-            setHighRefresh(false)
-            com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.apply = null
+        destroying = true
+        try {
+            inputReadiness.close()
+            inputStallWatchdog?.stop()
+            runtimeObserver?.stop()
+            stopVoicePillResume()
+            predictionManager.invalidatePendingPredictions()
+            mainHandler.removeCallbacksAndMessages(null)
+            if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            }
+            if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+            }
+            com.kingzcheung.xime.association.AssociationManager.flushLearning()
+            predictionManager.flushEnglishLearning()
+            serviceScope.cancel()
+            imeSideInsetsHook.uninstall()
+            runCatching { unregisterReceiver(screenStateReceiver) }
+            if (EnterProbe.service?.get() === this) EnterProbe.service = null
+            if (com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.apply === highRefreshVote) {
+                setHighRefresh(false)
+                com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.apply = null
+            }
+            if (rimeEngine.onSchemaSwitched === schemaSwitchPrefetch) rimeEngine.onSchemaSwitched = null
+            KeyboardPanelLaunch.previewVisible = false
+            if (com.kingzcheung.xime.ui.keyboard.HandwritingGlassRegion.reporter === handwritingGlassRegionReporter)
+                com.kingzcheung.xime.ui.keyboard.HandwritingGlassRegion.reporter = null
+            if (com.kingzcheung.xime.ui.keyboard.CursorLineMetrics.requester === cursorLineRequester)
+                com.kingzcheung.xime.ui.keyboard.CursorLineMetrics.requester = null
+            deferGlassBlurUntilHidden = false
+            glassBlurWindows.values.forEach { it.dispose() }
+            glassBlurWindows.clear()
+            glassSurfaceBounds.clear()
+            glassSurfaceOrigins.clear()
+            hardwareInputManager.unregisterInputDeviceListener(hardwareInputListener)
+            sharedPrefsListener?.let {
+                SettingsPreferences.getPrefsPublic(this).unregisterOnSharedPreferenceChangeListener(it)
+            }
+            RimeEngine.setDeploymentCallback { _, _ -> }
+            if (com.kingzcheung.xime.clipboard.sync.ClipboardRelayChannel.onEnabledStateChanged === clipboardRelayStateListener) {
+                com.kingzcheung.xime.clipboard.sync.ClipboardRelayChannel.onEnabledStateChanged = null
+            }
+            stopClipboardSync()
+            if (::clipboardManager.isInitialized) {
+                clipboardManager.release()
+            }
+            if (t9ControllerCreated) {
+                t9Controller.close()
+            }
+            _viewModelStore.clear()
+            feedbackManager.release()
+            // The Rime engine is process-wide (the Application prepares it too). Keep it resident: the system
+            // recreates this service when another keyboard was used in between, and destroying the engine here
+            // made the next keyboard open reload every dictionary behind "正在加载词库".
+            AssociationManager.release()
+            voiceRecognitionHandler.release()
+            com.kingzcheung.xime.handwriting.HandwritingEngine.release()
+            ExtensionManager.release()
+        } finally {
+            mainHandler.removeCallbacksAndMessages(null)
+            try {
+                keyProcessingDispatcher.close()
+            } finally {
+                super.onDestroy()
+            }
         }
-        if (rimeEngine.onSchemaSwitched === schemaSwitchPrefetch) rimeEngine.onSchemaSwitched = null
-        KeyboardPanelLaunch.previewVisible = false
-        if (com.kingzcheung.xime.ui.keyboard.HandwritingGlassRegion.reporter === handwritingGlassRegionReporter)
-            com.kingzcheung.xime.ui.keyboard.HandwritingGlassRegion.reporter = null
-        if (com.kingzcheung.xime.ui.keyboard.CursorLineMetrics.requester === cursorLineRequester)
-            com.kingzcheung.xime.ui.keyboard.CursorLineMetrics.requester = null
-        mainHandler.removeCallbacks(hideGlassBlurWindows)
-        deferGlassBlurUntilHidden = false
-        mainHandler.removeCallbacks(releaseHandwritingWhileHidden)
-        glassBlurWindows.values.forEach { it.dispose() }
-        glassBlurWindows.clear()
-        glassSurfaceBounds.clear()
-        glassSurfaceOrigins.clear()
-        hardwareInputManager.unregisterInputDeviceListener(hardwareInputListener)
-        inputStallWatchdog?.stop()
-        com.kingzcheung.xime.association.AssociationManager.flushLearning()
-        com.kingzcheung.xime.settings.EnglishWordMemory.flush(com.kingzcheung.xime.settings.SchemaManager.getRimeDir(this))
-        runtimeObserver?.stop()
-        stopVoicePillResume()
-        inputReadiness.close()
-        serviceScope.cancel()
-        super.onDestroy()
-        sharedPrefsListener?.let {
-            SettingsPreferences.getPrefsPublic(this).unregisterOnSharedPreferenceChangeListener(it)
-        }
-        RimeEngine.setDeploymentCallback { _, _ -> }
-        if (com.kingzcheung.xime.clipboard.sync.ClipboardRelayChannel.onEnabledStateChanged === clipboardRelayStateListener) {
-            com.kingzcheung.xime.clipboard.sync.ClipboardRelayChannel.onEnabledStateChanged = null
-        }
-        stopClipboardSync()
-        if (::clipboardManager.isInitialized) {
-            clipboardManager.release()
-        }
-        if (t9ControllerCreated) {
-            t9Controller.close()
-        }
-        _viewModelStore.clear()
-        feedbackManager.release()
-        // The Rime engine is process-wide (the Application prepares it too). Keep it resident: the system
-        // recreates this service when another keyboard was used in between, and destroying the engine here
-        // made the next keyboard open reload every dictionary behind "正在加载词库".
-        AssociationManager.release()
-        voiceRecognitionHandler.release()
-        com.kingzcheung.xime.handwriting.HandwritingEngine.release()
-        ExtensionManager.release()
-        com.kingzcheung.xime.association.NativeOnnxEngine.releaseSharedEnv()
-        keyProcessingDispatcher.close()
-        mainHandler.removeCallbacks(quietHiddenKeyboard)
-        if (!hiddenQuiet) lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
     }
     
     internal fun hideKeyboard() {

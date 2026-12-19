@@ -171,7 +171,7 @@ class DocumentClearTest {
         assertTrue(field.connection.restoreDocument(cleared, 100))
         assertEquals(before + "选中" + after, field.text)
         assertEquals(before.length, field.start); assertEquals(before.length + 2, field.end)
-        assertFalse(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences().clearBeforeCursorOnly)
+        assertTrue(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences().clearBeforeCursorOnly)
     }
 
     /** 10-31：打字中清空默认只清拼音（原行为）；开了「打字中清空整个输入框」拼音和输入框一起清；空闲时总是清输入框。 */

@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import com.kingzcheung.xime.speech.AsrMemoryPressure
 import com.kingzcheung.xime.speech.AsrModelManager
+import com.kingzcheung.xime.speech.AsrSessionOptions
 import com.kingzcheung.xime.speech.LocalSpeechSession
 import com.kingzcheung.xime.speech.CaptionDictationArbiter
 import com.kingzcheung.xime.speech.ResidentSpeechSessionOwner
@@ -134,31 +135,88 @@ class AsrInferenceService : Service() {
 
     private val binder = object : IInferenceAsrService.Stub() {
         override fun startAsr(modelId: String, callback: IInferenceAsrCallback): Boolean =
-            startSession(modelId, null, callback)
+            startSession(
+                modelId,
+                null,
+                callback,
+                AsrSessionOptions(
+                    privateSession = true,
+                    correctionRules = "",
+                    saveTuningAudio = false,
+                    wholeSentenceFinal = wholeSentenceFinal,
+                ),
+            )
         override fun startAsrForLanguage(modelId: String, languageId: String, callback: IInferenceAsrCallback): Boolean {
             val language = InputLanguage.fromId(languageId)
             if (language == null || language == InputLanguage.UNSPECIFIED) {
                 callback.onError("当前方案未标注可用的语音语言")
                 return false
             }
-            return startSession(modelId, language, callback)
+            return startSession(
+                modelId,
+                language,
+                callback,
+                AsrSessionOptions(
+                    privateSession = true,
+                    correctionRules = "",
+                    saveTuningAudio = false,
+                    wholeSentenceFinal = wholeSentenceFinal,
+                ),
+            )
         }
-        private fun startSession(modelId: String, language: InputLanguage?, callback: IInferenceAsrCallback): Boolean {
+        override fun startAsrWithOptions(
+            modelId: String,
+            languageId: String,
+            privateSession: Boolean,
+            correctionRules: String,
+            saveTuningAudio: Boolean,
+            wholeSentenceFinal: Boolean,
+            callback: IInferenceAsrCallback,
+        ): Boolean {
+            val language = if (languageId.isEmpty()) {
+                null
+            } else {
+                val parsed = InputLanguage.fromId(languageId)
+                if (parsed == null || parsed == InputLanguage.UNSPECIFIED) {
+                    callback.onError("当前方案未标注可用的语音语言")
+                    return false
+                }
+                parsed
+            }
+            val options = AsrSessionOptions(
+                privateSession = privateSession,
+                correctionRules = if (privateSession) "" else correctionRules,
+                saveTuningAudio = saveTuningAudio && !privateSession,
+                wholeSentenceFinal = wholeSentenceFinal,
+            )
+            return startSession(modelId, language, callback, options)
+        }
+        private fun startSession(
+            modelId: String,
+            language: InputLanguage?,
+            callback: IInferenceAsrCallback,
+            options: AsrSessionOptions,
+        ): Boolean {
             arbiter.dictationStarting()?.let { yielded ->
                 captionGeneration.incrementAndGet()
                 sessions.cancel(yielded.asBinder())
                 try { yielded.onHold(true) } catch (_: Exception) { }
             }
-            try { return startDictation(modelId, language, callback) }
+            try { return startDictation(modelId, language, callback, options) }
             finally { arbiter.dictationStartDone(); resumeHeldCaption() }
         }
-        private fun startDictation(modelId: String, language: InputLanguage?, callback: IInferenceAsrCallback): Boolean {
+        private fun startDictation(
+            modelId: String,
+            language: InputLanguage?,
+            callback: IInferenceAsrCallback,
+            options: AsrSessionOptions,
+        ): Boolean {
             cancelIdleRelease()
             val token = generation.incrementAndGet()
             val startedAt = SystemClock.elapsedRealtime()
             var constructed = false
             var modelLoadMs = 0L
-            recorders.remove(callback.asBinder())?.close("replaced", "")
+            recorders.remove(callback.asBinder())?.discard()
             return try {
                 val manager = AsrModelManager(this@AsrInferenceService)
                 val chosen = manager.selection(modelId, language)
@@ -166,10 +224,10 @@ class AsrInferenceService : Service() {
                 check(SherpaLibrary.available(this@AsrInferenceService)) { SherpaLibrary.MISSING }
                 // 整句定稿只用于中文（规则见 SpeechModelSelection.wholeSentenceApplies，设置页同一条）：
                 // X-ASR 已下载时用它定稿（代替 SenseVoice），没下载照旧用 SenseVoice。
-                val wholeSentence = wholeSentenceFinal &&
+                val wholeSentence = options.wholeSentenceFinal &&
                     SpeechModelSelection.wholeSentenceApplies(chosen.mode, chosen.recognitionLanguage == "zh")
                 val selection = if (wholeSentence) manager.wholeSentenceFinalizer(chosen) else chosen
-                val recorder = if (saveTuningAudio) SpeechTuningRecorder(
+                val recorder = if (options.saveTuningAudio && !options.privateSession) SpeechTuningRecorder(
                     java.io.File(getExternalFilesDir(null) ?: filesDir, "speech_tuning"), mapOf(
                         "mode" to selection.mode, "language" to (language?.id ?: ""),
                         "device" to com.kingzcheung.xime.platform.AndroidPlatform.deviceLabel,
@@ -179,11 +237,17 @@ class AsrInferenceService : Service() {
                     )).also { recorders[callback.asBinder()] = it } else null
                 val selectedAt = SystemClock.elapsedRealtime()
                 val firstText = java.util.concurrent.atomic.AtomicBoolean(false)
-                val ready = sessions.start(selection.key,
+                val rulesDigest = if (options.privateSession) "private" else {
+                    val md = java.security.MessageDigest.getInstance("SHA-256")
+                    md.digest(options.correctionRules.toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it) }
+                }
+                val engineKey = "${selection.key}|dictation|${options.privateSession}|$rulesDigest"
+                val ready = sessions.start(engineKey,
                     createEngine = {
                         constructed = true
                         val loadingAt = SystemClock.elapsedRealtime()
-                        try { SherpaSpeechEngine(this@AsrInferenceService, selection) }
+                        try { SherpaSpeechEngine(this@AsrInferenceService, selection, options) }
                         finally { modelLoadMs = SystemClock.elapsedRealtime() - loadingAt }
                     },
                     createSession = { engine -> LocalSpeechSession(engine,
@@ -202,7 +266,7 @@ class AsrInferenceService : Service() {
                         wholeSentence = wholeSentence,
                         // 中文流式 + 二次校正：即使未安装九键词组模型，也启用首遍个人专名、英文术语与截短保护。
                         gate = if (selection.first != null && selection.secondDir != null && selection.recognitionLanguage == "zh")
-                            com.kingzcheung.xime.speech.SecondPassGate.forContext(this@AsrInferenceService) else null) },
+                            com.kingzcheung.xime.speech.SecondPassGate.forContext(this@AsrInferenceService, options) else null) },
                     owner = callback.asBinder(), isActive = { generation.get() == token })
                 val readyAt = SystemClock.elapsedRealtime()
                 val modelState = if (constructed) "loaded" else if (ready) "resident" else "superseded"
@@ -246,7 +310,7 @@ class AsrInferenceService : Service() {
             FileLogger.d("AsrInferenceService", "cancel generation=${generation.get()} idle=${sessions.isIdle}")
             val token = generation.get()
             if (sessions.cancel(session)) generation.compareAndSet(token, token + 1)
-            recorders.remove(session)?.close("cancel", "")
+            recorders.remove(session)?.discard()
             scheduleRelease()
             resumeHeldCaption()
         }
@@ -350,8 +414,8 @@ class AsrInferenceService : Service() {
                     }
                 }
                 val startedAt = SystemClock.elapsedRealtime()
-                val ready = sessions.start(selection.key,
-                    createEngine = { SherpaSpeechEngine(this@AsrInferenceService, selection) },
+                val ready = sessions.start("${selection.key}|caption",
+                    createEngine = { SherpaSpeechEngine(this@AsrInferenceService, selection, AsrSessionOptions.PRIVATE_DEFAULT) },
                     createSession = { engine -> CaptionSpeechSession(engine, tracker, tracker?.let { embeddingSource }, listener) },
                     owner = owner, isActive = { captionGeneration.get() == token })
                 FileLogger.i("AsrInferenceService", "caption start ready=$ready speaker=${tracker != null} totalMs=${SystemClock.elapsedRealtime() - startedAt}")

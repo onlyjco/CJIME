@@ -20,6 +20,7 @@ class PluginAsrBackendAdapter(
     private val localFallback: () -> AsrBackend? = { null },
     private val hasLocalFallback: () -> Boolean = { false },
     private val onNotice: (String) -> Unit = {},
+    private val onFallbackStarted: (Long) -> Unit = {},
 ) : AsrBackend {
 
     override val name: String = pluginName
@@ -42,6 +43,7 @@ class PluginAsrBackendAdapter(
     private val fallbackLock = Any()
     private var language = InputLanguage.CHINESE
     @Volatile private var sessionActive = false
+    @Volatile private var sessionGen = 0L
     @Volatile private var stopping = false
     @Volatile private var midSessionFailure: String? = null
     @Volatile private var stopFailure: String? = null
@@ -66,7 +68,7 @@ class PluginAsrBackendAdapter(
         }
 
         override fun onError(message: String) {
-            val asyncFallbackPcm: ByteArray? = synchronized(fallbackLock) {
+            val asyncFallback: Triple<Long, InputLanguage, ByteArray>? = synchronized(fallbackLock) {
                 if (stopping) {
                     stopFailure = message
                     suppressNextErrorState = true
@@ -75,7 +77,7 @@ class PluginAsrBackendAdapter(
                 if (awaitingAsyncFinal) {
                     awaitingAsyncFinal = false
                     suppressNextErrorState = true
-                    takeAudioLocked()
+                    Triple(sessionGen, language, takeAudioLocked())
                 } else if (sessionActive && !finalDelivered && hasLocalFallback()) {
                     // 流式插件在录音中途断网/连不上（如豆包 DNS 失败）：不打断当前说话，
                     // 继续把录音留在本地缓存里，松手收尾时无缝交给本地离线模型补识别。
@@ -86,8 +88,8 @@ class PluginAsrBackendAdapter(
                     null
                 }
             }
-            if (asyncFallbackPcm != null) {
-                fallbackOrReportError(message, asyncFallbackPcm)
+            if (asyncFallback != null) {
+                fallbackOrReportError(asyncFallback.first, asyncFallback.second, message, asyncFallback.third)
                 return
             }
             errorCallback?.invoke(message)
@@ -179,39 +181,57 @@ class PluginAsrBackendAdapter(
         } finally {
             synchronized(fallbackLock) { stopping = false }
         }
-        val (failure, pcm) = synchronized(fallbackLock) {
+        val outcome = synchronized(fallbackLock) {
             val fail = stopFailure ?: midSessionFailure
             stopFailure = null
             midSessionFailure = null
             when {
-                fail != null -> fail to takeAudioLocked()
-                capabilities.isBatch || finalDelivered -> null to takeAudioLocked()
+                fail != null -> StopOutcome(sessionGen, language, fail, takeAudioLocked())
+                capabilities.isBatch || finalDelivered -> StopOutcome(sessionGen, language, null, takeAudioLocked())
                 else -> {
                     // 流式插件的 stop() 非阻塞返回，真正结果或断连错误会异步到达：保留本段音频等待收尾。
                     awaitingAsyncFinal = true
-                    null to ByteArray(0)
+                    StopOutcome(sessionGen, language, null, ByteArray(0))
                 }
             }
         }
-        if (failure == null) return
-        fallbackOrReportError(failure, pcm)
+        val failure = outcome.failure ?: return
+        fallbackOrReportError(outcome.gen, outcome.language, failure, outcome.pcm)
     }
 
-    private fun fallbackOrReportError(failure: String, pcm: ByteArray) {
-        when (val fallback = runLocalSpeechFallback(pcm, language, localFallback)) {
+    private fun fallbackOrReportError(
+        gen: Long,
+        sessionLanguage: InputLanguage,
+        failure: String,
+        pcm: ByteArray,
+    ) {
+        val resultCb = resultCallback
+        val stateCb = stateCallback
+        val errorCb = errorCallback
+        val fallback = runLocalSpeechFallback(pcm, sessionLanguage, localFallback) { budgetMs ->
+            val active = synchronized(fallbackLock) { gen == sessionGen }
+            if (active) onFallbackStarted(budgetMs)
+        }
+        synchronized(fallbackLock) {
+            if (gen != sessionGen) return
+        }
+        when (fallback) {
             is LocalFallbackResult.Recognized -> {
-                keepsPunctuation = false
-                resultCallback?.invoke(fallback.text)
-                stateCallback?.invoke(RecognitionState.IDLE)
+                synchronized(fallbackLock) {
+                    if (gen != sessionGen) return
+                    keepsPunctuation = fallback.keepsPunctuation
+                }
+                resultCb?.invoke(fallback.text)
+                stateCb?.invoke(RecognitionState.IDLE)
                 onNotice("$pluginName 没识别出来（$failure），这次已改用本地模型")
             }
             LocalFallbackResult.SilentEmpty -> {
                 // 本地模型也未检测到任何有效人声（如误触秒松静音）：静默结束，不再误报“已改用本地模型”。
-                stateCallback?.invoke(RecognitionState.IDLE)
+                stateCb?.invoke(RecognitionState.IDLE)
             }
             LocalFallbackResult.Unavailable -> {
-                errorCallback?.invoke("$pluginName：$failure；本地模型也没能识别")
-                stateCallback?.invoke(RecognitionState.ERROR)
+                errorCb?.invoke("$pluginName：$failure；本地模型也没能识别")
+                stateCb?.invoke(RecognitionState.ERROR)
             }
         }
     }
@@ -230,6 +250,7 @@ class PluginAsrBackendAdapter(
 
     private fun resetSessionState() {
         synchronized(fallbackLock) {
+            sessionGen++
             sessionActive = false
             stopFailure = null
             midSessionFailure = null
@@ -253,6 +274,13 @@ class PluginAsrBackendAdapter(
         AsrPluginState.PROCESSING -> RecognitionState.PROCESSING
         AsrPluginState.ERROR -> RecognitionState.ERROR
     }
+
+    private class StopOutcome(
+        val gen: Long,
+        val language: InputLanguage,
+        val failure: String?,
+        val pcm: ByteArray,
+    )
 
     private companion object {
         const val BATCH_FINISH_TIMEOUT_MS = 30_000L

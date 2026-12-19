@@ -4,8 +4,8 @@ import com.kingzcheung.xime.speech.cleanSpeechText
 import com.kingzcheung.xime.settings.InputLanguage
 
 private val dictatedPunctuation = Regex(" *(逗号|句号|问号|感叹号|叹号|顿号|冒号|分号|另起一行|换行) *")
-/** With model marks kept, a dictated mark replaces the marks the model put right next to it. */
-private val dictatedWithMarks = Regex("[，。？！、；：]*\\s*(逗号|句号|问号|感叹号|叹号|顿号|冒号|分号|另起一行|换行)\\s*[，。？！、；：]*")
+/** With model marks kept, a dictated mark replaces adjacent CJK or ASCII model marks. */
+private val dictatedWithMarks = Regex("[，。？！、；：,.;:?!]*\\s*(逗号|句号|问号|感叹号|叹号|顿号|冒号|分号|另起一行|换行)\\s*[，。？！、；：,.;:?!]*")
 
 /** 前文紧跟这些元语言表达时，说明用户在谈论标点/换行本身，不做口令替换。 */
 private val metaPrefixPhrases = listOf(
@@ -22,9 +22,9 @@ private fun shouldSkipDictatedCommand(text: String, match: MatchResult): Boolean
     val cmdEnd = (match.groups[1]?.range?.last ?: match.range.last) + 1
     // 跳过命令前紧挨着的空白和标点，看前文真实字符（防止"把那个，逗号，删掉"绕过判断）。
     var p = cmdStart - 1
-    while (p >= 0 && (text[p] == ' ' || text[p] in "，。？！、；：")) p--
+    while (p >= 0 && (text[p] == ' ' || text[p] in "，。？！、；：,.;:?!")) p--
     var n = cmdEnd
-    while (n < text.length && (text[n] == ' ' || text[n] in "，。？！、；：")) n++
+    while (n < text.length && (text[n] == ' ' || text[n] in "，。？！、；：,.;:?!")) n++
     if (n < text.length && text[n] in metaSuffixChars) return true
     if (p >= 0) {
         if (text[p] in metaPrefixSingle) return true

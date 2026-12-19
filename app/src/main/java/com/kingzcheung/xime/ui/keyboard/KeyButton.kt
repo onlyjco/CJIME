@@ -1064,9 +1064,17 @@ fun SwipeableKeyButton(
                     )
                     // 笔画键 一丨丿丶乛 按同一线宽自己画，不随手机字体变细、粗细不一（见 [keycapStrokeLabel]）。
                     val strokeLabel = keycapStrokeLabel(mainLabel)
-                    val mainTextModifier = Modifier.fillMaxWidth().offset(y = if (dpCornerLayout != null) dpCornerLayout.letterOffsetDp.dp
-                        else if (dpHidesCorners && hintsVisible) doublePinyinUniformLetterOffsetDp(effectiveSwipeFontSize.value, density.fontScale).dp
-                        else if (hintsVisible && !upCornerLabel.isNullOrEmpty() && downCornerLabel.isNullOrEmpty() && keyHeight >= 40.dp) 2.dp else 0.dp)
+                    val baseMainOffsetYDp = when {
+                        dpCornerLayout != null -> dpCornerLayout.letterOffsetDp
+                        dpHidesCorners && hintsVisible -> doublePinyinUniformLetterOffsetDp(effectiveSwipeFontSize.value, density.fontScale)
+                        hintsVisible && !upCornerLabel.isNullOrEmpty() && downCornerLabel.isNullOrEmpty() && keyHeight >= 40.dp -> 2f
+                        else -> 0f
+                    }
+                    val isLetterMainKey = badgeText == null && (letterGroup ?: text).let { g ->
+                        g.isNotEmpty() && g.length <= 3 && g.all(com.kingzcheung.xime.settings.LetterLanguage::isKeyLetter)
+                    }
+                    val userMainOffsetYDp = if (isLetterMainKey) (studioTypo.keyTextOffsetYDp ?: 0f) else 0f
+                    val mainTextModifier = Modifier.fillMaxWidth().offset(y = (baseMainOffsetYDp + userMainOffsetYDp).dp)
                         // 和角标一起显示：字母框固定为 1.2 倍字号高、居中、超出裁掉，备用字体（全角分号等）不会伸进上下层。
                         .then(if (dpCornerLayout != null) Modifier
                             .height((dpCornerLayout.letterSp * 1.2f * density.fontScale).dp)

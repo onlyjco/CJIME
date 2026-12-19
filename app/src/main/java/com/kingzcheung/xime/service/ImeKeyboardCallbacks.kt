@@ -546,6 +546,7 @@ internal fun rememberImeKeyboardCallbacks(
                         service.beginSpaceVoiceHold()
                         service.beginVoiceSessionTracking()
                         service.feedbackManager.playKeySound("voice_start")
+                        service.feedbackManager.hapticFeedback(view, longPress = true)
                         TerminalEditor.voiceActive = true
                         service.uiState.value = service.uiState.value.copy(
                             isVoiceMode = true,

@@ -76,11 +76,11 @@ object SettingsPreferences {
 
     /**
      * 标点上屏首选：中文打字中点逗号、句号这类断句标点时，先上屏首选候选再接标点（nihao 点逗号得到「你好，」）。
-     * 默认关：关着时照旧先上屏打的字母（Gboard 规则，用户 10-24），这是别的用户要的选项（11-02）。
+     * 默认开（用户决定 CJIME 沿用搜狗等国内输入法习惯）；关着时先上屏打的字母（Gboard 规则）。
      */
     const val KEY_PUNCTUATION_COMMITS_CANDIDATE = "punctuation_commits_candidate"
     fun isPunctuationCommitsCandidateEnabled(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_PUNCTUATION_COMMITS_CANDIDATE, false)
+        getPrefs(context).getBoolean(KEY_PUNCTUATION_COMMITS_CANDIDATE, true)
     fun setPunctuationCommitsCandidateEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_PUNCTUATION_COMMITS_CANDIDATE, enabled).apply()
     }

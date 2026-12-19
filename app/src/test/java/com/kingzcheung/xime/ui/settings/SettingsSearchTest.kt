@@ -325,4 +325,22 @@ class SettingsSearchTest {
         assertTrue("隐藏语言键" in titles("语言切换键"))
         assertTrue("功能亮点" in titles("新手引导"))
     }
+
+    @Test fun splitSearchEntriesRouteToExactTargets() {
+        val row2Qwerty = SettingsSearchIndex.single { it.title == "26 键第二排两侧留白" }
+        val row2Fourteen = SettingsSearchIndex.single { it.title == "14 键第二排两侧留白" }
+        val row2Custom = SettingsSearchIndex.single { it.title == "自定义布局第二排两侧留白" }
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:qwerty"), row2Qwerty.target)
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:14"), row2Fourteen.target)
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:custom"), row2Custom.target)
+        assertEquals("第二排两侧留白", row2Qwerty.anchor)
+        assertEquals("第二排两侧留白", row2Fourteen.anchor)
+        assertEquals("第二排两侧留白", row2Custom.anchor)
+
+        val symbolLabel = SettingsSearchIndex.single { it.title == "自定义符号键文字" }
+        val numberLabel = SettingsSearchIndex.single { it.title == "自定义数字键文字" }
+        assertEquals("自定义符号键文字", symbolLabel.anchor)
+        assertEquals("自定义数字键文字", numberLabel.anchor)
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:qwerty"), numberLabel.target)
+    }
 }

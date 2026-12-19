@@ -22,8 +22,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -118,13 +120,14 @@ object AppUpdater {
                 }
                 val name = assetObj.optString("name")
                 val url = assetObj.optString("url")
-                if (name.isNotBlank() && url.isNotBlank()) {
+                if (name.isNotBlank() && AppUpdateCatalog.isValidAssetDownloadUrl(url, tag, name)) {
                     AppReleaseAsset(
                         name = name,
                         url = url,
                         sizeBytes = assetObj.optLong("sizeBytes", 0L),
                         sha256 = assetObj.optString("sha256").takeIf { it.isNotBlank() },
-                        mirrors = mirrors,
+                        // 旧缓存不再信任第三方镜像地址，统一只认本仓库 GitHub Release 下载链接。
+                        mirrors = mirrors.filter { AppUpdateCatalog.isValidAssetDownloadUrl(it, tag, name) },
                     )
                 } else null
             } else null
@@ -173,6 +176,45 @@ object AppUpdater {
         .readTimeout(120, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    // APK 下载单独关闭自动跳转，逐跳校验 HTTPS 与 GitHub 官方资产域名。
+    private val assetClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    private val allowedAssetRedirectHosts = setOf(
+        "github.com",
+        "release-assets.githubusercontent.com",
+    )
+
+    private fun executeAssetRequest(
+        initialUrl: String,
+        tag: String,
+        name: String,
+        buildRequest: (okhttp3.HttpUrl) -> Request,
+    ): Response {
+        if (!AppUpdateCatalog.isValidAssetDownloadUrl(initialUrl, tag, name)) {
+            throw IOException("拒绝从非官方地址下载安装包")
+        }
+        var currentUrl = initialUrl.toHttpUrlOrNull() ?: throw IOException("下载地址无效")
+        repeat(6) { hop ->
+            val response = assetClient.newCall(buildRequest(currentUrl)).execute()
+            if (response.code !in setOf(301, 302, 303, 307, 308)) return response
+            val location = response.header("Location")
+            response.close()
+            if (location.isNullOrBlank() || hop == 5) throw IOException("下载重定向异常")
+            val nextUrl = currentUrl.resolve(location) ?: throw IOException("下载重定向地址无效")
+            val validRedirect = nextUrl.isHttps &&
+                nextUrl.port == 443 &&
+                nextUrl.username.isEmpty() &&
+                nextUrl.password.isEmpty() &&
+                nextUrl.host.lowercase() in allowedAssetRedirectHosts
+            if (!validRedirect) throw IOException("拒绝跳转到非官方下载域名")
+            currentUrl = nextUrl
+        }
+        throw IOException("下载重定向次数过多")
+    }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -332,7 +374,7 @@ object AppUpdater {
         val notes = fetchReleaseNotesFromWebPage(release.pageUrl)
         val withNotes = if (notes.isNotBlank()) release.copy(releaseNotes = notes) else release
         val asset = withNotes.asset ?: return withNotes
-        val exactSize = fetchAssetContentLength(asset.url)
+        val exactSize = fetchAssetContentLength(withNotes.tag, asset.name, asset.url)
         return if (exactSize > 0L) withNotes.copy(asset = asset.copy(sizeBytes = exactSize)) else withNotes
     }
 
@@ -373,13 +415,14 @@ object AppUpdater {
         return AppUpdateCatalog.latestAndroidTagFromReleasesHtml(listHtml)
     }
 
-    private fun fetchAssetContentLength(url: String): Long = runCatching {
-        val req = Request.Builder()
-            .url(url)
-            .head()
-            .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
-            .build()
-        client.newCall(req).execute().use { response ->
+    private fun fetchAssetContentLength(tag: String, name: String, url: String): Long = runCatching {
+        executeAssetRequest(url, tag, name) { target ->
+            Request.Builder()
+                .url(target)
+                .head()
+                .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
+                .build()
+        }.use { response ->
             if (!response.isSuccessful) 0L
             else response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L } ?: 0L
         }
@@ -466,9 +509,11 @@ object AppUpdater {
 
     private suspend fun fetchApk(release: AppRelease, asset: AppReleaseAsset, url: String, partial: File) {
         val offset = if (partial.isFile) partial.length() else 0L
-        val builder = Request.Builder().url(url).header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
-        if (offset > 0) builder.header("Range", "bytes=$offset-")
-        client.newCall(builder.build()).execute().use { response ->
+        executeAssetRequest(url, release.tag, asset.name) { target ->
+            val builder = Request.Builder().url(target).header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
+            if (offset > 0) builder.header("Range", "bytes=$offset-")
+            builder.build()
+        }.use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             // 服务器不认续传时从头下。
             val append = offset > 0 && response.code == 206

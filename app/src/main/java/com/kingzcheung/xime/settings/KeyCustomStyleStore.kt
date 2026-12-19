@@ -77,6 +77,8 @@ data class StudioTypographyConfig(
     val keyTextScale: Float? = null,
     /** 按键主字字重（100..900，步进 100，字母/数字/符号键盘）。 */
     val keyTextWeight: Int? = null,
+    /** 字母键盘按键主字垂直偏移（dp，-12f..12f，负值上移、正值下移；九键/笔画不生效）。 */
+    val keyTextOffsetYDp: Float? = null,
     /** 按键角标 / 上滑副字大小倍率（0.70f..1.60f，字母/数字/符号键盘）。 */
     val keySubTextScale: Float? = null,
     /** 按键角标 / 上滑副字字重（100..900，字母/数字/符号键盘）。 */
@@ -115,6 +117,7 @@ data class StudioTypographyConfig(
     val isEmpty: Boolean
         get() = keyTextScale == null &&
             keyTextWeight == null &&
+            keyTextOffsetYDp == null &&
             keySubTextScale == null &&
             keySubTextWeight == null &&
             t9KeyTextScale == null &&
@@ -139,6 +142,7 @@ data class StudioTypographyConfig(
     fun forNineGrid(): StudioTypographyConfig = copy(
         keyTextScale = t9KeyTextScale,
         keyTextWeight = t9KeyTextWeight,
+        keyTextOffsetYDp = null,
         keySubTextScale = t9KeySubTextScale,
         keySubTextWeight = t9KeySubTextWeight,
     )
@@ -167,6 +171,8 @@ data class StudioTypographyConfig(
         const val MAX_SUB_TEXT_SCALE = 1.60f
         const val MIN_WEIGHT = 100
         const val MAX_WEIGHT = 900
+        const val MIN_OFFSET_Y_DP = -12f
+        const val MAX_OFFSET_Y_DP = 12f
     }
 }
 
@@ -543,6 +549,13 @@ data class StudioStickerItem(
     }
 }
 
+data class Row2GapOverride(
+    val left: String? = null,
+    val right: String? = null,
+) {
+    val isEmpty: Boolean get() = left == null && right == null
+}
+
 /**
  * 独立隔离的单键样式与几何自定义配置。
  *
@@ -593,6 +606,10 @@ data class KeyCustomStyleConfig(
     val customDeleteLabel: String? = null,
     /** 是否显示删除键上的退格图标（默认 true）。 */
     val showDeleteIcon: Boolean = true,
+    /** 自定义符号切换键文字（非空时替代默认「!@#」）。 */
+    val customSymbolLabel: String? = null,
+    /** 自定义数字切换键文字（非空时替代默认「123」）。 */
+    val customNumberLabel: String? = null,
     /** 按键上方角标水平对齐："start" / "center" / "end"（null 默认靠右 end）。 */
     val upCornerAlign: String? = null,
     /** 按键下方角标水平对齐："start" / "center" / "end"（null 默认靠左 start）。 */
@@ -601,6 +618,8 @@ data class KeyCustomStyleConfig(
     val row2LeftGapMode: String? = null,
     /** 标准 26 键第二排右侧（L 键右）留白填充模式：null=保留留白，"neighbor"=延伸邻键填满，"stretch"=整排均分填满。 */
     val row2RightGapMode: String? = null,
+    /** 按布局作用域隔离的第二排留白覆盖（"k14" / "custom"）；未覆盖时 k14 保持留白，custom 仅 9 单字母键回退全局。 */
+    val scopedRow2Gaps: Map<String, Row2GapOverride> = emptyMap(),
     /** 运行时布局几何作用域（不落盘）：null=26 键默认，"custom"/"k14"/"t9"/"number"/"stroke" 各自隔离。 */
     val geometryScope: String? = null,
 ) {
@@ -625,10 +644,13 @@ data class KeyCustomStyleConfig(
             !showSpaceIcon ||
             !customDeleteLabel.isNullOrEmpty() ||
             !showDeleteIcon ||
+            !customSymbolLabel.isNullOrEmpty() ||
+            !customNumberLabel.isNullOrEmpty() ||
             upCornerAlign != null ||
             downCornerAlign != null ||
             row2LeftGapMode != null ||
-            row2RightGapMode != null
+            row2RightGapMode != null ||
+            scopedRow2Gaps.isNotEmpty()
 
     /** 只有总开关开启且确实存在至少一项覆盖时才介入生产渲染。 */
     val isActive: Boolean get() = enabled && hasAnyOverride
@@ -666,6 +688,22 @@ data class KeyCustomStyleConfig(
         showDeleteIcon = showIcon,
     )
 
+    fun withSymbolLabel(label: String?): KeyCustomStyleConfig = copy(
+        enabled = true,
+        customSymbolLabel = label?.takeCodePoints(12)?.takeIf { it.isNotEmpty() },
+    )
+
+    fun withNumberLabel(label: String?): KeyCustomStyleConfig = copy(
+        enabled = true,
+        customNumberLabel = label?.takeCodePoints(12)?.takeIf { it.isNotEmpty() },
+    )
+
+    fun resolvedSymbolLabel(defaultLabel: String = "!@#"): String =
+        if (isActive) customSymbolLabel?.takeIf { it.isNotEmpty() } ?: defaultLabel else defaultLabel
+
+    fun resolvedNumberLabel(defaultLabel: String = "123"): String =
+        if (isActive) customNumberLabel?.takeIf { it.isNotEmpty() } ?: defaultLabel else defaultLabel
+
     fun withCornerAlign(
         up: String? = upCornerAlign,
         down: String? = downCornerAlign,
@@ -675,23 +713,72 @@ data class KeyCustomStyleConfig(
         return copy(enabled = true, upCornerAlign = normUp, downCornerAlign = normDown)
     }
 
-    fun effectiveRow2LeftGapMode(): String =
-        if (isActive && (row2LeftGapMode == ROW2_GAP_EXTEND_NEIGHBOR || row2LeftGapMode == ROW2_GAP_STRETCH_ROW)) {
-            row2LeftGapMode
-        } else ROW2_GAP_KEEP
+    private fun normRow2Gap(value: String?, allowKeep: Boolean = false): String? =
+        value?.takeIf {
+            it == ROW2_GAP_EXTEND_NEIGHBOR ||
+                it == ROW2_GAP_STRETCH_ROW ||
+                (allowKeep && it == ROW2_GAP_KEEP)
+        }
 
-    fun effectiveRow2RightGapMode(): String =
-        if (isActive && (row2RightGapMode == ROW2_GAP_EXTEND_NEIGHBOR || row2RightGapMode == ROW2_GAP_STRETCH_ROW)) {
-            row2RightGapMode
-        } else ROW2_GAP_KEEP
+    fun effectiveRow2LeftGapMode(fallbackToGlobal: Boolean = true): String {
+        if (!isActive) return ROW2_GAP_KEEP
+        val raw = when (geometryScope) {
+            null -> row2LeftGapMode
+            SCOPE_FOURTEEN -> scopedRow2Gaps[SCOPE_FOURTEEN]?.left
+            SCOPE_CUSTOM -> scopedRow2Gaps[SCOPE_CUSTOM]?.left
+                ?: if (fallbackToGlobal) row2LeftGapMode else null
+            else -> null
+        }
+        return normRow2Gap(raw) ?: ROW2_GAP_KEEP
+    }
+
+    fun effectiveRow2RightGapMode(fallbackToGlobal: Boolean = true): String {
+        if (!isActive) return ROW2_GAP_KEEP
+        val raw = when (geometryScope) {
+            null -> row2RightGapMode
+            SCOPE_FOURTEEN -> scopedRow2Gaps[SCOPE_FOURTEEN]?.right
+            SCOPE_CUSTOM -> scopedRow2Gaps[SCOPE_CUSTOM]?.right
+                ?: if (fallbackToGlobal) row2RightGapMode else null
+            else -> null
+        }
+        return normRow2Gap(raw) ?: ROW2_GAP_KEEP
+    }
 
     fun withRow2GapMode(
-        left: String? = row2LeftGapMode,
-        right: String? = row2RightGapMode,
-    ): KeyCustomStyleConfig {
-        fun norm(v: String?): String? =
-            v?.takeIf { it == ROW2_GAP_EXTEND_NEIGHBOR || it == ROW2_GAP_STRETCH_ROW }
-        return copy(enabled = true, row2LeftGapMode = norm(left), row2RightGapMode = norm(right))
+        left: String? = null,
+        right: String? = null,
+        fallbackToGlobal: Boolean = true,
+    ): KeyCustomStyleConfig = when (geometryScope) {
+        SCOPE_FOURTEEN -> {
+            val cur = scopedRow2Gaps[SCOPE_FOURTEEN] ?: Row2GapOverride()
+            val next = Row2GapOverride(
+                left = if (left != null) normRow2Gap(left) else cur.left,
+                right = if (right != null) normRow2Gap(right) else cur.right,
+            )
+            val map = if (next.isEmpty) scopedRow2Gaps - SCOPE_FOURTEEN
+            else scopedRow2Gaps + (SCOPE_FOURTEEN to next)
+            copy(enabled = true, scopedRow2Gaps = map)
+        }
+        SCOPE_CUSTOM -> {
+            val cur = scopedRow2Gaps[SCOPE_CUSTOM] ?: Row2GapOverride()
+            fun resolve(incoming: String?, current: String?): String? {
+                if (incoming == null) return current
+                val normalized = normRow2Gap(incoming, allowKeep = fallbackToGlobal)
+                return if (normalized == ROW2_GAP_KEEP && !fallbackToGlobal) null else normalized
+            }
+            val next = Row2GapOverride(
+                left = resolve(left, cur.left),
+                right = resolve(right, cur.right),
+            )
+            val map = if (next.isEmpty) scopedRow2Gaps - SCOPE_CUSTOM
+            else scopedRow2Gaps + (SCOPE_CUSTOM to next)
+            copy(enabled = true, scopedRow2Gaps = map)
+        }
+        else -> copy(
+            enabled = true,
+            row2LeftGapMode = if (left != null) normRow2Gap(left) else row2LeftGapMode,
+            row2RightGapMode = if (right != null) normRow2Gap(right) else row2RightGapMode,
+        )
     }
 
     /** 贴边一体编码区当前生效的自定义配置。 */
@@ -805,13 +892,19 @@ data class KeyCustomStyleConfig(
             bare == "at"
     }
 
+    private fun usesNumberScopedSkin(keyId: String, scope: String?): Boolean =
+        scope == SCOPE_NUMBER && !keyId.contains(':') && keyId in NUMBER_SCOPED_SHARED_KEYS
+
     /**
      * 按布局作用域隔离跨布局会重名的单键皮肤：
-     * - 跨布局共享的功能键/数字行，以及自身已带面板命名空间的专用键（side_* / stroke_* / _symbol_* / at）统一使用裸 key；
+     * - 数字键盘（SCOPE_NUMBER）内的功能键/共享键独立按 `number:<keyId>` 存储，未覆写时回退读取全局裸键；
+     * - 其他布局共享的功能键/数字行，以及自身已带面板命名空间的专用键（side_* / stroke_* / _symbol_* / at）统一使用裸 key；
      * - 字母/合并键（26 键裸键，14 键/自建/扩展 section 各自隔离）与数字键（t9 / number 各自隔离）按 `<scope>:<keyId>` 存储。
      */
     fun scopedSkinKey(keyId: String, scope: String? = geometryScope): String {
-        if (keyId.contains(':') || isUnscopedSkinKey(keyId)) return keyId
+        if (keyId.contains(':')) return keyId
+        if (usesNumberScopedSkin(keyId, scope)) return "$SCOPE_NUMBER:$keyId"
+        if (isUnscopedSkinKey(keyId)) return keyId
         val cleanScope = scope?.trim()?.takeIf { it.isNotEmpty() } ?: return keyId
         return "$cleanScope:$keyId"
     }
@@ -915,9 +1008,14 @@ data class KeyCustomStyleConfig(
         fun normWeight(v: Int?): Int? =
             v?.coerceIn(StudioTypographyConfig.MIN_WEIGHT, StudioTypographyConfig.MAX_WEIGHT)
                 ?.let { ((it + 50) / 100) * 100 }
+        fun normOffsetY(v: Float?): Float? =
+            v?.takeIf { it.isFinite() }
+                ?.let { (it.coerceIn(StudioTypographyConfig.MIN_OFFSET_Y_DP, StudioTypographyConfig.MAX_OFFSET_Y_DP) * 2f).roundToInt() / 2f }
+                ?.takeUnless { it == 0f }
         val clean = StudioTypographyConfig(
             keyTextScale = normScale(raw.keyTextScale, StudioTypographyConfig.MAX_TEXT_SCALE),
             keyTextWeight = normWeight(raw.keyTextWeight),
+            keyTextOffsetYDp = normOffsetY(raw.keyTextOffsetYDp),
             keySubTextScale = normScale(raw.keySubTextScale, StudioTypographyConfig.MAX_SUB_TEXT_SCALE),
             keySubTextWeight = normWeight(raw.keySubTextWeight),
             t9KeyTextScale = normScale(raw.t9KeyTextScale, StudioTypographyConfig.MAX_TEXT_SCALE),
@@ -945,7 +1043,7 @@ data class KeyCustomStyleConfig(
         if (effectiveSkinDark(isDark)) darkSkins else lightSkins
 
     private fun isMergedKeyId(keyId: String?): Boolean =
-        keyId != null && keyId.length in 2..3 && keyId.all { it in 'a'..'z' || it == ';' }
+        keyId != null && keyId != "at" && keyId.length in 2..3 && keyId.all { it in 'a'..'z' || it == ';' }
 
     private fun mergedFallbackId(keyId: String?, contains: (String) -> Boolean): String? {
         if (keyId == null) return null
@@ -967,6 +1065,9 @@ data class KeyCustomStyleConfig(
     fun skinFor(keyId: String?, isDark: Boolean): KeySkinOverride? {
         if (!isActive || keyId == null) return null
         rawSkinFor(keyId, isDark)?.let { return it }
+        if (usesNumberScopedSkin(keyId, geometryScope)) {
+            skinsFor(isDark)[keyId]?.let { return it }
+        }
         if (isMergedKeyId(keyId)) {
             for (ch in keyId) {
                 rawSkinFor(ch.toString(), isDark)?.let { return it }
@@ -1193,10 +1294,19 @@ data class KeyCustomStyleConfig(
     }
 
     /**
-     * 解析该键在未设置单键覆写时实际继承到的背景色 ARGB（组批量色 > 外层外观调色板），
+     * 解析该键在未设置单键覆写时实际继承到的背景色 ARGB（数字键盘未覆写时优先回退全局同名键 > 组批量色 > 外层外观调色板），
      * 均未配置时返回 null（表示跟随主题默认）。
      */
     fun inheritedBgArgb(keyId: String?, isDark: Boolean, isFunctionKey: Boolean = false): Int? {
+        if (keyId != null && usesNumberScopedSkin(keyId, geometryScope)) {
+            skinsFor(isDark)[keyId]?.let { fallback ->
+                val rgb = fallback.bgColorArgb
+                if (rgb != null) {
+                    val a = ((fallback.bgAlpha ?: 1f).coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+                    return (a shl 24) or (rgb and 0x00FFFFFF)
+                }
+            }
+        }
         val fnKey = isFunctionKey || (keyId != null && (keyId in ALL_FUNCTION_IDS || keyId in EXTRA_FUNCTION_IDS))
         val uncataloguedKey = keyId == null || (keyId !in ALL_LETTER_IDS && keyId !in ALL_FUNCTION_IDS)
         if (uncataloguedKey) {
@@ -1217,10 +1327,13 @@ data class KeyCustomStyleConfig(
     }
 
     /**
-     * 解析该键在未设置单键覆写时实际继承到的文字/图标色 ARGB（组批量色 > 外层外观调色板），
+     * 解析该键在未设置单键覆写时实际继承到的文字/图标色 ARGB（数字键盘未覆写时优先回退全局同名键 > 组批量色 > 外层外观调色板），
      * 均未配置时返回 null（表示跟随主题默认）。
      */
     fun inheritedTextArgb(keyId: String?, isDark: Boolean, isFunctionKey: Boolean = false): Int? {
+        if (keyId != null && usesNumberScopedSkin(keyId, geometryScope)) {
+            skinsFor(isDark)[keyId]?.textColorArgb?.let { return it }
+        }
         val fnKey = isFunctionKey || (keyId != null && (keyId in ALL_FUNCTION_IDS || keyId in EXTRA_FUNCTION_IDS))
         val uncataloguedKey = keyId == null || (keyId !in ALL_LETTER_IDS && keyId !in ALL_FUNCTION_IDS)
         if (uncataloguedKey) {
@@ -1363,6 +1476,8 @@ data class KeyCustomStyleConfig(
         val ALL_NUMBER_ROW_IDS: List<String> = (1..9).map { "numrow_$it" } + "numrow_0"
         val ALL_FUNCTION_IDS: List<String> = listOf("shift", "delete", "symbol", "number", "comma", "space", "period", "language", "enter", "reset")
         val EXTRA_FUNCTION_IDS: Set<String> = setOf("back", "expand", "lock", "more")
+        /** 数字键盘支持独立覆写涂色（与 26 键等布局互不串色、未设时自动回退全局裸键）的功能/共享键。 */
+        val NUMBER_SCOPED_SHARED_KEYS: Set<String> = setOf("space", "period", "delete", "enter", "symbol", "back", "at")
         /** 实盘接收 specialKeyTextColor（功能键字/图标色）而非 keyTextColor（按键主字色）的键位集合。 */
         private val SPECIAL_TEXT_FUNCTION_IDS: Set<String> = setOf("shift", "delete", "symbol", "number", "language", "enter", "reset", "back", "expand", "lock", "more")
         const val GROUP_LETTER_SKIN_ID = "_group_letter"
@@ -1429,7 +1544,9 @@ object KeyCustomStyleStore {
 
     fun save(context: Context, config: KeyCustomStyleConfig) {
         val prefs = SettingsPreferences.getPrefsPublic(context)
-        val effective = if (!config.hasAnyOverride && !config.enabled) KeyCustomStyleConfig.EMPTY else config
+        // 剥离运行时 geometryScope 再写入全局缓存，防止九键/数字/14键等子页保存后污染 26 键默认作用域。
+        val unscoped = config.withGeometryScope(null)
+        val effective = if (!unscoped.hasAnyOverride && !unscoped.enabled) KeyCustomStyleConfig.EMPTY else unscoped
         val encoded = encode(effective)
         cachedRawJson = encoded
         cachedConfig = effective
@@ -1440,7 +1557,8 @@ object KeyCustomStyleStore {
     /** 事务型同步落盘：仅当 SharedPreferences commit() 确已写入磁盘后才更新内存缓存并返回 true。 */
     internal fun saveSync(context: Context, config: KeyCustomStyleConfig): Boolean {
         val prefs = SettingsPreferences.getPrefsPublic(context)
-        val effective = if (!config.hasAnyOverride && !config.enabled) KeyCustomStyleConfig.EMPTY else config
+        val unscoped = config.withGeometryScope(null)
+        val effective = if (!unscoped.hasAnyOverride && !unscoped.enabled) KeyCustomStyleConfig.EMPTY else unscoped
         val encoded = encode(effective)
         val committed = prefs.edit().putString(PREF_KEY, encoded).commit()
         if (committed) {
@@ -1544,10 +1662,24 @@ object KeyCustomStyleStore {
         if (!config.showSpaceIcon) root.put("showSpaceIcon", false)
         config.customDeleteLabel?.takeIf { it.isNotEmpty() }?.let { root.put("deleteLabel", it) }
         if (!config.showDeleteIcon) root.put("showDeleteIcon", false)
+        config.customSymbolLabel?.takeIf { it.isNotEmpty() }?.let { root.put("symbolLabel", it) }
+        config.customNumberLabel?.takeIf { it.isNotEmpty() }?.let { root.put("numberLabel", it) }
         config.upCornerAlign?.let { root.put("upCornerAlign", it) }
         config.downCornerAlign?.let { root.put("downCornerAlign", it) }
         config.row2LeftGapMode?.let { root.put("row2LeftGap", it) }
         config.row2RightGapMode?.let { root.put("row2RightGap", it) }
+        if (config.scopedRow2Gaps.isNotEmpty()) {
+            val scopedGaps = JSONObject()
+            config.scopedRow2Gaps.forEach { (scopeKey, gap) ->
+                if (!gap.isEmpty) {
+                    val obj = JSONObject()
+                    gap.left?.let { obj.put("left", it) }
+                    gap.right?.let { obj.put("right", it) }
+                    scopedGaps.put(scopeKey, obj)
+                }
+            }
+            if (scopedGaps.length() > 0) root.put("scopedRow2Gaps", scopedGaps)
+        }
         config.globalCornerRadiusDp?.let { root.put("globalCorner", it.toDouble()) }
         if (config.rowHeightWeights.isNotEmpty()) {
             val rows = JSONObject()
@@ -1618,6 +1750,7 @@ object KeyCustomStyleStore {
             val out = JSONObject()
             t.keyTextScale?.let { out.put("kScale", it.toDouble()) }
             t.keyTextWeight?.let { out.put("kW", it) }
+            t.keyTextOffsetYDp?.let { out.put("kOffY", it.toDouble()) }
             t.keySubTextScale?.let { out.put("sScale", it.toDouble()) }
             t.keySubTextWeight?.let { out.put("sW", it) }
             t.t9KeyTextScale?.let { out.put("t9KScale", it.toDouble()) }
@@ -1798,11 +1931,16 @@ object KeyCustomStyleStore {
                         ?.coerceIn(StudioTypographyConfig.MIN_TEXT_SCALE, max) else null
                 fun optWeight(key: String) =
                     if (obj.has(key)) obj.optInt(key).coerceIn(StudioTypographyConfig.MIN_WEIGHT, StudioTypographyConfig.MAX_WEIGHT) else null
+                fun optOffsetY(key: String) =
+                    if (obj.has(key)) obj.optDouble(key).toFloat().takeIf { it.isFinite() }
+                        ?.let { (it.coerceIn(StudioTypographyConfig.MIN_OFFSET_Y_DP, StudioTypographyConfig.MAX_OFFSET_Y_DP) * 2f).roundToInt() / 2f }
+                        ?.takeUnless { it == 0f } else null
                 fun optStr(key: String) =
                     if (obj.has(key)) obj.optString(key).trim().takeIf { it.isNotEmpty() } else null
                 return StudioTypographyConfig(
                     keyTextScale = optScale("kScale", StudioTypographyConfig.MAX_TEXT_SCALE),
                     keyTextWeight = optWeight("kW"),
+                    keyTextOffsetYDp = optOffsetY("kOffY"),
                     keySubTextScale = optScale("sScale", StudioTypographyConfig.MAX_SUB_TEXT_SCALE),
                     keySubTextWeight = optWeight("sW"),
                     t9KeyTextScale = optScale("t9KScale", StudioTypographyConfig.MAX_TEXT_SCALE),
@@ -1892,6 +2030,12 @@ object KeyCustomStyleStore {
                 root.optString("deleteLabel").take(24).takeIf { it.isNotEmpty() }
             } else null
             val showDeleteIcon = root.optBoolean("showDeleteIcon", true)
+            val customSymbolLabel = if (root.has("symbolLabel")) {
+                root.optString("symbolLabel").takeCodePoints(12).takeIf { it.isNotEmpty() }
+            } else null
+            val customNumberLabel = if (root.has("numberLabel")) {
+                root.optString("numberLabel").takeCodePoints(12).takeIf { it.isNotEmpty() }
+            } else null
             val upCornerAlign = if (root.has("upCornerAlign")) {
                 root.optString("upCornerAlign").takeIf { it in setOf("start", "center", "end") && it != "end" }
             } else null
@@ -1908,6 +2052,24 @@ object KeyCustomStyleStore {
                     it == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR || it == KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW
                 }
             } else null
+            val scopedRow2Gaps = buildMap {
+                val obj = root.optJSONObject("scopedRow2Gaps") ?: return@buildMap
+                val validValues = setOf(
+                    KeyCustomStyleConfig.ROW2_GAP_KEEP,
+                    KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR,
+                    KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW,
+                )
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val scopeKey = keys.next()
+                    if (scopeKey != KeyCustomStyleConfig.SCOPE_FOURTEEN && scopeKey != KeyCustomStyleConfig.SCOPE_CUSTOM) continue
+                    val item = obj.optJSONObject(scopeKey) ?: continue
+                    val left = if (item.has("left")) item.optString("left").takeIf { it in validValues } else null
+                    val right = if (item.has("right")) item.optString("right").takeIf { it in validValues } else null
+                    val entry = Row2GapOverride(left = left, right = right)
+                    if (!entry.isEmpty) put(scopeKey, entry)
+                }
+            }
             val stickers = buildList {
                 val arr = root.optJSONArray("stickers")
                 if (arr != null) {
@@ -1961,10 +2123,13 @@ object KeyCustomStyleStore {
                 showSpaceIcon = showSpaceIcon,
                 customDeleteLabel = customDeleteLabel,
                 showDeleteIcon = showDeleteIcon,
+                customSymbolLabel = customSymbolLabel,
+                customNumberLabel = customNumberLabel,
                 upCornerAlign = upCornerAlign,
                 downCornerAlign = downCornerAlign,
                 row2LeftGapMode = row2LeftGapMode,
                 row2RightGapMode = row2RightGapMode,
+                scopedRow2Gaps = scopedRow2Gaps,
             )
     }
 
@@ -2012,6 +2177,13 @@ object KeyCustomStyleStore {
             else -> null
         }
     }
+}
+
+private fun String.takeCodePoints(maxCodePoints: Int): String {
+    if (maxCodePoints <= 0 || isEmpty()) return ""
+    val total = codePointCount(0, length)
+    if (total <= maxCodePoints) return this
+    return substring(0, offsetByCodePoints(0, maxCodePoints))
 }
 
 @Composable

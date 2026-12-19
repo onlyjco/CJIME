@@ -528,7 +528,8 @@ fun BackupSettingsContent(
                         val layoutHint = if (applied.importedLayoutNames.isNotEmpty()) {
                             "，已导入布局：${applied.importedLayoutNames.joinToString("、")}"
                         } else ""
-                        pkgMessage = "已导入「${activePkgPreview.skinName}」$layoutHint"
+                        val backupHint = if (applied.backupSlotName != null) "，已备份原皮肤" else ""
+                        pkgMessage = "已导入「${activePkgPreview.skinName}」$layoutHint$backupHint"
                         Toast.makeText(context, pkgMessage, Toast.LENGTH_LONG).show()
                     }.onFailure { err ->
                         pkgMessage = "导入失败：${err.message ?: "未知错误"}"

@@ -895,34 +895,57 @@ fun KeyboardLayout(
 
                     // 第二行
                     val row1Raw = renderRows.getOrElse(1) { listOf("a", "s", "d", "f", "g", "h", "j", "k", "l") }
-                    val customRow1Spans = renderSpans?.getOrNull(1)
-                    val isStandardNineKeyRow1 = row1Raw.size == 9 &&
-                        row1Raw.all { it.length == 1 } &&
-                        (customRow1Spans == null || customRow1Spans.all { it == 1f })
-                    val standardRow2GapEligible = !splitKeyboard && !fourteenKey && !zhuyin && isStandardNineKeyRow1
-                    val row2LeftGap = if (standardRow2GapEligible) {
-                        customKeyStyle.effectiveRow2LeftGapMode()
-                    } else com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP
-                    val row2RightGap = if (standardRow2GapEligible) {
-                        customKeyStyle.effectiveRow2RightGapMode()
-                    } else com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP
+                    val (rawRow1Start, rawRow1End) = fourteenHomeRowInsets(
+                        fourteenKey,
+                        evenMergedKeys,
+                        when {
+                            zhuyinStaggered -> splitCellDp / 2f
+                            zhuyinStraight -> 0f
+                            else -> (standardRowInset
+                                ?: if ((if (LocalCustomLayout.current != null) row1Raw.sumOf { it.length } else row1Raw.size) > 9) 0.dp else 16.dp).value
+                        },
+                        when {
+                            zhuyinStaggered -> splitCellDp / 2f
+                            zhuyinStraight -> 0f
+                            else -> (standardRowEndInset ?: standardRowInset
+                                ?: if ((if (LocalCustomLayout.current != null) row1Raw.sumOf { it.length } else row1Raw.size) > 9) 0.dp else 16.dp).value
+                        },
+                    )
+                    val row2GapEligible = !splitKeyboard && !zhuyin && !honeycomb &&
+                        row1Raw.size >= 2 && (rawRow1Start > 0f || rawRow1End > 0f)
+                    val row2GapLayout = run {
+                        val row1Base = pairedRows.getOrElse(1) { row1Raw }
+                        val fallbackGlobal = isStandardNineKeyRow1(
+                            row1 = row1Base,
+                            customWidths = row1Base.associateWith { key ->
+                                (letterLayout?.widths?.get(key) ?: 1f) * customKeyStyle.widthScaleFor(key.lowercase())
+                            },
+                        )
+                        resolveRow2GapLayout(
+                            leftMode = if (row2GapEligible) customKeyStyle.effectiveRow2LeftGapMode(fallbackGlobal)
+                            else com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP,
+                            rightMode = if (row2GapEligible) customKeyStyle.effectiveRow2RightGapMode(fallbackGlobal)
+                            else com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP,
+                            rawStartInsetDp = rawRow1Start,
+                            rawEndInsetDp = rawRow1End,
+                            defaultExtendLastKeyToEdge = fourteenHomeRowLastKeyToEdge(fourteenKey, row1Raw, evenMergedKeys),
+                        )
+                    }
                     if (isVoiceMode && !isVoiceSticky) {
                         // 右半补 G 时行尾留白交给这一行自己算（右半贴到行尾），与正常按键行一致。
-                        val voiceRow1Start = if (row2LeftGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP) {
-                            standardRowInset ?: 16.dp
-                        } else 0.dp
-                        val voiceRow1End = if (splitRightG || row2RightGap != com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP) {
-                            0.dp
-                        } else standardRowEndInset ?: 16.dp
-                        val voiceRow1Spans = if (standardRow2GapEligible &&
-                            (row2LeftGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR ||
-                                row2RightGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR)
+                        val voiceRow1Start = if (row2GapLayout.extendFirstKeyToEdge) 0.dp else row2GapLayout.startInsetDp.dp
+                        val voiceRow1End = if (splitRightG || row2GapLayout.extendLastKeyToEdge) 0.dp else row2GapLayout.endInsetDp.dp
+                        val voiceRow1Spans = if (row2GapEligible &&
+                            (row2GapLayout.extendFirstKeyToEdge || row2GapLayout.extendLastKeyToEdge)
                         ) {
-                            row1Raw.mapIndexed { idx, _ ->
-                                val extraStart = if (idx == 0 && row2LeftGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR) 0.5f else 0f
-                                val extraEnd = if (idx == row1Raw.lastIndex && row2RightGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR) 0.5f else 0f
-                                1f + extraStart + extraEnd
-                            }
+                            val unitDp = splitCellDp.coerceAtLeast(1f)
+                            (renderSpans?.getOrNull(1)
+                                ?: row1Raw.map { letterLayout?.widths?.get(it) ?: letterKeySpan(it, splitWeighted, evenMergedKeys) })
+                                .mapIndexed { idx, base ->
+                                    base +
+                                        (if (idx == 0 && row2GapLayout.extendFirstKeyToEdge) rawRow1Start / unitDp else 0f) +
+                                        (if (idx == row1Raw.lastIndex && row2GapLayout.extendLastKeyToEdge) rawRow1End / unitDp else 0f)
+                                }
                         } else renderSpans?.getOrNull(1)
                         Box(
                             modifier = Modifier
@@ -941,19 +964,8 @@ fun KeyboardLayout(
                         }
                     } else {
                         Box(modifier = Modifier.weight(customKeyStyle.rowHeightWeight(com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW_1, 1f))) {
-                            val row1 = row1Raw
-                            val row1Inset = when {
-                                zhuyinStaggered -> (splitCellDp / 2f).dp
-                                zhuyinStraight -> 0.dp
-                                else -> standardRowInset
-                                    ?: if ((if (LocalCustomLayout.current != null) row1.sumOf { it.length } else row1.size) > 9) 0.dp else 16.dp
-                            }
-                            val (rawRow1Start, rawRow1End) = fourteenHomeRowInsets(fourteenKey, evenMergedKeys,
-                                row1Inset.value, (standardRowEndInset ?: row1Inset).value)
-                            val row1Start = if (row2LeftGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW) 0f else rawRow1Start
-                            val row1End = if (row2RightGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW) 0f else rawRow1End
                             KeyboardRowWithConfig(
-                                keys = row1,
+                                keys = row1Raw,
                                 keySpans = renderSpans?.getOrNull(1),
                                 onKeyPress = onKeyPress,
                                 config = KeyboardRowConfig(
@@ -966,11 +978,10 @@ fun KeyboardLayout(
                                 ),
                                 isShifted = isShifted,
                                 isAsciiMode = isAsciiMode,
-                                edgeInset = row1Start.dp,
-                                edgeEndInset = row1End.dp,
-                                extendFirstKeyToEdge = row2LeftGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR,
-                                extendLastKeyToEdge = fourteenHomeRowLastKeyToEdge(fourteenKey, row1, evenMergedKeys) ||
-                                    row2RightGap == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR,
+                                edgeInset = row2GapLayout.startInsetDp.dp,
+                                edgeEndInset = row2GapLayout.endInsetDp.dp,
+                                extendFirstKeyToEdge = row2GapLayout.extendFirstKeyToEdge,
+                                extendLastKeyToEdge = row2GapLayout.extendLastKeyToEdge,
                                 onSwipeStateChange = { state, bounds ->
                                     processSwipeState(
                                         state,
@@ -1236,11 +1247,12 @@ fun KeyboardLayout(
                         weightOverride: Float? = null,
                     ) {
                         val punctCfgVer by KeysConfigHelper.configVersion.collectAsState()
-                        val (customUp, customDown) = remember(punctCfgVer, punctId, englishBottomPunct) {
-                            KeysConfigHelper.bottomPunctuationCustom(punctId, englishBottomPunct)
+                        val japaneseBottomPunct = LocalKeyboardPunctuation.current?.japanese == true && !englishBottomPunct
+                        val (customUp, customDown) = remember(punctCfgVer, punctId, englishBottomPunct, japaneseBottomPunct) {
+                            KeysConfigHelper.bottomPunctuationCustom(punctId, englishBottomPunct, japaneseBottomPunct)
                         }
-                        val primaryText = remember(punctCfgVer, punctId, englishBottomPunct, key.primary) {
-                            KeysConfigHelper.bottomPunctuationTap(punctId, englishBottomPunct)
+                        val primaryText = remember(punctCfgVer, punctId, englishBottomPunct, japaneseBottomPunct, key.primary) {
+                            KeysConfigHelper.bottomPunctuationTap(punctId, englishBottomPunct, japaneseBottomPunct)
                                 ?.takeIf { it.isNotEmpty() } ?: key.primary
                         }
                         val upText = (customUp ?: key.alternate).ifEmpty { null }

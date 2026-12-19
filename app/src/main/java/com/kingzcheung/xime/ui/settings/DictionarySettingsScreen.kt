@@ -24,7 +24,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -198,6 +200,24 @@ private fun CustomPhraseTabContent(
     uiState: CustomPhraseUiState,
 ) {
     val listState = rememberLazyListState()
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedEntries by remember { mutableStateOf<Set<com.kingzcheung.xime.settings.DictEntry>>(emptySet()) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.entries) {
+        if (selectedEntries.isNotEmpty()) {
+            val existing = uiState.entries.toSet()
+            selectedEntries = selectedEntries.filter { it in existing }.toSet()
+        }
+        if (uiState.entries.isEmpty()) selectionMode = false
+    }
+    val filteredWithIndices = remember(uiState.entries, uiState.filteredEntries) {
+        val indexByEntry = java.util.IdentityHashMap<com.kingzcheung.xime.settings.DictEntry, Int>(uiState.entries.size)
+        uiState.entries.forEachIndexed { idx, item -> indexByEntry[item] = idx }
+        uiState.filteredEntries.mapNotNull { entry ->
+            val idx = indexByEntry[entry] ?: uiState.entries.indexOf(entry).takeIf { it >= 0 }
+            idx?.let { it to entry }
+        }
+    }
     // 从文件导入短语（#298）：每行「短语 Tab 编码 Tab 排序 Tab 固定在第几位」的文本，Gboard 个人词库，搜狗/QQ 短语。
     val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::importPhrases) }
@@ -216,11 +236,47 @@ private fun CustomPhraseTabContent(
             item(key = "phrase_import") {
             Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { importLauncher.launch(arrayOf("text/*")) },
-                        modifier = Modifier.testTag("phrase-import")) { Text("从文件导入短语") }
-                    if (uiState.entries.isNotEmpty())
-                        TextButton(onClick = { exportLauncher.launch("我的短语.txt") },
-                            modifier = Modifier.testTag("phrase-export")) { Text("导出短语") }
+                    if (selectionMode) {
+                        val filteredEntrySet = filteredWithIndices.map { it.second }.toSet()
+                        val allFilteredSelected = filteredEntrySet.isNotEmpty() && filteredEntrySet.all { it in selectedEntries }
+                        TextButton(
+                            onClick = {
+                                selectedEntries = if (allFilteredSelected) {
+                                    selectedEntries - filteredEntrySet
+                                } else {
+                                    selectedEntries + filteredEntrySet
+                                }
+                            },
+                            enabled = filteredEntrySet.isNotEmpty(),
+                        ) { Text(if (allFilteredSelected) "取消全选" else "全选当前") }
+                        TextButton(
+                            onClick = { confirmBatchDelete = true },
+                            enabled = selectedEntries.isNotEmpty(),
+                        ) {
+                            Text(
+                                "删除所选(${selectedEntries.size})",
+                                color = if (selectedEntries.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = {
+                            selectionMode = false
+                            selectedEntries = emptySet()
+                        }) { Text("完成") }
+                    } else {
+                        TextButton(onClick = { importLauncher.launch(arrayOf("text/*")) },
+                            modifier = Modifier.testTag("phrase-import")) { Text("从文件导入短语") }
+                        if (uiState.entries.isNotEmpty()) {
+                            TextButton(onClick = { exportLauncher.launch("我的短语.txt") },
+                                modifier = Modifier.testTag("phrase-export")) { Text("导出") }
+                            TextButton(
+                                onClick = {
+                                    selectionMode = true
+                                    selectedEntries = emptySet()
+                                },
+                                modifier = Modifier.testTag("phrase-batch-delete"),
+                            ) { Text("批量删除") }
+                        }
+                    }
                 }
                 Text(uiState.importMessage ?: PHRASE_FILE_FORMAT,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -232,16 +288,30 @@ private fun CustomPhraseTabContent(
             }
             uiState.entries.isEmpty() -> item { DictionaryEmptyLine("还没有短语，点 + 添加") }
             uiState.filteredEntries.isEmpty() -> item { DictionaryEmptyLine("没有找到") }
-            else -> itemsIndexed(uiState.filteredEntries, key = { i, _ -> "cp_$i" }) { row, entry ->
-                // filteredEntries is a view of entries; edit and delete act on the entry's own position.
-                val index = uiState.entries.indexOf(entry)
-                SettingsGroupRow(row, uiState.filteredEntries.size) {
+            else -> itemsIndexed(filteredWithIndices, key = { _, (idx, _) -> "cp_$idx" }) { row, (index, entry) ->
+                val checked = entry in selectedEntries
+                SettingsGroupRow(row, filteredWithIndices.size) {
                     val shownWord = com.kingzcheung.xime.settings.PhraseLineBreaks.shown(entry.word)
                     SettingsListRow(shownWord, entry.code,
-                        Modifier.clickable { viewModel.setEditing(index, entry); viewModel.showEditDialog() }) {
-                        IconButton(onClick = { viewModel.deleteEntry(index) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "删除$shownWord",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Modifier.clickable {
+                            if (selectionMode) {
+                                selectedEntries = if (checked) selectedEntries - entry else selectedEntries + entry
+                            } else {
+                                viewModel.setEditing(index, entry); viewModel.showEditDialog()
+                            }
+                        }) {
+                        if (selectionMode) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { isChecked ->
+                                    selectedEntries = if (isChecked) selectedEntries + entry else selectedEntries - entry
+                                },
+                            )
+                        } else {
+                            IconButton(onClick = { viewModel.deleteEntry(index) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "删除$shownWord",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
@@ -257,13 +327,33 @@ private fun CustomPhraseTabContent(
             itemsIndexed(pins, key = { _, pin -> "pin_${pin.code}_${pin.word}" }) { row, pin ->
                 SettingsGroupRow(row, pins.size) {
                     SettingsListRow(com.kingzcheung.xime.settings.PhraseLineBreaks.shown(pin.word),
-                        "编码 ${pin.code} · " + if (pin.place == 0) "排第一" else "第 ${pin.place} 位") {
+                        "编码 ${pin.code} - " + if (pin.place == 0) "排第一" else "第 ${pin.place} 位") {
                         TextButton(onClick = { viewModel.unpin(pin) }) { Text("取消固定") }
                     }
                 }
             }
         }
         }
+    }
+
+    if (confirmBatchDelete) {
+        val targets = selectedEntries.toList()
+        AlertDialog(
+            onDismissRequest = { confirmBatchDelete = false },
+            title = { Text("确认删除所选短语？") },
+            text = { Text("将删除选中的 ${targets.size} 条自定义短语及其固定位置设置，此操作不可撤销。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBatchDelete = false
+                    selectionMode = false
+                    selectedEntries = emptySet()
+                    viewModel.deleteEntries(targets)
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBatchDelete = false }) { Text("取消") }
+            },
+        )
     }
 
     if (uiState.showAddDialog) {

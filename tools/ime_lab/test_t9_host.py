@@ -1,13 +1,14 @@
 """Host replay routing and evidence tests; subprocesses are always mocked."""
 
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
+import importlib.util
 import io
 import json
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import t9_host as host
 import t9_replay as replay
@@ -33,6 +34,17 @@ class HostReplayTest(unittest.TestCase):
         self.stack.enter_context(redirect_stderr(io.StringIO()))
         # Even a regression in host routing cannot accidentally touch a device.
         self.adb = self.stack.enter_context(patch("t9_replay.Commands", side_effect=AssertionError("Device access forbidden")))
+        # Isolate run_host()'s dynamic storage_guard import from real machine disks.
+        self.storage_check = Mock(return_value=0)
+        real_spec = importlib.util.spec_from_file_location
+        def isolated_spec(name, location, *args, **kwargs):
+            spec = real_spec(name, location, *args, **kwargs)
+            if name == "cyime_storage_guard" and Path(location) == host.REPO / "scripts/storage_guard.py":
+                def load_fake_guard(module):
+                    module.check_storage = self.storage_check
+                spec.loader.exec_module = load_fake_guard
+            return spec
+        self.stack.enter_context(patch("importlib.util.spec_from_file_location", side_effect=isolated_spec))
 
     def local(self, build_output=None):
         self.stack.enter_context(patch("t9_host.os", SimpleNamespace(name="posix", pathsep=":")))
@@ -99,6 +111,26 @@ class HostReplayTest(unittest.TestCase):
         self.assertEqual(local.call_args.args[0].fixture, self.fixture)
         android.assert_not_called()
         self.adb.assert_not_called()
+
+    def test_storage_rejection_prevents_host_execution(self):
+        self.storage_check.side_effect = ValueError("Storage budget: simulated rejection")
+        with patch("t9_host.subprocess.run", side_effect=AssertionError("No process may start")):
+            with self.assertRaisesRegex(ValueError, "Storage budget"):
+                host.run_host(self.args)
+        self.storage_check.assert_called_once_with(host.REPO)
+        self.assertFalse(self.output.exists())
+        self.adb.assert_not_called()
+
+    def test_windows_drive_conversion_is_not_limited_to_drive_d(self):
+        cases = [
+            (r"C:\work\a.json", "/mnt/c/work/a.json"),
+            (r"E:\个人目录\样本.json", "/mnt/e/个人目录/样本.json"),
+            (r"Z:\folder with spaces\a.json", "/mnt/z/folder with spaces/a.json"),
+        ]
+        for source, expected in cases:
+            fake_path = SimpleNamespace(resolve=lambda value=source: PureWindowsPath(value))
+            with self.subTest(source=source), patch("t9_host.Path", return_value=fake_path):
+                self.assertEqual(host.linux_path(source), expected)
 
     def test_host_failure_never_falls_back_to_android(self):
         with patch("t9_host.run_host", side_effect=RuntimeError("host dependency missing")), \

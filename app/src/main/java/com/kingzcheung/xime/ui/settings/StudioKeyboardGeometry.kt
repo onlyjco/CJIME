@@ -11,11 +11,13 @@ import com.kingzcheung.xime.settings.StudioSkinImageBucket
 import com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy
 import com.kingzcheung.xime.ui.keyboard.KeyboardGridBottomMargin
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.NUMBER_ROW_HEIGHT_WEIGHT
 import com.kingzcheung.xime.ui.keyboard.NineGridFrame
 import com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights
 import com.kingzcheung.xime.ui.keyboard.candidateBarHeightDp
 import com.kingzcheung.xime.ui.keyboard.candidateBarScale
 import com.kingzcheung.xime.ui.keyboard.keyboardGridMetrics
+import com.kingzcheung.xime.ui.keyboard.numberKeyboardWeights
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.resolveAlignedBottomRowWeights
 import com.kingzcheung.xime.ui.theme.KeyShapes
@@ -245,18 +247,37 @@ internal fun resolveStudioSingleKeyAspectRatio(
     bottomRow: StudioBottomRowWeights,
     customStyle: KeyCustomStyleConfig,
     bottomWeights: QwertyBottomRowWeights = QwertyBottomRowWeights.Standard,
+    numberKeyboardEqualWidth: Boolean = false,
+    numberKeyboardSwapSpaceDot: Boolean = false,
+    numberRowKeyCount: Int = 10,
 ): Float {
     val rowCapHeights = bodyMetrics.rowCapHeightsDp(customStyle)
     val scopeName = customStyle.geometryScope
     val isWideGrid = scopeName in setOf("t9", "number", "stroke") ||
         keyId.startsWith("t9_") || keyId.startsWith("stroke_") ||
         (keyId.length == 1 && keyId[0] in '0'..'9')
-    val isMergedGrid = scopeName in setOf("14key", "luan17") ||
+    val isMergedGrid = scopeName in setOf(KeyCustomStyleConfig.SCOPE_FOURTEEN, "luan17") ||
         (keyId.length == 2 && keyId.all { it.isLetter() })
     val isBottomKey = keyId in setOf("symbol", "number", "comma", "space", "period", "language", "enter")
+    val numWeights = if (scopeName == "number") numberKeyboardWeights(numberKeyboardEqualWidth) else null
+    val numTotal = numWeights?.let { (it.side + it.main + it.action).coerceAtLeast(0.01f) }
 
     val cellW = when {
-        keyId.startsWith("numrow_") -> bodyMetrics.innerWidthDp / 10f
+        keyId.startsWith("numrow_") -> bodyMetrics.innerWidthDp / numberRowKeyCount.coerceAtLeast(1).toFloat()
+        numWeights != null && numTotal != null && keyId == "0" ->
+            bodyMetrics.innerWidthDp * (numWeights.zero / numTotal) * customStyle.widthScaleFor(keyId)
+        numWeights != null && numTotal != null && keyId.length == 1 && keyId[0] in '1'..'9' ->
+            bodyMetrics.innerWidthDp * ((numWeights.main / 3f) / numTotal) * customStyle.widthScaleFor(keyId)
+        numWeights != null && numTotal != null && keyId == "period" -> {
+            val w = if (numberKeyboardSwapSpaceDot) numWeights.action else numWeights.fourthBottom
+            bodyMetrics.innerWidthDp * (w / numTotal) * customStyle.widthScaleFor(keyId)
+        }
+        numWeights != null && numTotal != null && keyId == "space" -> {
+            val w = if (numberKeyboardSwapSpaceDot) numWeights.fourthBottom else numWeights.action
+            bodyMetrics.innerWidthDp * (w / numTotal) * customStyle.widthScaleFor(keyId)
+        }
+        numWeights != null && numTotal != null && keyId == "enter" ->
+            bodyMetrics.innerWidthDp * (numWeights.enter / numTotal) * customStyle.widthScaleFor(keyId)
         isBottomKey && isWideGrid -> {
             val baseFrac = when (keyId) {
                 "space" -> 0.40f
@@ -292,7 +313,15 @@ internal fun resolveStudioSingleKeyAspectRatio(
         keyId == "shift" || keyId == "delete" -> 2
         else -> 0
     }
-    val capH = if (rowIndex < 0) 34f else rowCapHeights[rowIndex]
+    val capH = if (rowIndex < 0) {
+        val numW = customStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_NUM, NUMBER_ROW_HEIGHT_WEIGHT).coerceAtLeast(0.4f)
+        val totalW = numW +
+            customStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_0, 1f).coerceAtLeast(0.4f) +
+            customStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_1, 1f).coerceAtLeast(0.4f) +
+            customStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_2, 1f).coerceAtLeast(0.4f) +
+            customStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_BOTTOM, 1f).coerceAtLeast(0.4f)
+        (bodyMetrics.innerHeightDp * (numW / totalW) - bodyMetrics.gapYDp).coerceAtLeast(24f)
+    } else rowCapHeights[rowIndex]
     val insetDp = (customStyle.geometryFor(keyId)?.visualInsetDp ?: 0f).coerceIn(0f, 6f)
     val finalW = (cellW - bodyMetrics.gapXDp - insetDp * 2f).coerceAtLeast(16f)
     val finalH = (capH - insetDp * 2f).coerceAtLeast(16f)
@@ -502,7 +531,7 @@ internal fun buildStudioKeyboardOutlineCells(
         }
         // 中间底排（123 / 空格 / 语言）：隐藏的键把宽度补给空格
         val bottomItems = buildList {
-            if (!numberHidden) add(OutlineRowItem("number", "123", plan.bottomModeWeight, isSpecial = true))
+            if (!numberHidden) add(OutlineRowItem("number", customStyle.resolvedNumberLabel(), plan.bottomModeWeight, isSpecial = true))
             val extraSpace = (if (numberHidden) plan.bottomModeWeight else 0f) +
                 (if (languageHidden) plan.bottomLanguageWeight else 0f)
             add(OutlineRowItem("space", "空格", plan.bottomSpaceWeight + extraSpace))
@@ -551,7 +580,8 @@ internal fun buildStudioKeyboardOutlineCells(
 
     val rows = mutableListOf<Pair<Float, List<OutlineRowItem>>>()
     if (includeNumRow) {
-        rows += 0.72f to numRowKeys.mapIndexed { idx, raw ->
+        val numRowW = customStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_NUM, NUMBER_ROW_HEIGHT_WEIGHT).coerceAtLeast(0.4f)
+        rows += numRowW to numRowKeys.mapIndexed { idx, raw ->
             OutlineRowItem(KeyCustomStyleConfig.numberRowKeyId(idx, raw), raw, 1f)
         }
     }
@@ -611,8 +641,8 @@ internal fun buildStudioKeyboardOutlineCells(
         inputSettings = inputSettings,
     )
     rows += r3W to buildList {
-        if (bottom.symbolVisible) add(OutlineRowItem("symbol", "!@#", bottom.symbol, isSpecial = true))
-        if (bottom.numberVisible) add(OutlineRowItem("number", "123", bottom.number, isSpecial = true))
+        if (bottom.symbolVisible) add(OutlineRowItem("symbol", customStyle.resolvedSymbolLabel(), bottom.symbol, isSpecial = true))
+        if (bottom.numberVisible) add(OutlineRowItem("number", customStyle.resolvedNumberLabel(), bottom.number, isSpecial = true))
         if (bottom.languageVisible && inputSettings.languageKeyOnLeft) {
             add(OutlineRowItem("language", "🌐", bottom.language, isSpecial = true))
         }

@@ -35,4 +35,8 @@ interface IInferenceAsrService {
     boolean releaseIdleModelsNow();
     /** 语音进程自己的 PSS（kB）：正式包里别的进程读不到它的 /proc，存储空间页靠这个显示；读不到返回 0。 */
     long memoryKb();
+    /** 以主进程构造的不可变隐私与设置快照启动识别会话。 */
+    boolean startAsrWithOptions(String modelId, String languageId, boolean privateSession,
+        String correctionRules, boolean saveTuningAudio, boolean wholeSentenceFinal,
+        IInferenceAsrCallback callback);
 }

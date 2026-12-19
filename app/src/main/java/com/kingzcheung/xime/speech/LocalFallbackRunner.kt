@@ -42,7 +42,7 @@ internal class BoundedPcmFallbackBuffer(
 }
 
 internal sealed interface LocalFallbackResult {
-    data class Recognized(val text: String) : LocalFallbackResult
+    data class Recognized(val text: String, val keepsPunctuation: Boolean = false) : LocalFallbackResult
     data object SilentEmpty : LocalFallbackResult
     data object Unavailable : LocalFallbackResult
 }
@@ -56,6 +56,7 @@ internal fun runLocalSpeechFallback(
     language: InputLanguage,
     localFallback: () -> AsrBackend?,
     chunkBytes: Int = 3200,
+    onStarted: (timeoutMs: Long) -> Unit = {},
 ): LocalFallbackResult {
     if (pcm.isEmpty()) return LocalFallbackResult.SilentEmpty
     val meaningfulSpeech = hasMeaningfulSpeechAudio(pcm)
@@ -68,7 +69,9 @@ internal fun runLocalSpeechFallback(
             onStateChange = {},
             onError = {},
         )
+        onStarted(local.finishTimeoutMs.coerceAtLeast(8_000L) + 2_000L)
         if (!local.initialize(language) || !local.start(language)) return LocalFallbackResult.Unavailable
+        onStarted(local.finishTimeoutMs.coerceAtLeast(8_000L) + 500L)
         val step = chunkBytes.coerceAtLeast(2)
         var offset = 0
         while (offset < pcm.size) {
@@ -78,8 +81,9 @@ internal fun runLocalSpeechFallback(
         }
         local.stop()
         val recognized = recognizedBuilder.toString().trim()
+        val keepsPunctuation = local.resultKeepsPunctuation
         when {
-            recognized.isNotEmpty() -> LocalFallbackResult.Recognized(recognized)
+            recognized.isNotEmpty() -> LocalFallbackResult.Recognized(recognized, keepsPunctuation)
             meaningfulSpeech -> LocalFallbackResult.Unavailable
             else -> LocalFallbackResult.SilentEmpty
         }

@@ -143,6 +143,8 @@ class SpeechRecognitionManager(
     private var errorCallback: ((String, Boolean) -> Unit)? = null
     /** 不结束语音的提示（如在线接口失败、这次改用本地）。 */
     @Volatile var noticeCallback: ((String) -> Unit)? = null
+    /** 在线或插件后端进入本地补识别时通知外层刷新收尾超时预算。 */
+    @Volatile var finishDeadlineExtendedCallback: ((Long) -> Unit)? = null
     private var amplitudeCallback: ((Float) -> Unit)? = null
     private var spectrumCallback: ((FloatArray) -> Unit)? = null
 
@@ -521,6 +523,19 @@ class SpeechRecognitionManager(
         }
     }
 
+    private fun extendFinishDeadline(timeoutMs: Long) {
+        val currentSession = sessionId
+        recordingThread?.extendBackendDeadline(timeoutMs)
+        mainHandler.post {
+            if (released || sessionId != currentSession) return@post
+            if (pendingReleaseSession == currentSession) {
+                mainHandler.removeCallbacks(pendingBackendRelease)
+                mainHandler.postDelayed(pendingBackendRelease, timeoutMs + 1000L)
+            }
+            finishDeadlineExtendedCallback?.invoke(timeoutMs)
+        }
+    }
+
     private fun createOnlineAsrBackend(): AsrBackend? {
         if (OnlineSpeechApi.isSelected(context) && OnlineSpeechApi.isConfigured(context)) {
             return OnlineApiAsrBackend(
@@ -532,6 +547,7 @@ class SpeechRecognitionManager(
                         OnlineSpeechApi.captureSpeechContext(context, inputCtx.textBeforeCursor, inputCtx.privateSession)
                     }
                 },
+                onFallbackStarted = ::extendFinishDeadline,
             )
         }
         val enabledPlugins = ExtensionManager.getEnabledAsrPlugins(context)
@@ -545,10 +561,15 @@ class SpeechRecognitionManager(
         val backend = plugin.createBackend(context.applicationContext)
         val pluginName = ExtensionManager.getAllInstalledPlugins()
             .firstOrNull { it.id == selected?.first }?.name ?: selected?.first ?: "语音识别"
-        return PluginAsrBackendAdapter(pluginName, backend, plugin.getCapabilities(),
+        return PluginAsrBackendAdapter(
+            pluginName,
+            backend,
+            plugin.getCapabilities(),
             localFallback = { AsrBackendFactory.create(context) },
             hasLocalFallback = { localModelReadyProvider() },
-            onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } })
+            onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } },
+            onFallbackStarted = ::extendFinishDeadline,
+        )
     }
 
     /** 录音实际走的麦和格式（不含声音）：来源、采样率、声道、路由到的输入设备、正在用的麦克风位置。 */
@@ -626,14 +647,21 @@ class SpeechRecognitionManager(
         @Volatile private var captureEnded = false
         @Volatile private var deliveryThread: Thread? = null
         @Volatile private var backendOperationStartedAt = 0L
+        @Volatile private var fallbackOperationTimeoutMs = 0L
         private val shutdownWatched = AtomicBoolean()
+
+        fun extendBackendDeadline(timeoutMs: Long) {
+            backendOperationStartedAt = System.nanoTime()
+            fallbackOperationTimeoutMs = maxOf(fallbackOperationTimeoutMs, timeoutMs)
+        }
 
         private fun watchShutdown() {
             if (!shutdownWatched.compareAndSet(false, true)) return
             Thread({
                 while (!backendFinished.await(250, TimeUnit.MILLISECONDS)) {
                     val started = backendOperationStartedAt
-                    if (started != 0L && System.nanoTime() - started >= TimeUnit.MILLISECONDS.toNanos(maxOf(JOIN_TIMEOUT_MS, currentBackend.finishTimeoutMs))) {
+                    val timeoutMs = maxOf(JOIN_TIMEOUT_MS, currentBackend.finishTimeoutMs, fallbackOperationTimeoutMs)
+                    if (started != 0L && System.nanoTime() - started >= TimeUnit.MILLISECONDS.toNanos(timeoutMs)) {
                         // Interrupt the actual model/IPC owner, never advertise it as free early.
                         deliveryThread?.interrupt()
                         break

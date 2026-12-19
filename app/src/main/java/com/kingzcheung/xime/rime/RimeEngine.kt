@@ -477,7 +477,6 @@ class RimeEngine {
                         mergedEditReading = null
                         this.userDataDir = userDataDir
                         this.sharedDataDir = sharedDataDir
-                        nativeInstallSignalHandler(userDataDir)
                         notifyDeploymentStatus(true, "正在加载输入法引擎...")
                         nativeInitialize(userDataDir, sharedDataDir, com.kingzcheung.xime.BuildConfig.VERSION_NAME)
                         mergedAlphabet = null
@@ -1689,7 +1688,6 @@ class RimeEngine {
 
     // Native 方法声明
     private external fun nativeInitialize(userDataDir: String, sharedDataDir: String, distributionVersion: String)
-    private external fun nativeInstallSignalHandler(userDataDir: String)
     private external fun nativeSetVerboseLogging(enabled: Boolean)
     private external fun nativeCreateSession(): Boolean
     private external fun nativeHasSession(): Boolean

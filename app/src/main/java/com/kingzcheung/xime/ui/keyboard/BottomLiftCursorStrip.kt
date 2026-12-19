@@ -390,6 +390,7 @@ internal fun BottomLiftSystemInsetCursorStrip(
     accentColor: Color,
     onCursorMove: ((Int) -> Unit)?,
     onLongPressSelectTriggered: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     if (heightDp <= 0.dp) return
     val trackInsetDp = 16.dp
@@ -408,7 +409,7 @@ internal fun BottomLiftSystemInsetCursorStrip(
         Modifier
     }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(heightDp)
             .then(cursorModifier),

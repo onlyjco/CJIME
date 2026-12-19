@@ -94,7 +94,8 @@ class InferenceService : Service() {
 
         override fun processAudioBytes(input: ByteArray, sampleRate: Int): ByteArray {
             var maxSample = 0
-            for (i in input.indices step 2) {
+            val pairLimit = input.size and 1.inv()
+            for (i in 0 until pairLimit step 2) {
                 val low = input[i].toInt() and 0xFF
                 val high = input[i + 1].toInt()
                 val sample = (high shl 8) or low
@@ -114,7 +115,7 @@ class InferenceService : Service() {
             if (gain <= 1.0f) return input
 
             val output = ByteArray(input.size)
-            for (i in input.indices step 2) {
+            for (i in 0 until pairLimit step 2) {
                 val low = input[i].toInt() and 0xFF
                 val high = input[i + 1].toInt()
                 var sample = ((high shl 8) or low).toShort().toFloat() * gain
@@ -130,8 +131,12 @@ class InferenceService : Service() {
     override fun onBind(intent: Intent): IBinder = binder
 
     override fun onDestroy() {
-        NativeOnnxEngine.releaseSharedEnv()
-        super.onDestroy()
+        try {
+            HandwritingNativeEngine.release()
+            HandwritingInference.clearChars()
+        } finally {
+            super.onDestroy()
+        }
     }
 
     private fun loadOnnxLibs(): Boolean {

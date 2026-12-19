@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import com.kingzcheung.xime.settings.StudioSkinPackageManager
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 
 import android.content.Context
@@ -130,6 +131,29 @@ internal fun fallbackArgbForSlot(slot: PaletteColorSlot, scheme: KeyboardColorSc
             ?: if (isDark) scheme.specialKeyDark else scheme.specialKeyLight
     }
     return c.toArgb()
+}
+
+private val STUDIO_SPECIAL_THEME_KEYS = setOf(
+    "shift", "delete", "symbol", "number", "language", "back", "reset",
+    "expand", "lock", "more", "symbol_lock",
+)
+
+/**
+ * 解析单键在当前真实主题下默认使用的背景色或文字色，供单键取色器在「跟随主题默认」时
+ * 准确展示当前主题原色取值并作为微调起点（替代写死的纯白/纯黑）。
+ */
+internal fun themeFallbackArgbForKey(
+    scheme: KeyboardColorScheme,
+    keyId: String,
+    isDark: Boolean,
+    isText: Boolean,
+): Int {
+    val slot = when {
+        keyId == "enter" -> if (isText) PaletteColorSlot.FUNCTION_TEXT else PaletteColorSlot.ENTER_BG
+        keyId in STUDIO_SPECIAL_THEME_KEYS -> if (isText) PaletteColorSlot.FUNCTION_TEXT else PaletteColorSlot.FUNCTION_BG
+        else -> if (isText) PaletteColorSlot.KEY_TEXT else PaletteColorSlot.KEY_BG
+    }
+    return fallbackArgbForSlot(slot, scheme, isDark)
 }
 
 /**
@@ -482,7 +506,7 @@ internal fun StudioTypographyAndFontPanel(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -501,20 +525,17 @@ internal fun StudioTypographyAndFontPanel(
                     modifier = Modifier.weight(1f),
                 )
                 if (activeSlotFile != null) {
-                    TextButton(
-                        onClick = {
-                            applyTypography { cur ->
-                                when (fontTargetSlot) {
-                                    "key" -> cur.copy(keyFontFile = null)
-                                    "keyLabel" -> cur.copy(keyLabelFontFile = null)
-                                    "candidate" -> cur.copy(candidateFontFile = null)
-                                    "comment" -> cur.copy(commentFontFile = null)
-                                    else -> cur.copy(globalFontFile = null)
-                                }
+                    StudioCompactResetButton("恢复默认") {
+                        applyTypography { cur ->
+                            when (fontTargetSlot) {
+                                "key" -> cur.copy(keyFontFile = null)
+                                "keyLabel" -> cur.copy(keyLabelFontFile = null)
+                                "candidate" -> cur.copy(candidateFontFile = null)
+                                "comment" -> cur.copy(commentFontFile = null)
+                                else -> cur.copy(globalFontFile = null)
                             }
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) { Text("恢复默认", fontSize = 12.sp) }
+                        }
+                    }
                 }
             }
 
@@ -684,25 +705,22 @@ internal fun StudioTypographyAndFontPanel(
     }
     var keyTypoGroup by rememberSaveable { mutableStateOf(defaultKeyTypoGroup) }
     val letterKeyCustomized = typo.keyTextScale != null || typo.keyTextWeight != null ||
-        typo.keySubTextScale != null || typo.keySubTextWeight != null
+        typo.keyTextOffsetYDp != null || typo.keySubTextScale != null || typo.keySubTextWeight != null
     val nineKeyCustomized = typo.t9KeyTextScale != null || typo.t9KeyTextWeight != null ||
         typo.t9KeySubTextScale != null || typo.t9KeySubTextWeight != null
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text("各处文字大小与粗细", style = MaterialTheme.typography.labelLarge)
         if (!typo.isEmpty) {
-            TextButton(
-                onClick = {
-                    val next = customStyle.resetTypography()
-                    KeyCustomStyleStore.save(context, next)
-                    AppFonts.setStudioFontOverride(null, null, null)
-                },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            ) { Text("全部恢复默认", fontSize = 12.sp) }
+            StudioCompactResetButton("全部恢复默认") {
+                val next = customStyle.resetTypography()
+                KeyCustomStyleStore.save(context, next)
+                AppFonts.setStudioFontOverride(null, null, null)
+            }
         }
     }
     Text(
@@ -731,16 +749,20 @@ internal fun StudioTypographyAndFontPanel(
             scale = if (editingNine) typo.t9KeyTextScale else typo.keyTextScale,
             maxScale = StudioTypographyConfig.MAX_TEXT_SCALE,
             weight = if (editingNine) typo.t9KeyTextWeight else typo.keyTextWeight,
+            offsetYDp = if (editingNine) null else typo.keyTextOffsetYDp,
             onScaleChange = { v ->
                 applyTypography { if (editingNine) it.copy(t9KeyTextScale = v) else it.copy(keyTextScale = v) }
             },
             onWeightChange = { w ->
                 applyTypography { if (editingNine) it.copy(t9KeyTextWeight = w) else it.copy(keyTextWeight = w) }
             },
+            onOffsetYChange = if (editingNine) null else { v ->
+                applyTypography { it.copy(keyTextOffsetYDp = v) }
+            },
             onReset = {
                 applyTypography {
                     if (editingNine) it.copy(t9KeyTextScale = null, t9KeyTextWeight = null)
-                    else it.copy(keyTextScale = null, keyTextWeight = null)
+                    else it.copy(keyTextScale = null, keyTextWeight = null, keyTextOffsetYDp = null)
                 }
             },
         )
@@ -771,16 +793,16 @@ internal fun StudioTypographyAndFontPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 28.dp)
                 .settingsSearchAnchor("Emoji 显示大小", bleed = 6.dp, bleedVertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Emoji 显示大小", style = MaterialTheme.typography.labelLarge)
             if (emojiPct != 100) {
-                TextButton(
-                    onClick = { KeyboardInputPreferences.update(context) { copy(emojiSizeScale = 1.0f) } },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                ) { Text("恢复默认", fontSize = 12.sp) }
+                StudioCompactResetButton("恢复默认") {
+                    KeyboardInputPreferences.update(context) { copy(emojiSizeScale = 1.0f) }
+                }
             }
         }
         StudioSliderRow(
@@ -839,19 +861,16 @@ internal fun StudioTypographyAndFontPanel(
         val cornerChanged = kotlin.math.abs(inputSettings.cornerHintOpacity - 1f) > 0.03f ||
             customStyle.upCornerAlign != null || customStyle.downCornerAlign != null
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("角标样式与位置", style = MaterialTheme.typography.labelLarge)
             if (cornerChanged) {
-                TextButton(
-                    onClick = {
-                        KeyboardInputPreferences.update(context) { copy(cornerHintOpacity = 1f) }
-                        KeyCustomStyleStore.save(context, customStyle.copy(upCornerAlign = null, downCornerAlign = null))
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                ) { Text("恢复默认", fontSize = 12.sp) }
+                StudioCompactResetButton("恢复默认") {
+                    KeyboardInputPreferences.update(context) { copy(cornerHintOpacity = 1f) }
+                    KeyCustomStyleStore.save(context, customStyle.copy(upCornerAlign = null, downCornerAlign = null))
+                }
             }
         }
         StudioSwitchRow(
@@ -921,14 +940,37 @@ internal fun StudioTypographyAndFontPanel(
     }
 }
 
+/** 紧凑型标题行重置按钮：不触发 Material 3 TextButton 的 48dp 最小占位高度，防止显隐时画面上下跳动。 */
+@Composable
+private fun StudioCompactResetButton(
+    text: String,
+    fontSize: androidx.compose.ui.unit.TextUnit = 12.sp,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = text,
+        color = MaterialTheme.colorScheme.primary,
+        fontSize = fontSize,
+        lineHeight = (fontSize.value + 4f).sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
 @Composable
 private fun TypographyScaleAndWeightBlock(
     title: String,
     scale: Float?,
     maxScale: Float,
     weight: Int?,
+    offsetYDp: Float? = null,
     onScaleChange: (Float) -> Unit,
     onWeightChange: (Int?) -> Unit,
+    onOffsetYChange: ((Float) -> Unit)? = null,
     onReset: () -> Unit,
 ) {
     val shownScale = scale ?: 1f
@@ -954,16 +996,13 @@ private fun TypographyScaleAndWeightBlock(
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                if (scale != null || weight != null) {
-                    TextButton(
-                        onClick = onReset,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    ) { Text("默认", fontSize = 11.sp) }
+                if (scale != null || weight != null || (onOffsetYChange != null && offsetYDp != null)) {
+                    StudioCompactResetButton("默认", fontSize = 11.sp, onClick = onReset)
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -990,6 +1029,24 @@ private fun TypographyScaleAndWeightBlock(
                 valueRange = 100f..900f,
                 steps = 7,
             )
+            if (onOffsetYChange != null) {
+                val shownOffsetY = offsetYDp ?: 0f
+                val offsetLabel = when {
+                    offsetYDp == null || offsetYDp == 0f -> "默认（0 dp）"
+                    offsetYDp < 0f -> "上移 ${String.format(java.util.Locale.US, "%.1f", -offsetYDp)} dp"
+                    else -> "下移 ${String.format(java.util.Locale.US, "%.1f", offsetYDp)} dp"
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("主字上下偏移", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(offsetLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = shownOffsetY.coerceIn(StudioTypographyConfig.MIN_OFFSET_Y_DP, StudioTypographyConfig.MAX_OFFSET_Y_DP),
+                    onValueChange = onOffsetYChange,
+                    valueRange = StudioTypographyConfig.MIN_OFFSET_Y_DP..StudioTypographyConfig.MAX_OFFSET_Y_DP,
+                    steps = (((StudioTypographyConfig.MAX_OFFSET_Y_DP - StudioTypographyConfig.MIN_OFFSET_Y_DP) / 0.5f).roundToInt() - 1).coerceAtLeast(1),
+                )
+            }
         }
     }
 }
@@ -1055,10 +1112,8 @@ internal fun StudioSkinImagesPanel(
             }
         }
         KeyCustomStyleStore.save(context, next)
-        if (oldFile != null && oldFile != fileName &&
-            oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)
-        ) {
-            StudioSkinImageManager.deleteFile(context, oldFile)
+        if (oldFile != null && oldFile != fileName) {
+            StudioSkinPackageManager.deleteSkinImageIfUnused(context, next, oldFile)
         }
         Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
     }

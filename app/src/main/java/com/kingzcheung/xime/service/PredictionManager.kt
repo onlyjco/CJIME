@@ -11,8 +11,11 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.util.FileLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class PredictionManager(
@@ -45,6 +48,9 @@ class PredictionManager(
         private const val TAG = "PredictionManager"
         private const val MAX_CONTEXT_LENGTH = 25
         const val MAX_ASSOCIATION_COUNT = 20
+        // 进程级串行作用域与互斥锁：确保英文学习与落盘不受 Service 销毁取消影响，且跨挂起点保持顺序。
+        private val englishLearningScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        private val englishLearningMutex = Mutex()
     }
     
     private var _lastCommittedText = ""
@@ -365,22 +371,27 @@ class PredictionManager(
     /** 英文直输手打结束或点选英文补全候选：进观察池或直接转正进常驻英文词库与滑行词表。 */
     fun recordDirectEnglishWord(word: String, picked: Boolean) {
         if (com.kingzcheung.xime.settings.IncognitoState.active) return
-        val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(context)
-        serviceScope.launch(learningLane) {
-            AssociationService.initialize(context)
-            val builtinKnown = AssociationService.isBuiltinEnglishWord(word)
-            if (picked) {
-                com.kingzcheung.xime.settings.EnglishWordMemory.recordPickedWord(rimeDir, word, builtinKnown)
-            } else {
-                com.kingzcheung.xime.settings.EnglishWordMemory.recordTypedWord(rimeDir, word, builtinKnown)
+        val app = context.applicationContext
+        val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(app)
+        englishLearningScope.launch {
+            englishLearningMutex.withLock {
+                AssociationService.initialize(app)
+                val builtinKnown = AssociationService.isBuiltinEnglishWord(word)
+                if (picked) {
+                    com.kingzcheung.xime.settings.EnglishWordMemory.recordPickedWord(rimeDir, word, builtinKnown)
+                } else {
+                    com.kingzcheung.xime.settings.EnglishWordMemory.recordTypedWord(rimeDir, word, builtinKnown)
+                }
             }
         }
     }
 
     fun flushEnglishLearning() {
-        val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(context)
-        serviceScope.launch(learningLane) {
-            com.kingzcheung.xime.settings.EnglishWordMemory.flush(rimeDir)
+        val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(context.applicationContext)
+        englishLearningScope.launch {
+            englishLearningMutex.withLock {
+                com.kingzcheung.xime.settings.EnglishWordMemory.flush(rimeDir)
+            }
         }
     }
 

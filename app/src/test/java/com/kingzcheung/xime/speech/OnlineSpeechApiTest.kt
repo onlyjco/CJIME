@@ -295,4 +295,47 @@ class OnlineSpeechApiTest {
             assertFalse(server.bodies.single().contains("name=\"prompt\""))
         }
     }
+
+    @Test fun `online failure exposes the local punctuation flag during result callback`() {
+        FakeServer { 503 to """{"error":{"message":"temporary failure"}}""" }.use { server ->
+            configure(server.base, "whisper-1")
+            for (keep in listOf(false, true)) {
+                var callback: ((String) -> Unit)? = null
+                var released = false
+                val local = object : AsrBackend {
+                    override val name = "本地测试"
+                    override val resultKeepsPunctuation = keep
+                    override fun setCallbacks(
+                        onResult: (String) -> Unit,
+                        onPartialResult: ((String) -> Unit)?,
+                        onStateChange: (RecognitionState) -> Unit,
+                        onError: (String) -> Unit,
+                    ) { callback = onResult }
+                    override fun initialize() = true
+                    override fun start() = true
+                    override fun processAudioChunk(buffer: ByteArray) {}
+                    override fun stop() { callback?.invoke("你好，世界。") }
+                    override fun cancel() {}
+                    override fun release() { released = true }
+                    override fun isAvailable() = true
+                }
+                val backend = OnlineApiAsrBackend(app, localFallback = { local })
+                val results = mutableListOf<Pair<String, Boolean>>()
+                val errors = mutableListOf<String>()
+                backend.setCallbacks(
+                    onResult = { results.add(it to backend.resultKeepsPunctuation) },
+                    onPartialResult = null,
+                    onStateChange = {},
+                    onError = { errors += it },
+                )
+                assertTrue(backend.initialize())
+                assertTrue(backend.start())
+                backend.processAudioChunk(ByteArray(6400))
+                backend.stop()
+                assertEquals(listOf("你好，世界。" to keep), results)
+                assertTrue(errors.toString(), errors.isEmpty())
+                assertTrue(released)
+            }
+        }
+    }
 }

@@ -286,7 +286,10 @@ fun SpaceKeyButton(
                         if (endsLock) return@launch
                         delay(settings.spaceHoldDelayMs)
                         held = true
-                        view.performKeyboardHaptic(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        // 空格长按激活语音统一交由 onVoiceHoldStart 触发 FeedbackManager 长按振动，避免绕过机型适配/自定义强度或重复振动。
+                        if (holdAction != SpaceHoldAction.VOICE_TOGGLE || voiceOn || onVoiceHoldStart == null) {
+                            view.performKeyboardHaptic(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        }
                         when (holdAction) {
                             SpaceHoldAction.CURSOR -> {
                                 cursorActive = true

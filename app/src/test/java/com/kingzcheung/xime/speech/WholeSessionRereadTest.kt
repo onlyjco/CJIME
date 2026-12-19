@@ -185,4 +185,87 @@ class WholeSessionRereadTest {
         assertEquals(34f, lift.liftDb(), .5f)
         assertEquals(0f, SpeechLift().apply { accept(FloatArray(4000) { .05f }) }.liftDb(), 0f)
     }
+
+    @Test fun `transcript restores pause marks on demand without altering live display`() {
+        val transcript = SpeechTranscript(keepMarks = true, pauseMarks = false)
+        transcript.update(1, "今天天气不错。", SpeechBoundary.PAUSE)
+        assertEquals("今天天气不错", transcript.text())
+        assertEquals("今天天气不错。", transcript.text(keepPauseMarks = true))
+        transcript.update(2, "走吧。", SpeechBoundary.STOP)
+        assertEquals("今天天气不错 走吧。", transcript.text())
+        assertEquals("今天天气不错，走吧。", transcript.text(keepPauseMarks = true))
+
+        val withLimit = SpeechTranscript(keepMarks = true, pauseMarks = false)
+        withLimit.update(1, "我们正在。", SpeechBoundary.LIMIT)
+        withLimit.update(2, "开发输入法。", SpeechBoundary.STOP)
+        assertEquals("我们正在开发输入法。", withLimit.text(keepPauseMarks = true))
+    }
+
+    @Test fun `whole-session foreign script fallback restores earlier segment pause marks`() {
+        val updates = ArrayList<String>()
+        val engine = object : LocalSpeechEngine {
+            override val hasRefinement = false
+            override val isStreaming = false
+            private var callCount = 0
+            override fun detector(): SpeechDetector = object : SpeechDetector {
+                override fun speech(frame: FloatArray) = true
+                override fun reset() {}
+            }
+            override fun accept(samples: FloatArray) = ""
+            override fun finishStream() = ""
+            override fun refine(samples: FloatArray) = ""
+            override fun refinePunctuated(samples: FloatArray): String {
+                callCount++
+                return if (callCount == 1) "今天天气不错。" else "今天天气不错だ。"
+            }
+            override fun reset() {}
+            override fun close() {}
+            override val lockedChinese = true
+        }
+        val session = LocalSpeechSession(engine, { updates += it }, {}, wholeSentence = true)
+        session.acceptPcm(pcm(32000, phrase))
+        assertEquals("今天天气不错。", session.finish())
+        assertEquals("今天天气不错。", updates.last())
+    }
+
+    @Test fun `second reread chunk failures discard the entire reread atomically`() {
+        val rate = 16000
+        // Foreign script in chunk 2
+        val foreignEngine = object : Engine() {
+            override val lockedChinese = true
+            override fun accept(samples: FloatArray) = "原始预览"
+            override fun finishStream() = "原始预览"
+            override fun refinePunctuated(samples: FloatArray): String {
+                reread.add(samples.size)
+                return if (samples.size == 28 * rate) "第一块识别成功。" else "第二块だ。"
+            }
+        }
+        val foreignOut = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val foreignSession = LocalSpeechSession(foreignEngine, { foreignOut.add(it) }, {}, wholeSentence = true)
+        foreignSession.acceptPcm(pcm(29 * rate, loud))
+        assertEquals("原始预览", foreignSession.finish())
+        assertEquals(listOf(28 * rate, rate), foreignEngine.reread)
+        assertFalse(foreignOut.any { it.contains("第一块识别成功") || it.contains("だ") })
+
+        // Combined reread loses too much text
+        val preview = "今天下午我们一起讨论输入法版本更新的具体安排"
+        val shortEngine = object : Engine() {
+            override fun accept(samples: FloatArray) = preview
+            override fun finishStream() = preview
+            override fun refinePunctuated(samples: FloatArray): String {
+                reread.add(samples.size)
+                return if (samples.size == 28 * rate) "今天。" else "好。"
+            }
+        }
+        val shortSession = LocalSpeechSession(shortEngine, {}, {}, wholeSentence = true)
+        shortSession.acceptPcm(pcm(29 * rate, loud))
+        assertEquals(preview, shortSession.finish())
+
+        // Forced cut strips fake Latin stop without gluing words
+        val latin = SpeechTranscript(keepMarks = true, pauseMarks = false)
+        latin.update(1, "GitHub.", SpeechBoundary.LIMIT)
+        latin.update(2, "Code.", SpeechBoundary.STOP)
+        assertEquals("GitHub Code.", latin.text())
+        assertEquals("GitHub Code.", latin.text(keepPauseMarks = true))
+    }
 }

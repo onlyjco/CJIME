@@ -285,13 +285,22 @@ object OnlineSpeechApi {
      * 火山引擎(豆包)双向流式地址：这次录音边说边发、边出字（[VolcengineSpeechApi.LiveSession]）。
      * 其他接口、没填密钥或密钥有多余文字时为 null：照旧录完整段上传，错误由 [transcribe] 报。
      */
+    private fun usesLiveSession(config: Config): Boolean =
+        config.bodyTemplate.isBlank() &&
+            config.apiKey.isNotBlank() &&
+            config.apiKey.all { it in '!'..'~' } &&
+            VolcengineSpeechApi.isLive(config.baseUrl)
+
+    internal fun isBatch(context: Context): Boolean =
+        isSelected(context) && !usesLiveSession(config(context))
+
     internal fun liveSession(
         context: Context,
         speechContext: SpeechContextSnapshot? = null,
         onPartial: (String) -> Unit,
     ): VolcengineSpeechApi.LiveSession? {
         val config = config(context)
-        if (config.bodyTemplate.isNotBlank() || config.apiKey.isBlank() || !config.apiKey.all { it in '!'..'~' } || !VolcengineSpeechApi.isLive(config.baseUrl)) return null
+        if (!usesLiveSession(config)) return null
         val opts = volcengineOptions(config, speechContext, anonUid(context))
         return VolcengineSpeechApi.LiveSession(client, config.baseUrl, config.appId, config.apiKey, config.model, ::httpError, opts, onPartial)
     }
@@ -645,6 +654,7 @@ class OnlineApiAsrBackend(
     private val localFallback: () -> AsrBackend? = { null },
     private val onNotice: (String) -> Unit = {},
     private val contextProvider: () -> OnlineSpeechApi.SpeechContextSnapshot? = { null },
+    private val onFallbackStarted: (Long) -> Unit = {},
 ) : AsrBackend {
     override val name: String = "在线语音"
     override val finishTimeoutMs: Long = 30_000L
@@ -714,9 +724,9 @@ class OnlineApiAsrBackend(
         outcome
             .onSuccess { keepsPunctuation = true; onResult?.invoke(it); onState?.invoke(RecognitionState.IDLE) }
             .onFailure { error ->
-                when (val fallback = runLocalSpeechFallback(pcm, language, localFallback)) {
+                when (val fallback = runLocalSpeechFallback(pcm, language, localFallback, onStarted = onFallbackStarted)) {
                     is LocalFallbackResult.Recognized -> {
-                        keepsPunctuation = false
+                        keepsPunctuation = fallback.keepsPunctuation
                         onResult?.invoke(fallback.text)
                         onState?.invoke(RecognitionState.IDLE)
                         onNotice("在线语音没识别出来（${error.message}），这次已改用本地模型")

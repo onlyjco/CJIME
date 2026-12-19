@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -140,6 +141,7 @@ import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
 import com.kingzcheung.xime.ui.keyboard.SpaceHoldAction
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
 import com.kingzcheung.xime.ui.keyboard.fourteenHomeRowLastKeyToEdge
+import com.kingzcheung.xime.ui.keyboard.isStandardNineKeyRow1
 import com.kingzcheung.xime.ui.keyboard.letterKeySpan
 import com.kingzcheung.xime.ui.keyboard.letterKeyboardFrame
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
@@ -1330,6 +1332,8 @@ internal fun QwertyStudioTab(
     hintsDown: Boolean,
     onOpenCustomLayout: () -> Unit,
 ) {
+    // 26 键页始终运行在无作用域（null）模式，避免任何外部传入带作用域配置导致隐藏/皮肤串写。
+    val customStyle = customStyle.withGeometryScope(null)
     val scope = rememberCoroutineScope()
     var english by rememberSaveable { mutableStateOf(false) }
     val variant = CornerVariant.of(inputSettings.numberRow, hintsUp, hintsDown)
@@ -1366,6 +1370,12 @@ internal fun QwertyStudioTab(
             }
             "显示删除图标 (⌫)" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.DELETE.name; keySubTab = 2
+            }
+            "自定义符号键文字" in keys || "自定义符号/数字键文字" in keys -> {
+                selectedLetter = null; selectedFn = KeyFunctionTarget.SYMBOL.name; keySubTab = 2
+            }
+            "自定义数字键文字" in keys -> {
+                selectedLetter = null; selectedFn = KeyFunctionTarget.NUMBER.name; keySubTab = 2
             }
             "删除键上下滑动作" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.DELETE.name; keySubTab = 0
@@ -1571,47 +1581,17 @@ internal fun QwertyStudioTab(
             val rowH = qwertyRowHeights.getOrElse(rowIdx) { 50 }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 if (rowIdx == 1) {
-                    val leftMode = customStyle.effectiveRow2LeftGapMode()
-                    val leftSel = activeFn == KeyFunctionTarget.ROW2_LEFT_GAP
-                    val leftLabel = when (leftMode) {
-                        KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> "←\nA"
-                        KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW -> "整\n排"
-                        else -> "留\n白"
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .weight(0.5f)
-                            .height(rowH.dp)
-                            .clickable {
-                                selectedLetter = null
-                                selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
-                                statusMsg = ""
-                            },
-                        shape = RoundedCornerShape(8.dp),
-                        color = when {
-                            leftSel -> MaterialTheme.colorScheme.secondaryContainer
-                            leftMode != KeyCustomStyleConfig.ROW2_GAP_KEEP -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-                        },
-                        border = BorderStroke(
-                            width = if (leftSel) 2.dp else 1.dp,
-                            color = if (leftSel) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
-                        ),
+                    Row2GapEdgeChip(
+                        mode = customStyle.effectiveRow2LeftGapMode(),
+                        isLeft = true,
+                        edgeKeyLabel = "A",
+                        selected = activeFn == KeyFunctionTarget.ROW2_LEFT_GAP,
+                        weight = 0.5f,
+                        heightDp = rowH,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = leftLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                color = if (leftSel || leftMode != KeyCustomStyleConfig.ROW2_GAP_KEEP) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                                },
-                                maxLines = 2,
-                            )
-                        }
+                        selectedLetter = null
+                        selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
+                        statusMsg = ""
                     }
                 }
                 if (rowIdx == 2) {
@@ -1704,47 +1684,17 @@ internal fun QwertyStudioTab(
                     }
                 }
                 if (rowIdx == 1) {
-                    val rightMode = customStyle.effectiveRow2RightGapMode()
-                    val rightSel = activeFn == KeyFunctionTarget.ROW2_RIGHT_GAP
-                    val rightLabel = when (rightMode) {
-                        KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> "L\n→"
-                        KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW -> "整\n排"
-                        else -> "留\n白"
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .weight(0.5f)
-                            .height(rowH.dp)
-                            .clickable {
-                                selectedLetter = null
-                                selectedFn = KeyFunctionTarget.ROW2_RIGHT_GAP.name
-                                statusMsg = ""
-                            },
-                        shape = RoundedCornerShape(8.dp),
-                        color = when {
-                            rightSel -> MaterialTheme.colorScheme.secondaryContainer
-                            rightMode != KeyCustomStyleConfig.ROW2_GAP_KEEP -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-                        },
-                        border = BorderStroke(
-                            width = if (rightSel) 2.dp else 1.dp,
-                            color = if (rightSel) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
-                        ),
+                    Row2GapEdgeChip(
+                        mode = customStyle.effectiveRow2RightGapMode(),
+                        isLeft = false,
+                        edgeKeyLabel = "L",
+                        selected = activeFn == KeyFunctionTarget.ROW2_RIGHT_GAP,
+                        weight = 0.5f,
+                        heightDp = rowH,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = rightLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                color = if (rightSel || rightMode != KeyCustomStyleConfig.ROW2_GAP_KEEP) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                                },
-                                maxLines = 2,
-                            )
-                        }
+                        selectedLetter = null
+                        selectedFn = KeyFunctionTarget.ROW2_RIGHT_GAP.name
+                        statusMsg = ""
                     }
                 }
                 if (rowIdx == 2) {
@@ -1783,6 +1733,7 @@ internal fun QwertyStudioTab(
     StudioHiddenBottomKeysBar(
         bottom = qwertyBottomWeights,
         activeFn = activeFn,
+        customStyle = customStyle,
         english = english,
         bottomPunctOverrides = bottomPunctOverrides,
         onSelectFn = { keyId, target ->
@@ -1877,103 +1828,17 @@ internal fun QwertyStudioTab(
                 KeyFunctionTarget.ROW2_RIGHT_GAP -> Row2EdgeGapPanel(context, isLeft = false, customStyle = customStyle)
                 KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
                     val isComma = activeFn == KeyFunctionTarget.COMMA
-                    val id = if (isComma) QwertySwipeSymbols.COMMA_KEY else QwertySwipeSymbols.PERIOD_KEY
-                    val commaEnabled = inputSettings.qwertyCommaKey
-                    val periodEnabled = inputSettings.qwertyPeriodKey
-                    val (dC, dP) = spacePunctuationKeys(commaEnabled, periodEnabled, fullWidth = true, english = english)
-                    val defKey = if (isComma) dC else dP
-                    val defTap = defKey?.primary.orEmpty()
-                    val defUp = defKey?.alternate.orEmpty()
-                    val defDown = ""
-                    var tapText by remember(id, english, bottomPunctOverrides) { mutableStateOf(bottomPunctOverrides["tap.$id"].orEmpty()) }
-                    var upText by remember(id, english, bottomPunctOverrides) { mutableStateOf(bottomPunctOverrides["up.$id"] ?: defUp) }
-                    var downText by remember(id, english, bottomPunctOverrides) { mutableStateOf(bottomPunctOverrides["down.$id"] ?: defDown) }
-
-                    StudioSwitchRow(
-                        if (isComma) "隐藏「，」逗号键" else "隐藏「。」句号键",
-                        "隐藏后由空格键自动补宽；仍可在上方预览中点击恢复显示",
-                        if (isComma) !commaEnabled else !periodEnabled,
-                        searchAliases = if (isComma) listOf("空格两侧的标点", "空格左侧逗号键") else listOf("空格右侧句号键"),
-                    ) { hidden ->
-                        if (isComma) KeyboardInputPreferences.update(context) { copy(qwertyCommaKey = !hidden) }
-                        else KeyboardInputPreferences.update(context) { copy(qwertyPeriodKey = !hidden) }
-                    }
-                    key("qwerty-punct-$id-$english") {
-                        OutlinedTextField(
-                            value = tapText,
-                            onValueChange = { tapText = it },
-                            label = { Text("点按字符（留空为默认「$defTap」）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = upText,
-                                onValueChange = { upText = it },
-                                label = { Text("上方滑动") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                            OutlinedTextField(
-                                value = downText,
-                                onValueChange = { downText = it },
-                                label = { Text("下方滑动") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            val targetEnglish = english
-                            val targetVariant = variant
-                            val targetSyncRev = syncRev
-                            val next = bottomPunctOverrides.toMutableMap()
-                            if (tapText.isEmpty()) next.remove("tap.$id") else next["tap.$id"] = tapText
-                            if (upText == defUp) next.remove("up.$id") else next["up.$id"] = upText
-                            if (downText == defDown) next.remove("down.$id") else next["down.$id"] = downText
-                            val frozenNext = next.toMap()
-                            bottomPunctOverrides = frozenNext
-                            scope.launch {
-                                val res = runCatching {
-                                    persistMutex.withLock {
-                                        withContext(Dispatchers.IO) {
-                                            QwertySwipeSymbols.saveBottomPunctuation(context, targetEnglish, frozenNext)
-                                        }
-                                    }
-                                }
-                                if (latestEnglish == targetEnglish && latestVariant == targetVariant && latestScopeSyncRev == targetSyncRev) {
-                                    statusMsg = res.fold(
-                                        onSuccess = { "底排标点已保存" },
-                                        onFailure = { "保存失败（已保留未保存内容，请重试）：${it.message}" },
-                                    )
-                                }
-                            }
-                        }) { Text("保存此键") }
-                        TextButton(onClick = {
-                            val targetEnglish = english
-                            val targetVariant = variant
-                            val targetSyncRev = syncRev
-                            val frozenNext = bottomPunctOverrides - setOf("tap.$id", "up.$id", "down.$id")
-                            scope.launch {
-                                val res = runCatching {
-                                    persistMutex.withLock {
-                                        withContext(Dispatchers.IO) {
-                                            QwertySwipeSymbols.saveBottomPunctuation(context, targetEnglish, frozenNext)
-                                        }
-                                    }
-                                }
-                                if (latestEnglish == targetEnglish && latestVariant == targetVariant && latestScopeSyncRev == targetSyncRev) {
-                                    res.onSuccess {
-                                        bottomPunctOverrides = frozenNext
-                                        statusMsg = "已恢复默认"
-                                    }.onFailure {
-                                        statusMsg = "保存失败（已保留未保存内容，请重试）：${it.message}"
-                                    }
-                                }
-                            }
-                        }) { Text("恢复默认") }
-                    }
+                    BottomPunctuationKeyEditorPanel(
+                        context = context,
+                        isComma = isComma,
+                        defaultScope = if (english) QwertySwipeSymbols.BottomPunctuationScope.EN else QwertySwipeSymbols.BottomPunctuationScope.ZH,
+                        inputSettings = inputSettings,
+                        persistMutex = persistMutex,
+                        onActiveScopeUpdated = { updated ->
+                            bottomPunctOverrides = updated
+                        },
+                        onStatusMessage = { statusMsg = it },
+                    )
                 }
                 else -> Unit
             }
@@ -2099,7 +1964,7 @@ internal fun QwertyStudioTab(
                             persistLetter(values + (upKey to upText) + (downKey to downText), notice = "已保存 ${key.uppercase()} 键")
                         }) { Text("保存此键") }
                     }
-                    if (rightNeighbor != null) {
+                    if (!english && rightNeighbor != null) {
                         OutlinedButton(onClick = {
                             scope.launch {
                                 val pairName = "${key.uppercase()}${rightNeighbor.uppercase()}"
@@ -2745,7 +2610,7 @@ internal fun T9StudioTab(
             ) { paintOrSelectT9("side_t9") { selectedFn = KeyFunctionTarget.SIDE_T9.name; selectedT9StyleId = null } }
             if (t9Plan.showSymbolKey) {
                 StudioBoxKeyCap(
-                    label = "!@#",
+                    label = t9CustomStyle.resolvedSymbolLabel(),
                     selected = active == KeyFunctionTarget.SYMBOL,
                     special = true,
                     heightDp = t9RowH,
@@ -2856,7 +2721,7 @@ internal fun T9StudioTab(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(t9Gap.dp)) {
                 if (!t9NumberHidden) {
                     StudioKeyCap(
-                        "123",
+                        t9CustomStyle.resolvedNumberLabel(),
                         t9Plan.bottomModeWeight * t9CustomStyle.widthScaleFor("number"),
                         active == KeyFunctionTarget.NUMBER,
                         special = true,
@@ -2942,7 +2807,11 @@ internal fun T9StudioTab(
     }
     }
 
-    val t9HiddenKeys = listOf("symbol" to "!@#", "number" to "123", "language" to "语言")
+    val t9HiddenKeys = listOf(
+        "symbol" to t9CustomStyle.resolvedSymbolLabel(),
+        "number" to t9CustomStyle.resolvedNumberLabel(),
+        "language" to "语言",
+    )
         .filter { (id, _) -> t9CustomStyle.isKeyHidden(id) }
     if (t9HiddenKeys.isNotEmpty()) {
         Row(
@@ -3166,8 +3035,15 @@ internal fun FourteenStudioTab(
     var keySubTab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(SettingsSearchFocus.request) {
         val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
-        if ("单键音效" in keys) {
-            keySubTab = 3
+        when {
+            "第二排两侧留白" in keys -> {
+                selectedKey = null
+                selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
+                keySubTab = 0
+            }
+            "单键音效" in keys -> {
+                keySubTab = 3
+            }
         }
     }
     var statusMsg by remember { mutableStateOf("") }
@@ -3367,31 +3243,49 @@ internal fun FourteenStudioTab(
         }
 
         // 与真机 KeyboardLayout + LetterKeyboardFrame 对齐：
-        // 第 1 行 10 格铺满；第 2 行 9 字母左右各半格缩进（含合并键均匀排布 4/3:1 与 L 延伸对齐行尾及两侧留白模式）；
+        // 第 1 行 10 格铺满；第 2 行 9 字母左右各半格占位（可独立切换保留留白 / 延伸邻键 / 整排均分，默认保留 14 键 L 延伸规则）；
         // 第 3 行 Shift(1.5) + 字母区(7.0) + 删除(1.5)。
         FourteenKeySymbols.rows.forEachIndexed { rowIdx, row ->
             val rowH = k14RowHeights.getOrElse(rowIdx) { 50 }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 when (rowIdx) {
                     1 -> {
-                        val extendRight = fourteenHomeRowLastKeyToEdge(true, row, inputSettings.evenMergedKeys)
-                        val leftInset = 0.5f
-                        val rightInset = if (extendRight) 0f else 0.5f
-                        Spacer(Modifier.weight(leftInset))
+                        val extendRightDefault = fourteenHomeRowLastKeyToEdge(true, row, inputSettings.evenMergedKeys)
+                        Row2GapEdgeChip(
+                            mode = customStyle.effectiveRow2LeftGapMode(fallbackToGlobal = false),
+                            isLeft = true,
+                            edgeKeyLabel = row.first().uppercase(),
+                            selected = activeFn == KeyFunctionTarget.ROW2_LEFT_GAP,
+                            weight = 0.5f,
+                            heightDp = rowH,
+                        ) {
+                            selectedKey = null
+                            selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
+                            statusMsg = ""
+                        }
                         val rawSpans = row.map { k ->
                             (letterKeySpan(k, true, inputSettings.evenMergedKeys) * customStyle.widthScaleFor(k)).coerceAtLeast(0.45f)
                         }
                         val rawSum = rawSpans.sum().coerceAtLeast(0.01f)
-                        val innerWeight = (10f - leftInset - rightInset).coerceAtLeast(1f)
                         val baseTarget = 9f
-                        Row(Modifier.weight(innerWeight), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.weight(baseTarget), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             row.forEachIndexed { idx, key ->
-                                val scaled = rawSpans[idx] / rawSum * baseTarget +
-                                    (if (idx == row.lastIndex && extendRight) 0.5f else 0f)
-                                K14PreviewKeyCap(key, scaled, rowH)
+                                K14PreviewKeyCap(key, rawSpans[idx] / rawSum * baseTarget, rowH)
                             }
                         }
-                        if (rightInset > 0f) Spacer(Modifier.weight(rightInset))
+                        Row2GapEdgeChip(
+                            mode = customStyle.effectiveRow2RightGapMode(fallbackToGlobal = false),
+                            isLeft = false,
+                            edgeKeyLabel = row.last().uppercase(),
+                            selected = activeFn == KeyFunctionTarget.ROW2_RIGHT_GAP,
+                            weight = 0.5f,
+                            heightDp = rowH,
+                            keepLabel = if (extendRightDefault) "贴\n边" else "留\n白",
+                        ) {
+                            selectedKey = null
+                            selectedFn = KeyFunctionTarget.ROW2_RIGHT_GAP.name
+                            statusMsg = ""
+                        }
                     }
                     2 -> {
                         StudioKeyCap(
@@ -3452,6 +3346,7 @@ internal fun FourteenStudioTab(
     StudioHiddenBottomKeysBar(
         bottom = k14BottomWeights,
         activeFn = activeFn,
+        customStyle = customStyle,
         english = false,
         bottomPunctOverrides = bottomPunctOverrides,
         onSelectFn = { keyId, target ->
@@ -3472,7 +3367,12 @@ internal fun FourteenStudioTab(
         KeyFunctionTarget.NUMBER_ROW -> selectedNumRowId14
         else -> if (activeFn == null) selectedKey else null
     }
-    val activeFnTitle14 = if (activeFn == KeyFunctionTarget.NUMBER_ROW) "数字行「$selectedNumRowLabel14」" else activeFn?.title.orEmpty()
+    val activeFnTitle14 = when (activeFn) {
+        KeyFunctionTarget.NUMBER_ROW -> "数字行「$selectedNumRowLabel14」"
+        KeyFunctionTarget.ROW2_LEFT_GAP -> "第二排左侧留白 (AS 键左)"
+        KeyFunctionTarget.ROW2_RIGHT_GAP -> "第二排右侧留白 (L 键右)"
+        else -> activeFn?.title.orEmpty()
+    }
 
     if (activeFn != null) {
         StudioPanelCard(
@@ -3531,8 +3431,25 @@ internal fun FourteenStudioTab(
                         },
                     )
                 }
-                KeyFunctionTarget.ROW2_LEFT_GAP -> Row2EdgeGapPanel(context, isLeft = true, customStyle = customStyle)
-                KeyFunctionTarget.ROW2_RIGHT_GAP -> Row2EdgeGapPanel(context, isLeft = false, customStyle = customStyle)
+                KeyFunctionTarget.ROW2_LEFT_GAP -> Row2EdgeGapPanel(
+                    context = context,
+                    isLeft = true,
+                    customStyle = customStyle,
+                    leftKeyLabel = "AS",
+                    rightKeyLabel = "L",
+                    fallbackToGlobal = false,
+                    scopeHint = "仅对内置 14 键第二排生效，与 26 键独立保存；选择「整排均分填满」并同步到另一侧后，再将 L 键宽调至 2.0x 即可对齐第一排。上方预览中的占位格保持常驻，方便随时切换。",
+                )
+                KeyFunctionTarget.ROW2_RIGHT_GAP -> Row2EdgeGapPanel(
+                    context = context,
+                    isLeft = false,
+                    customStyle = customStyle,
+                    leftKeyLabel = "AS",
+                    rightKeyLabel = "L",
+                    fallbackToGlobal = false,
+                    scopeHint = "仅对内置 14 键第二排生效，与 26 键独立保存；选择「整排均分填满」并同步到另一侧后，再将 L 键宽调至 2.0x 即可对齐第一排。上方预览中的占位格保持常驻，方便随时切换。",
+                    defaultKeepDesc = if (!inputSettings.evenMergedKeys) "关闭「合键均匀排布」时，L 键默认向右延伸贴齐 OP 边缘" else null,
+                )
                 KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
                     val isComma = activeFn == KeyFunctionTarget.COMMA
                     val id = if (isComma) QwertySwipeSymbols.COMMA_KEY else QwertySwipeSymbols.PERIOD_KEY
@@ -3899,6 +3816,7 @@ internal fun SectionLayoutStudioTab(
         StudioHiddenBottomKeysBar(
             bottom = secBottomWeights,
             activeFn = activeFn,
+            customStyle = customStyle,
             english = false,
             bottomPunctOverrides = bottomPunctOverrides,
             onSelectFn = { keyId, target ->
@@ -4096,14 +4014,21 @@ internal fun CustomLayoutStudioTab(
     var fnSubTab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(SettingsSearchFocus.request) {
         val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
-        if ("单键音效" in keys) {
-            if (selectedFn != null) {
-                fnSubTab = 3
-            } else {
-                if (selectedKey == null) {
-                    selectedKey = draft?.rows?.firstOrNull()?.firstOrNull()
+        when {
+            "第二排两侧留白" in keys -> {
+                selectedKey = null
+                selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
+                fnSubTab = 0
+            }
+            "单键音效" in keys -> {
+                if (selectedFn != null) {
+                    fnSubTab = 3
+                } else {
+                    if (selectedKey == null) {
+                        selectedKey = draft?.rows?.firstOrNull()?.firstOrNull()
+                    }
+                    editTab = 4
                 }
-                editTab = 4
             }
         }
     }
@@ -4448,13 +4373,36 @@ internal fun CustomLayoutStudioTab(
                         isDark = isDark,
                     ) { paintOrSelectCustom("delete") { selectedKey = null; selectedFn = KeyFunctionTarget.DELETE.name; swapSourceKey = null; msg = "" } }
                 } else {
-                    // 实盘 KeyboardLayout 对自建布局（LocalCustomLayout != null）不套用 26 键第二排留白拉伸，预览严格对齐。
+                    // 第二排有留白时（非蜂窝、非 10 键满宽），两侧占位格常驻便于直接切换留白模式，与实盘对齐。
                     val halfGap = if (rowIdx == 1 && customFrame != null) {
                         ((10f - customFrame.rowUnits[1]) * 0.5f).coerceAtLeast(0f)
                     } else if (units < rowUnitsMax - 1e-3) {
                         ((rowUnitsMax - units) / 2.0).toFloat()
                     } else 0f
-                    if (halfGap > 0f) Spacer(Modifier.weight(halfGap))
+                    val showRow2GapChips = rowIdx == 1 && !current.honeycomb && halfGap > 0f && visibleKeys.size >= 2
+                    val row2FallbackGlobal = isStandardNineKeyRow1(
+                        visibleKeys,
+                        customWidths = visibleKeys.associateWith { key ->
+                            (current.widths[key] ?: 1f) * customStyle.widthScaleFor(key.lowercase())
+                        },
+                    )
+                    if (showRow2GapChips) {
+                        Row2GapEdgeChip(
+                            mode = customStyle.effectiveRow2LeftGapMode(row2FallbackGlobal),
+                            isLeft = true,
+                            edgeKeyLabel = visibleKeys.first().uppercase(),
+                            selected = activeFn == KeyFunctionTarget.ROW2_LEFT_GAP,
+                            weight = halfGap,
+                            heightDp = rowH,
+                        ) {
+                            selectedKey = null
+                            selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
+                            swapSourceKey = null
+                            msg = ""
+                        }
+                    } else if (halfGap > 0f) {
+                        Spacer(Modifier.weight(halfGap))
+                    }
                     val rawSpans = visibleKeys.map { (previewBaseWidth(it) * customStyle.widthScaleFor(it)).coerceAtLeast(0.45f) }
                     val rawSum = rawSpans.sum().coerceAtLeast(0.01f)
                     val targetRowTotal = if (rowIdx == 1 && customFrame != null) {
@@ -4468,7 +4416,23 @@ internal fun CustomLayoutStudioTab(
                             CustomPreviewKeyCap(key, w, rowH)
                         }
                     }
-                    if (halfGap > 0f) Spacer(Modifier.weight(halfGap))
+                    if (showRow2GapChips) {
+                        Row2GapEdgeChip(
+                            mode = customStyle.effectiveRow2RightGapMode(row2FallbackGlobal),
+                            isLeft = false,
+                            edgeKeyLabel = visibleKeys.last().uppercase(),
+                            selected = activeFn == KeyFunctionTarget.ROW2_RIGHT_GAP,
+                            weight = halfGap,
+                            heightDp = rowH,
+                        ) {
+                            selectedKey = null
+                            selectedFn = KeyFunctionTarget.ROW2_RIGHT_GAP.name
+                            swapSourceKey = null
+                            msg = ""
+                        }
+                    } else if (halfGap > 0f) {
+                        Spacer(Modifier.weight(halfGap))
+                    }
                 }
             }
         }
@@ -4494,6 +4458,7 @@ internal fun CustomLayoutStudioTab(
     StudioHiddenBottomKeysBar(
         bottom = customBottomWeights,
         activeFn = activeFn,
+        customStyle = customStyle,
         english = false,
         bottomPunctOverrides = bottomPunctOverrides,
         onSelectFn = { keyId, target ->
@@ -4514,7 +4479,21 @@ internal fun CustomLayoutStudioTab(
         KeyFunctionTarget.NUMBER_ROW -> selectedNumRowIdCustom
         else -> null
     }
-    val activeFnTitleCustom = if (activeFn == KeyFunctionTarget.NUMBER_ROW) "数字行「$selectedNumRowLabelCustom」" else activeFn?.title.orEmpty()
+    val customRow1Keys = current.rows.getOrNull(1)?.filter { it != CustomKeyboardLayout.EMPTY_SLOT }.orEmpty()
+    val customLeftKeyLabel = customRow1Keys.firstOrNull()?.uppercase() ?: "首键"
+    val customRightKeyLabel = customRow1Keys.lastOrNull()?.uppercase() ?: "尾键"
+    val customRow2FallbackGlobal = isStandardNineKeyRow1(
+        customRow1Keys,
+        customWidths = customRow1Keys.associateWith { key ->
+            (current.widths[key] ?: 1f) * customStyle.widthScaleFor(key.lowercase())
+        },
+    )
+    val activeFnTitleCustom = when (activeFn) {
+        KeyFunctionTarget.NUMBER_ROW -> "数字行「$selectedNumRowLabelCustom」"
+        KeyFunctionTarget.ROW2_LEFT_GAP -> "第二排左侧留白 ($customLeftKeyLabel 键左)"
+        KeyFunctionTarget.ROW2_RIGHT_GAP -> "第二排右侧留白 ($customRightKeyLabel 键右)"
+        else -> activeFn?.title.orEmpty()
+    }
 
     if (activeFn != null) {
         StudioPanelCard(
@@ -4573,8 +4552,19 @@ internal fun CustomLayoutStudioTab(
                         },
                     )
                 }
-                KeyFunctionTarget.ROW2_LEFT_GAP -> Row2EdgeGapPanel(context, isLeft = true, customStyle = customStyle)
-                KeyFunctionTarget.ROW2_RIGHT_GAP -> Row2EdgeGapPanel(context, isLeft = false, customStyle = customStyle)
+                KeyFunctionTarget.ROW2_LEFT_GAP, KeyFunctionTarget.ROW2_RIGHT_GAP -> Row2EdgeGapPanel(
+                    context = context,
+                    isLeft = activeFn == KeyFunctionTarget.ROW2_LEFT_GAP,
+                    customStyle = customStyle,
+                    leftKeyLabel = customLeftKeyLabel,
+                    rightKeyLabel = customRightKeyLabel,
+                    fallbackToGlobal = customRow2FallbackGlobal,
+                    scopeHint = if (customRow2FallbackGlobal) {
+                        "自定义布局独立保存；当前第二排为 9 个单字母且未改宽，未单独修改时沿用 26 键设置。上方预览中的占位格保持常驻，方便随时切换。"
+                    } else {
+                        "自定义布局独立保存，与 26 键互不影响；选择「整排均分填满」并同步到另一侧后，再调整首尾或单键宽度即可自然对齐。上方预览中的占位格保持常驻，方便随时切换。"
+                    },
+                )
                 KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
                     val isComma = activeFn == KeyFunctionTarget.COMMA
                     val id = if (isComma) QwertySwipeSymbols.COMMA_KEY else QwertySwipeSymbols.PERIOD_KEY
@@ -5041,6 +5031,22 @@ internal fun NumberKeyboardStudioSection(
             label = { Text("数字框自动数字键盘") },
             modifier = Modifier.settingsSearchAnchor("数字框自动数字键盘", bleed = 4.dp, bleedVertical = 4.dp),
         )
+        SettingsChoiceChip(
+            selected = inputSettings.numberKeyboardEqualWidth,
+            onClick = {
+                KeyboardInputPreferences.update(context) { copy(numberKeyboardEqualWidth = !numberKeyboardEqualWidth) }
+            },
+            label = { Text("五列对齐") },
+            modifier = Modifier.settingsSearchAnchor("数字键盘五列对齐", bleed = 4.dp, bleedVertical = 4.dp),
+        )
+        SettingsChoiceChip(
+            selected = inputSettings.numberKeyboardSwapSpaceDot,
+            onClick = {
+                KeyboardInputPreferences.update(context) { copy(numberKeyboardSwapSpaceDot = !numberKeyboardSwapSpaceDot) }
+            },
+            label = { Text("互换空格与小数点") },
+            modifier = Modifier.settingsSearchAnchor("数字键盘互换空格与小数点", bleed = 4.dp, bleedVertical = 4.dp),
+        )
     }
 
     Text(
@@ -5052,12 +5058,11 @@ internal fun NumberKeyboardStudioSection(
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
     soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
 
-    // 与实盘 NumberKeyboardLayout 共用 NineGridFrame 比例（左 0.8 / 中 3.4 / 右 0.8；底排 0.85 / 0.85 / 1.7 / 0.8 / 0.8；四排等高）。
+    // 与实盘 NumberKeyboardLayout 共用权重与互换逻辑，预览与实盘比例严格一致。
     val numRowH = 52
     val numRailH = numRowH * 3 + 4 * 2
-    val numModeWeight = NineGridFrame.BOTTOM_MODE
-    val numZeroWeight = NineGridFrame.MAIN - 2f * numModeWeight
-    val numDotWeight = NineGridFrame.ACTION
+    val numWeights = com.kingzcheung.xime.ui.keyboard.numberKeyboardWeights(inputSettings.numberKeyboardEqualWidth)
+    val swapSpaceDot = inputSettings.numberKeyboardSwapSpaceDot
     val numberUnifiedHost = remember { UnifiedKeyOverlayHost() }
     StudioBrushKeyboardHost(numberUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyNumber(id, paint) }) {
     Column(
@@ -5073,10 +5078,10 @@ internal fun NumberKeyboardStudioSection(
             customStyle = customStyle,
             styleKeyId = "side_number",
             isDark = isDark,
-            modifier = Modifier.weight(NineGridFrame.SIDE),
+            modifier = Modifier.weight(numWeights.side),
         ) { paintOrSelectNumber("side_number") { selectedTarget = "side_number" } }
 
-        Column(Modifier.weight(NineGridFrame.MAIN), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.weight(numWeights.main), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9")).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     row.forEach { d ->
@@ -5095,19 +5100,31 @@ internal fun NumberKeyboardStudioSection(
             }
         }
 
-        Column(Modifier.weight(NineGridFrame.ACTION), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.weight(numWeights.action), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             StudioBoxKeyCap("⌫", selectedTarget == "delete", special = true, heightDp = numRowH, customStyle = customStyle, styleKeyId = "delete", isDark = isDark) {
                 paintOrSelectNumber("delete") { selectedTarget = "delete" }
             }
-            StudioBoxKeyCap(
-                customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() } ?: "空格",
-                selectedTarget == "space",
-                special = false,
-                heightDp = numRowH,
-                customStyle = customStyle,
-                styleKeyId = "space",
-                isDark = isDark,
-            ) { paintOrSelectNumber("space") { selectedTarget = "space" } }
+            if (swapSpaceDot) {
+                StudioBoxKeyCap(
+                    ".",
+                    selectedTarget == "period",
+                    special = false,
+                    heightDp = numRowH,
+                    customStyle = customStyle,
+                    styleKeyId = "period",
+                    isDark = isDark,
+                ) { paintOrSelectNumber("period") { selectedTarget = "period" } }
+            } else {
+                StudioBoxKeyCap(
+                    customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() } ?: "空格",
+                    selectedTarget == "space",
+                    special = false,
+                    heightDp = numRowH,
+                    customStyle = customStyle,
+                    styleKeyId = "space",
+                    isDark = isDark,
+                ) { paintOrSelectNumber("space") { selectedTarget = "space" } }
+            }
             StudioBoxKeyCap("@", selectedTarget == "at", special = false, heightDp = numRowH, customStyle = customStyle, styleKeyId = "at", isDark = isDark) {
                 paintOrSelectNumber("at") { selectedTarget = "at" }
             }
@@ -5116,14 +5133,15 @@ internal fun NumberKeyboardStudioSection(
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         val leftPair = if (inputSettings.numberKeyboardSwapSymbolReturn) {
-            listOf("symbol" to "!@#", "back" to "返回")
+            listOf("symbol" to customStyle.resolvedSymbolLabel(), "back" to "返回")
         } else {
-            listOf("back" to "返回", "symbol" to "!@#")
+            listOf("back" to "返回", "symbol" to customStyle.resolvedSymbolLabel())
         }
-        leftPair.forEach { (id, label) ->
+        leftPair.forEachIndexed { idx, (id, label) ->
+            val modeWeight = if (idx == 0) numWeights.bottomMode1 else numWeights.bottomMode2
             StudioKeyCap(
                 label = label,
-                weight = numModeWeight * customStyle.widthScaleFor(id),
+                weight = modeWeight * customStyle.widthScaleFor(id),
                 selected = selectedTarget == id,
                 special = true,
                 heightDp = numRowH,
@@ -5134,7 +5152,7 @@ internal fun NumberKeyboardStudioSection(
         }
         StudioKeyCap(
             label = "0",
-            weight = numZeroWeight * customStyle.widthScaleFor("0"),
+            weight = numWeights.zero * customStyle.widthScaleFor("0"),
             selected = selectedTarget == "0",
             special = false,
             heightDp = numRowH,
@@ -5142,19 +5160,32 @@ internal fun NumberKeyboardStudioSection(
             styleKeyId = "0",
             isDark = isDark,
         ) { paintOrSelectNumber("0") { selectedTarget = "0" } }
-        StudioKeyCap(
-            label = ".",
-            weight = numDotWeight * customStyle.widthScaleFor("period"),
-            selected = selectedTarget == "period",
-            special = false,
-            heightDp = numRowH,
-            customStyle = customStyle,
-            styleKeyId = "period",
-            isDark = isDark,
-        ) { paintOrSelectNumber("period") { selectedTarget = "period" } }
+        if (swapSpaceDot) {
+            StudioKeyCap(
+                label = customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() } ?: "空格",
+                weight = numWeights.fourthBottom * customStyle.widthScaleFor("space"),
+                selected = selectedTarget == "space",
+                special = false,
+                heightDp = numRowH,
+                customStyle = customStyle,
+                styleKeyId = "space",
+                isDark = isDark,
+            ) { paintOrSelectNumber("space") { selectedTarget = "space" } }
+        } else {
+            StudioKeyCap(
+                label = ".",
+                weight = numWeights.fourthBottom * customStyle.widthScaleFor("period"),
+                selected = selectedTarget == "period",
+                special = false,
+                heightDp = numRowH,
+                customStyle = customStyle,
+                styleKeyId = "period",
+                isDark = isDark,
+            ) { paintOrSelectNumber("period") { selectedTarget = "period" } }
+        }
         StudioKeyCap(
             label = "↵",
-            weight = NineGridFrame.ACTION * customStyle.widthScaleFor("enter"),
+            weight = numWeights.enter * customStyle.widthScaleFor("enter"),
             selected = selectedTarget == "enter",
             special = true,
             heightDp = numRowH,
@@ -5210,7 +5241,7 @@ internal fun NumberKeyboardStudioSection(
                     keyId = selectedTarget,
                     label = targetTitle,
                     customStyle = customStyle,
-                    allowWidth = selectedTarget !in setOf("delete", "space", "at"),
+                    allowWidth = selectedTarget !in (if (swapSpaceDot) setOf("delete", "period", "at") else setOf("delete", "space", "at")),
                     widthDisabledHint = "数字键盘右侧功能列宽度由整列决定，不支持单键宽窄调节；可继续调节内缩与圆角。",
                 )
                 2 -> PerKeySkinPanel(context, selectedTarget, targetTitle, customStyle, isDark, skinBrush) {
@@ -5347,7 +5378,7 @@ internal fun SymbolKeyboardStudioSection(
             isDark = isDark,
         ) { paintOrSelectSymbol("back") { selectedTarget = "back" } }
         StudioKeyCap(
-            label = "123",
+            label = customStyle.resolvedNumberLabel(),
             weight = 1f * customStyle.widthScaleFor("number"),
             selected = selectedTarget == "number",
             special = true,
@@ -5563,7 +5594,7 @@ internal fun StrokeKeyboardStudioSection(
             }
             if (strokePlan.showSymbolKey) {
                 StudioBoxKeyCap(
-                    label = "!@#",
+                    label = customStyle.resolvedSymbolLabel(),
                     selected = selectedTarget == "symbol",
                     special = true,
                     heightDp = strokeRowH,
@@ -5658,7 +5689,7 @@ internal fun StrokeKeyboardStudioSection(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(strokeGap.dp)) {
                 if (!strokeNumberHidden) {
                     StudioKeyCap(
-                        label = "123",
+                        label = customStyle.resolvedNumberLabel(),
                         weight = strokePlan.bottomModeWeight * customStyle.widthScaleFor("number"),
                         selected = selectedTarget == "number",
                         special = true,
@@ -5722,7 +5753,11 @@ internal fun StrokeKeyboardStudioSection(
     }
     }
 
-    val strokeHiddenKeys = listOf("symbol" to "!@#", "number" to "123", "language" to "语言")
+    val strokeHiddenKeys = listOf(
+        "symbol" to customStyle.resolvedSymbolLabel(),
+        "number" to customStyle.resolvedNumberLabel(),
+        "language" to "语言",
+    )
         .filter { (id, _) -> customStyle.isKeyHidden(id) }
     if (strokeHiddenKeys.isNotEmpty()) {
         Row(
@@ -6039,24 +6074,79 @@ private fun ShiftKeyPanel(context: Context, inputSettings: KeyboardInputPreferen
     )
 }
 
+@Composable
+private fun RowScope.Row2GapEdgeChip(
+    mode: String,
+    isLeft: Boolean,
+    edgeKeyLabel: String,
+    selected: Boolean,
+    weight: Float,
+    heightDp: Int,
+    keepLabel: String = "留\n白",
+    onClick: () -> Unit,
+) {
+    val label = when (mode) {
+        KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> if (isLeft) "←\n$edgeKeyLabel" else "$edgeKeyLabel\n→"
+        KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW -> "整\n排"
+        else -> keepLabel
+    }
+    val highlighted = selected || mode != KeyCustomStyleConfig.ROW2_GAP_KEEP
+    Surface(
+        modifier = Modifier
+            .weight(weight.coerceAtLeast(0.25f))
+            .height(heightDp.dp)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(8.dp),
+        color = when {
+            selected -> MaterialTheme.colorScheme.secondaryContainer
+            mode != KeyCustomStyleConfig.ROW2_GAP_KEEP -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+        },
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
+        ),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = if (edgeKeyLabel.length > 1 && mode == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR) 8.5.sp else 10.sp,
+                    lineHeight = 12.sp,
+                ),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                color = if (highlighted) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                maxLines = 2,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Row2EdgeGapPanel(
     context: Context,
     isLeft: Boolean,
     customStyle: KeyCustomStyleConfig,
+    leftKeyLabel: String = "A",
+    rightKeyLabel: String = "L",
+    fallbackToGlobal: Boolean = true,
+    scopeHint: String = "仅对存在第二排留白的布局生效；分体键盘与带分号 10 键排布自动忽略。上方预览中的占位格保持常驻，方便随时切换。",
+    defaultKeepDesc: String? = null,
 ) {
-    val current = if (isLeft) customStyle.effectiveRow2LeftGapMode() else customStyle.effectiveRow2RightGapMode()
+    val current = if (isLeft) customStyle.effectiveRow2LeftGapMode(fallbackToGlobal) else customStyle.effectiveRow2RightGapMode(fallbackToGlobal)
     val sideName = if (isLeft) "左侧" else "右侧"
-    val neighborKey = if (isLeft) "A" else "L"
+    val neighborKey = if (isLeft) leftKeyLabel else rightKeyLabel
     val otherName = if (isLeft) "右侧" else "左侧"
     val options = listOf(
-        Triple(KeyCustomStyleConfig.ROW2_GAP_KEEP, "保留留白", "保持标准 26 键第二排$sideName 的默认留白"),
+        Triple(KeyCustomStyleConfig.ROW2_GAP_KEEP, "保留留白", defaultKeepDesc ?: "保持第二排$sideName 的默认留白"),
         Triple(KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR, "延伸 $neighborKey 键填满", "关闭$sideName 留白，仅拉宽 $neighborKey 键填满空白，其余字母位置不变"),
-        Triple(KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW, "整排均分填满", "关闭$sideName 留白，由第二排全部字母键共同拉宽填满该区域"),
+        Triple(KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW, "整排均分填满", "关闭$sideName 留白，由第二排全部按键按各自宽度比例拉宽填满该区域"),
     )
     Text(
-        text = "仅对标准 26 键第二排生效；分体键盘与带分号 10 键排布自动忽略。上方预览中的占位格保持常驻，方便随时切换。",
+        text = scopeHint,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.settingsSearchAnchor("第二排两侧留白", bleed = 6.dp, bleedVertical = 4.dp),
@@ -6070,9 +6160,9 @@ private fun Row2EdgeGapPanel(
                 selected = current == mode,
                 onClick = {
                     val updated = if (isLeft) {
-                        customStyle.withRow2GapMode(left = mode)
+                        customStyle.withRow2GapMode(left = mode, fallbackToGlobal = fallbackToGlobal)
                     } else {
-                        customStyle.withRow2GapMode(right = mode)
+                        customStyle.withRow2GapMode(right = mode, fallbackToGlobal = fallbackToGlobal)
                     }
                     KeyCustomStyleStore.save(context, updated)
                 },
@@ -6087,11 +6177,14 @@ private fun Row2EdgeGapPanel(
             color = MaterialTheme.colorScheme.primary,
         )
     }
-    val otherCurrent = if (isLeft) customStyle.effectiveRow2RightGapMode() else customStyle.effectiveRow2LeftGapMode()
+    val otherCurrent = if (isLeft) customStyle.effectiveRow2RightGapMode(fallbackToGlobal) else customStyle.effectiveRow2LeftGapMode(fallbackToGlobal)
     if (otherCurrent != current) {
         OutlinedButton(
             onClick = {
-                KeyCustomStyleStore.save(context, customStyle.withRow2GapMode(left = current, right = current))
+                KeyCustomStyleStore.save(
+                    context,
+                    customStyle.withRow2GapMode(left = current, right = current, fallbackToGlobal = fallbackToGlobal),
+                )
             },
         ) {
             Text("同步到$otherName")
@@ -6979,7 +7072,7 @@ private fun StudioPreviewBottomRow(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacingDp.dp)) {
         if (bottom.symbolVisible && bottom.symbol > 0f) {
             StudioKeyCap(
-                label = "!@#",
+                label = customStyle.resolvedSymbolLabel(),
                 weight = bottom.symbol,
                 selected = activeFn == KeyFunctionTarget.SYMBOL,
                 special = true,
@@ -6991,7 +7084,7 @@ private fun StudioPreviewBottomRow(
         }
         if (bottom.numberVisible && bottom.number > 0f) {
             StudioKeyCap(
-                label = "123",
+                label = customStyle.resolvedNumberLabel(),
                 weight = bottom.number,
                 selected = activeFn == KeyFunctionTarget.NUMBER,
                 special = true,
@@ -7160,7 +7253,11 @@ private fun StudioPreviewLetterKeyContent(
                 }
             }
         }
-        Box(modifier = Modifier.align(Alignment.Center)) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(y = (customStyle.activeTypography().keyTextOffsetYDp ?: 0f).dp),
+        ) {
             if (label.length == 2 && mergedLetterColors != null) {
                 Text(
                     text = androidx.compose.ui.text.buildAnnotatedString {
@@ -7219,6 +7316,7 @@ private fun StudioPreviewLetterKeyContent(
 private fun StudioHiddenBottomKeysBar(
     bottom: StudioBottomRowWeights,
     activeFn: KeyFunctionTarget?,
+    customStyle: KeyCustomStyleConfig,
     english: Boolean,
     bottomPunctOverrides: Map<String, String>,
     onSelectFn: (keyId: String, target: KeyFunctionTarget) -> Unit,
@@ -7227,8 +7325,8 @@ private fun StudioHiddenBottomKeysBar(
         spacePunctuationKeys(true, true, fullWidth = true, english = english)
     }
     val hiddenEntries = buildList {
-        if (!bottom.symbolVisible) add(Triple("symbol", KeyFunctionTarget.SYMBOL, "!@#"))
-        if (!bottom.numberVisible) add(Triple("number", KeyFunctionTarget.NUMBER, "123"))
+        if (!bottom.symbolVisible) add(Triple("symbol", KeyFunctionTarget.SYMBOL, customStyle.resolvedSymbolLabel()))
+        if (!bottom.numberVisible) add(Triple("number", KeyFunctionTarget.NUMBER, customStyle.resolvedNumberLabel()))
         if (!bottom.commaVisible && defComma != null) {
             val label = bottomPunctOverrides["tap.${QwertySwipeSymbols.COMMA_KEY}"]?.ifEmpty { null } ?: defComma.primary
             add(Triple("comma", KeyFunctionTarget.COMMA, label))
@@ -7715,6 +7813,45 @@ private fun SoundFormatPainterBanner(
     }
 }
 
+@Composable
+private fun CustomKeyLabelField(
+    fieldKey: String,
+    label: String,
+    placeholder: String,
+    resetText: String,
+    currentValue: String?,
+    maxLength: Int,
+    searchAnchor: String,
+    onSave: (String) -> Unit,
+) {
+    var draft by remember(fieldKey, currentValue) { mutableStateOf(currentValue.orEmpty()) }
+    key(fieldKey) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .settingsSearchAnchor(searchAnchor, bleed = 6.dp, bleedVertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it.take(maxLength) },
+                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text(placeholder, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = { onSave(draft) }) { Text("保存") }
+        }
+    }
+    if (!currentValue.isNullOrEmpty()) {
+        TextButton(onClick = {
+            draft = ""
+            onSave("")
+        }) { Text(resetText) }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PerKeySkinPanel(
@@ -7824,6 +7961,9 @@ private fun PerKeySkinPanel(
                 bodyMetrics = keyBodyMetrics,
                 bottomRow = bottomRow,
                 customStyle = customStyle,
+                numberKeyboardEqualWidth = skinInputSettings.numberKeyboardEqualWidth,
+                numberKeyboardSwapSpaceDot = skinInputSettings.numberKeyboardSwapSpaceDot,
+                numberRowKeyCount = skinInputSettings.numberRowKeys().size,
             )
         }
         val (outW, outH) = remember(cropTarget, singleKeyAspectOverride) {
@@ -7894,10 +8034,8 @@ private fun PerKeySkinPanel(
                             it.copy(imageFile = fileName, imageCrop = if (animUri != null) crop else null)
                         }
                         KeyCustomStyleStore.save(context, next)
-                        if (currentImage != null && currentImage != fileName &&
-                            currentImage !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)
-                        ) {
-                            com.kingzcheung.xime.settings.StudioSkinImageManager.deleteFile(context, currentImage)
+                        if (currentImage != null && currentImage != fileName) {
+                            com.kingzcheung.xime.settings.StudioSkinPackageManager.deleteSkinImageIfUnused(context, next, currentImage)
                         }
                         val msg = if (animUri != null) "已设置「$label」动态贴图" else "已设置「$label」独立贴图"
                         android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
@@ -8054,6 +8192,30 @@ private fun PerKeySkinPanel(
             }) { Text("恢复默认「清空」") }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    } else if (keyId == "symbol") {
+        CustomKeyLabelField(
+            fieldKey = "symbol-label",
+            label = "自定义符号键文字",
+            placeholder = "留空显示「!@#」，输空格留空",
+            resetText = "恢复默认「!@#」",
+            currentValue = customStyle.customSymbolLabel,
+            maxLength = 12,
+            searchAnchor = "自定义符号键文字",
+            onSave = { value -> KeyCustomStyleStore.save(context, customStyle.withSymbolLabel(value)) },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    } else if (keyId == "number") {
+        CustomKeyLabelField(
+            fieldKey = "number-label",
+            label = "自定义数字键文字",
+            placeholder = "留空显示「123」，输空格留空",
+            resetText = "恢复默认「123」",
+            currentValue = customStyle.customNumberLabel,
+            maxLength = 12,
+            searchAnchor = "自定义数字键文字",
+            onSave = { value -> KeyCustomStyleStore.save(context, customStyle.withNumberLabel(value)) },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     }
 
     if (unifiedOverlayPaused) {
@@ -8128,7 +8290,7 @@ private fun PerKeySkinPanel(
         }
     }
 
-    val isMergedPair = keyId.length == 2 && keyId.all { it in 'a'..'z' || it == ';' }
+    val isMergedPair = keyId != "at" && keyId.length == 2 && keyId.all { it in 'a'..'z' || it == ';' }
     val leftLetterId = if (isMergedPair) keyId[0].toString() else null
     val rightLetterId = if (isMergedPair) keyId[1].toString() else null
     val leftLetterText = leftLetterId?.let { customStyle.rawSkinFor(it, isDark)?.textColorArgb }
@@ -8179,9 +8341,7 @@ private fun PerKeySkinPanel(
                 val oldFile = currentImage
                 val next = customStyle.withSkin(keyId, isDark) { it.copy(imageFile = null, imageCrop = null) }
                 KeyCustomStyleStore.save(context, next)
-                if (oldFile != null && oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)) {
-                    com.kingzcheung.xime.settings.StudioSkinImageManager.deleteFile(context, oldFile)
-                }
+                com.kingzcheung.xime.settings.StudioSkinPackageManager.deleteSkinImageIfUnused(context, next, oldFile)
             },
         )
         StudioSliderRow(
@@ -8194,12 +8354,14 @@ private fun PerKeySkinPanel(
             KeyCustomStyleStore.save(context, customStyle.withSkin(keyId, isDark) { it.copy(imageAlpha = v) })
         }
     } else if (effectiveColorTarget == 0) {
+        val activeThemeId = SettingsPreferences.getKeyboardTheme(context)
+        val activeScheme = remember(activeThemeId) { KeyboardThemes.getThemeById(activeThemeId) }
         val combinedBgArgb = currentBg?.let { rgb ->
             val a = (currentAlpha.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
             (a shl 24) or (rgb and 0x00FFFFFF)
         }
         val inheritedBg = customStyle.inheritedBgArgb(keyId, isDark)
-        val defaultBgArgb = inheritedBg ?: if (isDark) 0xFF2E323A.toInt() else 0xFFFFFFFF.toInt()
+        val defaultBgArgb = inheritedBg ?: themeFallbackArgbForKey(activeScheme, keyId, isDark, isText = false)
         val bgFallbackLabel = if (inheritedBg != null) {
             "当前继承外观配色（${formatArgbHex(inheritedBg, true)}）"
         } else {
@@ -8229,8 +8391,10 @@ private fun PerKeySkinPanel(
             )
         }
     } else {
+        val activeThemeId = SettingsPreferences.getKeyboardTheme(context)
+        val activeScheme = remember(activeThemeId) { KeyboardThemes.getThemeById(activeThemeId) }
         val inheritedText = customStyle.inheritedTextArgb(keyId, isDark)
-        val defaultTextArgb = inheritedText ?: if (isDark) 0xFFF5F5F5.toInt() else 0xFF1F1F1F.toInt()
+        val defaultTextArgb = inheritedText ?: themeFallbackArgbForKey(activeScheme, keyId, isDark, isText = true)
         val textFallbackLabel = if (inheritedText != null) {
             "当前继承外观配色（${formatArgbHex(inheritedText, true)}）"
         } else {
@@ -8709,5 +8873,142 @@ private fun PerKeySoundPanel(
                 Text("清空全部单键音效（${allKeySounds.size} 键）", style = MaterialTheme.typography.labelSmall)
             }
         }
+    }
+}
+
+@Composable
+private fun BottomPunctuationKeyEditorPanel(
+    context: Context,
+    isComma: Boolean,
+    defaultScope: QwertySwipeSymbols.BottomPunctuationScope,
+    inputSettings: KeyboardInputPreferences,
+    persistMutex: Mutex,
+    onActiveScopeUpdated: (Map<String, String>) -> Unit,
+    onStatusMessage: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val id = if (isComma) QwertySwipeSymbols.COMMA_KEY else QwertySwipeSymbols.PERIOD_KEY
+    var punctScope by remember(defaultScope) { mutableStateOf(defaultScope) }
+    var overrides by remember(id, punctScope) {
+        mutableStateOf(QwertySwipeSymbols.loadBottomPunctuation(context, punctScope))
+    }
+    LaunchedEffect(id, punctScope) {
+        overrides = withContext(Dispatchers.IO) {
+            QwertySwipeSymbols.loadBottomPunctuation(context, punctScope)
+        }
+    }
+
+    val commaEnabled = inputSettings.qwertyCommaKey
+    val periodEnabled = inputSettings.qwertyPeriodKey
+    val isEnglishScope = punctScope == QwertySwipeSymbols.BottomPunctuationScope.EN
+    val isJapaneseScope = punctScope == QwertySwipeSymbols.BottomPunctuationScope.JA
+    val (dC, dP) = spacePunctuationKeys(
+        comma = commaEnabled,
+        period = periodEnabled,
+        fullWidth = !isEnglishScope,
+        english = isEnglishScope,
+        japanese = isJapaneseScope,
+    )
+    val defKey = if (isComma) dC else dP
+    val defTap = defKey?.primary.orEmpty()
+    val defUp = defKey?.alternate.orEmpty()
+    val defDown = ""
+    var tapText by remember(id, punctScope, overrides) { mutableStateOf(overrides["tap.$id"].orEmpty()) }
+    var upText by remember(id, punctScope, overrides) { mutableStateOf(overrides["up.$id"] ?: defUp) }
+    var downText by remember(id, punctScope, overrides) { mutableStateOf(overrides["down.$id"] ?: defDown) }
+
+    StudioSwitchRow(
+        if (isComma) "隐藏「，」逗号键" else "隐藏「。」句号键",
+        "隐藏后由空格键自动补宽；仍可在上方预览中点击恢复显示",
+        if (isComma) !commaEnabled else !periodEnabled,
+        searchAliases = if (isComma) listOf("空格两侧的标点", "空格左侧逗号键") else listOf("空格右侧句号键"),
+    ) { hidden ->
+        if (isComma) KeyboardInputPreferences.update(context) { copy(qwertyCommaKey = !hidden) }
+        else KeyboardInputPreferences.update(context) { copy(qwertyPeriodKey = !hidden) }
+    }
+
+    ScrollableRowWithHint {
+        QwertySwipeSymbols.BottomPunctuationScope.entries.forEach { target ->
+            SettingsChoiceChip(
+                selected = punctScope == target,
+                onClick = { punctScope = target },
+                label = { Text("${target.label}标点") },
+            )
+        }
+    }
+
+    key("qwerty-punct-$id-${punctScope.prefTag}") {
+        OutlinedTextField(
+            value = tapText,
+            onValueChange = { tapText = it },
+            label = { Text("${punctScope.label}点按字符（留空为默认「$defTap」）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = upText,
+                onValueChange = { upText = it },
+                label = { Text("上方滑动") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = downText,
+                onValueChange = { downText = it },
+                label = { Text("下方滑动") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = {
+            val targetScope = punctScope
+            val next = overrides.toMutableMap()
+            if (tapText.isEmpty()) next.remove("tap.$id") else next["tap.$id"] = tapText
+            if (upText == defUp) next.remove("up.$id") else next["up.$id"] = upText
+            if (downText == defDown) next.remove("down.$id") else next["down.$id"] = downText
+            val frozenNext = next.toMap()
+            overrides = frozenNext
+            if (targetScope == defaultScope) onActiveScopeUpdated(frozenNext)
+            scope.launch {
+                val res = runCatching {
+                    persistMutex.withLock {
+                        withContext(Dispatchers.IO) {
+                            QwertySwipeSymbols.saveBottomPunctuation(context, targetScope, frozenNext)
+                        }
+                    }
+                }
+                onStatusMessage(
+                    res.fold(
+                        onSuccess = { "${targetScope.label}底排标点已保存" },
+                        onFailure = { "保存失败（已保留未保存内容，请重试）：${it.message}" },
+                    )
+                )
+            }
+        }) { Text("保存此键") }
+        TextButton(onClick = {
+            val targetScope = punctScope
+            val frozenNext = overrides - setOf("tap.$id", "up.$id", "down.$id")
+            overrides = frozenNext
+            if (targetScope == defaultScope) onActiveScopeUpdated(frozenNext)
+            scope.launch {
+                val res = runCatching {
+                    persistMutex.withLock {
+                        withContext(Dispatchers.IO) {
+                            QwertySwipeSymbols.saveBottomPunctuation(context, targetScope, frozenNext)
+                        }
+                    }
+                }
+                onStatusMessage(
+                    res.fold(
+                        onSuccess = { "已恢复${targetScope.label}默认" },
+                        onFailure = { "保存失败（已保留未保存内容，请重试）：${it.message}" },
+                    )
+                )
+            }
+        }) { Text("恢复默认") }
     }
 }

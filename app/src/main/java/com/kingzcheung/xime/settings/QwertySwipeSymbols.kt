@@ -77,31 +77,45 @@ internal object QwertySwipeSymbols {
     const val COMMA_KEY = "comma"
     const val PERIOD_KEY = "period"
     val bottomPunctuationKeys = listOf(COMMA_KEY, PERIOD_KEY)
-    private fun bottomPunctuationPrefKey(english: Boolean, id: String) =
-        "qwerty_bottom_punct_${if (english) "en" else "zh"}_$id"
 
-    fun loadBottomPunctuation(context: Context, english: Boolean): Map<String, String> {
+    /** 底排标点（逗号/句号）自定义作用域：中文、英文、日语独立存储，互不串台。 */
+    enum class BottomPunctuationScope(val prefTag: String, val label: String) {
+        ZH("zh", "中文"),
+        EN("en", "英文"),
+        JA("ja", "日语"),
+    }
+
+    private fun bottomPunctuationPrefKey(scope: BottomPunctuationScope, id: String) =
+        "qwerty_bottom_punct_${scope.prefTag}_$id"
+
+    fun loadBottomPunctuation(context: Context, scope: BottomPunctuationScope): Map<String, String> {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         return buildMap {
             for (key in bottomPunctuationKeys) for (direction in listOf("tap", "up", "down")) {
                 val id = "$direction.$key"
-                val prefKey = bottomPunctuationPrefKey(english, id)
+                val prefKey = bottomPunctuationPrefKey(scope, id)
                 if (prefs.contains(prefKey)) put(id, prefs.getString(prefKey, "").orEmpty())
             }
         }
     }
 
-    fun saveBottomPunctuation(context: Context, english: Boolean, values: Map<String, String>) {
+    fun loadBottomPunctuation(context: Context, english: Boolean): Map<String, String> =
+        loadBottomPunctuation(context, if (english) BottomPunctuationScope.EN else BottomPunctuationScope.ZH)
+
+    fun saveBottomPunctuation(context: Context, scope: BottomPunctuationScope, values: Map<String, String>) {
         val edit = SettingsPreferences.getPrefsPublic(context).edit()
         for (key in bottomPunctuationKeys) for (direction in listOf("tap", "up", "down")) {
             val id = "$direction.$key"
-            val prefKey = bottomPunctuationPrefKey(english, id)
+            val prefKey = bottomPunctuationPrefKey(scope, id)
             val value = values[id]
             if (value == null) edit.remove(prefKey) else edit.putString(prefKey, value)
         }
         check(edit.commit()) { "无法保存底排标点符号设置" }
         KeysConfigHelper.loadConfig(context)
     }
+
+    fun saveBottomPunctuation(context: Context, english: Boolean, values: Map<String, String>) =
+        saveBottomPunctuation(context, if (english) BottomPunctuationScope.EN else BottomPunctuationScope.ZH, values)
 
     private fun prefix(english: Boolean, variant: CornerVariant = CornerVariant.BOTH) =
         "qwerty_symbols_${if (english) "en" else "zh"}_" + if (variant.id.isEmpty()) "" else "${variant.id}:"

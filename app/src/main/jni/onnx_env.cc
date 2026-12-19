@@ -20,13 +20,14 @@ static OrtThreadingOptions* g_threading_options = nullptr;
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 const OrtApi* OnnxGetApi() {
-    static const OrtApi* api = nullptr;
-    if (!api) {
-        api = OrtGetApiBase()->GetApi(ORT_API_VERSION);
-        if (!api) {
+    static const OrtApi* const api = []() -> const OrtApi* {
+        const OrtApiBase* base = OrtGetApiBase();
+        const OrtApi* resolved = base ? base->GetApi(ORT_API_VERSION) : nullptr;
+        if (!resolved) {
             LOGE("Failed to get ONNX Runtime API");
         }
-    }
+        return resolved;
+    }();
     return api;
 }
 

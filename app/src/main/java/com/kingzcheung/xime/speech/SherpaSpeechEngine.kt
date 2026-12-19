@@ -7,8 +7,29 @@ import java.io.File
 /** 0.25 s; X-ASR fails below 1440 samples (see [SherpaSpeechEngine.createXasr]). */
 private const val XASR_MIN_SAMPLES = 4000
 
+/** Immutable per-session privacy and tuning snapshot sent from the IME process to :asr. */
+internal data class AsrSessionOptions(
+    val privateSession: Boolean,
+    val correctionRules: String,
+    val saveTuningAudio: Boolean,
+    val wholeSentenceFinal: Boolean,
+) {
+    companion object {
+        val PRIVATE_DEFAULT = AsrSessionOptions(
+            privateSession = true,
+            correctionRules = "",
+            saveTuningAudio = false,
+            wholeSentenceFinal = false,
+        )
+    }
+}
+
 /** Official sherpa-onnx 1.13.8, matching ASRInput. Each recognizer has one owning worker. */
-internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManager.Selection) : LocalSpeechEngine {
+internal class SherpaSpeechEngine(
+    context: Context,
+    val selection: AsrModelManager.Selection,
+    private val options: AsrSessionOptions = AsrSessionOptions.PRIVATE_DEFAULT,
+) : LocalSpeechEngine {
     private val appContext: Context = context.applicationContext ?: context
     private var online: OnlineRecognizer? = null
     private var offline: OfflineRecognizer? = null
@@ -178,10 +199,8 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
     }
 
     private fun currentHotwordSig(): String {
-        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active ||
-            com.kingzcheung.xime.settings.SettingsPreferences.isIncognito(appContext)
-        if (privateSession) return "private"
-        val rules = com.kingzcheung.xime.settings.SettingsPreferences.getSttCorrectionsText(appContext)
+        if (options.privateSession) return "private"
+        val rules = options.correctionRules
         return "pub:${rules.length}:${rules.hashCode()}"
     }
 
@@ -207,10 +226,9 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
             requireFile(dir, "joiner-epoch-99-avg-1.int8.onnx"),
         )
         val tokensPath = requireFile(dir, "tokens.txt")
-        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active ||
-            com.kingzcheung.xime.settings.SettingsPreferences.isIncognito(appContext)
+        val privateSession = options.privateSession
         val hotwordsFile = if (privateSession) null else runCatching {
-            val rules = com.kingzcheung.xime.settings.SettingsPreferences.getSttCorrectionsText(appContext)
+            val rules = options.correctionRules
             val userExplicit = com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(rules)
             val autoPersonal = OnlineSpeechApi.buildVolcengineContext(
                 rimeUserDir = File(appContext.filesDir, "rime"),

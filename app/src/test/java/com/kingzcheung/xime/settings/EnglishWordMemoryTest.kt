@@ -371,4 +371,22 @@ class EnglishWordMemoryTest {
             EnglishWordMemory.frequentCompletions(dir, "gho", 5, isBuiltinWord = { false }),
         )
     }
+
+    @Test
+    fun forgetBatchRemovesMultipleWordsAndFrequenciesInOnePass() {
+        val dir = tempDir.root
+        EnglishWordMemory.addWord(dir, "AlphaOne")
+        EnglishWordMemory.addWord(dir, "BetaTwo")
+        EnglishWordMemory.addWord(dir, "GammaThree")
+        EnglishWordMemory.setFrequency(dir, "AlphaOne", 4)
+        EnglishWordMemory.setFrequency(dir, "BetaTwo", 2)
+        EnglishWordMemory.setFrequency(dir, "GammaThree", 5)
+
+        val removed = EnglishWordMemory.forgetBatch(dir, listOf("AlphaOne", "GammaThree", "MissingWord"), exactCase = true)
+        assertEquals(2, removed)
+        assertEquals(listOf("BetaTwo"), EnglishWordMemory.allWords(dir))
+        assertEquals(0, EnglishWordMemory.frequencyOf(dir, "AlphaOne"))
+        assertEquals(2, EnglishWordMemory.frequencyOf(dir, "BetaTwo"))
+        assertEquals(0, EnglishWordMemory.frequencyOf(dir, "GammaThree"))
+    }
 }

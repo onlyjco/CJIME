@@ -591,6 +591,35 @@ object EnglishWordMemory {
         return true
     }
 
+    /** 批量遗忘多个英文词条，一次性落盘内存表与词频表，避免循环写盘。 */
+    @Synchronized
+    fun forgetBatch(rimeDir: File, words: Collection<String>, exactCase: Boolean = true): Int {
+        val valid = words.filter { STORED.matches(it) }
+        if (valid.isEmpty()) return 0
+        ensureLoaded(rimeDir)
+        val exactSet = if (exactCase) valid.toHashSet() else emptySet()
+        val lowerSet = valid.mapTo(HashSet()) { it.lowercase() }
+        val matches: (String) -> Boolean = if (exactCase) { w -> w in exactSet } else { w -> w.lowercase() in lowerSet }
+        val beforeMem = memoryWords.size
+        val removedMem = memoryWords.removeAll(matches)
+        val removedCount = beforeMem - memoryWords.size
+        val removedObs = observedWords.removeAll(matches)
+        if (exactCase && !removedMem && !removedObs) return 0
+        val remainingLower = HashSet<String>(memoryWords.size + observedWords.size)
+        memoryWords.forEach { remainingLower.add(it.lowercase()) }
+        observedWords.forEach { remainingLower.add(it.lowercase()) }
+        var removedFreq = false
+        for (lower in lowerSet) {
+            if (lower !in remainingLower && freqEntries.remove(lower) != null) {
+                removedFreq = true
+            }
+        }
+        if (!removedMem && !removedObs && !removedFreq) return 0
+        persistNow(rimeDir, memory = removedMem, freq = removedFreq)
+        if (removedMem) revisionCounter.incrementAndGet()
+        return removedCount
+    }
+
     private fun readFreqEntries(file: File): LinkedHashMap<String, FreqEntry> {
         val map = LinkedHashMap<String, FreqEntry>()
         if (!file.isFile) return map

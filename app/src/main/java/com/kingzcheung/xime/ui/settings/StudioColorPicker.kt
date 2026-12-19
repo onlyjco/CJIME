@@ -167,8 +167,11 @@ internal fun StudioHsvaColorPicker(
             ColorSwatchPreview(color = liveColor, modifier = Modifier.size(34.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                val shownHex = formatArgbHex(effectiveArgb, includeAlpha)
                 Text(
-                    text = if (currentArgb == null) fallbackLabel else formatArgbHex(effectiveArgb, includeAlpha),
+                    text = if (currentArgb == null) {
+                        if (shownHex in fallbackLabel) fallbackLabel else "$fallbackLabel（$shownHex）"
+                    } else shownHex,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

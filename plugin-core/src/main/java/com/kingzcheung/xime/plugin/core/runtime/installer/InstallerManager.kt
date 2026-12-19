@@ -13,7 +13,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.zip.ZipFile
 
 /** manifest.yaml 解析结果。 */
@@ -219,6 +222,26 @@ class InstallerManager(
         /** 解压条目数与解压后总体积上限（防 zip bomb）。 */
         private const val MAX_ARCHIVE_ENTRIES = 512
         private const val MAX_ARCHIVE_TOTAL_BYTES = 64 * 1024 * 1024
+        private const val MAX_MANIFEST_BYTES = 256 * 1024
+
+        /** 流拷贝并严格限制实际写入字节数（不信任外部文件头声明的大小）。 */
+        internal fun copyWithLimit(
+            input: InputStream,
+            output: OutputStream,
+            maxBytes: Long,
+            errorMessage: () -> String,
+        ): Long {
+            val buffer = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) throw IllegalArgumentException(errorMessage())
+                output.write(buffer, 0, read)
+            }
+            return total
+        }
 
         /** 插件 id 白名单：字母/数字/下划线/连字符，点号仅作命名空间分段（禁止 .. / 空段 / /），最长 64，杜绝路径穿越。 */
         private val PLUGIN_ID_REGEX = Regex("^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$")
@@ -476,7 +499,11 @@ class InstallerManager(
             val tempFile = File(context.cacheDir, "plugin_import_${System.currentTimeMillis()}.xipk")
             try {
                 context.contentResolver.openInputStream(uri)?.use { input ->
-                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                    tempFile.outputStream().use { output ->
+                        copyWithLimit(input, output, MAX_ARCHIVE_FILE_BYTES.toLong()) {
+                            "插件包超过大小上限（${MAX_ARCHIVE_FILE_BYTES / 1024 / 1024}MB），拒绝安装"
+                        }
+                    }
                 } ?: return@withContext InstallResult.Failure("无法读取文件")
                 installPlugin(tempFile, forceOverwrite = true, source = PluginSource.FILE)
             } catch (e: Exception) {
@@ -494,6 +521,7 @@ class InstallerManager(
 
     /** 解压 Lua 插件包到插件目录（防 zip-slip 路径穿越与 zip bomb 解压膨胀）。 */
     private fun extractPluginArchive(archiveFile: File, pluginDir: File) {
+        val rootCanonical = pluginDir.canonicalPath + File.separator
         ZipFile(archiveFile).use { zip ->
             var entryCount = 0
             var totalBytes = 0L
@@ -502,20 +530,28 @@ class InstallerManager(
                     throw IllegalArgumentException("插件包条目数超过上限（$MAX_ARCHIVE_ENTRIES）")
                 }
                 if (entry.isDirectory) continue
-                if (entry.size > 0) totalBytes += entry.size
-                if (totalBytes > MAX_ARCHIVE_TOTAL_BYTES) {
-                    throw IllegalArgumentException("插件包解压体积超过上限（${MAX_ARCHIVE_TOTAL_BYTES / 1024 / 1024}MB）")
-                }
                 // Windows 打包工具可能产生 "\" 分隔的条目名，统一规范为 "/"
                 val name = entry.name.replace('\\', '/')
                 if (name.startsWith("lib/")) continue
-                if (name.contains("../") || name.startsWith("/")) {
+                if (name == ".." || name.startsWith("../") || name.contains("/../") || name.endsWith("/..") || name.startsWith("/")) {
                     throw IllegalArgumentException("非法路径: $name")
                 }
                 val outputFile = File(pluginDir, name)
+                if (!outputFile.canonicalPath.startsWith(rootCanonical)) {
+                    throw IllegalArgumentException("非法路径: $name")
+                }
                 outputFile.parentFile?.mkdirs()
-                zip.getInputStream(entry).use { input ->
-                    outputFile.outputStream().use { output -> input.copyTo(output) }
+                try {
+                    zip.getInputStream(entry).use { input ->
+                        outputFile.outputStream().use { output ->
+                            totalBytes += copyWithLimit(input, output, MAX_ARCHIVE_TOTAL_BYTES - totalBytes) {
+                                "插件包解压体积超过上限（${MAX_ARCHIVE_TOTAL_BYTES / 1024 / 1024}MB）"
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    outputFile.delete()
+                    throw e
                 }
             }
         }
@@ -526,7 +562,13 @@ class InstallerManager(
             ZipFile(pluginFile).use { zip ->
                 val entry = zip.getEntry(MANIFEST_YAML)
                     ?: return PluginParseResult.Failure("插件配置解析失败（缺少 manifest.yaml）")
-                zip.getInputStream(entry).readBytes().toString(Charsets.UTF_8)
+                val out = ByteArrayOutputStream()
+                zip.getInputStream(entry).use { input ->
+                    copyWithLimit(input, out, MAX_MANIFEST_BYTES.toLong()) {
+                        "manifest.yaml 超过大小上限（${MAX_MANIFEST_BYTES / 1024}KB）"
+                    }
+                }
+                out.toString(Charsets.UTF_8.name())
             }
         } catch (e: Exception) {
             Log.e("InstallerManager", "parsePluginConfig failed", e)

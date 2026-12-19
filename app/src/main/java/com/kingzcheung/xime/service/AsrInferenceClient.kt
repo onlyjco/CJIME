@@ -6,7 +6,9 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import com.kingzcheung.xime.util.FileLogger
+import com.kingzcheung.xime.settings.IncognitoState
 import com.kingzcheung.xime.settings.InputLanguage
+import com.kingzcheung.xime.settings.SettingsPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CompletableDeferred
@@ -134,7 +136,13 @@ class AsrInferenceClient(context: Context) {
         return service ?: throw IllegalStateException("AsrInferenceService not bound")
     }
 
-    suspend fun startAsr(modelId: String, callback: AsrCallback, language: InputLanguage? = null): Boolean = withContext(Dispatchers.IO) {
+    suspend fun startAsr(
+        modelId: String,
+        callback: AsrCallback,
+        language: InputLanguage? = null,
+        saveTuningAudio: Boolean = false,
+        wholeSentenceFinal: Boolean = false,
+    ): Boolean = withContext(Dispatchers.IO) {
         val token = callbackGeneration.incrementAndGet()
         try {
             if (!ensureBound()) return@withContext false
@@ -142,9 +150,23 @@ class AsrInferenceClient(context: Context) {
             sessionFailure = null
             val active = Session(token, callbackStub(callback, token))
             session = active
+            val privateSession = IncognitoState.active || SettingsPreferences.isIncognito(context)
+            val rules = if (privateSession) "" else SettingsPreferences.getSttCorrectionsText(context)
+            if (rules.length > 64_000) {
+                FileLogger.e(TAG, "correction rules exceed Binder safety limit (${rules.length} chars)")
+                callbackGeneration.compareAndSet(token, token + 1)
+                return@withContext false
+            }
             val remote = requireService()
-            val ready = if (language == null) remote.startAsr(modelId, active.callback)
-            else remote.startAsrForLanguage(modelId, language.id, active.callback)
+            val ready = remote.startAsrWithOptions(
+                modelId,
+                language?.id.orEmpty(),
+                privateSession,
+                rules,
+                saveTuningAudio && !privateSession,
+                wholeSentenceFinal,
+                active.callback,
+            )
             if (callbackGeneration.get() != token) {
                 remote.cancelAsr(active.callback.asBinder())
                 false
