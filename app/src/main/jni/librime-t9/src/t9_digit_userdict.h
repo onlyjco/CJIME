@@ -28,6 +28,9 @@ class T9DigitUserDict {
   // 关闭并重新打开 leveldb，将 memtable 刷为 .ldb 文件。
   static void CompactDb();
 
+  // 关闭并释放 leveldb 文件锁，不重新打开（供引擎销毁及备份恢复前调用）。
+  static void CloseDb();
+
   void Memorize(const std::string& digits, const std::string& text,
                 const std::string& pinyin);
   void Forget(const std::string& digits, const std::string& text);
@@ -48,6 +51,8 @@ class T9DigitUserDict {
   void ApplyOps(const std::vector<T9DigitUserDictCore::StorageOp>& ops);
   // 关闭并重新打开 leveldb，刷 memtable 为 .ldb 文件。
   void Compact();
+  // 关闭并释放 leveldb 句柄，不重新打开。
+  void Close();
 
   T9DigitUserDictCore core_;
   LevelDb* db_ = nullptr;

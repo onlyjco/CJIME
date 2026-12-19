@@ -69,6 +69,8 @@ struct Option {
   bool selected = false;
   // Reached through a 模糊音 rule (fuzz/), not the typed spelling itself.
   bool fuzzy = false;
+  // Reached through a neighbor-key typo correction edge, not the typed spelling itself.
+  bool is_correction = false;
 };
 
 // One form for readings that the 模糊音 groups (SpellingPatches.Fuzzy) join:
@@ -532,7 +534,11 @@ inline std::vector<Option> OptionsAt(rime::Context* context, rime::Schema* schem
   std::vector<rime::Prism::Match> matches;
   dictionary->prism()->CommonPrefixSearch(
       std::string_view(context->input().data() + code_start, caret - code_start), &matches);
-  std::set<std::pair<size_t, rime::SyllableId>> seen;
+  struct SeenMeta {
+    size_t index = 0;
+    bool is_abbr = false;
+  };
+  std::map<std::pair<size_t, rime::SyllableId>, SeenMeta> seen;
   std::set<std::pair<size_t, rime::SyllableId>> seen_abbreviations;
   std::vector<Option> abbreviations;
   const bool allow_abbreviation = context->get_property(kAllowAbbreviationProperty) == "1";
@@ -562,9 +568,20 @@ inline std::vector<Option> OptionsAt(rime::Context* context, rime::Schema* schem
       }
       if (strict && end == caret && properties.type != rime::kNormalSpelling && !is_abbr) continue;
       const auto syllable = spelling.syllable_id();
-      if (!seen.emplace(end, syllable).second) continue;
+      const auto key = std::make_pair(end, syllable);
+      const auto inserted = seen.emplace(key, SeenMeta{result.size(), is_abbr});
+      if (!inserted.second) {
+        if (inserted.first->second.is_abbr && !is_abbr) {
+          inserted.first->second.is_abbr = false;
+          result[inserted.first->second.index].fuzzy = (properties.type == rime::kFuzzySpelling);
+        }
+        continue;
+      }
       const auto pinyin = dictionary->primary_table()->GetSyllableById(syllable);
-      if (pinyin.empty()) continue;
+      if (pinyin.empty()) {
+        seen.erase(inserted.first);
+        continue;
+      }
       result.push_back({syllable, pinyin, start, end,
           selected && std::any_of(selected->spans.begin(), selected->spans.end(),
               [&](const Span& span) {
@@ -590,14 +607,19 @@ inline std::vector<Option> OptionsAt(rime::Context* context, rime::Schema* schem
         const auto properties = spelling.properties();
         if (properties.is_correction || properties.type >= rime::kAbbreviation) continue;
         const auto syllable = spelling.syllable_id();
-        if (!seen.emplace(end, syllable).second) continue;
+        const auto inserted = seen.emplace(std::make_pair(end, syllable), SeenMeta{result.size(), false});
+        if (!inserted.second) continue;
         const auto pinyin = dictionary->primary_table()->GetSyllableById(syllable);
-        if (pinyin.empty()) continue;
+        if (pinyin.empty()) {
+          seen.erase(inserted.first);
+          continue;
+        }
         result.push_back({syllable, pinyin, start, end,
             selected && std::any_of(selected->spans.begin(), selected->spans.end(),
                 [&](const Span& span) {
                   return span.start == start && span.end == end && span.syllable == syllable;
-                })});
+                }),
+            properties.type == rime::kFuzzySpelling});
       }
     }
   }
@@ -628,14 +650,23 @@ inline std::vector<Option> OptionsAt(rime::Context* context, rime::Schema* schem
           const size_t end = code_start + edge.first;
           if (end > caret) continue;
           for (const auto& spelling : edge.second) {
-            if (!spelling.second.is_correction || spelling.second.type >= rime::kAbbreviation ||
-                !seen.emplace(end, spelling.first).second) continue;
+            if (!spelling.second.is_correction || spelling.second.type >= rime::kAbbreviation) continue;
+            const auto key = std::make_pair(end, spelling.first);
+            const auto existing = seen.find(key);
+            if (existing != seen.end()) {
+              // 简拼先占位时（如 aniu -> an'niu 中的 a），补标纠错来源，但保留真实完整拼写不被降级。
+              if (existing->second.is_abbr) {
+                result[existing->second.index].is_correction = true;
+              }
+              continue;
+            }
             const auto pinyin = dictionary->primary_table()->GetSyllableById(spelling.first);
             if (pinyin.empty()) continue;
+            seen.emplace(key, SeenMeta{result.size(), false});
             result.push_back({spelling.first, pinyin, start, end,
                 selected && std::any_of(selected->spans.begin(), selected->spans.end(),
                     [&](const Span& span) { return span.start == start && span.end == end && span.syllable == spelling.first; }),
-                spelling.second.type == rime::kFuzzySpelling});
+                spelling.second.type == rime::kFuzzySpelling, true});
           }
         }
       }
@@ -669,6 +700,8 @@ inline std::vector<Option> OptionsAt(rime::Context* context, rime::Schema* schem
   std::stable_sort(result.begin(), result.end(), [&](const Option& a, const Option& b) {
     const auto a_rank = rank(a), b_rank = rank(b);
     if (a_rank != b_rank) return a_rank < b_rank;
+    if (a.is_correction != b.is_correction) return !a.is_correction;
+    if (a.fuzzy != b.fuzzy) return !a.fuzzy;
     return a.end != b.end ? a.end > b.end : a.pinyin < b.pinyin;
   });
   return result;

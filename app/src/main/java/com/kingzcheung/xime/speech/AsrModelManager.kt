@@ -50,13 +50,18 @@ class AsrModelManager(private val context: Context) {
                 modelType = when (info.id) {
                     SpeechModelCatalog.PARAFORMER -> "paraformer"
                     SpeechModelCatalog.SENSEVOICE -> "sensevoice"
+                    SpeechModelCatalog.XASR -> "xasr_transducer"
                     SpeechModelCatalog.FIRERED_ASR2 -> "firered_ctc"
                     else -> "transducer"
                 },
                 files = fileNames,
-                encoderFile = "encoder.int8.onnx",
-                decoderFile = if (info.id == SpeechModelCatalog.PARAFORMER) "decoder.int8.onnx" else "decoder.onnx",
-                joinerFile = "joiner.int8.onnx"
+                encoderFile = if (info.id == SpeechModelCatalog.XASR) "encoder-epoch-99-avg-1.int8.onnx" else "encoder.int8.onnx",
+                decoderFile = when (info.id) {
+                    SpeechModelCatalog.PARAFORMER -> "decoder.int8.onnx"
+                    SpeechModelCatalog.XASR -> "decoder-epoch-99-avg-1.onnx"
+                    else -> "decoder.onnx"
+                },
+                joinerFile = if (info.id == SpeechModelCatalog.XASR) "joiner-epoch-99-avg-1.int8.onnx" else "joiner.int8.onnx"
             )
         }
     }
@@ -92,9 +97,18 @@ class AsrModelManager(private val context: Context) {
         val recognitionLanguage: String = "auto",
         /** 整句定稿用的 X-ASR 目录；为 null 时整句定稿用 SenseVoice。 */
         val finalizerDir: File? = null,
+        /** 第二阶段或离线主模型的目录 ID，供引擎按模型本身初始化而非猜测 mode 字符串。 */
+        val secondModelId: String? = null,
+        /** 第二阶段或离线主模型必需文件列表（X-ASR 不是 model.int8.onnx）。 */
+        val secondFiles: List<String> = listOf("model.int8.onnx", "tokens.txt"),
+        /** 二遍结果决策策略；中文流式 + 独立定稿模型默认走 SecondPassGate 保护。 */
+        val decisionPolicy: SpeechDecisionPolicy =
+            if (first != null && secondDir != null && recognitionLanguage == "zh")
+                SpeechDecisionPolicy.SECOND_PASS_GATE
+            else SpeechDecisionPolicy.DIRECT,
     ) {
         val ready: Boolean get() = (first == null || firstDir != null && first.files.isNotEmpty() && first.files.all { File(firstDir, it).let { f -> f.isFile && f.length() > 0 } }) &&
-            (secondDir == null || listOf("model.int8.onnx", "tokens.txt").all { File(secondDir, it).let { f -> f.isFile && f.length() > 0 } })
+            (secondDir == null || secondFiles.isNotEmpty() && secondFiles.all { File(secondDir, it).let { f -> f.isFile && f.length() > 0 } })
         val key: String get() = listOfNotNull(firstDir, secondDir, finalizerDir).joinToString(prefix = "$mode:$recognitionLanguage:") { dir ->
             dir.absolutePath + ":" + dir.listFiles().orEmpty().filter { it.isFile }.sortedBy { it.name }
                 .joinToString { "${it.name}:${it.length()}:${it.lastModified()}" }
@@ -119,20 +133,70 @@ class AsrModelManager(private val context: Context) {
             ModelStorage.migrateLegacyForModel(context, id)
             return ModelStorage.getModelDir(context, id)
         }
+        val models = getAsrModels()
+        fun filesOf(id: String): List<String> =
+            models.firstOrNull { it.id == id }?.files?.takeIf { it.isNotEmpty() } ?: listOf("model.int8.onnx", "tokens.txt")
         val firstId = when (mode) {
-            SpeechModelCatalog.TWO_PASS -> SpeechModelCatalog.PARAFORMER
-            SpeechModelCatalog.ZIPFORMER_TWO_PASS -> SpeechModelCatalog.ZIPFORMER
+            SpeechModelCatalog.TWO_PASS, SpeechModelCatalog.PARAFORMER_XASR -> SpeechModelCatalog.PARAFORMER
+            SpeechModelCatalog.ZIPFORMER_TWO_PASS, SpeechModelCatalog.ZIPFORMER_XASR -> SpeechModelCatalog.ZIPFORMER
             else -> null
         }
-        if (firstId != null) return Selection(mode,
-            getAsrModels().first { it.id == firstId }, dir(firstId), dir(SpeechModelCatalog.SENSEVOICE), languageId)
-        val info = getAsrModels().firstOrNull { it.id == mode } ?: error("不支持的语音模型：$mode")
-        return if (info.modelType == "sensevoice" || info.modelType == "firered_ctc") Selection(mode, null, null, dir(mode), languageId)
-        else Selection(mode, info, dir(mode), null, languageId)
+        if (firstId != null) {
+            val secondId = if (SpeechModelSelection.hasXasrFinalizer(mode)) SpeechModelCatalog.XASR else SpeechModelCatalog.SENSEVOICE
+            val secondDir = dir(secondId)
+            return Selection(
+                mode = mode,
+                first = models.first { it.id == firstId },
+                firstDir = dir(firstId),
+                secondDir = secondDir,
+                recognitionLanguage = languageId,
+                finalizerDir = secondDir.takeIf { secondId == SpeechModelCatalog.XASR },
+                secondModelId = secondId,
+                secondFiles = filesOf(secondId),
+                decisionPolicy = if (languageId == "zh") SpeechDecisionPolicy.SECOND_PASS_GATE
+                else SpeechDecisionPolicy.DIRECT,
+            )
+        }
+        val info = models.firstOrNull { it.id == mode } ?: error("不支持的语音模型：$mode")
+        return when (info.modelType) {
+            "xasr_transducer" -> {
+                val xasrDir = dir(mode)
+                Selection(
+                    mode = mode,
+                    first = null,
+                    firstDir = null,
+                    secondDir = xasrDir,
+                    recognitionLanguage = languageId,
+                    finalizerDir = xasrDir,
+                    secondModelId = mode,
+                    secondFiles = info.files.ifEmpty { filesOf(mode) },
+                    decisionPolicy = SpeechDecisionPolicy.DIRECT,
+                )
+            }
+            "sensevoice", "firered_ctc" -> Selection(
+                mode = mode,
+                first = null,
+                firstDir = null,
+                secondDir = dir(mode),
+                recognitionLanguage = languageId,
+                secondModelId = mode,
+                secondFiles = info.files.ifEmpty { filesOf(mode) },
+                decisionPolicy = SpeechDecisionPolicy.DIRECT,
+            )
+            else -> Selection(
+                mode = mode,
+                first = info,
+                firstDir = dir(mode),
+                secondDir = null,
+                recognitionLanguage = languageId,
+                decisionPolicy = SpeechDecisionPolicy.DIRECT,
+            )
+        }
     }
 
     /** X-ASR for 整句定稿, when fully downloaded; when it applies is [SpeechModelSelection.xasrFinalizes]. */
     fun wholeSentenceFinalizer(selection: Selection): Selection {
+        if (selection.secondModelId == SpeechModelCatalog.XASR && selection.finalizerDir != null) return selection
         if (!SpeechModelSelection.xasrFinalizes(selection.mode, selection.recognitionLanguage == "zh", wholeSentenceOn = true)) return selection
         return if (isXasrReady()) selection.copy(finalizerDir = ModelStorage.getModelDir(context, SpeechModelCatalog.XASR)) else selection
     }
@@ -163,17 +227,24 @@ class AsrModelManager(private val context: Context) {
         require(language in InputLanguage.speech) {
             if (language == InputLanguage.UNSPECIFIED) "当前方案未标注语言，请在「已安装的方案」里给它选语言" else "暂时没有${language.displayName}语音识别"
         }
+        var storedInvalid = false
         preferences.getString("selected_model_${language.id}", null)?.let { stored ->
             val mode = SpeechModelSelection.withoutRetiredCorrector(stored)
             if (mode != stored) {
                 preferences.edit().putString("selected_model_${language.id}", mode).apply()
                 SpeechModelSelection.retiredCorrectors.forEach { ModelStorage.getModelDir(context, it).deleteRecursively() }
             }
-            return mode
+            // 已下线/已撤回或不再支持该语言的残留 ID 回退到下面兼容选择逻辑，避免界面空白与录音报错。
+            if (SpeechLanguages.supports(mode, language)) return mode
+            storedInvalid = true
         }
         val legacy = getSelectedModelId()
-        if (SpeechLanguages.supports(legacy, language)) return withDefaultCorrection(legacy, language)
-        return runCatching { SpeechLanguages.select(language, legacy) { selection(it, language).ready } }.getOrElse {
+        if (SpeechLanguages.supports(legacy, language)) {
+            val candidate = withDefaultCorrection(legacy, language)
+            if (!storedInvalid || runCatching { selection(candidate, language).ready }.getOrDefault(false)) return candidate
+        }
+        val fallbackPreferred = if (storedInvalid) "" else legacy
+        return runCatching { SpeechLanguages.select(language, fallbackPreferred) { selection(it, language).ready } }.getOrElse {
             when (language) {
                 InputLanguage.CANTONESE, InputLanguage.JAPANESE, InputLanguage.KOREAN -> SpeechModelCatalog.SENSEVOICE
                 InputLanguage.ENGLISH -> SpeechModelCatalog.PARAFORMER

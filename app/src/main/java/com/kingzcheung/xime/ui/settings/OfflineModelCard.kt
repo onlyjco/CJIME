@@ -47,19 +47,28 @@ internal fun OfflineModelCard() {
     val selected = remember { mutableStateMapOf<InputLanguage, String>().apply {
         InputLanguage.speech.forEach { put(it, manager.getSelectedModelId(it)) }
     } }
+    // 记录每种语言的手动选择修订号，防止后台异步刷新覆盖用户刚切换的新模型。
+    val selectionRevisions = remember { mutableMapOf<InputLanguage, Int>() }
     var editing by remember { mutableStateOf<InputLanguage?>(null) }
     var ready by remember { mutableStateOf(emptySet<String>()) }
     var xasrReady by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { ModelManager.loadFromRemote(context) } }
     LaunchedEffect(models, downloads) {
+        val revSnapshot = InputLanguage.speech.associateWith { selectionRevisions[it] ?: 0 }
         ready = withContext(Dispatchers.IO) {
             SpeechModelSelection.primaryIds.filter { runCatching { manager.selection(it).ready }.getOrDefault(false) }.toSet()
         }
         xasrReady = withContext(Dispatchers.IO) { runCatching { manager.isXasrReady() }.getOrDefault(false) }
         // An unchosen SenseVoice default becomes Paraformer + SenseVoice once Paraformer is downloaded.
-        InputLanguage.speech.forEach { selected[it] = withContext(Dispatchers.IO) { manager.getSelectedModelId(it) } }
+        InputLanguage.speech.forEach {
+            val latest = withContext(Dispatchers.IO) { manager.getSelectedModelId(it) }
+            if ((selectionRevisions[it] ?: 0) == revSnapshot.getValue(it)) selected[it] = latest
+        }
     }
-    fun refresh(language: InputLanguage) { selected[language] = manager.getSelectedModelId(language) }
+    fun refresh(language: InputLanguage) {
+        selectionRevisions[language] = (selectionRevisions[language] ?: 0) + 1
+        selected[language] = manager.getSelectedModelId(language)
+    }
     fun download(id: String) { ModelManager.getModel(id)?.let { ModelManager.downloadModelInBackground(context, it) } }
     val senseReady = SpeechModelCatalog.SENSEVOICE in ready
     var wholeSentence by remember { mutableStateOf(SettingsPreferences.isSttWholeSentence(context)) }
@@ -84,8 +93,12 @@ internal fun OfflineModelCard() {
                     SpeechPipeline(language, selected.getValue(language), ready, senseReady, xasrReady, wholeSentence,
                         downloads, onPick = { editing = language }, onDownload = ::download,
                         onFinish = { finish ->
-                            val (mode, whole) = SpeechModelSelection.applyFinish(selected.getValue(language),
-                                chinese = language == InputLanguage.CHINESE, finish = finish)
+                            val (mode, whole) = SpeechModelSelection.applyFinish(
+                                manager.getSelectedModelId(language),
+                                chinese = language == InputLanguage.CHINESE,
+                                finish = finish,
+                                xasrReady = xasrReady,
+                            )
                             manager.setModel(mode, language); refresh(language)
                             whole?.let { wholeSentence = it; SettingsPreferences.setSttWholeSentence(context, it) }
                         })
@@ -140,6 +153,7 @@ private fun SpeechPipeline(language: InputLanguage, mode: String, ready: Set<Str
     val chinese = language == InputLanguage.CHINESE
     val primary = SpeechModelSelection.primary(mode)
     val senseVoiceAlone = primary == SpeechModelCatalog.SENSEVOICE
+    val xasrAlone = primary == SpeechModelCatalog.XASR
     val fireRedAlone = primary == SpeechModelCatalog.FIRERED_ASR2
     val divider = @Composable { HorizontalDivider(Modifier.padding(horizontal = 16.dp),
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f)) }
@@ -184,26 +198,34 @@ private fun SpeechPipeline(language: InputLanguage, mode: String, ready: Set<Str
         options.forEach { finish ->
             val (title, caption) = when (finish) {
                 SpeechModelSelection.Finish.NONE -> "不校正" to
-                    (if (senseVoiceAlone) "每次停顿由 SenseVoice 直接出字" else "直接用说话时出的字")
+                    (when {
+                        xasrAlone -> "每次停顿由 X-ASR 直接出字"
+                        senseVoiceAlone -> "每次停顿由 SenseVoice 直接出字"
+                        else -> "直接用说话时出的字"
+                    })
                 SpeechModelSelection.Finish.SENSEVOICE -> "SenseVoice 校正" to
                     ("每次停顿时再认一遍" + if (senseReady) "" else " (需下载 SenseVoice)")
-                SpeechModelSelection.Finish.WHOLE -> (if (xasrReady) "整句定稿 (X-ASR)" else "整句定稿 (SenseVoice)") to
-                    ("说完后整句再认一遍，更准但稍慢" +
-                        if (xasrReady) "" else "，下载 X-ASR 更准")
+                SpeechModelSelection.Finish.WHOLE -> {
+                    val useXasrTitle = xasrReady || xasrAlone || SpeechModelSelection.hasXasrFinalizer(mode) ||
+                        (!senseReady && !senseVoiceAlone)
+                    val titleText = if (useXasrTitle) "整句定稿 (X-ASR)" else "整句定稿 (SenseVoice)"
+                    val captionText = when {
+                        xasrReady -> "说完后由 X-ASR 整句定稿，自带标点"
+                        xasrAlone || (!senseReady && !senseVoiceAlone) -> "需下载 X-ASR (136 MB)，不依赖 SenseVoice"
+                        else -> "说完后整句再认一遍，更准但稍慢，下载 X-ASR 更准"
+                    }
+                    titleText to captionText
+                }
             }
             val enabled = finish == current || when (finish) {
                 SpeechModelSelection.Finish.NONE -> true
                 SpeechModelSelection.Finish.SENSEVOICE -> senseReady
-                SpeechModelSelection.Finish.WHOLE -> senseVoiceAlone || senseReady
+                SpeechModelSelection.Finish.WHOLE -> xasrReady || senseVoiceAlone || senseReady
             }
             val downloadModelId = when (finish) {
                 SpeechModelSelection.Finish.NONE -> null
                 SpeechModelSelection.Finish.SENSEVOICE -> if (!senseReady) SpeechModelCatalog.SENSEVOICE else null
-                SpeechModelSelection.Finish.WHOLE -> when {
-                    !senseReady && !senseVoiceAlone -> SpeechModelCatalog.SENSEVOICE
-                    chinese && !xasrReady -> SpeechModelCatalog.XASR
-                    else -> null
-                }
+                SpeechModelSelection.Finish.WHOLE -> if (chinese && !xasrReady) SpeechModelCatalog.XASR else null
             }
             val anchor = if (finish == SpeechModelSelection.Finish.WHOLE) Modifier.settingsSearchAnchor("整句定稿") else Modifier
             Row(
@@ -240,6 +262,7 @@ private fun SpeechPipeline(language: InputLanguage, mode: String, ready: Set<Str
 internal fun speechModelTiming(id: String): String = when (id) {
     SpeechModelCatalog.PARAFORMER -> "边说边出字 (226 MB)"
     SpeechModelCatalog.SENSEVOICE -> "停顿后才出字 (228 MB)"
+    SpeechModelCatalog.XASR -> "停顿后才出字 / 自带标点 (136 MB)"
     SpeechModelCatalog.FIRERED_ASR2 -> "20+ 方言增强 / 停顿出字 (740 MB，建议大内存)"
     SpeechModelCatalog.ZIPFORMER -> "边说边出字 (133 MB)"
     else -> speechModelFacts(id)
@@ -313,7 +336,7 @@ internal fun speechModelFacts(id: String): String = when (id) {
     SpeechModelCatalog.SENSEVOICE -> "中英日粤韩 / 停顿出字 / 228 MB"
     SpeechModelCatalog.FIRERED_ASR2 -> "普通话/英文/20+ 方言 / 停顿出字 / 740 MB (建议大内存)"
     SpeechModelCatalog.ZIPFORMER -> "中文 / 边说边出字 / 133 MB"
-    SpeechModelCatalog.XASR -> "中英 / 说完整句定稿 / 136 MB"
+    SpeechModelCatalog.XASR -> "中文 / 停顿出字或整句定稿 / 自带标点 / 136 MB"
     else -> ""
 }
 

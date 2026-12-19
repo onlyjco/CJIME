@@ -402,20 +402,13 @@ fun KeyboardView(
     val splitFitsScreen = SplitKeyboardGeometry.fitsScreen(LocalConfiguration.current.screenWidthDp)
     val internalInputActive = state.showQuickSendForm || state.toolPanelInputFocused || state.clipboardSearchVisible
     val inputPreferences = remember(storedInputPreferences, splitFitsScreen, state.isVoiceMode, internalInputActive, state.clipboardSearchVisible) {
-        var prefs = if (storedInputPreferences.splitKeyboardEnabled && !splitFitsScreen)
-            storedInputPreferences.copy(splitKeyboardEnabled = false) else storedInputPreferences
-        // 剪贴板搜索：编码直接内嵌显示在搜索输入框内，候选栏不再重复显示编码行。
-        // 语音听写或其他内部输入框（编辑剪贴板/常用语、工具面板）仍复用候选栏编码区。
-        if (state.clipboardSearchVisible) {
-            prefs = prefs.copy(inputTextLocation = SettingsPreferences.INPUT_TEXT_INPUT_BOX)
-        } else if ((state.isVoiceMode || internalInputActive) &&
-            prefs.inputTextLocation == SettingsPreferences.INPUT_TEXT_INPUT_BOX) {
-            prefs = prefs.copy(inputTextLocation = SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR)
-        }
-        if (internalInputActive && !state.clipboardSearchVisible && prefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE) {
-            prefs = prefs.copy(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE)
-        }
-        prefs
+        resolveKeyboardInputPreferences(
+            stored = storedInputPreferences,
+            splitFitsScreen = splitFitsScreen,
+            isVoiceMode = state.isVoiceMode,
+            internalInputActive = internalInputActive,
+            clipboardSearchVisible = state.clipboardSearchVisible,
+        )
     }
     // 「ing 放在 Shift 键上」决定 26 键第二排补不补分号键；只由输入法自己的键盘交给 KeysConfigHelper（设置页的预览不改它）。
     LaunchedEffect(inputPreferences.doublePinyinSemicolonOnShift) {
@@ -3999,7 +3992,6 @@ fun KeyboardView(
                 sliderState = bottomLiftSliderState,
                 onCursorMove = callbacks.onCursorMove,
                 onLongPressSelectTriggered = callbacks.onBottomLiftDragSelectHaptic,
-                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
         }
@@ -4111,6 +4103,29 @@ fun KeyboardView(
     }
 }
 }
+}
+
+private fun resolveKeyboardInputPreferences(
+    stored: KeyboardInputPreferences,
+    splitFitsScreen: Boolean,
+    isVoiceMode: Boolean,
+    internalInputActive: Boolean,
+    clipboardSearchVisible: Boolean,
+): KeyboardInputPreferences {
+    var prefs = if (stored.splitKeyboardEnabled && !splitFitsScreen)
+        stored.copy(splitKeyboardEnabled = false) else stored
+    // 剪贴板搜索：编码直接内嵌显示在搜索输入框内，候选栏不再重复显示编码行。
+    // 语音听写或其他内部输入框（编辑剪贴板/常用语、工具面板）仍复用候选栏编码区。
+    if (clipboardSearchVisible) {
+        prefs = prefs.copy(inputTextLocation = SettingsPreferences.INPUT_TEXT_INPUT_BOX)
+    } else if ((isVoiceMode || internalInputActive) &&
+        prefs.inputTextLocation == SettingsPreferences.INPUT_TEXT_INPUT_BOX) {
+        prefs = prefs.copy(inputTextLocation = SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR)
+    }
+    if (internalInputActive && !clipboardSearchVisible && prefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE) {
+        prefs = prefs.copy(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE)
+    }
+    return prefs
 }
 
 private class KeyboardVisualBundle(

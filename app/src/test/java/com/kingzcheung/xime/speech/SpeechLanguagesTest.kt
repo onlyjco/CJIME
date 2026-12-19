@@ -92,6 +92,92 @@ class SpeechLanguagesTest {
         assertTrue(error.message!!.contains("SenseVoice"))
     }
 
+    @Test fun xasrSelectionChecksXasrFilesWithoutRequiringSenseVoice() {
+        val context = mock<Context>()
+        val prefs = mock<SharedPreferences>()
+        whenever(context.filesDir).thenReturn(files.root)
+        whenever(context.getExternalFilesDir(anyOrNull())).thenReturn(null)
+        whenever(context.getSharedPreferences(any(), any())).thenReturn(prefs)
+        val manager = AsrModelManager(context)
+        fun writeModelFiles(id: String) {
+            val dir = com.kingzcheung.xime.model.ModelStorage.getModelDir(context, id).apply { mkdirs() }
+            SpeechModelCatalog.models.first { it.id == id }.resolvedVersion()!!.files.forEach {
+                File(dir, it.name).writeText("ok")
+            }
+        }
+        writeModelFiles(SpeechModelCatalog.XASR)
+        val xasrOnly = manager.selection(SpeechModelCatalog.XASR, InputLanguage.CHINESE)
+        assertTrue("X-ASR 独立模型不应要求 SenseVoice", xasrOnly.ready)
+        assertEquals(SpeechModelCatalog.XASR, xasrOnly.secondModelId)
+        assertEquals(xasrOnly.secondDir, xasrOnly.finalizerDir)
+        assertEquals(SpeechDecisionPolicy.DIRECT, xasrOnly.decisionPolicy)
+
+        writeModelFiles(SpeechModelCatalog.PARAFORMER)
+        val paired = manager.selection(SpeechModelCatalog.PARAFORMER_XASR, InputLanguage.CHINESE)
+        assertTrue("Paraformer + X-ASR 不应要求 SenseVoice", paired.ready)
+        assertEquals(SpeechModelCatalog.PARAFORMER, paired.first?.id)
+        assertEquals(SpeechModelCatalog.XASR, paired.secondModelId)
+        assertEquals(paired.secondDir, paired.finalizerDir)
+        assertEquals(SpeechDecisionPolicy.SECOND_PASS_GATE, paired.decisionPolicy)
+
+        File(paired.secondDir!!, "joiner-epoch-99-avg-1.int8.onnx").delete()
+        assertFalse("缺失任一 X-ASR 文件应判定未就绪", manager.selection(SpeechModelCatalog.PARAFORMER_XASR, InputLanguage.CHINESE).ready)
+    }
+
+    @Test fun retiredOrUnsupportedStoredPerLanguageModelFallsBackToInstalledCompatibleModel() {
+        val context = mock<Context>()
+        val prefs = mock<SharedPreferences>()
+        val stored = mutableMapOf(
+            "selected_model" to SpeechModelCatalog.XASR,
+            "selected_model_en" to "xasr-480ms-qwen3-0.6b",
+        )
+        whenever(context.filesDir).thenReturn(files.root)
+        whenever(context.getExternalFilesDir(anyOrNull())).thenReturn(null)
+        whenever(context.getSharedPreferences(any(), any())).thenReturn(prefs)
+        whenever(prefs.getString(any(), anyOrNull())).thenAnswer { stored[it.getArgument<String>(0)] ?: it.getArgument<String?>(1) }
+        val senseDir = com.kingzcheung.xime.model.ModelStorage.getModelDir(context, SpeechModelCatalog.SENSEVOICE).apply { mkdirs() }
+        SpeechModelCatalog.models.first { it.id == SpeechModelCatalog.SENSEVOICE }.resolvedVersion()!!.files.forEach {
+            File(senseDir, it.name).writeText("ok")
+        }
+        val manager = AsrModelManager(context)
+        assertEquals(SpeechModelCatalog.SENSEVOICE, manager.getSelectedModelId(InputLanguage.ENGLISH))
+        // 回退只发生在读取时，不擅自覆盖或删除磁盘模型。
+        assertEquals("xasr-480ms-qwen3-0.6b", stored["selected_model_en"])
+        assertTrue(File(senseDir, "model.int8.onnx").isFile)
+    }
+
+    @Test fun invalidStoredPerLanguageModelSkipsUnreadyLegacyGlobalAndFindsInstalledModel() {
+        val context = mock<Context>()
+        val prefs = mock<SharedPreferences>()
+        val stored = mutableMapOf(
+            "selected_model" to SpeechModelCatalog.PARAFORMER, // 支持英文但未下载
+            "selected_model_en" to "xasr-480ms-qwen3-0.6b",
+        )
+        whenever(context.filesDir).thenReturn(files.root)
+        whenever(context.getExternalFilesDir(anyOrNull())).thenReturn(null)
+        whenever(context.getSharedPreferences(any(), any())).thenReturn(prefs)
+        whenever(prefs.getString(any(), anyOrNull())).thenAnswer { stored[it.getArgument<String>(0)] ?: it.getArgument<String?>(1) }
+        val senseDir = com.kingzcheung.xime.model.ModelStorage.getModelDir(context, SpeechModelCatalog.SENSEVOICE).apply { mkdirs() }
+        SpeechModelCatalog.models.first { it.id == SpeechModelCatalog.SENSEVOICE }.resolvedVersion()!!.files.forEach {
+            File(senseDir, it.name).writeText("ok")
+        }
+        val manager = AsrModelManager(context)
+        assertEquals(SpeechModelCatalog.SENSEVOICE, manager.getSelectedModelId(InputLanguage.ENGLISH))
+
+        // 中文仅安装 X-ASR 且旧全局模型 Paraformer 未下载时，也能恢复到 X-ASR。
+        val zhStored = mutableMapOf(
+            "selected_model" to SpeechModelCatalog.PARAFORMER,
+            "selected_model_zh" to "xasr-480ms-qwen3-0.6b",
+        )
+        whenever(prefs.getString(any(), anyOrNull())).thenAnswer { zhStored[it.getArgument<String>(0)] ?: it.getArgument<String?>(1) }
+        senseDir.deleteRecursively()
+        val xasrDir = com.kingzcheung.xime.model.ModelStorage.getModelDir(context, SpeechModelCatalog.XASR).apply { mkdirs() }
+        SpeechModelCatalog.models.first { it.id == SpeechModelCatalog.XASR }.resolvedVersion()!!.files.forEach {
+            File(xasrDir, it.name).writeText("ok")
+        }
+        assertEquals(SpeechModelCatalog.XASR, manager.getSelectedModelId(InputLanguage.CHINESE))
+    }
+
     @Test fun multilingualSelectionPreservesPreferencesAndUsesLanguageSpecificTag() {
         val context = mock<Context>()
         val prefs = mock<SharedPreferences>()

@@ -143,6 +143,7 @@ import com.kingzcheung.xime.ui.keyboard.isBottomDocked
 import com.kingzcheung.xime.ui.keyboard.HardwareCandidateRow
 import com.kingzcheung.xime.ui.keyboard.CandidateBarVisuals
 import com.kingzcheung.xime.ui.keyboard.NavigationStripBelowCard
+import com.kingzcheung.xime.ui.keyboard.BottomLiftSystemInsetCursorStrip
 import kotlin.math.roundToInt
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.ui.theme.XimeTheme
@@ -2420,6 +2421,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         clipboardManager.boardQuery.value = ""
         clipboardMotionActive = false
         clipboardFrozenInsetsTopPx = null
+        clipboardExpandedBeforeSearch = uiState.value.clipboardImagesExpanded
         uiState.value = uiState.value.copy(
             clipboardSearchVisible = true,
             clipboardImagesExpanded = false,
@@ -2429,6 +2431,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         syncInputTargetGeneration()
         fitClipboardSearchOnShortScreen()
     }
+
+    /** 记录进入剪贴板搜索前的展开状态；返回剪贴板时原样恢复，避免完成/关闭后突然回缩。 */
+    private var clipboardExpandedBeforeSearch = false
 
     /** Search replaced the keyboard's mode and opacity on a short screen; put back when it closes. */
     private var clipboardSearchFloated = false
@@ -2479,8 +2484,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             favoriteStore?.setSearchInFavorites(false)
         }
         clearCompositionForPanelSwitch()
-        uiState.value = uiState.value.copy(clipboardSearchVisible = false, toolPanelInputFocused = false,
-            enterKeyText = editorEnterKeyText())
+        val restoreExpanded = openBoard && clipboardExpandedBeforeSearch
+        clipboardExpandedBeforeSearch = false
+        uiState.value = uiState.value.copy(
+            clipboardSearchVisible = false,
+            toolPanelInputFocused = false,
+            clipboardImagesExpanded = if (openBoard) restoreExpanded else false,
+            enterKeyText = editorEnterKeyText(),
+        )
         ToolPanelEditTextHolder.editText = null
         syncInputTargetGeneration()
         privacy.setClipboardSearch(false)
@@ -4049,22 +4060,29 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                            }
 
                            }
-                            if (!state.isFloatingMode && !activeFloatingVoicePad && !state.isCompact && !state.voiceCollapsed && !settingsPreviewEditor && navBarDp > 0.dp) {
-                                val systemInsetCursorOn = keyboardPrefs.bottomLiftCursor && !state.showKeyboardResize && !handwritingExpanded
-                                if (systemInsetCursorOn) {
-                                    com.kingzcheung.xime.ui.keyboard.BottomLiftSystemInsetCursorStrip(
-                                        heightDp = navBarDp,
-                                        cursorEnabled = true,
-                                        cursorLongPressSelectEnabled = keyboardPrefs.bottomLiftCursorLongPressSelect,
-                                        showSliderOverlay = contentBottomPaddingDp <= 0,
-                                        sliderState = sharedBottomLiftSliderState,
-                                        iconColor = androidx.compose.ui.graphics.Color.Unspecified,
-                                        accentColor = androidx.compose.ui.graphics.Color.Unspecified,
-                                        onCursorMove = callbacks.onCursorMove,
-                                        onLongPressSelectTriggered = callbacks.onBottomLiftDragSelectHaptic,
-                                        modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
-                                    )
-                                }
+                            val showSystemInsetCursor = com.kingzcheung.xime.ui.keyboard.shouldShowSystemInsetCursorStrip(
+                                bottomLiftCursor = keyboardPrefs.bottomLiftCursor,
+                                navBarHeightDp = navBarDp.value,
+                                isFloatingMode = state.isFloatingMode,
+                                activeFloatingVoicePad = activeFloatingVoicePad,
+                                isCompact = state.isCompact,
+                                voiceCollapsed = state.voiceCollapsed,
+                                settingsPreviewEditor = settingsPreviewEditor,
+                                showKeyboardResize = state.showKeyboardResize,
+                                handwritingExpanded = handwritingExpanded,
+                            )
+                            if (showSystemInsetCursor) {
+                                BottomLiftSystemInsetCursorStrip(
+                                    heightDp = navBarDp,
+                                    cursorEnabled = true,
+                                    cursorLongPressSelectEnabled = keyboardPrefs.bottomLiftCursorLongPressSelect,
+                                    showSliderOverlay = contentBottomPaddingDp <= 0,
+                                    sliderState = sharedBottomLiftSliderState,
+                                    iconColor = androidx.compose.ui.graphics.Color.Unspecified,
+                                    accentColor = androidx.compose.ui.graphics.Color.Unspecified,
+                                    onCursorMove = callbacks.onCursorMove,
+                                    onLongPressSelectTriggered = callbacks.onBottomLiftDragSelectHaptic,
+                                )
                             }
                        }
                       }

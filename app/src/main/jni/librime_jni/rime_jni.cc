@@ -974,6 +974,8 @@ public:
         std::vector<std::string> result;
         auto dictionary = cyime::pinyin_selection::OpenDictionary(isolated->schema());
         if (dictionary) {
+            // Menu::candidate_count() 不触发懒加载；先准备前 20 项，避免读音栏拿不到候选名次而退回字母序。
+            ctx->composition().back().menu->Prepare(20);
             auto options = cyime::pinyin_selection::Options(ctx, isolated->schema(), isolated->engine(), dictionary.get());
             // Prefer the original sentence's reading at the current rail position,
             // but only while the remaining input still matches its original span.
@@ -5054,8 +5056,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeDestroy(
     jobject thiz
 ) {
     LOGI("Destroying Rime engine");
-    // Compact T9 数字词典（flush WAL 为 .ldb），确保进程退出时数据持久化。
-    rime::T9DigitUserDict::CompactDb();
+    // 销毁前仅关闭 T9 数字词典并释放文件锁，避免 Compact 后重新 Open 占用备份恢复目录。
+    rime::T9DigitUserDict::CloseDb();
     Rime::Instance().destroy();
 }
 

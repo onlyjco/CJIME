@@ -220,13 +220,23 @@ class AsrInferenceService : Service() {
             return try {
                 val manager = AsrModelManager(this@AsrInferenceService)
                 val chosen = manager.selection(modelId, language)
-                check(chosen.ready) { "所选语音模型尚未完整下载" }
-                check(SherpaLibrary.available(this@AsrInferenceService)) { SherpaLibrary.MISSING }
                 // 整句定稿只用于中文（规则见 SpeechModelSelection.wholeSentenceApplies，设置页同一条）：
                 // X-ASR 已下载时用它定稿（代替 SenseVoice），没下载照旧用 SenseVoice。
                 val wholeSentence = options.wholeSentenceFinal &&
                     SpeechModelSelection.wholeSentenceApplies(chosen.mode, chosen.recognitionLanguage == "zh")
                 val selection = if (wholeSentence) manager.wholeSentenceFinalizer(chosen) else chosen
+                val firstReady = selection.first == null || (selection.firstDir != null &&
+                    selection.first.files.isNotEmpty() &&
+                    selection.first.files.all { java.io.File(selection.firstDir, it).let { f -> f.isFile && f.length() > 0 } })
+                val readyForSession = if (selection.finalizerDir != null &&
+                    selection.secondModelId != com.kingzcheung.xime.speech.SpeechModelCatalog.XASR
+                ) {
+                    firstReady && manager.isXasrReady()
+                } else {
+                    selection.ready
+                }
+                check(readyForSession) { "所选语音模型尚未完整下载" }
+                check(SherpaLibrary.available(this@AsrInferenceService)) { SherpaLibrary.MISSING }
                 val recorder = if (options.saveTuningAudio && !options.privateSession) SpeechTuningRecorder(
                     java.io.File(getExternalFilesDir(null) ?: filesDir, "speech_tuning"), mapOf(
                         "mode" to selection.mode, "language" to (language?.id ?: ""),
@@ -264,8 +274,9 @@ class AsrInferenceService : Service() {
                         },
                         onRegion = { id, samples, boundary -> recorder?.region(id, samples, boundary) },
                         wholeSentence = wholeSentence,
-                        // 中文流式 + 二次校正：即使未安装九键词组模型，也启用首遍个人专名、英文术语与截短保护。
-                        gate = if (selection.first != null && selection.secondDir != null && selection.recognitionLanguage == "zh")
+                        // 中文流式 + 二次校正：仅在 DecisionPolicy.SECOND_PASS_GATE 时启用首遍专名、英文术语与截短保护。
+                        gate = if (selection.decisionPolicy == com.kingzcheung.xime.speech.SpeechDecisionPolicy.SECOND_PASS_GATE &&
+                            selection.first != null && selection.secondDir != null && selection.recognitionLanguage == "zh")
                             com.kingzcheung.xime.speech.SecondPassGate.forContext(this@AsrInferenceService, options) else null) },
                     owner = callback.asBinder(), isActive = { generation.get() == token })
                 val readyAt = SystemClock.elapsedRealtime()

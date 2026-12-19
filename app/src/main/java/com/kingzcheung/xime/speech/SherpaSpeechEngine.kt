@@ -131,6 +131,16 @@ internal class SherpaSpeechEngine(
         } finally { s.release(); stream = null }
     }
     override fun refine(samples: FloatArray): String {
+        if (selection.secondModelId == SpeechModelCatalog.XASR) {
+            val xasr = ensureFinalizer(checkNotNull(selection.finalizerDir ?: selection.secondDir))
+            val s = xasr.createStream()
+            try {
+                s.acceptWaveform(if (samples.size < XASR_MIN_SAMPLES) samples.copyOf(XASR_MIN_SAMPLES) else samples, 16000)
+                xasr.decode(s)
+                val result = xasr.getResult(s)
+                return cleanSenseVoiceText(result.text, result.lang, keepMarks = false)
+            } finally { s.release() }
+        }
         val recognizer = refiner()
         val s = recognizer.createStream()
         try {
@@ -152,10 +162,11 @@ internal class SherpaSpeechEngine(
         } finally { s.release() }
     }
     override fun refineRich(samples: FloatArray): RichTranscript {
-        val recognizer = refiner()
+        val isXasr = selection.secondModelId == SpeechModelCatalog.XASR
+        val recognizer = if (isXasr) ensureFinalizer(checkNotNull(selection.finalizerDir ?: selection.secondDir)) else refiner()
         val s = recognizer.createStream()
         try {
-            s.acceptWaveform(samples, 16000)
+            s.acceptWaveform(if (isXasr && samples.size < XASR_MIN_SAMPLES) samples.copyOf(XASR_MIN_SAMPLES) else samples, 16000)
             recognizer.decode(s)
             val result = recognizer.getResult(s)
             return RichTranscript(result.text, result.lang, result.event, result.tokens, result.timestamps)
@@ -280,9 +291,11 @@ internal class SherpaSpeechEngine(
             )
         )
     }
-    private fun createOfflinePrimary(dir: File): OfflineRecognizer =
-        if (selection.mode == SpeechModelCatalog.FIRERED_ASR2) createFireRedAsrCtc(dir)
-        else createSenseVoice(dir)
+    private fun createOfflinePrimary(dir: File): OfflineRecognizer = when (selection.secondModelId ?: selection.mode) {
+        SpeechModelCatalog.FIRERED_ASR2 -> createFireRedAsrCtc(dir)
+        SpeechModelCatalog.XASR -> createXasr(dir)
+        else -> createSenseVoice(dir)
+    }
 
     private fun createFireRedAsrCtc(dir: File) = OfflineRecognizer(
         config = OfflineRecognizerConfig(

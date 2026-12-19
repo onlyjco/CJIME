@@ -6,7 +6,12 @@ import org.junit.Test
 
 class SpeechModelSelectionTest {
     private val bases = SpeechModelSelection.primaryIds
-    private val modes = bases + listOf(SpeechModelCatalog.TWO_PASS, SpeechModelCatalog.ZIPFORMER_TWO_PASS)
+    private val modes = bases + listOf(
+        SpeechModelCatalog.TWO_PASS,
+        SpeechModelCatalog.ZIPFORMER_TWO_PASS,
+        SpeechModelCatalog.PARAFORMER_XASR,
+        SpeechModelCatalog.ZIPFORMER_XASR,
+    )
 
     @Test fun everyPrimaryCanBeSelectedFromEveryStoredMode() {
         modes.forEach { from -> bases.forEach { to ->
@@ -128,5 +133,52 @@ class SpeechModelSelectionTest {
         assertEquals("今天吃火锅", cleanSenseVoiceText("<sichuan><zh>今天吃火锅<sil>"))
         val info = c.models.first { it.id == c.FIRERED_ASR2 }
         assertTrue(info.files.size == 2 && info.files.all { it.sha256.length == 64 && it.sizeBytes > 0L })
+    }
+
+    @Test fun decoupledPipelineSupportsStandaloneXasrAndParaformerXasrWithoutSenseVoice() {
+        val c = SpeechModelCatalog
+        // X-ASR 独立与流式组合均不依赖 SenseVoice，且当前仅开放给中文。
+        assertEquals(listOf(c.XASR), SpeechModelSelection.requiredModelIds(c.XASR))
+        assertEquals(listOf(c.PARAFORMER, c.XASR), SpeechModelSelection.requiredModelIds(c.PARAFORMER_XASR))
+        assertEquals(listOf(c.ZIPFORMER, c.XASR), SpeechModelSelection.requiredModelIds(c.ZIPFORMER_XASR))
+        assertEquals(listOf(c.PARAFORMER, c.SENSEVOICE), SpeechModelSelection.requiredModelIds(c.TWO_PASS))
+        listOf(c.XASR, c.PARAFORMER_XASR, c.ZIPFORMER_XASR).forEach { id ->
+            assertTrue(id, SpeechLanguages.supports(id, com.kingzcheung.xime.settings.InputLanguage.CHINESE))
+            assertFalse(id, SpeechLanguages.supports(id, com.kingzcheung.xime.settings.InputLanguage.ENGLISH))
+            assertFalse(id, SpeechLanguages.supports(id, com.kingzcheung.xime.settings.InputLanguage.JAPANESE))
+        }
+        // 三维解耦字段验证。
+        val pXasr = SpeechModelSelection.pipeline(c.PARAFORMER_XASR, chinese = true, wholeSentenceOn = true, xasrReady = true)
+        assertEquals(SpeechModelSelection.PreviewModel.PARAFORMER, pXasr.previewModel)
+        assertEquals(SpeechModelSelection.FinalModel.XASR, pXasr.finalModel)
+        assertEquals(SpeechModelSelection.DecisionPolicy.SECOND_PASS_GATE, pXasr.decisionPolicy)
+        assertTrue(pXasr.wholeSentence)
+
+        val standaloneXasr = SpeechModelSelection.pipeline(c.XASR, chinese = true, wholeSentenceOn = true, xasrReady = true)
+        assertEquals(SpeechModelSelection.PreviewModel.NONE, standaloneXasr.previewModel)
+        assertEquals(SpeechModelSelection.FinalModel.XASR, standaloneXasr.finalModel)
+        assertEquals(SpeechModelSelection.DecisionPolicy.DIRECT, standaloneXasr.decisionPolicy)
+        assertTrue(standaloneXasr.wholeSentence)
+
+        val paraformerOnly = SpeechModelSelection.pipeline(c.PARAFORMER, chinese = true, wholeSentenceOn = true, xasrReady = true)
+        assertEquals(SpeechModelSelection.PreviewModel.PARAFORMER, paraformerOnly.previewModel)
+        assertEquals(SpeechModelSelection.FinalModel.PREVIEW_ONLY, paraformerOnly.finalModel)
+        assertEquals(SpeechModelSelection.DecisionPolicy.DIRECT, paraformerOnly.decisionPolicy)
+
+        // xasrReady=true 时在中文流式下选整句定稿直接存储 paraformer-xasr，不强绑 SenseVoice。
+        assertEquals(
+            c.PARAFORMER_XASR to true,
+            SpeechModelSelection.applyFinish(c.PARAFORMER, chinese = true, finish = Finish.WHOLE, xasrReady = true),
+        )
+        assertEquals(
+            c.XASR to true,
+            SpeechModelSelection.applyFinish(c.XASR, chinese = true, finish = Finish.WHOLE, xasrReady = false),
+        )
+        assertEquals(
+            c.XASR to false,
+            SpeechModelSelection.applyFinish(c.XASR, chinese = true, finish = Finish.NONE, xasrReady = true),
+        )
+        assertEquals(Finish.WHOLE, SpeechModelSelection.finish(c.PARAFORMER_XASR, chinese = true, wholeSentenceOn = true))
+        assertEquals(c.TWO_PASS to false, SpeechModelSelection.applyFinish(c.PARAFORMER_XASR, chinese = true, finish = Finish.SENSEVOICE, xasrReady = true))
     }
 }

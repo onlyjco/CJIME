@@ -4,12 +4,15 @@ import com.kingzcheung.xime.settings.InputLanguage
 
 /** Explicit capabilities of the shipped recognizers. Unknown models are never assumed Chinese. */
 object SpeechLanguages {
-    fun supports(mode: String, language: InputLanguage): Boolean = when (SpeechModelSelection.primary(mode)) {
-        SpeechModelCatalog.ZIPFORMER -> language == InputLanguage.CHINESE
-        SpeechModelCatalog.PARAFORMER -> language in setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH)
-        SpeechModelCatalog.FIRERED_ASR2 -> language in setOf(InputLanguage.CHINESE, InputLanguage.CANTONESE, InputLanguage.ENGLISH)
-        SpeechModelCatalog.SENSEVOICE -> language in InputLanguage.speech
-        else -> false
+    fun supports(mode: String, language: InputLanguage): Boolean = when {
+        SpeechModelSelection.hasXasrFinalizer(mode) -> language == InputLanguage.CHINESE
+        else -> when (SpeechModelSelection.primary(mode)) {
+            SpeechModelCatalog.ZIPFORMER, SpeechModelCatalog.XASR -> language == InputLanguage.CHINESE
+            SpeechModelCatalog.PARAFORMER -> language in setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH)
+            SpeechModelCatalog.FIRERED_ASR2 -> language in setOf(InputLanguage.CHINESE, InputLanguage.CANTONESE, InputLanguage.ENGLISH)
+            SpeechModelCatalog.SENSEVOICE -> language in InputLanguage.speech
+            else -> false
+        }
     }
 
     /** Keep a compatible saved choice. A language fallback is session-local, never persisted. */
@@ -21,9 +24,23 @@ object SpeechLanguages {
             return preferred
         }
         val alternatives = when (language) {
-            InputLanguage.CHINESE -> listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.ZIPFORMER, SpeechModelCatalog.SENSEVOICE)
-            InputLanguage.ENGLISH -> listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.SENSEVOICE)
-            InputLanguage.CANTONESE, InputLanguage.JAPANESE, InputLanguage.KOREAN -> listOf(SpeechModelCatalog.SENSEVOICE)
+            InputLanguage.CHINESE -> listOf(
+                SpeechModelCatalog.PARAFORMER,
+                SpeechModelCatalog.ZIPFORMER,
+                SpeechModelCatalog.SENSEVOICE,
+                SpeechModelCatalog.XASR,
+                SpeechModelCatalog.FIRERED_ASR2,
+            )
+            InputLanguage.ENGLISH -> listOf(
+                SpeechModelCatalog.PARAFORMER,
+                SpeechModelCatalog.SENSEVOICE,
+                SpeechModelCatalog.FIRERED_ASR2,
+            )
+            InputLanguage.CANTONESE -> listOf(
+                SpeechModelCatalog.SENSEVOICE,
+                SpeechModelCatalog.FIRERED_ASR2,
+            )
+            InputLanguage.JAPANESE, InputLanguage.KOREAN -> listOf(SpeechModelCatalog.SENSEVOICE)
             else -> emptyList()
         }
         // A selected two-pass mode may already have a suitable multilingual second recognizer.

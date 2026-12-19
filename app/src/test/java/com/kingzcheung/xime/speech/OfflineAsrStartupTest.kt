@@ -34,7 +34,7 @@ class OfflineAsrStartupTest {
             assertFalse(backend.prepareForRecording(InputLanguage.CHINESE))
             assertFalse(backend.initialize(InputLanguage.CHINESE))
             assertFalse(backend.start(InputLanguage.CHINESE))
-            runBlocking { verify(client, never()).startAsr(any(), any(), anyOrNull()) }
+            runBlocking { verify(client, never()).startAsr(any(), any(), anyOrNull(), any(), any()) }
         }
     }
     @Test fun onDemandPreparationDoesNotBindOrWarmBeforeMicrophoneCapture() {
@@ -45,7 +45,7 @@ class OfflineAsrStartupTest {
             assertTrue(backend.start(InputLanguage.CHINESE))
             runBlocking {
                 verify(client).ensureBound()
-                verify(client).startAsr(eq(SpeechModelCatalog.PARAFORMER), any(), eq(InputLanguage.CHINESE))
+                verify(client).startAsr(eq(SpeechModelCatalog.PARAFORMER), any(), eq(InputLanguage.CHINESE), any(), any())
                 verify(client, never()).stopAsr()
             }
         }
@@ -123,11 +123,12 @@ class OfflineAsrStartupTest {
             eq(com.kingzcheung.xime.settings.SettingsPreferences.KEY_STT_ENGINE_IDLE_MINUTES), any())).thenReturn(engineIdleMinutes)
         // 整句定稿 keeps its own default (off) here; this test covers the normal finish limit.
         whenever(preferences.getBoolean(eq(com.kingzcheung.xime.settings.SettingsPreferences.KEY_STT_WHOLE_SENTENCE), any())).thenReturn(false)
+        whenever(preferences.getBoolean(eq(com.kingzcheung.xime.settings.SettingsPreferences.KEY_STT_DEBUG_RECORD), any())).thenReturn(false)
 
         mockConstruction(AsrInferenceClient::class.java) { client, _ ->
             runBlocking {
                 whenever(client.ensureBound()).thenReturn(true)
-                whenever(client.startAsr(any(), any(), anyOrNull())).thenReturn(true)
+                whenever(client.startAsr(any(), any(), anyOrNull(), any(), any())).thenReturn(true)
                 whenever(client.stopAsr()).thenReturn("")
             }
         }.use { clients ->
@@ -153,10 +154,10 @@ class OfflineAsrStartupTest {
             runBlocking {
                 verify(client, times(2)).ensureBound()
                 verify(client, times(2)).setKeepModelAlive(true)
-                verify(client).startAsr(eq(SpeechModelCatalog.SENSEVOICE), any(), eq(InputLanguage.CANTONESE))
+                verify(client).startAsr(eq(SpeechModelCatalog.SENSEVOICE), any(), eq(InputLanguage.CANTONESE), any(), any())
                 verify(client).stopAsr()
-                verify(client, times(1)).startAsr(any(), any(), anyOrNull())
-                verify(client, never()).startAsr(any(), any(), isNull())
+                verify(client, times(1)).startAsr(any(), any(), anyOrNull(), any(), any())
+                verify(client, never()).startAsr(any(), any(), isNull(), any(), any())
             }
         }
     }
@@ -173,9 +174,9 @@ class OfflineAsrStartupTest {
             managers.constructed().forEach { verify(it).selectionForLanguage(InputLanguage.CHINESE) }
             val callbacks = argumentCaptor<AsrInferenceClient.AsrCallback>()
             runBlocking {
-                verify(client, times(2)).startAsr(eq(SpeechModelCatalog.ZIPFORMER_TWO_PASS), callbacks.capture(), eq(InputLanguage.CHINESE))
-                verify(client, times(2)).startAsr(any(), any(), anyOrNull())
-                verify(client, never()).startAsr(any(), any(), isNull())
+                verify(client, times(2)).startAsr(eq(SpeechModelCatalog.ZIPFORMER_TWO_PASS), callbacks.capture(), eq(InputLanguage.CHINESE), any(), any())
+                verify(client, times(2)).startAsr(any(), any(), anyOrNull(), any(), any())
+                verify(client, never()).startAsr(any(), any(), isNull(), any(), any())
                 verify(client).stopAsr()
             }
             assertSame("The recording start reinstalls the callback cleared by warmup stop", callbacks.firstValue, callbacks.secondValue)
@@ -202,11 +203,11 @@ class OfflineAsrStartupTest {
             }
             val ordered = inOrder(client)
             runBlocking {
-                ordered.verify(client).startAsr(eq(SpeechModelCatalog.ZIPFORMER_TWO_PASS), any(), eq(InputLanguage.CHINESE))
-                ordered.verify(client).startAsr(eq(SpeechModelCatalog.SENSEVOICE), any(), eq(InputLanguage.CANTONESE))
-                ordered.verify(client).startAsr(eq(SpeechModelCatalog.PARAFORMER), any(), eq(InputLanguage.CHINESE))
-                verify(client, times(3)).startAsr(any(), any(), anyOrNull())
-                verify(client, never()).startAsr(any(), any(), isNull())
+                ordered.verify(client).startAsr(eq(SpeechModelCatalog.ZIPFORMER_TWO_PASS), any(), eq(InputLanguage.CHINESE), any(), any())
+                ordered.verify(client).startAsr(eq(SpeechModelCatalog.SENSEVOICE), any(), eq(InputLanguage.CANTONESE), any(), any())
+                ordered.verify(client).startAsr(eq(SpeechModelCatalog.PARAFORMER), any(), eq(InputLanguage.CHINESE), any(), any())
+                verify(client, times(3)).startAsr(any(), any(), anyOrNull(), any(), any())
+                verify(client, never()).startAsr(any(), any(), isNull(), any(), any())
                 verify(client).stopAsr()
             }
         }
@@ -223,15 +224,15 @@ class OfflineAsrStartupTest {
         }) { backend, client, managers ->
             backend.setCallbacks({}, null, {}, { errors += it })
             assertTrue("Binding succeeds even when optional model warmup is unavailable", backend.initialize(InputLanguage.CANTONESE))
-            runBlocking { verify(client, never()).startAsr(any(), any(), anyOrNull()) }
+            runBlocking { verify(client, never()).startAsr(any(), any(), anyOrNull(), any(), any()) }
             assertTrue(backend.start(InputLanguage.CANTONESE))
 
             assertEquals(2, attempts)
             assertEquals(2, managers.constructed().size)
             assertTrue("A successful retry must not report the earlier warmup as a recognition failure", errors.isEmpty())
             runBlocking {
-                verify(client).startAsr(eq(SpeechModelCatalog.SENSEVOICE), any(), eq(InputLanguage.CANTONESE))
-                verify(client, never()).startAsr(any(), any(), isNull())
+                verify(client).startAsr(eq(SpeechModelCatalog.SENSEVOICE), any(), eq(InputLanguage.CANTONESE), any(), any())
+                verify(client, never()).startAsr(any(), any(), isNull(), any(), any())
             }
         }
     }

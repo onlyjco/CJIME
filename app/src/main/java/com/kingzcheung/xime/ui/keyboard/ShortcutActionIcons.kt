@@ -5,6 +5,8 @@ import android.util.LruCache
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.AlignHorizontalLeft
+import androidx.compose.material.icons.outlined.AlignHorizontalRight
 import androidx.compose.material.icons.outlined.ClearAll
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
@@ -43,6 +45,8 @@ internal object ShortcutActionIcons {
         "favorites" -> Icons.AutoMirrored.Outlined.Assignment
         "home" -> Icons.Outlined.FirstPage
         "end" -> Icons.Outlined.LastPage
+        "select_paragraph_start" -> Icons.Outlined.AlignHorizontalLeft
+        "select_paragraph_end" -> Icons.Outlined.AlignHorizontalRight
         "hide_keyboard" -> Icons.Outlined.KeyboardHide
         "expand_candidates" -> Icons.Outlined.UnfoldMore
         "clear_candidates" -> Icons.Outlined.ClearAll

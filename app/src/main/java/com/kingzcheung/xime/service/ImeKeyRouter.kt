@@ -2363,31 +2363,24 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 when (key) {
                     "enter" -> {
                         // 与 tool_panel_key 共用同一串行 postRimeJob 队列：确保最后一个排队字母先落入引擎，
-                        // 读取最新首选后再回到主线程校验目标代际与原 EditText 身份、写入并提交搜索/生成。
+                        // 组词态按正常输入语义上屏原始编码（含九键已选部分词段）；剪贴板搜索上屏编码后留在搜索框，仅空组词态按回车提交。
                         val schemaId = service.uiState.value.currentSchemaId
                         val profile = service.uiState.value.inputProfile
+                        val t9 = isT9Schema(schemaId)
+                        val mergedKeys = usesMergedLetterKeys(profile.layout)
                         postRimeJob("tool_panel_enter") {
-                            val t9 = isT9Schema(schemaId)
-                            val latest = service.rimeEngine.readQueuedResult()
-                            val inputToCommit = if (latest != null && latest.inputText.isNotEmpty()) {
-                                val shown = latest.preeditText.ifEmpty { latest.inputText }
-                                val chosen = if (isClipboardSearch) {
-                                    latest.candidates.firstOrNull()?.text?.takeIf { it.isNotEmpty() } ?: shown
-                                } else {
-                                    rawCompositionCommitText(latest.inputText, shown, t9, usesMergedLetterKeys(profile.layout))
-                                }
-                                service.rimeEngine.endQueuedComposition(t9)
-                                chosen
-                            } else {
-                                ""
-                            }
+                            val inputToCommit = settleInternalRawComposition(t9, mergedKeys)
                             withEditorForTarget(targetSnapshot) {
                                 if (inputToCommit.isNotEmpty()) {
                                     target.replaceSelectionInEditor(inputToCommit, clearToolComposing = true)
                                     clearCandidateStateAfterInternalCommit()
+                                    if (t9) service.t9Controller.resetDisplayAfterCommit()
                                 }
-                                if (isClipboardSearch) service.submitClipboardSearch()
-                                else service.triggerToolPanelGenerate()
+                                if (isClipboardSearch) {
+                                    if (inputToCommit.isEmpty()) service.submitClipboardSearch()
+                                } else {
+                                    service.triggerToolPanelGenerate()
+                                }
                             }
                         }
                         return
@@ -2434,6 +2427,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         if (key.length == 1) {
                             val isLetter = key[0] in 'a'..'z' || key[0] in 'A'..'Z'
                             val isChineseMode = !service.uiState.value.isAsciiMode
+                            val t9 = isT9Schema(service.uiState.value.currentSchemaId)
+                            val mergedKeys = usesMergedLetterKeys(service.uiState.value.inputProfile.layout)
                             val fromGlide = inGlideSubmission
                             val batchGlide = submittingGlide
                             postRimeJob("tool_panel_key") {
@@ -2468,8 +2463,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                     return@postRimeJob
                                 }
                                 val char = if (isShifted) key.uppercase() else key
+                                val pendingPrefix = if (liveComposing || (t9 && service.t9PartialSegments.isNotEmpty())) {
+                                    settleInternalRawComposition(t9, mergedKeys)
+                                } else {
+                                    ""
+                                }
                                 withEditorForTarget(targetSnapshot) {
-                                    target.replaceSelectionInEditor(char, clearToolComposing = true)
+                                    target.replaceSelectionInEditor(pendingPrefix + char, clearToolComposing = true)
+                                    if (pendingPrefix.isNotEmpty()) {
+                                        clearCandidateStateAfterInternalCommit()
+                                        if (t9) service.t9Controller.resetDisplayAfterCommit()
+                                    }
                                 }
                             }
                             return
@@ -4210,6 +4214,29 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             service.maybeCollapseCandidatePage()
         }
         return true
+    }
+
+    /** 在串行 Rime FIFO 队列内结算内部编辑器的未提交编码（含九键已选部分词段）并结束原生组词。 */
+    private suspend fun settleInternalRawComposition(t9: Boolean, mergedKeys: Boolean): String {
+        val latest = service.rimeEngine.readQueuedResult()
+        val partialTexts = if (t9) service.t9PartialSegments.map { it.text } else emptyList()
+        val rawInput = latest?.inputText.orEmpty()
+        if (rawInput.isEmpty() && partialTexts.isEmpty()) return ""
+        val shown = if (t9) com.kingzcheung.xime.rime.buildT9DisplayState(
+            partialTexts,
+            latest?.preeditText.orEmpty(),
+            rawInput,
+            emptyList(),
+            emptyList(),
+        ).displayText else latest?.preeditText.orEmpty().ifEmpty { rawInput }
+        val chosen = if (rawInput.isNotEmpty()) {
+            rawCompositionCommitText(rawInput, shown, t9, mergedKeys)
+        } else {
+            partialTexts.joinToString("")
+        }
+        if (t9) service.t9PartialSegments.clear()
+        service.rimeEngine.endQueuedComposition(t9)
+        return chosen
     }
 
     /** Finish unfinished raw input without choosing a word; clear only after acceptance. */

@@ -143,6 +143,23 @@ void T9DigitUserDict::CompactDb() {
   Instance().Compact();
 }
 
+void T9DigitUserDict::Close() {
+  if (!db_) {
+    loaded_ = false;
+    return;
+  }
+  db_->Close();
+  delete db_;
+  db_ = nullptr;
+  loaded_ = false;
+  T9_LOG_DEBUG("T9DigitDict", ">> Close: db closed and lock released");
+}
+
+// static
+void T9DigitUserDict::CloseDb() {
+  Instance().Close();
+}
+
 std::vector<T9DigitUserDictCore::Entry> T9DigitUserDict::Lookup(
     const std::string& digits, size_t limit) {
   return core_.Lookup(digits, limit);

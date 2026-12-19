@@ -83,12 +83,18 @@ object DefaultModelInstaller {
     internal fun requestedModelIds(context: Context): List<String> = buildList {
         add("ochwpro")
         if (SettingsPreferences.isSttEnabled(context) && SettingsPreferences.isSttUseLocal(context)) {
-            fun dependencies(mode: String): List<String> = listOf(SpeechModelSelection.primary(mode)) +
-                if (SpeechModelSelection.hasCorrection(mode)) listOf(SpeechModelCatalog.SENSEVOICE) else emptyList()
+            fun dependencies(mode: String): List<String> = SpeechModelSelection.requiredModelIds(mode)
             val manager = AsrModelManager(context)
             val choices = context.getSharedPreferences("asr_model", Context.MODE_PRIVATE)
-            val current = dependencies(manager.getSelectedModelId()) + com.kingzcheung.xime.settings.InputLanguage.speech
-                .filter { choices.contains("selected_model_${it.id}") }.flatMap { dependencies(manager.getSelectedModelId(it)) }
+            val explicitLanguages = com.kingzcheung.xime.settings.InputLanguage.speech
+                .filter { choices.contains("selected_model_${it.id}") }
+            // 用户已显式为中文选择其他模型（如独立 X-ASR）且无旧全局键时，不再把默认推荐的 SenseVoice 强行拉进下载队列。
+            val includeLegacyGlobal = choices.contains("selected_model") ||
+                !choices.contains("selected_model_${com.kingzcheung.xime.settings.InputLanguage.CHINESE.id}")
+            val current = buildList {
+                if (includeLegacyGlobal) addAll(dependencies(manager.getSelectedModelId()))
+                explicitLanguages.forEach { addAll(dependencies(manager.getSelectedModelId(it))) }
+            }
             addAll(dependencies(DeviceDefaults.voiceModel(context)).filter { it in current })
         }
         addAll(guideIds(context))

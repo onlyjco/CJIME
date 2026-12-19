@@ -112,9 +112,9 @@ fun NumberKeyboardLayout(
         }
         return
     }
-    // 与符号键盘、普通键盘使用同一套 Qwerty 间距与边距策略，保证两侧按键与键缝完全一致。
-    KeyboardKeySpacingScope(modifier,
-        policy = KeyVisualPolicy.Qwerty, allowShrink = isFloatingMode, applyGutter = true,
+    // 与九键/笔画（NineGridFrame）使用同一套 T9 间距与列宽策略，保证键宽、键缝与两侧留白完全一致。
+    KeyboardKeySpacingScope(modifier, columns = 5f * 3f / 3.4f,
+        policy = KeyVisualPolicy.T9, allowShrink = isFloatingMode, applyGutter = true,
         growthSpacing = keySpacingX?.value to keySpacingY?.value) { bodyModifier ->
 
     val swipeBubble = rememberSwipeBubbleController()

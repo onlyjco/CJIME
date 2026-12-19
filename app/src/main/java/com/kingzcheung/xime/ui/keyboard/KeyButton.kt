@@ -1501,7 +1501,8 @@ private fun buildSwipeableKeyGestureActions(
             val isVertical = key == "$lowerGroup.up" || key == "$lowerGroup.down"
             val isHorizontal = key == "$lowerGroup.left" || key == "$lowerGroup.right"
             when {
-                isVertical -> cornerSymbols
+                // 用户显式绑定的字母上下滑快捷动作（撤销、复制等）不是角标符号，关闭「上下滑输入符号」后仍应生效。
+                isVertical -> true
                 isHorizontal -> !(letterSwipeLayout || lowerGroup.length == 2)
                 else -> false
             }

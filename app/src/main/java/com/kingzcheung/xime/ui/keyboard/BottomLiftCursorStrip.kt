@@ -340,18 +340,42 @@ internal fun BottomLiftSpacer(
 }
 
 /**
+ * 固定键盘底部系统留白区（`navBarDp`）手势条显示守门：统一收口全部排除模式，
+ * 避免悬浮、紧凑候选条、语音收起或预览态下误覆盖内容。
+ */
+internal fun shouldShowSystemInsetCursorStrip(
+    bottomLiftCursor: Boolean,
+    navBarHeightDp: Float,
+    isFloatingMode: Boolean,
+    activeFloatingVoicePad: Boolean,
+    isCompact: Boolean,
+    voiceCollapsed: Boolean,
+    settingsPreviewEditor: Boolean,
+    showKeyboardResize: Boolean,
+    handwritingExpanded: Boolean,
+): Boolean = bottomLiftCursor &&
+    navBarHeightDp > 0f &&
+    !isFloatingMode &&
+    !activeFloatingVoicePad &&
+    !isCompact &&
+    !voiceCollapsed &&
+    !settingsPreviewEditor &&
+    !showKeyboardResize &&
+    !handwritingExpanded
+
+/**
  * 空格底排正下方的 `KeyboardGridBottomMargin`（8dp）无缝衔接触摸带：
  * 位于所有底排按键物理底边之外，不拦截点击和竖滑，只接管水平移光标手势，消除空格正下方死区。
+ * 限定 [BoxScope] 并在内部锁死 [Alignment.BottomCenter]，从类型上杜绝调用方漏写对齐导致误贴顶部。
  */
 @Composable
-internal fun BottomLiftTopGapTouchStrip(
+internal fun BoxScope.BottomLiftTopGapTouchStrip(
     cursorEnabled: Boolean,
     cursorLongPressSelectEnabled: Boolean,
     showActionButtons: Boolean,
     sliderState: BottomLiftSliderState,
     onCursorMove: ((Int) -> Unit)?,
     onLongPressSelectTriggered: (() -> Unit)?,
-    modifier: Modifier = Modifier,
 ) {
     if (!cursorEnabled || onCursorMove == null) return
     val excludedSideDp = if (showActionButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP).dp else 0.dp
@@ -366,7 +390,8 @@ internal fun BottomLiftTopGapTouchStrip(
         onLongPressSelectTriggered = onLongPressSelectTriggered,
     )
     Box(
-        modifier = modifier
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
             .fillMaxWidth()
             .height(KeyboardGridBottomMargin)
             .then(cursorModifier),
@@ -377,10 +402,11 @@ internal fun BottomLiftTopGapTouchStrip(
  * 系统高度留白区（`navBarDp`）的无缝移光标触摸条：
  * - 替代原来不响应触摸的裸 Spacer，确保「系统高度」模式下整片留白都能流畅左右滑移光标；
  * - 竖向上滑继续放行给系统全面屏小白条手势；最底边 14dp 贴边区不触发长按拖选；
- * - 当上方 [BottomLiftSpacer] 高度为 0（如纯系统高度）时，由本条承担滑轨动效绘制。
+ * - 当上方 [BottomLiftSpacer] 高度为 0（如纯系统高度）时，由本条承担滑轨动效绘制；
+ * - 限定 [BoxScope] 并在内部锁死 [Alignment.BottomCenter]，从类型上杜绝误贴到键盘顶部工具栏/候选栏。
  */
 @Composable
-internal fun BottomLiftSystemInsetCursorStrip(
+internal fun BoxScope.BottomLiftSystemInsetCursorStrip(
     heightDp: Dp,
     cursorEnabled: Boolean,
     cursorLongPressSelectEnabled: Boolean,
@@ -390,7 +416,6 @@ internal fun BottomLiftSystemInsetCursorStrip(
     accentColor: Color,
     onCursorMove: ((Int) -> Unit)?,
     onLongPressSelectTriggered: (() -> Unit)?,
-    modifier: Modifier = Modifier,
 ) {
     if (heightDp <= 0.dp) return
     val trackInsetDp = 16.dp
@@ -409,7 +434,8 @@ internal fun BottomLiftSystemInsetCursorStrip(
         Modifier
     }
     Box(
-        modifier = modifier
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
             .fillMaxWidth()
             .height(heightDp)
             .then(cursorModifier),

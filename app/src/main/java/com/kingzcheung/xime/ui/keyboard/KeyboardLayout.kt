@@ -1906,6 +1906,7 @@ private fun KeyboardThirdLetterRow(
                         onGestureAction = onGestureAction,
                         letterLongPressDefault = inputPrefs.letterLongPressDefault,
                         hideVowelAccents = inputPrefs.letterLongPressHideVowelAccents,
+                        reverseSymbolSwipe = inputPrefs.reverseSymbolSwipe,
                     )
                     val longPressLabels = longPressMenu?.items
 
@@ -2329,6 +2330,7 @@ fun KeyboardRowWithConfig(
                 onGestureAction = onGestureAction,
                 letterLongPressDefault = inputPrefs.letterLongPressDefault,
                 hideVowelAccents = inputPrefs.letterLongPressHideVowelAccents,
+                reverseSymbolSwipe = inputPrefs.reverseSymbolSwipe,
             )
             val longPressLabels = longPressMenu?.items
 
@@ -2722,24 +2724,35 @@ internal fun resolveLetterKeyLongPressMenu(
     onGestureAction: ((GestureAction, String) -> Unit)?,
     letterLongPressDefault: LetterLongPressDefault = LetterLongPressDefault.UPPERCASE,
     hideVowelAccents: Boolean = false,
+    reverseSymbolSwipe: Boolean = false,
 ): LetterLongPressMenu? {
     val accentLetters = KeysConfigHelper.longPressLetters(isAsciiMode)
     if (!letterLongPressMenuAllowed(key, letterLongPressMenuEnabled || accentLetters.isNotEmpty())) return null
-    val lowerChar = key.singleOrNull()?.lowercaseChar()?.takeIf { it in 'a'..'z' }
-    if (lowerChar != null && accentLetters.isEmpty()) {
+    val lowerKey = key.lowercase().takeIf { it.length in 1..2 && it.all { ch -> ch in 'a'..'z' } }
+    if (lowerKey != null && accentLetters.isEmpty()) {
         val actions = LinkedHashMap<String, () -> Unit>()
-        fun addCornerOption(label: String?, action: () -> Unit): String? {
-            val clean = label?.takeIf { it.isNotEmpty() } ?: return null
-            if (clean !in actions) actions[clean] = action
+        fun addCornerOption(label: String?, blocked: Set<String> = emptySet(), action: () -> Unit): String? {
+            val clean = label?.takeIf { it.isNotEmpty() && it !in blocked && it !in actions } ?: return null
+            actions[clean] = action
             return clean
         }
-        val boundUp = if (onLetterSwipeAction != null) letterBindings["$lowerChar.up"] else null
+        val coreTwoLetter = if (lowerKey.length == 2) {
+            val upper = lowerKey.map { it.uppercase() }
+            val lower = lowerKey.map { it.lowercase() }
+            if (isShifted) lower + upper else upper + lower
+        } else {
+            emptyList()
+        }
+        val blockedCornerLabels = coreTwoLetter.toSet()
+        val upperDir = com.kingzcheung.xime.settings.LetterSwipeBindings.upperDirection(reverseSymbolSwipe)
+        val lowerDir = com.kingzcheung.xime.settings.LetterSwipeBindings.lowerDirection(reverseSymbolSwipe)
+        val boundUp = if (onLetterSwipeAction != null) letterBindings["$lowerKey.$upperDir"] else null
         val topLabel = if (boundUp != null) {
-            addCornerOption(com.kingzcheung.xime.settings.LetterSwipeBindings.label(boundUp)) {
+            addCornerOption(com.kingzcheung.xime.settings.LetterSwipeBindings.label(boundUp), blockedCornerLabels) {
                 onLetterSwipeAction?.invoke(boundUp)
             }
         } else if (swipeUpAction != GestureAction.NONE && !swipeUpCommitValue.isNullOrEmpty()) {
-            addCornerOption(swipeUpLabel ?: KeysConfigHelper.getSwipeUpLabel(key, isAsciiMode)) {
+            addCornerOption(swipeUpLabel ?: KeysConfigHelper.getSwipeUpLabel(key, isAsciiMode), blockedCornerLabels) {
                 if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
                     (onCommitText ?: onKeyPress)(swipeUpCommitValue)
                 } else {
@@ -2748,14 +2761,14 @@ internal fun resolveLetterKeyLongPressMenu(
             }
         } else null
 
-        val boundDown = if (onLetterSwipeAction != null) letterBindings["$lowerChar.down"] else null
+        val boundDown = if (onLetterSwipeAction != null) letterBindings["$lowerKey.$lowerDir"] else null
         val bottomLabel = if (boundDown != null) {
-            addCornerOption(com.kingzcheung.xime.settings.LetterSwipeBindings.label(boundDown)) {
+            addCornerOption(com.kingzcheung.xime.settings.LetterSwipeBindings.label(boundDown), blockedCornerLabels) {
                 onLetterSwipeAction?.invoke(boundDown)
             }
         } else if (swipeDownAction != GestureAction.NONE && !swipeDownLabel.isNullOrEmpty()) {
             val value = swipeDownValue?.ifEmpty { swipeDownLabel } ?: swipeDownLabel
-            addCornerOption(swipeDownLabel) {
+            addCornerOption(swipeDownLabel, blockedCornerLabels) {
                 if (swipeDownAction == null || swipeDownAction == GestureAction.COMMIT) {
                     (onCommitText ?: onKeyPress)(value)
                 } else {
@@ -2764,6 +2777,29 @@ internal fun resolveLetterKeyLongPressMenu(
             }
         } else null
 
+        if (lowerKey.length == 2) {
+            // 14 键 / 自定义双字母合并键（qw）：复用上下角标选项，中间保留大小写四个单字母（Shift 态小写在前）。
+            val core = coreTwoLetter
+            core.forEach { letter ->
+                actions[letter] = { commitLongPressChoice(letter, onCommitText, onKeyPress, accentLetters) }
+            }
+            val leftItems = listOfNotNull(bottomLabel)
+            val rightItems = listOfNotNull(topLabel)
+            val items = leftItems + core + rightItems
+            val preferredLabel = when (letterLongPressDefault) {
+                LetterLongPressDefault.UPPERCASE -> core.first()
+                LetterLongPressDefault.TOP_CORNER -> topLabel ?: core.first()
+                LetterLongPressDefault.BOTTOM_CORNER -> bottomLabel ?: core.first()
+            }
+            val defaultIdx = items.indexOf(preferredLabel).takeIf { it >= 0 } ?: leftItems.size
+            return LetterLongPressMenu(
+                items = items,
+                defaultIndex = defaultIdx,
+                onSelect = { selected -> actions[selected]?.invoke() },
+            )
+        }
+
+        val lowerChar = lowerKey[0]
         val upper = lowerChar.uppercaseChar().toString()
         actions[upper] = { commitLongPressChoice(upper, onCommitText, onKeyPress) }
         val leftTones = if (hideVowelAccents) emptyList() else leftPinyinTones(lowerChar)
@@ -2784,18 +2820,6 @@ internal fun resolveLetterKeyLongPressMenu(
             items = items,
             defaultIndex = defaultIdx,
             onSelect = { selected -> actions[selected]?.invoke() },
-        )
-    }
-
-    if (key.length == 2 && key.all { it.lowercaseChar() in 'a'..'z' } && accentLetters.isEmpty()) {
-        // 14 键合并键（qw）：两个大写在前、两个小写在后（Shift 态反过来），松手默认对准左侧字母。
-        val upper = key.map { it.uppercase() }
-        val lower = key.map { it.lowercase() }
-        val items = if (isShifted) lower + upper else upper + lower
-        return LetterLongPressMenu(
-            items = items,
-            defaultIndex = 0,
-            onSelect = { selected -> commitLongPressChoice(selected, onCommitText, onKeyPress, accentLetters) },
         )
     }
 

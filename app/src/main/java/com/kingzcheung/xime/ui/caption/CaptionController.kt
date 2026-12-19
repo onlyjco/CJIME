@@ -183,8 +183,13 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
                 val chosen = language
                 val mode = captionMode(chosen)
                 main.post {
-                    refinementReady = usesSenseVoice(mode)
-                    streamingReady = chosen != CaptionLanguage.CHINESE || mode != SpeechModelCatalog.SENSEVOICE
+                    val hasStreaming = com.kingzcheung.xime.speech.SpeechModelSelection.primary(mode) in setOf(
+                        SpeechModelCatalog.PARAFORMER,
+                        SpeechModelCatalog.ZIPFORMER,
+                    )
+                    refinementReady = usesSenseVoice(mode) || mode == SpeechModelCatalog.XASR ||
+                        com.kingzcheung.xime.speech.SpeechModelSelection.hasXasrFinalizer(mode)
+                    streamingReady = chosen != CaptionLanguage.CHINESE || hasStreaming
                 }
                 val speakerPath = speakerModelFile()?.absolutePath.orEmpty()
                 check(client.bind()) { "无法连接语音服务" }
@@ -642,7 +647,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
      */
     fun missingModel(language: CaptionLanguage): Pair<String, String>? = when (language) {
         CaptionLanguage.CHINESE -> if (ready(SpeechModelCatalog.TWO_PASS) || ready(SpeechModelCatalog.SENSEVOICE) ||
-            ready(SpeechModelCatalog.PARAFORMER)) null else SpeechModelCatalog.PARAFORMER to "226 MB"
+            ready(SpeechModelCatalog.PARAFORMER) || ready(SpeechModelCatalog.XASR)) null else SpeechModelCatalog.PARAFORMER to "226 MB"
         CaptionLanguage.CANTONESE -> if (senseVoiceReady()) null else SpeechModelCatalog.SENSEVOICE to "228 MB"
         CaptionLanguage.ENGLISH -> if (senseVoiceReady()) null else SpeechModelCatalog.SENSEVOICE to "228 MB"
     }

@@ -10,7 +10,11 @@ object SpeechModelCatalog {
     const val SENSEVOICE = "sensevoice-multilingual-int8"
     const val FIRERED_ASR2 = "firered-asr2-ctc-zh-en-int8"
     const val TWO_PASS = "paraformer-sensevoice"
-    /** 整句定稿的可选模型：X-ASR 中英 Zipformer（离线、自带标点）；何时代替 SenseVoice 见 [SpeechModelSelection.xasrFinalizes]。 */
+    /** 流式 Paraformer 预览 + X-ASR 离线定稿（独立于 SenseVoice，无需下载 SenseVoice）。 */
+    const val PARAFORMER_XASR = "paraformer-xasr"
+    /** 兼容历史 Zipformer 流式预览 + X-ASR 离线定稿。 */
+    const val ZIPFORMER_XASR = "zipformer-xasr"
+    /** 离线定稿模型：X-ASR 中英 Zipformer（自带标点）；可独立使用，也可接在流式预览后定稿。 */
     const val XASR = "xasr-zh-en-punct-int8"
     /** CyIME 自己 Release 里的原样转存（哈希与原站一致）：HuggingFace 和它的国内镜像都下不来时用。 */
     private const val RELEASE = "https://github.com/Cyletix/CyIME/releases/download/models/"
