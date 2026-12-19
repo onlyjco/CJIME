@@ -339,4 +339,26 @@ class StudioKeyboardGeometryTest {
             assertEquals(expected.selectedText, preeditPreview.candSelectedTextColor)
         }
     }
+
+    @Test
+    fun numberKeyboardT9MetricsUseT9SpacingInsteadOfQwerty() {
+        val qwerty = resolveStudioKeyBodyMetrics(
+            screenWidthDp = 360f,
+            totalHeightDp = 280f,
+            wideKeys = false,
+            seamless = false,
+            numberKeyboardT9 = false,
+        )
+        val t9 = resolveStudioKeyBodyMetrics(
+            screenWidthDp = 360f,
+            totalHeightDp = 280f,
+            wideKeys = false,
+            seamless = false,
+            numberKeyboardT9 = true,
+        )
+        assertTrue("T9 horizontal gap (${t9.gapXDp}) should exceed Qwerty (${qwerty.gapXDp})", t9.gapXDp > qwerty.gapXDp)
+        assertTrue("T9 vertical gap (${t9.gapYDp}) should exceed Qwerty (${qwerty.gapYDp})", t9.gapYDp > qwerty.gapYDp)
+        assertEquals(6f, t9.gapXDp, 0.01f)
+        assertEquals(6f, t9.gapYDp, 0.01f)
+    }
 }

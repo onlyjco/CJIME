@@ -108,12 +108,15 @@ internal fun resolveStudioKeyBodyMetrics(
     wideKeys: Boolean,
     seamless: Boolean,
     growthSpacing: Pair<Float?, Float?>? = null,
+    numberKeyboardT9: Boolean = false,
 ): StudioKeyBodyMetrics {
     val safeW = screenWidthDp.coerceAtLeast(300f)
     val safeTotalH = totalHeightDp.coerceAtLeast(160f)
     val barScale = candidateBarScale(safeW, safeTotalH)
     val bodyHeightDp = (safeTotalH - candidateBarHeightDp(barScale)).coerceAtLeast(160f)
-    val basePolicy = if (wideKeys) KeyVisualPolicy.Qwerty.widened() else KeyVisualPolicy.Qwerty
+    // 数字键盘实盘已切回 T9 间距与列宽（NumberKeyboardLayout），皮肤工坊裁切必须用同一套策略。
+    val policyKind = if (numberKeyboardT9) KeyVisualPolicy.T9 else KeyVisualPolicy.Qwerty
+    val basePolicy = if (wideKeys) policyKind.widened() else policyKind
     val effectivePolicy = if (seamless) basePolicy.copy(minGutter = 0f) else basePolicy
     val insetFloor = when {
         seamless -> 0f
@@ -124,7 +127,7 @@ internal fun resolveStudioKeyBodyMetrics(
         policy = effectivePolicy,
         availableWidthDp = safeW,
         availableHeightDp = bodyHeightDp,
-        columns = 10f,
+        columns = if (numberKeyboardT9) 5f * 3f / 3.4f else 10f,
         rows = 4f,
         verticalInsetDp = if (seamless) 0f else 8f,
         allowShrink = false,
@@ -332,10 +335,11 @@ internal fun resolveStudioSingleKeyAspectRatio(
 internal fun rememberStudioKeyBodyMetrics(
     context: Context,
     inputSettings: KeyboardInputPreferences = rememberKeyboardInputPreferences(),
+    numberKeyboardT9: Boolean = false,
 ): StudioKeyBodyMetrics {
     val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(300f)
     val seamless = KeyShapes.current.isSeamless
-    return remember(context, screenWidthDp, inputSettings.wideKeys, seamless) {
+    return remember(context, screenWidthDp, inputSettings.wideKeys, seamless, numberKeyboardT9) {
         val totalHeightDp = KeyboardHeightProfiles.fixed(context, landscape = false).toFloat()
         val growthSpacing = if (seamless) (0f to 0f) else KeysConfigHelper.getKeyboardKeyConfig().spacingFor("number")
         resolveStudioKeyBodyMetrics(
@@ -344,6 +348,7 @@ internal fun rememberStudioKeyBodyMetrics(
             wideKeys = inputSettings.wideKeys,
             seamless = seamless,
             growthSpacing = growthSpacing,
+            numberKeyboardT9 = numberKeyboardT9,
         )
     }
 }

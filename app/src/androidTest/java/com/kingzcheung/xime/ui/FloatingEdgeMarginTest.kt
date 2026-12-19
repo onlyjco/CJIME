@@ -54,7 +54,7 @@ class FloatingEdgeMarginTest {
                             isFloatingMode = true, floatingWidthDp = width.value, keyboardWidthDp = width.value,
                             keyboardHeightDp = 300, floatingScreenHeightDp = 800),
                             KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {},
-                                onHideKeyboard = {}, onUpdateToolbarButtons = {}),
+                                onHideKeyboard = {}),
                             modifier = Modifier.fillMaxSize())
                     }
                 }

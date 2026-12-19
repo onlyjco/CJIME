@@ -7948,7 +7948,11 @@ private fun PerKeySkinPanel(
             else -> SkinCropTarget.SINGLE_KEY
         }
         val skinInputSettings = com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences()
-        val keyBodyMetrics = rememberStudioKeyBodyMetrics(context, skinInputSettings)
+        val keyBodyMetrics = rememberStudioKeyBodyMetrics(
+            context = context,
+            inputSettings = skinInputSettings,
+            numberKeyboardT9 = customStyle.geometryScope == com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_NUMBER,
+        )
         val singleKeyAspectOverride = remember(keyId, keyBodyMetrics, customStyle, skinInputSettings) {
             val bottomRow = resolveStudioBottomRowWeights(
                 bodyMetrics = keyBodyMetrics,

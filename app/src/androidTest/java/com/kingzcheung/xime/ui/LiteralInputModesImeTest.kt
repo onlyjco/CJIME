@@ -123,12 +123,10 @@ class LiteralInputModesImeTest {
     @Suppress("DEPRECATION") // Android still exposes this application's own running services.
     private fun stopKeyboardService() {
         val activityManager = context.getSystemService(ActivityManager::class.java)
-        val waitForEngineDestroy = RimeEngine.isInitialized() &&
-            activityManager.getRunningServices(Int.MAX_VALUE).any { it.service == imeComponent }
         shell("ime disable $imeId")
+        // Rime 引擎进程级常驻，停止输入法只需等待服务退出。
         rule.waitUntil(10_000) {
-            activityManager.getRunningServices(Int.MAX_VALUE).none { it.service == imeComponent } &&
-                (!waitForEngineDestroy || !RimeEngine.isInitialized())
+            activityManager.getRunningServices(Int.MAX_VALUE).none { it.service == imeComponent }
         }
         // Service removal and delivery of onDestroy happen on different threads. Drain Main
         // before initializing Rime again or allowing this test's recomposer to be disposed.

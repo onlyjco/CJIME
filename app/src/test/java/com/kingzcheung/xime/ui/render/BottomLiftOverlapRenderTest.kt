@@ -194,4 +194,10 @@ class BottomLiftOverlapRenderTest {
         assertFalse(shouldShowSystemInsetCursorStrip(true, 24f, false, false, false, false, false, true, false))
         assertFalse(shouldShowSystemInsetCursorStrip(true, 24f, false, false, false, false, false, false, true))
     }
+
+    @Test
+    fun sliderTrackInsetMatchesActionButtonsState() {
+        assertEquals(16.dp, com.kingzcheung.xime.ui.keyboard.bottomLiftSliderTrackInsetDp(showActionButtons = false))
+        assertEquals(81.dp, com.kingzcheung.xime.ui.keyboard.bottomLiftSliderTrackInsetDp(showActionButtons = true))
+    }
 }

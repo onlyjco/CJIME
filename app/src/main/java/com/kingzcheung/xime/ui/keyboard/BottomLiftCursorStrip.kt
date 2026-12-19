@@ -244,7 +244,7 @@ internal fun BottomLiftSpacer(
         rightSlot != null
     val base = Modifier.fillMaxWidth().height(heightDp.dp)
     val excludedSideDp = if (showButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP).dp else 0.dp
-    val sliderTrackInsetDp = if (showButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP + 12f).dp else 16.dp
+    val sliderTrackInsetDp = bottomLiftSliderTrackInsetDp(showButtons)
     val resolvedIconColor = if (iconColor.isSpecified) iconColor else LocalContentColor.current.copy(alpha = 0.78f)
     val resolvedAccentColor = if (accentColor.isSpecified) accentColor
         else androidx.compose.material3.MaterialTheme.colorScheme.primary
@@ -363,6 +363,9 @@ internal fun shouldShowSystemInsetCursorStrip(
     !showKeyboardResize &&
     !handwritingExpanded
 
+internal fun bottomLiftSliderTrackInsetDp(showActionButtons: Boolean): Dp =
+    if (showActionButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP + 12f).dp else 16.dp
+
 /**
  * 空格底排正下方的 `KeyboardGridBottomMargin`（8dp）无缝衔接触摸带：
  * 位于所有底排按键物理底边之外，不拦截点击和竖滑，只接管水平移光标手势，消除空格正下方死区。
@@ -379,7 +382,7 @@ internal fun BoxScope.BottomLiftTopGapTouchStrip(
 ) {
     if (!cursorEnabled || onCursorMove == null) return
     val excludedSideDp = if (showActionButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP).dp else 0.dp
-    val sliderTrackInsetDp = if (showActionButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP + 12f).dp else 16.dp
+    val sliderTrackInsetDp = bottomLiftSliderTrackInsetDp(showActionButtons)
     val cursorModifier = rememberBottomLiftCursorModifier(
         cursorEnabled = true,
         longPressSelectEnabled = cursorLongPressSelectEnabled,
@@ -416,9 +419,11 @@ internal fun BoxScope.BottomLiftSystemInsetCursorStrip(
     accentColor: Color,
     onCursorMove: ((Int) -> Unit)?,
     onLongPressSelectTriggered: (() -> Unit)?,
+    showActionButtons: Boolean = false,
 ) {
     if (heightDp <= 0.dp) return
-    val trackInsetDp = 16.dp
+    // 与上方留白及空格底缘触摸带共用同一条滑轨边界，防止系统区拖动时滑块横向错位。
+    val trackInsetDp = bottomLiftSliderTrackInsetDp(showActionButtons)
     val cursorModifier = if (cursorEnabled && onCursorMove != null) {
         rememberBottomLiftCursorModifier(
             cursorEnabled = true,

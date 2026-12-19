@@ -6,6 +6,7 @@
 // Without it (not downloaded yet, or 32-bit x86, which the Swift SDK does not target) the translator
 // gives nothing and the schema's echo shows the romaji.
 #include <dlfcn.h>
+#include <algorithm>
 #include <unistd.h>
 #include <cstdlib>
 #include <atomic>
@@ -302,6 +303,20 @@ string ToKatakana(const string& hiragana) {
   return out;
 }
 
+// A conversion that ends in the romaji letters still being typed, after kana or kanji (良y for yoy): the last syllable
+// is half typed. Words with Latin letters of their own (OK, Tシャツ) are not.
+bool HalfTyped(const string& text, const string& code) {
+  size_t tail = text.size();
+  while (tail > 0 && isalpha(static_cast<unsigned char>(text[tail - 1])) &&
+         static_cast<unsigned char>(text[tail - 1]) < 0x80) --tail;
+  const size_t letters = text.size() - tail;
+  if (letters == 0 || tail == 0 || letters > code.size()) return false;
+  for (size_t i = 0; i < letters; ++i)
+    if (tolower(static_cast<unsigned char>(text[tail + i])) !=
+        tolower(static_cast<unsigned char>(code[code.size() - letters + i]))) return false;
+  return true;
+}
+
 class AzooKeyCandidate : public SimpleCandidate {
  public:
   AzooKeyCandidate(size_t start, size_t end, const string& text, const string& preedit, int32_t id)
@@ -356,6 +371,14 @@ class AzooKeyTranslator : public Translator {
     if (katakana) {
       const string kana = ToKatakana(rows.front().reading);
       translation->Append(New<SimpleCandidate>("azookey", segment.start, segment.end, kana, "", kana));
+    }
+    // 最后一个音节没打完时（如 yoy），把末尾仍带着输入字母的半截转换（良y、ヨy）排到整词补全（予約、余裕）之后；
+    // 本身含拉丁字母的词（OK、Tシャツ）保持原位。
+    {
+      const auto whole_word = [&](const Row& row) { return row.consumed >= code.size() && !HalfTyped(row.text, code); };
+      const auto last = std::find_if(rows.rbegin(), rows.rend(), whole_word);
+      if (last != rows.rend())
+        std::stable_partition(rows.begin(), last.base(), [&](const Row& row) { return !HalfTyped(row.text, code); });
     }
     for (const Row& row : rows) {
       size_t consumed = std::min(row.consumed, code.size());

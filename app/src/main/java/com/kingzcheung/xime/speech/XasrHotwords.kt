@@ -8,7 +8,7 @@ import java.util.Locale
  *
  * - 读取模型自带的 `tokens.txt`，逐词校验并切分为模型词表中真实存在的 token 序列（空格分隔），
  *   无需 `bpe.vocab`，也不会产生 OOV 崩溃或告警。
- * - 只保留 2..12 个 token 的短专名，默认最多 16 条，配合 `modified_beam_search`（beam=4、weight=1.0）
+ * - 只保留 2..12 个 token 的短专名，默认最多 32 条，配合 `modified_beam_search`（beam=4、weight=1.5）
  *   在松手后的二遍定稿阶段提升个人专名与术语命中率，不影响边说边出字的首遍速度。
  */
 internal object XasrHotwords {

@@ -56,6 +56,9 @@ WORK_GATED = ("total", "p50", "p95", "p99", "max")
 MODEL_SWAP_COUNTER = "beam_insertions"
 MODEL_SWAP_TOTAL_FRACTION = 0.0001
 MODEL_SWAP_KEY_SLACK = 2
+# --learning-score: only for patches that change learned-word scoring. beam_insertions summed over keys and
+# settles may not grow; every other cost counter must stay identical on every key and every settle event.
+LEARNING_SCORE_COUNTER = "beam_insertions"
 LATENCY_GATED = ("mean", "p50", "p95")
 LATENCY_RELATIVE_FLOOR = 0.01
 LATENCY_EPSILON_MS = 0.005
@@ -133,8 +136,8 @@ def work_signature(run, pass_name):
             for row in run["snapshots"] if row["pass"] == pass_name]
 
 
-def increased_keys(baseline, candidate, pass_name, names, tolerance_percent, model_swap=False):
-    """Every key whose cost counter grew, grouped by case; never averaged."""
+def increased_keys(baseline, candidate, pass_name, names, tolerance_percent, model_swap=False, learning_score=False):
+    """Every key whose cost counter grew (or differed under --learning-score), grouped by case; never averaged."""
     before = {(row["id"], row["keys"]): row for row in key_rows(baseline, pass_name)}
     cases = {}
     for row in key_rows(candidate, pass_name):
@@ -142,9 +145,13 @@ def increased_keys(baseline, candidate, pass_name, names, tolerance_percent, mod
         for name in names:
             if name not in COST_COUNTERS:
                 continue
-            if (swap_exceeds(cost(row, name), cost(old, name), "key", tolerance_percent)
-                    if model_swap and name == MODEL_SWAP_COUNTER else
-                    exceeds(cost(row, name), cost(old, name), tolerance_percent)):
+            if learning_score and name == LEARNING_SCORE_COUNTER:
+                continue
+            bad = (cost(row, name) != cost(old, name) if learning_score else
+                   swap_exceeds(cost(row, name), cost(old, name), "key", tolerance_percent)
+                   if model_swap and name == MODEL_SWAP_COUNTER else
+                   exceeds(cost(row, name), cost(old, name), tolerance_percent))
+            if bad:
                 cases.setdefault(row["id"], {}).setdefault(name, []).append(
                     {"keys": row["keys"], "baseline": cost(old, name), "candidate": cost(row, name)})
     grouped = {}
@@ -163,11 +170,28 @@ def increased_keys(baseline, candidate, pass_name, names, tolerance_percent, mod
     return result
 
 
-def work_section(baselines, candidates, pass_name, tolerance_percent, model_swap=False):
+def mismatched_settles(baseline, candidate, pass_name, names):
+    """Per-settle-event equality check for non-beam counters under --learning-score (prevents cross-settle canceling)."""
+    before = {(row["id"], row["keys"], row["stage"]): row for row in settle_rows(baseline, pass_name)}
+    after = {(row["id"], row["keys"], row["stage"]): row for row in settle_rows(candidate, pass_name)}
+    mismatches = []
+    for key in sorted(set(before) | set(after)):
+        old, row = before.get(key), after.get(key)
+        if old is None or row is None:
+            mismatches.append({"id": key[0], "keys": key[1], "stage": key[2], "counters": ["missing_settle_event"]})
+            continue
+        changed = [name for name in names if name in COST_COUNTERS and name != LEARNING_SCORE_COUNTER
+                   and cost(row, name) != cost(old, name)]
+        if changed:
+            mismatches.append({"id": key[0], "keys": key[1], "stage": key[2], "counters": changed})
+    return mismatches
+
+
+def work_section(baselines, candidates, pass_name, tolerance_percent, model_swap=False, learning_score=False):
     baseline, candidate = baselines[0], candidates[0]
     names = counter_names(candidate) or counter_names(baseline) or []
     result = {"counters": {}, "tolerance_percent": tolerance_percent, "gated_statistics": list(WORK_GATED),
-              "model_swap": model_swap,
+              "model_swap": model_swap, "learning_score": learning_score,
               "scope": "per key_immediate event: work (processKey + flush) + inspect_work (candidate reading), "
                        "replay thread; settle = waits after syllables/clauses"}
     increased = []
@@ -183,12 +207,19 @@ def work_section(baselines, candidates, pass_name, tolerance_percent, model_swap
         entry["delta"] = cand_total - base_total
         entry["delta_percent"] = round(100.0 * entry["delta"] / base_total, 3) if base_total else (
             0.0 if not cand_total else None)
-        swap = model_swap and name == MODEL_SWAP_COUNTER
-        grow = (lambda c, b, stat: swap_exceeds(c, b, stat, tolerance_percent)) if swap else (
-            lambda c, b, stat: exceeds(c, b, tolerance_percent))
-        grown = [stat for stat in WORK_GATED if grow(entry["candidate"][stat], entry["baseline"][stat], stat)]
-        if grow(entry["settle"]["candidate"], entry["settle"]["baseline"], "settle"):
-            grown.append("settle")
+        if learning_score and name == LEARNING_SCORE_COUNTER:
+            grown = ["total+settle"] if (cand_total + entry["settle"]["candidate"]) > (base_total + entry["settle"]["baseline"]) else []
+        elif learning_score:
+            grown = [stat for stat in WORK_GATED if entry["candidate"][stat] != entry["baseline"][stat]]
+            if entry["settle"]["candidate"] != entry["settle"]["baseline"]:
+                grown.append("settle")
+        else:
+            swap = model_swap and name == MODEL_SWAP_COUNTER
+            grow = (lambda c, b, stat: swap_exceeds(c, b, stat, tolerance_percent)) if swap else (
+                lambda c, b, stat: exceeds(c, b, tolerance_percent))
+            grown = [stat for stat in WORK_GATED if grow(entry["candidate"][stat], entry["baseline"][stat], stat)]
+            if grow(entry["settle"]["candidate"], entry["settle"]["baseline"], "settle"):
+                grown.append("settle")
         entry["grown_statistics"] = grown
         if entry["cost"] and grown:
             entry["verdict"] = "increased"
@@ -197,8 +228,9 @@ def work_section(baselines, candidates, pass_name, tolerance_percent, model_swap
             entry["verdict"] = "within_tolerance" if entry["cost"] else "informational"
         result["counters"][name] = entry
     result["increased"] = increased
-    result["increased_keys"] = increased_keys(baseline, candidate, pass_name, names, tolerance_percent, model_swap)
+    result["increased_keys"] = increased_keys(baseline, candidate, pass_name, names, tolerance_percent, model_swap, learning_score)
     result["increased_key_count"] = sum(len(case["keys"]) for case in result["increased_keys"])
+    result["mismatched_settles"] = mismatched_settles(baseline, candidate, pass_name, names) if learning_score else []
     reference = {"baseline": work_signature(baseline, pass_name), "candidate": work_signature(candidate, pass_name)}
     result["not_reproducible"] = [run["directory"] for label, runs in (("baseline", baselines), ("candidate", candidates))
                                   for run in runs[1:] if work_signature(run, pass_name) != reference[label]]
@@ -350,8 +382,10 @@ def latency_section(baselines, candidates, pass_name, session):
     return result
 
 
-def speed_report(baselines, candidates, passes, tolerance_percent=0.0, model_swap=False):
+def speed_report(baselines, candidates, passes, tolerance_percent=0.0, model_swap=False, learning_score=False):
     """Compare validated runs (t9_replay_compare.load_run results); the first of each list is the primary run."""
+    if model_swap and learning_score:
+        raise ValueError("--model-swap and --learning-score cannot be used together")
     report = {"format_version": 2, "passes": {},
               "runs": {"baseline": [run["directory"] for run in baselines],
                        "candidate": [run["directory"] for run in candidates]},
@@ -364,6 +398,9 @@ def speed_report(baselines, candidates, passes, tolerance_percent=0.0, model_swa
     if model_swap:
         report["rule"] += (" Model swap: beam_insertions may grow by up to 0.01% in total/settle and by up to 2 "
                            "per key event or statistic; every other rule unchanged.")
+    if learning_score:
+        report["rule"] += (" Learning score: beam_insertions summed over keys and settles may not grow; "
+                           "every other cost counter must match identically on every key and settle event.")
     session = timing_session(baselines, candidates)
     report["timing_session"] = session
     if not all(has_work(run, name) for run in baselines + candidates for name in passes):
@@ -374,7 +411,7 @@ def speed_report(baselines, candidates, passes, tolerance_percent=0.0, model_swa
         return report
     failures, unassessed, warnings, assessed = [], [], [], 0
     for name in passes:
-        work = work_section(baselines, candidates, name, tolerance_percent, model_swap)
+        work = work_section(baselines, candidates, name, tolerance_percent, model_swap, learning_score)
         latency = latency_section(baselines, candidates, name, session)
         report["passes"][name] = {"work": work, "latency": latency}
         failures.extend(f"{name}: work {counter} increased ({', '.join(work['counters'][counter]['grown_statistics'])})"
@@ -382,6 +419,8 @@ def speed_report(baselines, candidates, passes, tolerance_percent=0.0, model_swa
         failures.extend(f"{name}: work not reproduced by {directory}" for directory in work["not_reproducible"])
         failures.extend(f"{name}: {case['id']} work grew on key(s) {', '.join(case['keys'])} "
                         f"({', '.join(case['counters'])})" for case in work["increased_keys"])
+        failures.extend(f"{name}: {item['id']} settle {item['keys']}/{item['stage']} changed "
+                        f"({', '.join(item['counters'])})" for item in work["mismatched_settles"])
         for metric, entry in latency["gate"].items():
             if entry["verdict"] == "slower_than_noise":
                 failures.append(f"{name}: latency {metric} slower than noise")

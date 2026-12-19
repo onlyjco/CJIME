@@ -84,7 +84,7 @@ class ResizeTransactionImeTest {
         shell("ime enable $imeId")
         shell("ime set $imeId")
         rule.setContent {
-            AndroidView(factory = { EditText(it).also { field ->
+            AndroidView(factory = { EditText(it).withoutAutofill().also { field ->
                 editor = field
                 field.hint = "字面输入回归"
                 field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -163,12 +163,10 @@ class ResizeTransactionImeTest {
     @Suppress("DEPRECATION") // Android still exposes this application's own running services.
     private fun stopKeyboardService() {
         val activityManager = context.getSystemService(ActivityManager::class.java)
-        val waitForEngineDestroy = RimeEngine.isInitialized() &&
-            activityManager.getRunningServices(Int.MAX_VALUE).any { it.service == imeComponent }
         shell("ime disable $imeId")
+        // Rime 引擎进程级常驻，停止输入法只需等待服务退出。
         rule.waitUntil(10_000) {
-            activityManager.getRunningServices(Int.MAX_VALUE).none { it.service == imeComponent } &&
-                (!waitForEngineDestroy || !RimeEngine.isInitialized())
+            activityManager.getRunningServices(Int.MAX_VALUE).none { it.service == imeComponent }
         }
         // Service removal and delivery of onDestroy happen on different threads. Drain Main
         // before initializing Rime again or allowing this test's recomposer to be disposed.

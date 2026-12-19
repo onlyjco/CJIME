@@ -105,7 +105,7 @@ class FourteenBottomRowGeometryTest {
                     fun key(id: String) = rule.onNodeWithTag("qwerty-key:$id", true).fetchSemanticsNode().boundsInRoot
                     val pitch = key("qw").width / 2f
                     val geometry = standardLetterRowGeometry(KeysConfigHelper.getKeyRows(false), pitch,
-                        false, false, targetPitch)!!
+                        false, false)!!
                     // 双字母键与 26 键同一网格：每个合并键占两个字母的位置。
                     assertEquals("as cap must match df", key("df").width,
                         key("as").width - geometry.middleRowInsetDp, 1.1f)

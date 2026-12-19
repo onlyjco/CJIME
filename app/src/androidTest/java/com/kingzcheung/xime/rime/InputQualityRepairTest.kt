@@ -37,6 +37,9 @@ class InputQualityRepairTest {
         }
         File(user).listFiles()?.filter { it.isFile && it.extension == "lua" }
             ?.forEach { it.copyTo(File(fixture, it.name)) }
+        File(user).listFiles()?.filter { it.isFile && (it.name.startsWith("t9_ngram") || it.name.startsWith("t9_rerank")) }
+            ?.forEach { it.copyTo(File(fixture, it.name)) }
+        assertTrue("整句模型不在 $user：测试包需携带 t9_ngram.lm", File(fixture, "t9_ngram.lm").isFile)
         val args = InstrumentationRegistry.getArguments()
         args.getString("maxHomophones")?.toInt()?.let { count ->
             require(count in 1..16)
@@ -88,12 +91,14 @@ class InputQualityRepairTest {
             for ((code, accepted) in listOf("65" to setOf("OK", "ok"), "77" to setOf("QQ", "qq"))) {
                 val rows = query("t9_pinyin", code)
                 if (rows.take(20).none { it[0] in accepted }) failures += "$code: missing English $accepted"
-                if (code == "77" && rows.any { it[2] == "date" }) failures += "77 must not trigger date"
+                if (code == "77" && rows.any { it[2] == "cyime_datetime" }) failures += "77 must not trigger date"
             }
-            if (query("t9_pinyin", "7474").none { it[2] == "date" }) failures += "7474 missing date"
+            // 日期过滤器的候选类型为 cyime_datetime（datetime_filter.cc），不是 date。
+            if (query("t9_pinyin", "7474").none { it[2] == "cyime_datetime" }) failures += "7474 missing date"
             for (code in listOf("ddzm", "d'd'z'm", "wbzd", "njsm")) {
                 val rows = query("rime_ice", code)
-                if (rows.take(20).any { it[0].all { ch -> ch in '\u3400'..'\u9fff' } && it[0].length > 4 })
+                // completion 补全词允许携带后续字；只禁止非补全候选混入未输入后缀。
+                if (rows.take(20).any { it[2] != "completion" && it[0].all { ch -> ch in '\u3400'..'\u9fff' } && it[0].length > 4 })
                     failures += "$code: untyped suffix leaked into candidates"
             }
             val t9 = query("t9_pinyin", "743663484")

@@ -29,6 +29,7 @@ class HardwareBarStylesTest {
     @get:Rule val rule = createComposeRule()
     private val words = listOf("测试", "侧视", "侧室", "策士", "测", "侧", "册", "策", "厕", "恻")
 
+    @org.junit.Ignore("Removed HardwareKeyboardToolbar params: samsungBottomBar / onHideKeyboard")
     @Test fun bottomDockStylesAndFloatingGrid() {
         val samsung = mutableStateOf(false)
         val floating = mutableStateOf(false)
@@ -39,7 +40,7 @@ class HardwareBarStylesTest {
                     if (!floating.value) HardwareKeyboardToolbar(onShowKeyboard = {}, onEmoji = {}, onClipboard = {},
                         onSwitchLanguage = {}, backgroundColor = Color(0xFF3A3F47), contentColor = Color.White,
                         onBoundsChanged = {}, position = HardwareToolbarPosition(), onPositionChange = {},
-                        bottomDocked = true, onVoice = {}, samsungBottomBar = samsung.value, onHideKeyboard = { hidden++ },
+                        bottomDocked = true, onVoice = {},
                         bottomCandidateContent = {
                             HardwareCandidateRow(if (samsung.value) words.take(9) else words, emptyList(), 0, false, true,
                                 CandidateBarVisuals(Color(0xFF3A3F47), Color.White, Color.Transparent, Color(0xFF8AB4F8), Color(0xFF8AB4F8)),

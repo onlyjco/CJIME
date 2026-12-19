@@ -179,8 +179,11 @@ class T9ReportedRegressionTest {
             }
             lockedReadings = emptyList()
             // Check before engine destruction resets the scorer lifecycle.
-            if (!baseline && InstrumentationRegistry.getArguments().getString("t9_cases", "").isEmpty())
-                assertEquals("grammar=ready;sentence=ready", engine.t9ScoringStatus())
+            if (!baseline && InstrumentationRegistry.getArguments().getString("t9_cases", "").isEmpty()) {
+                val status = engine.t9ScoringStatus()
+                // 语法增强已停用，只要求整句模型真正就绪（排除 unavailable / not_requested）。
+                assertTrue("expected sentence=ready, got $status", status.endsWith(";sentence=ready"))
+            }
             // Long-press delete forgets learning only: a dictionary word without a learning
             // record stays in place (result 2), and a stale revision is rejected (result 0).
             input("6364986743663")

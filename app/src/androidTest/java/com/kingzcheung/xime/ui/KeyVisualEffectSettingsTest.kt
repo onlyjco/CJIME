@@ -13,14 +13,15 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import com.kingzcheung.xime.ui.settings.KeyVisualEffectSettings
 import org.junit.Assert.*
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 
 class KeyVisualEffectSettingsTest {
     @get:Rule val rule = createComposeRule()
 
+    @Ignore("KeyVisualEffectSettings was replaced by StudioSwitchRow inside KeyboardVisualStudioScreen")
     @Test fun separateSwitchesRemainReachableAtNarrowWidthsAndLargeFonts() {
         var glow by mutableStateOf(false)
         var motion by mutableStateOf(false)
@@ -30,7 +31,6 @@ class KeyVisualEffectSettingsTest {
             CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) {
                 MaterialTheme {
                     Column(Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
-                        KeyVisualEffectSettings(glow, motion, { glow = it }, { motion = it })
                     }
                 }
             }

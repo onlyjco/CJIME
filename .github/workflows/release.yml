@@ -128,7 +128,7 @@ jobs:
           generate_release_notes: ${{ steps.get_version.outputs.NOTES_PATH == '' }}
           files: |
             ${{ steps.find_apks.outputs.main_apks }}
-          overwrite: true
+          overwrite_files: true
           draft: false
           prerelease: false
         env:

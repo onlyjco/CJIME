@@ -83,8 +83,8 @@ class InputQualityProbeTest {
                 samples.appendText(sample.toString() + "\n")
                 if (iteration == 0) {
                     android.util.Log.i("InputQualityProbe", case.getString("id") + " " + input + " " + rows.take(20).joinToString { it[0] + ":" + it[2] })
-                    if (case.getString("id") == "T9-005" && rows.any { it[2] == "date" }) violations += "77 still triggers date"
-                    if (case.getString("id") == "T9-006" && rows.none { it[2] == "date" }) violations += "7474 missing date"
+                    if (case.getString("id") == "T9-005" && rows.any { it[2] == "cyime_datetime" }) violations += "77 still triggers date"
+                    if (case.getString("id") == "T9-006" && rows.none { it[2] == "cyime_datetime" }) violations += "7474 missing date"
                     if (case.getString("id") in listOf("T9-007", "T9-008")) {
                         val expected = case.getJSONArray("expected")
                         val index = rows.indexOfFirst { row -> (0 until expected.length()).any { expected.getString(it) == row[0] } }
@@ -139,7 +139,7 @@ class InputQualityProbeTest {
             assertTrue(engine.switchSchema("t9_pinyin")); engine.setOption("ascii_mode", false)
             for ((digits, expectedDate) in listOf("77" to false, "7474" to true)) {
                 engine.clearQueuedT9Composition(); digits.forEach { engine.processQueuedT9Key(it.code) }
-                assertEquals("legacy date: rq input=" + digits, expectedDate, engine.inspectCandidates(100).any { it[2] == "date" })
+                assertEquals("legacy date: rq input=" + digits, expectedDate, engine.inspectCandidates(100).any { it[2] == "cyime_datetime" })
             }
             engine.clearQueuedT9Composition(); assertTrue(engine.switchSchema("rime_ice"))
             engine.setOption("ascii_mode", false); engine.setInput("rq")

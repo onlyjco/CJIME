@@ -1475,7 +1475,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             isSttEnabled = SettingsPreferences.isSttEnabled(this@XimeInputMethodService),
             keyboardHeightDp = kbH,
             keyboardBottomPaddingDp = bottomPadding,
-            keyboardOpacity = SettingsPreferences.getKeyboardOpacity(this),
+            // 调节中保留正在预览的透明度；平时读当前模式（固定/悬浮）自己存的那份。
+            keyboardOpacity = if (uiState.value.showKeyboardResize) uiState.value.keyboardOpacity
+                else SettingsPreferences.getKeyboardOpacity(this, isFloatingMode, isLandscape),
             toolbarButtons = SettingsPreferences.getToolbarButtons(this),
             menuButtons = SettingsPreferences.getMenuButtons(this),
             isFloatingMode = isFloatingMode,
@@ -1585,7 +1587,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 }
                 SettingsPreferences.KEY_FILL_KEYBOARD_BLANK -> updateKeyboardGlass()
                 SettingsPreferences.KEY_VISUAL_STYLE, SettingsPreferences.KEY_ROUNDED_KEYBOARD_BOTTOM,
-                "dark_mode", "keyboard_theme", "show_bottom_buttons", "keyboard_height_dp", "keyboard_height_dp_landscape", "keyboard_bottom_padding_dp", "keyboard_opacity" -> {
+                "dark_mode", "keyboard_theme", "show_bottom_buttons", "keyboard_height_dp", "keyboard_height_dp_landscape", "keyboard_bottom_padding_dp", "keyboard_opacity",
+                "keyboard_opacity_landscape", "floating_keyboard_opacity", "floating_keyboard_opacity_landscape" -> {
                     com.kingzcheung.xime.ui.theme.VisualStyles.current = SettingsPreferences.getVisualStyle(this@XimeInputMethodService)
                     loadDarkModePreference()
                     applyWindowBackground()
@@ -2456,9 +2459,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             tryGetStatusBarHeightDp(this, window.window)).coerceAtLeast(1)
         clipboardSearchFloated = true
         uiState.value = state.copy(
-            clipboardSearchFloatingHeightDp = com.kingzcheung.xime.ui.keyboard.floatingStoredHeightBounds(hostHeight, landscape).first,
-            keyboardOpacity = minOf(state.keyboardOpacity, com.kingzcheung.xime.ui.keyboard.CLIPBOARD_SEARCH_FLOATING_OPACITY))
+            clipboardSearchFloatingHeightDp = com.kingzcheung.xime.ui.keyboard.floatingStoredHeightBounds(hostHeight, landscape).first)
         restoreKeyboardDisplayMode(true, persist = false)
+        // 临时浮起只在这次显示里压低透明度，不写设置；收回时按模式重新读存着的值。
+        uiState.value = uiState.value.copy(keyboardOpacity = minOf(state.keyboardOpacity,
+            com.kingzcheung.xime.ui.keyboard.CLIPBOARD_SEARCH_FLOATING_OPACITY))
     }
 
     private fun restoreDisplayAfterClipboardSearch() {
@@ -2468,7 +2473,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         // The saved mode and opacity of the current orientation: after a rotation the old ones no longer apply.
         val landscape = resources.configuration.screenWidthDp > resources.configuration.screenHeightDp
         restoreKeyboardDisplayMode(SettingsPreferences.isFloatingMode(this, landscape), persist = false)
-        uiState.value = uiState.value.copy(keyboardOpacity = SettingsPreferences.getKeyboardOpacity(this))
     }
 
     internal fun closeClipboardSearch(openBoard: Boolean, keepQuery: Boolean = false) {
@@ -3851,6 +3855,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                              .rectInHost(hostW, hostH, d)
                                      },
                                      onOpacityChange = { opacity ->
+                                         resizeOpacityDrafts[uiState.value.isFloatingMode] = opacity
                                          uiState.value = uiState.value.copy(keyboardOpacity = opacity)
                                      },
                                      onHeightChange = { newHeight ->
@@ -3913,7 +3918,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                                preview.fixedWidthDp, preview.fixedOffsetX, screenIsLandscape)
                                        }
                                        val savedPadding = SettingsPreferences.getKeyboardBottomPaddingDp(this@XimeInputMethodService)
-                                       SettingsPreferences.setKeyboardOpacity(this@XimeInputMethodService, opacity)
+                                       commitResizeOpacity(floatingMode, screenIsLandscape, opacity)
                                        SettingsPreferences.setFloatingMode(this@XimeInputMethodService, floatingMode, screenIsLandscape)
                                        uiState.value = uiState.value.copy(
                                            showKeyboardResize = false,
@@ -4082,6 +4087,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     accentColor = androidx.compose.ui.graphics.Color.Unspecified,
                                     onCursorMove = callbacks.onCursorMove,
                                     onLongPressSelectTriggered = callbacks.onBottomLiftDragSelectHaptic,
+                                    showActionButtons = keyboardPrefs.bottomLiftActions &&
+                                        contentBottomPaddingDp >= com.kingzcheung.xime.ui.keyboard.BOTTOM_LIFT_ACTION_BUTTON_MIN_HEIGHT_DP,
                                 )
                             }
                        }
@@ -4372,13 +4379,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             before.copy(showKeyboardResize = false, floatingWidthDp = savedWidth, fixedWidthDp = savedFixedWidth),
             floating = enabled)
         val targetHeight = targetSize.height
-        if (persist) {
-            if (restoringFixed) SettingsPreferences.setKeyboardOpacity(this, 1f)
-            SettingsPreferences.setFloatingMode(this, enabled, landscape)
-        }
+        if (persist) SettingsPreferences.setFloatingMode(this, enabled, landscape)
         uiState.value = uiState.value.copy(
             isFloatingMode = enabled,
-            keyboardOpacity = if (restoringFixed) 1f else before.keyboardOpacity,
+            keyboardOpacity = (if (before.showKeyboardResize) resizeOpacityDrafts[enabled] else null)
+                ?: SettingsPreferences.getKeyboardOpacity(this, enabled, landscape),
             keyboardHeightDp = targetHeight,
             resizePreviewHeightDp = if (before.showKeyboardResize) targetHeight else 0,
             resizePreviewWidthDp = if (before.showKeyboardResize && enabled) targetSize.width else 0,
@@ -4395,8 +4400,21 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         applyWindowBackground()
     }
 
+    /**
+     * 调节里调过、还没确认的透明度，键 = 是否悬浮。调节里切到另一种模式再切回来，滑条回到刚才调的值；
+     * 确认时调过的每种模式都存下（最后停的那种用确认时的值），取消就丢掉。
+     */
+    internal val resizeOpacityDrafts = HashMap<Boolean, Float>(2)
+
+    private fun commitResizeOpacity(floating: Boolean, landscape: Boolean, opacity: Float) {
+        resizeOpacityDrafts[floating] = opacity
+        for ((mode, value) in resizeOpacityDrafts) SettingsPreferences.setKeyboardOpacity(this, mode, landscape, value)
+        resizeOpacityDrafts.clear()
+    }
+
     internal fun cancelKeyboardResize() {
         if (!uiState.value.showKeyboardResize) return
+        resizeOpacityDrafts.clear()
         SettingsPreferences.setSplitKeyboardEnabled(this, uiState.value.resizeInitialSplit)
         val isLandscape = isScreenLandscape()
         uiState.value = uiState.value.copy(
@@ -4414,7 +4432,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     tryGetStatusBarHeightDp(this, window.window)).coerceAtLeast(1),
             ),
             keyboardBottomPaddingDp = SettingsPreferences.getKeyboardBottomPaddingDp(this),
-            keyboardOpacity = SettingsPreferences.getKeyboardOpacity(this),
+            keyboardOpacity = SettingsPreferences.getKeyboardOpacity(this, uiState.value.resizeInitialFloating, isLandscape),
         )
         refreshKeyboardGeometry()
     }

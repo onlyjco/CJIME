@@ -102,7 +102,7 @@ class FlickComboSurveyTest {
                                 floatingScreenHeightDp = mode.screenH),
                                 KeyboardCallbacks(onKeyPress = { text, _ -> commits += "key:$text" },
                                     onCandidateSelect = {}, onCommitText = { commits += "lit:$it" },
-                                    onPreeditKeyInput = { false }, onHideKeyboard = {}, onUpdateToolbarButtons = {}),
+                                    onPreeditKeyInput = { false }, onHideKeyboard = {}),
                                 modifier = if (mode.floating) Modifier.requiredSize(mode.screenW.dp, mode.screenH.dp)
                                     else Modifier.requiredSize(mode.screenW.dp, (height + 44).dp))
                         }

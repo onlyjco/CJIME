@@ -32,8 +32,10 @@ class ChineseSchemasTest {
             ChineseSchemas.installAssets(context, rime)
             assertTrue(File(rime, "${QwjrtkLayout.ID}.schema.yaml").isFile)
             File(rime, "default.custom.yaml").delete()
-            assertEquals(CyimeInputDefaults.recommended, SchemaManager.getEnabledSchemas(context))
-            assertEquals(CyimeInputDefaults.recommended, SchemaManager.getEnabledSchemas(context))
+            // 首装默认提供小鹤双拼与 14 键（CyimeInputDefaults.firstDefaults），并派生小鹤 14 键；重复读取不应变化。
+            val fresh = listOf("rime_ice", "double_pinyin_flypy", "t9_pinyin", "pinyin_14jian", "double_pinyin_flypy_14jian")
+            assertEquals(fresh, SchemaManager.getEnabledSchemas(context))
+            assertEquals(fresh, SchemaManager.getEnabledSchemas(context))
             SchemaManager.setEnabledSchemas(context, listOf("t9_pinyin", QwjrtkLayout.ID))
             assertEquals(listOf("t9_pinyin", QwjrtkLayout.ID), SchemaManager.getEnabledSchemas(context))
             SchemaManager.setEnabledSchemas(context, listOf("t9_pinyin"))
@@ -43,6 +45,7 @@ class ChineseSchemasTest {
 
     @Test fun migrationAddsOnlyMissingChineseModesOnceAndPreservesOrdering() {
         File(directory, "custom-keyboard-layouts.json").writeText("""[{"id":"pinyin_qwjrtk","name":"个人双指","rows":"q,w,j,r,t,k,u,i,o,p/a,s,d,f,g,h,e,n,l/z,x,c,y,b,v,m","redVowels":false}]""")
+        CustomKeyboardLayouts.load(context)
         ChineseSchemas.installAssets(context, File(directory, "rime"))
         assertTrue(File(directory, "rime/${QwjrtkLayout.ID}.schema.yaml").isFile)
         assertEquals("个人双指", CustomKeyboardLayouts.find(QwjrtkLayout.ID)?.name)
@@ -56,12 +59,14 @@ class ChineseSchemasTest {
     }
     @Test fun absentLanguagePreferenceKeepsOptionalLanguagesDisabledAfterSetup() {
         SettingsPreferences.setSetupCompleted(context, true)
-        assertEquals(setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH), LanguagePreferences.enabled(context))
+        // UNSPECIFIED 始终保留：未标注语言的导入方案仍可正常使用（LanguagePreferences.enabled）。
+        val defaults = setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH, InputLanguage.UNSPECIFIED)
+        assertEquals(defaults, LanguagePreferences.enabled(context))
         LanguagePreferences.initialize(context)
-        assertEquals(setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH), LanguagePreferences.enabled(context))
+        assertEquals(defaults, LanguagePreferences.enabled(context))
         SettingsPreferences.getPrefsPublic(context).edit()
             .putStringSet(LanguagePreferences.KEY, setOf("zh", "yue")).commit()
-        assertEquals(setOf(InputLanguage.CHINESE, InputLanguage.CANTONESE, InputLanguage.ENGLISH), LanguagePreferences.enabled(context))
+        assertEquals(defaults + InputLanguage.CANTONESE, LanguagePreferences.enabled(context))
     }
     @Test(expected = IllegalArgumentException::class)
     fun englishCannotBeDisabled() {

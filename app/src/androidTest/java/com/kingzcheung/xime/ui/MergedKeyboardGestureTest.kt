@@ -23,7 +23,6 @@ import com.kingzcheung.xime.ui.keyboard.*
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.KeysConfigHelper
-import com.kingzcheung.xime.ui.keyboard.CompactKeyboardRowWithConfig
 import com.kingzcheung.xime.ui.keyboard.KeyboardRowConfig
 import com.kingzcheung.xime.ui.keyboard.KeyboardRowWithConfig
 import org.junit.After
@@ -42,7 +41,7 @@ class MergedKeyboardGestureTest {
         KeysConfigHelper.setActiveKeyboardSchema("rime_ice")
     }
 
-    private fun verifyFourteenKeyRow(compact: Boolean) {
+    private fun verifyFourteenKeyRow() {
         KeysConfigHelper.loadConfig(ApplicationProvider.getApplicationContext())
         KeysConfigHelper.setActiveKeyboardSchema("pinyin_14jian")
         assertEquals(listOf("qw", "er", "ty", "ui", "op"), KeysConfigHelper.getKeyRows(false).first())
@@ -55,21 +54,12 @@ class MergedKeyboardGestureTest {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 val rowModifier = Modifier.width(350.dp).height(100.dp)
                 val config = KeyboardRowConfig(Color.White, Color.Black, shadowEnabled = false)
-                if (compact) {
-                    CompactKeyboardRowWithConfig(
-                        keys = KeysConfigHelper.getKeyRows(false).first(),
-                        onKeyPress = { commits += "tap:$it" }, config = config, isShifted = false,
-                        modifier = rowModifier, onCommitText = { commits += "literal:$it" },
-                        onKeyPressDown = { presses++ }, onKeyRelease = { releases++ },
-                    )
-                } else {
-                    KeyboardRowWithConfig(
-                        keys = KeysConfigHelper.getKeyRows(false).first(),
-                        onKeyPress = { commits += "tap:$it" }, config = config, isShifted = false,
-                        modifier = rowModifier, onCommitText = { commits += "literal:$it" },
-                        onKeyPressDown = { presses++ }, onKeyRelease = { releases++ },
-                    )
-                }
+                KeyboardRowWithConfig(
+                    keys = KeysConfigHelper.getKeyRows(false).first(),
+                    onKeyPress = { commits += "tap:$it" }, config = config, isShifted = false,
+                    modifier = rowModifier, onCommitText = { commits += "literal:$it" },
+                    onKeyPressDown = { presses++ }, onKeyRelease = { releases++ },
+                )
             }
         }
         val key = rule.onNodeWithText("qw")
@@ -106,8 +96,7 @@ class MergedKeyboardGestureTest {
         rule.runOnIdle { assertEquals(listOf("literal:1", "tap:q", "literal:2"), commits) }
     }
 
-    @Test fun regularFourteenKeyRowCommitsOnlyTheChosenGesture() = verifyFourteenKeyRow(compact = false)
-    @Test fun compactFourteenKeyRowCommitsOnlyTheChosenGesture() = verifyFourteenKeyRow(compact = true)
+    @Test fun regularFourteenKeyRowCommitsOnlyTheChosenGesture() = verifyFourteenKeyRow()
 
     @Test fun leftRightLettersRespectToggleDistancePreviewAndCancellation() {
         KeysConfigHelper.loadConfig(ApplicationProvider.getApplicationContext())

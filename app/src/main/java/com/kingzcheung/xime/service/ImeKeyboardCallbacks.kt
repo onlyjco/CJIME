@@ -433,6 +433,7 @@ internal fun rememberImeKeyboardCallbacks(
                     service.keyboardViewModel.closeOverlay()
                 }
                 service.keyboardContainer.updateMatchParentHeight()
+                service.resizeOpacityDrafts.clear()
                 service.uiState.value = s.copy(
                     showKeyboardResize = true,
                     resizePreviewHeightDp = currentHeight,

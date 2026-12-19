@@ -29,28 +29,35 @@ class FirstInstallDictionaryTest {
         assertTrue(RimeConfigHelper.ensureDeployment(context))
         assertTrue(engine.ensureSession())
         assertTrue(SettingsPreferences.shouldShowCandidateCancelButton(context))
-        assertFalse(SettingsPreferences.isSmartPredictionEnabled(context))
-        val samples = mapOf(
-            "rime_ice" to listOf("zenme" to "怎么", "zenm" to "怎么", "dazi" to "打字"),
-            "t9_pinyin" to listOf("93663" to "怎么", "3294" to "打字"),
-            "pinyin_14jian" to listOf("zebme" to "怎么"),
-            "double_pinyin_flypy" to listOf("zfme" to "怎么"),
-            "double_pinyin_flypy_14jian" to listOf("zdme" to "怎么", "bugc" to "你好", "ceuu" to "测试", "zfme" to "怎么"))
-        for ((schema, cases) in samples) {
-            assertTrue(engine.switchSchema(schema))
-            engine.setOption("ascii_mode", false)
-            for ((code, word) in cases) {
-                engine.clearQueuedComposition()
-                engine.setInput(code)
-                val candidates = engine.getCandidates().toList()
-                assertTrue("$schema $code -> $candidates; missing $word", candidates.any { it == word })
+        // 联想默认已改为开启；此处验证不依赖联想也能打出内置词，因此测试内临时关闭并在 finally 恢复。
+        val prediction = SettingsPreferences.isSmartPredictionEnabled(context)
+        SettingsPreferences.setSmartPredictionEnabled(context, false)
+        try {
+            val samples = mapOf(
+                "rime_ice" to listOf("zenme" to "怎么", "zenm" to "怎么", "dazi" to "打字"),
+                "t9_pinyin" to listOf("93663" to "怎么", "3294" to "打字"),
+                // 14 键合并键使用大写字母编码（Z = zx, E = er, B = bn）；小写为精确单字母。
+                "pinyin_14jian" to listOf("ZEBmE" to "怎么"),
+                "double_pinyin_flypy" to listOf("zfme" to "怎么"),
+                "double_pinyin_flypy_14jian" to listOf("zdme" to "怎么", "bugc" to "你好", "ceuu" to "测试", "zfme" to "怎么"))
+            for ((schema, cases) in samples) {
+                assertTrue(engine.switchSchema(schema))
+                engine.setOption("ascii_mode", false)
+                for ((code, word) in cases) {
+                    engine.clearQueuedComposition()
+                    engine.setInput(code)
+                    val candidates = engine.getCandidates().toList()
+                    assertTrue("$schema $code -> $candidates; missing $word", candidates.any { it == word })
+                }
             }
+            engine.clearQueuedComposition()
+            val table = java.io.File(context.filesDir, "rime/build/rime_ice.table.bin")
+            val backup = java.io.File(table.parentFile, "rime_ice.table.bin.test-backup")
+            assertTrue(table.renameTo(backup))
+            try { assertFalse("schema YAML alone must not mark deployment complete", RimeConfigHelper.isDeploymentComplete(context)) }
+            finally { assertTrue(backup.renameTo(table)) }
+        } finally {
+            SettingsPreferences.setSmartPredictionEnabled(context, prediction)
         }
-        engine.clearQueuedComposition()
-        val table = java.io.File(context.filesDir, "rime/build/rime_ice.table.bin")
-        val backup = java.io.File(table.parentFile, "rime_ice.table.bin.test-backup")
-        assertTrue(table.renameTo(backup))
-        try { assertFalse("schema YAML alone must not mark deployment complete", RimeConfigHelper.isDeploymentComplete(context)) }
-        finally { assertTrue(backup.renameTo(table)) }
     }
 }

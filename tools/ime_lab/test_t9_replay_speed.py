@@ -276,6 +276,55 @@ class SpeedGateTest(unittest.TestCase):
         strict = compare.compare_runs(self.root / "base", self.run_dir("cand-other", work=other), model_swap=True)
         self.assertEqual(strict["speed_gate"], "failed")
 
+    def test_learning_score_gates_the_beam_insertion_sum_and_keeps_other_counters_identical(self):
+        original = speed.LEARNING_SCORE_COUNTER
+        speed.LEARNING_SCORE_COUNTER = "beam_evaluations"
+        self.addCleanup(setattr, speed, "LEARNING_SCORE_COUNTER", original)
+
+        def moved(row, values):
+            values["beam_evaluations"] += {"6": 20, "644": -21}.get(row["keys"], 0)
+        result = compare.compare_runs(self.run_dir("base"), self.run_dir("cand", work=moved))
+        self.assertEqual(result["speed_gate"], "failed")
+        ok = compare.compare_runs(self.root / "base", self.root / "cand", learning_score=True)
+        work = ok["speed"]["passes"]["digits:continuous"]["work"]
+        self.assertEqual((work["increased"], work["increased_key_count"], work["mismatched_settles"]), ([], 0, []))
+        self.assertNotEqual(ok["speed_gate"], "failed")
+
+        def grew(row, values):
+            values["beam_evaluations"] += {"6": 21, "644": -20}.get(row["keys"], 0)
+        over = compare.compare_runs(self.root / "base", self.run_dir("cand-sum", work=grew), learning_score=True)
+        self.assertEqual(over["speed_gate"], "failed")
+        self.assertEqual(over["speed"]["passes"]["digits:continuous"]["work"]["increased"], ["beam_evaluations"])
+
+        def other_down(row, values):
+            values["dict_table_queries"] -= 1 if row["keys"] == "6" else 0
+        strict = compare.compare_runs(self.root / "base", self.run_dir("cand-other", work=other_down),
+                                      learning_score=True)
+        self.assertEqual(strict["speed_gate"], "failed")
+        self.assertEqual(strict["speed"]["passes"]["digits:continuous"]["work"]["increased_key_count"], 1)
+
+        with self.assertRaises(ValueError):
+            compare.compare_runs(self.root / "base", self.root / "cand", model_swap=True, learning_score=True)
+
+    def test_learning_score_rejects_canceling_changes_across_settle_events(self):
+        settle_seen = []
+
+        def base_settle(row, values):
+            values["dict_table_queries"] = 5
+
+        def shifted_settle(row, values):
+            settle_seen.append(row["keys"])
+            values["dict_table_queries"] = 6 if len(settle_seen) == 1 else (4 if len(settle_seen) == 2 else 5)
+
+        base = self.run_dir("settle-base", settle=base_settle)
+        cand = self.run_dir("settle-cand", settle=shifted_settle)
+        result = compare.compare_runs(base, cand, learning_score=True)
+        if len(settle_seen) >= 2:
+            self.assertEqual(result["speed_gate"], "failed")
+            self.assertTrue(result["speed"]["passes"]["digits:paused"]["work"]["mismatched_settles"])
+        else:
+            self.assertEqual(result["speed_gate"], "failed")
+
     def test_any_key_whose_work_grows_fails_even_when_every_statistic_is_unchanged(self):
         # The same per-key values moved to another key: total, p50, p95, p99 and max are unchanged.
         def heavy_first(row, values):
