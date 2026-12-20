@@ -48,4 +48,25 @@ class VoiceRecognitionHandlerTest {
         assertEquals("开启自动换行", normalizeVoiceText("开启自动换行"))
         assertEquals("按一下换行键", normalizeVoiceText("按一下换行键"))
     }
+
+    @Test fun `spelled-out single ASCII letters collapse without harming normal English`() {
+        assertEquals("ABCD", collapseSpelledLetters("A B C D"))
+        assertEquals("输入 CJ 输入法", collapseSpelledLetters("输入 C J 输入法"))
+        assertEquals("USB 接口", collapseSpelledLetters("U S B 接口"))
+        assertEquals("AI 模型", collapseSpelledLetters("A I 模型"))
+        assertEquals("abc", collapseSpelledLetters("a b c"))
+        assertEquals("xyz", collapseSpelledLetters("x   y z"))
+        assertEquals("vs", collapseSpelledLetters("v s"))
+        // 保护英文句子与单字母词、换行。
+        assertEquals("I love you", collapseSpelledLetters("I love you"))
+        assertEquals("Plan A", collapseSpelledLetters("Plan A"))
+        assertEquals("A and B", collapseSpelledLetters("A and B"))
+        assertEquals("is A a test", collapseSpelledLetters("is A a test"))
+        assertEquals("a b", collapseSpelledLetters("a b"))
+        assertEquals("A\nB", collapseSpelledLetters("A\nB"))
+        assertEquals("don't AB", collapseSpelledLetters("don't A B"))
+        assertEquals("A I'm fine", collapseSpelledLetters("A I'm fine"))
+        assertEquals("USB3 AB", collapseSpelledLetters("USB3 A B"))
+        assertEquals("ABCD", collapseSpelledLetters(collapseSpelledLetters("A B C D")))
+    }
 }

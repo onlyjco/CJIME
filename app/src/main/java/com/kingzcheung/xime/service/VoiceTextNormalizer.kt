@@ -116,3 +116,22 @@ internal fun withoutCjkSpaces(text: String): String = buildString {
         i = next
     }
 }
+
+private val spelledLetters = Regex("(?<![A-Za-z0-9'’])[A-Za-z](?: +[A-Za-z])+(?![A-Za-z0-9'’])")
+
+/**
+ * 合并连续逐字拼读的独立单字母间多余空格（如 "A B C D" -> "ABCD"、"a b c" -> "abc"、"C J" -> "CJ"）。
+ * - 全大写且长度 >= 2 直接合并（覆盖 AI、ID、USB、CJ 等缩写）；
+ * - 含小写时，长度 >= 3 直接合并；仅 2 个且包含英文常见独立词 a/i 时保留空格，避免误伤 "is A a ..."。
+ */
+internal fun collapseSpelledLetters(text: String): String =
+    spelledLetters.replace(text) { match ->
+        val raw = match.value
+        val compact = buildString(raw.length) {
+            for (c in raw) if (c != ' ') append(c)
+        }
+        val allUpper = compact.all { it in 'A'..'Z' }
+        val shouldMerge = allUpper || compact.length >= 3 ||
+            compact.none { it == 'a' || it == 'A' || it == 'i' || it == 'I' }
+        if (shouldMerge) compact else raw
+    }
