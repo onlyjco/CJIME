@@ -417,7 +417,7 @@ private fun NumberSymbolRail(
     val shadowModifier = remember(shadowEnabled, shadowElevation, railCorner, shapes, density, effectiveShadowBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !shapes.isSeamless && effectiveShadowBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { railCorner.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(railCorner).toPx() }
             val color = crispShadowColor(effectiveShadowBase)
             Modifier.drawBehind {
                 drawRoundRect(color = color, topLeft = Offset(0f, offsetPx), size = size, cornerRadius = CornerRadius(cornerPx))
@@ -429,7 +429,7 @@ private fun NumberSymbolRail(
     BoxWithConstraints(modifier
         .observeScrollHintTouch(scrollHintTouch)
         .then(if (railBorderless) Modifier else shadowModifier)
-        .clip(RoundedCornerShape(railCorner))
+        .clip(com.kingzcheung.xime.ui.theme.keyCapShape(railCorner))
         .background(railSkinBg ?: frostedKeyColor(backgroundColor, textColor, frostedGlass))
         .drawKeyCapSkinImage(
             unifiedOverlayImage = railUnifiedOverlayImage,

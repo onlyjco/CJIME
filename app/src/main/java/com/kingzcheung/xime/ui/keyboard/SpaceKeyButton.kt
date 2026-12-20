@@ -133,7 +133,7 @@ fun SpaceKeyButton(
     val shadow = remember(shadowEnabled, shadowElevation, spaceCorner, KeyShapes.current, density, effectiveSpaceBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveSpaceBase.alpha > 0.01f) Modifier.drawBehind {
             drawRoundRect(crispShadowColor(effectiveSpaceBase), topLeft = Offset(0f, shadowElevation.toPx()),
-                size = size, cornerRadius = CornerRadius(spaceCorner.toPx()))
+                size = size, cornerRadius = CornerRadius(com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(spaceCorner).toPx()))
         } else Modifier
     }
     val spaceHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride("space", customStyleDark)
@@ -512,7 +512,7 @@ fun SpaceKeyButton(
             .padding(spacePadding)
             .keyGlow(
                 Modifier.then(shadow)
-                    .clip(RoundedCornerShape(spaceCorner))
+                    .clip(com.kingzcheung.xime.ui.theme.keyCapShape(spaceCorner))
                     .background(cancelColors?.background ?: keyFill)
                     .then(if (cancelColors == null) {
                         Modifier.drawKeyCapSkinImage(

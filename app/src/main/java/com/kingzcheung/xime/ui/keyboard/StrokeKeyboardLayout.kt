@@ -427,7 +427,7 @@ private fun StrokeKeyboardContent(
     val symbolPanelShadowModifier = remember(shadowEnabled, shadowElevation, railCorner, KeyShapes.current, density, effectiveRailShadowBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveRailShadowBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { railCorner.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(railCorner).toPx() }
             val color = crispShadowColor(effectiveRailShadowBase)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -505,7 +505,7 @@ private fun StrokeKeyboardContent(
                     // 键缝动效：左栏不是键，按它不画；登记位置是为了线能绕着它走。
                     .then(keyGapLightSource(GapLightKind.NONE))
                     .then(if (railBorderless) Modifier else symbolPanelShadowModifier)
-                    .clip(RoundedCornerShape(railCorner))
+                    .clip(com.kingzcheung.xime.ui.theme.keyCapShape(railCorner))
                     .background(railSkinBg ?: frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
                     .drawKeyCapSkinImage(
                         unifiedOverlayImage = railUnifiedOverlayImage,

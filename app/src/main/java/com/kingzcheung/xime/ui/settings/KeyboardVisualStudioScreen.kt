@@ -666,6 +666,7 @@ internal fun SkinAndKeyLookPanel(
     val shapeCornerValueLabel = when (unifiedPos) {
         0 -> "无框"
         1 -> "分割框"
+        26 -> "胶囊"
         else -> "${unifiedPos - 2} dp"
     }
     val applyUnifiedPos: (Int) -> Unit = { rawPos ->
@@ -742,7 +743,7 @@ internal fun SkinAndKeyLookPanel(
             2 to "直角 0dp",
             10 to "圆角矩形 8dp",
             14 to "大圆角 12dp",
-            26 to "胶囊 24dp",
+            26 to "胶囊",
         )
         ScrollableRowWithHint(horizontalSpacing = 6.dp) {
             tierStops.forEach { (targetPos, label) ->
@@ -7444,7 +7445,11 @@ private fun PerKeyGeometryPanel(
 
     StudioSliderRow(
         title = "单键圆角弧度",
-        valueLabel = if (cornerDp == null) "跟随全局" else "${cornerDp.roundToInt()} dp",
+        valueLabel = when {
+            cornerDp == null -> "跟随全局"
+            cornerDp >= KeyCustomStyleConfig.MAX_CORNER_DP -> "胶囊"
+            else -> "${cornerDp.roundToInt()} dp"
+        },
         value = (cornerDp ?: customStyle.globalCornerRadiusDp ?: 8f).coerceIn(
             KeyCustomStyleConfig.MIN_CORNER_DP,
             KeyCustomStyleConfig.MAX_CORNER_DP,

@@ -363,7 +363,7 @@ internal fun KanaFlickButton(
             .pointerInput(Unit) { detectExclusiveKeyGestures { currentActions } }
             .padding(scaledKeyVisualPadding())
             .keyGlow(Modifier.then(shadow)
-            .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+            .clip(com.kingzcheung.xime.ui.theme.keyCapShape(LocalKeyCornerRadius.current))
             .background(frostedKeyColor(
                 background, foreground, frostedGlass,
                 legacyStateColor = if (pressed) background.copy(alpha = 0.7f) else background,

@@ -2267,7 +2267,7 @@ private fun DummyKeyButton(
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+            .clip(com.kingzcheung.xime.ui.theme.keyCapShape(LocalKeyCornerRadius.current))
             .background(frostedKeyColor(backgroundColor, Color.White,
                 LocalKeyboardInputPreferences.current.frostedGlass, opacityScale = 0.5f))
     )
@@ -2521,7 +2521,7 @@ internal fun ShiftCapsKeyButton(
     val shiftPadding = customStyle.resolveVisualPadding("shift", scaledKeyVisualPadding())
     val honeycombEdge = LocalHoneycombEdge.current
     val keyClipShape = remember(keyCornerRadius, honeycombEdge) {
-        honeycombEdge?.let(::HalfHexagonShape) ?: RoundedCornerShape(keyCornerRadius)
+        honeycombEdge?.let(::HalfHexagonShape) ?: com.kingzcheung.xime.ui.theme.keyCapShape(keyCornerRadius)
     }
 
     fun darkenColor(color: Color, factor: Float = 0.15f): Color {
@@ -2557,7 +2557,7 @@ internal fun ShiftCapsKeyButton(
     val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, colors.background, frostedGlass.enabled, shiftCapVisible, shiftSkinImage, shiftUnifiedOverlayImage) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && shiftCapVisible && shiftSkinImage == null && shiftUnifiedOverlayImage == null) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyCornerRadius).toPx() }
             val color = crispShadowColor(colors.background)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -2672,10 +2672,10 @@ internal fun ShiftCapsKeyButton(
                         (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
                             .clip(keyClipShape).then(capFill)
                             .keyDividerFrame(keyDividerColor(com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.text ?: colors.foreground))
-                    liquidCap -> Modifier.liquidGlassCap(shadowModifier.clip(keyClipShape).then(capFill), keyCornerRadius)
+                    liquidCap -> Modifier.liquidGlassCap(shadowModifier.clip(keyClipShape).then(capFill), com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyCornerRadius))
                     else -> (if (honeycombEdge != null) Modifier.honeycombCap() else shadowModifier)
                         .clip(keyClipShape)
-                        .then(capFill).visualMaterial(VisualStyles.current, keyCornerRadius, com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED)
+                        .then(capFill).visualMaterial(VisualStyles.current, com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyCornerRadius), com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED)
                 }
             }),
         contentAlignment = Alignment.Center

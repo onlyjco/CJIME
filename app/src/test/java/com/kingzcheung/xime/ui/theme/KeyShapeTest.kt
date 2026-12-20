@@ -76,4 +76,13 @@ class KeyShapeTest {
         assertEquals(configured, KeysConfigHelper.getKeyboardKeyConfig().cornerRadius)
         assertEquals(configured, KeysConfigHelper.configuredKeyCornerRadius())
     }
+
+    @Test fun fullCapsuleThresholdSwitchesToPercentShapeAndClampedRadius() {
+        assertEquals(androidx.compose.foundation.shape.RoundedCornerShape(8.dp), keyCapShape(8.dp))
+        assertEquals(androidx.compose.foundation.shape.RoundedCornerShape(23.dp), keyCapShape(23.dp))
+        assertEquals(androidx.compose.foundation.shape.RoundedCornerShape(50), keyCapShape(24.dp))
+        assertEquals(8.dp, keyCapEffectiveRadius(8.dp))
+        assertEquals(23.dp, keyCapEffectiveRadius(23.dp))
+        assertEquals(999.dp, keyCapEffectiveRadius(24.dp))
+    }
 }
