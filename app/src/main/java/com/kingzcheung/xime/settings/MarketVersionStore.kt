@@ -48,10 +48,10 @@ object MarketVersionStore {
             .filterValues { it.isNotBlank() }
 
     fun setModelVersion(context: Context, modelId: String, version: String) {
-        prefs(context).edit().putString(KEY_PREFIX_MODEL + modelId, version).apply()
+        prefs(context).edit().putString(KEY_PREFIX_MODEL + modelId, version).commit()
     }
 
     fun removeModelVersion(context: Context, modelId: String) {
-        prefs(context).edit().remove(KEY_PREFIX_MODEL + modelId).apply()
+        prefs(context).edit().remove(KEY_PREFIX_MODEL + modelId).commit()
     }
 }

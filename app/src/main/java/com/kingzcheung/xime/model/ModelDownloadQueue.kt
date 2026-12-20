@@ -13,6 +13,7 @@ internal class ModelDownloadQueue(private val scope: CoroutineScope) {
 
     private class Entry(
         @Volatile var onlyIfDefaultPending: Boolean,
+        @Volatile var autoCommitGuard: (() -> Boolean)?,
     ) {
         val observers = mutableListOf<(ModelDownloadState) -> Unit>()
         var lastState: ModelDownloadState? = null
@@ -26,25 +27,29 @@ internal class ModelDownloadQueue(private val scope: CoroutineScope) {
             id = id,
             onlyIfDefaultPending = false,
             onProgress = null,
-        ) { _, _ -> download() }.job
+        ) { _, _, _ -> download() }.job
 
     fun startObserved(
         id: String,
         onlyIfDefaultPending: Boolean,
         onProgress: ((ModelDownloadState) -> Unit)?,
-        download: suspend (emit: (ModelDownloadState) -> Unit, isDefaultOnly: () -> Boolean) -> Unit,
+        autoCommitGuard: (() -> Boolean)? = null,
+        download: suspend (emit: (ModelDownloadState) -> Unit, isDefaultOnly: () -> Boolean, canCommit: () -> Boolean) -> Unit,
     ): QueuedDownload {
         val existingSnapshot: Pair<Entry, ModelDownloadState?>?
         val entry: Entry
         synchronized(this) {
             val current = jobs[id]?.takeUnless { it.job.isCompleted }
             if (current != null) {
-                if (!onlyIfDefaultPending) current.onlyIfDefaultPending = false
+                if (!onlyIfDefaultPending) {
+                    current.onlyIfDefaultPending = false
+                    if (autoCommitGuard == null) current.autoCommitGuard = null
+                }
                 if (onProgress != null) current.observers.add(onProgress)
                 entry = current
                 existingSnapshot = current to current.lastState
             } else {
-                val created = Entry(onlyIfDefaultPending)
+                val created = Entry(onlyIfDefaultPending, autoCommitGuard)
                 if (onProgress != null) created.observers.add(onProgress)
                 val emit: (ModelDownloadState) -> Unit = { state ->
                     val targets = synchronized(this) {
@@ -56,7 +61,7 @@ internal class ModelDownloadQueue(private val scope: CoroutineScope) {
                     }
                 }
                 val job = scope.async(start = CoroutineStart.LAZY) {
-                    download(emit) { created.onlyIfDefaultPending }
+                    download(emit, { created.onlyIfDefaultPending }) { created.autoCommitGuard?.invoke() ?: true }
                 }
                 created.job = job
                 jobs[id] = created

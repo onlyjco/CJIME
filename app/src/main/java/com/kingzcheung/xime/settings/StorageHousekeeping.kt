@@ -24,7 +24,7 @@ object StorageHousekeeping {
     private const val UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 
     /** ModelDownloader / ModelImporter / SchemaManager 的暂存，以及归档模型下载中的 tar.bz2。 */
-    private val CACHE_TEMP = Regex("^(?:model-download-$UUID|model-import-$UUID|schema-install-$UUID|-?\\d+\\.tar\\.bz2)$")
+    private val CACHE_TEMP = Regex("^(?:model-download-$UUID|model-import-$UUID|model-archive-.+-$UUID\\.tar\\.bz2|schema-install-$UUID|-?\\d+\\.tar\\.bz2)$")
     /** installDownloadedModel 替换时挪开的旧模型目录。 */
     private val MODEL_PREVIOUS = Regex("^\\.(.+)-$UUID\\.previous$")
     /** ModelDownloader / installLocal / installBundled 在 models/ 里的暂存目录。 */

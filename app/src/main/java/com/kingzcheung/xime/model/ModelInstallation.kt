@@ -34,10 +34,12 @@ internal class ModelInstallGuard {
 
     @Synchronized fun install(
         generation: Long, staging: File, destination: File,
-        isStillRequested: () -> Boolean = { true }, onInstalled: () -> Unit,
+        isStillRequested: () -> Boolean = { true },
+        commitMetadata: () -> Unit = {},
+        onInstalled: () -> Unit,
     ): Boolean {
         if (generation != deletionGeneration || !isStillRequested()) return false
-        installDownloadedModel(staging, destination)
+        installDownloadedModel(staging, destination, commitMetadata)
         onInstalled()
         completionRevision++
         return true
@@ -97,8 +99,12 @@ internal fun validateDownloadedModel(directory: File, version: ModelVersion) {
     }
 }
 
-/** 完整下载并校验后才替换，网络失败不会覆盖用户正在使用的市场模型。 */
-internal fun installDownloadedModel(staging: File, destination: File) {
+/** 完整下载并校验后才替换，网络失败或元数据提交失败不会覆盖用户正在使用的市场模型。 */
+internal fun installDownloadedModel(
+    staging: File,
+    destination: File,
+    onInstalled: () -> Unit = {},
+) {
     destination.parentFile?.mkdirs()
     val backup = File(destination.parentFile, ".${destination.name}-${UUID.randomUUID()}.previous")
     val hadPrevious = destination.exists()
@@ -108,6 +114,20 @@ internal fun installDownloadedModel(staging: File, destination: File) {
             throw IOException("安装失败，原模型保留在 ${backup.name}")
         }
         throw IOException("无法安装模型")
+    }
+    try {
+        onInstalled()
+    } catch (error: Exception) {
+        val rollback = File(destination.parentFile, ".${destination.name}-${UUID.randomUUID()}.rollback")
+        if (destination.renameTo(rollback)) {
+            if (!hadPrevious || backup.renameTo(destination)) {
+                rollback.deleteRecursively()
+            } else {
+                // 恢复旧模型失败时把新目录放回原处，避免留下空目录。
+                rollback.renameTo(destination)
+            }
+        }
+        throw error
     }
     if (hadPrevious) backup.deleteRecursively()
 }

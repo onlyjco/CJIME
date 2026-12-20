@@ -27,6 +27,7 @@ class ModelDownloadQueueTest {
         val gate = CompletableDeferred<Unit>()
         var defaultOnlyWhenFinishing = true
 
+        var canCommitWhenFinishing = false
         val first = queue.startObserved(
             id = "sensevoice:v1",
             onlyIfDefaultPending = true,
@@ -36,10 +37,12 @@ class ModelDownloadQueueTest {
                     error("broken observer must not abort download")
                 }
             },
-        ) { emit, isDefaultOnly ->
+            autoCommitGuard = { false },
+        ) { emit, isDefaultOnly, canCommit ->
             emit(ModelDownloadState.Downloading(0.6f, 60L, 100L))
             gate.await()
             defaultOnlyWhenFinishing = isDefaultOnly()
+            canCommitWhenFinishing = canCommit()
             emit(ModelDownloadState.Complete)
         }
 
@@ -48,7 +51,7 @@ class ModelDownloadQueueTest {
             id = "sensevoice:v1",
             onlyIfDefaultPending = false,
             onProgress = { secondStates += it },
-        ) { _, _ -> fail("must reuse active task") }
+        ) { _, _, _ -> fail("must reuse active task") }
 
         assertSame(first.job, second.job)
         assertEquals(listOf(ModelDownloadState.Downloading(0.6f, 60L, 100L)), secondStates)
@@ -59,6 +62,7 @@ class ModelDownloadQueueTest {
         second.unsubscribe()
 
         assertFalse(defaultOnlyWhenFinishing)
+        assertTrue(canCommitWhenFinishing)
         assertEquals(ModelDownloadState.Complete, secondStates.last())
         assertEquals(1, firstStates.size)
     }

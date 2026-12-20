@@ -118,4 +118,40 @@ class ModelInstallationTest {
             isStillRequested = { false }) {})
         assertFalse(File(installed, "weights.onnx").exists())
     }
+
+    @Test fun metadataFailureRollsBackToPreviousInstalledModel() {
+        val installed = temporary.newFolder("installed_rollback")
+        File(installed, "weights.onnx").writeText("old version")
+        val staging = temporary.newFolder("staging_rollback")
+        File(staging, "weights.onnx").writeText("new version")
+        assertThrows(IOException::class.java) {
+            installDownloadedModel(staging, installed) {
+                throw IOException("simulated metadata write failure")
+            }
+        }
+        assertEquals("old version", File(installed, "weights.onnx").readText())
+        assertTrue(installed.parentFile!!.listFiles().orEmpty().none { it.name.endsWith(".previous") || it.name.endsWith(".rollback") })
+    }
+
+    @Test fun byteWeightedProgressMatchesActualFileSizes() {
+        val main = 775_861_420L
+        val tokens = 79_172L
+        val total = main + tokens
+        val (progress, done, outTotal) = computeModelByteProgress(main, 0L, total)
+        assertEquals(main, done)
+        assertEquals(total, outTotal)
+        assertTrue("expected ~0.9999 instead of 0.50, got $progress", progress > 0.999f && progress <= 1f)
+    }
+
+    @Test fun verifiedCachePersistsAndReusesAcrossRetry() {
+        val cacheRoot = temporary.newFolder("verified")
+        val src = temporary.newFile("part.bin").apply { writeText("abc") }
+        val sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        val cached = File(cacheRoot, "$sha.complete")
+        assertTrue(persistVerifiedModelFile(src, cached, sha))
+        src.delete()
+        val retryTarget = File(temporary.newFolder("retry_staging"), "part.bin")
+        assertTrue(reuseVerifiedAbsoluteFile(cached, ModelFile("part.bin", "", sha256 = sha, sizeBytes = 3), retryTarget))
+        assertEquals("abc", retryTarget.readText())
+    }
 }

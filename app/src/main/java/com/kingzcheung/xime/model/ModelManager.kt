@@ -191,8 +191,9 @@ object ModelManager {
 
     fun downloadModelInBackground(context: Context, model: ModelInfo,
         onProgress: (ModelDownloadState) -> Unit = {}, version: ModelVersion? = null,
-        onlyIfDefaultPending: Boolean = false): kotlinx.coroutines.Deferred<Unit> =
-        enqueueDownload(context, model, onProgress, version, onlyIfDefaultPending).job
+        onlyIfDefaultPending: Boolean = false,
+        commitGuard: (() -> Boolean)? = null): kotlinx.coroutines.Deferred<Unit> =
+        enqueueDownload(context, model, onProgress, version, onlyIfDefaultPending, commitGuard).job
 
     private fun enqueueDownload(
         context: Context,
@@ -200,16 +201,22 @@ object ModelManager {
         onProgress: (ModelDownloadState) -> Unit,
         version: ModelVersion?,
         onlyIfDefaultPending: Boolean,
+        commitGuard: (() -> Boolean)?,
     ): ModelDownloadQueue.QueuedDownload {
         val app = context.applicationContext
+        val guard = installGuards.getOrPut(model.id) { ModelInstallGuard() }
+        // 在入队瞬间捕获删除代次与完成修订号，避免异步启动后误拿到删除后的新代次。
+        val enqueuedGeneration = guard.currentGeneration()
+        val completionBeforeRequest = guard.completionRevision
         val key = "${model.id}:${(version ?: model.resolvedVersion())?.version.orEmpty()}"
         return downloads.startObserved(
             id = key,
             onlyIfDefaultPending = onlyIfDefaultPending,
             onProgress = onProgress,
-        ) { emit, isDefaultOnly ->
-            if (!installFromPackage(app, model, emit, version, isDefaultOnly)) {
-                performDownload(app, model, emit, version, isDefaultOnly)
+            autoCommitGuard = commitGuard,
+        ) { emit, isDefaultOnly, canCommit ->
+            if (!installFromPackage(app, model, emit, version, isDefaultOnly, canCommit)) {
+                performDownload(app, model, emit, version, enqueuedGeneration, completionBeforeRequest, isDefaultOnly, canCommit)
             }
         }
     }
@@ -219,10 +226,10 @@ object ModelManager {
      * 包里没有、或取回失败时返回 false，照常下载。
      */
     private suspend fun installFromPackage(context: Context, model: ModelInfo, onProgress: (ModelDownloadState) -> Unit,
-        version: ModelVersion?, isDefaultOnly: () -> Boolean): Boolean {
+        version: ModelVersion?, isDefaultOnly: () -> Boolean, canCommit: () -> Boolean): Boolean {
         val target = version ?: model.resolvedVersion() ?: return false
         val source = BundledModelInstaller.packagedSource(context, model, target) ?: return false
-        if (isDefaultOnly() && !DefaultModelInstaller.isPendingDefault(context, model.id)) {
+        if ((isDefaultOnly() && !DefaultModelInstaller.isPendingDefault(context, model.id)) || !canCommit()) {
             onProgress(ModelDownloadState.Idle)
             return true
         }
@@ -241,8 +248,9 @@ object ModelManager {
 
     suspend fun downloadModel(context: Context, model: ModelInfo,
         onProgress: (ModelDownloadState) -> Unit, version: ModelVersion? = null,
-        onlyIfDefaultPending: Boolean = false) {
-        val handle = enqueueDownload(context, model, onProgress, version, onlyIfDefaultPending)
+        onlyIfDefaultPending: Boolean = false,
+        commitGuard: (() -> Boolean)? = null) {
+        val handle = enqueueDownload(context, model, onProgress, version, onlyIfDefaultPending, commitGuard)
         try {
             handle.job.await()
         } finally {
@@ -255,14 +263,15 @@ object ModelManager {
         model: ModelInfo,
         onProgress: (ModelDownloadState) -> Unit,
         version: ModelVersion?,
+        generation: Long,
+        completionBeforeRequest: Long,
         isDefaultOnly: () -> Boolean,
+        canCommit: () -> Boolean,
     ) {
         val guard = installGuards.getOrPut(model.id) { ModelInstallGuard() }
-        val generation = guard.currentGeneration()
-        val completionBeforeRequest = guard.completionRevision
         // 自动准备与市场点击同一模型时串行；仅合并排队期间已完成的同版本下载。
         downloadLocks.getOrPut(model.id) { Mutex() }.withLock {
-            if (isDefaultOnly() && !DefaultModelInstaller.isPendingDefault(context, model.id)) {
+            if ((isDefaultOnly() && !DefaultModelInstaller.isPendingDefault(context, model.id)) || !canCommit()) {
                 onProgress(ModelDownloadState.Idle)
                 return@withLock
             }
@@ -306,14 +315,23 @@ object ModelManager {
                     onProgress(state)
                 }, version, install = { staging, destination ->
                     guard.install(generation, staging, destination,
-                        isStillRequested = { !isDefaultOnly() || DefaultModelInstaller.isPendingDefault(context, model.id) }) {
+                        isStillRequested = {
+                            (!isDefaultOnly() || DefaultModelInstaller.isPendingDefault(context, model.id)) && canCommit()
+                        },
+                        commitMetadata = {
+                            // 候选模型等运行时发布成功后再写版本；其余模型在删除旧备份前先同步落盘版本记录。
+                            if (model.category != ModelCategory.CANDIDATE && target != null) {
+                                MarketVersionStore.setModelVersion(context, model.id, target.version)
+                            }
+                        }) {
                         if (model.category == ModelCategory.CANDIDATE && target != null) {
                             CandidateModelAssets.installDownloaded(context, model, target)
+                            MarketVersionStore.setModelVersion(context, model.id, target.version)
                         }
-                        if (target != null) MarketVersionStore.setModelVersion(context, model.id, target.version)
                     }
                 }, shouldContinue = {
-                    !isDefaultOnly() || (DefaultModelInstaller.isPendingDefault(context, model.id) && DefaultModelInstaller.canDownloadNow(context))
+                    (!isDefaultOnly() || (DefaultModelInstaller.isPendingDefault(context, model.id) && DefaultModelInstaller.canDownloadNow(context))) &&
+                        canCommit()
                 })
             } catch (cancelled: CancellationException) {
                 _downloadStates.update { states ->
@@ -336,6 +354,7 @@ object ModelManager {
             val dir = ModelStorage.getModelDir(context, model.id)
             val success = !dir.exists() || dir.deleteRecursively()
             if (success) {
+                ModelDownloader.clearVerifiedCache(context, model.id)
                 MarketVersionStore.removeModelVersion(context, model.id)
                 notifyInstalledModelsChanged()
                 _downloadStates.update { it + (model.id to ModelDownloadState.Idle) }
@@ -363,6 +382,7 @@ object ModelManager {
                 if (file.exists() && !file.delete()) success = false
             }
             if (success) {
+                ModelDownloader.clearVerifiedCache(context, model.id)
                 if (model.category == ModelCategory.ASR) com.kingzcheung.xime.speech.OptimizedEncoder.forget(context, model.id)
                 MarketVersionStore.removeModelVersion(context, model.id)
                 DefaultModelInstaller.markHandled(context, model.id)

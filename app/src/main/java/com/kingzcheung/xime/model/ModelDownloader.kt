@@ -47,6 +47,58 @@ internal fun modelFailureText(error: Throwable): String {
     }
 }
 
+private const val PROGRESS_EMIT_INTERVAL_MS = 150L
+private val SHA256_HEX = Regex("^[0-9a-fA-F]{64}$")
+
+/** 计算多文件下载的真实字节进度（钳制到 0f..1f）。 */
+internal fun computeModelByteProgress(
+    completedBytes: Long,
+    currentFileBytes: Long,
+    totalModelBytes: Long,
+): Triple<Float, Long, Long> {
+    val done = (completedBytes.coerceAtLeast(0L) + currentFileBytes.coerceAtLeast(0L))
+    if (totalModelBytes <= 0L) return Triple(0f, done, -1L)
+    val clamped = done.coerceAtMost(totalModelBytes)
+    return Triple((clamped.toFloat() / totalModelBytes.toFloat()).coerceIn(0f, 1f), clamped, totalModelBytes)
+}
+
+private fun linkOrCopyFile(source: File, target: File): Boolean {
+    target.parentFile?.mkdirs()
+    val tmp = File(target.parentFile, ".tmp-${UUID.randomUUID()}")
+    val linked = runCatching {
+        java.nio.file.Files.createLink(tmp.toPath(), source.toPath())
+        true
+    }.getOrDefault(false)
+    if (!linked) {
+        runCatching { source.copyTo(tmp, overwrite = true) }.onFailure {
+            tmp.delete()
+            return false
+        }
+    }
+    if (tmp.renameTo(target)) return true
+    if (target.delete() && tmp.renameTo(target)) return true
+    tmp.delete()
+    return false
+}
+
+/** 将已通过 SHA-256 校验的文件原子放入 .verified 缓存，避免后续小文件失败导致大文件重下。 */
+internal fun persistVerifiedModelFile(source: File, cacheFile: File, expectedSha256: String): Boolean {
+    if (!SHA256_HEX.matches(expectedSha256) || !source.isFile || source.length() == 0L) return false
+    if (cacheFile.isFile && cacheFile.length() == source.length() &&
+        runCatching { verifyModelDigest(cacheFile, expectedSha256) }.isSuccess) {
+        return true
+    }
+    return linkOrCopyFile(source, cacheFile)
+}
+
+/** 校验并复用指定路径的完整已验证文件（硬链接优先，失败则复制）。 */
+internal fun reuseVerifiedAbsoluteFile(existing: File, file: ModelFile, target: File): Boolean {
+    if (!SHA256_HEX.matches(file.sha256) || !existing.isFile || existing.length() == 0L) return false
+    if (file.sizeBytes > 0 && existing.length() != file.sizeBytes) return false
+    if (runCatching { verifyModelDigest(existing, file.sha256) }.isFailure) return false
+    return linkOrCopyFile(existing, target)
+}
+
 /** 本地存储类不可恢复错误（空间不足、只读文件系统等），不应切线路或反复联网重下。 */
 internal fun isNonRetryableLocalError(error: Throwable): Boolean {
     val text = generateSequence(error) { it.cause }.take(8).mapNotNull { it.message }.joinToString(" ")
@@ -121,11 +173,28 @@ object ModelDownloader {
 
         try {
             if (!shouldContinue()) throw DownloadPausedByPolicyException()
+            val cacheDir = verifiedModelDir(context, modelInfo.id)
             if (target.archiveUrl != null) {
-                downloadAndExtractArchive(context, DownloadMirrors.candidates(context, target.archiveUrl, target.archiveMirrors),
-                    staging, onProgress, target.sha256, shouldContinue = shouldContinue)
+                downloadAndExtractArchive(
+                    context = context,
+                    modelId = modelInfo.id,
+                    archiveUrls = DownloadMirrors.candidates(context, target.archiveUrl, target.archiveMirrors),
+                    targetDir = staging,
+                    onProgress = onProgress,
+                    sha256 = target.sha256,
+                    verifiedDir = cacheDir,
+                    shouldContinue = shouldContinue,
+                )
             } else {
-                downloadFiles(context, target.files, staging, onProgress, existingDir = storageDir, shouldContinue = shouldContinue)
+                downloadFiles(
+                    context = context,
+                    files = target.files,
+                    targetDir = staging,
+                    onProgress = onProgress,
+                    existingDir = storageDir,
+                    verifiedDir = cacheDir,
+                    shouldContinue = shouldContinue,
+                )
             }
             validateDownloadedModel(staging, target)
             currentCoroutineContext().ensureActive()
@@ -133,6 +202,7 @@ object ModelDownloader {
                 onProgress(ModelDownloadState.Idle)
                 return@withContext
             }
+            clearVerifiedCache(context, modelInfo.id)
             FileLogger.i(TAG, "Download complete: ${modelInfo.id}")
             onProgress(ModelDownloadState.Complete)
         } catch (e: CancellationException) {
@@ -153,22 +223,56 @@ object ModelDownloader {
         return ModelStorage.getModelDir(context, modelInfo.id)
     }
 
+    private fun verifiedModelDir(context: Context, modelId: String): File {
+        val safe = modelId.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifEmpty { "model" }
+        return File(ModelStorage.getModelsRoot(context), ".verified/$safe")
+    }
+
+    internal fun clearVerifiedCache(context: Context, modelId: String) {
+        runCatching { verifiedModelDir(context, modelId).deleteRecursively() }
+    }
+
     private suspend fun downloadFiles(
         context: Context,
         files: List<ModelFile>,
         targetDir: File,
         onProgress: (ModelDownloadState) -> Unit,
         existingDir: File? = null,
+        verifiedDir: File? = null,
         shouldContinue: () -> Boolean = { true },
     ) {
         val totalFiles = files.size
+        val knownTotalBytes = if (files.isNotEmpty() && files.all { it.sizeBytes > 0L }) {
+            files.sumOf { it.sizeBytes }
+        } else -1L
+        var completedBytes = 0L
+
+        fun emitFileProgress(index: Int, downloadedInFile: Long, responseTotalBytes: Long) {
+            if (knownTotalBytes > 0L) {
+                val (progress, done, total) = computeModelByteProgress(completedBytes, downloadedInFile, knownTotalBytes)
+                onProgress(ModelDownloadState.Downloading(progress, done, total))
+            } else {
+                val fileFraction = if (responseTotalBytes > 0L) {
+                    (downloadedInFile.toFloat() / responseTotalBytes.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                val overall = ((index.toFloat() + fileFraction) / totalFiles.coerceAtLeast(1)).coerceIn(0f, 1f)
+                onProgress(ModelDownloadState.Downloading(overall, completedBytes + downloadedInFile, -1L))
+            }
+        }
 
         files.forEachIndexed { index, file ->
             if (!shouldContinue()) throw DownloadPausedByPolicyException()
             val target = modelDownloadFile(targetDir, file.name)
-            if (existingDir != null && reuseVerifiedLocalFile(existingDir, file, target)) {
+            val cachedVerified = if (verifiedDir != null && SHA256_HEX.matches(file.sha256)) {
+                File(verifiedDir, "${file.sha256.lowercase()}.complete")
+            } else null
+            val reusedFromExisting = existingDir != null && reuseVerifiedLocalFile(existingDir, file, target)
+            val reusedFromCache = !reusedFromExisting && cachedVerified != null &&
+                reuseVerifiedAbsoluteFile(cachedVerified, file, target)
+            if (reusedFromExisting || reusedFromCache) {
+                completedBytes += if (file.sizeBytes > 0L) file.sizeBytes else target.length()
                 FileLogger.i(TAG, "Reused verified local file ${file.name} (${index + 1}/$totalFiles)")
-                onProgress(ModelDownloadState.Downloading((index + 1).toFloat() / totalFiles, 0, -1))
+                emitFileProgress(index + 1, 0L, -1L)
                 return@forEachIndexed
             }
             FileLogger.i(TAG, "Downloading ${file.name} (${index + 1}/$totalFiles)")
@@ -183,12 +287,16 @@ object ModelDownloader {
                 val url = pending.removeFirstOrNull() ?: slow.removeFirst()
                 currentCoroutineContext().ensureActive()
                 try {
-                    downloadSingleFile(url, target, skipIfSlow = pending.isNotEmpty()) { fileProgress ->
-                        val overall = (index.toFloat() + fileProgress) / totalFiles
-                        onProgress(ModelDownloadState.Downloading(overall, 0, -1))
+                    val fileBytes = downloadSingleFile(url, target, skipIfSlow = pending.isNotEmpty()) { done, total ->
+                        emitFileProgress(index, done, total)
                     }
                     // 换线路的前提是内容一致：每条线路下载完都按目录哈希校验。
                     verifyModelDigest(target, file.sha256)
+                    if (cachedVerified != null) {
+                        persistVerifiedModelFile(target, cachedVerified, file.sha256)
+                    }
+                    completedBytes += if (file.sizeBytes > 0L) file.sizeBytes else fileBytes
+                    emitFileProgress(index + 1, 0L, -1L)
                     lastError = null
                     break
                 } catch (e: CancellationException) {
@@ -213,8 +321,8 @@ object ModelDownloader {
         url: String,
         targetFile: File,
         skipIfSlow: Boolean = false,
-        onProgress: (Float) -> Unit = {}
-    ) {
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): Long {
         val request = modelDownloadRequest(url).build()
         var totalBytes = -1L
         var downloadedBytes = 0L
@@ -225,7 +333,9 @@ object ModelDownloader {
 
             val body = response.body ?: throw IOException("Response body is null")
             totalBytes = body.contentLength()
-            val guard = SlowRouteGuard(skipIfSlow, totalBytes, System.currentTimeMillis())
+            val startMs = System.nanoTime() / 1_000_000L
+            var lastEmitMs = 0L
+            val guard = SlowRouteGuard(skipIfSlow, totalBytes, startMs)
 
             targetFile.parentFile?.mkdirs()
             body.byteStream().use { input ->
@@ -235,10 +345,13 @@ object ModelDownloader {
                     while (input.read(buffer).also { bytesRead = it } != -1) {
                         output.write(buffer, 0, bytesRead)
                         downloadedBytes += bytesRead
-                        if (totalBytes > 0) {
-                            onProgress(downloadedBytes.toFloat() / totalBytes.toFloat())
+                        val nowMs = System.nanoTime() / 1_000_000L
+                        if (nowMs - lastEmitMs >= PROGRESS_EMIT_INTERVAL_MS ||
+                            (totalBytes > 0L && downloadedBytes >= totalBytes)) {
+                            lastEmitMs = nowMs
+                            onProgress(downloadedBytes, totalBytes)
                         }
-                        if (guard.isSlow(downloadedBytes, System.currentTimeMillis())) {
+                        if (guard.isSlow(downloadedBytes, nowMs)) {
                             throw SlowRouteException("${downloadedBytes / 1024} KB / ${SlowRouteGuard.WINDOW_MS / 1000} s")
                         }
                     }
@@ -252,6 +365,7 @@ object ModelDownloader {
         }
 
         FileLogger.i(TAG, "Downloaded ${targetFile.name}: $downloadedBytes bytes")
+        return downloadedBytes
     }
 
     private suspend fun downloadArchive(
@@ -269,6 +383,7 @@ object ModelDownloader {
 
             val body = response.body ?: throw IOException("Response body is null")
             totalBytes = body.contentLength()
+            var lastEmitMs = 0L
 
             tmpFile.parentFile?.mkdirs()
             body.byteStream().use { input ->
@@ -278,8 +393,13 @@ object ModelDownloader {
                     while (input.read(buffer).also { bytesRead = it } != -1) {
                         output.write(buffer, 0, bytesRead)
                         downloadedBytes += bytesRead
-                        if (totalBytes > 0) {
-                            val progress = downloadedBytes.toFloat() / totalBytes.toFloat()
+                        val nowMs = System.nanoTime() / 1_000_000L
+                        if (nowMs - lastEmitMs >= PROGRESS_EMIT_INTERVAL_MS ||
+                            (totalBytes > 0L && downloadedBytes >= totalBytes)) {
+                            lastEmitMs = nowMs
+                            val progress = if (totalBytes > 0L) {
+                                (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
                             onProgress(ModelDownloadState.Downloading(progress, downloadedBytes, totalBytes))
                         }
                     }
@@ -299,14 +419,27 @@ object ModelDownloader {
 
     private suspend fun downloadAndExtractArchive(
         context: Context,
+        modelId: String,
         archiveUrls: List<String>,
         targetDir: File,
         onProgress: (ModelDownloadState) -> Unit,
         sha256: String = "",
+        verifiedDir: File? = null,
         shouldContinue: () -> Boolean = { true },
     ) {
         if (archiveUrls.isEmpty()) throw IOException("缺少下载地址")
-        val tmpFile = File(context.cacheDir, "${archiveUrls.first().hashCode()}.tar.bz2")
+        val safeId = modelId.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifEmpty { "model" }
+        val tmpFile = File(context.cacheDir, "model-archive-$safeId-${UUID.randomUUID()}.tar.bz2")
+        val cachedArchive = if (verifiedDir != null && SHA256_HEX.matches(sha256)) {
+            File(verifiedDir, "${sha256.lowercase()}.archive")
+        } else null
+
+        if (cachedArchive != null && cachedArchive.isFile && cachedArchive.length() > 0L &&
+            runCatching { verifyModelDigest(cachedArchive, sha256) }.isSuccess) {
+            targetDir.listFiles()?.forEach { it.deleteRecursively() }
+            extractTarBz2(cachedArchive, targetDir)
+            return
+        }
 
         // 每轮先试偏好线路，失败换下一条；重试次数不少于线路数，保证每条至少试一次。
         val attempts = maxOf(MAX_RETRIES, archiveUrls.size)
@@ -321,7 +454,12 @@ object ModelDownloader {
 
                 downloadArchive(archiveUrl, tmpFile, onProgress)
                 verifyModelDigest(tmpFile, sha256)
-                extractTarBz2(tmpFile, targetDir)
+                val extractSource = if (cachedArchive != null && persistVerifiedModelFile(tmpFile, cachedArchive, sha256)) {
+                    tmpFile.delete()
+                    cachedArchive
+                } else tmpFile
+                targetDir.listFiles()?.forEach { it.deleteRecursively() }
+                extractTarBz2(extractSource, targetDir)
                 tmpFile.delete()
                 return
             } catch (e: CancellationException) {
@@ -377,28 +515,16 @@ object ModelDownloader {
      * 如果现有目录里已有大小与 SHA-256 完全一致的同名文件，直接硬链接（或拷贝）进 staging，跳过重复下载。
      */
     internal fun reuseVerifiedLocalFile(existingDir: File, file: ModelFile, target: File): Boolean {
-        if (file.sha256.isBlank() || !existingDir.isDirectory) return false
+        if (!existingDir.isDirectory) return false
         val existing = runCatching { modelDownloadFile(existingDir, file.name) }.getOrNull() ?: return false
-        if (!existing.isFile || existing.length() == 0L) return false
-        if (file.sizeBytes > 0 && existing.length() != file.sizeBytes) return false
-        if (runCatching { verifyModelDigest(existing, file.sha256) }.isFailure) return false
-        target.parentFile?.mkdirs()
-        if (target.exists()) target.delete()
-        val linked = runCatching {
-            java.nio.file.Files.createLink(target.toPath(), existing.toPath())
-            true
-        }.getOrDefault(false)
-        if (!linked) {
-            runCatching { existing.copyTo(target, overwrite = true) }.onFailure {
-                target.delete()
-                return false
-            }
-        }
-        return true
+        return reuseVerifiedAbsoluteFile(existing, file, target)
     }
 
     suspend fun getDownloadSize(modelInfo: ModelInfo, version: ModelVersion? = null): Long {
         val target = version ?: modelInfo.resolvedVersion()
+        if (target != null && target.archiveUrl == null && target.files.isNotEmpty() && target.files.all { it.sizeBytes > 0L }) {
+            return target.files.sumOf { it.sizeBytes }
+        }
         val url = target?.archiveUrl ?: target?.files?.firstOrNull()?.downloadUrl ?: return -1
         return try {
             val request = modelDownloadRequest(url).head().build()

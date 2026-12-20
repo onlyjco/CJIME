@@ -180,7 +180,16 @@ object ModelAutoUpdater {
             if (!attemptAllowed(record, target.version, wallNow)) continue
             prefs.edit().putString(ATTEMPT_PREFIX + model.id, nextAttempt(record, target.version, wallNow)).commit()
             FileLogger.i(TAG, "${model.id}: ${installed?.version} → ${target.version}")
-            ModelManager.downloadModel(app, model, {}, target)
+            ModelManager.downloadModel(
+                app,
+                model,
+                {},
+                target,
+                commitGuard = {
+                    isEnabled(app) && onUnmeteredNetwork(app) &&
+                        pendingUpdate(model, ModelManager.installedVersionOf(app, model), pinnedVersion(app, model.id))?.version == target.version
+                },
+            )
             if (ModelManager.installedVersionOf(app, model)?.version == target.version) {
                 prefs.edit().remove(ATTEMPT_PREFIX + model.id).commit()
                 onReplaced(app, model)
