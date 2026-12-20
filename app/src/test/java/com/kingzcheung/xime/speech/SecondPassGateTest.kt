@@ -77,6 +77,7 @@ class SecondPassGateTest {
 
     @Test fun `digit truncation is protected while equivalent Chinese-to-Arabic ITN is accepted`() {
         assertEquals("15点开会。", gate.merge("十五点开会", "15点开会。"))
+        assertEquals("123个。", gate.merge("一百二十三个", "123个。"))
         assertEquals("版本1.16。", gate.merge("版本1.16", "版本1.6。"))
         assertEquals("2026年。", gate.merge("2026年", "206年。"))
     }
@@ -116,5 +117,37 @@ class SecondPassGateTest {
         assertEquals("我不会？", g.merge("我不会", "我？"))
         assertEquals("版本1.15.100.", g.merge("版本1.15.100", "版本1.15."))
         assertEquals("版本", g.merge("版本。", "版本"))
+
+        // 词组模型已加载（含词库未覆盖与完整覆盖两种场景）时，连带删除与同句组合场景同样不能被吞掉或错位
+        assertEquals("版本1.15.100。", gate.merge("版本1.15.100", "版本1.15。"))
+        assertEquals("请不要立即发送。", gate.merge("请不要立即发送", "请发送。"))
+        assertEquals("我不会？", gate.merge("我不会", "我？"))
+
+        val fullLmGate = SecondPassGate(
+            FakeModel(
+                mapOf(
+                    "请" to -6.0, "不要" to -6.0, "立即" to -7.0, "发送" to -7.0,
+                    "升级" to -7.0, "到" to -6.0, "版本" to -7.0, "我" to -6.0, "不会" to -6.0,
+                ),
+                mapOf(
+                    ("请" to "发送") to -2.0, ("请" to "升级") to -2.0,
+                    ("请" to "不要") to -2.0, ("不要" to "立即") to -2.5,
+                    ("立即" to "发送") to -2.0, ("立即" to "升级") to -2.0,
+                    ("升级" to "到") to -1.5, ("到" to "版本") to -2.0,
+                ),
+            ),
+        )
+        assertEquals("请不要立即发送。", fullLmGate.merge("请不要立即发送", "请发送。"))
+        assertEquals("我不会？", fullLmGate.merge("我不会", "我？"))
+        assertEquals(
+            "请不要立即升级到版本1.15.100。",
+            fullLmGate.merge("请不要立即升级到版本1.15.100", "请升级到版本1.15。"),
+        )
+        assertEquals(
+            "版本1.15.100，请不要立即发送。",
+            fullLmGate.merge("版本1.15.100请不要立即发送", "版本1.15，请发送。"),
+        )
+        assertEquals("我不发送。", fullLmGate.merge("我不发送", "我发送。"))
+        assertEquals("版本1.15，2026年", fullLmGate.merge("版本1.15 2026年", "版本1.15，年"))
     }
 }

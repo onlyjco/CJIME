@@ -30,7 +30,7 @@ internal class SecondPassGate(
         val out = StringBuilder(); var pos = 0
         for (r in keepFirst) {
             val (a0, a1) = if (r.s1 > r.s0) s.start[r.s0] to s.end[r.s1 - 1]
-                else (if (r.s0 < s.start.size) s.start[r.s0] else trailingMarks(second)).let { it to it }
+                else deletionInsertIndex(first, second, f, s, r).let { it to it }
             out.append(second, pos, a0)
             if (r.f1 > r.f0) {
                 val replacement = replacementWithPreservedMarks(first, second, f, s, r)
@@ -61,27 +61,22 @@ internal class SecondPassGate(
 
         // 3. 数字截断与等价格式区分：
         //    - 「三 <-> 3」「十五 <-> 15」等值规范化直接放行；
-        //    - 在数字/版本号串中丢掉数字位（如 1.16 -> 1.6、2026 -> 206、v16 -> v1）则保护首遍。
+        //    - 在数字/版本号串中丢掉数字位或尾段（如 1.15.100 -> 1.15、1.16 -> 1.6、2026 -> 206、v16 -> v1）则保护首遍。
         val firstNum = parseSimpleNumber(firstSpan)
         val secondNum = parseSimpleNumber(secondSpan)
         if (firstNum != null && secondNum != null && firstNum == secondNum) return true
         if (secondSpan.isEmpty() && firstSpan.isNotEmpty() &&
             firstSpan.any(::isAsciiDigit) && firstSpan.all(::isNumericUnit) &&
-            hasAdjacentDigit(s.keys, r.s0, r.s1)) {
+            (hasAdjacentDigit(s.keys, r.s0, r.s1) || hasInternalDecimalSegment(firstSpan))) {
             return false
         }
 
-        // 4. 否定词丢失保护：首遍删除区间包含「不/没/别/不要/没有」等否定词时，
-        //    除非二遍在词组模型上明显更通顺（高出 NEGATION_DROP_MARGIN），否则保留首遍否定。
+        // 4. 否定词丢失保护：首遍删除区间包含「不/没/别/不要/没有」等否定词时直接保留首遍。
+        //    （此前按总分或字均分对比词组模型容易因句长差异吞掉否定或造成阈值失配，需待语音回放集标定后再放开。）
         val firstJoined = firstSpan.joinToString("")
         if (secondSpan.isEmpty() && firstSpan.isNotEmpty() &&
-            (firstJoined in NEGATION_DROPS || NEGATION_DROPS.any { it in firstJoined })) {
-            val lm = model ?: return false
-            val left = s.keys.subList(maxOf(0, r.s0 - CONTEXT), r.s0).filter(::isHan).joinToString("")
-            val right = s.keys.subList(r.s1, minOf(s.keys.size, r.s1 + CONTEXT)).filter(::isHan).joinToString("")
-            val a = score(lm, left + right)
-            val b = score(lm, left + firstJoined + right)
-            return a.unseen <= b.unseen && a.logp > b.logp + NEGATION_DROP_MARGIN
+            NEGATION_DROPS.any { it in firstJoined }) {
+            return false
         }
 
         // 其余数字（SenseVoice 的数字转写）、英文（已通过上面保护）：没有可比的中文词，信第二遍。
@@ -222,7 +217,6 @@ internal class SecondPassGate(
         /** 上下文字数和分数余量：2026-11-05 评论句带噪合成语音测评选定。 */
         const val CONTEXT = 4
         const val MARGIN = 0.0
-        private const val NEGATION_DROP_MARGIN = 2.5
         private const val NUMBER_FLIP_MARGIN = 0.8
         private const val BEAM = 4
         private const val MAX_WORD = 6
@@ -325,6 +319,9 @@ private fun isNumericUnit(unit: String): Boolean = isAsciiDigit(unit) || unit ==
 private fun hasAdjacentDigit(units: List<String>, s0: Int, s1: Int): Boolean =
     (s0 > 0 && isNumericUnit(units[s0 - 1])) || (s1 < units.size && isNumericUnit(units[s1]))
 
+private fun hasInternalDecimalSegment(units: List<String>): Boolean =
+    "." in units && units.count(::isAsciiDigit) >= 2
+
 /** 将阿拉伯整数或简单中文数字（如 三、十五、五十、两百）归一为整数，便于区分「等价格式化」与「改值」。 */
 internal fun parseSimpleNumber(units: List<String>): Long? {
     if (units.isEmpty() || units.size > 8) return null
@@ -409,6 +406,26 @@ private fun trailingMarks(text: String): Int {
     var end = text.length
     while (end > 0 && (text[end - 1] in "，。？！、；：,.?!;: ")) end--
     return end
+}
+
+/**
+ * 纯删除区间（r.s0 == r.s1）回填位置：句末插在尾标点前；句中若被删片段紧接前序数字（如版本尾段 .100）
+ * 或首遍原本在被删片段后断句，则插在第二遍前序词末尾（标点/空格之前），避免拼出「版本1.15，.100」。
+ */
+private fun deletionInsertIndex(first: String, second: String, f: Units, s: Units, r: Region): Int {
+    if (r.s0 >= s.start.size) return trailingMarks(second)
+    if (r.s0 > 0 && r.f1 > r.f0) {
+        val attachesToPrevNumber = isNumericUnit(s.keys[r.s0 - 1]) && isNumericUnit(f.keys[r.f0]) &&
+            r.f0 > 0 && f.end[r.f0 - 1] == f.start[r.f0]
+        val firstHasMarkBefore = r.f0 > 0 &&
+            first.substring(f.end[r.f0 - 1], f.start[r.f0]).any { it in GATE_PRESERVED_MARKS }
+        val firstHasMarkAfter = r.f1 < f.start.size &&
+            first.substring(f.end[r.f1 - 1], f.start[r.f1]).any { it in GATE_PRESERVED_MARKS }
+        if (attachesToPrevNumber || (firstHasMarkAfter && !firstHasMarkBefore)) {
+            return s.end[r.s0 - 1]
+        }
+    }
+    return s.start[r.s0]
 }
 
 private const val GATE_PRESERVED_MARKS = "，。？！、；：,.;:?!"
