@@ -26,6 +26,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.keyboard.ToolbarAction
 import kotlinx.coroutines.delay
@@ -35,6 +36,7 @@ import kotlinx.coroutines.delay
 internal fun ReorderableToolbar(
     actions: List<ToolbarAction>,
     modifier: Modifier = Modifier,
+    slotWidth: Dp? = null,
     onScrollableChange: ((Boolean) -> Unit)? = null,
     content: @Composable (ToolbarAction) -> Unit,
 ) {
@@ -64,11 +66,16 @@ internal fun ReorderableToolbar(
             .testTag("toolbar-order-row")
             .onGloballyPositioned { rowBounds = it.boundsInRoot() },
     ) {
-        // 每个图标占等宽一格，整格可点；放不下时按最小格宽横向滚动。
-        // 不满时不用 horizontalScroll 且按 weight(1f) 均分，避免 dp→px 取整多出 1~2px 造成微幅横滑。
+        // 传入 slotWidth（空闲工具栏固定 36~40dp）时，中间每个图标与两端按钮同宽并用 SpaceEvenly 排布，
+        // 使「左→中1、中i→中i+1、中N→右」的间距严格相等；放不下时按最小格宽横向滚动。
+        // 不满时不用 horizontalScroll，避免 dp→px 取整多出 1~2px 造成微幅横滑。
         val count = actions.size.coerceAtLeast(1)
-        val minSlotPx = with(LocalDensity.current) { 36.dp.roundToPx() }
+        val density = LocalDensity.current
+        val minSlotPx = with(density) { 36.dp.roundToPx() }
         val needsScroll = count * minSlotPx > constraints.maxWidth
+        val fixedSlotWidth = slotWidth?.takeIf {
+            !needsScroll && count * with(density) { it.roundToPx() } <= constraints.maxWidth
+        }
         SideEffect { onScrollableChange?.invoke(needsScroll) }
         Row(
             if (needsScroll) Modifier.horizontalScroll(scroll, enabled = inlineEditor?.dragging == null).widthIn(min = maxWidth)
@@ -78,9 +85,13 @@ internal fun ReorderableToolbar(
         ) {
             actions.forEach { action ->
                 key(action.item.id) {
+                    val itemModifier = when {
+                        needsScroll -> Modifier.width(36.dp)
+                        fixedSlotWidth != null -> Modifier.width(fixedSlotWidth)
+                        else -> Modifier.weight(1f)
+                    }
                     Box(
-                        (if (needsScroll) Modifier.width(36.dp) else Modifier.weight(1f))
-                            .testTag("toolbar-slot"),
+                        itemModifier.testTag("toolbar-slot"),
                         contentAlignment = Alignment.Center,
                     ) {
                         content(action)

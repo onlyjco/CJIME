@@ -11,4 +11,16 @@ class EmojiDrawableTest {
         assertEquals(listOf("😀", "😂"), shown.single().emojis)
         assertEquals("笑脸", shown.single().name)
     }
+
+    @Test fun defaultEmojiPresentationSymbolsDoNotCarryRedundantFe0f() {
+        val all = EmojiData.categories.flatMap { it.emojis }.toSet()
+        val expectedPlain = listOf(
+            "🉑", "🈲", "🈴", "🈳", "🈵", "🉐", "🈹", "🈚", "🈯", "🈶", "🈸", "🈺", "🈁",
+            "✅", "❌", "❎", "✋", "✊", "⛔", "🆒", "🆗", "⭐", "⚪", "⚫", "⬛", "⬜",
+        )
+        for (emoji in expectedPlain) {
+            assertEquals("expected plain $emoji in EmojiData", true, emoji in all)
+            assertEquals("unexpected FE0F variant for $emoji", false, "$emoji\uFE0F" in all)
+        }
+    }
 }

@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.sp
 internal class SpaceVoiceLockState {
     /** 键区（放锁按钮的那一层）在 Compose 根里的位置。 */
     var host: Rect = Rect.Zero
+    /** 分体九键等场景下覆盖的锚定半区（根坐标）；为空时回退使用 [host]。 */
+    var anchorHost: Rect = Rect.Zero
     /** 空格在 Compose 根里的位置。 */
     var space: Rect = Rect.Zero
     /** 按钮尺寸（像素）；键盘外没量过时为 null，不能锁定。 */
@@ -65,7 +67,10 @@ internal class SpaceVoiceLockState {
     /** 松手就锁定：锁按钮显示且手指到位。 */
     val lockReady: Boolean get() = holding && armed
 
-    private fun layout(): SpaceVoiceLockLayout? = metrics?.let { spaceVoiceLockLayout(host, space, it) }
+    internal fun layout(): SpaceVoiceLockLayout? {
+        val activeHost = if (anchorHost.width > 0f && anchorHost.height > 0f) anchorHost else host
+        return metrics?.let { spaceVoiceLockLayout(activeHost, space, it) }
+    }
 
     /** 手指在哪一把锁的区域里：-1 左、1 右、0 都不在。 */
     fun zoneSide(pointInRoot: Offset): Int = layout()?.sideAt(pointInRoot) ?: 0
@@ -193,7 +198,7 @@ internal fun SpaceVoiceLockLayer(state: SpaceVoiceLockState?, accent: Color, sur
     val cancelIdle = lerp(surface.copy(alpha = 1f), SPACE_VOICE_CANCEL_RED, 0.12f)
     Box(modifier.onGloballyPositioned { state.host = it.boundsInRoot() }.drawBehind {
         if (!state.holding) return@drawBehind
-        val layout = spaceVoiceLockLayout(state.host, state.space, metrics) ?: return@drawBehind
+        val layout = state.layout() ?: return@drawBehind
         val origin = state.host.topLeft
         if (state.cancelShown) {
             val scaleFactor = 1f + 0.12f * cancelAnim

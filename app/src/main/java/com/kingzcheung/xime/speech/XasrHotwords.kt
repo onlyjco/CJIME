@@ -152,6 +152,19 @@ internal object XasrHotwords {
         }.getOrNull()
     }
 
+    /**
+     * 用于判断常驻 X-ASR 是否需要立即重建的隔离键：仅覆盖隐私态与用户显式配置的专属词/纠错正词。
+     * 不包含打字实时改写的个人词频/英文记忆文件时间戳，避免普通打字后点语音同步触发全量重载；
+     * 自动热词将在下次冷加载或重建时刷新。
+     */
+    fun residentKey(privateSession: Boolean, explicitHotwords: List<String>): String {
+        if (privateSession) return "private"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(explicitHotwords.joinToString("\n").toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return "pub:$digest"
+    }
+
     private fun isHan(ch: Char): Boolean = ch in '\u3400'..'\u4DBF' || ch in '\u4E00'..'\u9FFF'
     private fun isAsciiAlnum(ch: Char): Boolean = ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9'
 }

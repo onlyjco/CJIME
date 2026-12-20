@@ -86,4 +86,24 @@ class ClipboardBarSuggestionTest {
         assertEquals(listOf(ClipboardLinkChoices.SENSITIVE_MASK, "654321"), p.shownTexts)
         assertEquals(listOf("MySecretPwd!", "654321"), p.choices.map { it.commitText })
     }
+
+    @Test fun fiveConsecutiveCopiesSlideSmoothlyThroughWindowAsEachIsConsumed() {
+        var items = (1..5).map { ClipboardItem(id = it.toLong(), text = "item_$it", timestamp = it * 1_000L) }
+        val expected = listOf(
+            listOf("item_5", "item_4"),
+            listOf("item_4", "item_3"),
+            listOf("item_3", "item_2"),
+            listOf("item_2", "item_1"),
+            listOf("item_1"),
+            emptyList(),
+        )
+        for (index in expected.indices) {
+            val pool = recentBarItems(sms = null, copied = items, cutoff = 0L, includeCopied = true)
+            val presentation = buildClipboardBarPresentation(pool, splitEnabled = false)
+            assertEquals("step $index", expected[index], presentation.shownTexts)
+            assertEquals("step $index dual", expected[index].size == 2, presentation.isDualItems)
+            val nextConsumed = presentation.choices.firstOrNull()?.sourceText ?: break
+            items = items.map { if (it.text == nextConsumed) it.copy(consumed = true) else it }
+        }
+    }
 }

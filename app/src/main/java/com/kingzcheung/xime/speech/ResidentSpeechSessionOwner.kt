@@ -26,7 +26,10 @@ internal class ResidentSpeechSessionOwner(
     private var last: OwnedSession? = null
     // Model ownership changes only under engineLock, after the last session is truly idle.
     private var engine: LocalSpeechEngine? = null
-    private var loadedKey: String? = null
+    @Volatile private var loadedKey: String? = null
+
+    /** 当前已加载引擎的键（无锁只读，供耗时日志标注重建原因）。 */
+    val loadedEngineKey: String? get() = loadedKey
 
     val isIdle: Boolean get() = synchronized(stateLock) { current == null && starting == null }
 

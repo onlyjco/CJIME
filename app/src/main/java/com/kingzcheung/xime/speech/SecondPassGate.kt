@@ -271,17 +271,6 @@ internal class SecondPassGate(
             return sig to (explicit + built).map { it.lowercase(java.util.Locale.US) }.toSet()
         }
 
-        /** rime/t9_ngram.lm（九键词组模型，完整或精简版）；没装或读不了时为 null（兼容性入口）。 */
-        fun forFiles(filesDir: File, context: Context? = null): SecondPassGate? {
-            val file = File(filesDir, "rime/t9_ngram.lm")
-            if (!file.isFile) return null
-            val enWords = context?.let { loadAssetEnWords(it.assets) } ?: emptySet()
-            val (termSig, knownTerms) = loadKnownTerms(filesDir, AsrSessionOptions.PRIVATE_DEFAULT)
-            val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}|$termSig|en=${enWords.size}"
-            cached?.let { if (it.first == key) return it.second }
-            return runCatching { SecondPassGate(WordNgram.open(file), knownTerms, enWords) }.getOrNull()?.also { cached = key to it }
-        }
-
         /** 始终返回把关器：即使未安装九键词组模型，仍保留首遍个人专名、英文词、数字与否定词保护。 */
         internal fun forContext(context: Context, options: AsrSessionOptions = AsrSessionOptions.PRIVATE_DEFAULT): SecondPassGate {
             val filesDir = context.filesDir

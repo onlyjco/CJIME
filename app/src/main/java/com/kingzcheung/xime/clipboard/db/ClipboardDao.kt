@@ -232,6 +232,9 @@ interface ClipboardDao {
     @Query("UPDATE clipboard_entries SET consumed = 1 WHERE id = :id")
     suspend fun markConsumed(id: Long)
 
+    @Query("UPDATE clipboard_entries SET consumed = 1, timestamp = :timestamp WHERE id = :id")
+    suspend fun markConsumedAndUpdateTimestamp(id: Long, timestamp: Long)
+
     @Query("DELETE FROM clipboard_entries")
     suspend fun deleteAll()
 

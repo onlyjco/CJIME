@@ -1023,34 +1023,42 @@ class ClipboardManager private constructor(private val context: Context) {
      * 标记指定文本的剪贴板条目为"已消费"（候选栏不再显示）。
      * 匹配最近一条未消费的相同文本，避免影响历史重复条目。
      */
-    fun markConsumed(text: String) {
-        if (_verificationCode.value?.text == text) _verificationCode.value = null
-        val target = _clipboardItems.value
-            .filter { it.text == text && !it.consumed }
-            .maxByOrNull { it.timestamp } ?: return
-        // 先同步更新内存态，避免 DB 异步写入前立刻息屏/重弹键盘再次读到未消费条目。
-        _clipboardItems.value = _clipboardItems.value.map {
-            if (it.id == target.id) it.copy(consumed = true) else it
-        }
-        scope.launch {
-            dao.markConsumed(target.id)
-        }
-    }
+    fun markConsumed(text: String) = consumeAndMoveToTop(text, moveToTop = false)
 
     /**
-     * 「粘贴后移到最前」（#299）：这段文字最新的那条历史记录时间改成现在，排回最前。
-     * 固定的不动（固定的本来就排在最前，顺序是用户排的）；没有这条记录时什么都不做。
+     * 粘贴上屏时一次性标记已消费并按需置顶：先同步更新内存态，再尽量用单条 SQLite UPDATE 落库，
+     * 避免 Dispatchers.IO 上 markConsumed 与 updateTimestamp 乱序竞态导致刚粘贴的条目闪回候选栏。
      */
-    fun moveToTop(text: String, now: Long = System.currentTimeMillis()) {
+    fun consumeAndMoveToTop(text: String, moveToTop: Boolean, now: Long = System.currentTimeMillis()) {
+        if (_verificationCode.value?.text == text) _verificationCode.value = null
         val current = _clipboardItems.value
-        val item = current.filter { it.text == text && !it.isPinned }.maxByOrNull { it.timestamp } ?: return
-        val bumpedTime = maxOf(now, (current.maxOfOrNull { it.timestamp } ?: 0L) + 1L)
-        // 先同步更新内存列表排序，避免剪贴板保持打开或立刻重开时看到旧位置。
-        _clipboardItems.value = current.map {
-            if (it.id == item.id) it.copy(timestamp = bumpedTime) else it
-        }.sortedWith(compareByDescending<ClipboardItem> { it.isPinned }.thenByDescending { it.timestamp })
+        val unconsumed = current.filter { it.text == text && !it.consumed }.maxByOrNull { it.timestamp }
+        val unpinned = if (moveToTop) {
+            current.filter { it.text == text && !it.isPinned }.maxByOrNull { it.timestamp }
+        } else null
+        if (unconsumed == null && unpinned == null) return
+        val bumpedTime = if (unpinned != null) maxOf(now, (current.maxOfOrNull { it.timestamp } ?: 0L) + 1L) else 0L
+        val updated = current.map { item ->
+            val consume = unconsumed != null && item.id == unconsumed.id
+            val bump = unpinned != null && item.id == unpinned.id
+            if (!consume && !bump) item
+            else item.copy(
+                consumed = if (consume) true else item.consumed,
+                timestamp = if (bump) bumpedTime else item.timestamp,
+            )
+        }
+        _clipboardItems.value = if (unpinned != null) {
+            updated.sortedWith(compareByDescending<ClipboardItem> { it.isPinned }.thenByDescending { it.timestamp })
+        } else updated
         scope.launch {
-            dao.updateTimestamp(item.id, bumpedTime)
+            when {
+                unconsumed != null && unpinned != null && unconsumed.id == unpinned.id ->
+                    dao.markConsumedAndUpdateTimestamp(unconsumed.id, bumpedTime)
+                else -> {
+                    unconsumed?.let { dao.markConsumed(it.id) }
+                    unpinned?.let { dao.updateTimestamp(it.id, bumpedTime) }
+                }
+            }
         }
     }
 

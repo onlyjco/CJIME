@@ -509,19 +509,18 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             splitEnabled = com.kingzcheung.xime.clipboard.clipboardSplitsInCandidateBar(this),
         )
 
-    /** 双胶囊点选其中一枚后，立即用未消费的另一枚更新候选栏，并同步防重快照避免 collector 抖动或翻出更旧条目。 */
+    /** 剪贴板胶囊点选上屏后，按当前未消费池立即顺次递补并同步防重快照，避免 collector 重复刷新抖动。 */
     internal fun updateRecentClipboardAfterSelection(
         remainingItems: List<com.kingzcheung.xime.clipboard.ClipboardItem>,
     ) {
         recentClipboardItemsState.value = remainingItems
         val showCopied = com.kingzcheung.xime.clipboard.clipboardShowsInCandidateBar(this)
-        val poolNow = clipboardManager.getRecentItems(30, includeCopied = showCopied)
         val imageNow = clipboardManager.images.preview.value?.takeIf {
-            showCopied && it.timestamp >= (poolNow.maxOfOrNull { item -> item.timestamp } ?: 0)
+            showCopied && it.timestamp >= (remainingItems.maxOfOrNull { item -> item.timestamp } ?: 0)
         }
         val smsText = clipboardManager.verificationCode.value?.text
-        clipboardBarSeen = Triple(poolNow, imageNow, smsText)
-        if (remainingItems.isEmpty()) {
+        clipboardBarSeen = Triple(remainingItems, imageNow, smsText)
+        if (remainingItems.isEmpty() && imageNow == null) {
             candidateState.value = candidateState.value.copy(
                 isShowingRecentClipboard = false,
                 clipboardExtractedCount = 0,
@@ -537,10 +536,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 candidates = presentation.shownTexts,
                 clipboardExtractedCount = presentation.extractedCount,
                 clipboardDualItems = presentation.isDualItems,
-                clipboardImage = null,
+                clipboardImage = imageNow,
                 smsVerificationCode = smsText,
                 candidateComments = emptyList(),
-                isShowingRecentClipboard = presentation.choices.isNotEmpty(),
+                isShowingRecentClipboard = presentation.choices.isNotEmpty() || imageNow != null,
             )
         }
     }
@@ -5318,35 +5317,36 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             wantsNumberPanel)
         synchronizeKeyboardInputSession()
 
-        // 先重置候选状态到初始值，避免前一 session 的残留状态影响新输入
+        // 先算出新会话的候选状态（含有效剪贴板预览）再一次性写入，避免重启输入时先闪一帧空工具栏。
         sessionController.resetGlideTracking()
-        candidateState.value = CandidateState()
-
-        // 获取最近30秒的剪切板内容
         ensureClipboardManagerInitialized()
+        var nextCandidateState = CandidateState()
         try {
             if (clipboardManager.images.pasteFailure.value?.packageName != attribute?.packageName) clipboardManager.images.clearPasteFailure()
             clipboardManager.refreshClipboard()
             // 「候选栏显示刚复制的内容」关掉时只剩验证码，图片也不冒出来。
             val showCopied = com.kingzcheung.xime.clipboard.clipboardShowsInCandidateBar(this)
-            recentClipboardItemsState.value = clipboardManager.getRecentItems(30, includeCopied = showCopied)
-            val recentImage = clipboardManager.images.preview.value?.takeIf { showCopied && it.timestamp >= (recentClipboardItemsState.value.maxOfOrNull { item -> item.timestamp } ?: 0) }
+            val recentItems = clipboardManager.getRecentItems(30, includeCopied = showCopied)
+            recentClipboardItemsState.value = recentItems
+            val recentImage = clipboardManager.images.preview.value?.takeIf { showCopied && it.timestamp >= (recentItems.maxOfOrNull { item -> item.timestamp } ?: 0) }
             // 将最近剪切板内容显示在候选栏。没有可显示的就不标成「在显示剪贴板」：以前一律标上，
             // 回到输入框（微信退出聊天再进来）第一下退格只去收起这个看不见的剪贴板，不删字（用户 11-01）。
-            val presentation = clipboardBarPresentation(recentClipboardItemsState.value)
-            candidateState.value = candidateState.value.copy(
+            val presentation = clipboardBarPresentation(recentItems)
+            val smsText = clipboardManager.verificationCode.value?.text
+            nextCandidateState = CandidateState(
                 candidates = presentation.shownTexts,
                 clipboardExtractedCount = presentation.extractedCount,
                 clipboardDualItems = presentation.isDualItems,
                 clipboardImage = recentImage,
-                smsVerificationCode = clipboardManager.verificationCode.value?.text,
+                smsVerificationCode = smsText,
                 candidateComments = emptyList(),
                 isShowingRecentClipboard = presentation.choices.isNotEmpty() || recentImage != null
             )
-            clipboardBarSeen = Triple(recentClipboardItemsState.value, recentImage, clipboardManager.verificationCode.value?.text)
+            clipboardBarSeen = Triple(recentItems, recentImage, smsText)
         } catch (e: Exception) {
             FileLogger.e(TAG, "Failed to get recent clipboard items", e)
         }
+        candidateState.value = nextCandidateState
 
         // 监听clipboardItems变化，更新候选栏
         clipboardCollectorJob?.cancel()
@@ -5358,7 +5358,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         candidateState.value.pendingEnglishText, inputCommands.hasPendingCommands)) return@collect
                 val image = clipboardManager.images.preview.value?.takeIf { showCopied && it.timestamp >= (items.maxOfOrNull { item -> item.timestamp } ?: 0) }
                 val seen = Triple(items, image, clipboardManager.verificationCode.value?.text)
-                if (seen == clipboardBarSeen) return@collect
+                if (seen == clipboardBarSeen && (items.isNotEmpty() || image != null) == candidateState.value.isShowingRecentClipboard) return@collect
                 clipboardBarSeen = seen
                 recentClipboardItemsState.value = items
                 if (items.isNotEmpty() || image != null) {
@@ -6337,7 +6337,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             val recentImage = clipboardManager.images.preview.value?.takeIf {
                 showCopied && it.timestamp >= (items.maxOfOrNull { item -> item.timestamp } ?: 0)
             }
-            if (items.isNotEmpty() || recentImage != null) {
+            val smsText = clipboardManager.verificationCode.value?.text
+            val seen = Triple(items, recentImage, smsText)
+            val hasClipboardPreview = items.isNotEmpty() || recentImage != null
+            if (seen == clipboardBarSeen && hasClipboardPreview == cur.isShowingRecentClipboard) return
+            clipboardBarSeen = seen
+            if (hasClipboardPreview) {
                 recentClipboardItemsState.value = items
                 val presentation = clipboardBarPresentation(items)
                 candidateState.value = cur.copy(
@@ -6345,7 +6350,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     clipboardExtractedCount = presentation.extractedCount,
                     clipboardDualItems = presentation.isDualItems,
                     clipboardImage = recentImage,
-                    smsVerificationCode = clipboardManager.verificationCode.value?.text,
+                    smsVerificationCode = smsText,
                     candidateComments = emptyList(),
                     isShowingRecentClipboard = presentation.choices.isNotEmpty() || recentImage != null,
                 )

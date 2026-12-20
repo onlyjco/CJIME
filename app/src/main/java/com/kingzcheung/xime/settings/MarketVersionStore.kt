@@ -48,7 +48,9 @@ object MarketVersionStore {
             .filterValues { it.isNotBlank() }
 
     fun setModelVersion(context: Context, modelId: String, version: String) {
-        prefs(context).edit().putString(KEY_PREFIX_MODEL + modelId, version).commit()
+        check(prefs(context).edit().putString(KEY_PREFIX_MODEL + modelId, version).commit()) {
+            "Failed to persist model version for $modelId"
+        }
     }
 
     fun removeModelVersion(context: Context, modelId: String) {

@@ -72,4 +72,37 @@ class ModelDownloadQueueTest {
         assertTrue(isNonRetryableLocalError(java.io.IOException("Read-only file system (EROFS)")))
         assertFalse(isNonRetryableLocalError(java.net.SocketTimeoutException("timed out")))
     }
+
+    @Test fun autoUpdaterJoiningDefaultPendingTaskPreservesMeteredGuard() = runTest {
+        val queue = ModelDownloadQueue(backgroundScope)
+        val gate = CompletableDeferred<Unit>()
+        var canCommitWhenFinishing = true
+        var defaultOnlyWhenFinishing = true
+
+        val first = queue.startObserved(
+            id = "sensevoice:v2",
+            onlyIfDefaultPending = true,
+            onProgress = null,
+            autoCommitGuard = null,
+        ) { _, isDefaultOnly, canCommit ->
+            gate.await()
+            defaultOnlyWhenFinishing = isDefaultOnly()
+            canCommitWhenFinishing = canCommit()
+        }
+
+        runCurrent()
+        val second = queue.startObserved(
+            id = "sensevoice:v2",
+            onlyIfDefaultPending = false,
+            onProgress = null,
+            autoCommitGuard = { false },
+        ) { _, _, _ -> fail("must reuse active task") }
+
+        assertSame(first.job, second.job)
+        gate.complete(Unit)
+        second.job.await()
+
+        assertFalse(defaultOnlyWhenFinishing)
+        assertFalse(canCommitWhenFinishing)
+    }
 }

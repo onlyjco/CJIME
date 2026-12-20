@@ -51,6 +51,8 @@ import com.kingzcheung.xime.ui.keyboard.frostedKeyColor
 import com.kingzcheung.xime.ui.theme.KeyShapes
 import com.kingzcheung.xime.ui.theme.KeyboardColorScheme
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
+import com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius
+import com.kingzcheung.xime.ui.theme.keyCapShape
 import com.kingzcheung.xime.ui.theme.keyDividerColor
 import com.kingzcheung.xime.ui.theme.keyDividerFrame
 import com.kingzcheung.xime.ui.theme.keyboardBackground
@@ -259,7 +261,7 @@ private fun PreviewKeyCell(
     val shadowModifier = remember(shadow, shadowEnabled, KeyShapes.current, density, color, glass.enabled) {
         if (shadowEnabled && !glass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadow.elevation.dp.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadow.shapeRadius).dp.toPx() }
+            val cornerPx = with(density) { keyCapEffectiveRadius(KeyShapes.current.radius(shadow.shapeRadius).dp).toPx() }
             Modifier.drawBehind {
                 drawRoundRect(
                     color = crispShadowColor(color),
@@ -274,7 +276,7 @@ private fun PreviewKeyCell(
     Box(
         modifier = modifier
             .then(shadowModifier)
-            .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+            .clip(keyCapShape(LocalKeyCornerRadius.current))
             .background(frostedKeyColor(color, textColor, glass))
             .then(if (KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(keyDividerColor(textColor)) else Modifier),
         contentAlignment = Alignment.Center,

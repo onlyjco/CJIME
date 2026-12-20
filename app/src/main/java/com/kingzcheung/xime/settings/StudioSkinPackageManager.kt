@@ -1499,11 +1499,13 @@ object StudioSkinPackageManager {
                     Triple(current.row2LeftGapMode, current.row2RightGapMode, current.scopedRow2Gaps)
                 }
 
-                val mergedUpCornerVis = if (shouldApplyGeometry && !options.preserveLocalKeyHabits) {
-                    incoming.upCornerVisibility
+                val mergedUpCornerVis = if (shouldApplyGeometry) {
+                    if (options.preserveLocalKeyHabits) current.upCornerVisibility + incoming.upCornerVisibility
+                    else incoming.upCornerVisibility
                 } else current.upCornerVisibility
-                val mergedDownCornerVis = if (shouldApplyGeometry && !options.preserveLocalKeyHabits) {
-                    incoming.downCornerVisibility
+                val mergedDownCornerVis = if (shouldApplyGeometry) {
+                    if (options.preserveLocalKeyHabits) current.downCornerVisibility + incoming.downCornerVisibility
+                    else incoming.downCornerVisibility
                 } else current.downCornerVisibility
 
                 finalConfig = if (shouldApplyStyle) {

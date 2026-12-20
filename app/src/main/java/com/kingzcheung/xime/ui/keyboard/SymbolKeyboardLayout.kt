@@ -490,7 +490,7 @@ fun SymbolKeyboardLayout(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(categoryPadding)
-                        .clip(RoundedCornerShape(categoryCorner))
+                        .clip(com.kingzcheung.xime.ui.theme.keyCapShape(categoryCorner))
                         .background(categoryColor)
                         .observeScrollHintTouch(tabScrollHintTouch)
                         .drawKeyCapSkinImage(
@@ -733,7 +733,7 @@ private fun SymbolButton(
             .padding(cellPadding)
             .keyGlow(
                 Modifier
-                    .clip(RoundedCornerShape(cellCorner))
+                    .clip(com.kingzcheung.xime.ui.theme.keyCapShape(cellCorner))
                     .background(cellFill)
                     .drawKeyCapSkinImage(
                         unifiedOverlayImage = cellUnifiedOverlayImage,

@@ -123,4 +123,29 @@ class SpaceVoiceLockZoneTest {
         state.armed = false
         assertFalse(state.lockReady)
     }
+
+    @Test fun `split T9 anchors the three circles over the T9 half across tablet widths`() {
+        // m 约按 2.6x 密度定义，测试用平板常见逻辑宽度（600/800/1200dp）对应的像素宽度。
+        for (totalWidth in listOf(1560f, 2080f, 3120f)) {
+            val halfWidth = totalWidth / 2f
+            val state = SpaceVoiceLockState().apply {
+                metrics = m
+                host = Rect(0f, 700f, totalWidth, 1500f)
+                anchorHost = Rect(0f, 700f, halfWidth, 1500f)
+                space = Rect(halfWidth * 0.25f, 1340f, halfWidth * 0.75f, 1490f)
+            }
+            val layout = state.layout()!!
+            assertEquals("centered on T9 half for width $totalWidth", halfWidth / 2f, layout.cancel.x, 0.5f)
+            assertEquals("symmetric around T9 half for width $totalWidth", layout.cancel.x - layout.left.x, layout.right.x - layout.cancel.x, 0.5f)
+            assertTrue("right lock stays inside T9 half for width $totalWidth", layout.right.x <= halfWidth)
+        }
+        // 过窄的分体半区放不下两把锁时返回 null，避免按钮重叠或越界。
+        val narrow = SpaceVoiceLockState().apply {
+            metrics = m
+            host = Rect(0f, 700f, 600f, 1500f)
+            anchorHost = Rect(0f, 700f, 300f, 1500f)
+            space = Rect(75f, 1340f, 225f, 1490f)
+        }
+        assertNull(narrow.layout())
+    }
 }

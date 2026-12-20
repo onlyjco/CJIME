@@ -51,5 +51,15 @@ class CandidateEmojiSchemaTest {
         assertTrue(rows.getValue("开心").contains("😄") && rows.getValue("点赞").contains("👍"))
         assertTrue(rows.getValue("捂脸").isNotEmpty())
         assertTrue(File(root, "emoji.txt").readLines().any { it.startsWith("悬浮\t") })
+        // 中文常用方框汉字（6 个精简白名单）放行进入候选表情表，不污染「有/无/月/指/得」。
+        assertTrue(rows.getValue("可").contains("🉑") && rows.getValue("可以").contains("🉑"))
+        assertTrue(rows.getValue("禁止").contains("🈲"))
+        assertTrue(rows.getValue("合格").contains("🈴"))
+        assertTrue(rows.getValue("空位").contains("🈳"))
+        assertTrue(rows.getValue("满座").contains("🈵"))
+        assertTrue(rows.getValue("秘密").any { it.replace("\uFE0F", "") == "㊙" })
+        assertTrue(rows["有"].orEmpty().none { it.replace("\uFE0F", "") == "🈶" })
+        assertTrue(rows["无"].orEmpty().none { it.replace("\uFE0F", "") == "🈚" })
+        assertTrue(rows["月"].orEmpty().none { it.replace("\uFE0F", "") == "🈷" })
     }
 }

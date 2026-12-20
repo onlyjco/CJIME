@@ -22,6 +22,7 @@
         <exclude domain="sharedpref" path="windows_device_pairing.xml" />
         <exclude domain="sharedpref" path="webdav_sync.xml" />
         <exclude domain="sharedpref" path="clipboard_relay.xml" />
+        <exclude domain="sharedpref" path="online_speech_api.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="speaker" />
@@ -40,5 +41,6 @@
         <exclude domain="sharedpref" path="windows_device_pairing.xml" />
         <exclude domain="sharedpref" path="webdav_sync.xml" />
         <exclude domain="sharedpref" path="clipboard_relay.xml" />
+        <exclude domain="sharedpref" path="online_speech_api.xml" />
     </device-transfer>
 </data-extraction-rules>

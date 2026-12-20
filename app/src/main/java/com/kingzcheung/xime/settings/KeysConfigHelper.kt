@@ -2274,14 +2274,6 @@ object KeysConfigHelper {
         }
     }
 
-    internal fun bottomPunctuationCustom(key: String, english: Boolean, japanese: Boolean = false): Pair<String?, String?> {
-        val map = bottomPunctuationMap(english, japanese)
-        return map["up.$key"] to map["down.$key"]
-    }
-
-    internal fun bottomPunctuationTap(key: String, english: Boolean, japanese: Boolean = false): String? =
-        bottomPunctuationMap(english, japanese)["tap.$key"]
-
     internal fun qwertySymbolEditorValues(context: Context, english: Boolean,
         variant: CornerVariant = cornerVariant): Map<String, String> {
         if (english && QwertySwipeSymbols.isEnglishFollowChinese(context)) {

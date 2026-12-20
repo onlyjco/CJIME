@@ -117,7 +117,7 @@ internal fun installDownloadedModel(
     }
     try {
         onInstalled()
-    } catch (error: Exception) {
+    } catch (error: Throwable) {
         val rollback = File(destination.parentFile, ".${destination.name}-${UUID.randomUUID()}.rollback")
         if (destination.renameTo(rollback)) {
             if (!hadPrevious || backup.renameTo(destination)) {

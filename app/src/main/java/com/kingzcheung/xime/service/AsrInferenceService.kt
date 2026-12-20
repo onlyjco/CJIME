@@ -39,7 +39,6 @@ class AsrInferenceService : Service() {
     // 语音内存阶梯（毫秒，0 = 永不）：先卸 SenseVoice 第二遍，再卸全部。默认等于原来的 60 秒全部释放。
     private var refinerIdleMs = 60_000L
     private var engineIdleMs = 60_000L
-    @Volatile private var saveTuningAudio = false
     @Volatile private var wholeSentenceFinal = false
     /** 最近一次语音输入用的模型；结束后据此在后台准备 Zipformer 的快速加载副本。 */
     @Volatile private var lastDictation: AsrModelManager.Selection? = null
@@ -242,12 +241,14 @@ class AsrInferenceService : Service() {
                     )).also { recorders[callback.asBinder()] = it } else null
                 val selectedAt = SystemClock.elapsedRealtime()
                 val firstText = java.util.concurrent.atomic.AtomicBoolean(false)
-                val hotwordSourceSig = com.kingzcheung.xime.speech.OnlineSpeechApi.personalHotwordSourceSignature(
-                    rimeUserDir = java.io.File(filesDir, "rime"),
-                    voiceCorrectionRules = options.correctionRules,
+                val usesXasr = selection.secondModelId == com.kingzcheung.xime.speech.SpeechModelCatalog.XASR ||
+                    selection.finalizerDir != null
+                val hotwordKey = if (usesXasr) com.kingzcheung.xime.speech.XasrHotwords.residentKey(
                     privateSession = options.privateSession,
-                )
-                val engineKey = "${selection.key}|dictation|${options.privateSession}|$hotwordSourceSig"
+                    explicitHotwords = VoiceCorrections.extractHotwords(options.correctionRules),
+                ) else ""
+                val engineKey = if (usesXasr) "${selection.key}|dictation|$hotwordKey" else "${selection.key}|dictation"
+                val previousEngineKey = sessions.loadedEngineKey
                 val ready = sessions.start(engineKey,
                     createEngine = {
                         constructed = true
@@ -276,7 +277,22 @@ class AsrInferenceService : Service() {
                     owner = callback.asBinder(), isActive = { generation.get() == token })
                 val readyAt = SystemClock.elapsedRealtime()
                 val modelState = if (constructed) "loaded" else if (ready) "resident" else "superseded"
-                android.util.Log.i("CyIME-AsrTiming", "start ready=$ready model=$modelState modelMs=$modelLoadMs " +
+                val reloadReason = when {
+                    !constructed -> "none"
+                    previousEngineKey == null -> "cold"
+                    else -> {
+                        val prevParts = previousEngineKey.split('|')
+                        val nextParts = engineKey.split('|')
+                        when {
+                            prevParts.getOrNull(0) != nextParts.getOrNull(0) -> "model"
+                            prevParts.getOrNull(1) != nextParts.getOrNull(1) -> "mode"
+                            (prevParts.getOrNull(2) == "private") != (nextParts.getOrNull(2) == "private") -> "private"
+                            prevParts.getOrNull(2) != nextParts.getOrNull(2) -> "hotwords"
+                            else -> "other"
+                        }
+                    }
+                }
+                android.util.Log.i("CyIME-AsrTiming", "start ready=$ready model=$modelState reason=$reloadReason modelMs=$modelLoadMs " +
                     "totalMs=${readyAt - startedAt} mode=${selection.mode}")
                 FileLogger.i("AsrInferenceService", "start ready=$ready model=$modelState " +
                     "selectionMs=${selectedAt - startedAt} modelMs=$modelLoadMs " +
@@ -330,7 +346,7 @@ class AsrInferenceService : Service() {
             resumeHeldCaption()
         }
         override fun setSaveTuningAudio(enabled: Boolean) {
-            saveTuningAudio = enabled
+            // 保留 AIDL 方法签名以维持跨进程兼容；实际录音开关由每次 startAsr 的 options.saveTuningAudio 携带。
         }
         override fun setWholeSentenceFinal(enabled: Boolean) {
             wholeSentenceFinal = enabled

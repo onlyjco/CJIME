@@ -1998,6 +1998,8 @@ private fun KeyboardThirdLetterRow(
                         symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction)
                             .takeUnless { longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty() },
                         symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
+                        allowUpBinding = !disableHiddenUpCorner,
+                        allowDownBinding = !disableHiddenDownCorner,
                         swipeDownText = swipeDownBubbleText,
                         swipeUpKeyLabel = swipeUpKeyLabel,
                         swipeDownKeyLabel = boundDownLabel?.takeIf { keyDownHints }
@@ -2432,6 +2434,8 @@ fun KeyboardRowWithConfig(
                 symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction)
                     .takeUnless { longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty() },
                 symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
+                allowUpBinding = !disableHiddenUpCorner,
+                allowDownBinding = !disableHiddenDownCorner,
                 glideTopRow = glideTopRow,
                 swipeDownText = swipeDownBubbleText,
                 swipeUpKeyLabel = swipeUpKeyLabel,

@@ -145,12 +145,14 @@ void T9DigitUserDict::CompactDb() {
 
 void T9DigitUserDict::Close() {
   if (!db_) {
+    core_.Reset();
     loaded_ = false;
     return;
   }
   db_->Close();
   delete db_;
   db_ = nullptr;
+  core_.Reset();
   loaded_ = false;
   T9_LOG_DEBUG("T9DigitDict", ">> Close: db closed and lock released");
 }

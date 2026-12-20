@@ -209,10 +209,9 @@ internal class SherpaSpeechEngine(
         return true
     }
 
-    private fun currentHotwordSig(): String = OnlineSpeechApi.personalHotwordSourceSignature(
-        rimeUserDir = File(appContext.filesDir, "rime"),
-        voiceCorrectionRules = options.correctionRules,
+    private fun currentHotwordSig(): String = XasrHotwords.residentKey(
         privateSession = options.privateSession,
+        explicitHotwords = com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(options.correctionRules),
     )
 
     private fun ensureFinalizer(dir: File): OfflineRecognizer {
@@ -231,6 +230,8 @@ internal class SherpaSpeechEngine(
     // 25–48 s in 0.16 s steps; none below). Whole-sentence regions stop at 30 s and re-read blocks at 28 s.
     // It also fails (Conv input shape) below 1440 samples, so shorter input is padded with silence.
     private fun createXasr(dir: File): OfflineRecognizer {
+        val xasrStartNs = System.nanoTime()
+        var hotwordCount = 0
         val transducer = OfflineTransducerModelConfig(
             requireFile(dir, "encoder-epoch-99-avg-1.int8.onnx"),
             requireFile(dir, "decoder-epoch-99-avg-1.onnx"),
@@ -238,6 +239,10 @@ internal class SherpaSpeechEngine(
         )
         val tokensPath = requireFile(dir, "tokens.txt")
         val privateSession = options.privateSession
+        if (privateSession) {
+            runCatching { File(appContext.cacheDir, "xasr_hotwords.txt").delete() }
+            runCatching { File(appContext.cacheDir, "xasr_hotwords.txt.tmp").delete() }
+        }
         val hotwordsFile = if (privateSession) null else runCatching {
             val rules = options.correctionRules
             val userExplicit = com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(rules)
@@ -251,8 +256,11 @@ internal class SherpaSpeechEngine(
                 addAll(userExplicit)
                 addAll(autoPersonal)
             }.toList()
-            XasrHotwords.buildHotwordsFile(appContext.cacheDir, File(dir, "tokens.txt"), merged)
+            XasrHotwords.buildHotwordsFile(appContext.cacheDir, File(dir, "tokens.txt"), merged)?.also { file ->
+                hotwordCount = file.useLines(Charsets.UTF_8) { lines -> lines.count { it.isNotBlank() } }
+            }
         }.getOrNull()
+        val hotwordBuildMs = (System.nanoTime() - xasrStartNs) / 1_000_000
 
         if (hotwordsFile != null) {
             try {
@@ -272,9 +280,16 @@ internal class SherpaSpeechEngine(
                         hotwordsFile = hotwordsFile.absolutePath,
                         hotwordsScore = XasrHotwords.DEFAULT_HOTWORDS_SCORE,
                     )
-                )
+                ).also {
+                    android.util.Log.i("CyIME-AsrTiming",
+                        "X-ASR loaded in ${(System.nanoTime() - xasrStartNs) / 1_000_000} ms mode=beam+hotwords($hotwordCount) hotwordBuildMs=$hotwordBuildMs")
+                }
             } catch (error: Throwable) {
                 android.util.Log.w("CyIME-AsrTiming", "X-ASR beam+hotwords fallback to greedy_search: ${error.message}")
+            } finally {
+                // sherpa-onnx 在构造函数内同步读取热词表；建完即删，避免明文词表滞留缓存目录。
+                runCatching { hotwordsFile.delete() }
+                runCatching { File(appContext.cacheDir, "xasr_hotwords.txt.tmp").delete() }
             }
         }
         return OfflineRecognizer(
@@ -287,7 +302,10 @@ internal class SherpaSpeechEngine(
                 ),
                 decodingMethod = "greedy_search",
             )
-        )
+        ).also {
+            android.util.Log.i("CyIME-AsrTiming",
+                "X-ASR loaded in ${(System.nanoTime() - xasrStartNs) / 1_000_000} ms mode=greedy hotwordBuildMs=$hotwordBuildMs")
+        }
     }
     private fun createOfflinePrimary(dir: File): OfflineRecognizer = when (selection.secondModelId ?: selection.mode) {
         SpeechModelCatalog.FIRERED_ASR2 -> createFireRedAsrCtc(dir)

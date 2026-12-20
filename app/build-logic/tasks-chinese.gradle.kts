@@ -146,7 +146,7 @@ val prepareChineseDictionaries by tasks.registering {
         // 候选里显示表情只给表情（#496）。雾凇的 emoji.json 还套着 others.txt（英文月份、偏旁、化学式、数学和单位符号……），
         // 只开表情也出符号，开着「打符号名出符号」时加号、平方这些出两遍。只留 emoji.txt，再去掉里面的货币符号和 © ® ™
         // （符号表里有人民币符号、版权符号这些）。
-        // 候选里的表情读 cyime_emoji.txt（下面从 emoji.txt 筛出常用的）；emoji.txt 留全，表情面板的搜索还读它（EmojiSearch）。
+        // 候选里的表情读 cyime_emoji.txt（下面从 emoji.txt 筛出常用的）；emoji.txt 保留完整上游表备用。
         File(root, "opencc/emoji.json").writeText("""
             {
               "name": "Chinese to Emoji (CyIME: common emoji only)",
@@ -170,7 +170,9 @@ val prepareChineseDictionaries by tasks.registering {
         }.joinToString("\n", postfix = "\n"))
         check(droppedSymbols in 1..100) { "Upstream emoji table changed: $droppedSymbols non-emoji values" }
         // 候选里只出常用表情：按 Unicode 公开的表情使用频率（data/emoji_frequency_unicode.tsv）统一定门槛，
-        // 只留第 0–10 档（中位数以上）；肤色、性别、男女职业合并到同一表情上。emoji.txt 留全给表情面板搜索。
+        // 只留第 0–10 档（中位数以上）；肤色、性别、男女职业合并到同一表情上。
+        // 频率表偏全球/欧美语料，额外精简放行中文聊天常用的 6 个方框汉字（不放宽全局档位，也不纳入「有/无/月/指/得」以免污染高频单字）。
+        val zhSquareKeep = setOf("🉑", "🈲", "🈴", "🈳", "🈵", "㊙")
         val usageGroup = HashMap<String, Int>()
         emojiFrequency.readLines().filter { it.isNotBlank() && !it.startsWith("#") }.forEach { line ->
             val (group, emoji) = line.split('\t')
@@ -178,8 +180,9 @@ val prepareChineseDictionaries by tasks.registering {
         }
         check(usageGroup.size == 1467 && usageGroup["\uD83D\uDE02"] == 0) { "Emoji frequency table changed" }
         val genderSuffix = Regex("\u200D[\u2640\u2642]")
+        fun plainEmoji(emoji: String) = emoji.replace("\uFE0F", "").replace("\uFE0E", "")
         fun usage(emoji: String): Int? {
-            val plain = emoji.replace("\uFE0F", "").replace("\uFE0E", "")
+            val plain = plainEmoji(emoji)
             val toneless = plain.codePoints().filter { it !in 0x1F3FB..0x1F3FF }.toArray()
             val untoned = String(toneless, 0, toneless.size)
             val neutral = untoned.replace(genderSuffix, "")
@@ -196,7 +199,7 @@ val prepareChineseDictionaries by tasks.registering {
             val tab = line.indexOf('\t')
             if (tab < 0) return@mapNotNull null
             val values = line.substring(tab + 1).split(' ')
-            val common = values.drop(1).filter { emoji -> usage(emoji)?.let { it <= 10 } == true }
+            val common = values.drop(1).filter { emoji -> plainEmoji(emoji) in zhSquareKeep || usage(emoji)?.let { it <= 10 } == true }
             if (common.isEmpty()) null else line.substring(0, tab + 1) + (values.take(1) + common).joinToString(" ")
         }.also { commonRows = it.size }.joinToString("\n", postfix = "\n"))
         check(commonRows in 1500..4000) { "Common emoji table changed: $commonRows rows" }

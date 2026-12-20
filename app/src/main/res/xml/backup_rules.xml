@@ -23,4 +23,5 @@
     <exclude domain="sharedpref" path="windows_device_pairing.xml" />
     <exclude domain="sharedpref" path="webdav_sync.xml" />
     <exclude domain="sharedpref" path="clipboard_relay.xml" />
+    <exclude domain="sharedpref" path="online_speech_api.xml" />
 </full-backup-content>

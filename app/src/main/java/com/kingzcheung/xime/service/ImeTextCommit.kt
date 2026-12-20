@@ -135,9 +135,11 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                 }
             }
         }
-        // 标记为已消费：候选栏/剪贴板点选上屏后不再重复出现在候选栏
-        service.clipboardManager.markConsumed(source)
-        if (com.kingzcheung.xime.ui.menubar.clipboardMovesPastedToTop(service)) service.clipboardManager.moveToTop(source)
+        // 标记为已消费并按需置顶：合并为一次更新，避免 IO 乱序让刚粘贴条目闪回候选栏。
+        service.clipboardManager.consumeAndMoveToTop(
+            text = source,
+            moveToTop = com.kingzcheung.xime.ui.menubar.clipboardMovesPastedToTop(service),
+        )
         if (com.kingzcheung.xime.clipboard.clipboardPasteMode(source, service.clipboardManager.quickSendItems.value +
                 service.clipboardManager.clipboardItems.value.filter { it.sensitive }) ==
             com.kingzcheung.xime.clipboard.ClipboardPasteMode.PRIVATE) {

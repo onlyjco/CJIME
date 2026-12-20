@@ -5498,16 +5498,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val chosen = presentation?.choices?.getOrNull(index)
         if (chosen != null) {
             service.textCommit.selectClipboardItem(chosen.commitText, source = chosen.sourceText)
-            if (presentation.isDualItems) {
-                // 连续双胶囊：点选任意一侧后仅消费该项，另一枚未消费胶囊保留在候选栏（支持先点右侧）。
-                val otherSources = presentation.choices
-                    .filter { it.sourceText != chosen.sourceText }
-                    .mapTo(mutableSetOf()) { it.sourceText }
-                val remaining = recentClipboard.filter { it.text in otherSources && it.text != chosen.sourceText }
-                service.updateRecentClipboardAfterSelection(remaining)
-            } else {
-                service.updateRecentClipboardAfterSelection(emptyList())
-            }
+            // 方案 B：统一按未消费记录顺次递补（[5|4] -> [4|3] -> ... -> [1] -> 空），
+            // 与 onStartInput / clipboardCollectorJob / syncRecentClipboardPreview 使用同一份数据源。
+            val showCopied = com.kingzcheung.xime.clipboard.clipboardShowsInCandidateBar(service)
+            val remaining = service.clipboardManager.getRecentItems(30, includeCopied = showCopied)
+            service.updateRecentClipboardAfterSelection(remaining)
         } else {
             val snapshot = service.candidateState.value
             service.sessionController.cancelOmissionRefinement()

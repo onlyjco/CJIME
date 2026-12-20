@@ -62,6 +62,12 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
     val customLayout = customLayouts.firstOrNull { it.id == merged }
     // 26 键现在编辑的是哪一套：跟着本页上面三个开关（数字行、上方角标、下方角标）走，和键盘上实际用的是同一套。
     val hints = rememberSwipeHintsEnabled()
+    val customStyleScope = when (merged) {
+        null -> null
+        FOURTEEN -> KeyCustomStyleConfig.SCOPE_FOURTEEN
+        else -> KeyCustomStyleConfig.SCOPE_CUSTOM
+    }
+    val customStyle = rememberKeyCustomStyleConfig().withGeometryScope(customStyleScope)
     val variant = if (merged == null) CornerVariant.of(inputSettings.numberRow, hints.up, hints.down) else CornerVariant.BOTH
     // 这一套里改过的「跟随全角半角」（格子 → 开或关），没改过的照预设。
     var followOverrides by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
@@ -307,14 +313,16 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
                             shape = RoundedCornerShape(8.dp),
                             color = if (editing == key) MaterialTheme.colorScheme.secondaryContainer
                                 else MaterialTheme.colorScheme.surfaceVariant) {
+                            val keyUpShown = customStyle.resolveUpCornerVisible(key, hints.up)
+                            val keyDownShown = customStyle.resolveDownCornerVisible(key, hints.down)
                             Column(horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.SpaceEvenly) {
-                                Text(if (hints.up) (boundUp ?: values["up.$key"].orEmpty()) else "", style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                    textDecoration = TextDecoration.Underline.takeIf { hints.up && boundUp == null && "up.$key" in follows },
+                                Text(if (keyUpShown) (boundUp ?: values["up.$key"].orEmpty()) else "", style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                    textDecoration = TextDecoration.Underline.takeIf { keyUpShown && boundUp == null && "up.$key" in follows },
                                     color = if (boundUp != null) MaterialTheme.colorScheme.primary else Color.Unspecified)
                                 Text(key.uppercase(), style = MaterialTheme.typography.titleMedium)
-                                Text(if (hints.down) (boundDown ?: values["down.$key"].orEmpty()) else "", style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                    textDecoration = TextDecoration.Underline.takeIf { hints.down && boundDown == null && "down.$key" in follows },
+                                Text(if (keyDownShown) (boundDown ?: values["down.$key"].orEmpty()) else "", style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                    textDecoration = TextDecoration.Underline.takeIf { keyDownShown && boundDown == null && "down.$key" in follows },
                                     color = if (boundDown != null) MaterialTheme.colorScheme.primary else Color.Unspecified)
                             }
                         }
@@ -352,11 +360,13 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
                         color = if (editingPunct == id) MaterialTheme.colorScheme.secondaryContainer
                             else MaterialTheme.colorScheme.surfaceVariant,
                     ) {
+                        val keyUpShown = customStyle.resolveUpCornerVisible(id, hints.up)
+                        val keyDownShown = customStyle.resolveDownCornerVisible(id, hints.down)
                         Column(horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.SpaceEvenly) {
-                            Text(if (hints.up) upShown else "", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Text(if (keyUpShown) upShown else "", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                             Text(tapShown, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                            Text(if (hints.down) downShown else "", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Text(if (keyDownShown) downShown else "", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                 }
@@ -401,8 +411,8 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
         val defPrimary = if (isComma) (defComma?.primary ?: if (english) "," else "，") else (defPeriod?.primary ?: if (english) "." else "。")
         val defUp = if (isComma) defComma?.alternate.orEmpty() else defPeriod?.alternate.orEmpty()
         val defDown = ""
-        val curTap = bottomPunctOverrides["tap.$punctKey"]?.ifEmpty { null } ?: defPrimary
         val hasTapAction = QwertySwipeSymbols.hasBottomPunctuationActionOverride(punctKey, bottomPunctOverrides)
+        val curTap = if (hasTapAction) "" else (bottomPunctOverrides["tap.$punctKey"]?.ifEmpty { null } ?: defPrimary)
         val curUp = bottomPunctOverrides["up.$punctKey"] ?: defUp
         val curDown = bottomPunctOverrides["down.$punctKey"] ?: defDown
         KeySymbolDialog(
@@ -418,10 +428,11 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
             swipes = null,
             upperSlot = null,
             lowerSlot = "down",
-            upShown = hints.up,
-            downShown = hints.down,
+            upShown = customStyle.resolveUpCornerVisible(punctKey, hints.up),
+            downShown = customStyle.resolveDownCornerVisible(punctKey, hints.down),
             tap = curTap,
             defaultTap = defPrimary,
+            tapPlaceholder = if (hasTapAction) "留空保留功能，输入「$defPrimary」恢复默认" else null,
             onDismiss = { editingPunct = null },
             onDone = { up, down, _, _, _, tap ->
                 editingPunct = null
@@ -447,7 +458,8 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
             upperSlot = LetterSwipeBindings.upperDirection(reverseSwipe)
                 .takeUnless { inputSettings.symbolInputMode == SymbolInputMode.LONG_PRESS },
             lowerSlot = LetterSwipeBindings.lowerDirection(reverseSwipe),
-            upShown = hints.up, downShown = hints.down,
+            upShown = customStyle.resolveUpCornerVisible(key, hints.up),
+            downShown = customStyle.resolveDownCornerVisible(key, hints.down),
             followUp = ("up.$key" in follows).takeIf { merged == null && !english },
             followDown = ("down.$key" in follows).takeIf { merged == null && !english },
             onDismiss = { editing = null },
@@ -551,7 +563,7 @@ private val FOURTEEN = InputLayout.MERGED14.id
 private fun KeySymbolDialog(key: String, up: String, down: String, topGesture: String, bottomGesture: String,
     swipes: Map<String, String>?, upperSlot: String?, lowerSlot: String,
     upShown: Boolean = true, downShown: Boolean = true, followUp: Boolean? = null, followDown: Boolean? = null,
-    tap: String? = null, defaultTap: String? = null,
+    tap: String? = null, defaultTap: String? = null, tapPlaceholder: String? = null,
     onDismiss: () -> Unit, onDone: (String, String, Map<String, String>?, Boolean?, Boolean?, String?) -> Unit) {
     var tapText by rememberSaveable(key) { mutableStateOf(tap.orEmpty()) }
     var upText by rememberSaveable(key) { mutableStateOf(up) }
@@ -586,7 +598,7 @@ private fun KeySymbolDialog(key: String, up: String, down: String, topGesture: S
                     OutlinedTextField(
                         value = tapText, onValueChange = { tapText = it }, singleLine = true,
                         label = { Text("点按（主符号）") },
-                        placeholder = { Text(if (defaultTap != null) "留空恢复默认「$defaultTap」" else "留空恢复默认") },
+                        placeholder = { Text(tapPlaceholder ?: if (defaultTap != null) "留空恢复默认「$defaultTap」" else "留空恢复默认") },
                         modifier = Modifier.fillMaxWidth().testTag("symbol-editor-tap"),
                     )
                 }

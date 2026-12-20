@@ -59,7 +59,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -124,6 +123,7 @@ import com.kingzcheung.xime.settings.KeyCustomStyleStore
 import com.kingzcheung.xime.settings.KeyEffectPreferences
 import com.kingzcheung.xime.settings.KeySkinOverride
 import com.kingzcheung.xime.ui.theme.KeyShape
+import com.kingzcheung.xime.ui.theme.keyCapShape
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LetterSwipeBindings
 import com.kingzcheung.xime.settings.QwertySwipeSymbols
@@ -1659,7 +1659,7 @@ internal fun QwertyStudioTab(
                                 .clickable {
                                     paintOrSelect(key) { selectedLetter = key; selectedFn = null; statusMsg = "" }
                                 },
-                            shape = RoundedCornerShape(keyRadius),
+                            shape = keyCapShape(keyRadius),
                             color = capBg,
                             border = when {
                                 isPaintedKey -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -2689,7 +2689,7 @@ internal fun T9StudioTab(
                                             selectedFn = KeyFunctionTarget.T9_GRID.name
                                         }
                                     },
-                                shape = RoundedCornerShape(radius),
+                                shape = keyCapShape(radius),
                                 color = customSkin?.first ?: defBg,
                                 border = when {
                                     isPaintedT9 -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -3226,7 +3226,7 @@ internal fun FourteenStudioTab(
                         .fillMaxWidth()
                         .height(rowHeightDp.dp)
                         .clickable { paintOrSelect14(key) { selectedFn = null; selectedKey = key; statusMsg = "" } },
-                    shape = RoundedCornerShape(radius),
+                    shape = keyCapShape(radius),
                     color = customSkin?.first ?: defaultBg,
                     border = when {
                         isPainted14 -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -3734,7 +3734,7 @@ internal fun SectionLayoutStudioTab(
                                     .fillMaxWidth()
                                     .height(rowH.dp)
                                     .clickable { paintOrSelectSec(key) { selectedFn = null; selectedKey = key; statusMsg = "" } },
-                                shape = RoundedCornerShape(radius),
+                                shape = keyCapShape(radius),
                                 color = customSkin?.first ?: defaultBg,
                                 border = when {
                                     isPaintedSec -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -4293,7 +4293,7 @@ internal fun CustomLayoutStudioTab(
                                 }
                             }
                         },
-                    shape = RoundedCornerShape(radius),
+                    shape = keyCapShape(radius),
                     color = customSkin?.first ?: defaultBg,
                     border = when {
                         isPaintedCustom -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -5634,7 +5634,7 @@ internal fun StrokeKeyboardStudioSection(
                                     .fillMaxWidth()
                                     .height(strokeRowH.dp)
                                     .clickable { paintOrSelectStroke(id) },
-                                shape = RoundedCornerShape(radius),
+                                shape = keyCapShape(radius),
                                 color = if (keyImg != null || resolvedStrokeUnified != null) Color.Transparent else (customSkin?.first ?: defaultBg),
                                 border = when {
                                     isPaintedStroke -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -6524,7 +6524,7 @@ private fun StudioSideBarPreview(
         modifier = modifier
             .height(heightDp.dp)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(radius),
+        shape = keyCapShape(radius),
         color = resolvedBg,
         border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
     ) {
@@ -6701,7 +6701,7 @@ private fun StudioBoxKeyCap(
                 .fillMaxWidth()
                 .height(heightDp.dp)
                 .clickable(onClick = onClick),
-            shape = RoundedCornerShape(radius),
+            shape = keyCapShape(radius),
             color = if (unifiedImg != null) Color.Transparent else (customSkin?.first ?: defaultBg),
             border = when {
                 isBrushPainted -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -6900,7 +6900,7 @@ private fun RowScope.StudioKeyCap(
                 .fillMaxWidth()
                 .height(heightDp.dp)
                 .clickable(onClick = onClick),
-            shape = RoundedCornerShape(radius),
+            shape = keyCapShape(radius),
             color = customSkin?.first ?: defaultBg,
             border = when {
                 isBrushPainted -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)

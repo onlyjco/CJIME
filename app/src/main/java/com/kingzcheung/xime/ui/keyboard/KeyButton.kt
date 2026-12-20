@@ -169,6 +169,8 @@ fun KeyButton(
     centerVectorIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     /** 居中显示的位图图标（例如数字行绑定的启动应用图标 / 插件图标，保留原色）。 */
     centerBitmapIcon: androidx.compose.ui.graphics.ImageBitmap? = null,
+    allowUpBinding: Boolean = true,
+    allowDownBinding: Boolean = true,
 ) {
     var ownPressed by remember { mutableStateOf(false) }
     val underlayCovered = LocalKeyboardUnderlayCovered.current
@@ -455,6 +457,8 @@ fun SwipeableKeyButton(
     centerVectorIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     /** 居中显示的位图图标（例如数字行绑定的启动应用图标 / 插件图标，保留原色）。 */
     centerBitmapIcon: androidx.compose.ui.graphics.ImageBitmap? = null,
+    allowUpBinding: Boolean = true,
+    allowDownBinding: Boolean = true,
 ) {
     val customLayout = LocalCustomLayout.current
     val letterGeometry = LocalLetterGeometry.current
@@ -628,6 +632,8 @@ fun SwipeableKeyButton(
         inputPreferences = inputPreferences,
         bindings = bindings,
         onLetterSwipeAction = inputActions.onLetterSwipeAction,
+        allowUpBinding = allowUpBinding,
+        allowDownBinding = allowDownBinding,
     )
     // 26 键单字母触屏点按：按下瞬间用与 pointerInput 同一外框节点把落点换算到键盘卡片坐标，
     // 按 LetterGeometry 快照计算邻键空间代价（分体右侧镜像 G 已禁用 letterGeometry，自动跳过）。
@@ -1421,6 +1427,8 @@ private fun buildSwipeableKeyGestureActions(
     inputPreferences: KeyboardInputPreferences,
     bindings: Map<String, String>,
     onLetterSwipeAction: ((String) -> Unit)?,
+    allowUpBinding: Boolean = true,
+    allowDownBinding: Boolean = true,
 ): Pair<KeyGestureActions, KeyGestureActions> {
     fun flickAt(index: Int): String? = flick?.getOrNull(index)
     fun flickAction(index: Int): (() -> Unit)? = flickAt(index)?.let { letter -> { onFlickLetter?.invoke(letter); Unit } }
@@ -1498,11 +1506,12 @@ private fun buildSwipeableKeyGestureActions(
     else {
         val lowerGroup = letterGroup.lowercase()
         val activeBindings = bindings.filterKeys { key ->
-            val isVertical = key == "$lowerGroup.up" || key == "$lowerGroup.down"
             val isHorizontal = key == "$lowerGroup.left" || key == "$lowerGroup.right"
             when {
-                // 用户显式绑定的字母上下滑快捷动作（撤销、复制等）不是角标符号，关闭「上下滑输入符号」后仍应生效。
-                isVertical -> true
+                // 用户显式绑定的字母上下滑快捷动作（撤销、复制等）不是角标符号，关闭「上下滑输入符号」后仍应生效；
+                // 但若开启「隐藏角标时同步关闭对应滑动触发」且该方向角标已隐藏，则与九键一致停用。
+                key == "$lowerGroup.up" -> allowUpBinding
+                key == "$lowerGroup.down" -> allowDownBinding
                 isHorizontal -> !(letterSwipeLayout || lowerGroup.length == 2)
                 else -> false
             }
@@ -1630,6 +1639,8 @@ fun IconKeyButton(
     centerVectorIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     /** 居中显示的位图图标（例如数字行绑定的启动应用图标 / 插件图标，保留原色）。 */
     centerBitmapIcon: androidx.compose.ui.graphics.ImageBitmap? = null,
+    allowUpBinding: Boolean = true,
+    allowDownBinding: Boolean = true,
 ) {
     var isPressed by remember { mutableStateOf(false) }
     val iconUnderlayCovered = LocalKeyboardUnderlayCovered.current

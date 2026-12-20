@@ -12,7 +12,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,16 +36,20 @@ internal fun KeyboardToolbarButton(
     cornerRadius: androidx.compose.ui.unit.Dp? = null,
     /** 按格子宽度连续地从圆变成胶囊（不像工具栏那样在 40dp 处跳变），最宽 52dp。 */
     continuousPill: Boolean = false,
+    /** 开启「候选栏按钮按压高亮」时按下显示的底色；透明时保持仅显示 [restingFill]。 */
+    pressedFill: Color = Color.Transparent,
     content: @Composable () -> Unit,
 ) {
-    // 去掉按下亮底与 300ms 渐隐，仅保留平时底色（如候选栏两端按钮的 restingFill）。
+    // 默认仅保留平时底色（如候选栏两端按钮的 restingFill）；仅在显式传入 pressedFill 时切换按下高亮。
     // 直接使用带形状的 background 替代 .clip(shape)，避免创建隔离的子 GraphicsLayer/RenderNode 阻断父层 glassTextHalo 重录。
     val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val activeFill = if (pressedFill.alpha > 0f && pressed) pressedFill else restingFill
     val hitHeight = LocalCandidateRowHeight.current
     if (slotWidth != null) {
         val pill = if (continuousPill) edgePillSize(slotWidth) else toolbarPillSize(slotWidth)
         val shape = cornerRadius?.let { androidx.compose.foundation.shape.RoundedCornerShape(it) } ?: CircleShape
-        val disc = if (restingFill.alpha > 0f) Modifier.background(restingFill, shape) else Modifier
+        val disc = if (activeFill.alpha > 0f) Modifier.background(activeFill, shape) else Modifier
         Box(modifier.width(slotWidth).height(hitHeight).clickable(source, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center) {
             Box(Modifier.size(pill).then(disc),
@@ -51,7 +57,7 @@ internal fun KeyboardToolbarButton(
         }
         return
     }
-    val disc = if (restingFill.alpha > 0f) Modifier.background(restingFill, CircleShape) else Modifier
+    val disc = if (activeFill.alpha > 0f) Modifier.background(activeFill, CircleShape) else Modifier
     Box(modifier.width(40.dp).height(hitHeight).clickable(source, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center) {
         Box(Modifier.size(32.dp).then(disc), contentAlignment = Alignment.Center) { content() }
@@ -69,9 +75,10 @@ internal fun KeyboardBackButton(
     restingFill: Color = Color.Transparent,
     cornerRadius: androidx.compose.ui.unit.Dp? = null,
     continuousPill: Boolean = false,
+    pressedFill: Color = Color.Transparent,
 ) {
     KeyboardToolbarButton(onBack, background, modifier, slotWidth = slotWidth, restingFill = restingFill,
-        cornerRadius = cornerRadius, continuousPill = continuousPill) {
+        cornerRadius = cornerRadius, continuousPill = continuousPill, pressedFill = pressedFill) {
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = label,
             tint = foreground, modifier = Modifier.size(24.dp))
     }

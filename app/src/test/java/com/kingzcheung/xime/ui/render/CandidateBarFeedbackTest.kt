@@ -181,6 +181,17 @@ class CandidateBarFeedbackTest {
             assertEquals("空闲工具栏右侧收起格应固定在边缘", expectedSlot, hide.width, 1.5f)
             assertEquals("空闲工具栏左侧贴边", 8f * density, leading.left, 1.5f)
             assertEquals("空闲工具栏右侧贴边", (minOf(available, 900) - 8f) * density, hide.right, 1.5f)
+            if (count > 0 && count * expectedSlot <= (hide.left - leading.right) + 1f) {
+                val slots = rule.onAllNodesWithTag("toolbar-slot", useUnmergedTree = true)
+                    .fetchSemanticsNodes().map { it.boundsInRoot }.sortedBy { it.left }
+                assertEquals("中间工具槽数量匹配", count, slots.size)
+                val centers = listOf(leading.center.x) + slots.map { it.center.x } + listOf(hide.center.x)
+                val step = (hide.center.x - leading.center.x) / (count + 1)
+                for (i in 0 until centers.lastIndex) {
+                    assertEquals("width=$available count=$count 相邻图标圆心距应均匀 (i=$i)",
+                        step, centers[i + 1] - centers[i], 2.5f)
+                }
+            }
             rule.runOnIdle { state.value = composing }
             val expand = bounds("candidate-expansion")
             val rowDp = toolbarWidth / density

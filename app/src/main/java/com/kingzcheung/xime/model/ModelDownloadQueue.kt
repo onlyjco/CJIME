@@ -42,8 +42,13 @@ internal class ModelDownloadQueue(private val scope: CoroutineScope) {
             val current = jobs[id]?.takeUnless { it.job.isCompleted }
             if (current != null) {
                 if (!onlyIfDefaultPending) {
+                    val wasDefaultOnly = current.onlyIfDefaultPending
                     current.onlyIfDefaultPending = false
-                    if (autoCommitGuard == null) current.autoCommitGuard = null
+                    if (autoCommitGuard == null) {
+                        current.autoCommitGuard = null
+                    } else if (wasDefaultOnly) {
+                        current.autoCommitGuard = autoCommitGuard
+                    }
                 }
                 if (onProgress != null) current.observers.add(onProgress)
                 entry = current

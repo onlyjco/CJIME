@@ -423,7 +423,7 @@ fun CandidateBar(
     var pressHighlight by remember(preferences) {
         mutableStateOf(preferences.getBoolean(SettingsPreferences.KEY_CANDIDATE_PRESS_HIGHLIGHT, false))
     }
-    val edgePressedFill = if (pressHighlight) protectedVisuals.textColor.copy(alpha = 0.34f) else iconButtonContainer
+    val edgePressedFill = if (pressHighlight) protectedVisuals.textColor.copy(alpha = 0.34f) else Color.Transparent
     DisposableEffect(preferences) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == SettingsPreferences.KEY_SHOW_CANDIDATE_CANCEL_BUTTON || key == null) {
@@ -785,14 +785,16 @@ fun CandidateBar(
         ) {
             if (showCompositionCancel && strokeFilterLabel.isNotEmpty()) {
                 KeyboardToolbarButton({ callbacks.onCancelInput?.invoke() }, edgePressedFill,
-                    slotWidth = edgeSlot, restingFill = edgeButtonFill, cornerRadius = edgeCorner, continuousPill = true) {
+                    slotWidth = edgeSlot, restingFill = edgeButtonFill, cornerRadius = edgeCorner, continuousPill = true,
+                    pressedFill = edgePressedFill) {
                     Text(strokeFilterLabel, color = protectedVisuals.textColor, fontSize = 10.sp, lineHeight = 10.sp, maxLines = 2)
                 }
                 Spacer(Modifier.width(4.dp).fillMaxHeight().candidateGapTaps())
             } else if (showCompositionCancel && closesAssociation && associationCancelCross) {
                 KeyboardToolbarButton({ callbacks.onCancelInput?.invoke() }, edgePressedFill,
                     modifier = Modifier.testTag("association-cancel-cross"), restingFill = edgeButtonFill,
-                    slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true) {
+                    slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true,
+                    pressedFill = edgePressedFill) {
                     Icon(Icons.Outlined.HighlightOff, contentDescription = "关闭联想",
                         tint = protectedVisuals.textColor, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
                 }
@@ -802,7 +804,8 @@ fun CandidateBar(
                 KeyboardBackButton({ callbacks.onCancelInput?.invoke() }, edgePressedFill, protectedVisuals.textColor,
                     label = if (closesAssociation) "关闭联想" else "取消输入",
                     modifier = if (closesAssociation) Modifier.testTag("association-cancel") else Modifier,
-                    restingFill = edgeButtonFill, slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true)
+                    restingFill = edgeButtonFill, slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true,
+                    pressedFill = edgePressedFill)
                 // 同上：点在「<」和第一个候选之间算点候选，不算取消输入（#274）。
                 Spacer(Modifier.width(4.dp).fillMaxHeight().candidateGapTaps())
             }
@@ -1033,10 +1036,10 @@ fun CandidateBar(
                             editor?.toolbarArea = it.boundsInRoot()
                         }, left = { leftWidth, rightWidth ->
                             ToolbarHalf(toolbarActions, protectedVisuals, iconButtonTint, voiceAmplitude, voiceRecognitionState,
-                                leftWidth, rightWidth, rightSide = false, amplitudeProvider = amplitudeReader)
+                                leftWidth, rightWidth, rightSide = false, slotWidth = toolbarSlot, amplitudeProvider = amplitudeReader)
                         }, right = { leftWidth, rightWidth ->
                             ToolbarHalf(toolbarActions, protectedVisuals, iconButtonTint, voiceAmplitude, voiceRecognitionState,
-                                leftWidth, rightWidth, rightSide = true, amplitudeProvider = amplitudeReader)
+                                leftWidth, rightWidth, rightSide = true, slotWidth = toolbarSlot, amplitudeProvider = amplitudeReader)
                         })
                     } else if (inlineSuggestions.isEmpty()) {
                         val editor = LocalInlineQuickActionEditor.current
@@ -1045,6 +1048,7 @@ fun CandidateBar(
                             modifier = Modifier.weight(1f).onGloballyPositioned {
                                 editor?.toolbarArea = it.boundsInRoot()
                             },
+                            slotWidth = toolbarSlot,
                             onScrollableChange = { toolbarScrollable = it }) { action ->
                             ToolbarActionButton(action, protectedVisuals, iconButtonTint, voiceAmplitude, voiceRecognitionState,
                                 allowLongClick = !toolbarScrollable,
@@ -1140,7 +1144,8 @@ fun CandidateBar(
                 if (trailingCancelsAssociation) {
                     KeyboardToolbarButton({ callbacks.onClearAssociation?.invoke() }, edgePressedFill,
                         modifier = Modifier.testTag("association-expand-cancel"), restingFill = edgeButtonFill,
-                        slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true) {
+                        slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true,
+                        pressedFill = edgePressedFill) {
                         Icon(Icons.Outlined.HighlightOff, contentDescription = "取消联想",
                             tint = protectedVisuals.textColor, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
                     }
@@ -1152,7 +1157,8 @@ fun CandidateBar(
                         } else {
                             CandidateExpansionButton(it, edgePressedFill, protectedVisuals.accentColor,
                                 expanded = candidatePageExpanded, rotation = expansionRotation, restingFill = edgeButtonFill,
-                                slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true)
+                                slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true,
+                                pressedFill = edgePressedFill)
                         }
                     }
                 }
@@ -1425,7 +1431,7 @@ private fun ClipboardPreviewBar(
                         verticalAlignment = Alignment.CenterVertically,
                         overscrollEffect = null,
                     ) {
-                        itemsIndexed(extracted) { index, preview ->
+                        itemsIndexed(extracted, key = { index, preview -> "$index:$preview" }) { index, preview ->
                             Text(preview, color = if (dualItems) visuals.textColor else visuals.accentColor, fontSize = 15.sp, maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.testTag("clipboard-preview-text:$index")
@@ -1445,7 +1451,7 @@ private fun ClipboardPreviewBar(
                             onPaste = { callbacks.onClipboardImageSelect?.invoke(image) })
                     } else LazyRow(Modifier.weight(1f).testTag("clipboard-preview-scroll"),
                         overscrollEffect = null) {
-                        itemsIndexed(originals) { index, preview ->
+                        itemsIndexed(originals, key = { index, preview -> "$index:$preview" }) { index, preview ->
                             // 预览可横向滚动全部内容；换行仅在显示时折成空格，粘贴仍使用原文。
                             val candidateIndex = splitAt + index
                             Text(preview, color = visuals.textColor, fontSize = 15.sp, maxLines = 1,
@@ -1971,9 +1977,10 @@ private fun CandidateExpansionButton(
     slotWidth: androidx.compose.ui.unit.Dp? = null,
     cornerRadius: androidx.compose.ui.unit.Dp? = null,
     continuousPill: Boolean = false,
+    pressedFill: Color = Color.Transparent,
 ) {
     KeyboardToolbarButton(onClick, background, restingFill = restingFill, slotWidth = slotWidth, cornerRadius = cornerRadius,
-        continuousPill = continuousPill,
+        continuousPill = continuousPill, pressedFill = pressedFill,
         modifier = Modifier.testTag("candidate-expansion").semantics { stateDescription = if (expanded) "已展开" else "已收起" }) {
         Icon(Icons.Default.KeyboardArrowDown,
             contentDescription = if (expanded) "返回键盘" else "展开候选词",
@@ -3468,6 +3475,7 @@ private fun ToolbarHalf(
     actions: List<ToolbarAction>, visuals: CandidateBarVisuals, tint: Color, amplitude: Float,
     voiceState: RecognitionState,
     leftWidth: androidx.compose.ui.unit.Dp, rightWidth: androidx.compose.ui.unit.Dp, rightSide: Boolean,
+    slotWidth: androidx.compose.ui.unit.Dp? = null,
     amplitudeProvider: (() -> Float)? = null,
 ) {
     val total = (leftWidth.value + rightWidth.value).coerceAtLeast(1f)
@@ -3476,7 +3484,7 @@ private fun ToolbarHalf(
     val right = actions.drop(leftCount)
     val mine = if (rightSide) right else left
     if (mine.isEmpty()) return
-    ReorderableToolbar(mine, modifier = Modifier.fillMaxSize()) { action ->
+    ReorderableToolbar(mine, modifier = Modifier.fillMaxSize(), slotWidth = slotWidth) { action ->
         ToolbarActionButton(
             action, visuals, tint, amplitude, voiceState,
             modifier = Modifier.fillMaxWidth(),

@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -453,7 +452,7 @@ internal fun NumberRowActionSection(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             kinds.forEach { kind ->
-                FilterChip(
+                SettingsChoiceChip(
                     selected = selectedKind == kind,
                     onClick = {
                         selectedKind = kind
@@ -484,7 +483,7 @@ internal fun NumberRowActionSection(
                             }
                         }
                     },
-                    label = { Text(kind.label) },
+                    label = kind.label,
                 )
             }
         }
@@ -517,10 +516,10 @@ internal fun NumberRowActionSection(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     LetterSwipeBindings.actions.forEach { (id, label) ->
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = activeId == id,
                             onClick = { onActionChange(NumberRowAction.KeyAction(id)) },
-                            label = { Text(label) },
+                            label = label,
                         )
                     }
                 }
@@ -532,17 +531,17 @@ internal fun NumberRowActionSection(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     ToolbarButton.CUSTOMIZABLE.forEach { btn ->
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = activeId == btn.id,
                             onClick = { onActionChange(NumberRowAction.ToolbarAction(btn.id, btn.label)) },
-                            label = { Text(btn.label) },
+                            label = btn.label,
                         )
                     }
                     pluginToolbarOptions.forEach { (id, label) ->
-                        FilterChip(
+                        SettingsChoiceChip(
                             selected = activeId == id,
                             onClick = { onActionChange(NumberRowAction.ToolbarAction(id, label)) },
-                            label = { Text(label) },
+                            label = label,
                         )
                     }
                 }

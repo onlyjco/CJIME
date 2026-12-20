@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.speech
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -81,5 +82,17 @@ class XasrHotwordsTest {
         val capped = XasrHotwords.buildHotwordsFile(cacheDir, manyTokens, candidates)
         assertNotNull(capped)
         assertEquals(XasrHotwords.MAX_HOTWORDS, capped!!.readLines(Charsets.UTF_8).size)
+    }
+
+    @Test
+    fun residentKeySeparatesPrivacyAndExplicitHotwordsOnly() {
+        val priv = XasrHotwords.residentKey(privateSession = true, explicitHotwords = listOf("首道双拼"))
+        val pubA = XasrHotwords.residentKey(privateSession = false, explicitHotwords = listOf("首道双拼"))
+        val pubASame = XasrHotwords.residentKey(privateSession = false, explicitHotwords = listOf("首道双拼"))
+        val pubB = XasrHotwords.residentKey(privateSession = false, explicitHotwords = listOf("CJIME"))
+        assertEquals("private", priv)
+        assertEquals(pubA, pubASame)
+        assertNotEquals(priv, pubA)
+        assertNotEquals(pubA, pubB)
     }
 }
