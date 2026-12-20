@@ -1325,4 +1325,63 @@ class KeyCustomStyleStoreTest {
         assertEquals(fnBg, symCfg.inheritedBgArgb("back", isDark = false))
         assertEquals(fnText, symCfg.inheritedTextArgb("back", isDark = false))
     }
+
+    @Test
+    fun keyShadowEnabledOverridesDefaultAndRoundTripsThroughJsonAndSkinPackage() {
+        val defaultCfg = KeyCustomStyleConfig.EMPTY
+        assertTrue(defaultCfg.resolveKeyShadowEnabled(defaultEnabled = true))
+        assertFalse(defaultCfg.resolveKeyShadowEnabled(defaultEnabled = false))
+
+        val disabled = defaultCfg.withKeyShadowEnabled(false)
+        assertTrue(disabled.isActive)
+        assertFalse(disabled.resolveKeyShadowEnabled(defaultEnabled = true))
+        assertFalse(disabled.resolveKeyShadowEnabled(defaultEnabled = false))
+
+        val inactive = KeyCustomStyleConfig(enabled = false, keyShadowEnabled = false)
+        assertTrue(inactive.resolveKeyShadowEnabled(defaultEnabled = true))
+
+        val forcedOn = defaultCfg.withKeyShadowEnabled(true)
+        assertTrue(forcedOn.resolveKeyShadowEnabled(defaultEnabled = false))
+
+        val decodedOff = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(disabled))
+        assertEquals(false, decodedOff.keyShadowEnabled)
+        assertFalse(decodedOff.resolveKeyShadowEnabled(defaultEnabled = true))
+
+        val decodedOn = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(forcedOn))
+        assertEquals(true, decodedOn.keyShadowEnabled)
+        assertTrue(decodedOn.resolveKeyShadowEnabled(defaultEnabled = false))
+
+        val cleared = decodedOff.withKeyShadowEnabled(null)
+        assertEquals(null, cleared.keyShadowEnabled)
+        assertTrue(cleared.resolveKeyShadowEnabled(defaultEnabled = true))
+
+        val tempRoot = java.nio.file.Files.createTempDirectory("cjime_shadow_pkg_").toFile()
+        try {
+            val zipBytes = ByteArrayOutputStream().apply {
+                StudioSkinPackageManager.writePackageZip(
+                    output = this,
+                    style = disabled,
+                    appearance = null,
+                    options = SkinExportOptions(
+                        skinName = "无阴影扁平",
+                        includeAppearance = false,
+                        includeGeometry = false,
+                        includeFonts = false,
+                    ),
+                    resolveSkinFile = { null },
+                    resolveFontFile = { null },
+                )
+            }.toByteArray()
+            val preview = StudioSkinPackageManager.inspectPackageZip(
+                input = ByteArrayInputStream(zipBytes),
+                stagingDir = File(tempRoot, "stage"),
+                verifyImage = { true },
+                verifyFont = { true },
+            )
+            assertEquals(false, preview.style.keyShadowEnabled)
+            assertTrue(preview.hasPaletteOrSkins)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }

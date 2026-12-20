@@ -253,9 +253,11 @@ private fun PreviewKeyCell(
 ) {
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
     val shadow = KeysConfigHelper.getKeyboardShadow()
+    val shadowEnabled = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        .resolveKeyShadowEnabled(shadow.enabled)
     val density = LocalDensity.current
-    val shadowModifier = remember(shadow, KeyShapes.current, density, color, glass.enabled) {
-        if (shadow.enabled && !glass.enabled && !KeyShapes.current.isSeamless) {
+    val shadowModifier = remember(shadow, shadowEnabled, KeyShapes.current, density, color, glass.enabled) {
+        if (shadowEnabled && !glass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadow.elevation.dp.toPx() }
             val cornerPx = with(density) { KeyShapes.current.radius(shadow.shapeRadius).dp.toPx() }
             Modifier.drawBehind {

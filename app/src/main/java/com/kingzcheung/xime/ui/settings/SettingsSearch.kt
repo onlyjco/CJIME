@@ -379,6 +379,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("配色方案", theme, themeMaterial, "配色 颜色 主题色 皮肤 预览"),
         SettingsSearchEntry("自由调色", theme, themeColor, "自由调色 全自由调色板 调色板 自定义配色 背景色 键帽色 候选色 强调色 浅色配色 深色配色 HSV 色码", anchor = null),
         SettingsSearchEntry("无按键边框（透明键帽）", theme, themeMaterial, "透明键帽 全透明 无按键边框 无边框 透明按键 透出背景 仅显示文字"),
+        SettingsSearchEntry("按键阴影", theme, themeMaterial, "阴影 去除阴影 去掉阴影 投影 扁平 边界颜色 按键边框 按键阴影"),
         SettingsSearchEntry("整图覆盖按键皮肤", theme, themeImage, "整图覆盖 按键皮肤 一张图 整张图 覆盖 键帽贴图 不裁切 不拉伸 整图 整图在上 整图在下 单键叠加 图层顺序"),
         SettingsSearchEntry("用自己的图片", theme, themeImage, "背景图 背景图片 自定义背景 图片 照片 相册 壁纸 我的图片 换背景 换一张 调整图片 调整位置 裁剪 缩放 对齐 留白 删除图片 使用背景图片 关掉图片", section = "背景图片"),
         SettingsSearchEntry("动态背景", theme, themeImage, "动图 动态壁纸 背景动 会动 缓动 放大 缩小 推远 拉近 平移 左右移动 轮换 组合 速度 ken burns 背景动画", section = "背景图片"),

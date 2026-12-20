@@ -351,9 +351,11 @@ fun KeyboardView(
         FileLogger.i("XimeKeyboard", "keyboardState switched: $keyboardState, vs=$viewState, page=$page, ascii=${state.isAsciiMode}")
     }
 
-    val kbShadow = KeysConfigHelper.getKeyboardShadow()
-    val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
     val customKeyStyle = com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig()
+    val kbShadow = KeysConfigHelper.getKeyboardShadow().let { raw ->
+        raw.copy(enabled = customKeyStyle.resolveKeyShadowEnabled(raw.enabled))
+    }
+    val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
     val keysCfgVersion by KeysConfigHelper.configVersion.collectAsState()
     LaunchedEffect(state.currentSchemaId, keysCfgVersion, customKeyStyle.isActive, customKeyStyle.typography) {
         val typo = customKeyStyle.activeTypography()

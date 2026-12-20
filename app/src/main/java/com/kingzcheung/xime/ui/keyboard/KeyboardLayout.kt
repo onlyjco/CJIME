@@ -355,7 +355,8 @@ fun KeyboardLayout(
         else themeScheme.specialKeyLight
     val kbShadow = KeysConfigHelper.getKeyboardShadow()
     val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
-    val shadowEnabled = kbShadow.enabled
+    val shadowEnabled = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        .resolveKeyShadowEnabled(kbShadow.enabled)
     val shadowElevation = kbShadow.elevation.dp
     val shadowShapeRadius = kbShadow.shapeRadius.dp
     val schemaName = uiState.schemaName

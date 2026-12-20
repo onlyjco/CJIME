@@ -85,6 +85,7 @@ class SkinAuditFixesTest {
             skinImages = StudioSkinImagesConfig(unifiedKeyOverlayEnabled = true),
             stickers = listOf(StudioStickerItem(id = "s1", imageFile = "st.png")),
             transparentKeys = true,
+            keyShadowEnabled = false,
             shareLightDarkSkin = true,
             sharedSkinBaseDark = true,
             dockedPreedit = StudioPreeditStyleConfig(fontFile = "p.ttf"),
@@ -114,6 +115,7 @@ class SkinAuditFixesTest {
         assertEquals(StudioSkinImagesConfig.EMPTY, resetWithHabits.skinImages)
         assertTrue(resetWithHabits.stickers.isEmpty())
         assertFalse(resetWithHabits.transparentKeys)
+        assertEquals(null, resetWithHabits.keyShadowEnabled)
         assertFalse(resetWithHabits.shareLightDarkSkin)
         assertFalse(resetWithHabits.sharedSkinBaseDark)
         assertEquals(StudioPreeditStyleConfig.EMPTY, resetWithHabits.dockedPreedit)
@@ -139,6 +141,7 @@ class SkinAuditFixesTest {
             enabled = true,
             lightSkins = mapOf("a" to KeySkinOverride(bgColorArgb = 0xFF112233.toInt())),
             transparentKeys = true,
+            keyShadowEnabled = false,
         )
         val resetEmpty = StudioSkinPackageManager.resetSkinAppearanceFields(lookOnly)
         assertFalse(resetEmpty.enabled)

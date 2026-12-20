@@ -765,6 +765,21 @@ internal fun SkinAndKeyLookPanel(
         onThemeChanged()
     }
 
+    val rawShadowEnabled = remember(tick) {
+        com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardShadow().enabled
+    }
+    val effectiveShadowEnabled = customStyle.resolveKeyShadowEnabled(rawShadowEnabled)
+    StudioSwitchRow(
+        title = "按键阴影",
+        subtitle = "在按键底部绘制 1dp 阴影；无框、分割框或玻璃效果下自动关闭",
+        checked = effectiveShadowEnabled,
+        searchAliases = listOf("阴影", "去除阴影", "去掉阴影", "投影", "扁平", "边界颜色"),
+    ) { enabled ->
+        val override = if (enabled == rawShadowEnabled) null else enabled
+        KeyCustomStyleStore.save(context, customStyle.withKeyShadowEnabled(override))
+        onThemeChanged()
+    }
+
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
     var showGlassFineTune by rememberSaveable { mutableStateOf(false) }
@@ -7883,7 +7898,8 @@ private fun PerKeySkinPanel(
     val scope = rememberCoroutineScope()
     var editingBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var editingAnimatedUri by remember { mutableStateOf<android.net.Uri?>(null) }
-    var editingAnimatedFileName by remember { mutableStateOf<String?>(null) }
+    var editingExistingFileName by remember { mutableStateOf<String?>(null) }
+    var editingExistingIsAnimated by remember { mutableStateOf(false) }
     var editingInitialCrop by remember { mutableStateOf<com.kingzcheung.xime.settings.StudioImageCropTransform?>(null) }
     var savingImg by remember { mutableStateOf(false) }
 
@@ -7891,7 +7907,8 @@ private fun PerKeySkinPanel(
         editingBmp?.recycle()
         editingBmp = null
         editingAnimatedUri = null
-        editingAnimatedFileName = null
+        editingExistingFileName = null
+        editingExistingIsAnimated = false
         editingInitialCrop = null
     }
 
@@ -7910,7 +7927,8 @@ private fun PerKeySkinPanel(
                 editingBmp?.recycle()
                 editingBmp = bmp
                 editingAnimatedUri = if (isAnimated) uri else null
-                editingAnimatedFileName = null
+                editingExistingFileName = null
+                editingExistingIsAnimated = false
                 editingInitialCrop = null
             }.onFailure { err ->
                 android.widget.Toast.makeText(context, err.message ?: "读取图片失败", android.widget.Toast.LENGTH_LONG).show()
@@ -7925,17 +7943,19 @@ private fun PerKeySkinPanel(
         scope.launch {
             val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val file = com.kingzcheung.xime.settings.StudioSkinImageManager.resolveFile(context, fileName)
-                    ?: return@withContext Result.failure<android.graphics.Bitmap>(IllegalStateException("动图文件不存在"))
-                com.kingzcheung.xime.settings.StudioSkinImageManager.decodePreviewBitmap(file)
+                    ?: return@withContext Result.failure<Pair<android.graphics.Bitmap, Boolean>>(IllegalStateException("贴图文件不存在"))
+                val isAnim = com.kingzcheung.xime.settings.StudioSkinImageManager.detectAnimatedFile(file) != null
+                com.kingzcheung.xime.settings.StudioSkinImageManager.decodePreviewBitmap(file).map { it to isAnim }
             }
-            res.onSuccess { bmp ->
+            res.onSuccess { (bmp, isAnim) ->
                 editingBmp?.recycle()
                 editingBmp = bmp
                 editingAnimatedUri = null
-                editingAnimatedFileName = fileName
+                editingExistingFileName = fileName
+                editingExistingIsAnimated = isAnim
                 editingInitialCrop = initial
             }.onFailure { err ->
-                android.widget.Toast.makeText(context, err.message ?: "读取动图失败", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(context, err.message ?: "读取贴图失败", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -7970,12 +7990,11 @@ private fun PerKeySkinPanel(
                 numberRowKeyCount = skinInputSettings.numberRowKeys().size,
             )
         }
-        val (outW, outH) = remember(cropTarget, singleKeyAspectOverride) {
-            resolveCropOutputSize(cropTarget, singleKeyAspectOverride)
-        }
-        val isAnim = editingAnimatedUri != null || editingAnimatedFileName != null
-        val animFile = remember(editingAnimatedFileName) {
-            editingAnimatedFileName?.let { com.kingzcheung.xime.settings.StudioSkinImageManager.resolveFile(context, it) }
+        val isAnim = editingAnimatedUri != null || editingExistingIsAnimated
+        val animFile = remember(editingExistingFileName, editingExistingIsAnimated) {
+            if (editingExistingIsAnimated) {
+                editingExistingFileName?.let { com.kingzcheung.xime.settings.StudioSkinImageManager.resolveFile(context, it) }
+            } else null
         }
         StudioSkinEditorDialog(
             target = cropTarget,
@@ -7983,7 +8002,7 @@ private fun PerKeySkinPanel(
             isDarkPreview = isDark,
             saving = savingImg,
             isAnimated = isAnim,
-            isReAdjust = editingAnimatedFileName != null,
+            isReAdjust = editingExistingFileName != null,
             initialCrop = editingInitialCrop,
             animatedPreviewUri = editingAnimatedUri,
             animatedPreviewFile = animFile,
@@ -7991,26 +8010,27 @@ private fun PerKeySkinPanel(
             onDismiss = { closeSingleKeyEditor() },
             onConfirm = { scale, panX, panY, _ ->
                 val crop = com.kingzcheung.xime.settings.StudioImageCropTransform(scale, panX, panY).normalized()
-                val reAdjustFile = editingAnimatedFileName
+                val reAdjustFile = editingExistingFileName
                 val animUri = editingAnimatedUri
                 if (reAdjustFile != null) {
                     KeyCustomStyleStore.save(
                         context,
                         customStyle.withSkin(keyId, isDark) { it.copy(imageCrop = crop) },
                     )
-                    android.widget.Toast.makeText(context, "已更新「$label」动图取景位置", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(context, "已更新「$label」取景位置", android.widget.Toast.LENGTH_SHORT).show()
                     closeSingleKeyEditor()
                     return@StudioSkinEditorDialog
                 }
                 savingImg = true
                 scope.launch {
                     val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val isWideKey = keyId == "space" || keyId == "enter"
+                        val bucket = if (isWideKey) {
+                            com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY_WIDE
+                        } else {
+                            com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY
+                        }
                         if (animUri != null) {
-                            val bucket = if (keyId == "space" || keyId == "enter") {
-                                com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY_WIDE
-                            } else {
-                                com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY
-                            }
                             com.kingzcheung.xime.settings.StudioSkinImageManager.importAnimatedImage(
                                 context = context,
                                 uri = animUri,
@@ -8019,23 +8039,20 @@ private fun PerKeySkinPanel(
                                 bucket = bucket,
                             )
                         } else {
-                            com.kingzcheung.xime.settings.StudioSkinImageManager.renderAndSaveCropped(
+                            com.kingzcheung.xime.settings.StudioSkinImageManager.saveUncroppedStaticImage(
                                 context = context,
                                 source = activeBmp,
-                                targetWidth = outW,
-                                targetHeight = outH,
-                                scale = scale,
-                                panXFraction = panX,
-                                panYFraction = panY,
+                                maxSide = if (isWideKey) 960 else 720,
                                 prefix = "key_${keyId}",
                                 preserveTransparency = true,
+                                bucket = bucket,
                             )
                         }
                     }
                     savingImg = false
                     saved.onSuccess { fileName ->
                         val next = customStyle.withSkin(keyId, isDark) {
-                            it.copy(imageFile = fileName, imageCrop = if (animUri != null) crop else null)
+                            it.copy(imageFile = fileName, imageCrop = crop)
                         }
                         KeyCustomStyleStore.save(context, next)
                         if (currentImage != null && currentImage != fileName) {
@@ -8326,12 +8343,12 @@ private fun PerKeySkinPanel(
         SkinImageSlotRow(
             title = "「$label」独立图片贴图",
             subtitle = when {
-                currentImage == null -> "未设置（点击选图并裁剪）"
+                currentImage == null -> "未设置（点击选图）"
                 singleKeyAnimated -> "已设置动态贴图（可随时调位置）"
-                else -> "已设置单键贴图"
+                else -> "已设置单键贴图（可随时调位置）"
             },
             fileName = currentImage,
-            onAdjustCrop = if (singleKeyAnimated && currentImage != null) {
+            onAdjustCrop = if (currentImage != null) {
                 { launchAdjustSingleKey(currentImage, currentImageCrop) }
             } else null,
             onImport = {

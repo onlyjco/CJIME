@@ -500,6 +500,7 @@ data class SkinImportPreview(
         get() = !style.lightPalette.isEmpty || !style.darkPalette.isEmpty ||
             style.lightSkins.isNotEmpty() || style.darkSkins.isNotEmpty() ||
             !style.skinImages.isEmpty || style.stickers.isNotEmpty() || style.transparentKeys ||
+            style.keyShadowEnabled != null ||
             style.shareLightDarkSkin ||
             !style.dockedPreedit.isEmpty || !style.floatingPreedit.isEmpty ||
             !style.customSpaceLabel.isNullOrEmpty() || !style.customEnglishSpaceLabel.isNullOrEmpty() || !style.showSpaceIcon ||
@@ -2111,6 +2112,7 @@ object StudioSkinPackageManager {
             skinImages = StudioSkinImagesConfig.EMPTY,
             stickers = emptyList(),
             transparentKeys = false,
+            keyShadowEnabled = null,
             shareLightDarkSkin = false,
             sharedSkinBaseDark = false,
             dockedPreedit = StudioPreeditStyleConfig.EMPTY,
