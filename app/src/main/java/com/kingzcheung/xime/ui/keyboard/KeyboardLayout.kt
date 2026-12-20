@@ -1249,12 +1249,35 @@ fun KeyboardLayout(
                     ) {
                         val punctCfgVer by KeysConfigHelper.configVersion.collectAsState()
                         val japaneseBottomPunct = LocalKeyboardPunctuation.current?.japanese == true && !englishBottomPunct
-                        val (customUp, customDown) = remember(punctCfgVer, punctId, englishBottomPunct, japaneseBottomPunct) {
-                            KeysConfigHelper.bottomPunctuationCustom(punctId, englishBottomPunct, japaneseBottomPunct)
+                        val punctOverrides = remember(punctCfgVer, englishBottomPunct, japaneseBottomPunct) {
+                            KeysConfigHelper.bottomPunctuationMap(englishBottomPunct, japaneseBottomPunct)
                         }
-                        val primaryText = remember(punctCfgVer, punctId, englishBottomPunct, japaneseBottomPunct, key.primary) {
-                            KeysConfigHelper.bottomPunctuationTap(punctId, englishBottomPunct, japaneseBottomPunct)
-                                ?.takeIf { it.isNotEmpty() } ?: key.primary
+                        val customUp = punctOverrides["${com.kingzcheung.xime.settings.QwertySwipeSymbols.BOTTOM_PUNCT_UP}.$punctId"]
+                        val customDown = punctOverrides["${com.kingzcheung.xime.settings.QwertySwipeSymbols.BOTTOM_PUNCT_DOWN}.$punctId"]
+                        val tapAction = remember(punctOverrides, punctId, key.primary) {
+                            com.kingzcheung.xime.settings.QwertySwipeSymbols.resolvedBottomPunctuationTapAction(
+                                punctId, key.primary, punctOverrides,
+                            )
+                        }
+                        val tapLabelOverride = remember(punctOverrides, punctId) {
+                            com.kingzcheung.xime.settings.QwertySwipeSymbols.resolvedBottomPunctuationTapLabel(
+                                punctId, punctOverrides,
+                            )
+                        }
+                        val primaryText = remember(punctOverrides, punctId, key.primary) {
+                            com.kingzcheung.xime.settings.QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(
+                                punctId, key.primary, punctOverrides,
+                            )
+                        }
+                        val punctPrefs = LocalKeyboardInputPreferences.current
+                        val punctInputActions = LocalKeyboardInputActions.current
+                        val allowActionIcon = punctPrefs.shortcutActionShowIcons && tapLabelOverride.isNullOrBlank()
+                        val (centerVectorIcon, centerBitmapIcon) = rememberShortcutActionIcons(tapAction, allowActionIcon)
+                        val isTextTap = tapAction is com.kingzcheung.xime.settings.NumberRowAction.Text
+                        val labelFontSize = if (isTextTap) {
+                            androidx.compose.ui.unit.TextUnit.Unspecified
+                        } else {
+                            shortcutActionLabelFontSize(primaryText)
                         }
                         val upText = (customUp ?: key.alternate).ifEmpty { null }
                         val downText = customDown?.ifEmpty { null }
@@ -1266,9 +1289,16 @@ fun KeyboardLayout(
                             followSymbolSwipeDirection = true,
                             text = primaryText,
                             styleKeyIdOverride = punctId,
-                            onClick = { commitPunctuation(primaryText) },
+                            onClick = {
+                                if (tapAction is com.kingzcheung.xime.settings.NumberRowAction.Text) commitPunctuation(tapAction.text)
+                                else dispatchNumberRowAction(tapAction, commitPunctuation, punctInputActions)
+                            },
                             backgroundColor = keyBackgroundColor,
                             textColor = keyTextColor,
+                            fontSize = labelFontSize,
+                            iconSizeDp = 18f,
+                            centerVectorIcon = centerVectorIcon,
+                            centerBitmapIcon = centerBitmapIcon,
                             modifier = Modifier.weight(
                                 weightOverride ?: if (punctId == com.kingzcheung.xime.settings.QwertySwipeSymbols.COMMA_KEY) commaKeyWeight else periodKeyWeight
                             ).testTag(tag),
@@ -1290,8 +1320,12 @@ fun KeyboardLayout(
                                 }
                             },
                             onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
-                            onPress = { onKeyPressDown?.invoke(primaryText) },
-                            onRelease = { onKeyRelease?.invoke(primaryText) },
+                            onPress = {
+                                onKeyPressDown?.invoke(if (tapAction is com.kingzcheung.xime.settings.NumberRowAction.Text) tapAction.text else punctId)
+                            },
+                            onRelease = {
+                                onKeyRelease?.invoke(if (tapAction is com.kingzcheung.xime.settings.NumberRowAction.Text) tapAction.text else punctId)
+                            },
                             onLongPressSelect = if (longPress == null) null else { label ->
                                 (callbacks.onCommitExactText ?: onCommitText ?: onKeyPress)(label)
                             },

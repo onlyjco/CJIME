@@ -76,7 +76,72 @@ internal object QwertySwipeSymbols {
         "+", "-", "×", "÷", ",", ".", "/")
     const val COMMA_KEY = "comma"
     const val PERIOD_KEY = "period"
+    const val BOTTOM_PUNCT_TAP = "tap"
+    const val BOTTOM_PUNCT_UP = "up"
+    const val BOTTOM_PUNCT_DOWN = "down"
+    const val BOTTOM_PUNCT_TAP_ACTION = "tap_action"
+    const val BOTTOM_PUNCT_TAP_LABEL = "tap_label"
     val bottomPunctuationKeys = listOf(COMMA_KEY, PERIOD_KEY)
+    val bottomPunctuationFields = listOf(
+        BOTTOM_PUNCT_TAP,
+        BOTTOM_PUNCT_UP,
+        BOTTOM_PUNCT_DOWN,
+        BOTTOM_PUNCT_TAP_ACTION,
+        BOTTOM_PUNCT_TAP_LABEL,
+    )
+
+    fun bottomPunctuationKeyIds(key: String): Set<String> =
+        bottomPunctuationFields.map { "$it.$key" }.toSet()
+
+    fun bottomPunctuationTapText(key: String, defaultText: String, overrides: Map<String, String>): String =
+        overrides["$BOTTOM_PUNCT_TAP.$key"]?.takeIf { it.isNotEmpty() } ?: defaultText
+
+    fun resolvedBottomPunctuationTapAction(key: String, defaultText: String, overrides: Map<String, String>): NumberRowAction {
+        val parsed = NumberRowBindings.parseAction(overrides["$BOTTOM_PUNCT_TAP_ACTION.$key"])
+        return if (parsed != NumberRowAction.None) parsed
+        else NumberRowAction.Text(bottomPunctuationTapText(key, defaultText, overrides))
+    }
+
+    fun resolvedBottomPunctuationTapLabel(key: String, overrides: Map<String, String>): String? =
+        overrides["$BOTTOM_PUNCT_TAP_LABEL.$key"]?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun resolvedBottomPunctuationDisplayLabel(key: String, defaultText: String, overrides: Map<String, String>): String {
+        val action = resolvedBottomPunctuationTapAction(key, defaultText, overrides)
+        val fallback = bottomPunctuationTapText(key, defaultText, overrides)
+        return NumberRowBindings.compactKeycapLabel(action, fallback, resolvedBottomPunctuationTapLabel(key, overrides))
+    }
+
+    fun hasBottomPunctuationActionOverride(key: String, overrides: Map<String, String>): Boolean =
+        !overrides["$BOTTOM_PUNCT_TAP_ACTION.$key"].isNullOrEmpty()
+
+    fun withBottomPunctuationTapAction(overrides: Map<String, String>, key: String, action: NumberRowAction): Map<String, String> {
+        val next = overrides.toMutableMap()
+        val tapKey = "$BOTTOM_PUNCT_TAP.$key"
+        val actionKey = "$BOTTOM_PUNCT_TAP_ACTION.$key"
+        val labelKey = "$BOTTOM_PUNCT_TAP_LABEL.$key"
+        when (action) {
+            NumberRowAction.None -> {
+                next.remove(actionKey)
+                next.remove(labelKey)
+            }
+            is NumberRowAction.Text -> {
+                next.remove(actionKey)
+                next.remove(labelKey)
+                if (action.text.isEmpty()) next.remove(tapKey) else next[tapKey] = action.text
+            }
+            is NumberRowAction.LaunchApp -> {
+                next.remove(labelKey)
+                val encoded = NumberRowBindings.encodeAction(action)
+                if (encoded != null) next[actionKey] = encoded else next.remove(actionKey)
+            }
+            is NumberRowAction.KeyAction, is NumberRowAction.ToolbarAction -> {
+                val encoded = NumberRowBindings.encodeAction(action)
+                if (encoded != next[actionKey]) next.remove(labelKey)
+                if (encoded != null) next[actionKey] = encoded else next.remove(actionKey)
+            }
+        }
+        return next.toMap()
+    }
 
     /** 底排标点（逗号/句号）自定义作用域：中文、英文、日语独立存储，互不串台。 */
     enum class BottomPunctuationScope(val prefTag: String, val label: String) {
@@ -91,8 +156,8 @@ internal object QwertySwipeSymbols {
     fun loadBottomPunctuation(context: Context, scope: BottomPunctuationScope): Map<String, String> {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         return buildMap {
-            for (key in bottomPunctuationKeys) for (direction in listOf("tap", "up", "down")) {
-                val id = "$direction.$key"
+            for (key in bottomPunctuationKeys) for (field in bottomPunctuationFields) {
+                val id = "$field.$key"
                 val prefKey = bottomPunctuationPrefKey(scope, id)
                 if (prefs.contains(prefKey)) put(id, prefs.getString(prefKey, "").orEmpty())
             }
@@ -104,8 +169,8 @@ internal object QwertySwipeSymbols {
 
     fun saveBottomPunctuation(context: Context, scope: BottomPunctuationScope, values: Map<String, String>) {
         val edit = SettingsPreferences.getPrefsPublic(context).edit()
-        for (key in bottomPunctuationKeys) for (direction in listOf("tap", "up", "down")) {
-            val id = "$direction.$key"
+        for (key in bottomPunctuationKeys) for (field in bottomPunctuationFields) {
+            val id = "$field.$key"
             val prefKey = bottomPunctuationPrefKey(scope, id)
             val value = values[id]
             if (value == null) edit.remove(prefKey) else edit.putString(prefKey, value)
@@ -230,7 +295,13 @@ internal object QwertySwipeSymbols {
         val zhBottom = loadBottomPunctuation(context, english = false)
         if (zhBottom.isNotEmpty()) {
             val mappedBottom = if (convertToHalfWidth) {
-                zhBottom.mapValues { (_, v) -> toEnglishHalfWidth(v) }
+                zhBottom.mapValues { (k, v) ->
+                    if (k.startsWith("$BOTTOM_PUNCT_TAP.") || k.startsWith("$BOTTOM_PUNCT_UP.") || k.startsWith("$BOTTOM_PUNCT_DOWN.")) {
+                        toEnglishHalfWidth(v)
+                    } else {
+                        v
+                    }
+                }
             } else {
                 zhBottom
             }

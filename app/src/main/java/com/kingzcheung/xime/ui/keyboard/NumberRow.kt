@@ -41,6 +41,12 @@ private val NUMBER_SHIFT_SYMBOLS = "1234567890".zip("!@#$%^&*()").associate { (d
 
 internal fun numberRowShiftSymbol(key: String): String? = NUMBER_SHIFT_SYMBOLS[key]
 
+internal fun shortcutActionLabelFontSize(displayLabel: String): TextUnit = when {
+    displayLabel.length >= 3 -> 11.sp
+    displayLabel.length == 2 -> 13.sp
+    else -> TextUnit.Unspecified
+}
+
 internal fun dispatchNumberRowAction(
     action: NumberRowAction,
     onInput: (String) -> Unit,
@@ -100,27 +106,9 @@ internal fun NumberKeyRow(
             val activeUpSymbol = upSymbol.takeUnless { disableHiddenCorners }
             val activeDownSymbol = downSymbol.takeUnless { disableHiddenCorners }
             val numStyleId = com.kingzcheung.xime.settings.KeyCustomStyleConfig.numberRowKeyId(index, key)
-            val labelFontSize = when {
-                displayLabel.length >= 3 -> 11.sp
-                displayLabel.length == 2 -> 13.sp
-                else -> TextUnit.Unspecified
-            }
+            val labelFontSize = shortcutActionLabelFontSize(displayLabel)
             val allowIcon = prefs.shortcutActionShowIcons && slotCfg.tapLabel.isNullOrBlank()
-            val centerVectorIcon = when (tapAction) {
-                is NumberRowAction.KeyAction -> if (allowIcon) ShortcutActionIcons.keyActionIcon(tapAction.actionId) else null
-                is NumberRowAction.ToolbarAction -> if (allowIcon) ShortcutActionIcons.toolbarActionIcon(tapAction.buttonId) else null
-                else -> null
-            }
-            val appBitmap = rememberAppIconBitmap((tapAction as? NumberRowAction.LaunchApp)?.packageName)
-            val pluginBitmap = rememberPluginToolbarIconBitmap(
-                (tapAction as? NumberRowAction.ToolbarAction)?.buttonId?.takeIf { allowIcon && centerVectorIcon == null },
-            )
-            val centerBitmapIcon = when (tapAction) {
-                // 启动手机应用始终显示应用图标，不提供文字形态（图标读取失败时再回退文字）。
-                is NumberRowAction.LaunchApp -> appBitmap
-                is NumberRowAction.ToolbarAction -> pluginBitmap
-                else -> null
-            }
+            val (centerVectorIcon, centerBitmapIcon) = rememberShortcutActionIcons(tapAction, allowIcon)
             SwipeableKeyButton(
                 text = displayLabel,
                 onClick = { dispatchNumberRowAction(tapAction, onInput, inputActions) },

@@ -341,7 +341,7 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
                 }
                 @Composable
                 fun RowScope.PunctEditorCard(id: String, primary: String, defUp: String, defDown: String) {
-                    val tapShown = bottomPunctOverrides["tap.$id"]?.ifEmpty { null } ?: primary
+                    val tapShown = QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(id, primary, bottomPunctOverrides)
                     val upShown = bottomPunctOverrides["up.$id"] ?: defUp
                     val downShown = bottomPunctOverrides["down.$id"] ?: defDown
                     Surface(
@@ -402,10 +402,15 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
         val defUp = if (isComma) defComma?.alternate.orEmpty() else defPeriod?.alternate.orEmpty()
         val defDown = ""
         val curTap = bottomPunctOverrides["tap.$punctKey"]?.ifEmpty { null } ?: defPrimary
+        val hasTapAction = QwertySwipeSymbols.hasBottomPunctuationActionOverride(punctKey, bottomPunctOverrides)
         val curUp = bottomPunctOverrides["up.$punctKey"] ?: defUp
         val curDown = bottomPunctOverrides["down.$punctKey"] ?: defDown
         KeySymbolDialog(
-            key = if (isComma) "逗号 $defPrimary" else "句号 $defPrimary",
+            key = if (isComma) {
+                if (hasTapAction) "逗号 $defPrimary（已绑功能，改点按将覆盖）" else "逗号 $defPrimary"
+            } else {
+                if (hasTapAction) "句号 $defPrimary（已绑功能，改点按将覆盖）" else "句号 $defPrimary"
+            },
             up = curUp,
             down = curDown,
             topGesture = topGesture,
@@ -422,7 +427,13 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
                 editingPunct = null
                 val next = bottomPunctOverrides.toMutableMap()
                 val cleanTap = tap.orEmpty()
-                if (cleanTap.isEmpty() || cleanTap == defPrimary) next.remove("tap.$punctKey") else next["tap.$punctKey"] = cleanTap
+                if (cleanTap != curTap) {
+                    if (cleanTap.isEmpty() || cleanTap == defPrimary) next.remove("tap.$punctKey") else next["tap.$punctKey"] = cleanTap
+                    if (hasTapAction) {
+                        next.remove("${QwertySwipeSymbols.BOTTOM_PUNCT_TAP_ACTION}.$punctKey")
+                        next.remove("${QwertySwipeSymbols.BOTTOM_PUNCT_TAP_LABEL}.$punctKey")
+                    }
+                }
                 if (up == defUp) next.remove("up.$punctKey") else next["up.$punctKey"] = up
                 if (down == defDown) next.remove("down.$punctKey") else next["down.$punctKey"] = down
                 if (next != bottomPunctOverrides) persistBottomPunct(next)

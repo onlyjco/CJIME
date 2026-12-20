@@ -3467,61 +3467,20 @@ internal fun FourteenStudioTab(
                 )
                 KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
                     val isComma = activeFn == KeyFunctionTarget.COMMA
-                    val id = if (isComma) QwertySwipeSymbols.COMMA_KEY else QwertySwipeSymbols.PERIOD_KEY
-                    val commaEnabled = inputSettings.qwertyCommaKey
-                    val periodEnabled = inputSettings.qwertyPeriodKey
-                    val (dC, dP) = spacePunctuationKeys(commaEnabled, periodEnabled, fullWidth = true, english = false)
-                    val defKey = if (isComma) dC else dP
-                    val defTap = defKey?.primary.orEmpty()
-                    val defUp = defKey?.alternate.orEmpty()
-                    val defDown = ""
-                    var tapText by remember(id, bottomPunctOverrides) { mutableStateOf(bottomPunctOverrides["tap.$id"].orEmpty()) }
-                    var upText by remember(id, bottomPunctOverrides) { mutableStateOf(bottomPunctOverrides["up.$id"] ?: defUp) }
-                    var downText by remember(id, bottomPunctOverrides) { mutableStateOf(bottomPunctOverrides["down.$id"] ?: defDown) }
-
-                    StudioSwitchRow(
-                        if (isComma) "隐藏「，」逗号键" else "隐藏「。」句号键",
-                        "隐藏后由空格键自动补宽；仍可在上方预览中点击恢复显示",
-                        if (isComma) !commaEnabled else !periodEnabled,
-                        searchAliases = if (isComma) listOf("空格两侧的标点", "空格左侧逗号键") else listOf("空格右侧句号键"),
-                    ) { hidden ->
-                        if (isComma) KeyboardInputPreferences.update(context) { copy(qwertyCommaKey = !hidden) }
-                        else KeyboardInputPreferences.update(context) { copy(qwertyPeriodKey = !hidden) }
-                    }
-                    key("punct-$id") {
-                        OutlinedTextField(
-                            value = tapText,
-                            onValueChange = { tapText = it },
-                            label = { Text("点按字符（留空为默认「$defTap」）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(value = upText, onValueChange = { upText = it }, label = { Text("上方滑动") }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = downText, onValueChange = { downText = it }, label = { Text("下方滑动") }, singleLine = true, modifier = Modifier.weight(1f))
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button(onClick = {
-                            val next = bottomPunctOverrides.toMutableMap()
-                            if (tapText.isEmpty()) next.remove("tap.$id") else next["tap.$id"] = tapText
-                            if (upText == defUp) next.remove("up.$id") else next["up.$id"] = upText
-                            if (downText == defDown) next.remove("down.$id") else next["down.$id"] = downText
-                            bottomPunctOverrides = next
-                            scope.launch {
-                                withContext(Dispatchers.IO) { QwertySwipeSymbols.saveBottomPunctuation(context, false, next) }
-                                statusMsg = "底排标点已保存"
-                            }
-                        }) { Text("保存此键") }
-                        TextButton(onClick = {
-                            val next = bottomPunctOverrides - setOf("tap.$id", "up.$id", "down.$id")
-                            bottomPunctOverrides = next
-                            scope.launch {
-                                withContext(Dispatchers.IO) { QwertySwipeSymbols.saveBottomPunctuation(context, false, next) }
-                                statusMsg = "已恢复默认"
-                            }
-                        }) { Text("恢复默认") }
-                        if (statusMsg.isNotBlank()) Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    val punctPersistMutex = remember { Mutex() }
+                    BottomPunctuationKeyEditorPanel(
+                        context = context,
+                        isComma = isComma,
+                        defaultScope = QwertySwipeSymbols.BottomPunctuationScope.ZH,
+                        inputSettings = inputSettings,
+                        persistMutex = punctPersistMutex,
+                        onActiveScopeUpdated = { updated ->
+                            bottomPunctOverrides = updated
+                        },
+                        onStatusMessage = { statusMsg = it },
+                    )
+                    if (statusMsg.isNotBlank()) {
+                        Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 else -> Unit
@@ -4582,45 +4541,24 @@ internal fun CustomLayoutStudioTab(
                 )
                 KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
                     val isComma = activeFn == KeyFunctionTarget.COMMA
-                    val id = if (isComma) QwertySwipeSymbols.COMMA_KEY else QwertySwipeSymbols.PERIOD_KEY
                     val keyId = if (isComma) "comma" else "period"
-                    HideKeySwitchRow(context, keyId, if (isComma) "底排逗号" else "底排句号", customStyle)
-                    val commaEnabled = inputSettings.qwertyCommaKey
-                    val periodEnabled = inputSettings.qwertyPeriodKey
-                    val (dC, dP) = spacePunctuationKeys(commaEnabled, periodEnabled, fullWidth = true, english = false)
-                    val defKey = if (isComma) dC else dP
-                    val defTap = defKey?.primary.orEmpty()
-                    val defUp = defKey?.alternate.orEmpty()
-                    val defDown = ""
-                    var tapText by remember(id, bottomPunctOverrides) { mutableStateOf(bottomPunctOverrides["tap.$id"].orEmpty()) }
-                    var upText by remember(id, bottomPunctOverrides) { mutableStateOf(bottomPunctOverrides["up.$id"] ?: defUp) }
-                    var downText by remember(id, bottomPunctOverrides) { mutableStateOf(bottomPunctOverrides["down.$id"] ?: defDown) }
-                    key("punct-$id") {
-                        OutlinedTextField(
-                            value = tapText,
-                            onValueChange = { tapText = it },
-                            label = { Text("点按字符（留空为默认「$defTap」）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(value = upText, onValueChange = { upText = it }, label = { Text("上方滑动") }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = downText, onValueChange = { downText = it }, label = { Text("下方滑动") }, singleLine = true, modifier = Modifier.weight(1f))
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button(onClick = {
-                            val next = bottomPunctOverrides.toMutableMap()
-                            if (tapText.isEmpty()) next.remove("tap.$id") else next["tap.$id"] = tapText
-                            if (upText == defUp) next.remove("up.$id") else next["up.$id"] = upText
-                            if (downText == defDown) next.remove("down.$id") else next["down.$id"] = downText
-                            bottomPunctOverrides = next
-                            scope.launch {
-                                withContext(Dispatchers.IO) { QwertySwipeSymbols.saveBottomPunctuation(context, false, next) }
-                                msg = "底排标点已保存"
-                            }
-                        }) { Text("保存此键") }
-                        if (msg.isNotBlank()) Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    val punctPersistMutex = remember { Mutex() }
+                    BottomPunctuationKeyEditorPanel(
+                        context = context,
+                        isComma = isComma,
+                        defaultScope = QwertySwipeSymbols.BottomPunctuationScope.ZH,
+                        inputSettings = inputSettings,
+                        persistMutex = punctPersistMutex,
+                        onActiveScopeUpdated = { updated ->
+                            bottomPunctOverrides = updated
+                        },
+                        onStatusMessage = { msg = it },
+                        hideControl = {
+                            HideKeySwitchRow(context, keyId, if (isComma) "底排逗号" else "底排句号", customStyle)
+                        },
+                    )
+                    if (msg.isNotBlank()) {
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 else -> Unit
@@ -6793,24 +6731,7 @@ private fun StudioNumberRowPreview(
             val tapAction = com.kingzcheung.xime.settings.NumberRowBindings.resolvedTapAction(slotText, cfg)
             val displayLabel = com.kingzcheung.xime.settings.NumberRowBindings.resolvedTapDisplayLabel(slotText, cfg)
             val allowIcon = shortcutActionShowIcons && cfg.tapLabel.isNullOrBlank()
-            val centerVectorIcon = when (tapAction) {
-                is com.kingzcheung.xime.settings.NumberRowAction.KeyAction ->
-                    if (allowIcon) com.kingzcheung.xime.ui.keyboard.ShortcutActionIcons.keyActionIcon(tapAction.actionId) else null
-                is com.kingzcheung.xime.settings.NumberRowAction.ToolbarAction ->
-                    if (allowIcon) com.kingzcheung.xime.ui.keyboard.ShortcutActionIcons.toolbarActionIcon(tapAction.buttonId) else null
-                else -> null
-            }
-            val appBmp = com.kingzcheung.xime.ui.keyboard.rememberAppIconBitmap(
-                (tapAction as? com.kingzcheung.xime.settings.NumberRowAction.LaunchApp)?.packageName,
-            )
-            val pluginBmp = com.kingzcheung.xime.ui.keyboard.rememberPluginToolbarIconBitmap(
-                (tapAction as? com.kingzcheung.xime.settings.NumberRowAction.ToolbarAction)?.buttonId?.takeIf { allowIcon && centerVectorIcon == null },
-            )
-            val centerBitmapIcon = when (tapAction) {
-                is com.kingzcheung.xime.settings.NumberRowAction.LaunchApp -> appBmp
-                is com.kingzcheung.xime.settings.NumberRowAction.ToolbarAction -> pluginBmp
-                else -> null
-            }
+            val (centerVectorIcon, centerBitmapIcon) = com.kingzcheung.xime.ui.keyboard.rememberShortcutActionIcons(tapAction, allowIcon)
             val upHint = com.kingzcheung.xime.settings.NumberRowBindings.resolvedUpSymbol(idx, cfg)
                 .takeIf { cfg.showCornerHints && it.isNotEmpty() }
             val downHint = com.kingzcheung.xime.settings.NumberRowBindings.resolvedDownSymbol(cfg)
@@ -7122,10 +7043,15 @@ private fun StudioPreviewBottomRow(
             ) { onSelectFn("language", KeyFunctionTarget.LANGUAGE) }
         }
         if (bottom.commaVisible && bottom.comma > 0f && defComma != null) {
-            val tapLabel = bottomPunctOverrides["tap.${QwertySwipeSymbols.COMMA_KEY}"]?.ifEmpty { null } ?: defComma.primary
-            val commaUpHint = (bottomPunctOverrides["up.${QwertySwipeSymbols.COMMA_KEY}"] ?: defComma.alternate)
+            val commaId = QwertySwipeSymbols.COMMA_KEY
+            val commaAction = QwertySwipeSymbols.resolvedBottomPunctuationTapAction(commaId, defComma.primary, bottomPunctOverrides)
+            val commaLabelOverride = QwertySwipeSymbols.resolvedBottomPunctuationTapLabel(commaId, bottomPunctOverrides)
+            val tapLabel = QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(commaId, defComma.primary, bottomPunctOverrides)
+            val commaAllowIcon = inputSettings.shortcutActionShowIcons && commaLabelOverride.isNullOrBlank()
+            val (commaVectorIcon, commaBitmapIcon) = com.kingzcheung.xime.ui.keyboard.rememberShortcutActionIcons(commaAction, commaAllowIcon)
+            val commaUpHint = (bottomPunctOverrides["up.$commaId"] ?: defComma.alternate)
                 .takeIf { showUpHints && it.isNotEmpty() }
-            val commaDownHint = bottomPunctOverrides["down.${QwertySwipeSymbols.COMMA_KEY}"].orEmpty()
+            val commaDownHint = bottomPunctOverrides["down.$commaId"].orEmpty()
                 .takeIf { showDownHints && it.isNotEmpty() }
             StudioKeyCap(
                 label = tapLabel,
@@ -7139,6 +7065,8 @@ private fun StudioPreviewBottomRow(
                 upHint = commaUpHint,
                 downHint = commaDownHint,
                 cornerHintOpacity = inputSettings.cornerHintOpacity,
+                centerVectorIcon = commaVectorIcon,
+                centerBitmapIcon = commaBitmapIcon,
             ) { onSelectFn("comma", KeyFunctionTarget.COMMA) }
         }
         StudioKeyCap(
@@ -7156,10 +7084,15 @@ private fun StudioPreviewBottomRow(
             isDark = isDark,
         ) { onSelectFn("space", KeyFunctionTarget.SPACE) }
         if (bottom.periodVisible && bottom.period > 0f && defPeriod != null) {
-            val tapLabel = bottomPunctOverrides["tap.${QwertySwipeSymbols.PERIOD_KEY}"]?.ifEmpty { null } ?: defPeriod.primary
-            val periodUpHint = (bottomPunctOverrides["up.${QwertySwipeSymbols.PERIOD_KEY}"] ?: defPeriod.alternate)
+            val periodId = QwertySwipeSymbols.PERIOD_KEY
+            val periodAction = QwertySwipeSymbols.resolvedBottomPunctuationTapAction(periodId, defPeriod.primary, bottomPunctOverrides)
+            val periodLabelOverride = QwertySwipeSymbols.resolvedBottomPunctuationTapLabel(periodId, bottomPunctOverrides)
+            val tapLabel = QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(periodId, defPeriod.primary, bottomPunctOverrides)
+            val periodAllowIcon = inputSettings.shortcutActionShowIcons && periodLabelOverride.isNullOrBlank()
+            val (periodVectorIcon, periodBitmapIcon) = com.kingzcheung.xime.ui.keyboard.rememberShortcutActionIcons(periodAction, periodAllowIcon)
+            val periodUpHint = (bottomPunctOverrides["up.$periodId"] ?: defPeriod.alternate)
                 .takeIf { showUpHints && it.isNotEmpty() }
-            val periodDownHint = bottomPunctOverrides["down.${QwertySwipeSymbols.PERIOD_KEY}"].orEmpty()
+            val periodDownHint = bottomPunctOverrides["down.$periodId"].orEmpty()
                 .takeIf { showDownHints && it.isNotEmpty() }
             StudioKeyCap(
                 label = tapLabel,
@@ -7173,6 +7106,8 @@ private fun StudioPreviewBottomRow(
                 upHint = periodUpHint,
                 downHint = periodDownHint,
                 cornerHintOpacity = inputSettings.cornerHintOpacity,
+                centerVectorIcon = periodVectorIcon,
+                centerBitmapIcon = periodBitmapIcon,
             ) { onSelectFn("period", KeyFunctionTarget.PERIOD) }
         }
         if (!inputSettings.languageKeyOnLeft && bottom.languageVisible && bottom.language > 0f) {
@@ -7343,11 +7278,15 @@ private fun StudioHiddenBottomKeysBar(
         if (!bottom.symbolVisible) add(Triple("symbol", KeyFunctionTarget.SYMBOL, customStyle.resolvedSymbolLabel()))
         if (!bottom.numberVisible) add(Triple("number", KeyFunctionTarget.NUMBER, customStyle.resolvedNumberLabel()))
         if (!bottom.commaVisible && defComma != null) {
-            val label = bottomPunctOverrides["tap.${QwertySwipeSymbols.COMMA_KEY}"]?.ifEmpty { null } ?: defComma.primary
+            val label = QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(
+                QwertySwipeSymbols.COMMA_KEY, defComma.primary, bottomPunctOverrides,
+            )
             add(Triple("comma", KeyFunctionTarget.COMMA, label))
         }
         if (!bottom.periodVisible && defPeriod != null) {
-            val label = bottomPunctOverrides["tap.${QwertySwipeSymbols.PERIOD_KEY}"]?.ifEmpty { null } ?: defPeriod.primary
+            val label = QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(
+                QwertySwipeSymbols.PERIOD_KEY, defPeriod.primary, bottomPunctOverrides,
+            )
             add(Triple("period", KeyFunctionTarget.PERIOD, label))
         }
         if (!bottom.languageVisible) add(Triple("language", KeyFunctionTarget.LANGUAGE, "🌐"))
@@ -8906,13 +8845,21 @@ private fun BottomPunctuationKeyEditorPanel(
     persistMutex: Mutex,
     onActiveScopeUpdated: (Map<String, String>) -> Unit,
     onStatusMessage: (String) -> Unit,
+    hideControl: (@Composable () -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val id = if (isComma) QwertySwipeSymbols.COMMA_KEY else QwertySwipeSymbols.PERIOD_KEY
+    val pluginToolbarOptions = rememberPluginToolbarOptions(context)
     var punctScope by remember(defaultScope) { mutableStateOf(defaultScope) }
     var overrides by remember(id, punctScope) {
         mutableStateOf(QwertySwipeSymbols.loadBottomPunctuation(context, punctScope))
     }
+    var draftOverrides by remember(id, punctScope, overrides) {
+        mutableStateOf(overrides)
+    }
+    var draftResetTick by remember(id, punctScope, overrides) { mutableIntStateOf(0) }
+    var showAppPicker by remember { mutableStateOf(false) }
+
     LaunchedEffect(id, punctScope) {
         overrides = withContext(Dispatchers.IO) {
             QwertySwipeSymbols.loadBottomPunctuation(context, punctScope)
@@ -8934,18 +8881,31 @@ private fun BottomPunctuationKeyEditorPanel(
     val defTap = defKey?.primary.orEmpty()
     val defUp = defKey?.alternate.orEmpty()
     val defDown = ""
-    var tapText by remember(id, punctScope, overrides) { mutableStateOf(overrides["tap.$id"].orEmpty()) }
-    var upText by remember(id, punctScope, overrides) { mutableStateOf(overrides["up.$id"] ?: defUp) }
-    var downText by remember(id, punctScope, overrides) { mutableStateOf(overrides["down.$id"] ?: defDown) }
+    val tapText = draftOverrides["${QwertySwipeSymbols.BOTTOM_PUNCT_TAP}.$id"].orEmpty()
+    val upText = draftOverrides["${QwertySwipeSymbols.BOTTOM_PUNCT_UP}.$id"] ?: defUp
+    val downText = draftOverrides["${QwertySwipeSymbols.BOTTOM_PUNCT_DOWN}.$id"] ?: defDown
+    val rawAction = com.kingzcheung.xime.settings.NumberRowBindings.parseAction(
+        draftOverrides["${QwertySwipeSymbols.BOTTOM_PUNCT_TAP_ACTION}.$id"],
+    )
+    val currentTapAction = if (rawAction != com.kingzcheung.xime.settings.NumberRowAction.None) {
+        rawAction
+    } else {
+        com.kingzcheung.xime.settings.NumberRowAction.Text(tapText)
+    }
+    val customLabelInput = draftOverrides["${QwertySwipeSymbols.BOTTOM_PUNCT_TAP_LABEL}.$id"].orEmpty()
 
-    StudioSwitchRow(
-        if (isComma) "隐藏「，」逗号键" else "隐藏「。」句号键",
-        "隐藏后由空格键自动补宽；仍可在上方预览中点击恢复显示",
-        if (isComma) !commaEnabled else !periodEnabled,
-        searchAliases = if (isComma) listOf("空格两侧的标点", "空格左侧逗号键") else listOf("空格右侧句号键"),
-    ) { hidden ->
-        if (isComma) KeyboardInputPreferences.update(context) { copy(qwertyCommaKey = !hidden) }
-        else KeyboardInputPreferences.update(context) { copy(qwertyPeriodKey = !hidden) }
+    if (hideControl != null) {
+        hideControl()
+    } else {
+        StudioSwitchRow(
+            if (isComma) "隐藏「，」逗号键" else "隐藏「。」句号键",
+            "隐藏后由空格键自动补宽；仍可在上方预览中点击恢复显示",
+            if (isComma) !commaEnabled else !periodEnabled,
+            searchAliases = if (isComma) listOf("空格两侧的标点", "空格左侧逗号键") else listOf("空格右侧句号键"),
+        ) { hidden ->
+            if (isComma) KeyboardInputPreferences.update(context) { copy(qwertyCommaKey = !hidden) }
+            else KeyboardInputPreferences.update(context) { copy(qwertyPeriodKey = !hidden) }
+        }
     }
 
     ScrollableRowWithHint {
@@ -8958,25 +8918,79 @@ private fun BottomPunctuationKeyEditorPanel(
         }
     }
 
-    key("qwerty-punct-$id-${punctScope.prefTag}") {
-        OutlinedTextField(
-            value = tapText,
-            onValueChange = { tapText = it },
-            label = { Text("${punctScope.label}点按字符（留空为默认「$defTap」）") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+    key("qwerty-punct-$id-${punctScope.prefTag}-$draftResetTick") {
+        NumberRowActionSection(
+            title = "${punctScope.label}点按功能",
+            subtitle = "可输入字符，或绑定快捷功能、工具栏功能（含插件）与启动应用；点下方「保存此键」生效",
+            allowNone = false,
+            slotKey = "bottom-punct-$id-${punctScope.prefTag}-$draftResetTick",
+            currentAction = currentTapAction,
+            defaultText = defTap,
+            pluginToolbarOptions = pluginToolbarOptions,
+            onActionChange = { action ->
+                val normalized = if (action is com.kingzcheung.xime.settings.NumberRowAction.Text && action.text == defTap) {
+                    com.kingzcheung.xime.settings.NumberRowAction.Text("")
+                } else {
+                    action
+                }
+                draftOverrides = QwertySwipeSymbols.withBottomPunctuationTapAction(draftOverrides, id, normalized)
+            },
+            onPickApp = { showAppPicker = true },
+            onClearText = {
+                draftOverrides = QwertySwipeSymbols.withBottomPunctuationTapAction(
+                    draftOverrides, id, com.kingzcheung.xime.settings.NumberRowAction.Text(""),
+                )
+            },
         )
+        if (currentTapAction is com.kingzcheung.xime.settings.NumberRowAction.Text && tapText.isEmpty()) {
+            Text(
+                "留空将使用默认「$defTap」",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (currentTapAction is com.kingzcheung.xime.settings.NumberRowAction.KeyAction ||
+            currentTapAction is com.kingzcheung.xime.settings.NumberRowAction.ToolbarAction
+        ) {
+            val autoLabel = com.kingzcheung.xime.settings.NumberRowBindings.compactKeycapLabel(currentTapAction, defTap, null)
+            OutlinedTextField(
+                value = customLabelInput,
+                onValueChange = { raw ->
+                    val trimmed = raw.take(16)
+                    val labelKey = "${QwertySwipeSymbols.BOTTOM_PUNCT_TAP_LABEL}.$id"
+                    draftOverrides = if (trimmed.isBlank()) draftOverrides - labelKey else draftOverrides + (labelKey to trimmed)
+                },
+                label = {
+                    val hint = if (inputSettings.shortcutActionShowIcons) {
+                        "自定义键面文字（留空显示图标，填字则显示文字）"
+                    } else {
+                        "自定义键面文字（选填，留空显示「$autoLabel」）"
+                    }
+                    Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ShortcutActionShowIconsSwitchRow(context, inputSettings)
+        }
+        HorizontalDivider()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = upText,
-                onValueChange = { upText = it },
+                onValueChange = { value ->
+                    val upKey = "${QwertySwipeSymbols.BOTTOM_PUNCT_UP}.$id"
+                    draftOverrides = if (value == defUp) draftOverrides - upKey else draftOverrides + (upKey to value)
+                },
                 label = { Text("上方滑动") },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )
             OutlinedTextField(
                 value = downText,
-                onValueChange = { downText = it },
+                onValueChange = { value ->
+                    val downKey = "${QwertySwipeSymbols.BOTTOM_PUNCT_DOWN}.$id"
+                    draftOverrides = if (value == defDown) draftOverrides - downKey else draftOverrides + (downKey to value)
+                },
                 label = { Text("下方滑动") },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
@@ -8987,12 +9001,16 @@ private fun BottomPunctuationKeyEditorPanel(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = {
             val targetScope = punctScope
-            val next = overrides.toMutableMap()
-            if (tapText.isEmpty()) next.remove("tap.$id") else next["tap.$id"] = tapText
-            if (upText == defUp) next.remove("up.$id") else next["up.$id"] = upText
-            if (downText == defDown) next.remove("down.$id") else next["down.$id"] = downText
+            val next = draftOverrides.toMutableMap()
+            val tapKey = "${QwertySwipeSymbols.BOTTOM_PUNCT_TAP}.$id"
+            val upKey = "${QwertySwipeSymbols.BOTTOM_PUNCT_UP}.$id"
+            val downKey = "${QwertySwipeSymbols.BOTTOM_PUNCT_DOWN}.$id"
+            if (next[tapKey].isNullOrEmpty() || next[tapKey] == defTap) next.remove(tapKey)
+            if (next[upKey] == defUp) next.remove(upKey)
+            if (next[downKey] == defDown) next.remove(downKey)
             val frozenNext = next.toMap()
             overrides = frozenNext
+            draftOverrides = frozenNext
             if (targetScope == defaultScope) onActiveScopeUpdated(frozenNext)
             scope.launch {
                 val res = runCatching {
@@ -9012,8 +9030,10 @@ private fun BottomPunctuationKeyEditorPanel(
         }) { Text("保存此键") }
         TextButton(onClick = {
             val targetScope = punctScope
-            val frozenNext = overrides - setOf("tap.$id", "up.$id", "down.$id")
+            val frozenNext = overrides - QwertySwipeSymbols.bottomPunctuationKeyIds(id)
             overrides = frozenNext
+            draftOverrides = frozenNext
+            draftResetTick++
             if (targetScope == defaultScope) onActiveScopeUpdated(frozenNext)
             scope.launch {
                 val res = runCatching {
@@ -9031,5 +9051,17 @@ private fun BottomPunctuationKeyEditorPanel(
                 )
             }
         }) { Text("恢复默认") }
+    }
+
+    if (showAppPicker) {
+        LaunchableAppPickerDialog(
+            context = context,
+            onDismiss = { showAppPicker = false },
+            onSelect = { app ->
+                val action = com.kingzcheung.xime.settings.NumberRowAction.LaunchApp(app.packageName, app.label)
+                draftOverrides = QwertySwipeSymbols.withBottomPunctuationTapAction(draftOverrides, id, action)
+                showAppPicker = false
+            },
+        )
     }
 }

@@ -2265,25 +2265,22 @@ object KeysConfigHelper {
      *  键 id 为键面标签：一、丨、丿、丶、乛、*、分词、，、。 */
     fun getStrokeKeyGesture(key: String): KeyGestureConfig? = _snapshot.strokeGestureConfigs[key]
 
-    internal fun bottomPunctuationCustom(key: String, english: Boolean, japanese: Boolean = false): Pair<String?, String?> {
+    internal fun bottomPunctuationMap(english: Boolean, japanese: Boolean = false): Map<String, String> {
         val snap = _snapshot
-        val map = when {
+        return when {
             english -> snap.bottomPunctuationEn
             japanese -> snap.bottomPunctuationJa
             else -> snap.bottomPunctuationZh
         }
+    }
+
+    internal fun bottomPunctuationCustom(key: String, english: Boolean, japanese: Boolean = false): Pair<String?, String?> {
+        val map = bottomPunctuationMap(english, japanese)
         return map["up.$key"] to map["down.$key"]
     }
 
-    internal fun bottomPunctuationTap(key: String, english: Boolean, japanese: Boolean = false): String? {
-        val snap = _snapshot
-        val map = when {
-            english -> snap.bottomPunctuationEn
-            japanese -> snap.bottomPunctuationJa
-            else -> snap.bottomPunctuationZh
-        }
-        return map["tap.$key"]
-    }
+    internal fun bottomPunctuationTap(key: String, english: Boolean, japanese: Boolean = false): String? =
+        bottomPunctuationMap(english, japanese)["tap.$key"]
 
     internal fun qwertySymbolEditorValues(context: Context, english: Boolean,
         variant: CornerVariant = cornerVariant): Map<String, String> {

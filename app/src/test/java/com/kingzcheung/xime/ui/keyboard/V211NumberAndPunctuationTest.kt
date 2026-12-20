@@ -312,4 +312,60 @@ class V211NumberAndPunctuationTest {
         val decodedClamped = KeyCustomStyleStore.decode("""{"enabled":true,"typography":{"kOffY":18.4}}""")
         assertEquals(12f, decodedClamped.typography.keyTextOffsetYDp)
     }
+
+    @Test
+    fun bottomPunctuationCustomTapActionRoundTripsAndResetsCleanly() {
+        val comma = QwertySwipeSymbols.COMMA_KEY
+        val base = mapOf("up.$comma" to "。", "down.$comma" to "；", "tap.$comma" to "，")
+
+        val withKey = QwertySwipeSymbols.withBottomPunctuationTapAction(
+            base,
+            comma,
+            com.kingzcheung.xime.settings.NumberRowAction.KeyAction("paste"),
+        ) + ("${QwertySwipeSymbols.BOTTOM_PUNCT_TAP_LABEL}.$comma" to "粘")
+        assertTrue(QwertySwipeSymbols.hasBottomPunctuationActionOverride(comma, withKey))
+        assertEquals(
+            com.kingzcheung.xime.settings.NumberRowAction.KeyAction("paste"),
+            QwertySwipeSymbols.resolvedBottomPunctuationTapAction(comma, "，", withKey),
+        )
+        assertEquals("粘", QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(comma, "，", withKey))
+        // 保持同一动作时保留自定义短标签。
+        val sameKey = QwertySwipeSymbols.withBottomPunctuationTapAction(
+            withKey,
+            comma,
+            com.kingzcheung.xime.settings.NumberRowAction.KeyAction("paste"),
+        )
+        assertEquals("粘", QwertySwipeSymbols.resolvedBottomPunctuationTapLabel(comma, sameKey))
+        // 切换为另一动作时自动清理旧短标签。
+        val switched = QwertySwipeSymbols.withBottomPunctuationTapAction(
+            sameKey,
+            comma,
+            com.kingzcheung.xime.settings.NumberRowAction.KeyAction("clipboard"),
+        )
+        assertNull(QwertySwipeSymbols.resolvedBottomPunctuationTapLabel(comma, switched))
+        assertEquals("展开/收起剪贴板", QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(comma, "，", switched))
+        // 启动应用始终清空自定义文字标签。
+        val app = QwertySwipeSymbols.withBottomPunctuationTapAction(
+            sameKey,
+            comma,
+            com.kingzcheung.xime.settings.NumberRowAction.LaunchApp("com.example.demo", "示例"),
+        )
+        assertNull(QwertySwipeSymbols.resolvedBottomPunctuationTapLabel(comma, app))
+        assertEquals("示例", QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(comma, "，", app))
+        // 切回文本时清除动作与短标签。
+        val backToText = QwertySwipeSymbols.withBottomPunctuationTapAction(
+            app,
+            comma,
+            com.kingzcheung.xime.settings.NumberRowAction.Text("、"),
+        )
+        assertFalse(QwertySwipeSymbols.hasBottomPunctuationActionOverride(comma, backToText))
+        assertEquals(
+            com.kingzcheung.xime.settings.NumberRowAction.Text("、"),
+            QwertySwipeSymbols.resolvedBottomPunctuationTapAction(comma, "，", backToText),
+        )
+        assertEquals("、", QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(comma, "，", backToText))
+        // 恢复默认会清掉全部 5 个字段。
+        val cleared = backToText - QwertySwipeSymbols.bottomPunctuationKeyIds(comma)
+        assertTrue(cleared.isEmpty())
+    }
 }

@@ -174,13 +174,7 @@ internal fun NumberRowSingleKeyPanel(
     val upSymbol = NumberRowBindings.resolvedUpSymbol(safeIndex, slotCfg)
     val downSymbol = NumberRowBindings.resolvedDownSymbol(slotCfg)
 
-    val pluginToolbarOptions = remember(context) {
-        ExtensionManager.getAllInstalledPlugins()
-            .filter { SettingsPreferences.isPluginEnabled(context, it.id) }
-            .flatMap { info ->
-                info.toolbarButtons.map { btn -> btn.id to btn.label.ifBlank { btn.id } }
-            }
-    }
+    val pluginToolbarOptions = rememberPluginToolbarOptions(context)
 
     var appPickerTarget by remember { mutableStateOf<String?>(null) }
 
@@ -420,9 +414,19 @@ internal fun NumberRowSingleKeyPanel(
     }
 }
 
+@Composable
+internal fun rememberPluginToolbarOptions(context: Context): List<Pair<String, String>> =
+    remember(context) {
+        ExtensionManager.getAllInstalledPlugins()
+            .filter { SettingsPreferences.isPluginEnabled(context, it.id) }
+            .flatMap { info ->
+                info.toolbarButtons.map { btn -> btn.id to btn.label.ifBlank { btn.id } }
+            }
+    }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NumberRowActionSection(
+internal fun NumberRowActionSection(
     title: String,
     subtitle: String,
     allowNone: Boolean,
@@ -432,6 +436,7 @@ private fun NumberRowActionSection(
     pluginToolbarOptions: List<Pair<String, String>>,
     onActionChange: (NumberRowAction) -> Unit,
     onPickApp: () -> Unit,
+    onClearText: (() -> Unit)? = null,
 ) {
     var selectedKind by remember(slotKey, currentAction.kind()) { mutableStateOf(currentAction.kind()) }
     val kinds = remember(allowNone) {
@@ -494,10 +499,10 @@ private fun NumberRowActionSection(
                     value = textInput,
                     onValueChange = { value ->
                         textInput = value
-                        if (value.isNotEmpty()) {
-                            onActionChange(NumberRowAction.Text(value))
-                        } else if (allowNone) {
-                            onActionChange(NumberRowAction.None)
+                        when {
+                            value.isNotEmpty() -> onActionChange(NumberRowAction.Text(value))
+                            onClearText != null -> onClearText()
+                            allowNone -> onActionChange(NumberRowAction.None)
                         }
                     },
                     label = { Text(if (allowNone) "长按输入的字符或短语" else "点按输入的字符或短语") },
@@ -587,7 +592,7 @@ private fun NumberRowActionSection(
 }
 
 @Composable
-private fun LaunchableAppPickerDialog(
+internal fun LaunchableAppPickerDialog(
     context: Context,
     onDismiss: () -> Unit,
     onSelect: (LaunchableAppInfo) -> Unit,

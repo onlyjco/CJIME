@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.drawable.toBitmap
 import com.kingzcheung.xime.keyboard.ToolbarButton
 import com.kingzcheung.xime.plugin.ExtensionManager
+import com.kingzcheung.xime.settings.NumberRowAction
 import com.kingzcheung.xime.settings.SettingsPreferences
 
 /**
@@ -102,4 +103,27 @@ internal fun rememberPluginToolbarIconBitmap(buttonId: String?): ImageBitmap? {
     val id = buttonId?.takeIf { it.isNotBlank() && ToolbarButton.fromId(it) == null } ?: return null
     val context = LocalContext.current
     return remember(id) { ShortcutActionIcons.loadPluginToolbarIcon(context, id) }
+}
+
+@Composable
+internal fun rememberShortcutActionIcons(
+    action: NumberRowAction,
+    allowIcon: Boolean,
+): Pair<ImageVector?, ImageBitmap?> {
+    val vectorIcon = when (action) {
+        is NumberRowAction.KeyAction -> if (allowIcon) ShortcutActionIcons.keyActionIcon(action.actionId) else null
+        is NumberRowAction.ToolbarAction -> if (allowIcon) ShortcutActionIcons.toolbarActionIcon(action.buttonId) else null
+        else -> null
+    }
+    val appBitmap = rememberAppIconBitmap((action as? NumberRowAction.LaunchApp)?.packageName)
+    val pluginBitmap = rememberPluginToolbarIconBitmap(
+        (action as? NumberRowAction.ToolbarAction)?.buttonId?.takeIf { allowIcon && vectorIcon == null },
+    )
+    val bitmapIcon = when (action) {
+        // 启动手机应用始终显示应用图标（图标读取失败时再回退文字）。
+        is NumberRowAction.LaunchApp -> appBitmap
+        is NumberRowAction.ToolbarAction -> pluginBitmap
+        else -> null
+    }
+    return vectorIcon to bitmapIcon
 }
