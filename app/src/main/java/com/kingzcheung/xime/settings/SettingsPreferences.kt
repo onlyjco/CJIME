@@ -188,6 +188,18 @@ object SettingsPreferences {
         getPrefs(context).edit().putBoolean(KEY_SPLIT_RIGHT_G, enabled).apply()
     }
 
+    const val KEY_T9_SPLIT_NUMBERS_RIGHT = "t9_split_numbers_right"
+
+    /**
+     * 宽屏固定中文九键分体：默认左半数字、右半九宫格字母；中缝对调按钮点一下换边并记住。
+     * true = 数字在右边。只影响分体九键，不单独占设置项。
+     */
+    fun isT9SplitNumbersRight(context: Context): Boolean = getPrefs(context).getBoolean(KEY_T9_SPLIT_NUMBERS_RIGHT, false)
+
+    fun setT9SplitNumbersRight(context: Context, right: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_T9_SPLIT_NUMBERS_RIGHT, right).apply()
+    }
+
     const val KEY_FILL_KEYBOARD_BLANK = "fill_keyboard_blank"
 
     /**

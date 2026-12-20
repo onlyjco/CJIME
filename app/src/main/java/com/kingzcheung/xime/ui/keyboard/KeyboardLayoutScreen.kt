@@ -248,29 +248,63 @@ fun KeyboardLayoutScreen(
 
             is KeyboardLayoutState.T9Pinyin -> {
                 if (t9Controller != null) {
-                    T9KeyboardLayout(
-                        onKeyPress = onKeyPress,
-                        callbacks = callbacks,
-                        uiState = uiState,
-                        t9Controller = t9Controller,
-                        candidateState = candidateState,
-                        keyBackgroundColor = keyBgColor,
-                        keyTextColor = keyTextColor,
-                        specialKeyBackgroundColor = specialKeyBgColor,
-                        bubbleBackgroundColor = themeSpecialKeyColor,
-                        accentColor = accentColor,
-                        keyboardBackgroundColor = keyboardBgColor,
-                        shadowEnabled = shadowEnabled,
-                        shadowElevation = kbShadow.elevation.dp,
-                        shadowShapeRadius = kbShadow.shapeRadius.dp,
-                        keyCornerRadius = kbKey.cornerRadius.dp,
-                        keySpacingX = kbKey.spacingFor("t9").first?.dp,
-                        keySpacingY = kbKey.spacingFor("t9").second?.dp,
+                    val t9Spacing = kbKey.spacingFor("t9")
+                    // 宽屏（≥ 600dp）固定中文九键分体：左数字、右九宫格字母，中缝按钮一键左右对调并记住。
+                    T9SplitKeyboard(
+                        enabled = LocalKeyboardInputPreferences.current.splitKeyboardEnabled && !uiState.isFloatingMode,
                         modifier = modifier,
-                        onKeyPressDown = callbacks.onKeyPressDown,
-                        isFloatingMode = uiState.isFloatingMode,
-                        specialKeyTextColor = specialKeyTextColor,
-                        onGestureAction = onGestureAction,
+                        controller = t9Controller,
+                        callbacks = callbacks,
+                        onKeyPress = onKeyPress,
+                        swapButtonColor = specialKeyBgColor,
+                        swapIconColor = specialKeyTextColor,
+                        numbers = { numberModifier, numberKeyPress ->
+                            NumberKeyboardLayout(
+                                onKeyPress = numberKeyPress,
+                                keyBackgroundColor = keyBgColor,
+                                keyTextColor = keyTextColor,
+                                specialKeyBackgroundColor = specialKeyBgColor,
+                                bubbleBackgroundColor = themeSpecialKeyColor,
+                                keyboardBackgroundColor = keyboardBgColor,
+                                shadowEnabled = shadowEnabled,
+                                shadowElevation = kbShadow.elevation.dp,
+                                shadowShapeRadius = kbShadow.shapeRadius.dp,
+                                keyCornerRadius = kbKey.cornerRadius.dp,
+                                keySpacingX = t9Spacing.first?.dp,
+                                keySpacingY = t9Spacing.second?.dp,
+                                modifier = numberModifier,
+                                onKeyPressDown = callbacks.onKeyPressDown,
+                                isFloatingMode = false,
+                                specialKeyTextColor = specialKeyTextColor,
+                                enterKeyText = uiState.enterKeyText,
+                            )
+                        },
+                        t9 = { t9Modifier ->
+                            T9KeyboardLayout(
+                                onKeyPress = onKeyPress,
+                                callbacks = callbacks,
+                                uiState = uiState,
+                                t9Controller = t9Controller,
+                                candidateState = candidateState,
+                                keyBackgroundColor = keyBgColor,
+                                keyTextColor = keyTextColor,
+                                specialKeyBackgroundColor = specialKeyBgColor,
+                                bubbleBackgroundColor = themeSpecialKeyColor,
+                                accentColor = accentColor,
+                                keyboardBackgroundColor = keyboardBgColor,
+                                shadowEnabled = shadowEnabled,
+                                shadowElevation = kbShadow.elevation.dp,
+                                shadowShapeRadius = kbShadow.shapeRadius.dp,
+                                keyCornerRadius = kbKey.cornerRadius.dp,
+                                keySpacingX = t9Spacing.first?.dp,
+                                keySpacingY = t9Spacing.second?.dp,
+                                modifier = t9Modifier,
+                                onKeyPressDown = callbacks.onKeyPressDown,
+                                isFloatingMode = uiState.isFloatingMode,
+                                specialKeyTextColor = specialKeyTextColor,
+                                onGestureAction = onGestureAction,
+                            )
+                        },
                     )
                 }
             }

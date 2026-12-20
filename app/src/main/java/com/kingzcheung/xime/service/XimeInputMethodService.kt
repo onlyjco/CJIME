@@ -914,6 +914,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         SettingsPreferences.isSplitKeyboardShown(this) &&
             com.kingzcheung.xime.ui.keyboard.supportsSplitKeyboard(state.currentSchemaId, state.isAsciiMode)
 
+    /** 分体且键盘撑满整屏宽（26/14 键两半，以及固定中文九键的数字|九宫格两半）：不覆盖存着的非分体宽度。 */
+    internal fun splitFullWidthActive(state: InputUIState, floating: Boolean = state.isFloatingMode): Boolean =
+        SettingsPreferences.isSplitKeyboardShown(this) &&
+            com.kingzcheung.xime.ui.keyboard.splitsFullWidth(state.currentSchemaId, state.isAsciiMode, floating)
+
     private fun updateGlassOpacity(opacity: Float) {
         if (glassOpacity == opacity) return
         glassOpacity = opacity
@@ -3843,7 +3848,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                      isSplitKeyboard = SettingsPreferences.isSplitKeyboardShown(this@XimeInputMethodService),
                                      // 始终传入回调：当前方案不支持分体时由覆盖层禁用按钮，
                                      // 而不是让按钮整个消失（用户无法判断是禁用还是坏了）。
-                                     splitKeyboardSupported = com.kingzcheung.xime.ui.keyboard.supportsSplitKeyboard(state.currentSchemaId, state.isAsciiMode) &&
+                                     splitKeyboardSupported = com.kingzcheung.xime.ui.keyboard.splitsFullWidth(state.currentSchemaId, state.isAsciiMode, state.isFloatingMode) &&
                                          com.kingzcheung.xime.ui.keyboard.SplitKeyboardGeometry.fitsScreen(resources.configuration.screenWidthDp),
                                      onSplitKeyboardChange = { enabled -> SettingsPreferences.setSplitKeyboardEnabled(this@XimeInputMethodService, enabled) },
                                      onPositionDrag = { dx, dy -> callbacks.onFloatingKeyboardDrag?.invoke(dx, dy) },
@@ -3868,7 +3873,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                    onGeometryChange = { geometry ->
                                        // 悬浮矩形拖动：一次写入宽度/高度/水平偏移/底边偏移，四个值同源。
                                        // 分体两半总是贴边占满宽度，不覆盖非分体时保存的宽度和水平位置。
-                                       val split = splitKeyboardActive(uiState.value)
+                                       val split = splitFullWidthActive(uiState.value)
                                        if (uiState.value.isFloatingMode) uiState.value = uiState.value.copy(
                                            resizePreviewWidthDp = if (split) uiState.value.resizePreviewWidthDp else geometry.widthDp,
                                            resizePreviewHeightDp = geometry.heightDp,
@@ -4284,8 +4289,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 maximumHeightDp = maximumHeight,
                 preferredHeightDp = requestedHeight.takeIf { !floating && !landscape }),
         )
-        // 分体两半贴住左右边：宽度占满、无水平偏移；保存的非分体宽度不受影响。
-        return if (split) protected.copy(width = availableWidthDp, offsetX = 0) else protected
+        // 分体两半贴住左右边：宽度占满、无水平偏移；保存的非分体宽度不受影响（固定中文九键分体同理，高度仍按九键保护）。
+        return if (split || splitFullWidthActive(state, floating)) protected.copy(width = availableWidthDp, offsetX = 0) else protected
     }
 
     /** Both the restore operation and its preview resolve the saved fixed geometry here. */

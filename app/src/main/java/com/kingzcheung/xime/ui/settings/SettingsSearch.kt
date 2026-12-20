@@ -248,7 +248,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("输入成对符号", gestures, gesturePage, "成对 配对 括号 引号 书名号 自动补全 闭合 光标中间"),
         SettingsSearchEntry("选完符号自动返回", gestures, gesturePage, "符号页 符号面板 自动返回 回到打字 回到键盘 选完 点完 退出符号 锁定符号"),
         SettingsSearchEntry("回车发送", gestures, gesturePage, "回车 发送 换行 enter 回车键发送消息 微信 QQ 直接发送 Ctrl+回车"),
-        SettingsSearchEntry("分体键盘", kbSizePath, kbSize, "分体 分离 拆分 平板 两手 双手 间距"),
+        SettingsSearchEntry("分体键盘", kbSizePath, kbSize, "分体 分离 拆分 平板 两手 双手 间距 九键 数字"),
         SettingsSearchEntry("右半边也放 G 键", kbSizePath, kbSize, "分体 右边 右手 G键 g 重复 两个G 双G 中排 对齐", section = "分体键盘"),
         SettingsSearchEntry("填满留空处", kbSizePath, kbSize, "一体 一体式 镂空 中缝 两侧 空白 留空 透明 遮住 背景 连起来 分体"),
         SettingsSearchEntry("加宽按键", kbSizePath, kbSize, "按键宽度 键宽 宽键 按键间距 键间距 间隙 缝 留白 边距 误触 按错 手机"),

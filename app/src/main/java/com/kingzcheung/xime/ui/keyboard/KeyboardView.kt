@@ -5165,8 +5165,10 @@ private fun KeyboardResizeHostSection(
     resizeDraggingState: androidx.compose.runtime.MutableState<Boolean>,
     controls: @Composable () -> Unit,
 ) {
+    // 调节框按分体画（外侧贴边、拖中缝）：26/14 键和固定中文九键都是；比例上下限和正方形吸附仍只给 26/14 键算。
     val splitActive = inputPreferences.splitKeyboardEnabled &&
-        supportsSplitKeyboard(state.currentSchemaId, state.isAsciiMode)
+        splitsFullWidth(state.currentSchemaId, state.isAsciiMode, state.isFloatingMode)
+    val letterSplit = splitActive && supportsSplitKeyboard(state.currentSchemaId, state.isAsciiMode)
     val splitLandscape = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
     val splitContext = LocalContext.current
     val splitPitchDp = rememberCalibratedKeyPitchDp()
@@ -5194,9 +5196,9 @@ private fun KeyboardResizeHostSection(
         initialBottomPaddingDp = initialPadding,
         bottomKeyClearance = floatingBottomClearance,
         density = resizeControlDensity,
-        aspectLimits = KeyboardAspectLimits.forLayout(state.inputProfile.layout.kind, splitActive, splitGapFraction),
+        aspectLimits = KeyboardAspectLimits.forLayout(state.inputProfile.layout.kind, letterSplit, splitGapFraction),
         squareSnap = KeyboardSquareSnap.forLayout(
-            state.inputProfile.layout.kind, splitActive, splitGapFraction,
+            state.inputProfile.layout.kind, letterSplit, splitGapFraction,
             inputPreferences.wideKeys,
             numberRow = numberRowShown(
                 inputPreferences.numberRow,

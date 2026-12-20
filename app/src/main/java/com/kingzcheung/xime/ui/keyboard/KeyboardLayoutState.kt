@@ -123,7 +123,14 @@ fun isStrokeSchema(schemaId: String): Boolean =
 fun isHandwritingSchema(schemaId: String): Boolean =
     InputProfiles.current(schemaId).layout.kind == LayoutKind.HANDWRITING
 
-/** 分体只适用于26键，不能把14键、九键、手写、日语九键或蜂窝布局拆开。 */
+/**
+ * 分体时键盘撑满整屏宽、两半各贴一边：26/14 键（[supportsSplitKeyboard]），以及固定（非悬浮）的中文九键
+ * （拆成数字与九宫格字母两半，[T9SplitKeyboard]）。悬浮九键不分体，不算。
+ */
+internal fun splitsFullWidth(schemaId: String, asciiMode: Boolean, floating: Boolean): Boolean =
+    supportsSplitKeyboard(schemaId, asciiMode) || (!floating && !asciiMode && isT9Schema(schemaId))
+
+/** 26/14 键中线分体（不含九键双半、手写、日语九键或蜂窝布局）。 */
 internal fun supportsSplitKeyboard(schemaId: String, asciiMode: Boolean): Boolean =
     InputProfiles.current(schemaId, asciiMode).layout.let {
         (it.kind == LayoutKind.ALPHABETIC || it == com.kingzcheung.xime.settings.InputLayout.MERGED14) &&

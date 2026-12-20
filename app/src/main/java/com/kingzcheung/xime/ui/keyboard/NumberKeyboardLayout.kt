@@ -331,12 +331,14 @@ private fun NumberRows(
             }
         }
         Row(Modifier.fillMaxWidth().weight(1f)) {
-            // 数字键盘左下角默认依次放「中文/返回」和「!@#」符号键；开启互换开关后对调为「!@#」和「中文/返回」。
-            val modeSlots = if (inputPrefs.numberKeyboardSwapSymbolReturn) {
-                listOf(1, 2)
-            } else {
-                listOf(2, 1)
+            // 分体九键只留「!@#」符号键（「返回」回九键没用，九键就在旁边那半），0 补上它的宽度。
+            val t9SplitHalf = LocalT9SplitHalf.current
+            val modeSlots = when {
+                t9SplitHalf -> listOf(1)
+                inputPrefs.numberKeyboardSwapSymbolReturn -> listOf(1, 2)
+                else -> listOf(2, 1)
             }
+            val zeroWeight = if (t9SplitHalf) weights.zero + weights.bottomMode2 else weights.zero
             modeSlots.forEachIndexed { idx, slot ->
                 val modeWeight = if (idx == 0) weights.bottomMode1 else weights.bottomMode2
                 KeyboardModeKey(slot = slot, page = KeyboardInputPage.NUMBERS,
@@ -347,7 +349,7 @@ private fun NumberRows(
             }
             KeyButton(text = "0", onClick = { onKeyPress("0") },
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                modifier = Modifier.weight(weights.zero * customKeyStyle.widthScaleFor("0")).testTag("number-zero"), onPress = { onKeyPressDown?.invoke("0") },
+                modifier = Modifier.weight(zeroWeight * customKeyStyle.widthScaleFor("0")).testTag("number-zero"), onPress = { onKeyPressDown?.invoke("0") },
                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                 shadowShapeRadius = shadowShapeRadius, fontSize = keyFontSize)
             if (swapSpaceDot) {

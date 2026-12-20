@@ -927,7 +927,7 @@ internal fun FrameAndSizePanel(
     StudioSwitchRow("加宽按键", "缩小左右边距和横向键缝，键帽更宽", inputSettings.wideKeys) {
         SettingsPreferences.setWideKeysEnabled(context, it)
     }
-    StudioSwitchRow("分体键盘", "键盘左右分栏排布（适合大屏或双手）", inputSettings.splitKeyboardEnabled) {
+    StudioSwitchRow("分体键盘", "26/14 键左右分栏，固定中文九键拆分为数字与九宫格两半（屏宽 ≥ 600dp）", inputSettings.splitKeyboardEnabled) {
         SettingsPreferences.setSplitKeyboardEnabled(context, it)
     }
     if (inputSettings.splitKeyboardEnabled) {

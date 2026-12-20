@@ -140,23 +140,7 @@ fun T9KeyboardLayout(
 
     val strokeBackspace by rememberUpdatedState(LocalStrokeFilterBackspace.current)
     fun handleDelete() {
-        if (callbacks.onPreeditKeyInput?.invoke("delete") == true) return
-        if (strokeBackspace?.invoke() == true) return
-        // onDeleted 在后台队列中处理（flush 不阻塞 UI），结果通过回调返回（Main 线程）。
-        controller.onDeleted { result ->
-            when (result) {
-                T9InputController.DeleteResult.UNDO_COMMIT -> {
-                    controller.clearRimeAndResend()
-                }
-
-                T9InputController.DeleteResult.NOT_CONSUMED -> {
-                    onKeyPress("delete")
-                }
-
-                T9InputController.DeleteResult.DELETED, T9InputController.DeleteResult.UNDO_CHOICE -> {
-                }
-            }
-        }
+        t9Delete(controller, callbacks, onKeyPress, strokeBackspace)
     }
 
     T9KeyboardSwipeOverlay(
@@ -188,6 +172,27 @@ fun T9KeyboardLayout(
     }
 }
 
+
+/**
+ * 九键统一删除逻辑（含句子/编码拦截、笔画筛选退格及后台队列删码）。
+ * 分体九键时数字半边的删除键也走这里，打着拼音时删的是拼音。
+ */
+internal fun t9Delete(
+    controller: T9InputController,
+    callbacks: KeyboardCallbacks,
+    onKeyPress: (String) -> Unit,
+    strokeBackspace: (() -> Boolean)? = null,
+) {
+    if (callbacks.onPreeditKeyInput?.invoke("delete") == true) return
+    if (strokeBackspace?.invoke() == true) return
+    controller.onDeleted { result ->
+        when (result) {
+            T9InputController.DeleteResult.UNDO_COMMIT -> controller.clearRimeAndResend()
+            T9InputController.DeleteResult.NOT_CONSUMED -> onKeyPress("delete")
+            T9InputController.DeleteResult.DELETED, T9InputController.DeleteResult.UNDO_CHOICE -> Unit
+        }
+    }
+}
 
 // ─── 滑动气泡覆盖层（隔离 swipeState 作用域，避免全键盘重组） ────────
 
@@ -695,7 +700,8 @@ private fun T9LeftRailColumn(
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
         val railBorderless = railUnifiedOverlayImage == null && railSkinImage == null && railSkinBg != null && railSkinBg.alpha < 0.05f
-        val hasBottomModeKey = !symbolHidden || numberInLeftRail
+        val showLeftNumber = numberInLeftRail && !LocalT9SplitHalf.current
+        val hasBottomModeKey = !symbolHidden || showLeftNumber
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxHeight()
@@ -814,7 +820,7 @@ private fun T9LeftRailColumn(
                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                 ctrlTargets = ctrlTargets, onCtrlShortcut = onCtrlShortcut,
             )
-        } else if (numberInLeftRail) {
+        } else if (showLeftNumber) {
             KeyboardModeKey(
                 slot = 2, onKeyPress = onKeyPress,
                 backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
@@ -854,7 +860,7 @@ private fun T9DigitGridColumn(
     onCtrlShortcut: ((Char) -> Unit)?,
 ) {
     val t9CustomKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
-    val showBottomNumber = !numberHidden && !numberInLeftRail
+    val showBottomNumber = !LocalT9SplitHalf.current && !numberHidden && !numberInLeftRail
     val t9LanguageHidden = t9CustomKeyStyle.isKeyHidden("language")
 
     // ── 第2列：数字键区 ──

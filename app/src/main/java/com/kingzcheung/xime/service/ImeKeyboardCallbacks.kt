@@ -426,7 +426,7 @@ internal fun rememberImeKeyboardCallbacks(
                 val currentWidth = currentSize.width
                 // 分体时显示的是贴边占满的宽度，不是存着的非分体宽度：进调节时不拿它当起点，
                 // 否则确认（或在调节里关掉分体）会把窄键盘存成整屏宽（11-05 平板）。
-                val splitShown = service.splitKeyboardActive(s)
+                val splitShown = service.splitFullWidthActive(s)
                 // 悬浮模式容器本身就是全屏，立刻关闭菜单；固定模式保留菜单直到全屏高度就绪的那一帧，
                 // 由 KeyboardView 与 KeyboardResizeOverlay 同帧原子切换（菜单消失 = 遮罩/边框/确认框出现）。
                 if (s.isFloatingMode) {
