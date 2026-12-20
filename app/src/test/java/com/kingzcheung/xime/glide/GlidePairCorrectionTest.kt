@@ -156,4 +156,28 @@ class GlidePairCorrectionTest {
             assertEquals(display[target] ?: target, plan.word)
         }
     }
+
+    @Test fun distantLookalikesAreFilteredFromGlideAlternatives() {
+        val cleanLike = trace("like".map(::center), Random(5)).let { (xs, ys) -> decoder.decode(xs, ys) }
+        val plan = planGlideCommit(cleanLike, { it }, null, "i", lm, contractions)
+        assertEquals("like", plan.word)
+        for (noise in listOf("luke", "lee", "le", "lille", "lyle")) {
+            assertTrue("unexpected noisy alternative $noise in ${plan.alternatives}", noise !in plan.alternatives)
+        }
+        val were = planGlideCommit(glide("were", Random(3)), { it }, null, "you", lm, contractions)
+        assertEquals("we're", were.alternatives.first())
+    }
+
+    @Test fun addedInflectionsHaveCalibratedUnigramsAndWinCleanly() {
+        assertTrue("gliding lmCost=${lm.cost("gliding")}", lm.cost("gliding") < 15f)
+        assertTrue("swamped lmCost=${lm.cost("swamped")}", lm.cost("swamped") < 16f)
+        assertTrue("glide lmCost=${lm.cost("glide")}", lm.cost("glide") < 15f)
+        val random = Random(17)
+        for (target in listOf("gliding", "swamped", "glide")) {
+            val hits = List(5) { glide(target, random, noise = 15f) }.count { cands ->
+                planGlideCommit(cands, { it }, null, null, lm, contractions).word == target
+            }
+            assertEquals("$target should win all 5 noisy traces", 5, hits)
+        }
+    }
 }

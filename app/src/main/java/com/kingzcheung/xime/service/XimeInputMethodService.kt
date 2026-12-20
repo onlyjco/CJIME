@@ -5724,7 +5724,13 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         val current = candidateState.value
         if (!current.isComposing && current.inputText.isEmpty() &&
             (predictionManager.hasPendingPrediction || current.associationCandidates.isNotEmpty() || current.pendingEnglishText.isNotEmpty())) {
-            val before = runCatching { currentInputConnection?.getTextBeforeCursor(maxOf(25, current.pendingEnglishText.length), 0)?.toString() }.getOrNull()
+            val queryLen = maxOf(25, current.pendingEnglishText.length)
+            // 英文滑行实时预览会临时写入 composing 预览文本；此时比较预览前的真实上下文，
+            // 避免把刚打完的待转大写词（如 i）或上一笔滑行词误判为“上下文已变化”而清空。
+            val before = runCatching {
+                glideInputPreview.textBeforePreview(queryLen)
+                    ?: currentInputConnection?.getTextBeforeCursor(queryLen, 0)?.toString()
+            }.getOrNull()
             // 光标前明明有字却读回空串：宿主读不了光标前文字，不当作文字变了（否则刚出的联想马上被清掉）。
             val unreadable = before != null && before.isEmpty() && newSelStart > 0
             val contextChanged = before != null && !unreadable && if (current.pendingEnglishText.isNotEmpty()) {
@@ -5749,9 +5755,13 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 candidateState.value = current.copy(
                     associationCandidates = emptyList(),
                     pendingEnglishText = "",
+                    glidedWord = "",
                     englishFirstCompletionPending = false,
                     englishCompletionUpdating = false,
                     englishNextWordsPending = false,
+                    englishAutoCorrectionWord = null,
+                    englishCorrectionWords = emptySet(),
+                    englishPins = emptyList(),
                 )
                 keyRouter.resetHardwareCandidateSelection()
             }
@@ -6698,6 +6708,16 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     internal fun isGlidePreviewHeld(token: Long): Boolean = token == glidePreviewSequence
+
+    internal fun noteAtomicGlideCommit(delivered: String) {
+        if (inlineComposition.text != null) inlineComposition.ended()
+        if (isSecretEditor()) return
+        pluginEvents.onTextCommitted(delivered, isPaste = false)
+        typingStatsSource().let { source ->
+            com.kingzcheung.xime.stats.TypingStats.onCommit(delivered, isPaste = false, source, softKeyboard = !hasHardwareKeyboard,
+                combo = typingStatsCombo(source, !hasHardwareKeyboard))
+        }
+    }
 
     internal fun finishGlidePreview(token: Long, keepComposition: Boolean) {
         if (token != glidePreviewSequence) return

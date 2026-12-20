@@ -73,6 +73,26 @@ class GlideDecoderTest {
         assertTrue(decoder.decode(xs, ys).isEmpty())
     }
 
+    @Test fun englishSoftEndpointRescuesEndOvershootWithoutChangingDefaultHardCutoff() {
+        val (baseXs, baseYs) = trace("hello", jitter = 0f)
+        // 把终点向上外拉 1.2 个键宽（超出默认 1.0 硬阈值，落在英文软端点 1.35 内，且不误落到邻键 help 的 p 上）。
+        val overshootYs = baseYs.copyOf().apply { this[lastIndex] = this[lastIndex] - 1.2f * unit }
+        assertTrue("默认硬截断仍应过滤终点超 1.0 的轨迹", decoder.decode(baseXs, overshootYs).none { it.word == "hello" })
+
+        val softDecoder = GlideDecoder(
+            GlideLexicon.keyboard(keys),
+            words,
+            softStartEndpoint = GlideDecoder.ENGLISH_SOFT_START_ENDPOINT,
+            softEndEndpoint = GlideDecoder.ENGLISH_SOFT_END_ENDPOINT,
+            endpointExcessPenalty = GlideDecoder.ENGLISH_ENDPOINT_EXCESS_PENALTY,
+        )
+        assertEquals("hello", softDecoder.decode(baseXs, overshootYs).firstOrNull()?.word)
+        assertEquals(softDecoder.decode(baseXs, overshootYs, limit = 100_000).take(6), softDecoder.decode(baseXs, overshootYs))
+
+        val tooFarYs = baseYs.copyOf().apply { this[lastIndex] = this[lastIndex] - 1.6f * unit }
+        assertTrue("超过软端点 1.35 仍应截断", softDecoder.decode(baseXs, tooFarYs).none { it.word == "hello" })
+    }
+
     @Test fun shortVerticalFlickIsNotClaimed() {
         val (fx, fy) = center('f')
         val (rx, ry) = center('r')

@@ -44,12 +44,21 @@ fun planGlideCommit(
         val word = shown(best.word, case)
         val pairs = LinkedHashSet<String>()
         offer(best.word, case)?.let { pairs += "$head $it" }
-        choices.drop(1).forEach { pairs += "${shown(it.previous!!, previous.case)} ${shown(it.word, case)}" }
+        choices.drop(1)
+            .filter { it.cost - best.cost <= MAX_ALTERNATIVE_COST_DELTA }
+            .forEach { pairs += "${shown(it.previous!!, previous.case)} ${shown(it.word, case)}" }
         pairs -= "$head $word"
         return GlideCommitPlan(head.takeIf { it != previous.text }, word, pairs.take(MAX_ALTERNATIVES), pair = true)
     }
-    val ranked = if (lm == null) candidates.map { it.word }
-        else rankGlideChoices(lm, before, null, candidates, extraCost).map { it.word } + candidates.drop(PAIR_TOP).map { it.word }
+    // 备选词只保留与首选代价差在阈值内的近竞争词，不再把高代差冷门词硬凑满候选栏。
+    val ranked: List<String> = if (lm == null) {
+        val bestShape = candidates.first().shape
+        candidates.filter { (it.shape - bestShape) * SHAPE_SCALE <= MAX_ALTERNATIVE_COST_DELTA }.map { it.word }
+    } else {
+        val choices = rankGlideChoices(lm, before, null, candidates, extraCost)
+        val best = choices.first()
+        choices.filter { it.cost - best.cost <= MAX_ALTERNATIVE_COST_DELTA }.map { it.word }
+    }
     val word = shown(ranked.first(), case)
     val alternatives = LinkedHashSet<String>()
     offer(ranked.first(), case)?.let(alternatives::add)
@@ -64,3 +73,5 @@ fun glideContextWord(textBefore: String): String? =
         ?.replace("'", "")?.replace("’", "")?.lowercase()
 
 private const val MAX_ALTERNATIVES = 5
+/** 备选词相对首选的最大允许代价差（nat）：10k 真实滑行实测 avgAlts 3.90→1.19、ctxT3 85.87%→85.65%。 */
+private const val MAX_ALTERNATIVE_COST_DELTA = 7.0f

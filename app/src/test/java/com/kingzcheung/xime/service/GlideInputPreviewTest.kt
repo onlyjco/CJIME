@@ -9,8 +9,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -109,6 +111,63 @@ class GlideInputPreviewTest {
         assertEquals(1, cleared)
         verify(ic).setComposingText("hel", 1)
         verify(ic).setComposingText("hello", 1)
+    }
+
+    @Test fun commitReplacingPrefixReplacesPrefixAndPreviewWithoutClearing() {
+        val ic = mock<InputConnection>()
+        var buffer = "I don't know i"
+        var composingStart = -1
+        var composingEnd = -1
+        whenever(ic.getSelectedText(0)).thenReturn("")
+        whenever(ic.setComposingText(any(), eq(1))).thenAnswer { inv ->
+            val shown = inv.getArgument<CharSequence>(0).toString()
+            if (composingStart >= 0 && composingEnd >= composingStart) {
+                buffer = buffer.replaceRange(composingStart, composingEnd, shown)
+                composingEnd = composingStart + shown.length
+            } else {
+                composingStart = buffer.length
+                buffer += shown
+                composingEnd = buffer.length
+            }
+            true
+        }
+        whenever(ic.getSurroundingText(any(), any(), any())).thenAnswer {
+            android.view.inputmethod.SurroundingText(buffer, buffer.length, buffer.length, 0)
+        }
+        whenever(ic.setComposingRegion(any(), any())).thenAnswer { inv ->
+            composingStart = inv.getArgument(0)
+            composingEnd = inv.getArgument(1)
+            true
+        }
+        whenever(ic.replaceText(any(), any(), any(), eq(1), anyOrNull())).thenAnswer { inv ->
+            val s = inv.getArgument<Int>(0)
+            val e = inv.getArgument<Int>(1)
+            val t = inv.getArgument<CharSequence>(2).toString()
+            buffer = buffer.replaceRange(s, e, t)
+            composingStart = -1; composingEnd = -1
+            true
+        }
+        whenever(ic.commitText(any(), eq(1))).thenAnswer { inv ->
+            val t = inv.getArgument<CharSequence>(0).toString()
+            if (composingStart >= 0 && composingEnd >= composingStart) {
+                buffer = buffer.replaceRange(composingStart, composingEnd, t)
+                composingStart = -1; composingEnd = -1
+            } else {
+                buffer += t
+            }
+            true
+        }
+        var current: String? = null
+        var cleared = 0
+        val preview = GlideInputPreview({ ic }, { 1L }, { null }, { true }, { current = it },
+            { current == it }, { cleared++; current = null })
+        preview.show(" like", 1L)
+        assertEquals("I don't know i like", buffer)
+        assertTrue(preview.commitReplacingPrefix("i", "I like"))
+        assertEquals("I don't know I like", buffer)
+        assertEquals(0, cleared)
+        verify(ic, never()).deleteSurroundingText(any(), any())
+        verify(ic, never()).finishComposingText()
     }
 
     @Test fun previousCompositionIsRestoredAndOldSessionCannotWrite() {

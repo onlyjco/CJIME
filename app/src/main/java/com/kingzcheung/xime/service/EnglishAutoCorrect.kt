@@ -70,6 +70,17 @@ internal object EnglishAutoCorrect {
     }
 
     /**
+     * 确定性必大写（`i -> I`、星期、无歧义月份/语言、常见专名）：
+     * 仅排除搜索框；TIM/QQ 等聊天框常带 NO_SUGGESTIONS，不因此拦掉确定性大写（与 EditorInfoClassifier.isSecretEditor 同口径），
+     * 密码/终端/URL/邮箱/数字框仍由调用方的 isSecretEditor / field.scoped 拦截。
+     */
+    fun isEditorDeterministicCapEligible(info: EditorInfo?): Boolean {
+        if (info == null) return true
+        val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
+        return action != EditorInfo.IME_ACTION_SEARCH
+    }
+
+    /**
      * 检查光标前后的字符边界是否允许对 [typed] 执行自动纠正（或高亮预告）：
      * - 光标右侧紧贴字母或数字（如在已有词中间插字、在 `OS` 前敲 `i`）不自动改；
      * - 独立 `i -> I` 仅允许段首、空白后或双引号/括号后（`"i agree"`），排除 `'i'`、`foo.i`、`a@i.com`、`i2` 及明确小写；

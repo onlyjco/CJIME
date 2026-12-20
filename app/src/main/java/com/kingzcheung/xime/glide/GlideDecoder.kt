@@ -57,6 +57,10 @@ class GlideDecoder(
     syllableParams: SyllableGlideParams = SyllableGlideParams(),
     /** 轨迹至少多长（键宽）才认；九键另给（[T9Glide.MIN_PATH]）。 */
     private val minPath: Float = MIN_PATH_KEYS,
+    /** 软端点上限：默认等于 [maxEndpoint]（保持硬截断，不改变中文/九键行为）；英文单独放宽并按超出量附加 [endpointExcessPenalty]。 */
+    private val softStartEndpoint: Float = maxEndpoint,
+    private val softEndEndpoint: Float = maxEndpoint,
+    private val endpointExcessPenalty: Float = 0f,
 ) {
     private val syllableGlide = syllables?.let { SyllableGlide(keyboard, it, syllableParams) }
     /** [shape] 是合并相邻重复字母后的写法，形状相同的词只比一次。 */
@@ -119,22 +123,26 @@ class GlideDecoder(
         val envelope = Envelope(sx, sy)
         val last = SAMPLES - 1
         // 先比平方（略放宽）筛掉远的词，留下的再照原样开方比较，结果与直接开方一样。
-        val near = maxEndpoint * maxEndpoint * 1.001f
+        val hardStart = max(maxEndpoint, softStartEndpoint)
+        val hardEnd = max(maxEndpoint, softEndEndpoint)
+        val startNear = hardStart * hardStart * 1.001f
+        val endNear = hardEnd * hardEnd * 1.001f
         val reachable = ArrayList<Reachable>()
         for (index in templates.indices) {
             val ax = sx[0] - startX[index]; val ay = sy[0] - startY[index]
-            if (ax * ax + ay * ay > near) continue
+            if (ax * ax + ay * ay > startNear) continue
             val bx = sx[last] - endX[index]; val by = sy[last] - endY[index]
-            if (bx * bx + by * by > near) continue
+            if (bx * bx + by * by > endNear) continue
             val template = templates[index]
-            val start = hypot(sx[0] - template.xs[0], sy[0] - template.ys[0])
-            if (start > maxEndpoint) continue
-            val end = hypot(sx[last] - template.xs[last], sy[last] - template.ys[last])
-            if (end > maxEndpoint) continue
+            val start = hypot(ax, ay)
+            if (start > hardStart) continue
+            val end = hypot(bx, by)
+            if (end > hardEnd) continue
             // 下界（几十次加法）已超过形状上限的词，DTW 算完只会更大。
             val lower = envelope.lowerBound(template.xs, template.ys, start, end)
             if (lower > MAX_SHAPE + BOUND_SLACK) continue
-            val endpoints = (start + end) / 2f * ENDPOINT_WEIGHT
+            val excess = (start - maxEndpoint).coerceAtLeast(0f) + (end - maxEndpoint).coerceAtLeast(0f)
+            val endpoints = (start + end) / 2f * ENDPOINT_WEIGHT + excess * endpointExcessPenalty
             reachable += Reachable(template, endpoints, endpoints + template.prior * PRIOR_WEIGHT + lower)
         }
         // 按“代价至少多少”从小到大算 DTW：前几名很快凑齐，后面的词下界一超过第 limit 名就全部不用算。
@@ -345,6 +353,10 @@ class GlideDecoder(
         const val MAX_SENTENCE_KEYS = 72
         const val MIN_PATH_KEYS = 0.75f
         const val MAX_ENDPOINT = 1.0f
+        /** 英文滑行软端点（经 futo-org/swipe.futo.org test.jsonl 10k 样本验证）：收尾过冲明显多于起点，仅放宽英文而不影响中文/九键。 */
+        const val ENGLISH_SOFT_START_ENDPOINT = 1.15f
+        const val ENGLISH_SOFT_END_ENDPOINT = 1.35f
+        const val ENGLISH_ENDPOINT_EXCESS_PENALTY = 0.45f
         /** 音节晶格幸存候选放宽至与软外圈一致的端点容差，超 1.0 部分附加额外代价而非直接截断。 */
         const val SYLLABLE_MAX_ENDPOINT = 1.35f
         const val MAX_SHAPE = 1.0f

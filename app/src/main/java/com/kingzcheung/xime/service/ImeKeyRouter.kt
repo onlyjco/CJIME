@@ -1096,6 +1096,41 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         return englishAutoCorrectTracker.canAutoCorrect(pendingEnglish, candidate, isEligibleContext = true)
     }
 
+    /**
+     * 确定性必大写词（独立代词 `i -> I`、星期、无歧义月份、语言/国籍、常见平台专名）：
+     * 不绑死在默认关闭的拼写自动纠正开关下；仍复用安全边界守卫与退格撤销拒绝记忆。
+     */
+    private fun resolveDeterministicCapitalization(
+        pendingEnglish: String,
+        candState: CandidateState,
+        hardwareEvent: KeyEvent?,
+        triggerPunctuation: String? = null,
+    ): com.kingzcheung.xime.association.SpellCorrectionCandidate? {
+        if (pendingEnglish.isEmpty() || hardwareEvent != null) return null
+        if (candState.glidedWord.isNotEmpty() || !candState.englishReplaceSupported) return null
+        if (pendingEnglish != pendingEnglish.lowercase()) return null
+        val canonical = com.kingzcheung.xime.glide.EnglishCapitalization.canonical(pendingEnglish) ?: return null
+        if (canonical == pendingEnglish) return null
+        if (service.isSecretEditor() || service.editorInputPolicy.field.scoped || service.isTerminalEditor()) return null
+        if (!EnglishAutoCorrect.isEditorDeterministicCapEligible(service.currentInputEditorInfo)) return null
+        if (service.uiState.value.inputTarget.isInternal) return null
+        if (!EnglishAutoCorrect.isBoundaryEligibleForWord(
+                typed = pendingEnglish,
+                beforeChar = directEnglishWordBoundaryBefore,
+                afterChar = directEnglishAfterCharAtStart,
+                triggerPunctuation = triggerPunctuation,
+                explicitLower = directEnglishExplicitLower,
+            )) return null
+        val candidate = com.kingzcheung.xime.association.SpellCorrectionCandidate(
+            word = canonical,
+            canonical = pendingEnglish,
+            editCost = 0f,
+            totalScore = 0f,
+            rank = 0,
+        )
+        return englishAutoCorrectTracker.canAutoCorrect(pendingEnglish, candidate, isEligibleContext = true)
+    }
+
     /** 英文（西、德、法、意…）打了一个字母或撇号后，按整个词要补全与纠错建议。 */
     internal fun requestEnglishCompletions(next: CandidateState) {
         val sequence = englishCompletionSequence.incrementAndGet()
@@ -1397,8 +1432,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal suspend fun commitEnglishPunctuationSpace(key: String): Boolean {
         if (key.length != 1 || !englishPunctuationSpaceEnabled()) return false
         val preCandidates = service.candidateState.value
-        val preAutoFix = if (EnglishAutoCorrect.isAutoCorrectPunctuation(key) && preCandidates.pendingEnglishText.isNotEmpty()) {
-            resolveEnglishAutoCorrection(preCandidates.pendingEnglishText, preCandidates, hardwareEvent = null, triggerPunctuation = key)
+        val preAutoFix = if (preCandidates.pendingEnglishText.isNotEmpty()) {
+            (if (EnglishAutoCorrect.isAutoCorrectPunctuation(key)) {
+                resolveEnglishAutoCorrection(preCandidates.pendingEnglishText, preCandidates, hardwareEvent = null, triggerPunctuation = key)
+            } else null) ?: resolveDeterministicCapitalization(preCandidates.pendingEnglishText, preCandidates, hardwareEvent = null, triggerPunctuation = key)
         } else null
         return withEditor {
             val ui = service.uiState.value
@@ -1459,6 +1496,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     /** 紧挨着的上一笔英文滑行（候选、大小写），连着划时连同它一起选；屏上不再紧跟它就作废。 */
     private var lastGlide: com.kingzcheung.xime.glide.PreviousGlide? = null
+    /** 上一笔英文滑行实际写入编辑器的文本（含自动补的前导空格），供紧随其后的首按退格整词删除。 */
+    private var lastGlideInsertedText: String = ""
 
     /** 英文单词方案这一轮组字的首字母是「首字母大写」自动打成大写的（回车记词时还原，见 [spellingWithoutAutoCap]）。按键线程读写。 */
     private var wordsAutoCapped = false
@@ -1589,7 +1628,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     private fun glideCase(case: (String) -> String, start: Boolean): (String) -> String =
-        if (start) { word -> case(word).replaceFirstChar(Char::uppercaseChar) } else case
+        if (start) { word ->
+            val cased = case(word)
+            if (cased.length > 1 && cased.all { it.isUpperCase() }) cased
+            else cased.replaceFirstChar(Char::uppercaseChar)
+        } else case
 
     /**
      * 英文滑行整词上屏：与逐字母英文输入同一提交边界。前面紧挨文字时补空格；
@@ -1607,6 +1650,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             withEditor {
                 val connection = service.editorConnection()
                 val batched = previewToken != null && runCatching { connection?.beginBatchEdit() == true }.getOrDefault(false)
+                var keepPreviewOnFinish = false
                 try {
                 if (!service.uiState.value.isAsciiMode) return@withEditor
                 service.predictionManager.invalidatePendingPredictions()
@@ -1619,28 +1663,67 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 val textBefore = previewContext ?: service.editorConnection()?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
                 val replaceSupported = service.supportsEnglishCandidateReplace()
                 val previous = previousGlide(state, textBefore, replaceSupported)
-                val wordCase = glideCase(case, previous == null && (if (previewContext != null) sentenceStart == true else capitalizeEnglishHere()))
+                // 点按了独立 `i` 或必大写词（如 `english`）后立刻滑行下一词时，滑行本身构成词边界，
+                // 优先把「旧前缀 + 预览」一次性原子替换成「大写词 + 新滑行词」，避免光标回跳闪动。
+                val preCapFix = if (previous == null) {
+                    resolveDeterministicCapitalization(state.pendingEnglishText, state, hardwareEvent = null)
+                } else null
+                var effectivePreviewContext = previewContext
+                var effectiveTextBefore = if (preCapFix != null && textBefore.endsWith(state.pendingEnglishText)) {
+                    textBefore.dropLast(state.pendingEnglishText.length) + preCapFix.word
+                } else textBefore
+                val wordCase = glideCase(case, previous == null && (if (effectivePreviewContext != null) sentenceStart == true else capitalizeEnglishHere()))
                 fun planFor(previous: com.kingzcheung.xime.glide.PreviousGlide?) = com.kingzcheung.xime.glide.planGlideCommit(
                     candidates, wordCase, previous,
-                    com.kingzcheung.xime.glide.glideContextWord(if (previous != null) textBefore.dropLast(previous.text.length) else textBefore),
+                    com.kingzcheung.xime.glide.glideContextWord(if (previous != null) effectiveTextBefore.dropLast(previous.text.length) else effectiveTextBefore),
                     com.kingzcheung.xime.glide.GlideLexicon.loadedBigrams(), com.kingzcheung.xime.glide.GlideLexicon.loadedContractions(),
                     com.kingzcheung.xime.glide.GlideLexicon::extraEnglishCost, com.kingzcheung.xime.glide.GlideLexicon::displayEnglishWord)
                 var plan = planFor(previous)
                 // Replacing an earlier word requires the temporary composition to be
                 // removed first; the ordinary case can commit straight over it.
-                val commitOverPreview = previewContext != null && plan.replacePrevious == null
-                if (previewContext != null && !commitOverPreview) held?.let { service.clearHeldEnglishGlideInput(it) }
+                val commitOverPreview = effectivePreviewContext != null && plan.replacePrevious == null
+                if (effectivePreviewContext != null && !commitOverPreview) held?.let { service.clearHeldEnglishGlideInput(it) }
                 val head = if (previous == null) null else plan.replacePrevious?.let { replacement ->
                     if (service.replaceBeforeCursor(previous.text, replacement)) replacement else null
                 } ?: previous?.text
                 // 换上一个词没成功（宿主拒绝）就只选这一笔，不留整对候选。
                 if (previous != null && plan.replacePrevious != null && head == previous.text) plan = planFor(null)
                 val word = plan.word
-                val before = if (commitOverPreview) textBefore.lastOrNull()
-                    else service.editorConnection()?.getTextBeforeCursor(1, 0)?.lastOrNull()
-                val text = com.kingzcheung.xime.glide.glideCommitText(word, before)
-                if (!service.commitTextAndPredict(text, isPaste = false, allowPrediction = false).accepted) return@withEditor
+                val text: String
+                if (preCapFix != null) {
+                    val plannedText = com.kingzcheung.xime.glide.glideCommitText(word, preCapFix.word.lastOrNull())
+                    val combined = preCapFix.word + plannedText
+                    val atomicCommitted = if (commitOverPreview) {
+                        service.glideInputPreview.commitReplacingPrefix(state.pendingEnglishText, combined).also { ok ->
+                            if (ok) keepPreviewOnFinish = true
+                        }
+                    } else {
+                        replaceEnglishWordInEditor(state.pendingEnglishText, combined)
+                    }
+                    if (atomicCommitted) {
+                        service.noteAtomicGlideCommit(plannedText)
+                        text = plannedText
+                    } else {
+                        if (effectivePreviewContext != null) {
+                            held?.let { service.clearHeldEnglishGlideInput(it) }
+                            effectivePreviewContext = null
+                        }
+                        if (replaceEnglishWordInEditor(state.pendingEnglishText, preCapFix.word)) {
+                            effectiveTextBefore = service.editorConnection()?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+                        }
+                        val before = service.editorConnection()?.getTextBeforeCursor(1, 0)?.lastOrNull()
+                        text = com.kingzcheung.xime.glide.glideCommitText(word, before)
+                        if (!service.commitTextAndPredict(text, isPaste = false, allowPrediction = false).accepted) return@withEditor
+                    }
+                } else {
+                    val before = if (commitOverPreview) effectiveTextBefore.lastOrNull()
+                        else service.editorConnection()?.getTextBeforeCursor(1, 0)?.lastOrNull()
+                    text = com.kingzcheung.xime.glide.glideCommitText(word, before)
+                    if (!service.commitTextAndPredict(text, isPaste = false, allowPrediction = false).accepted) return@withEditor
+                }
                 lastGlide = com.kingzcheung.xime.glide.PreviousGlide(word, candidates.take(com.kingzcheung.xime.glide.PAIR_TOP), wordCase)
+                lastGlideInsertedText = text
+                pendingEnglishAutoCorrection = null
                 service.candidateState.value = state.copy(
                     inputText = "", preeditText = "", isComposing = false,
                     candidates = emptyList(), candidateComments = emptyList(), candidateActions = emptyList(),
@@ -1648,10 +1731,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     associationCandidates = if (service.isSecretEditor()) emptyList() else plan.alternatives,
                     // 滑行是整词输入，像英文单词方案一样照常给候选，不看「智能联想」。
                     englishReplaceSupported = replaceSupported, englishCompletionOff = false,
+                    englishAutoCorrectionWord = null,
+                    englishCorrectionWords = emptySet(),
+                    englishPins = emptyList(),
                     hasNextPage = false, hasPrevPage = false, isShowingRecentClipboard = false,
                 )
                 } finally {
-                    previewToken?.let { service.finishGlidePreview(it, false) }
+                    previewToken?.let { service.finishGlidePreview(it, keepPreviewOnFinish) }
                     if (batched) runCatching { connection?.endBatchEdit() }
                 }
             }
@@ -3225,6 +3311,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         val wasAutoCapped = directEnglishAutoCapped
                         val wasGlided = candState.glidedWord.isNotEmpty()
                         val autoFix = resolveEnglishAutoCorrection(pendingEnglish, candState, hardwareEvent)
+                            ?: resolveDeterministicCapitalization(pendingEnglish, candState, hardwareEvent)
                         directEnglishAutoCapped = false
                         pendingEnglishAutoCorrection = null
                         englishInFlight = null
@@ -3526,9 +3613,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         val finalKey = key
                         val wasAutoCapped = directEnglishAutoCapped
                         val wasGlided = candState.glidedWord.isNotEmpty()
-                        val autoFix = if (EnglishAutoCorrect.isAutoCorrectPunctuation(finalKey)) {
+                        val autoFix = (if (EnglishAutoCorrect.isAutoCorrectPunctuation(finalKey)) {
                             resolveEnglishAutoCorrection(pendingEnglish, candState, hardwareEvent, triggerPunctuation = finalKey)
-                        } else null
+                        } else null) ?: resolveDeterministicCapitalization(pendingEnglish, candState, hardwareEvent, triggerPunctuation = finalKey)
                         directEnglishAutoCapped = false
                         pendingEnglishAutoCorrection = null
                         englishInFlight = null
@@ -4640,8 +4727,46 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     associationCandidates = emptyList(), digitPhrases = emptyList(), digitPhraseText = "")
             }
         } else when {
-            // 1. 英文待处理文本：逐个删除字符，优先走同步快路径单帧落地，消除回删跳变
+            // 1. 英文待处理文本：滑行刚上屏且光标仍紧跟该词时，首按退格整词删除（含自动补的前导空格）；否则逐个字符删除。
             target == DeletionTarget.ENGLISH -> {
+                if (candState.glidedWord.isNotEmpty() && candState.pendingEnglishText.endsWith(candState.glidedWord)) {
+                    val deletedWhole = withEditor {
+                        if (owner != service.uiState.value.inputSessionId) return@withEditor false
+                        val ic = service.currentInputConnection ?: return@withEditor false
+                        if (!ic.getSelectedText(0).isNullOrEmpty()) return@withEditor false
+                        val deleteText = if (lastGlideInsertedText.endsWith(candState.glidedWord)) {
+                            lastGlideInsertedText
+                        } else candState.glidedWord
+                        val before = runCatching { ic.getTextBeforeCursor(deleteText.length, 0)?.toString() }.getOrNull()
+                        if (before != deleteText) return@withEditor false
+                        if (!service.replaceBeforeCursor(deleteText, "")) return@withEditor false
+                        lastGlide = null
+                        lastGlideInsertedText = ""
+                        englishAutoSpace.disarm()
+                        directEnglishAutoCapped = false
+                        pendingEnglishAutoCorrection = null
+                        englishInFlight = null
+                        service.candidateState.value = service.candidateState.value.copy(
+                            pendingEnglishText = "",
+                            glidedWord = "",
+                            candidates = emptyList(),
+                            candidateComments = emptyList(),
+                            associationCandidates = emptyList(),
+                            candidateActions = emptyList(),
+                            englishCompletionUpdating = false,
+                            englishAutoCorrectionWord = null,
+                            englishCorrectionWords = emptySet(),
+                            englishPins = emptyList(),
+                            hasNextPage = false,
+                            hasPrevPage = false,
+                        )
+                        syncEnglishAutoShift()
+                        true
+                    }
+                    if (deletedWhole) return
+                }
+                lastGlide = null
+                lastGlideInsertedText = ""
                 val newPending = candState.pendingEnglishText.dropLast(1)
                 englishAutoCorrectTracker.onPendingEnglishTrimmed(newPending)
                 if (newPending.isNotEmpty()) {

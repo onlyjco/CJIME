@@ -7,14 +7,14 @@ import kotlin.math.ln
  * 词与 english.txt 一样去掉撇号、全小写（tools/glide_lab/build_english_bigrams.py 生成）：
  * 「词 分数」是 -ln P(词) × 10，「前词 后词 分数」是 -ln P(后|前) × 10；没见过的词对按 0.1 × 单词概率估算，
  * 表里没有单词概率的词按 english.txt 排名估一个很小的值。
- * 词对按两个词的序号压成一个 Int 排序存放，查表二分，二十多万对约 1.3 MB。
+ * 词对按两个词的序号压成一个 Long 排序存放，查表二分，三十多万对约 2.8 MB。
  */
 class EnglishBigrams(vocabulary: List<String>, lines: Sequence<String>) {
     private val ids = HashMap<String, Int>(vocabulary.size * 2)
     /** 序号 → 词，查「后面常跟什么词」用（[next]）。 */
     private val words: Array<String>
     private val unigram: FloatArray
-    private val keys: IntArray
+    private val keys: LongArray
     private val scores: ByteArray
 
     init {
@@ -32,12 +32,12 @@ class EnglishBigrams(vocabulary: List<String>, lines: Sequence<String>) {
                 3 -> {
                     val a = ids[parts[0]] ?: continue
                     val b = ids[parts[1]] ?: continue
-                    entries += (key(a, b).toLong() shl 8) or score.toLong()
+                    entries += (key(a, b) shl 8) or score.toLong()
                 }
             }
         }
         entries.sort()
-        keys = IntArray(entries.size) { (entries[it] shr 8).toInt() }
+        keys = LongArray(entries.size) { entries[it] shr 8 }
         scores = ByteArray(entries.size) { (entries[it] and 0xff).toByte() }
     }
 
@@ -65,13 +65,13 @@ class EnglishBigrams(vocabulary: List<String>, lines: Sequence<String>) {
         var index = keys.binarySearch(from).let { if (it < 0) -it - 1 else it }
         val found = ArrayList<Int>()
         while (index < keys.size && keys[index] < to) found += index++
-        return found.sortedBy { scores[it].toInt() and 0xff }.take(limit).map { words[keys[it] - from] }
+        return found.sortedBy { scores[it].toInt() and 0xff }.take(limit).map { words[(keys[it] - from).toInt()] }
     }
 
-    private fun key(a: Int, b: Int) = a * VOCAB_LIMIT + b
+    private fun key(a: Int, b: Int): Long = a.toLong() * VOCAB_LIMIT + b
 
     companion object {
-        private const val VOCAB_LIMIT = 1 shl 15
+        private const val VOCAB_LIMIT = 1L shl 20
         /** 没见过的词对：0.1 × 单词概率，即多 -ln 0.1。 */
         private val UNSEEN_COST = (-ln(0.1)).toFloat()
         /** 表里缺单词概率时按排名估算的那一份（与生成脚本的 RANK_UNIGRAM 一致）。 */
@@ -113,8 +113,8 @@ fun rankGlideChoices(
 }
 
 const val PAIR_TOP = 5
-/** 轨迹代价（单位：键宽）折成 nat 的倍数。 */
-const val SHAPE_SCALE = 32f
+/** 轨迹代价（单位：键宽）折成 nat 的倍数（经 futo-org/swipe.futo.org 留出验证 24f 优于 32f）。 */
+const val SHAPE_SCALE = 24f
 
 /**
  * 滑行词表补充词（english_glide_words.txt，tools/glide_lab/build_english_bigrams.py 生成）：english.txt 是去掉脏话的网页常用词，

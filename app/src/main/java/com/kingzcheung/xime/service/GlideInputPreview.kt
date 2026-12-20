@@ -125,6 +125,57 @@ internal class GlideInputPreview(
         return before.dropLast(preview.length).takeLast(limit)
     }
 
+    /**
+     * Atomically replaces [oldPrefix] (immediately before our active preview) + the temporary
+     * preview text with [newText] in one editor operation so the cursor never bounces back
+     * to [oldPrefix] before jumping to the end of [newText].
+     */
+    fun commitReplacingPrefix(oldPrefix: String, newText: String): Boolean {
+        if (oldPrefix.isEmpty()) return false
+        val ic = owner ?: return false
+        val preview = written ?: return false
+        if (original != null || connection() !== ic || session() != ownerSession || !owns(preview)) return false
+        val host = (ic as? TrackedInputConnection)?.base ?: ic
+        val targetLen = oldPrefix.length + preview.length
+        val window = runCatching {
+            host.readSurroundingWindow(targetLen, 0, 0)?.takeIf { it.startOffset >= 0 }
+                ?: host.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
+        }.getOrNull() ?: return false
+        val text = window.text ?: return false
+        val end = window.selectionEnd
+        if (window.startOffset < 0 || window.selectionStart != end || end !in targetLen..text.length) return false
+        if (text.subSequence(end - targetLen, end).toString() != oldPrefix + preview) return false
+        val caret = window.startOffset + end
+        val start = caret - targetLen
+        fun matchesResult(): Boolean? {
+            val after = runCatching {
+                host.readSurroundingWindow(newText.length, 0, 0)?.takeIf { it.startOffset >= 0 }
+                    ?: host.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
+            }.getOrNull() ?: return null
+            val afterCaret = after.startOffset + after.selectionEnd
+            if (after.selectionStart == after.selectionEnd &&
+                afterCaret == start + newText.length &&
+                after.text != null &&
+                after.selectionEnd in newText.length..after.text.length &&
+                after.text.subSequence(after.selectionEnd - newText.length, after.selectionEnd).toString() == newText) {
+                return true
+            }
+            return if (afterCaret != caret) true else false
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            if (runCatching { ic.replaceText(start, caret, newText, 1, null) }.getOrDefault(false)) {
+                if (matchesResult() == true) return true
+            }
+        }
+        // Fallback: expand composing region over oldPrefix + preview and commit once (no delete, no cursor bounce).
+        if (runCatching { ic.setComposingRegion(start, caret) }.getOrDefault(false) &&
+            runCatching { ic.commitText(newText, 1) }.getOrDefault(false) &&
+            matchesResult() == true) {
+            return true
+        }
+        return false
+    }
+
     fun end() {
         val ic = owner
         val text = written

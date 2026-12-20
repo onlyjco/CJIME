@@ -358,17 +358,20 @@ class EnglishSpellCorrectorTest {
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
         }
         assertFalse(EnglishAutoCorrect.isEditorAutoCorrectEligible(searchInfo))
+        assertFalse(EnglishAutoCorrect.isEditorDeterministicCapEligible(searchInfo))
 
         val noSuggestInfo = android.view.inputmethod.EditorInfo().apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
         assertFalse(EnglishAutoCorrect.isEditorAutoCorrectEligible(noSuggestInfo))
+        assertTrue(EnglishAutoCorrect.isEditorDeterministicCapEligible(noSuggestInfo))
 
         val normalInfo = android.view.inputmethod.EditorInfo().apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
         }
         assertTrue(EnglishAutoCorrect.isEditorAutoCorrectEligible(normalInfo))
+        assertTrue(EnglishAutoCorrect.isEditorDeterministicCapEligible(normalInfo))
     }
 
     @Test

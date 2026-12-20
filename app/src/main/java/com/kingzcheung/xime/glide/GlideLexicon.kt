@@ -391,7 +391,8 @@ object GlideLexicon {
         }
     }
 
-    fun displayEnglishWord(word: String): String = extraLexicon?.displayForms?.get(word) ?: word
+    fun displayEnglishWord(word: String): String =
+        extraLexicon?.displayForms?.get(word) ?: EnglishCapitalization.canonical(word) ?: word
 
     fun extraEnglishCost(word: String): Float? {
         val extra = extraLexicon ?: return null
@@ -443,7 +444,14 @@ object GlideLexicon {
 
     /** 布局或个人/细胞英文词变化时重建单份模板；其余情况复用。须在后台线程调用。 */
     fun decoder(context: Context, keyboard: GlideKeyboard): GlideDecoder =
-        cachedDecoder("en", extraRevisionKey(context), keyboard) { words(context) }
+        cachedDecoder(
+            "en",
+            extraRevisionKey(context),
+            keyboard,
+            softStartEndpoint = GlideDecoder.ENGLISH_SOFT_START_ENDPOINT,
+            softEndEndpoint = GlideDecoder.ENGLISH_SOFT_END_ENDPOINT,
+            endpointExcessPenalty = GlideDecoder.ENGLISH_ENDPOINT_EXCESS_PENALTY,
+        ) { words(context) }
 
     /**
      * 中文滑行：[doublePinyin] 为空时按全拼，否则按该双拼方案的编码。词表里没有的连划另按音节逐键认（#294）。
@@ -1011,9 +1019,15 @@ object GlideLexicon {
         maxEndpoint: Float = GlideDecoder.MAX_ENDPOINT, syllables: (() -> List<String>)? = null,
         syllableParams: SyllableGlideParams = SyllableGlideParams(),
         minPath: Float = GlideDecoder.MIN_PATH_KEYS,
+        softStartEndpoint: Float = maxEndpoint,
+        softEndEndpoint: Float = maxEndpoint,
+        endpointExcessPenalty: Float = 0f,
         words: () -> List<String>): GlideDecoder =
         cache.getOrBuildDecoder(kind, source, keyboard.revision) {
-            GlideDecoder(keyboard, words(), maxEndpoint, syllables?.invoke(), syllableParams, minPath)
+            GlideDecoder(
+                keyboard, words(), maxEndpoint, syllables?.invoke(), syllableParams, minPath,
+                softStartEndpoint, softEndEndpoint, endpointExcessPenalty,
+            )
         }
 
     fun keyboard(keys: Map<Char, LetterKeyRect>): GlideKeyboard {
