@@ -100,6 +100,8 @@ class SkinAuditFixesTest {
             customNumberLabel = "数",
             upCornerAlign = "center",
             downCornerAlign = "end",
+            upCornerVisibility = mapOf("q" to false, "t9:2" to true),
+            downCornerVisibility = mapOf("comma" to false),
             row2LeftGapMode = KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW,
             row2RightGapMode = KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR,
             scopedRow2Gaps = mapOf(KeyCustomStyleConfig.SCOPE_FOURTEEN to Row2GapOverride(left = KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW)),
@@ -133,6 +135,8 @@ class SkinAuditFixesTest {
         assertEquals(full.customNumberLabel, resetWithHabits.customNumberLabel)
         assertEquals(full.upCornerAlign, resetWithHabits.upCornerAlign)
         assertEquals(full.downCornerAlign, resetWithHabits.downCornerAlign)
+        assertEquals(full.upCornerVisibility, resetWithHabits.upCornerVisibility)
+        assertEquals(full.downCornerVisibility, resetWithHabits.downCornerVisibility)
         assertEquals(full.row2LeftGapMode, resetWithHabits.row2LeftGapMode)
         assertEquals(full.row2RightGapMode, resetWithHabits.row2RightGapMode)
         assertEquals(full.scopedRow2Gaps, resetWithHabits.scopedRow2Gaps)

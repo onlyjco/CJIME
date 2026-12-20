@@ -1271,6 +1271,10 @@ fun KeyboardLayout(
                         }
                         val punctPrefs = LocalKeyboardInputPreferences.current
                         val punctInputActions = LocalKeyboardInputActions.current
+                        val keyUpHints = customKeyStyle.resolveUpCornerVisible(punctId, swipeUpHintsEnabled)
+                        val keyDownHints = customKeyStyle.resolveDownCornerVisible(punctId, swipeDownHintsEnabled)
+                        val disableHiddenUp = punctPrefs.hideCornerDisablesSwipe && !keyUpHints
+                        val disableHiddenDown = punctPrefs.hideCornerDisablesSwipe && !keyDownHints
                         val allowActionIcon = punctPrefs.shortcutActionShowIcons && tapLabelOverride.isNullOrBlank()
                         val (centerVectorIcon, centerBitmapIcon) = rememberShortcutActionIcons(tapAction, allowActionIcon)
                         val isTextTap = tapAction is com.kingzcheung.xime.settings.NumberRowAction.Text
@@ -1302,18 +1306,18 @@ fun KeyboardLayout(
                             modifier = Modifier.weight(
                                 weightOverride ?: if (punctId == com.kingzcheung.xime.settings.QwertySwipeSymbols.COMMA_KEY) commaKeyWeight else periodKeyWeight
                             ).testTag(tag),
-                            swipeText = upText?.takeIf { swipeUpHintsEnabled },
-                            symbolInputText = upText,
-                            onSwipe = upText?.let { text ->
+                            swipeText = upText?.takeIf { keyUpHints },
+                            symbolInputText = upText.takeUnless { disableHiddenUp },
+                            onSwipe = upText?.takeUnless { disableHiddenUp }?.let { text ->
                                 { _ ->
                                     if (text == SYLLABLE_SEPARATOR) onKeyPress(SYLLABLE_SEPARATOR)
                                     else commitPunctuation(text)
                                 }
                             },
-                            swipeDownText = downText,
-                            symbolInputDownText = downText?.takeUnless { it == SYLLABLE_SEPARATOR },
-                            swipeDownKeyLabel = downText?.takeIf { swipeDownHintsEnabled },
-                            onSwipeDown = downText?.let { text ->
+                            swipeDownText = downText?.takeIf { keyDownHints },
+                            symbolInputDownText = downText?.takeUnless { disableHiddenDown || it == SYLLABLE_SEPARATOR },
+                            swipeDownKeyLabel = downText?.takeIf { keyDownHints },
+                            onSwipeDown = downText?.takeUnless { disableHiddenDown }?.let { text ->
                                 { _ ->
                                     if (text == SYLLABLE_SEPARATOR) onKeyPress(SYLLABLE_SEPARATOR)
                                     else commitPunctuation(text)
@@ -1908,19 +1912,21 @@ private fun KeyboardThirdLetterRow(
                     .fillMaxHeight(),
             ) {
                 segmentKeys.forEach { key ->
+                    val keyUpHints = customKeyStyle.resolveUpCornerVisible(key, swipeUpHintsEnabled)
+                    val keyDownHints = customKeyStyle.resolveDownCornerVisible(key, swipeDownHintsEnabled)
                     val (boundUpLabel, boundDownLabel) = letterSwipeCornerLabels(key)
                     val rawSwipeUpLabel = boundUpLabel ?: KeysConfigHelper.getSwipeUpLabel(key, isAsciiMode)
-                    val swipeUpText = if (swipeUpHintsEnabled) rawSwipeUpLabel else null
+                    val swipeUpText = if (keyUpHints) rawSwipeUpLabel else null
                     val swipeUpAction = KeysConfigHelper.getSwipeUpAction(key, isAsciiMode)
                     val swipeUpDisplay = if (boundUpLabel != null) DisplayMode.BOTH else KeysConfigHelper.getSwipeUpDisplay(key, isAsciiMode)
-                    val swipeUpKeyLabel = if (swipeUpDisplay != DisplayMode.BUBBLE && swipeUpHintsEnabled) swipeUpText else ""
+                    val swipeUpKeyLabel = if (swipeUpDisplay != DisplayMode.BUBBLE && keyUpHints) swipeUpText else ""
                     val swipeUpCommitValue = KeysConfigHelper.getSwipeUpCommitValue(key, isAsciiMode)
                     val swipeDownRaw = KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.swipeDown
                     val swipeDownLabel = swipeDownRaw?.label?.takeIf { it.isNotEmpty() }
                     val swipeDownAction = swipeDownRaw?.action
                     val swipeDownValue = swipeDownRaw?.value
                     val swipeDownDisplay = swipeDownRaw?.display ?: DisplayMode.BOTH
-                    val swipeDownBubbleText = if (swipeDownDisplay != DisplayMode.KEY && swipeDownHintsEnabled) swipeDownLabel else null
+                    val swipeDownBubbleText = if (swipeDownDisplay != DisplayMode.KEY && keyDownHints) swipeDownLabel else null
                     val inputActions = LocalKeyboardInputActions.current
                     val inputPrefs = LocalKeyboardInputPreferences.current
                     val longPressMenu = resolveLetterKeyLongPressMenu(
@@ -1958,8 +1964,8 @@ private fun KeyboardThirdLetterRow(
                     val onClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
                     val onPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
                     val onRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
-                    val disableHiddenUpCorner = inputPrefs.hideCornerDisablesSwipe && !swipeUpHintsEnabled
-                    val disableHiddenDownCorner = inputPrefs.hideCornerDisablesSwipe && !swipeDownHintsEnabled
+                    val disableHiddenUpCorner = inputPrefs.hideCornerDisablesSwipe && !keyUpHints
+                    val disableHiddenDownCorner = inputPrefs.hideCornerDisablesSwipe && !keyDownHints
                     val onSwipeDown = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
                         remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
                             val label = swipeDownLabel
@@ -1994,8 +2000,8 @@ private fun KeyboardThirdLetterRow(
                         symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
                         swipeDownText = swipeDownBubbleText,
                         swipeUpKeyLabel = swipeUpKeyLabel,
-                        swipeDownKeyLabel = boundDownLabel?.takeIf { swipeDownHintsEnabled }
-                            ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && swipeDownHintsEnabled) swipeDownLabel else null,
+                        swipeDownKeyLabel = boundDownLabel?.takeIf { keyDownHints }
+                            ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && keyDownHints) swipeDownLabel else null,
                         onSwipe = if (!disableHiddenUpCorner && swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) {
                             {
                                 if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
@@ -2114,8 +2120,10 @@ private fun RowScope.ZhuyinStraightBottomKeys(
         val erDownRaw = erGesture?.swipeDown?.takeUnless { it.action == GestureAction.NONE }
             ?.let { it.value.ifEmpty { it.label } }?.takeIf { it.isNotEmpty() }
         val inputPrefs = LocalKeyboardInputPreferences.current
-        val erDownHints = inputPrefs.swipeDownHints
-        val disableUp = inputPrefs.hideCornerDisablesSwipe && !swipeUpHintsEnabled
+        val erCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        val erUpHints = erCustomStyle.resolveUpCornerVisible("ㄦ", swipeUpHintsEnabled)
+        val erDownHints = erCustomStyle.resolveDownCornerVisible("ㄦ", inputPrefs.swipeDownHints)
+        val disableUp = inputPrefs.hideCornerDisablesSwipe && !erUpHints
         val disableDown = inputPrefs.hideCornerDisablesSwipe && !erDownHints
         SwipeableKeyButton(
             layoutMode = KeysConfigHelper.getButtonLayout(false),
@@ -2126,8 +2134,8 @@ private fun RowScope.ZhuyinStraightBottomKeys(
             backgroundColor = keyBackgroundColor,
             textColor = keyTextColor,
             modifier = Modifier.weight(1.0f).testTag("zhuyin-er-key"),
-            swipeText = erUpRaw?.takeIf { swipeUpHintsEnabled },
-            swipeUpKeyLabel = erUpRaw?.takeIf { swipeUpHintsEnabled } ?: "",
+            swipeText = erUpRaw?.takeIf { erUpHints },
+            swipeUpKeyLabel = erUpRaw?.takeIf { erUpHints } ?: "",
             symbolInputText = if (disableUp) null else erUpRaw,
             onSwipe = if (!disableUp && erUpRaw != null) { { (onCommitText ?: onKeyPress)(erUpRaw) } } else null,
             swipeDownText = erDownRaw?.takeIf { erDownHints },
@@ -2327,14 +2335,16 @@ fun KeyboardRowWithConfig(
     ) {
         rowKeys.forEachIndexed { index, key ->
             if (index == splitAt) SplitGapSpacer(splitRow, rowGap)
+            val keyUpHints = customKeyStyle.resolveUpCornerVisible(key, swipeUpHintsEnabled)
+            val keyDownHints = customKeyStyle.resolveDownCornerVisible(key, swipeDownHintsEnabled)
             // 「按键符号」给这个键设的上下滑动作（如 Z X C V 预设）：角标写动作名，动作由 SwipeableKeyButton 套用。
             val (boundUpLabel, boundDownLabel) = letterSwipeCornerLabels(key)
             val rawSwipeUpLabel = boundUpLabel ?: KeysConfigHelper.getSwipeUpLabel(key, isAsciiMode)
-            val swipeUpText = if (swipeUpHintsEnabled) rawSwipeUpLabel else null
+            val swipeUpText = if (keyUpHints) rawSwipeUpLabel else null
             val swipeUpAction = KeysConfigHelper.getSwipeUpAction(key, isAsciiMode)
             val swipeUpDisplay = if (boundUpLabel != null) DisplayMode.BOTH else KeysConfigHelper.getSwipeUpDisplay(key, isAsciiMode)
             val swipeUpKeyLabel =
-                if (swipeUpDisplay != DisplayMode.BUBBLE && swipeUpHintsEnabled) swipeUpText else ""
+                if (swipeUpDisplay != DisplayMode.BUBBLE && keyUpHints) swipeUpText else ""
             val swipeUpCommitValue = KeysConfigHelper.getSwipeUpCommitValue(key, isAsciiMode)
             val swipeDownRaw = KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.swipeDown
             val swipeDownLabel = swipeDownRaw?.label?.takeIf { it.isNotEmpty() }
@@ -2342,7 +2352,7 @@ fun KeyboardRowWithConfig(
             val swipeDownValue = swipeDownRaw?.value
             val swipeDownDisplay = swipeDownRaw?.display ?: DisplayMode.BOTH
             val swipeDownBubbleText =
-                if (swipeDownDisplay != DisplayMode.KEY && swipeDownHintsEnabled) swipeDownLabel else null
+                if (swipeDownDisplay != DisplayMode.KEY && keyDownHints) swipeDownLabel else null
 
             // 长按选项
             val inputActions = LocalKeyboardInputActions.current
@@ -2381,8 +2391,8 @@ fun KeyboardRowWithConfig(
             val onClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
             val onPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
             val onRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
-            val disableHiddenUpCorner = inputPrefs.hideCornerDisablesSwipe && !swipeUpHintsEnabled
-            val disableHiddenDownCorner = inputPrefs.hideCornerDisablesSwipe && !swipeDownHintsEnabled
+            val disableHiddenUpCorner = inputPrefs.hideCornerDisablesSwipe && !keyUpHints
+            val disableHiddenDownCorner = inputPrefs.hideCornerDisablesSwipe && !keyDownHints
             val onSwipeDown: ((String) -> Unit)? = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
                 remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
                     val label = swipeDownLabel
@@ -2425,8 +2435,8 @@ fun KeyboardRowWithConfig(
                 glideTopRow = glideTopRow,
                 swipeDownText = swipeDownBubbleText,
                 swipeUpKeyLabel = swipeUpKeyLabel,
-                swipeDownKeyLabel = boundDownLabel?.takeIf { swipeDownHintsEnabled }
-                    ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && swipeDownHintsEnabled) swipeDownLabel else null,
+                swipeDownKeyLabel = boundDownLabel?.takeIf { keyDownHints }
+                    ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && keyDownHints) swipeDownLabel else null,
                 onSwipe = if (!disableHiddenUpCorner && swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
                     if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
                         (onCommitText ?: onKeyPress)(swipeUpCommitValue)

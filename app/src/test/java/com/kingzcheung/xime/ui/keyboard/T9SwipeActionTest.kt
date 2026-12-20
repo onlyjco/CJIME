@@ -27,6 +27,11 @@ class T9SwipeActionTest {
         assertEquals(listOf("copy"), ran)
         // 角标提示关着：键上不写，滑动照样执行。
         assertNull(base.withLowerAction("copy", showKeyLabel = false) {}.swipeDownKeyLabel)
+        // 隐藏角标并停用滑动：提示、气泡与回调一并清空。
+        val disabled = base.withLowerAction("copy", showKeyLabel = false, allowSwipe = false) { ran += it }
+        assertNull(disabled.swipeDownKeyLabel)
+        assertNull(disabled.swipeDownText)
+        assertNull(disabled.onSwipeDown)
     }
 
     @Test fun unboundKeyIsUnchanged() {

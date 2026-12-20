@@ -1384,4 +1384,66 @@ class KeyCustomStyleStoreTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun perKeyCornerVisibilitySupportsTriStateScopesAndPackageExport() {
+        val cfg = KeyCustomStyleConfig.EMPTY
+            .withCornerVisibility("q", up = false, down = true)
+            .withCornerVisibility("comma", up = false, down = false, scope = KeyCustomStyleConfig.SCOPE_FOURTEEN)
+            .withCornerVisibility("a", up = true, down = false, scope = KeyCustomStyleConfig.SCOPE_CUSTOM)
+            .withCornerVisibility("2", up = false, down = true, scope = KeyCustomStyleConfig.SCOPE_T9)
+
+        assertTrue(cfg.isActive)
+        assertFalse(cfg.resolveUpCornerVisible("q", globalEnabled = true))
+        assertTrue(cfg.resolveDownCornerVisible("q", globalEnabled = false))
+        assertTrue(cfg.resolveUpCornerVisible("w", globalEnabled = true))
+        assertFalse(cfg.resolveUpCornerVisible("w", globalEnabled = false))
+
+        // 作用域隔离：14 键 comma 不串台到 26 键，T9 数字 2 独立生效。
+        assertTrue(cfg.resolveUpCornerVisible("comma", globalEnabled = true))
+        assertFalse(cfg.resolveUpCornerVisible("comma", globalEnabled = true, scope = KeyCustomStyleConfig.SCOPE_FOURTEEN))
+        assertFalse(cfg.resolveDownCornerVisible("comma", globalEnabled = true, scope = KeyCustomStyleConfig.SCOPE_FOURTEEN))
+        assertFalse(cfg.resolveUpCornerVisible("2", globalEnabled = true, scope = KeyCustomStyleConfig.SCOPE_T9))
+        assertTrue(cfg.resolveDownCornerVisible("2", globalEnabled = false, scope = KeyCustomStyleConfig.SCOPE_T9))
+
+        val decoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(cfg))
+        assertEquals(cfg.upCornerVisibility, decoded.upCornerVisibility)
+        assertEquals(cfg.downCornerVisibility, decoded.downCornerVisibility)
+
+        // 单侧回到「跟随全局」不误清另一侧。
+        val qUpReset = decoded.withCornerVisibility("q", up = null)
+        assertEquals(null, qUpReset.rawUpCornerVisibility("q"))
+        assertEquals(true, qUpReset.rawDownCornerVisibility("q"))
+
+        val tempRoot = java.nio.file.Files.createTempDirectory("cjime_corner_vis_pkg_").toFile()
+        try {
+            val customOnlyZip = ByteArrayOutputStream().apply {
+                StudioSkinPackageManager.writePackageZip(
+                    output = this,
+                    style = cfg,
+                    appearance = null,
+                    options = SkinExportOptions(
+                        skinName = "自定义布局角标",
+                        includeAppearance = false,
+                        includeGeometry = true,
+                        customGeometryOnly = true,
+                        includeFonts = false,
+                    ),
+                    resolveSkinFile = { null },
+                    resolveFontFile = { null },
+                )
+            }.toByteArray()
+            val customPreview = StudioSkinPackageManager.inspectPackageZip(
+                input = ByteArrayInputStream(customOnlyZip),
+                stagingDir = File(tempRoot, "custom_stage"),
+                verifyImage = { true },
+                verifyFont = { true },
+            )
+            assertTrue(customPreview.hasGeometry)
+            assertEquals(mapOf("custom:a" to true), customPreview.style.upCornerVisibility)
+            assertEquals(mapOf("custom:a" to false), customPreview.style.downCornerVisibility)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }

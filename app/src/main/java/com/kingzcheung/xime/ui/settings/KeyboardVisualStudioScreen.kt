@@ -1683,12 +1683,12 @@ internal fun QwertyStudioTab(
                                     label = key.uppercase(),
                                     labelColor = capText,
                                     customStyle = customStyle,
-                                    showUp = hintsUp,
+                                    showUp = customStyle.resolveUpCornerVisible(key, hintsUp),
                                     upText = boundUp ?: values["up.$key"].orEmpty(),
                                     upIcon = boundUpIcon,
                                     upTint = if (boundUp != null) (studioSubColor ?: MaterialTheme.colorScheme.primary) else cornerPreviewColor,
                                     upUnderline = boundUp == null && "up.$key" in follows,
-                                    showDown = hintsDown,
+                                    showDown = customStyle.resolveDownCornerVisible(key, hintsDown),
                                     downText = boundDown ?: values["down.$key"].orEmpty(),
                                     downIcon = boundDownIcon,
                                     downTint = if (boundDown != null) (studioSubColor ?: MaterialTheme.colorScheme.primary) else cornerPreviewColor,
@@ -1848,6 +1848,7 @@ internal fun QwertyStudioTab(
                         isComma = isComma,
                         defaultScope = if (english) QwertySwipeSymbols.BottomPunctuationScope.EN else QwertySwipeSymbols.BottomPunctuationScope.ZH,
                         inputSettings = inputSettings,
+                        customStyle = customStyle,
                         persistMutex = persistMutex,
                         onActiveScopeUpdated = { updated ->
                             bottomPunctOverrides = updated
@@ -1897,11 +1898,21 @@ internal fun QwertyStudioTab(
                     if (it != null) skinBrush = null
                 }
             } else {
+                val keyHintsUp = customStyle.resolveUpCornerVisible(key, hintsUp)
+                val keyHintsDown = customStyle.resolveDownCornerVisible(key, hintsDown)
+                PerKeyCornerVisibilitySection(
+                    context = context,
+                    keyId = key,
+                    customStyle = customStyle,
+                    globalUp = hintsUp,
+                    globalDown = hintsDown,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 var showHiddenCorners by rememberSaveable { mutableStateOf(false) }
-                val hasHiddenCorner = !hintsUp || !hintsDown
+                val hasHiddenCorner = !keyHintsUp || !keyHintsDown
                 val canEditHidden = hasHiddenCorner && !inputSettings.hideCornerDisablesSwipe
-                val showUpEditor = hintsUp || (canEditHidden && showHiddenCorners)
-                val showDownEditor = hintsDown || (canEditHidden && showHiddenCorners)
+                val showUpEditor = keyHintsUp || (canEditHidden && showHiddenCorners)
+                val showDownEditor = keyHintsDown || (canEditHidden && showHiddenCorners)
 
                 if (showUpEditor || showDownEditor) {
                     key("qwerty-corner-$key-$english-$variant") {
@@ -1912,8 +1923,8 @@ internal fun QwertyStudioTab(
                                     onValueChange = { upText = it },
                                     label = {
                                         Text(
-                                            if (hintsUp) "上方角标" else "上方角标（已隐藏，可盲滑）",
-                                            fontSize = if (hintsUp) androidx.compose.ui.unit.TextUnit.Unspecified else 12.sp,
+                                            if (keyHintsUp) "上方角标" else "上方角标（已隐藏，可盲滑）",
+                                            fontSize = if (keyHintsUp) androidx.compose.ui.unit.TextUnit.Unspecified else 12.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -1928,8 +1939,8 @@ internal fun QwertyStudioTab(
                                     onValueChange = { downText = it },
                                     label = {
                                         Text(
-                                            if (hintsDown) "下方角标" else "下方角标（已隐藏，可盲滑）",
-                                            fontSize = if (hintsDown) androidx.compose.ui.unit.TextUnit.Unspecified else 12.sp,
+                                            if (keyHintsDown) "下方角标" else "下方角标（已隐藏，可盲滑）",
+                                            fontSize = if (keyHintsDown) androidx.compose.ui.unit.TextUnit.Unspecified else 12.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -2713,7 +2724,7 @@ internal fun T9StudioTab(
                                             color = customSkin?.second ?: defText,
                                             maxLines = 1,
                                         )
-                                        if (boundAction != null) {
+                                        if (boundAction != null && t9CustomStyle.resolveDownCornerVisible(digit, inputSettings.swipeDownHints)) {
                                             Text(
                                                 boundAction,
                                                 style = MaterialTheme.typography.labelSmall,
@@ -2971,6 +2982,14 @@ internal fun T9StudioTab(
                     )
                 }
 
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                PerKeyCornerVisibilitySection(
+                    context = context,
+                    keyId = selectedT9Digit,
+                    customStyle = t9CustomStyle,
+                    globalUp = inputSettings.swipeUpHints,
+                    globalDown = inputSettings.swipeDownHints,
+                )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 KeyCtrlActionPicker(
                     keyId = "t9_$selectedT9Digit",
@@ -3243,11 +3262,11 @@ internal fun FourteenStudioTab(
                             labelColor = customSkin?.second ?: defaultText,
                             mergedLetterColors = mergedLetterColors,
                             customStyle = customStyle,
-                            showUp = inputSettings.swipeUpHints,
+                            showUp = customStyle.resolveUpCornerVisible(key, inputSettings.swipeUpHints),
                             upText = boundUp ?: values["up.$key"].orEmpty(),
                             upIcon = boundUpIcon14,
                             upTint = if (boundUp != null) (studioSubColor14 ?: MaterialTheme.colorScheme.primary) else cornerColor14,
-                            showDown = inputSettings.swipeDownHints,
+                            showDown = customStyle.resolveDownCornerVisible(key, inputSettings.swipeDownHints),
                             downText = boundDown ?: values["down.$key"].orEmpty(),
                             downIcon = boundDownIcon14,
                             downTint = if (boundDown != null) (studioSubColor14 ?: MaterialTheme.colorScheme.primary) else cornerColor14,
@@ -3473,6 +3492,7 @@ internal fun FourteenStudioTab(
                         isComma = isComma,
                         defaultScope = QwertySwipeSymbols.BottomPunctuationScope.ZH,
                         inputSettings = inputSettings,
+                        customStyle = customStyle,
                         persistMutex = punctPersistMutex,
                         onActiveScopeUpdated = { updated ->
                             bottomPunctOverrides = updated
@@ -3517,6 +3537,14 @@ internal fun FourteenStudioTab(
                     if (it != null) skinBrush = null
                 }
                 else -> {
+                    PerKeyCornerVisibilitySection(
+                        context = context,
+                        keyId = key,
+                        customStyle = customStyle,
+                        globalUp = inputSettings.swipeUpHints,
+                        globalDown = inputSettings.swipeDownHints,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     key("fourteen-key-$key") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(value = upText, onValueChange = { upText = it }, label = { Text("上方符号") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -3742,11 +3770,11 @@ internal fun SectionLayoutStudioTab(
                                         labelColor = customSkin?.second ?: defaultText,
                                         mergedLetterColors = mergedLetterColors,
                                         customStyle = customStyle,
-                                        showUp = inputSettings.swipeUpHints,
+                                        showUp = customStyle.resolveUpCornerVisible(key, inputSettings.swipeUpHints),
                                         upText = boundUp ?: values["up.$key"].orEmpty(),
                                         upIcon = boundUpIcon,
                                         upTint = if (boundUp != null) (studioSubColor ?: MaterialTheme.colorScheme.primary) else cornerColor,
-                                        showDown = inputSettings.swipeDownHints,
+                                        showDown = customStyle.resolveDownCornerVisible(key, inputSettings.swipeDownHints),
                                         downText = boundDown ?: values["down.$key"].orEmpty(),
                                         downIcon = boundDownIcon,
                                         downTint = if (boundDown != null) (studioSubColor ?: MaterialTheme.colorScheme.primary) else cornerColor,
@@ -3912,6 +3940,14 @@ internal fun SectionLayoutStudioTab(
                     if (it != null) skinBrush = null
                 }
                 else -> {
+                    PerKeyCornerVisibilitySection(
+                        context = context,
+                        keyId = key,
+                        customStyle = customStyle,
+                        globalUp = inputSettings.swipeUpHints,
+                        globalDown = inputSettings.swipeDownHints,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     key("section-${layout.section}-$key") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(value = upText, onValueChange = { upText = it }, label = { Text("上方符号") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -4290,11 +4326,11 @@ internal fun CustomLayoutStudioTab(
                             labelColor = customSkin?.second ?: defaultText,
                             mergedLetterColors = mergedLetterColors,
                             customStyle = customStyle,
-                            showUp = (editTab == 1 && inputSettings.swipeUpHints) || boundUp != null,
+                            showUp = (editTab == 1 || boundUp != null) && customStyle.resolveUpCornerVisible(key, inputSettings.swipeUpHints),
                             upText = boundUp ?: symbolValues["up.$key"].orEmpty(),
                             upIcon = boundUpIconCustom,
                             upTint = if (boundUp != null) (studioSubColorCustom ?: MaterialTheme.colorScheme.primary) else cornerColorCustom,
-                            showDown = if (showDownSymbol) (inputSettings.swipeDownHints || boundDown != null) else true,
+                            showDown = if (showDownSymbol) customStyle.resolveDownCornerVisible(key, inputSettings.swipeDownHints) else true,
                             downText = if (showDownSymbol) (boundDown ?: symbolValues["down.$key"].orEmpty()) else "${"%.1f".format(current.widthOf(key))}",
                             downIcon = if (showDownSymbol) boundDownIconCustom else null,
                             downTint = if (showDownSymbol) {
@@ -4548,6 +4584,7 @@ internal fun CustomLayoutStudioTab(
                         isComma = isComma,
                         defaultScope = QwertySwipeSymbols.BottomPunctuationScope.ZH,
                         inputSettings = inputSettings,
+                        customStyle = customStyle,
                         persistMutex = punctPersistMutex,
                         onActiveScopeUpdated = { updated ->
                             bottomPunctOverrides = updated
@@ -4711,6 +4748,14 @@ internal fun CustomLayoutStudioTab(
                 }
                 1 -> {
                     if (sel != null) {
+                        PerKeyCornerVisibilitySection(
+                            context = context,
+                            keyId = sel,
+                            customStyle = customStyle,
+                            globalUp = inputSettings.swipeUpHints,
+                            globalDown = inputSettings.swipeDownHints,
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         if (CustomLayoutSymbols.editable(current)) {
                             var upText by remember(sel, symbolValues) { mutableStateOf(symbolValues["up.$sel"].orEmpty()) }
                             var downText by remember(sel, symbolValues) { mutableStateOf(symbolValues["down.$sel"].orEmpty()) }
@@ -7050,9 +7095,9 @@ private fun StudioPreviewBottomRow(
             val commaAllowIcon = inputSettings.shortcutActionShowIcons && commaLabelOverride.isNullOrBlank()
             val (commaVectorIcon, commaBitmapIcon) = com.kingzcheung.xime.ui.keyboard.rememberShortcutActionIcons(commaAction, commaAllowIcon)
             val commaUpHint = (bottomPunctOverrides["up.$commaId"] ?: defComma.alternate)
-                .takeIf { showUpHints && it.isNotEmpty() }
+                .takeIf { customStyle.resolveUpCornerVisible(commaId, showUpHints) && it.isNotEmpty() }
             val commaDownHint = bottomPunctOverrides["down.$commaId"].orEmpty()
-                .takeIf { showDownHints && it.isNotEmpty() }
+                .takeIf { customStyle.resolveDownCornerVisible(commaId, showDownHints) && it.isNotEmpty() }
             StudioKeyCap(
                 label = tapLabel,
                 weight = bottom.comma,
@@ -7091,9 +7136,9 @@ private fun StudioPreviewBottomRow(
             val periodAllowIcon = inputSettings.shortcutActionShowIcons && periodLabelOverride.isNullOrBlank()
             val (periodVectorIcon, periodBitmapIcon) = com.kingzcheung.xime.ui.keyboard.rememberShortcutActionIcons(periodAction, periodAllowIcon)
             val periodUpHint = (bottomPunctOverrides["up.$periodId"] ?: defPeriod.alternate)
-                .takeIf { showUpHints && it.isNotEmpty() }
+                .takeIf { customStyle.resolveUpCornerVisible(periodId, showUpHints) && it.isNotEmpty() }
             val periodDownHint = bottomPunctOverrides["down.$periodId"].orEmpty()
-                .takeIf { showDownHints && it.isNotEmpty() }
+                .takeIf { customStyle.resolveDownCornerVisible(periodId, showDownHints) && it.isNotEmpty() }
             StudioKeyCap(
                 label = tapLabel,
                 weight = bottom.period,
@@ -8837,11 +8882,57 @@ private fun PerKeySoundPanel(
 }
 
 @Composable
+private fun PerKeyCornerVisibilitySection(
+    context: Context,
+    keyId: String,
+    customStyle: KeyCustomStyleConfig,
+    globalUp: Boolean,
+    globalDown: Boolean,
+) {
+    val upOverride = customStyle.rawUpCornerVisibility(keyId)
+    val downOverride = customStyle.rawDownCornerVisibility(keyId)
+    val options = listOf(null to "跟随全局", true to "显示", false to "隐藏")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "上方角标显示（当前全局：${if (globalUp) "显示" else "隐藏"}）",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        ScrollableRowWithHint {
+            options.forEach { (value, label) ->
+                SettingsChoiceChip(
+                    selected = upOverride == value,
+                    onClick = {
+                        KeyCustomStyleStore.save(context, customStyle.withCornerVisibility(keyId, up = value))
+                    },
+                    label = { Text(label, maxLines = 1) },
+                )
+            }
+        }
+        Text(
+            "下方角标显示（当前全局：${if (globalDown) "显示" else "隐藏"}）",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        ScrollableRowWithHint {
+            options.forEach { (value, label) ->
+                SettingsChoiceChip(
+                    selected = downOverride == value,
+                    onClick = {
+                        KeyCustomStyleStore.save(context, customStyle.withCornerVisibility(keyId, down = value))
+                    },
+                    label = { Text(label, maxLines = 1) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun BottomPunctuationKeyEditorPanel(
     context: Context,
     isComma: Boolean,
     defaultScope: QwertySwipeSymbols.BottomPunctuationScope,
     inputSettings: KeyboardInputPreferences,
+    customStyle: KeyCustomStyleConfig,
     persistMutex: Mutex,
     onActiveScopeUpdated: (Map<String, String>) -> Unit,
     onStatusMessage: (String) -> Unit,
@@ -8973,6 +9064,14 @@ private fun BottomPunctuationKeyEditorPanel(
             )
             ShortcutActionShowIconsSwitchRow(context, inputSettings)
         }
+        HorizontalDivider()
+        PerKeyCornerVisibilitySection(
+            context = context,
+            keyId = id,
+            customStyle = customStyle,
+            globalUp = inputSettings.swipeUpHints,
+            globalDown = inputSettings.swipeDownHints,
+        )
         HorizontalDivider()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
