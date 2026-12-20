@@ -165,24 +165,30 @@ class CandidateBarFeedbackTest {
     private fun cancelBounds(description: String = "取消输入") =
         rule.onNodeWithContentDescription(description, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
-    @Test fun narrowBarSharesEdgeTargetsAndWideToolbarStillSpreadsWithCustomActions() {
+    @Test fun toolbarEdgeButtonsStayPinnedAcrossActionCountsAndWidths() {
         val width = androidx.compose.runtime.mutableIntStateOf(360)
         val state = androidx.compose.runtime.mutableStateOf<CandidateBarState>(CandidateBarState.Idle)
         val actions = androidx.compose.runtime.mutableIntStateOf(2)
         rule.setContent { Bar(state.value, widthDp = width.intValue, actions = actions.intValue) }
-        for (available in listOf(320, 390, 720, 960)) for (count in listOf(2, 7)) {
+        for (available in listOf(320, 390, 720, 960)) for (count in listOf(0, 2, 7)) {
             rule.runOnIdle { width.intValue = available; actions.intValue = count; state.value = CandidateBarState.Idle }
             val leading = bounds("toolbar-leading")
             val hide = bounds("toolbar-hide")
             val toolbarWidth = hide.right - leading.left
-            val expectedSlot = maxOf(toolbarWidth / (count + 2), 36f * rule.density.density)
-            assertEquals("空闲工具栏左侧菜单格应与其他格等宽", expectedSlot, leading.width, 1.5f)
-            assertEquals("空闲工具栏右侧收起格应与其他格等宽", expectedSlot, hide.width, 1.5f)
+            val density = rule.density.density
+            val expectedSlot = (toolbarWidth / (count + 2)).coerceIn(36f * density, 40f * density)
+            assertEquals("空闲工具栏左侧菜单格应固定在边缘", expectedSlot, leading.width, 1.5f)
+            assertEquals("空闲工具栏右侧收起格应固定在边缘", expectedSlot, hide.width, 1.5f)
+            assertEquals("空闲工具栏左侧贴边", 8f * density, leading.left, 1.5f)
+            assertEquals("空闲工具栏右侧贴边", (minOf(available, 900) - 8f) * density, hide.right, 1.5f)
             rule.runOnIdle { state.value = composing }
             val expand = bounds("candidate-expansion")
-            if (available >= 840) {
-                assertTrue("候选区不为宽工具格留白", expand.width < hide.width)
-            }
+            val rowDp = toolbarWidth / density
+            val baseSlot = maxOf((rowDp - 8f) / (count + 2).coerceAtLeast(1), 36f)
+            val stretch = ((rowDp - 940f) / (1400f - 940f)).coerceIn(0f, 1f)
+            val expectedEdge = (if (baseSlot < 44f) baseSlot else 44f + 20f * stretch) * density
+            assertEquals("打字态右侧展开格遵循 edgeSlot 宽度", expectedEdge, expand.width, 1.5f)
+            assertEquals("打字态右侧展开格与空闲收起格右缘对齐", hide.right, expand.right, 1.5f)
         }
     }
 

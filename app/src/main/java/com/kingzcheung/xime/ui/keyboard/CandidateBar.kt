@@ -744,8 +744,8 @@ fun CandidateBar(
         val idleToolbarCell = if (idleEqualToolbar) {
             val gap = splitGapX?.let { (l, r) -> with(rowDensity) { (r - l).toDp() } } ?: 0.dp
             val fixed = (if (hasIdleTrailing) 1 else 0) + (if (showLeftIcon) 1 else 0)
-            // 悬浮小窗里格子随宽度收窄（最窄 36dp），图标都留在面板内，不再横向溢出压住边框。
-            maxOf((toolbarRowWidth - gap) / (toolbarActions.size + fixed).coerceAtLeast(1), 36.dp)
+            // 两端固定按钮始终保持 40.dp（仅在极窄悬浮小窗放不下时收窄至 36.dp），不再随中间图标数量或宽度漂移。
+            ((toolbarRowWidth - gap) / (toolbarActions.size + fixed).coerceAtLeast(1)).coerceIn(36.dp, 40.dp)
         } else null
         // 打字时两端「<」「^」用和空闲工具栏同样宽的格子：宽屏下同样变成胶囊（用户 10-20）。
         val edgeStyle = LocalEdgeButtonStyle.current
