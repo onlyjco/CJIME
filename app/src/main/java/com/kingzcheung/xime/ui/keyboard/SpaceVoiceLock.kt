@@ -121,17 +121,18 @@ internal class SpaceVoiceLockLayout(val left: Offset, val right: Offset, val zon
 }
 
 /**
- * 两把锁的位置：以空格中心左右对称，各自尽量靠键区两边（往里 margin），但离空格两端不超过 reach；
- * 两边能放的距离不一样时取近的那边，保证对称。键区太窄、空格太靠边放不下两把锁时为 null（不出锁）。
+ * 两把锁的位置：始终以键区（键盘）中心左右对称，消除九键等空格偏心布局带来的整体左/右偏移；
+ * 各自尽量靠键区两边（往里 margin），同时离空格两端不超过 reach；两边可用距离不同时取近的那边，保证对称。
+ * 键区太窄、放不下两把锁时为 null（不出锁）。
  */
 internal fun spaceVoiceLockLayout(host: Rect, space: Rect, m: SpaceVoiceLockMetrics): SpaceVoiceLockLayout? {
     val edge = m.margin + m.radius
     if (host.width < 2f * edge || host.height <= 0f) return null
-    val hasSpace = space.width > 0f
-    val mid = if (hasSpace) space.center.x.coerceIn(host.left + edge, host.right - edge) else host.center.x
-    val right = if (hasSpace) minOf(host.right - edge, space.right + m.reach) else host.right - edge
-    val left = if (hasSpace) maxOf(host.left + edge, space.left - m.reach) else host.left + edge
-    val d = minOf(right - mid, mid - left)
+    val mid = host.center.x
+    val maxHalf = host.width / 2f - edge
+    val d = if (space.width > 0f) {
+        minOf(maxHalf, mid - (space.left - m.reach), (space.right + m.reach) - mid)
+    } else maxHalf
     if (d < 2f * m.radius + m.gap) return null
     val y = host.top + minOf(edge, host.height / 2f)
     val zone = minOf(m.zone, maxOf(m.radius + m.slop, d - m.radius - m.gap))

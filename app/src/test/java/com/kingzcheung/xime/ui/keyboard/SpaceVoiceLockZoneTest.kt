@@ -29,18 +29,24 @@ class SpaceVoiceLockZoneTest {
         assertEquals(170f, l.zone, 0f)
     }
 
-    @Test fun `on a wide keyboard both stay within reach of the space bar, symmetric around it`() {
+    @Test fun `on a wide keyboard both stay within reach of the space bar, symmetric around the keyboard`() {
         val l = spaceVoiceLockLayout(Rect(0f, 900f, 2560f, 1700f), Rect(900f, 1540f, 1600f, 1690f), m)!!
-        assertEquals(Offset(480f, 995f), l.left)
+        assertEquals(Offset(540f, 995f), l.left)
         assertEquals(Offset(2020f, 995f), l.right)
-        assertEquals(1250f, l.cancel.x, 0f)
+        assertEquals(1280f, l.cancel.x, 0f)
     }
 
-    @Test fun `a space bar off to one side keeps the locks symmetric around it`() {
+    @Test fun `a space bar off to one side keeps the three circles centered on the keyboard`() {
+        val t9 = spaceVoiceLockLayout(phone, Rect(195f, 1340f, 725f, 1490f), m)!!
+        assertEquals(Offset(95f, 795f), t9.left)
+        assertEquals(Offset(540f, 795f), t9.cancel)
+        assertEquals(Offset(985f, 795f), t9.right)
+
         val l = spaceVoiceLockLayout(Rect(0f, 0f, 1080f, 800f), Rect(100f, 640f, 500f, 790f), m)!!
-        assertEquals(300f - l.left.x, l.right.x - 300f, 0f)
-        assertEquals(95f, l.left.x, 0f)
-        assertEquals(300f, l.cancel.x, 0f)
+        assertEquals(540f - l.left.x, l.right.x - 540f, 0f)
+        assertEquals(160f, l.left.x, 0f)
+        assertEquals(540f, l.cancel.x, 0f)
+        assertEquals(920f, l.right.x, 0f)
     }
 
     @Test fun `floating keyboards keep both inside and shrink the arcs to leave the cancel button free`() {
