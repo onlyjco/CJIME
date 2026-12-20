@@ -376,7 +376,7 @@ object OnlineSpeechApi {
             return SpeechContextSnapshot()
         }
         val rimeDir = java.io.File((context.applicationContext ?: context).filesDir, "rime")
-        val rules = SettingsPreferences.getSttCorrectionsText(context)
+        val rules = if (SettingsPreferences.isSttCorrections(context)) SettingsPreferences.getSttCorrectionsText(context) else ""
         val (hotwords, dialogCtx) = buildVolcengineContext(
             rimeUserDir = rimeDir,
             voiceCorrectionRules = rules,
@@ -386,6 +386,83 @@ object OnlineSpeechApi {
             privateSession = false,
         )
         return SpeechContextSnapshot(hotwords = hotwords, dialogContext = dialogCtx, sensitive = false)
+    }
+
+    /** 个人热词来源签名：涵盖规则文本全文摘要及个人记忆/词频文件元信息，供常驻引擎与 Gate 同步失效。 */
+    internal fun personalHotwordSourceSignature(
+        rimeUserDir: java.io.File?,
+        voiceCorrectionRules: String,
+        privateSession: Boolean,
+    ): String {
+        if (privateSession) return "private"
+        val rulesDigest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(voiceCorrectionRules.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val enFile = rimeUserDir?.let { java.io.File(it, "cyime_en_memory.txt") }
+        val zhFile = rimeUserDir?.let { java.io.File(it, "cyime_zh_word_freq.txt") }
+        val enStamp = if (enFile?.isFile == true) "${enFile.length()}:${enFile.lastModified()}" else "-1:-1"
+        val zhStamp = if (zhFile?.isFile == true) "${zhFile.length()}:${zhFile.lastModified()}" else "-1:-1"
+        return "pub:$rulesDigest|en:$enStamp|zh:$zhStamp"
+    }
+
+    /** 独立按消费者预算采集个人热词候选（显式专属词/纠错正词 -> 英文记忆 -> 中文词频）。 */
+    internal fun collectPersonalHotwords(
+        rimeUserDir: java.io.File?,
+        voiceCorrectionRules: String,
+        maxCount: Int,
+        maxEstTokens: Int = Int.MAX_VALUE,
+    ): List<String> {
+        if (maxCount <= 0 || maxEstTokens <= 0) return emptyList()
+        val enFile = rimeUserDir?.let { java.io.File(it, "cyime_en_memory.txt") }
+        val zhFile = rimeUserDir?.let { java.io.File(it, "cyime_zh_word_freq.txt") }
+        val built = ArrayList<String>(minOf(maxCount, 64))
+        val seen = HashSet<String>()
+        var estTokens = 0
+        fun tryAdd(raw: String) {
+            if (built.size >= maxCount) return
+            val word = raw.trim()
+            if (word.length < 2 || word.length > 20) return
+            if (word.any { it.isISOControl() || it == '\n' || it == '\r' || it == '\t' }) return
+            if (word in COMMON_ZH_STOPWORDS) return
+            val key = word.lowercase(Locale.US)
+            if (!seen.add(key)) return
+            val tok = estimateHotwordTokens(word)
+            if (estTokens + tok > maxEstTokens) return
+            built.add(word)
+            estTokens += tok
+        }
+
+        if (voiceCorrectionRules.isNotBlank()) {
+            com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(voiceCorrectionRules)
+                .forEach(::tryAdd)
+        }
+        if (enFile != null && enFile.isFile && built.size < maxCount) {
+            runCatching {
+                enFile.readLines(Charsets.UTF_8).asReversed().forEach { line ->
+                    val w = line.trim()
+                    if (w.length in 2..20 && w.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }) {
+                        tryAdd(w)
+                    }
+                }
+            }
+        }
+        if (zhFile != null && zhFile.isFile && built.size < maxCount) {
+            runCatching {
+                zhFile.readLines(Charsets.UTF_8)
+                    .mapNotNull { line ->
+                        val tab = line.indexOf('\t')
+                        if (tab <= 0) null
+                        else {
+                            val w = line.substring(0, tab).trim()
+                            val c = line.substring(tab + 1).trim().toLongOrNull() ?: 0L
+                            if (w.length in 2..4 && c >= 2L) w to c else null
+                        }
+                    }
+                    .sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first })
+                    .forEach { (w, _) -> tryAdd(w) }
+            }
+        }
+        return built
     }
 
     /**
@@ -414,57 +491,12 @@ object OnlineSpeechApi {
                 zhLen = if (zhFile?.isFile == true) zhFile.length() else -1L,
             )
             cachedHotwords?.takeIf { it.first == cacheKey }?.second ?: run {
-                val built = ArrayList<String>(MAX_ONLINE_HOTWORDS)
-                val seen = HashSet<String>()
-                var estTokens = 0
-                fun tryAdd(raw: String) {
-                    if (built.size >= MAX_ONLINE_HOTWORDS) return
-                    val word = raw.trim()
-                    if (word.length < 2 || word.length > 20) return
-                    if (word.any { it.isISOControl() || it == '\n' || it == '\r' || it == '\t' }) return
-                    if (word in COMMON_ZH_STOPWORDS) return
-                    val key = word.lowercase(Locale.US)
-                    if (!seen.add(key)) return
-                    val tok = estimateHotwordTokens(word)
-                    if (estTokens + tok > MAX_ONLINE_HOTWORD_TOKENS) return
-                    built.add(word)
-                    estTokens += tok
-                }
-
-                // 1. 最高优先级：用户明确添加的语音专属词与纠错词正确侧（如 首道双拼、CJIME）。
-                if (voiceCorrectionRules.isNotBlank()) {
-                    com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(voiceCorrectionRules)
-                        .forEach(::tryAdd)
-                }
-                // 2. 次优先级：本地英文个人记忆（cyime_en_memory.txt，最新在前，保留大小写）。
-                if (enFile != null && enFile.isFile && built.size < MAX_ONLINE_HOTWORDS) {
-                    runCatching {
-                        enFile.readLines(Charsets.UTF_8).asReversed().forEach { line ->
-                            val w = line.trim()
-                            if (w.length in 2..20 && w.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }) {
-                                tryAdd(w)
-                            }
-                        }
-                    }
-                }
-                // 3. 补位：本地中文个人词频（cyime_zh_word_freq.txt，按频次降序选 2..4 字词）。
-                if (zhFile != null && zhFile.isFile && built.size < MAX_ONLINE_HOTWORDS) {
-                    runCatching {
-                        zhFile.readLines(Charsets.UTF_8)
-                            .mapNotNull { line ->
-                                val tab = line.indexOf('\t')
-                                if (tab <= 0) null
-                                else {
-                                    val w = line.substring(0, tab).trim()
-                                    val c = line.substring(tab + 1).trim().toLongOrNull() ?: 0L
-                                    if (w.length in 2..4 && c >= 2L) w to c else null
-                                }
-                            }
-                            .sortedByDescending { it.second }
-                            .forEach { (w, _) -> tryAdd(w) }
-                    }
-                }
-                built.toList().also { cachedHotwords = cacheKey to it }
+                collectPersonalHotwords(
+                    rimeUserDir = rimeUserDir,
+                    voiceCorrectionRules = voiceCorrectionRules,
+                    maxCount = MAX_ONLINE_HOTWORDS,
+                    maxEstTokens = MAX_ONLINE_HOTWORD_TOKENS,
+                ).also { cachedHotwords = cacheKey to it }
             }
         } else emptyList()
         val dialogCtx = if (useDialogContext) extractDialogContext(textBeforeCursor, MAX_DIALOG_CONTEXT_CODEPOINTS) else ""

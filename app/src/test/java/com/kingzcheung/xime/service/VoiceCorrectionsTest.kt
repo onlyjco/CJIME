@@ -35,6 +35,8 @@ class VoiceCorrectionsTest {
         assertEquals(2, VoiceCorrections.parse("南崩=难绷\n\n只有一个词\n塞伯朋克＝赛博朋克\n").size)
         // 带空格的前后内容按原样精确替换（如把 "A" 替换成带前导空格的 " B"）。
         assertEquals("测试 难绷", fix("南崩= 难绷", "测试南崩"))
+        // 同错词后写优先：旧正词「南蹦」不得泄漏进热词候选。
+        assertEquals(listOf("难绷"), VoiceCorrections.extractHotwords("南崩=南蹦\n南崩=难绷"))
     }
 
     @Test fun longestFirstAndNoChain() {

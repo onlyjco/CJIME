@@ -151,12 +151,9 @@ class AsrInferenceClient(context: Context) {
             val active = Session(token, callbackStub(callback, token))
             session = active
             val privateSession = IncognitoState.active || SettingsPreferences.isIncognito(context)
-            val rules = if (privateSession) "" else SettingsPreferences.getSttCorrectionsText(context)
-            if (rules.length > 64_000) {
-                FileLogger.e(TAG, "correction rules exceed Binder safety limit (${rules.length} chars)")
-                callbackGeneration.compareAndSet(token, token + 1)
-                return@withContext false
-            }
+            val rawRules = if (privateSession || !SettingsPreferences.isSttCorrections(context)) ""
+                else SettingsPreferences.getSttCorrectionsText(context)
+            val rules = truncateRulesForBinder(rawRules)
             val remote = requireService()
             val ready = remote.startAsrWithOptions(
                 modelId,
@@ -268,6 +265,14 @@ class AsrInferenceClient(context: Context) {
         try {
             requireService().setSaveTuningAudio(enabled)
         } catch (_: Exception) {}
+    }
+
+    private fun truncateRulesForBinder(rules: String, limit: Int = 60_000): String {
+        if (rules.length <= limit) return rules
+        val cut = rules.lastIndexOf('\n', startIndex = limit - 1)
+        val safeEnd = if (cut > 0) cut else limit
+        FileLogger.w(TAG, "correction rules truncated for Binder safety limit: ${rules.length} -> $safeEnd chars")
+        return rules.substring(0, safeEnd)
     }
 
     /** 同步“整句定稿”设置；下一次录音开始时生效。 */

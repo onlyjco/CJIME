@@ -185,16 +185,22 @@ internal class VoiceCorrections private constructor(
         /** 提取词表中所有高优先级热词候选（单列专属词 + 双列正词），保持用户顺序并去重。 */
         internal fun extractHotwords(rules: String): List<String> {
             if (rules.isBlank()) return emptyList()
-            val out = LinkedHashSet<String>()
+            val ordered = LinkedHashMap<String, String>()
             rules.lineSequence().forEach { line ->
                 val pair = parseLine(line)
                 if (pair != null) {
-                    pair.second.trim().takeIf { it.isNotEmpty() }?.let { out.add(it) }
+                    val key = "p:${pair.first}"
+                    ordered.remove(key)
+                    pair.second.trim().takeIf { it.isNotEmpty() }?.let { ordered[key] = it }
                 } else {
-                    parseCustomTerm(line)?.let { out.add(it) }
+                    parseCustomTerm(line)?.let { term ->
+                        val key = "c:$term"
+                        ordered.remove(key)
+                        ordered[key] = term
+                    }
                 }
             }
-            return out.toList()
+            return LinkedHashSet(ordered.values).toList()
         }
 
         fun parse(rules: String): VoiceCorrections {

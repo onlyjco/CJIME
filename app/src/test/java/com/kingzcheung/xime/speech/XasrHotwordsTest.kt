@@ -62,5 +62,24 @@ class XasrHotwordsTest {
         // Empty valid list removes stale file and returns null.
         val empty = XasrHotwords.buildHotwordsFile(cacheDir, tokensFile, listOf("无效词"))
         assertNull(empty)
+        assertEquals(false, file.exists())
+
+        // Empty candidate list also removes any previously written plaintext file.
+        val writtenAgain = XasrHotwords.buildHotwordsFile(cacheDir, tokensFile, listOf("首道双拼"))
+        assertNotNull(writtenAgain)
+        assertNull(XasrHotwords.buildHotwordsFile(cacheDir, tokensFile, emptyList()))
+        assertEquals(false, writtenAgain!!.exists())
+
+        // Over 32 valid candidates are capped to MAX_HOTWORDS (32).
+        val manyTokens = File(dir, "many_tokens.txt")
+        val chars = (0 until 40).map { ('甲'.code + it).toChar() }
+        manyTokens.writeText(
+            "<blk> 0\n" + chars.mapIndexed { idx, ch -> "$ch ${idx + 1}" }.joinToString("\n") + "\n",
+            Charsets.UTF_8,
+        )
+        val candidates = (0 until 35).map { "${chars[it]}${chars[it + 1]}" }
+        val capped = XasrHotwords.buildHotwordsFile(cacheDir, manyTokens, candidates)
+        assertNotNull(capped)
+        assertEquals(XasrHotwords.MAX_HOTWORDS, capped!!.readLines(Charsets.UTF_8).size)
     }
 }

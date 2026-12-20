@@ -209,11 +209,11 @@ internal class SherpaSpeechEngine(
         return true
     }
 
-    private fun currentHotwordSig(): String {
-        if (options.privateSession) return "private"
-        val rules = options.correctionRules
-        return "pub:${rules.length}:${rules.hashCode()}"
-    }
+    private fun currentHotwordSig(): String = OnlineSpeechApi.personalHotwordSourceSignature(
+        rimeUserDir = File(appContext.filesDir, "rime"),
+        voiceCorrectionRules = options.correctionRules,
+        privateSession = options.privateSession,
+    )
 
     private fun ensureFinalizer(dir: File): OfflineRecognizer {
         val sig = currentHotwordSig()
@@ -241,14 +241,12 @@ internal class SherpaSpeechEngine(
         val hotwordsFile = if (privateSession) null else runCatching {
             val rules = options.correctionRules
             val userExplicit = com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(rules)
-            val autoPersonal = OnlineSpeechApi.buildVolcengineContext(
+            // 离线 X-ASR 按 tokens 校验后保留最多 MAX_HOTWORDS 条，不复用在线 16 词/72 token 截断预算。
+            val autoPersonal = OnlineSpeechApi.collectPersonalHotwords(
                 rimeUserDir = File(appContext.filesDir, "rime"),
                 voiceCorrectionRules = rules,
-                textBeforeCursor = "",
-                useHotwords = true,
-                useDialogContext = false,
-                privateSession = false,
-            ).first
+                maxCount = XasrHotwords.MAX_HOTWORDS * 2,
+            )
             val merged = LinkedHashSet<String>(userExplicit.size + autoPersonal.size).apply {
                 addAll(userExplicit)
                 addAll(autoPersonal)

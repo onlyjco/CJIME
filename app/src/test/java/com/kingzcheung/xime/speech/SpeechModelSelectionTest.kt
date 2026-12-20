@@ -179,6 +179,11 @@ class SpeechModelSelectionTest {
             SpeechModelSelection.applyFinish(c.XASR, chinese = true, finish = Finish.NONE, xasrReady = true),
         )
         assertEquals(Finish.WHOLE, SpeechModelSelection.finish(c.PARAFORMER_XASR, chinese = true, wholeSentenceOn = true))
+        assertEquals(Finish.WHOLE, SpeechModelSelection.finish(c.PARAFORMER_XASR, chinese = true, wholeSentenceOn = false))
+        assertEquals(
+            true,
+            SpeechModelSelection.pipeline(c.PARAFORMER_XASR, chinese = true, wholeSentenceOn = false, xasrReady = true).wholeSentence,
+        )
         assertEquals(c.TWO_PASS to false, SpeechModelSelection.applyFinish(c.PARAFORMER_XASR, chinese = true, finish = Finish.SENSEVOICE, xasrReady = true))
     }
 }

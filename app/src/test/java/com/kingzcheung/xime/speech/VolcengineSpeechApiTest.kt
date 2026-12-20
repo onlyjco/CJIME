@@ -176,7 +176,7 @@ class VolcengineSpeechApiTest {
             // 无痕或敏感会话强制清空。
             val priv = OnlineSpeechApi.buildVolcengineContext(
                 rimeUserDir = tmpDir,
-                voiceCorrectionRules = "手到双拼 -> 首道双拼",
+                voiceCorrectionRules = "手到双拼=首道双拼",
                 textBeforeCursor = "这是一段敏感前文",
                 useHotwords = true,
                 useDialogContext = true,
@@ -188,7 +188,7 @@ class VolcengineSpeechApiTest {
             // 正常会话：纠错词正确侧优先，其次最新英文记忆，其次高词频中文词（过滤停用词「我们」和频次 < 2 的词）。
             val (words, dialog) = OnlineSpeechApi.buildVolcengineContext(
                 rimeUserDir = tmpDir,
-                voiceCorrectionRules = "手到双拼 -> 首道双拼\ncjim = CJIME",
+                voiceCorrectionRules = "手到双拼=首道双拼\ncjim = CJIME",
                 textBeforeCursor = "上一行旧内容\n正在测试首道双拼的语音输入效果",
                 useHotwords = true,
                 useDialogContext = true,
@@ -200,6 +200,17 @@ class VolcengineSpeechApiTest {
             // 光标前文按 64 码点截断尾部，只取最后一行。
             val longLine = "甲".repeat(80)
             assertEquals(64, OnlineSpeechApi.extractDialogContext(longLine).codePointCount(0, 64))
+
+            // 离线采集不受在线 16 词/72 token 限制，且签名会随个人词库文件变化而失效。
+            val enFile = java.io.File(tmpDir, "cyime_en_memory.txt")
+            enFile.writeText((1..30).joinToString("\n") { "Term$it" } + "\n", Charsets.UTF_8)
+            val offline = OnlineSpeechApi.collectPersonalHotwords(tmpDir, "", maxCount = 64)
+            assertEquals(30 + 2, offline.size)
+            val sigBefore = OnlineSpeechApi.personalHotwordSourceSignature(tmpDir, "", privateSession = false)
+            enFile.appendText("ExtraTerm\n", Charsets.UTF_8)
+            val sigAfter = OnlineSpeechApi.personalHotwordSourceSignature(tmpDir, "", privateSession = false)
+            assertTrue(sigBefore != sigAfter)
+            assertEquals("private", OnlineSpeechApi.personalHotwordSourceSignature(tmpDir, "a=b", privateSession = true))
         } finally {
             tmpDir.deleteRecursively()
         }

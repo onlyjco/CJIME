@@ -208,10 +208,31 @@ class AsrModelManager(private val context: Context) {
         return info.files.isNotEmpty() && info.files.all { File(dir, it).let { f -> f.isFile && f.length() > 0 } }
     }
 
+    /** 统一检查会话所需模型是否完整（旧 SenseVoice 组合已切到 X-ASR 整句定稿时不再强制要求 SenseVoice）。 */
+    fun isReadyForSession(selection: Selection): Boolean {
+        val firstReady = selection.first == null || (selection.firstDir != null &&
+            selection.first.files.isNotEmpty() &&
+            selection.first.files.all { File(selection.firstDir, it).let { f -> f.isFile && f.length() > 0 } })
+        return if (selection.finalizerDir != null && selection.secondModelId != SpeechModelCatalog.XASR) {
+            firstReady && isXasrReady()
+        } else {
+            selection.ready
+        }
+    }
+
     /** Called on the speech worker: model file checks/migration never enter the key path. */
     fun selectionForLanguage(language: InputLanguage): Selection {
         val mode = getSelectedModelId(language)
-        return selection(mode, language).also { check(it.ready) { "所选${language.displayName}语音模型尚未完整下载，请在模型管理中下载" } }
+        val chosen = selection(mode, language)
+        val wholeSentence = SpeechModelSelection.pipeline(
+            mode = chosen.mode,
+            chinese = chosen.recognitionLanguage == "zh",
+            wholeSentenceOn = com.kingzcheung.xime.settings.SettingsPreferences.isSttWholeSentence(context),
+            xasrReady = isXasrReady(),
+        ).wholeSentence
+        val resolved = if (wholeSentence) wholeSentenceFinalizer(chosen) else chosen
+        check(isReadyForSession(resolved)) { "所选${language.displayName}语音模型尚未完整下载，请在模型管理中下载" }
+        return chosen
     }
 
     private val preferences get() = context.getSharedPreferences("asr_model", Context.MODE_PRIVATE)

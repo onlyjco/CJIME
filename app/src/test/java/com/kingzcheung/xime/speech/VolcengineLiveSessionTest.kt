@@ -77,11 +77,11 @@ class VolcengineLiveSessionTest {
         assertEquals(listOf("你好", "你好世"), partials.toList())
         assertEquals("key", server.headers["x-api-key"])
         assertEquals("volc.seedasr.sauc.duration", server.headers["x-api-resource-id"])
-        // 第一帧是请求参数；音频 200 ms 一包，只有最后一包带结束标记，而且最后一包不是空的。
+        // 第一帧是请求参数；实时音频 100 ms 一包原始 PCM，整数倍时允许空结束包，只有最后一包带结束标记。
         assertEquals(api.FULL_CLIENT_REQUEST, server.requestType)
         val packets = server.audio.toList()
-        assertTrue(packets.dropLast(1).all { it.size == api.PACKET_BYTES })
-        assertTrue(packets.last().isNotEmpty())
+        assertTrue(packets.dropLast(1).all { it.size == chunk })
+        assertTrue(packets.last().isEmpty() || packets.last().size == chunk)
         assertEquals(listOf(true), server.lastFlags.filter { it })
         assertTrue(server.lastFlags.last())
         assertTrue(pcm.contentEquals(packets.flatMap { it.toList() }.toByteArray()))
@@ -199,8 +199,10 @@ class VolcengineLiveSessionTest {
                     continue
                 }
                 val last = data[1].toInt() and api.FLAG_LAST != 0
+                val compression = data[2].toInt() and 0x0F
                 val size = ByteBuffer.wrap(data, 4, 4).int
-                audio += api.gunzip(data.copyOfRange(8, 8 + size))
+                val payload = data.copyOfRange(8, 8 + size)
+                audio += if (compression == 1 && payload.isNotEmpty()) api.gunzip(payload) else payload
                 lastFlags += last
                 if (last) lastReceived = true
                 replies(index++, last)?.let { writeFrame(output, it) }

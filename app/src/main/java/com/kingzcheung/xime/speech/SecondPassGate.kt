@@ -267,17 +267,12 @@ internal class SecondPassGate(
             if (options.privateSession) return "private" to emptySet()
             val rimeDir = File(filesDir, "rime")
             val rules = options.correctionRules
-            val enFile = File(rimeDir, "cyime_en_memory.txt")
-            val zhFile = File(rimeDir, "cyime_zh_word_freq.txt")
-            val sig = "public|${rules.length}|${rules.hashCode()}|${enFile.lastModified()}|${zhFile.lastModified()}"
-            val built = OnlineSpeechApi.buildVolcengineContext(
+            val sig = OnlineSpeechApi.personalHotwordSourceSignature(rimeDir, rules, privateSession = false)
+            val built = OnlineSpeechApi.collectPersonalHotwords(
                 rimeUserDir = rimeDir,
                 voiceCorrectionRules = rules,
-                textBeforeCursor = "",
-                useHotwords = true,
-                useDialogContext = false,
-                privateSession = false,
-            ).first
+                maxCount = XasrHotwords.MAX_HOTWORDS * 2,
+            )
             val explicit = com.kingzcheung.xime.service.VoiceCorrections.extractHotwords(rules)
             return sig to (explicit + built).map { it.lowercase(java.util.Locale.US) }.toSet()
         }

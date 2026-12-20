@@ -101,7 +101,10 @@ class SpeechPunctuationTest {
             t.update(4, "你看这能看吗。", SpeechBoundary.PAUSE)) // the latest segment keeps its stop; ？ always stays
         val english = SpeechTranscript(keepMarks = true)
         english.update(1, "hello world.", SpeechBoundary.PAUSE)
-        assertEquals("hello world, next one.", english.update(2, "next one.", SpeechBoundary.LIMIT))
+        assertEquals("hello world, next one.", english.update(2, "next one.", SpeechBoundary.STOP))
+        val limited = SpeechTranscript(keepMarks = true)
+        limited.update(1, "hello world.", SpeechBoundary.PAUSE)
+        assertEquals("hello world, next one", limited.update(2, "next one.", SpeechBoundary.LIMIT))
     }
 
     @Test fun `session keeps marks only with whole sentence on`() {
@@ -153,12 +156,12 @@ class SpeechPunctuationTest {
             override fun finishStream() = "预览"
             override fun refine(samples: FloatArray) = "你好"
             override fun refinePunctuated(samples: FloatArray) =
-                if (samples.size > 3 * 16000) "你好，世界，你好，世界。" else cleanSenseVoiceText("你好，世界。", keepMarks = true)
+                if (samples.size > 4 * 16000) "你好，世界，你好，世界。" else cleanSenseVoiceText("你好，世界。", keepMarks = true)
             override fun reset() { }
             override fun close() { }
         }
         val loud = ByteArray(32000) { if (it % 2 == 0) 64 else 6 }
-        val silence = ByteArray(48000)
+        val silence = ByteArray(96000)
         val shown = java.util.Collections.synchronizedList(mutableListOf<String>())
         val s = LocalSpeechSession(Engine(), { shown.add(it) }, {}, wholeSentence = true)
         s.acceptPcm(loud); s.acceptPcm(silence); s.acceptPcm(loud)

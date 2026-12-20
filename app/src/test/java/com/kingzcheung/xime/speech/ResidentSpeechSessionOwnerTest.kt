@@ -96,7 +96,7 @@ class ResidentSpeechSessionOwnerTest {
     private fun session(engine: LocalSpeechEngine) = LocalSpeechSession(engine, {}, {})
     private fun blockDecode(owner: ResidentSpeechSessionOwner, engine: Engine) {
         owner.acceptPcm(pcm(16000))
-        owner.acceptPcm(pcm(16000, 0))
+        owner.acceptPcm(pcm(48000, 0))
         assertTrue("Production session should reach native decoding", engine.decoderEntered.await(2, TimeUnit.SECONDS))
     }
 

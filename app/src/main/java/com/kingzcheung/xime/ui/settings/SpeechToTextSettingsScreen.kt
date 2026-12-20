@@ -781,6 +781,11 @@ internal fun OnlineSpeechApiSection(
                 )
             }
         }
+        val sendsOnlineContext = route == api.BUILTIN_ID &&
+            bodyTemplate.isBlank() &&
+            !api.isDeepSeekAsr(baseUrl) &&
+            !api.isTokenHub(baseUrl) &&
+            (!volcengine || com.kingzcheung.xime.speech.VolcengineSpeechApi.isOfficialHost(baseUrl))
         if (route == api.BUILTIN_ID && volcengine) {
             SettingsToggleItem(
                 icon = Icons.TwoTone.GraphicEq,
@@ -789,10 +794,12 @@ internal fun OnlineSpeechApiSection(
                 checked = enableDdc,
                 onCheckedChange = { enableDdc = it; save() },
             )
+        }
+        if (sendsOnlineContext) {
             SettingsToggleItem(
                 icon = Icons.TwoTone.GraphicEq,
                 title = "在线语音使用个人热词",
-                subtitle = "仅向火山官方接口随请求附带少量常用专名与纠错词（无痕与密码框自动关闭）",
+                subtitle = "向火山官方接口或兼容转录接口随请求附带少量常用专名与纠错词（无痕与密码框自动关闭）",
                 checked = useHotwords,
                 onCheckedChange = { useHotwords = it; save() },
             )

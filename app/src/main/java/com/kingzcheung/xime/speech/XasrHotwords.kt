@@ -118,9 +118,16 @@ internal object XasrHotwords {
         candidates: List<String>,
         maxHotwords: Int = MAX_HOTWORDS,
     ): File? {
-        if (candidates.isEmpty() || !tokensFile.isFile) return null
+        val target = File(cacheDir, "xasr_hotwords.txt")
+        if (candidates.isEmpty() || !tokensFile.isFile) {
+            runCatching { target.delete() }
+            return null
+        }
         val tokens = parseTokens(tokensFile)
-        if (tokens.isEmpty()) return null
+        if (tokens.isEmpty()) {
+            runCatching { target.delete() }
+            return null
+        }
         val lines = ArrayList<String>(minOf(maxHotwords, candidates.size))
         val seen = HashSet<String>()
         for (word in candidates) {
@@ -128,7 +135,6 @@ internal object XasrHotwords {
             val formatted = formatHotword(word, tokens) ?: continue
             if (seen.add(formatted)) lines.add(formatted)
         }
-        val target = File(cacheDir, "xasr_hotwords.txt")
         if (lines.isEmpty()) {
             runCatching { target.delete() }
             return null
@@ -137,9 +143,10 @@ internal object XasrHotwords {
             cacheDir.mkdirs()
             val tmp = File(cacheDir, "xasr_hotwords.txt.tmp")
             tmp.writeText(lines.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
-            if (!tmp.renameTo(target)) {
-                target.delete()
-                tmp.renameTo(target)
+            val renamed = tmp.renameTo(target) || (target.delete() && tmp.renameTo(target))
+            if (!renamed) {
+                runCatching { tmp.delete() }
+                return@runCatching null
             }
             target.takeIf { it.isFile && it.length() > 0L }
         }.getOrNull()

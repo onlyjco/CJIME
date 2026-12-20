@@ -170,7 +170,8 @@ internal object SpeechModelSelection {
         return Pipeline(
             preview = previewModel.id,
             finalizer = finalizer,
-            wholeSentence = wholeSentenceOn && wholeSentenceApplies(mode, chinese),
+            wholeSentence = (wholeSentenceOn && wholeSentenceApplies(mode, chinese)) ||
+                (chinese && hasXasrFinalizer(mode)),
             previewModel = previewModel,
             finalModel = finalModel,
             decisionPolicy = decisionPolicy,

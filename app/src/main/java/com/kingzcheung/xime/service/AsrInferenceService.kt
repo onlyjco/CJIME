@@ -222,19 +222,14 @@ class AsrInferenceService : Service() {
                 val chosen = manager.selection(modelId, language)
                 // 整句定稿只用于中文（规则见 SpeechModelSelection.wholeSentenceApplies，设置页同一条）：
                 // X-ASR 已下载时用它定稿（代替 SenseVoice），没下载照旧用 SenseVoice。
-                val wholeSentence = options.wholeSentenceFinal &&
-                    SpeechModelSelection.wholeSentenceApplies(chosen.mode, chosen.recognitionLanguage == "zh")
+                val wholeSentence = SpeechModelSelection.pipeline(
+                    mode = chosen.mode,
+                    chinese = chosen.recognitionLanguage == "zh",
+                    wholeSentenceOn = options.wholeSentenceFinal,
+                    xasrReady = manager.isXasrReady(),
+                ).wholeSentence
                 val selection = if (wholeSentence) manager.wholeSentenceFinalizer(chosen) else chosen
-                val firstReady = selection.first == null || (selection.firstDir != null &&
-                    selection.first.files.isNotEmpty() &&
-                    selection.first.files.all { java.io.File(selection.firstDir, it).let { f -> f.isFile && f.length() > 0 } })
-                val readyForSession = if (selection.finalizerDir != null &&
-                    selection.secondModelId != com.kingzcheung.xime.speech.SpeechModelCatalog.XASR
-                ) {
-                    firstReady && manager.isXasrReady()
-                } else {
-                    selection.ready
-                }
+                val readyForSession = manager.isReadyForSession(selection)
                 check(readyForSession) { "所选语音模型尚未完整下载" }
                 check(SherpaLibrary.available(this@AsrInferenceService)) { SherpaLibrary.MISSING }
                 val recorder = if (options.saveTuningAudio && !options.privateSession) SpeechTuningRecorder(
@@ -247,12 +242,12 @@ class AsrInferenceService : Service() {
                     )).also { recorders[callback.asBinder()] = it } else null
                 val selectedAt = SystemClock.elapsedRealtime()
                 val firstText = java.util.concurrent.atomic.AtomicBoolean(false)
-                val rulesDigest = if (options.privateSession) "private" else {
-                    val md = java.security.MessageDigest.getInstance("SHA-256")
-                    md.digest(options.correctionRules.toByteArray(Charsets.UTF_8))
-                        .joinToString("") { "%02x".format(it) }
-                }
-                val engineKey = "${selection.key}|dictation|${options.privateSession}|$rulesDigest"
+                val hotwordSourceSig = com.kingzcheung.xime.speech.OnlineSpeechApi.personalHotwordSourceSignature(
+                    rimeUserDir = java.io.File(filesDir, "rime"),
+                    voiceCorrectionRules = options.correctionRules,
+                    privateSession = options.privateSession,
+                )
+                val engineKey = "${selection.key}|dictation|${options.privateSession}|$hotwordSourceSig"
                 val ready = sessions.start(engineKey,
                     createEngine = {
                         constructed = true
