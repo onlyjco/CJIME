@@ -576,7 +576,7 @@ fun KeyboardView(
         },
         LocalKeyboardPunctuation provides if (state.isCalculatorMode) null else KeyboardPunctuation(
             full = punctuationFull,
-            japanese = false,
+            japanese = !state.isAsciiMode && state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.JAPANESE,
             chinese = !state.isAsciiMode && state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE),
         LocalKeyboardInputPreferences provides inputPreferences,
         LocalDeleteDrag provides callbacks.startDeleteDrag.takeUnless {

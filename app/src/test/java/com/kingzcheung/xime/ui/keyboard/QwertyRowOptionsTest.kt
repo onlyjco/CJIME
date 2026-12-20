@@ -27,9 +27,13 @@ class QwertyRowOptionsTest {
         assertNull(periodOnly.first)
         assertEquals(SpacePunctuationKey("。", "，"), periodOnly.second)
         assertEquals(Pair(null, null), spacePunctuationKeys(comma = false, period = false, fullWidth = true))
-        // 日文的全角逗号是 、。
+        // 日文的全角逗号是 、；半角和英文态保持半角 ,。
         assertEquals(Pair(SpacePunctuationKey("、", ","), SpacePunctuationKey("。", ".")),
             spacePunctuationKeys(comma = true, period = true, fullWidth = true, japanese = true))
+        assertEquals(Pair(SpacePunctuationKey(",", "、"), SpacePunctuationKey(".", "。")),
+            spacePunctuationKeys(comma = true, period = true, fullWidth = false, japanese = true))
+        assertEquals(Pair(SpacePunctuationKey(",", ""), SpacePunctuationKey(".", "")),
+            spacePunctuationKeys(comma = true, period = true, fullWidth = true, english = true, japanese = true))
         assertEquals(SpacePunctuationKey("、", "。"),
             spacePunctuationKeys(comma = true, period = false, fullWidth = true, japanese = true).first)
         // 两个都开：副字符是另一种宽度，主字符跟随全角／半角状态。
