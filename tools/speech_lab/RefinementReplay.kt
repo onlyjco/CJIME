@@ -22,28 +22,17 @@ fun main(args: Array<String>) {
         val buffer = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
         val pcm = FloatArray(buffer.remaining()).also { buffer.get(it) }
         if (args.getOrNull(1) == "ja") {
-            for (mode in listOf("int8", "fp32")) {
-                exchange("CASE\t${file.name.removeSuffix(".raw.f32")}\t$mode")
-                val text = JapaneseZipformerDecoding.decode(pcm, recognize = { audio ->
-                    val result = exchange("DECODE\t${encode(audio)}").split('|')
-                    JapaneseZipformerDecoding.Output(decode(result[0]), emptyList(),
-                        result[1].split(',').filter { it.isNotEmpty() }.map { it.toFloat() })
-                }, speech = { audio ->
-                    exchange("SPANS\t${encode(audio)}").split(';').filter { it.isNotEmpty() }.map {
-                        val span = it.split(','); span[0].toDouble() to span[1].toDouble()
-                    }
-                })
-                exchange("DONE_JA\t${Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))}")
-            }
-            continue
+            error("JapaneseZipformerDecoding.kt was removed in ffa257584; Japanese Zipformer replay is no longer wired.")
         }
-        // Optional variants: single-pause<ms> keeps one Paraformer with a longer minimum pause.
+        // Optional variants: single, refinement, refinement-whole, single-pause<ms>, xasr.
         val modes = System.getenv("CYIME_REPLAY_MODES")?.split(',')?.filter { it.isNotBlank() } ?: listOf("single", "refinement")
         for (mode in modes) {
             exchange("CASE\t${file.name.removeSuffix(".raw.f32")}\t$mode")
             val level = SpeechDetectionLevel()
+            val whole = mode == "refinement-whole"
+            val standaloneOffline = mode == "xasr"
             val first = SpeechTranscript()
-            val second = SpeechTranscript(keepMarks = mode == "refinement-whole")
+            val second = SpeechTranscript(keepMarks = whole || standaloneOffline, pauseMarks = false)
             var lastId = -1L
             var count = 0
             val detector = object : SpeechDetector {
@@ -52,12 +41,19 @@ fun main(args: Array<String>) {
             }
             lateinit var segmenter: SpeechSegmenter
             val single = mode.startsWith("single")
-            // "refinement-whole": the 整句定稿 setting (production cap, 1 s streaming pause).
-            val whole = mode == "refinement-whole"
             val pauses = mutableListOf<Int>()
             var fed = 0
-            segmenter = SpeechSegmenter(detector, if (single) 12000 else if (whole) WHOLE_SENTENCE_MAX_SEGMENT_MS else 6000,
+            val minPause = when {
+                mode == "single" -> 0
+                standaloneOffline -> 1800
+                mode.contains("-pause") -> mode.substringAfter("-pause").toInt()
+                else -> 2500
+            }
+            segmenter = SpeechSegmenter(
+                detector,
+                if (single) 12000 else if (whole || standaloneOffline) WHOLE_SENTENCE_MAX_SEGMENT_MS else 6000,
                 { id, audio ->
+                    if (standaloneOffline) return@SpeechSegmenter
                     if (id != lastId) { lastId = id; count = 0 }
                     count += audio.size
                     val partial = decode(exchange("AUDIO\t${encode(audio)}"))
@@ -66,21 +62,25 @@ fun main(args: Array<String>) {
                 { id, audio, boundary ->
                     val parts = exchange("END\t$boundary\t${encode(audio)}").split('|')
                     first.update(id, decode(parts[0]), boundary)
-                    second.update(id, cleanSenseVoiceText(decode(parts[1]), keepMarks = whole), boundary)
+                    second.update(id, cleanSenseVoiceText(decode(parts[1]), keepMarks = whole || standaloneOffline), boundary)
                     if (whole && boundary == SpeechBoundary.PAUSE) pauses.add(fed)
-                }, minimumPauseMs = if (mode == "single") 0 else if (whole) 1000 else if (mode.contains("-pause")) mode.substringAfter("-pause").toInt() else 600,
-                useEnergyPause = false, resetDetectorOnPause = true)
+                },
+                minimumPauseMs = minPause,
+                useEnergyPause = false,
+                resetDetectorOnPause = true,
+            )
             for (offset in pcm.indices step 1600) { fed = minOf(offset + 1600, pcm.size); segmenter.accept(pcm.copyOfRange(offset, fed)) }
             segmenter.finishInput()
             // 整句定稿 end of input: the whole raw recording, cut like LocalSpeechSession, read once more.
-            val reread = if (whole) SpeechTranscript(keepMarks = true).let { t ->
+            val reread = if (whole) SpeechTranscript(keepMarks = true, pauseMarks = false).let { t ->
                 wholeSessionChunks(pcm.size, pauses).forEachIndexed { i, (a, b) ->
                     t.update(i.toLong(), cleanSenseVoiceText(decode(exchange("REREAD\t${encode(pcm.copyOfRange(a, b))}")), keepMarks = true), SpeechBoundary.PAUSE)
                 }
                 t.text()
             } else null
             fun text(value: String) = Base64.getEncoder().encodeToString(value.toByteArray(Charsets.UTF_8))
-            exchange("DONE\t${text(first.text())}\t${text(reread?.ifEmpty { null } ?: second.text())}")
+            val firstOut = if (standaloneOffline) second.text() else first.text()
+            exchange("DONE\t${text(firstOut)}\t${text(reread?.ifEmpty { null } ?: second.text())}")
         }
     }
 }

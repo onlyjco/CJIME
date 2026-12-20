@@ -3,17 +3,34 @@ import argparse, importlib.util, json, re, unicodedata
 from pathlib import Path
 import numpy as np
 
-# Use the already installed, Apache-2.0 Whisper normalizer (numbers/contractions).
-NORMALIZER = Path('D:/GitHub/ASRInput/training/.venv/Lib/site-packages/transformers/models/whisper/english_normalizer.py')
-spec=importlib.util.spec_from_file_location('whisper_normalizer',NORMALIZER)
-module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-english=module.EnglishTextNormalizer({})
+# Optional Whisper English normalizer (avoid crashing on machines without that venv).
+DEFAULT_NORMALIZER = Path('D:/GitHub/ASRInput/training/.venv/Lib/site-packages/transformers/models/whisper/english_normalizer.py')
+_english = None
+
+
+def _get_english_normalizer(normalizer_path: Path | None = None):
+    global _english
+    if _english is not None:
+        return _english
+    candidate = normalizer_path or DEFAULT_NORMALIZER
+    if candidate.is_file():
+        spec = importlib.util.spec_from_file_location('whisper_normalizer', candidate)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _english = module.EnglishTextNormalizer({})
+    else:
+        def _basic(text: str) -> str:
+            text = unicodedata.normalize('NFKC', text).lower()
+            return ' '.join(re.findall(r"[a-z0-9']+", text))
+        _english = _basic
+    return _english
 
 
 def units(text, language):
-    text=re.sub(r'<\|.*?\|>|<(?:en-US|en-GB|ja-JP|zh-CN)>','',text)
-    if language=='en':return english(text).split()
-    text=unicodedata.normalize('NFKC',text).lower()
+    text = re.sub(r'<\|.*?\|>|<(?:en-US|en-GB|ja-JP|zh-CN)>', '', text)
+    if language == 'en':
+        return _get_english_normalizer()(text).split()
+    text = unicodedata.normalize('NFKC', text).lower()
     return [c for c in text if unicodedata.category(c)[0] in 'LN']
 
 
@@ -66,7 +83,10 @@ def paired(reports,first,second,lang):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('folder',type=Path);p.add_argument('--output',type=Path,required=True)
     p.add_argument('--additional-folder',type=Path,action='append',default=[])
-    p.add_argument('--production-zh',type=Path);p.add_argument('--production-ja',type=Path);a=p.parse_args()
+    p.add_argument('--production-zh',type=Path);p.add_argument('--production-ja',type=Path)
+    p.add_argument('--english-normalizer',type=Path,default=None);a=p.parse_args()
+    if a.english_normalizer is not None:
+        _get_english_normalizer(a.english_normalizer)
     reports=aggregate(a.folder);pairs=[]
     for folder in a.additional_folder:
         addition=aggregate(folder)
@@ -82,32 +102,70 @@ def main():
         ('sense-auto','funasr-nano','zh'),('sense-auto','funasr-nano','ja'),('sense-auto','funasr-nano','en')]:
         if first in reports and second in reports:pairs.append(paired(reports,first,second,lang))
     production={};production_pairs=[]
-    for lang,path in [('zh',a.production_zh),('ja',a.production_ja)]:
-        if path is None:continue
-        source=json.loads(path.read_text(encoding='utf8'));assert source['complete']
-        for mode,field,name in ([('single','first','prod-para-single'),('refinement','first','prod-para-preview'),('refinement','second','prod-para-sense')]
-            if lang=='zh' else [('int8','first','prod-ja-int8'),('fp32','first','prod-ja-fp32')]):
-            rows=[]
+    for lang, path in [('zh', a.production_zh), ('ja', a.production_ja)]:
+        if path is None:
+            continue
+        source = json.loads(path.read_text(encoding='utf8'))
+        assert source['complete']
+        final_model = source.get('final_model') or ''
+        final_tag = 'xasr' if 'xasr' in final_model else ('sense' if 'sense' in final_model else (final_model or 'unknown'))
+        specs = (
+            [
+                ('single', 'first', 'prod-para-single'),
+                ('xasr', 'second', 'prod-xasr-single'),
+                ('refinement', 'first', 'prod-para-preview'),
+                ('refinement', 'second', f'prod-para-{final_tag}'),
+                ('refinement-whole', 'second', f'prod-para-whole-{final_tag}'),
+            ]
+            if lang == 'zh' else [('int8', 'first', 'prod-ja-int8'), ('fp32', 'first', 'prod-ja-fp32')]
+        )
+        for mode, field, name in specs:
+            rows = []
             for row in source['clips']:
-                if row['mode']!=mode:continue
-                rows.append(dict(**row,text=row[field],errors=distance(units(row['reference'],lang),units(row[field],lang)),reference_units=len(units(row['reference'],lang))))
-            production[name]={lang:dict(n=len(rows),clips=rows,error_rate=sum(x['errors'] for x in rows)/sum(x['reference_units'] for x in rows))}
-    combined={**reports,**production}
-    for first,second,lang in [('prod-para-single','prod-para-sense','zh'),('prod-para-preview','prod-para-sense','zh'),
-        ('prod-ja-int8','prod-ja-fp32','ja'),('prod-ja-fp32','sense-ja','ja'),('prod-ja-int8','sense-auto','ja'),
-        ('prod-ja-fp32','funasr-nano','ja'),('prod-ja-int8','funasr-nano','ja')]:
-        if first in combined and second in combined:production_pairs.append(paired(combined,first,second,lang))
+                if row['mode'] != mode:
+                    continue
+                ref_u = units(row['reference'], lang)
+                rows.append(dict(**row, text=row[field], errors=distance(ref_u, units(row[field], lang)), reference_units=len(ref_u)))
+            total_u = sum(x['reference_units'] for x in rows)
+            if not rows or total_u == 0:
+                continue
+            production[name] = {lang: dict(n=len(rows), clips=rows, error_rate=sum(x['errors'] for x in rows) / total_u, final_model=final_model or None)}
+    combined = {**reports, **production}
+    for first, second, lang in [
+        ('prod-para-single', 'prod-para-sense', 'zh'),
+        ('prod-para-preview', 'prod-para-sense', 'zh'),
+        ('prod-para-preview', 'prod-para-xasr', 'zh'),
+        ('prod-para-preview', 'prod-para-whole-xasr', 'zh'),
+        ('prod-para-preview', 'prod-para-whole-sense', 'zh'),
+        ('prod-para-sense', 'prod-para-xasr', 'zh'),
+        ('prod-ja-int8', 'prod-ja-fp32', 'ja'),
+        ('prod-ja-fp32', 'sense-ja', 'ja'),
+        ('prod-ja-int8', 'sense-auto', 'ja'),
+        ('prod-ja-fp32', 'funasr-nano', 'ja'),
+        ('prod-ja-int8', 'funasr-nano', 'ja'),
+    ]:
+        if first in combined and second in combined:
+            production_pairs.append(paired(combined, first, second, lang))
     # Sensitivity analysis after observing an ITN mismatch: retain only references
     # without any Arabic or CJK numeral. This subset is not a new primary benchmark.
-    numeral=re.compile(r'[\d〇零一二三四五六七八九十百千万萬亿億兆]')
-    sensitivity={}
-    for name,languages in combined.items():
-        sensitivity[name]={}
-        for lang,r in languages.items():
-            if lang=='en':continue
-            rows=[x for x in r['clips'] if not numeral.search(x['reference'])]
-            sensitivity[name][lang]=dict(n=len(rows),error_rate=sum(x['errors'] for x in rows)/sum(x['reference_units'] for x in rows),clips=rows)
-    sensitivity_pairs=[paired(sensitivity,p['first'],p['second'],p['language']) for p in pairs+production_pairs if p['language']!='en']
+    numeral = re.compile(r'[\d〇零一二三四五六七八九十百千万萬亿億兆]')
+    sensitivity = {}
+    for name, languages in combined.items():
+        sensitivity[name] = {}
+        for lang, r in languages.items():
+            if lang == 'en':
+                continue
+            rows = [x for x in r['clips'] if not numeral.search(x['reference'])]
+            total_u = sum(x['reference_units'] for x in rows)
+            if not rows or total_u == 0:
+                continue
+            sensitivity[name][lang] = dict(n=len(rows), error_rate=sum(x['errors'] for x in rows) / total_u, clips=rows)
+    sensitivity_pairs = [
+        paired(sensitivity, p['first'], p['second'], p['language'])
+        for p in pairs + production_pairs
+        if p['language'] != 'en' and p['first'] in sensitivity and p['second'] in sensitivity
+        and p['language'] in sensitivity[p['first']] and p['language'] in sensitivity[p['second']]
+    ]
     a.output.write_text(json.dumps(dict(reports=reports,pairs=pairs,no_numeral_reference=sensitivity,
         no_numeral_pairs=sensitivity_pairs,production=production,production_pairs=production_pairs),ensure_ascii=False,indent=2),encoding='utf8')
     for lang in ['zh','ja','en']:

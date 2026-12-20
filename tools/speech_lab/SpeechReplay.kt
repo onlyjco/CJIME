@@ -49,7 +49,8 @@ fun main(args: Array<String>) {
                 segmenter.charactersPerSecond = cleanSpeechText(result).length / (samples / 16000f).coerceAtLeast(.5f)
             }, { _, audio, boundary ->
                 exchange("END\t${audio.size}\t$boundary")
-            }, useEnergyPause = mode == "before", resetDetectorOnPause = mode == "after")
+            }, minimumPauseMs = if (mode == "after") 2500 else 0,
+                useEnergyPause = mode == "before", resetDetectorOnPause = mode == "after")
             for (offset in pcm.indices step 1600) {
                 position = minOf(offset + 1600, pcm.size)
                 segmenter.accept(pcm.copyOfRange(offset, position))
