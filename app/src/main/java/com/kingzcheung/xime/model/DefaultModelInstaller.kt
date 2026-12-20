@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 object DefaultModelInstaller {
     internal val modelIds = setOf("ochwpro", SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.SENSEVOICE)
     private val started = AtomicBoolean(false)
+    private val rerunRequested = AtomicBoolean(false)
     private val observingNetwork = AtomicBoolean(false)
     @Volatile private var bundledReady = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -48,6 +49,10 @@ object DefaultModelInstaller {
         val capabilities = connectivity.activeNetwork?.let { connectivity.getNetworkCapabilities(it) }
         capabilities != null && !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     } catch (_: Exception) { false }
+
+    /** 当前是否允许自动下载默认模型（用户已允许流量或处于非计费网络）。 */
+    internal fun canDownloadNow(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_ALLOW_METERED, false) || !isMetered(context)
 
     /** 这些默认模型里还没装好的文件一共多大（字节）。 */
     internal fun missingBytes(context: Context, ids: List<String>): Long = ids.mapNotNull { ModelManager.getModel(it) }
@@ -136,25 +141,45 @@ object DefaultModelInstaller {
         ModelAutoUpdater.start(app)
         // 新装还没看推荐配置：先不下，看过后 SetupGuide.markShown 再叫一次。
         if (awaitingGuide(app)) { waiting.value = 0L; return }
-        if (!started.compareAndSet(false, true)) return
+        if (!started.compareAndSet(false, true)) {
+            rerunRequested.set(true)
+            return
+        }
         scope.launch {
             val prefs = preferences(app)
             val pending = requestedModelIds(app).filterNot { isHandled(app, it) }
-            if (pending.isEmpty()) { waiting.value = 0L; started.set(false); return@launch }
+            if (pending.isEmpty()) {
+                waiting.value = 0L
+                rerunRequested.set(false)
+                started.set(false)
+                return@launch
+            }
             // 移动数据不自动下几百 MB：等 Wi-Fi（换网时网络回调会再进来），或用户在设置首页确认用流量下载。
-            if (!prefs.getBoolean(KEY_ALLOW_METERED, false) && isMetered(app)) {
+            if (!canDownloadNow(app)) {
                 waiting.value = missingBytes(app, pending)
-                if (waiting.value > 0) { started.set(false); return@launch }
+                if (waiting.value > 0) {
+                    rerunRequested.set(false)
+                    started.set(false)
+                    return@launch
+                }
             }
             waiting.value = 0L
             try {
                 ModelManager.initialize()
                 repeat(3) { attempt ->
                     if (attempt > 0) delay(if (attempt == 1) 15_000L else 60_000L)
+                    if (!canDownloadNow(app)) {
+                        waiting.value = missingBytes(app, pending.filterNot { isHandled(app, it) })
+                        return@launch
+                    }
                     ModelManager.loadFromRemote(app)
                     for (id in pending) {
                         // 前一模型可能下载较久，用户此时删除后续模型应立即从队列退出。
                         if (!isPendingDefault(app, id)) continue
+                        if (!canDownloadNow(app)) {
+                            waiting.value = missingBytes(app, pending.filterNot { isHandled(app, it) })
+                            return@launch
+                        }
                         val model = ModelManager.getModel(id) ?: continue
                         // 下载先写暂存目录，已有完整市场版本可以直接复用，包括非最新版本。
                         val ready = ModelManager.isModelDownloaded(app, model)
@@ -187,7 +212,13 @@ object DefaultModelInstaller {
                 }
             } catch (error: Exception) {
                 FileLogger.w("DefaultModels", "默认模型准备失败，联网或下次启动重试：${error.message}")
-            } finally { started.set(false) }
+            } finally {
+                started.set(false)
+                if (rerunRequested.getAndSet(false) && canDownloadNow(app) &&
+                    requestedModelIds(app).any { !isHandled(app, it) }) {
+                    start(app)
+                }
+            }
         }
     }
 }

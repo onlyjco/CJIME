@@ -255,8 +255,10 @@ object ToolPanelEditTextHolder {
         try {
             clearInlineComposing(et)
             if (preedit.isNotEmpty()) {
-                val start = et.selectionStart.coerceIn(0, editable.length)
-                val end = et.selectionEnd.coerceIn(start, editable.length)
+                val selA = et.selectionStart.coerceIn(0, editable.length)
+                val selB = et.selectionEnd.coerceIn(0, editable.length)
+                val start = minOf(selA, selB)
+                val end = maxOf(selA, selB)
                 editable.replace(start, end, preedit)
                 val spanEnd = (start + preedit.length).coerceAtMost(editable.length)
                 if (spanEnd > start) {
@@ -6414,11 +6416,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     internal fun t9LeftContext(): String? =
-        if (candidateState.value.inputText.isNotEmpty() || t9PartialSegments.isNotEmpty() || isSecretEditor()) null
+        if (uiState.value.inputTarget.isInternal || candidateState.value.inputText.isNotEmpty() || t9PartialSegments.isNotEmpty() || isSecretEditor()) null
         else runCatching { currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
 
     internal fun handleT9RightCommitUndone(count: Int) {
-        if (TerminalEditor.inputTextLocation(this) == SettingsPreferences.INPUT_TEXT_INPUT_BOX) {
+        if (!uiState.value.inputTarget.isInternal &&
+            TerminalEditor.inputTextLocation(this) == SettingsPreferences.INPUT_TEXT_INPUT_BOX) {
             endComposingInputBox()
         }
         val removed = t9PartialSegments.rollbackPartialSegments(count)

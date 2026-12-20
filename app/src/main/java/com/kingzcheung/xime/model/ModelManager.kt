@@ -191,12 +191,26 @@ object ModelManager {
 
     fun downloadModelInBackground(context: Context, model: ModelInfo,
         onProgress: (ModelDownloadState) -> Unit = {}, version: ModelVersion? = null,
-        onlyIfDefaultPending: Boolean = false): kotlinx.coroutines.Deferred<Unit> {
+        onlyIfDefaultPending: Boolean = false): kotlinx.coroutines.Deferred<Unit> =
+        enqueueDownload(context, model, onProgress, version, onlyIfDefaultPending).job
+
+    private fun enqueueDownload(
+        context: Context,
+        model: ModelInfo,
+        onProgress: (ModelDownloadState) -> Unit,
+        version: ModelVersion?,
+        onlyIfDefaultPending: Boolean,
+    ): ModelDownloadQueue.QueuedDownload {
         val app = context.applicationContext
         val key = "${model.id}:${(version ?: model.resolvedVersion())?.version.orEmpty()}"
-        return downloads.start(key) {
-            if (!installFromPackage(app, model, onProgress, version, onlyIfDefaultPending))
-                performDownload(app, model, onProgress, version, onlyIfDefaultPending)
+        return downloads.startObserved(
+            id = key,
+            onlyIfDefaultPending = onlyIfDefaultPending,
+            onProgress = onProgress,
+        ) { emit, isDefaultOnly ->
+            if (!installFromPackage(app, model, emit, version, isDefaultOnly)) {
+                performDownload(app, model, emit, version, isDefaultOnly)
+            }
         }
     }
 
@@ -205,10 +219,10 @@ object ModelManager {
      * 包里没有、或取回失败时返回 false，照常下载。
      */
     private suspend fun installFromPackage(context: Context, model: ModelInfo, onProgress: (ModelDownloadState) -> Unit,
-        version: ModelVersion?, onlyIfDefaultPending: Boolean): Boolean {
+        version: ModelVersion?, isDefaultOnly: () -> Boolean): Boolean {
         val target = version ?: model.resolvedVersion() ?: return false
         val source = BundledModelInstaller.packagedSource(context, model, target) ?: return false
-        if (onlyIfDefaultPending && !DefaultModelInstaller.isPendingDefault(context, model.id)) {
+        if (isDefaultOnly() && !DefaultModelInstaller.isPendingDefault(context, model.id)) {
             onProgress(ModelDownloadState.Idle)
             return true
         }
@@ -228,7 +242,12 @@ object ModelManager {
     suspend fun downloadModel(context: Context, model: ModelInfo,
         onProgress: (ModelDownloadState) -> Unit, version: ModelVersion? = null,
         onlyIfDefaultPending: Boolean = false) {
-        downloadModelInBackground(context, model, onProgress, version, onlyIfDefaultPending).await()
+        val handle = enqueueDownload(context, model, onProgress, version, onlyIfDefaultPending)
+        try {
+            handle.job.await()
+        } finally {
+            handle.unsubscribe()
+        }
     }
 
     private suspend fun performDownload(
@@ -236,14 +255,14 @@ object ModelManager {
         model: ModelInfo,
         onProgress: (ModelDownloadState) -> Unit,
         version: ModelVersion?,
-        onlyIfDefaultPending: Boolean,
+        isDefaultOnly: () -> Boolean,
     ) {
         val guard = installGuards.getOrPut(model.id) { ModelInstallGuard() }
         val generation = guard.currentGeneration()
         val completionBeforeRequest = guard.completionRevision
         // 自动准备与市场点击同一模型时串行；仅合并排队期间已完成的同版本下载。
         downloadLocks.getOrPut(model.id) { Mutex() }.withLock {
-            if (onlyIfDefaultPending && !DefaultModelInstaller.isPendingDefault(context, model.id)) {
+            if (isDefaultOnly() && !DefaultModelInstaller.isPendingDefault(context, model.id)) {
                 onProgress(ModelDownloadState.Idle)
                 return@withLock
             }
@@ -264,7 +283,7 @@ object ModelManager {
                     runCatching { validateDownloadedModel(ModelStorage.getModelDir(context, model.id), target) }.isSuccess) {
                     // A previous runtime conflict must not force another large network download.
                     val applied = guard.applyExisting(generation,
-                        isStillRequested = { !onlyIfDefaultPending || DefaultModelInstaller.isPendingDefault(context, model.id) }) {
+                        isStillRequested = { !isDefaultOnly() || DefaultModelInstaller.isPendingDefault(context, model.id) }) {
                         CandidateModelAssets.installDownloaded(context, model, target)
                         MarketVersionStore.setModelVersion(context, model.id, target.version)
                     }
@@ -287,12 +306,14 @@ object ModelManager {
                     onProgress(state)
                 }, version, install = { staging, destination ->
                     guard.install(generation, staging, destination,
-                        isStillRequested = { !onlyIfDefaultPending || DefaultModelInstaller.isPendingDefault(context, model.id) }) {
+                        isStillRequested = { !isDefaultOnly() || DefaultModelInstaller.isPendingDefault(context, model.id) }) {
                         if (model.category == ModelCategory.CANDIDATE && target != null) {
                             CandidateModelAssets.installDownloaded(context, model, target)
                         }
                         if (target != null) MarketVersionStore.setModelVersion(context, model.id, target.version)
                     }
+                }, shouldContinue = {
+                    !isDefaultOnly() || (DefaultModelInstaller.isPendingDefault(context, model.id) && DefaultModelInstaller.canDownloadNow(context))
                 })
             } catch (cancelled: CancellationException) {
                 _downloadStates.update { states ->

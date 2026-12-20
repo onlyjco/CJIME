@@ -171,18 +171,24 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         File(ModelStorage.getModelDir(app, BuiltinModelCatalog.SPEAKER_MODEL), BuiltinModelCatalog.SPEAKER_MODEL_FILE)
             .takeIf { it.isFile && it.length() > 0 }
 
+    @Volatile private var released = false
+
     fun start() {
-        if (status == Status.Starting || status == Status.Listening) return
+        if (released || status == Status.Starting || status == Status.Listening) return
         status = Status.Starting
         message = "正在加载语音模型…"
         micMuted = false
         lastLoudAt = SystemClock.elapsedRealtime()
         val epoch = ++sessionEpoch
-        io.execute {
+        if (io.isShutdown) return
+        try {
+            io.execute {
+                if (released || epoch != sessionEpoch) return@execute
             val result = runCatching {
                 val chosen = language
                 val mode = captionMode(chosen)
                 main.post {
+                    if (released || epoch != sessionEpoch) return@post
                     val hasStreaming = com.kingzcheung.xime.speech.SpeechModelSelection.primary(mode) in setOf(
                         SpeechModelCatalog.PARAFORMER,
                         SpeechModelCatalog.ZIPFORMER,
@@ -200,7 +206,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
                 check(startUnlessStale({ epoch == sessionEpoch }, recorder::start, recorder::stop)) { "麦克风启动失败" }
             }
             main.post {
-                if (epoch != sessionEpoch) return@post
+                if (released || epoch != sessionEpoch) return@post
                 result.onSuccess {
                     status = Status.Listening
                     message = ""
@@ -212,13 +218,21 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
                 }.onFailure { if (it.message == HELD_FOR_DICTATION) hold() else fail(it.message ?: "字幕启动失败") }
             }
         }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            if (!released) status = Status.Idle
+        }
     }
 
     private fun fail(message: String) {
         if (status == Status.Idle) return
         recorder.stop()
         stopDiagnostics()
-        io.execute { client.cancel() }
+        if (!io.isShutdown) {
+            try {
+                io.execute { client.cancel() }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+            }
+        }
         status = Status.Error
         this.message = message
         main.removeCallbacks(muteCheck)
@@ -274,7 +288,12 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         stopDiagnostics()
         main.removeCallbacks(muteCheck)
         status = Status.Idle
-        io.execute { client.cancel(); client.resetSpeakers(); client.unbind() }
+        if (!io.isShutdown) {
+            try {
+                io.execute { client.cancel(); client.resetSpeakers(); client.unbind() }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+            }
+        }
         scope.cancel()
     }
 
@@ -665,6 +684,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         scope.launch {
             ModelManager.downloadModel(app, modelId) { state ->
                 main.post {
+                    if (released) return@post
                     languageDownloads[language] = state
                     if (state is ModelDownloadState.Complete && language == this@CaptionController.language) { pause(); start() }
                 }
@@ -735,6 +755,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         scope.launch {
             ModelManager.downloadModel(app, SpeechModelCatalog.SENSEVOICE) { state ->
                 main.post {
+                    if (released) return@post
                     refinementDownload = state
                     if (state is ModelDownloadState.Complete && (status == Status.Listening || status == Status.Starting)) { pause(); start() }
                 }
@@ -748,6 +769,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         scope.launch {
             ModelManager.downloadModel(app, BuiltinModelCatalog.SPEAKER_MODEL) { state ->
                 main.post {
+                    if (released) return@post
                     downloadState = state
                     if (state is ModelDownloadState.Complete) {
                         speakerModelReady = speakerModelFile() != null
@@ -760,6 +782,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     }
 
     fun release() {
+        released = true
         exit()
         io.shutdown()
     }

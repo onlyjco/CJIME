@@ -47,6 +47,14 @@ internal fun modelFailureText(error: Throwable): String {
     }
 }
 
+/** 本地存储类不可恢复错误（空间不足、只读文件系统等），不应切线路或反复联网重下。 */
+internal fun isNonRetryableLocalError(error: Throwable): Boolean {
+    val text = generateSequence(error) { it.cause }.take(8).mapNotNull { it.message }.joinToString(" ")
+    return "ENOSPC" in text || "No space left" in text || "EDQUOT" in text || "EROFS" in text || "Disk full" in text
+}
+
+private class DownloadPausedByPolicyException : IOException("Download paused by network policy")
+
 /** 这条线路明显太慢，还有没试过的线路时先换过去（见 [SlowRouteGuard]）。 */
 internal class SlowRouteException(message: String) : IOException(message)
 
@@ -97,6 +105,7 @@ object ModelDownloader {
         onProgress: (ModelDownloadState) -> Unit,
         version: ModelVersion? = null,
         install: (File, File) -> Boolean = { staging, destination -> installDownloadedModel(staging, destination); true },
+        shouldContinue: () -> Boolean = { true },
     ) = withContext(Dispatchers.IO) {
         FileLogger.i(TAG, "Starting download: ${modelInfo.id}")
 
@@ -111,11 +120,12 @@ object ModelDownloader {
         val staging = File(ModelStorage.getModelsRoot(context), ".download-${modelInfo.id}-${UUID.randomUUID()}").apply { mkdirs() }
 
         try {
+            if (!shouldContinue()) throw DownloadPausedByPolicyException()
             if (target.archiveUrl != null) {
                 downloadAndExtractArchive(context, DownloadMirrors.candidates(context, target.archiveUrl, target.archiveMirrors),
-                    staging, onProgress, target.sha256)
+                    staging, onProgress, target.sha256, shouldContinue = shouldContinue)
             } else {
-                downloadFiles(context, target.files, staging, onProgress, existingDir = storageDir)
+                downloadFiles(context, target.files, staging, onProgress, existingDir = storageDir, shouldContinue = shouldContinue)
             }
             validateDownloadedModel(staging, target)
             currentCoroutineContext().ensureActive()
@@ -127,6 +137,9 @@ object ModelDownloader {
             onProgress(ModelDownloadState.Complete)
         } catch (e: CancellationException) {
             throw e
+        } catch (_: DownloadPausedByPolicyException) {
+            FileLogger.i(TAG, "Download paused by policy: ${modelInfo.id}")
+            onProgress(ModelDownloadState.Idle)
         } catch (e: Exception) {
             FileLogger.e(TAG, "Download failed: ${modelInfo.id}: ${e.message}", e)
             onProgress(ModelDownloadState.Error(modelFailureText(e)))
@@ -146,10 +159,12 @@ object ModelDownloader {
         targetDir: File,
         onProgress: (ModelDownloadState) -> Unit,
         existingDir: File? = null,
+        shouldContinue: () -> Boolean = { true },
     ) {
         val totalFiles = files.size
 
         files.forEachIndexed { index, file ->
+            if (!shouldContinue()) throw DownloadPausedByPolicyException()
             val target = modelDownloadFile(targetDir, file.name)
             if (existingDir != null && reuseVerifiedLocalFile(existingDir, file, target)) {
                 FileLogger.i(TAG, "Reused verified local file ${file.name} (${index + 1}/$totalFiles)")
@@ -164,6 +179,7 @@ object ModelDownloader {
             val pending = ArrayDeque(urls)
             val slow = ArrayDeque<String>()
             while (pending.isNotEmpty() || slow.isNotEmpty()) {
+                if (!shouldContinue()) throw DownloadPausedByPolicyException()
                 val url = pending.removeFirstOrNull() ?: slow.removeFirst()
                 currentCoroutineContext().ensureActive()
                 try {
@@ -183,8 +199,9 @@ object ModelDownloader {
                     target.delete()
                     slow.addLast(url)
                 } catch (e: Exception) {
-                    FileLogger.w(TAG, "${file.name} 从 $url 下载失败，尝试下一条线路：${e.message}")
                     target.delete()
+                    if (isNonRetryableLocalError(e)) throw e
+                    FileLogger.w(TAG, "${file.name} 从 $url 下载失败，尝试下一条线路：${e.message}")
                     lastError = e
                 }
             }
@@ -199,30 +216,31 @@ object ModelDownloader {
         onProgress: (Float) -> Unit = {}
     ) {
         val request = modelDownloadRequest(url).build()
-        val response = client.newCall(request).execute()
-
-        if (!response.isSuccessful) {
-            throw IOException("HTTP ${response.code}")
-        }
-
-        val body = response.body ?: throw IOException("Response body is null")
-        val totalBytes = body.contentLength()
+        var totalBytes = -1L
         var downloadedBytes = 0L
-        val guard = SlowRouteGuard(skipIfSlow, totalBytes, System.currentTimeMillis())
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("HTTP ${response.code}")
+            }
 
-        targetFile.parentFile?.mkdirs()
-        body.byteStream().use { input ->
-            FileOutputStream(targetFile).use { output ->
-                val buffer = ByteArray(8192)
-                var bytesRead: Int
-                while (input.read(buffer).also { bytesRead = it } != -1) {
-                    output.write(buffer, 0, bytesRead)
-                    downloadedBytes += bytesRead
-                    if (totalBytes > 0) {
-                        onProgress(downloadedBytes.toFloat() / totalBytes.toFloat())
-                    }
-                    if (guard.isSlow(downloadedBytes, System.currentTimeMillis())) {
-                        throw SlowRouteException("${downloadedBytes / 1024} KB / ${SlowRouteGuard.WINDOW_MS / 1000} s")
+            val body = response.body ?: throw IOException("Response body is null")
+            totalBytes = body.contentLength()
+            val guard = SlowRouteGuard(skipIfSlow, totalBytes, System.currentTimeMillis())
+
+            targetFile.parentFile?.mkdirs()
+            body.byteStream().use { input ->
+                FileOutputStream(targetFile).use { output ->
+                    val buffer = ByteArray(8192)
+                    var bytesRead: Int
+                    while (input.read(buffer).also { bytesRead = it } != -1) {
+                        output.write(buffer, 0, bytesRead)
+                        downloadedBytes += bytesRead
+                        if (totalBytes > 0) {
+                            onProgress(downloadedBytes.toFloat() / totalBytes.toFloat())
+                        }
+                        if (guard.isSlow(downloadedBytes, System.currentTimeMillis())) {
+                            throw SlowRouteException("${downloadedBytes / 1024} KB / ${SlowRouteGuard.WINDOW_MS / 1000} s")
+                        }
                     }
                 }
             }
@@ -242,27 +260,28 @@ object ModelDownloader {
         onProgress: (ModelDownloadState) -> Unit
     ) {
         val request = modelDownloadRequest(url).build()
-        val response = client.newCall(request).execute()
-
-        if (!response.isSuccessful) {
-            throw IOException("HTTP ${response.code}")
-        }
-
-        val body = response.body ?: throw IOException("Response body is null")
-        val totalBytes = body.contentLength()
+        var totalBytes = -1L
         var downloadedBytes = 0L
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("HTTP ${response.code}")
+            }
 
-        tmpFile.parentFile?.mkdirs()
-        body.byteStream().use { input ->
-            FileOutputStream(tmpFile).use { output ->
-                val buffer = ByteArray(8192)
-                var bytesRead: Int
-                while (input.read(buffer).also { bytesRead = it } != -1) {
-                    output.write(buffer, 0, bytesRead)
-                    downloadedBytes += bytesRead
-                    if (totalBytes > 0) {
-                        val progress = downloadedBytes.toFloat() / totalBytes.toFloat()
-                        onProgress(ModelDownloadState.Downloading(progress, downloadedBytes, totalBytes))
+            val body = response.body ?: throw IOException("Response body is null")
+            totalBytes = body.contentLength()
+
+            tmpFile.parentFile?.mkdirs()
+            body.byteStream().use { input ->
+                FileOutputStream(tmpFile).use { output ->
+                    val buffer = ByteArray(8192)
+                    var bytesRead: Int
+                    while (input.read(buffer).also { bytesRead = it } != -1) {
+                        output.write(buffer, 0, bytesRead)
+                        downloadedBytes += bytesRead
+                        if (totalBytes > 0) {
+                            val progress = downloadedBytes.toFloat() / totalBytes.toFloat()
+                            onProgress(ModelDownloadState.Downloading(progress, downloadedBytes, totalBytes))
+                        }
                     }
                 }
             }
@@ -284,6 +303,7 @@ object ModelDownloader {
         targetDir: File,
         onProgress: (ModelDownloadState) -> Unit,
         sha256: String = "",
+        shouldContinue: () -> Boolean = { true },
     ) {
         if (archiveUrls.isEmpty()) throw IOException("缺少下载地址")
         val tmpFile = File(context.cacheDir, "${archiveUrls.first().hashCode()}.tar.bz2")
@@ -291,6 +311,7 @@ object ModelDownloader {
         // 每轮先试偏好线路，失败换下一条；重试次数不少于线路数，保证每条至少试一次。
         val attempts = maxOf(MAX_RETRIES, archiveUrls.size)
         for (attempt in 1..attempts) {
+            if (!shouldContinue()) throw DownloadPausedByPolicyException()
             val archiveUrl = archiveUrls[(attempt - 1) % archiveUrls.size]
             try {
                 if (attempt > 1) {
@@ -307,8 +328,9 @@ object ModelDownloader {
                 tmpFile.delete()
                 throw e
             } catch (e: Exception) {
-                FileLogger.e(TAG, "Attempt $attempt/$attempts ($archiveUrl) failed: ${e.message}")
                 tmpFile.delete()
+                if (isNonRetryableLocalError(e)) throw e
+                FileLogger.e(TAG, "Attempt $attempt/$attempts ($archiveUrl) failed: ${e.message}")
                 if (attempt < attempts) {
                     val delayMs = 1000L * (1L shl (attempt - 1))
                     delay(delayMs)
@@ -380,8 +402,9 @@ object ModelDownloader {
         val url = target?.archiveUrl ?: target?.files?.firstOrNull()?.downloadUrl ?: return -1
         return try {
             val request = modelDownloadRequest(url).head().build()
-            val response = client.newCall(request).execute()
-            response.body?.contentLength() ?: -1
+            client.newCall(request).execute().use { response ->
+                response.body?.contentLength() ?: -1
+            }
         } catch (e: Exception) {
             -1
         }

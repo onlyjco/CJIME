@@ -19,4 +19,53 @@ class ModelDownloadQueueTest {
         assertEquals(1, installs)
         assertTrue(task.isCompleted)
     }
+
+    @Test fun joiningObserverGetsLastStateUpgradeIntentAndIsolatesErrors() = runTest {
+        val queue = ModelDownloadQueue(backgroundScope)
+        val firstStates = mutableListOf<ModelDownloadState>()
+        val secondStates = mutableListOf<ModelDownloadState>()
+        val gate = CompletableDeferred<Unit>()
+        var defaultOnlyWhenFinishing = true
+
+        val first = queue.startObserved(
+            id = "sensevoice:v1",
+            onlyIfDefaultPending = true,
+            onProgress = { state ->
+                firstStates += state
+                if (state is ModelDownloadState.Downloading && state.progress > 0.5f) {
+                    error("broken observer must not abort download")
+                }
+            },
+        ) { emit, isDefaultOnly ->
+            emit(ModelDownloadState.Downloading(0.6f, 60L, 100L))
+            gate.await()
+            defaultOnlyWhenFinishing = isDefaultOnly()
+            emit(ModelDownloadState.Complete)
+        }
+
+        runCurrent()
+        val second = queue.startObserved(
+            id = "sensevoice:v1",
+            onlyIfDefaultPending = false,
+            onProgress = { secondStates += it },
+        ) { _, _ -> fail("must reuse active task") }
+
+        assertSame(first.job, second.job)
+        assertEquals(listOf(ModelDownloadState.Downloading(0.6f, 60L, 100L)), secondStates)
+
+        first.unsubscribe()
+        gate.complete(Unit)
+        second.job.await()
+        second.unsubscribe()
+
+        assertFalse(defaultOnlyWhenFinishing)
+        assertEquals(ModelDownloadState.Complete, secondStates.last())
+        assertEquals(1, firstStates.size)
+    }
+
+    @Test fun nonRetryableLocalErrorMatchesDiskFullCauses() {
+        assertTrue(isNonRetryableLocalError(java.io.IOException("ENOSPC: No space left on device")))
+        assertTrue(isNonRetryableLocalError(java.io.IOException("Read-only file system (EROFS)")))
+        assertFalse(isNonRetryableLocalError(java.net.SocketTimeoutException("timed out")))
+    }
 }
