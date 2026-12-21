@@ -207,9 +207,16 @@ fun SpaceKeyButton(
     val spaceCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val spaceCustomDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
     val spaceImgFile = spaceCustomStyle.resolveKeyImageFile("space", spaceCustomDark)
+    val spaceImgAspect = if (spaceBounds.height > 1f) {
+        spaceBounds.width / spaceBounds.height
+    } else {
+        com.kingzcheung.xime.settings.StudioSkinImageManager.defaultKeySkinAspect("space")
+    }
     val spaceImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(
         spaceImgFile,
         com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY_WIDE,
+        crop = spaceCustomStyle.resolveKeyImageCrop("space", spaceCustomDark),
+        targetAspect = spaceImgAspect,
     )
     val spaceImgAlpha = spaceCustomStyle.resolveKeyImageAlpha("space", spaceCustomDark)
     val spaceUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(spaceCustomStyle, spaceCustomDark, "space")

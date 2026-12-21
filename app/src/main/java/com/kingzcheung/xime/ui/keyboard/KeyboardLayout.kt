@@ -2516,6 +2516,8 @@ internal fun ShiftCapsKeyButton(
     val shiftSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
         shiftSkinImageFile,
         com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+        crop = customStyle.resolveKeyImageCrop("shift", customStyleDark),
+        targetAspect = com.kingzcheung.xime.settings.StudioSkinImageManager.defaultKeySkinAspect("shift"),
     )
     val shiftSkinImageAlpha = customStyle.resolveKeyImageAlpha("shift", customStyleDark)
     val shiftUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "shift")

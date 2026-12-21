@@ -3546,17 +3546,21 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         // 给着邮箱后缀时接着打的数字、点、减号是后缀的一部分（数字键盘以前不给后缀：@ 走这里直接上屏）。
                         // 这时候选栏已经在上面清掉了，按按键前记下的算。
                         val emailDomain = emailSuffixesShown
-                        val literal = withEditor {
-                            service.textCommit.keyboardLiteral(routeResult.commitText, numberPanel = isNumberKeyboard)
-                                .also {
-                                    captureAssociationsBeforeDirectCommit(it)
-                                    service.commitText(it)
-                                    if ((isNumberKeyboard || isCommonSymbolKeyboard) &&
-                                        com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(key)
-                                    ) {
-                                        syncCalculatorWithEditor(it)
-                                    }
-                                }
+                        val literal = service.textCommit.keyboardLiteral(routeResult.commitText, numberPanel = isNumberKeyboard)
+                        val panelCommit = if (isNumberKeyboard) {
+                            service.textCommit.commitCandidateBeforePanelLiteral(literal)
+                        } else null
+                        withEditor {
+                            if (panelCommit == null) {
+                                captureAssociationsBeforeDirectCommit(literal)
+                                service.commitText(literal)
+                            }
+                            if (panelCommit != false &&
+                                (isNumberKeyboard || isCommonSymbolKeyboard) &&
+                                com.kingzcheung.xime.calculator.CalculatorEngine.isCalculatorKey(key)
+                            ) {
+                                syncCalculatorWithEditor(literal)
+                            }
                         }
                         // 数字键盘上打了字：收起候选栏里刚复制的内容（截图后才冒出来的图片也一样），和主键盘一打字就换成候选一样。
                         // 以前只有切到数字键盘那一下清，图片晚到或在数字键盘里截图时一直占着候选栏，数字进不去（#542）。

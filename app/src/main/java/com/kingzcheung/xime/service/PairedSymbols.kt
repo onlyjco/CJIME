@@ -16,6 +16,7 @@ internal object PairedSymbols {
         "「" to "」", "『" to "』", "【" to "】", "〔" to "〕", "〖" to "〗",
         "［" to "］", "[" to "]", "｛" to "｝", "{" to "}",
     )
+    private val explicitLiteralPairs = pairs + mapOf("\"" to "\"", "'" to "'", "<" to ">")
     private val closings = pairs.values.toSet()
 
     enum class SymmetricQuoteAction {
@@ -47,13 +48,40 @@ internal object PairedSymbols {
 
     fun isClosing(literal: String): Boolean = literal in closings
 
-    /** 键盘上点的一个符号要怎么上屏：开头补上结尾并把光标退回中间，结尾在光标后已有时跳过，`"` 走上下文智能判定。 */
-    fun commitFor(literal: String): Pair<String, CommitCaret> {
-        closingFor(literal)?.let {
-            return literal + it to CommitCaret(caretBack = it.length, pairOpenLength = literal.length)
+    /** 若 [literal] 本身是一对完整成对符号（如 `()`、`（）`、`「」`、`""`、`''`、`<>`），拆成开闭两半。 */
+    fun literalPairSplit(literal: String): Pair<String, String>? {
+        if (literal.length !in 2..4) return null
+        for ((open, close) in explicitLiteralPairs) {
+            if (literal.length == open.length + close.length && literal == open + close) {
+                return open to close
+            }
         }
-        if (literal == "\"") return literal to CommitCaret(symmetricQuote = true)
-        if (isClosing(literal)) return literal to CommitCaret(overtype = literal)
+        return null
+    }
+
+    /** 键盘上点的一个符号要怎么上屏：开头补上结尾并把光标退回中间，结尾在光标后已有时跳过，`"` 走上下文智能判定。 */
+    fun commitFor(literal: String): Pair<String, CommitCaret> = commitForLiteral(literal, true)
+
+    /**
+     * 按「输入成对符号」开关决定字面量上屏行为：
+     * - 开关打开：单开半边自动补全、成对字面量可包裹选区且无选区时落中间、`"` 智能配对、闭半边跳过；
+     * - 开关关闭：只有本身写成完整一对的符号字面量（如 `()`、`（）`、`「」`、`""`、`''`、`<>`）支持包裹选区，无选区时光标照常落在末尾。
+     */
+    fun commitForLiteral(literal: String, pairedSymbolsEnabled: Boolean): Pair<String, CommitCaret> {
+        if (pairedSymbolsEnabled) {
+            closingFor(literal)?.let {
+                return literal + it to CommitCaret(caretBack = it.length, pairOpenLength = literal.length)
+            }
+            literalPairSplit(literal)?.let { (open, close) ->
+                return literal to CommitCaret(caretBack = close.length, pairOpenLength = open.length)
+            }
+            if (literal == "\"") return literal to CommitCaret(symmetricQuote = true)
+            if (isClosing(literal)) return literal to CommitCaret(overtype = literal)
+            return literal to CommitCaret.NONE
+        }
+        literalPairSplit(literal)?.let { (open, close) ->
+            return literal to CommitCaret(caretBack = close.length, pairOpenLength = open.length, wrapOnly = true)
+        }
         return literal to CommitCaret.NONE
     }
 
@@ -100,6 +128,7 @@ internal data class CommitCaret(
     val overtype: String? = null,
     val pairOpenLength: Int = 0,
     val symmetricQuote: Boolean = false,
+    val wrapOnly: Boolean = false,
 ) {
     companion object {
         val NONE = CommitCaret()
@@ -165,7 +194,7 @@ internal fun InputConnection.commitTextWithCaret(text: String, caret: CommitCare
     }
 
     val back = caret.caretBack.coerceIn(0, text.length)
-    // 选中文字时输入左括号/左引号：直接用成对符号包裹选区，光标落在闭合符号后，不再误删选区内容。
+    // 选中文字时输入左括号/左引号或完整成对符号（如 `()`）：直接用成对符号包裹选区，光标落在闭合符号后，不再误删选区内容。
     if (back > 0 && caret.pairOpenLength > 0 && text.length == caret.pairOpenLength + back) {
         val selected = runCatching { getSelectedText(0)?.toString() }.getOrNull()
         if (!selected.isNullOrEmpty() && selected.length <= PairedSymbols.MAX_WRAP_SELECTION_LENGTH) {
@@ -174,6 +203,10 @@ internal fun InputConnection.commitTextWithCaret(text: String, caret: CommitCare
             val close = text.takeLast(back)
             return commitText(open + selected + close, 1)
         }
+    }
+    if (caret.wrapOnly) {
+        PairedSymbols.invalidatePendingCaretCheck()
+        return commitText(text, 1)
     }
 
     // 跳过结尾也算一次新的上屏：上一次补结尾的延后检查作废。不然 300 ms 内点「(」再点「)」，光标前正好是 ()，

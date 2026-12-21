@@ -8119,13 +8119,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     val overtype = caret.overtype
                     if (overtype != null && start == end && editable.startsWith(overtype, end)) end += overtype.length
                     editable.replace(start, end, styledDelivered)
-                    editor.setSelection(start + delivered.length - caret.caretBack.coerceIn(0, delivered.length))
+                    val back = if (caret.wrapOnly) 0 else caret.caretBack.coerceIn(0, delivered.length)
+                    editor.setSelection(start + delivered.length - back)
                 }
             }
             return TextCommitResult.ACCEPTED_INTERNAL
         }
         val connection = currentInputConnection ?: return TextCommitResult.NO_CONNECTION
-        if (caret == CommitCaret.NONE) PairedSymbols.invalidatePendingCaretCheck()
+        if (caret == CommitCaret.NONE || caret.wrapOnly) PairedSymbols.invalidatePendingCaretCheck()
         val revertPunct = pendingSmartPunctuation.also {
             pendingSmartPunctuation = null
             pendingSmartPunctuationCaret = null

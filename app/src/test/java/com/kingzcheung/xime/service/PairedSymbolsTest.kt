@@ -244,4 +244,42 @@ class PairedSymbolsTest {
         type("\"")
         assertEquals("\"hello\"|", shown())
     }
+
+    @Test fun explicitPairedLiteralsWrapSelectionEvenWhenSettingIsDisabled() {
+        listOf("()" to ("(" to ")"), "（）" to ("（" to "）"), "「」" to ("「" to "」"),
+            "\"\"" to ("\"" to "\""), "''" to ("'" to "'"), "<>" to ("<" to ">")).forEach { (literal, pair) ->
+            val (open, close) = pair
+            // 开关关闭：有选区时包裹，无选区时原样上屏且光标留在末尾、不触发延后回退检查。
+            field.setText("选中")
+            field.setSelection(0, 2)
+            val (offWrapText, offWrapCaret) = PairedSymbols.commitForLiteral(literal, pairedSymbolsEnabled = false)
+            assertTrue(offWrapCaret.wrapOnly)
+            assertTrue(connection.commitTextWithCaret(offWrapText, offWrapCaret))
+            assertEquals("${open}选中${close}|", shown())
+
+            field.setText("")
+            val (offText, offCaret) = PairedSymbols.commitForLiteral(literal, pairedSymbolsEnabled = false)
+            assertTrue(connection.commitTextWithCaret(offText, offCaret))
+            assertEquals("${literal}|", shown())
+            assertTrue(pendingChecks.isEmpty())
+
+            // 开关开启：有选区时包裹，无选区时光标落在中间。
+            field.setText("文本")
+            field.setSelection(0, 2)
+            val (onWrapText, onWrapCaret) = PairedSymbols.commitForLiteral(literal, pairedSymbolsEnabled = true)
+            assertFalse(onWrapCaret.wrapOnly)
+            assertTrue(connection.commitTextWithCaret(onWrapText, onWrapCaret))
+            assertEquals("${open}文本${close}|", shown())
+
+            field.setText("")
+            val (onText, onCaret) = PairedSymbols.commitForLiteral(literal, pairedSymbolsEnabled = true)
+            assertTrue(connection.commitTextWithCaret(onText, onCaret))
+            assertEquals("${open}|${close}", shown())
+            pendingChecks.clear()
+        }
+        // 单字符 ' / < / " 在关闭状态下不配对也不触发 wrapOnly。
+        listOf("'", "<", "\"").forEach { single ->
+            assertEquals(single to CommitCaret.NONE, PairedSymbols.commitForLiteral(single, pairedSymbolsEnabled = false))
+        }
+    }
 }

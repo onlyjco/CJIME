@@ -4,10 +4,12 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.util.LruCache
@@ -25,6 +27,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -75,6 +79,79 @@ object StudioSkinImageManager {
     private val animatedBitmapLock = Any()
     private val animatedBitmapRefs = java.util.WeakHashMap<ImageBitmap, AnimatedSkinRef>()
     @Volatile private var hasAnyAnimatedBitmap = false
+    private val preCroppedLock = Any()
+    private val preCroppedBitmaps = java.util.WeakHashMap<ImageBitmap, Unit>()
+    @Volatile private var hasAnyPreCroppedBitmap = false
+
+    internal data class CropRegion(
+        val left: Int,
+        val top: Int,
+        val width: Int,
+        val height: Int,
+    )
+
+    /** 若该位图在解码时已按可见裁剪框切出，绘制端应改用默认填满避免二次裁剪。 */
+    fun isPreCroppedBitmap(bitmap: ImageBitmap?): Boolean {
+        if (bitmap == null || !hasAnyPreCroppedBitmap) return false
+        return synchronized(preCroppedLock) { preCroppedBitmaps.containsKey(bitmap) }
+    }
+
+    private fun markPreCroppedBitmap(bitmap: ImageBitmap) {
+        synchronized(preCroppedLock) {
+            preCroppedBitmaps[bitmap] = Unit
+            hasAnyPreCroppedBitmap = true
+        }
+    }
+
+    /** 根据按键角色估算静态单键贴图的默认宽高比，避免未布局完成时把原图压成窄条。 */
+    fun defaultKeySkinAspect(keyId: String?): Float = when (keyId) {
+        "space" -> 3.8f
+        "enter" -> 1.5f
+        "shift", "delete", "backspace" -> 1.2f
+        "_symbol_category" -> 7.0f
+        "_symbol_cell" -> 1.3f
+        else -> 0.8f
+    }
+
+    /** 按 0.05 步长量化目标宽高比（以百分位整数返回）；返回 0 表示不走裁剪解码。 */
+    internal fun quantizeAspectCenti(
+        targetAspect: Float?,
+        crop: StudioImageCropTransform? = null,
+    ): Int {
+        if (targetAspect == null || !targetAspect.isFinite() || targetAspect <= 0f) return 0
+        if ((crop?.scale ?: 1f) < 1f) return 0
+        return (targetAspect.coerceIn(0.2f, 12f) * 20f).roundToInt() * 5
+    }
+
+    /**
+     * 计算源图中会被 [crop] + 目标宽高比 [dstAspect] 实际展示的像素矩形。
+     * 当 `scale < 1f`（缩成贴纸留透明边）或参数无效时返回 null，交由原图完整解码。
+     */
+    internal fun computeVisibleCropRegion(
+        srcW: Int,
+        srcH: Int,
+        dstAspect: Float,
+        crop: StudioImageCropTransform,
+    ): CropRegion? {
+        if (srcW <= 0 || srcH <= 0 || !dstAspect.isFinite() || dstAspect <= 0f) return null
+        val safeScale = crop.scale.takeIf { it.isFinite() } ?: return null
+        if (safeScale < 1f) return null
+        val dstW = if (dstAspect >= 1f) 1000f else 1000f * dstAspect
+        val dstH = if (dstAspect >= 1f) 1000f / dstAspect else 1000f
+        val bounds = crop.computeDrawBounds(srcW.toFloat(), srcH.toFloat(), dstW, dstH)
+        val scaleX = bounds.width / srcW.toFloat()
+        val scaleY = bounds.height / srcH.toFloat()
+        if (scaleX <= 0f || scaleY <= 0f) return null
+        val leftF = ((0f - bounds.left) / scaleX).coerceIn(0f, srcW.toFloat())
+        val topF = ((0f - bounds.top) / scaleY).coerceIn(0f, srcH.toFloat())
+        val rightF = ((dstW - bounds.left) / scaleX).coerceIn(leftF, srcW.toFloat())
+        val bottomF = ((dstH - bounds.top) / scaleY).coerceIn(topF, srcH.toFloat())
+        val left = floor(leftF).toInt().coerceIn(0, (srcW - 1).coerceAtLeast(0))
+        val top = floor(topF).toInt().coerceIn(0, (srcH - 1).coerceAtLeast(0))
+        val right = ceil(rightF).toInt().coerceIn(left + 1, srcW)
+        val bottom = ceil(bottomF).toInt().coerceIn(top + 1, srcH)
+        return CropRegion(left = left, top = top, width = right - left, height = bottom - top)
+    }
 
     /** 通过文件头字节判断是否为 GIF 或动态 WebP（VP8X 动画标志或 ANIM 块）。 */
     fun detectAnimatedHeader(bytes: ByteArray, length: Int = bytes.size): AnimatedImageFormat? {
@@ -227,6 +304,10 @@ object StudioSkinImageManager {
         val lastModified: Long,
         val maxWidth: Int,
         val maxHeight: Int,
+        val cropScaleMilli: Int = 1000,
+        val cropPanXMilli: Int = 0,
+        val cropPanYMilli: Int = 0,
+        val aspectCenti: Int = 0,
     )
 
     private class InFlightDecode {
@@ -244,8 +325,19 @@ object StudioSkinImageManager {
     private val inFlightLock = Any()
     private val inFlight = HashMap<CacheKey, InFlightDecode>()
 
-    private fun slotKey(fileName: String, bucket: StudioSkinImageBucket): String =
-        "$fileName@${bucket.maxWidth}x${bucket.maxHeight}"
+    private fun slotKey(
+        fileName: String,
+        bucket: StudioSkinImageBucket,
+        crop: StudioImageCropTransform? = null,
+        aspectCenti: Int = 0,
+    ): String {
+        if (aspectCenti == 0) return "$fileName@${bucket.maxWidth}x${bucket.maxHeight}"
+        val c = crop ?: StudioImageCropTransform.DEFAULT
+        val s = (c.scale * 1000f).roundToInt()
+        val x = (c.panX * 1000f).roundToInt()
+        val y = (c.panY * 1000f).roundToInt()
+        return "$fileName@${bucket.maxWidth}x${bucket.maxHeight}@${s}_${x}_${y}_$aspectCenti"
+    }
 
     internal fun isValidSkinImageBounds(
         width: Int,
@@ -285,9 +377,15 @@ object StudioSkinImageManager {
         return File(skinsDir(context), clean).takeIf { it.isFile }
     }
 
-    fun getCached(fileName: String?, bucket: StudioSkinImageBucket = StudioSkinImageBucket.BACKGROUND): ImageBitmap? {
+    fun getCached(
+        fileName: String?,
+        bucket: StudioSkinImageBucket = StudioSkinImageBucket.BACKGROUND,
+        crop: StudioImageCropTransform? = null,
+        targetAspect: Float? = null,
+    ): ImageBitmap? {
         val clean = sanitize(fileName) ?: return null
-        val key = latestKeyBySlot[slotKey(clean, bucket)] ?: return null
+        val aspectCenti = quantizeAspectCenti(targetAspect, crop)
+        val key = latestKeyBySlot[slotKey(clean, bucket, crop, aspectCenti)] ?: return null
         return synchronized(cache) { cache.get(key) }
     }
 
@@ -305,15 +403,85 @@ object StudioSkinImageManager {
             maxWidth = bucket.maxWidth,
             maxHeight = bucket.maxHeight,
         )
+        return loadWithCache(
+            file = file,
+            clean = clean,
+            bucket = bucket,
+            key = key,
+            slot = slotKey(clean, bucket),
+        ) {
+            decodeFileDownsampled(file, bucket.maxWidth, bucket.maxHeight)?.let { it to false }
+        }
+    }
+
+    /**
+     * 按可见区域裁剪解码静态单键贴图，避免未预先裁剪的竖图/方图先被压到 `KEY`/`KEY_WIDE` 后再 `cover` 放大发糊。
+     * 动图与 `scale < 1f` 缩图自动回退为完整原图解码。
+     */
+    fun loadCroppedImageBitmap(
+        context: Context,
+        fileName: String?,
+        bucket: StudioSkinImageBucket = StudioSkinImageBucket.KEY,
+        crop: StudioImageCropTransform? = null,
+        targetAspect: Float? = null,
+    ): ImageBitmap? {
+        val aspectCenti = quantizeAspectCenti(targetAspect, crop)
+        if (aspectCenti == 0) return loadImageBitmap(context, fileName, bucket)
+        val clean = sanitize(fileName) ?: return null
+        val file = resolveFile(context, clean) ?: return null
+        val slot = slotKey(clean, bucket, crop, aspectCenti)
+        if (detectAnimatedFile(file) != null) {
+            val animated = loadImageBitmap(context, clean, bucket) ?: return null
+            val baseKey = CacheKey(
+                fileName = clean,
+                fileLength = file.length(),
+                lastModified = file.lastModified(),
+                maxWidth = bucket.maxWidth,
+                maxHeight = bucket.maxHeight,
+            )
+            latestKeyBySlot[slot] = baseKey
+            return animated
+        }
+        val effectiveCrop = crop ?: StudioImageCropTransform.DEFAULT
+        val key = CacheKey(
+            fileName = clean,
+            fileLength = file.length(),
+            lastModified = file.lastModified(),
+            maxWidth = bucket.maxWidth,
+            maxHeight = bucket.maxHeight,
+            cropScaleMilli = (effectiveCrop.scale * 1000f).roundToInt(),
+            cropPanXMilli = (effectiveCrop.panX * 1000f).roundToInt(),
+            cropPanYMilli = (effectiveCrop.panY * 1000f).roundToInt(),
+            aspectCenti = aspectCenti,
+        )
+        return loadWithCache(
+            file = file,
+            clean = clean,
+            bucket = bucket,
+            key = key,
+            slot = slot,
+        ) {
+            decodeFileCropped(file, bucket.maxWidth, bucket.maxHeight, effectiveCrop, aspectCenti / 100f)
+        }
+    }
+
+    private fun loadWithCache(
+        file: File,
+        clean: String,
+        bucket: StudioSkinImageBucket,
+        key: CacheKey,
+        slot: String,
+        decode: () -> Pair<Bitmap, Boolean>?,
+    ): ImageBitmap? {
         synchronized(cache) { cache.get(key) }?.let { hit ->
-            latestKeyBySlot[slotKey(clean, bucket)] = key
+            latestKeyBySlot[slot] = key
             return hit
         }
 
         var owner = false
         val tracker = synchronized(inFlightLock) {
             synchronized(cache) { cache.get(key) }?.let { hit ->
-                latestKeyBySlot[slotKey(clean, bucket)] = key
+                latestKeyBySlot[slot] = key
                 return hit
             }
             val existing = inFlight[key]
@@ -331,11 +499,17 @@ object StudioSkinImageManager {
 
         var decoded: ImageBitmap? = null
         try {
-            decoded = decodeFileDownsampled(file, bucket.maxWidth, bucket.maxHeight)?.asImageBitmap()
-            if (decoded != null) {
-                registerAnimatedBitmapIfNeeded(file, clean, bucket, decoded)
+            val pair = decode()
+            if (pair != null) {
+                val (bitmap, preCropped) = pair
+                decoded = bitmap.asImageBitmap()
+                if (preCropped) {
+                    markPreCroppedBitmap(decoded)
+                } else {
+                    registerAnimatedBitmapIfNeeded(file, clean, bucket, decoded)
+                }
                 synchronized(cache) { cache.put(key, decoded) }
-                latestKeyBySlot[slotKey(clean, bucket)] = key
+                latestKeyBySlot[slot] = key
             }
         } finally {
             tracker.result = decoded
@@ -343,6 +517,75 @@ object StudioSkinImageManager {
             tracker.latch.countDown()
         }
         return decoded
+    }
+
+    private fun decodeFileCropped(
+        file: File,
+        maxWidth: Int,
+        maxHeight: Int,
+        crop: StudioImageCropTransform,
+        dstAspect: Float,
+    ): Pair<Bitmap, Boolean>? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }.getOrNull()
+        val srcW = bounds.outWidth
+        val srcH = bounds.outHeight
+        if (srcW <= 0 || srcH <= 0) return null
+        if (srcW.toLong() * srcH.toLong() > MAX_DECODE_SOURCE_PIXELS) return null
+        val region = computeVisibleCropRegion(srcW, srcH, dstAspect, crop)
+            ?: return decodeFileDownsampled(file, maxWidth, maxHeight)?.let { it to false }
+        if (region.left == 0 && region.top == 0 && region.width == srcW && region.height == srcH) {
+            return decodeFileDownsampled(file, maxWidth, maxHeight)?.let { it to false }
+        }
+        val regionSample = computeSampleSize(region.width, region.height, maxWidth, maxHeight)
+        val regionOpts = BitmapFactory.Options().apply {
+            inSampleSize = regionSample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val viaRegion = runCatching {
+            val decoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                BitmapRegionDecoder.newInstance(file.absolutePath)
+            } else {
+                @Suppress("DEPRECATION")
+                BitmapRegionDecoder.newInstance(file.absolutePath, false)
+            }
+            try {
+                decoder?.decodeRegion(
+                    Rect(region.left, region.top, region.left + region.width, region.top + region.height),
+                    regionOpts,
+                )
+            } finally {
+                decoder?.recycle()
+            }
+        }.getOrNull()
+        val cropped = viaRegion ?: run {
+            val raw = decodeFileDownsampled(file, 1280, 1280) ?: return null
+            val fallbackRegion = computeVisibleCropRegion(raw.width, raw.height, dstAspect, crop)
+                ?: return scaleDownToFit(raw, maxWidth, maxHeight) to false
+            if (fallbackRegion.left == 0 && fallbackRegion.top == 0 &&
+                fallbackRegion.width == raw.width && fallbackRegion.height == raw.height
+            ) {
+                return scaleDownToFit(raw, maxWidth, maxHeight) to false
+            }
+            val sliced = runCatching {
+                Bitmap.createBitmap(raw, fallbackRegion.left, fallbackRegion.top, fallbackRegion.width, fallbackRegion.height)
+            }.getOrNull() ?: return scaleDownToFit(raw, maxWidth, maxHeight) to false
+            if (sliced !== raw) raw.recycle()
+            sliced
+        }
+        return scaleDownToFit(cropped, maxWidth, maxHeight) to true
+    }
+
+    private fun scaleDownToFit(raw: Bitmap, maxWidth: Int, maxHeight: Int): Bitmap {
+        val (targetW, targetH) = computeTargetSize(raw.width, raw.height, maxWidth, maxHeight)
+        if (targetW == raw.width && targetH == raw.height) return raw
+        val scaled = runCatching { Bitmap.createScaledBitmap(raw, targetW, targetH, true) }.getOrNull()
+        return if (scaled != null && scaled !== raw) {
+            raw.recycle()
+            scaled
+        } else {
+            raw
+        }
     }
 
     private fun decodeFileDownsampled(file: File, maxWidth: Int, maxHeight: Int): Bitmap? {
@@ -707,20 +950,27 @@ object StudioSkinImageManager {
 fun rememberStudioSkinImage(
     fileName: String?,
     bucket: StudioSkinImageBucket = StudioSkinImageBucket.BACKGROUND,
+    crop: StudioImageCropTransform? = null,
+    targetAspect: Float? = null,
 ): ImageBitmap? {
     val context = LocalContext.current
-    var image by remember(fileName, bucket) { mutableStateOf(StudioSkinImageManager.getCached(fileName, bucket)) }
-    LaunchedEffect(fileName, bucket) {
+    val aspectCenti = StudioSkinImageManager.quantizeAspectCenti(targetAspect, crop)
+    val cacheCrop = if (aspectCenti > 0) crop else null
+    val quantizedAspect = aspectCenti.takeIf { it > 0 }?.div(100f)
+    var image by remember(fileName, bucket, cacheCrop, aspectCenti) {
+        mutableStateOf(StudioSkinImageManager.getCached(fileName, bucket, cacheCrop, quantizedAspect))
+    }
+    LaunchedEffect(fileName, bucket, cacheCrop, aspectCenti) {
         if (fileName.isNullOrBlank()) {
             image = null
             return@LaunchedEffect
         }
-        val cached = StudioSkinImageManager.getCached(fileName, bucket)
+        val cached = StudioSkinImageManager.getCached(fileName, bucket, cacheCrop, quantizedAspect)
         if (cached != null) {
             image = cached
         } else {
             image = withContext(Dispatchers.IO) {
-                StudioSkinImageManager.loadImageBitmap(context, fileName, bucket)
+                StudioSkinImageManager.loadCroppedImageBitmap(context, fileName, bucket, cacheCrop, quantizedAspect)
             }
         }
     }

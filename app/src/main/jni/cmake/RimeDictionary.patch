@@ -522,7 +522,7 @@ index a5751781..ad07284a 100644
        graph->vertices.erase(i);
        graph->edges.erase(i);
        continue;
-@@ -541,6 +901,90 @@ void Syllabifier::CheckOverlappedSpellings(SyllableGraph* graph,
+@@ -541,6 +901,104 @@ void Syllabifier::CheckOverlappedSpellings(SyllableGraph* graph,
    }
  }
  
@@ -579,6 +579,20 @@ index a5751781..ad07284a 100644
 +    return reached.count(farthest) > 0;
 +  };
 +  if (reaches_end(false) || !reaches_end(true)) return;
++  // Pure initials-only input (www, yyy, wmjs, zdky) has no full syllable without corrections before farthest;
++  // leaving it untouched avoids penalizing every leading initial by kCorrectionCredibility when neighbor
++  // correction turns letters into vowels.
++  bool has_full_syllable = false;
++  for (const auto& from : graph->edges) {
++    for (const auto& to : from.second) {
++      if (to.first < farthest && full(from.first, to.first, to.second, false)) {
++        has_full_syllable = true;
++        break;
++      }
++    }
++    if (has_full_syllable) break;
++  }
++  if (!has_full_syllable) return;
 +  for (auto& from : graph->edges)
 +    for (auto& to : from.second) {
 +      if (to.first >= farthest || IsWholeMixedSpan(input, from.first, to.first)) continue;

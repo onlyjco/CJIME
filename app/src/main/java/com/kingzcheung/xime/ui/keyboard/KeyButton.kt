@@ -213,6 +213,8 @@ fun KeyButton(
     val keySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
         keySkinImageFile,
         com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+        crop = customStyle.resolveKeyImageCrop(styleKeyId, customStyleDark),
+        targetAspect = com.kingzcheung.xime.settings.StudioSkinImageManager.defaultKeySkinAspect(styleKeyId),
     )
     val keySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, customStyleDark)
     val unifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, styleKeyId)
@@ -1338,6 +1340,8 @@ private fun rememberSwipeKeyCapVisuals(
     val swipeKeySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
         swipeKeySkinImageFile,
         com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+        crop = customStyle.resolveKeyImageCrop(styleKeyId, swipeCustomDark),
+        targetAspect = com.kingzcheung.xime.settings.StudioSkinImageManager.defaultKeySkinAspect(styleKeyId),
     )
     val swipeKeySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, swipeCustomDark)
     val swipeUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, swipeCustomDark, styleKeyId)
@@ -1666,6 +1670,8 @@ fun IconKeyButton(
     val iconSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
         iconSkinImageFile,
         com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+        crop = customStyle.resolveKeyImageCrop(styleKeyId, customStyleDark),
+        targetAspect = com.kingzcheung.xime.settings.StudioSkinImageManager.defaultKeySkinAspect(styleKeyId),
     )
     val iconSkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, customStyleDark)
     val iconUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, styleKeyId)
@@ -1923,6 +1929,8 @@ fun SwipeableIconKeyButton(
     val keySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
         keySkinImageFile,
         com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+        crop = customStyle.resolveKeyImageCrop(styleKeyId, customStyleDark),
+        targetAspect = com.kingzcheung.xime.settings.StudioSkinImageManager.defaultKeySkinAspect(styleKeyId),
     )
     val keySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, customStyleDark)
     val repeatUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, styleKeyId)

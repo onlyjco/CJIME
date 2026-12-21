@@ -476,7 +476,9 @@ fun SymbolKeyboardLayout(
                 val categorySkinImageFile = customStyle.resolveKeyImageFile("_symbol_category", customStyleDark)
                 val categorySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
                     categorySkinImageFile,
-                    com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+                    com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY_WIDE,
+                    crop = customStyle.resolveKeyImageCrop("_symbol_category", customStyleDark),
+                    targetAspect = com.kingzcheung.xime.settings.StudioSkinImageManager.defaultKeySkinAspect("_symbol_category"),
                 )
                 val categorySkinImageAlpha = customStyle.resolveKeyImageAlpha("_symbol_category", customStyleDark)
                 val categoryUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "_symbol_category")
@@ -700,6 +702,8 @@ private fun SymbolButton(
     val cellSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
         cellSkinImageFile,
         com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+        crop = customStyle.resolveKeyImageCrop("_symbol_cell", customStyleDark),
+        targetAspect = com.kingzcheung.xime.settings.StudioSkinImageManager.defaultKeySkinAspect("_symbol_cell"),
     )
     val cellSkinImageAlpha = customStyle.resolveKeyImageAlpha("_symbol_cell", customStyleDark)
     val cellUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "_symbol_cell")

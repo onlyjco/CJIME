@@ -214,9 +214,9 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         // 成对符号只管屏幕键盘；实体键盘的符号多数由引擎处理，只配一部分反而不一致。
         // 终端不认光标回退：补上的结尾会留在光标前面。
         // 不认光标位置的编辑框（#489 NotallyX、#436 浏览器）也补结尾，上屏后等它处理完再把光标挪回中间。
-        val (paired, caret) = if (!hardware && !service.shouldSkipPairedSymbols() &&
-            com.kingzcheung.xime.settings.SettingsPreferences.isPairedSymbolsEnabled(service))
-            PairedSymbols.commitFor(literal) else literal to CommitCaret.NONE
+        val pairedEnabled = com.kingzcheung.xime.settings.SettingsPreferences.isPairedSymbolsEnabled(service)
+        val (paired, caret) = if (!hardware && !service.shouldSkipPairedSymbols())
+            PairedSymbols.commitForLiteral(literal, pairedEnabled) else literal to CommitCaret.NONE
         service.voiceRecognitionHandler.abandonPendingOnManualInput()
         val owner = service.uiState.value.inputSessionId
         // 「标点上屏首选」（默认开）只管屏幕键盘上的断句标点；实体键盘的逗号句号另有翻页规则，不变。
@@ -300,9 +300,8 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                         }
                     }
                     if (SmartPunctuation.isAfterDigitOrEnglish(preceding)) {
-                        val (halfPaired, halfCaret) = if (!service.shouldSkipPairedSymbols() &&
-                            com.kingzcheung.xime.settings.SettingsPreferences.isPairedSymbolsEnabled(service))
-                            PairedSymbols.commitFor(halfLiteral) else halfLiteral to CommitCaret.NONE
+                        val (halfPaired, halfCaret) = if (!service.shouldSkipPairedSymbols())
+                            PairedSymbols.commitForLiteral(halfLiteral, pairedEnabled) else halfLiteral to CommitCaret.NONE
                         effectiveOutput = halfPaired
                         effectiveCaret = halfCaret
                         smartConvertedLiteral = literal
@@ -411,6 +410,21 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             }
         }
         return result.accepted
+    }
+
+    /**
+     * 数字面板在仍有未上屏编码时按输入字符（数字/运算符/符号）：与数字行、角标 11-21 规则一致，
+     * 先上屏高亮/首选候选再接本次字符；仅大写字母组字等例外仍原样保留。
+     * 返回 null 表示当前无未上屏编码（或直写输入框），由调用方走普通直接上屏路径。
+     */
+    internal suspend fun commitCandidateBeforePanelLiteral(literal: String): Boolean? {
+        if (literal.isEmpty() || service.keyRouter.usesDirectFieldInput) return null
+        val input = service.rimeEngine.getInput()
+        if (input.isEmpty() && service.t9PartialSegments.isEmpty()) return null
+        val capitalsDigit = isComposingDigit(literal) &&
+            screenDigitKeepsCapitals(service.uiState.value.currentSchemaId, input)
+        if (!capitalsDigit && commitCandidateAndPunctuation(literal, CommitCaret.NONE)) return true
+        return commitCompositionAndLiteral(literal, asTyped = true)
     }
 
     /**

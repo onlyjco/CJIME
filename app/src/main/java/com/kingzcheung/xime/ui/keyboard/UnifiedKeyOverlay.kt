@@ -21,6 +21,7 @@ import com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig
 import com.kingzcheung.xime.settings.LocalKeyCustomStyleDark
 import com.kingzcheung.xime.settings.StudioImageCropTransform
 import com.kingzcheung.xime.settings.StudioSkinImageBucket
+import com.kingzcheung.xime.settings.StudioSkinImageManager
 import com.kingzcheung.xime.settings.rememberStudioSkinImage
 import kotlin.math.roundToInt
 
@@ -135,7 +136,11 @@ internal fun Modifier.drawKeyCapSkinImage(
                     val alpha = (singleKeyAlpha * pressFactor).coerceIn(0f, 1f)
                     val srcW = (singleAnimated?.width ?: singleKeyImage.width).toFloat().coerceAtLeast(1f)
                     val srcH = (singleAnimated?.height ?: singleKeyImage.height).toFloat().coerceAtLeast(1f)
-                    val cropTransform = singleKeyCrop ?: StudioImageCropTransform.DEFAULT
+                    val cropTransform = if (singleAnimated == null && StudioSkinImageManager.isPreCroppedBitmap(singleKeyImage)) {
+                        StudioImageCropTransform.DEFAULT
+                    } else {
+                        singleKeyCrop ?: StudioImageCropTransform.DEFAULT
+                    }
                     val b = cropTransform.computeDrawBounds(srcW, srcH, size.width, size.height)
                     val drawW = b.width.roundToInt().coerceAtLeast(1)
                     val drawH = b.height.roundToInt().coerceAtLeast(1)

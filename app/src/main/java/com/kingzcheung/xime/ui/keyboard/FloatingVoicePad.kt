@@ -114,6 +114,7 @@ import com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig
 import com.kingzcheung.xime.settings.LocalKeyCustomStyleDark
 import com.kingzcheung.xime.settings.StudioImageCropTransform
 import com.kingzcheung.xime.settings.StudioSkinImageBucket
+import com.kingzcheung.xime.settings.StudioSkinImageManager
 import com.kingzcheung.xime.settings.VoicePadSlotSkin
 import com.kingzcheung.xime.settings.rememberStudioSkinImage
 import com.kingzcheung.xime.speech.RecognitionState
@@ -1456,7 +1457,12 @@ private fun FloatingVoiceBarContent(
     // 语音键独立皮肤
     val micBaseBg = micCustom.bgArgb?.let(::Color) ?: keyBgColor
     val micBaseFg = micCustom.fgArgb?.let(::Color) ?: keyTextColor
-    val micSkinImage = rememberStudioSkinImage(micCustom.imageFile, StudioSkinImageBucket.KEY)
+    val micSkinImage = rememberStudioSkinImage(
+        micCustom.imageFile,
+        StudioSkinImageBucket.KEY_WIDE,
+        crop = micCustom.imageCrop,
+        targetAspect = 2.0f,
+    )
 
     // 发送键：语音条独立发送皮肤优先，留空严格同步回车键主题色与单键自定义皮肤
     val enterColors = LocalEnterKeyColors.current
@@ -1465,12 +1471,14 @@ private fun FloatingVoiceBarContent(
     val enterSkin = customStyle.resolveSkinColors("enter", customStyleDark, enterBaseBg, enterBaseFg, isFunctionKey = true)
     val enterEffectiveBg = sendCustom.bgArgb?.let(::Color) ?: (enterSkin?.first ?: enterBaseBg)
     val enterEffectiveFg = sendCustom.fgArgb?.let(::Color) ?: (enterSkin?.second ?: enterBaseFg)
+    val enterSkinCrop = if (sendCustom.imageFile != null) sendCustom.imageCrop else customStyle.resolveKeyImageCrop("enter", customStyleDark)
     val enterSkinImage = rememberStudioSkinImage(
         sendCustom.imageFile ?: customStyle.resolveKeyImageFile("enter", customStyleDark),
         StudioSkinImageBucket.KEY,
+        crop = enterSkinCrop,
+        targetAspect = 1.2f,
     )
     val enterSkinImageAlpha = if (sendCustom.imageFile != null) sendCustom.imageAlpha else customStyle.resolveKeyImageAlpha("enter", customStyleDark)
-    val enterSkinCrop = if (sendCustom.imageFile != null) sendCustom.imageCrop else customStyle.resolveKeyImageCrop("enter", customStyleDark)
 
     var voicePressed by remember { mutableStateOf(false) }
     var voiceHolding by remember { mutableStateOf(false) }
@@ -2173,7 +2181,12 @@ private fun FloatingVoiceOrbContent(
     val currentOnPreviewState by rememberUpdatedState(onPreviewState)
 
     // 单钮球自定义皮肤（支持静态透明 PNG 与 GIF/WebP 动图，以及独立配色）
-    val orbSkinImage = rememberStudioSkinImage(config.orbSkinImageFile, StudioSkinImageBucket.KEY)
+    val orbSkinImage = rememberStudioSkinImage(
+        config.orbSkinImageFile,
+        StudioSkinImageBucket.KEY,
+        crop = config.orbSkinImageCrop,
+        targetAspect = 1.0f,
+    )
     val orbSkinAnimated = rememberStudioAnimatedSkin(orbSkinImage)
     val customBgColor = config.orbSkinBgArgb?.let(::Color)
     val customFgColor = config.orbSkinFgArgb?.let(::Color)
@@ -2290,7 +2303,11 @@ private fun FloatingVoiceOrbContent(
                     val imgAlpha = (config.orbSkinImageAlpha * visualAlpha).coerceIn(0f, 1f)
                     val srcW = (orbSkinAnimated?.width ?: orbSkinImage.width).toFloat().coerceAtLeast(1f)
                     val srcH = (orbSkinAnimated?.height ?: orbSkinImage.height).toFloat().coerceAtLeast(1f)
-                    val crop = config.orbSkinImageCrop ?: StudioImageCropTransform.DEFAULT
+                    val crop = if (orbSkinAnimated == null && StudioSkinImageManager.isPreCroppedBitmap(orbSkinImage)) {
+                        StudioImageCropTransform.DEFAULT
+                    } else {
+                        config.orbSkinImageCrop ?: StudioImageCropTransform.DEFAULT
+                    }
                     val b = crop.computeDrawBounds(srcW, srcH, size.width, size.height)
                     val dstOffset = IntOffset(b.left.roundToInt(), b.top.roundToInt())
                     val dstSize = IntSize(b.width.roundToInt().coerceAtLeast(1), b.height.roundToInt().coerceAtLeast(1))

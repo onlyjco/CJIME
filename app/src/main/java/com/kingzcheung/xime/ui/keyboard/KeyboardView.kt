@@ -3536,10 +3536,7 @@ fun KeyboardView(
                                 "shift_caps" -> viewModel.doubleTapShift()
                                 // 拼音留在候选栏，点符号时连同字母原样上屏（和九键一致）。
                                 "symbol", "mode_change", "mode_change_symbol" -> viewModel.showOverlay(OverlayRoute.Symbol)
-                                "number", "mode_change_number" -> {
-                                    callbacks.onCommitTypedBeforeModeChange?.invoke()
-                                    viewModel.enterPanel(PanelType.NUMBER)
-                                }
+                                "number", "mode_change_number" -> viewModel.enterPanel(PanelType.NUMBER)
                                 // Keep legacy configuration commands compatible; default keys use the direct symbol route.
                                 "mode_change_common_symbol" -> {
                                     callbacks.onCommitTypedBeforeModeChange?.invoke()
@@ -3573,11 +3570,7 @@ fun KeyboardView(
                         val symbolOnKeyPress: (String) -> Unit = { key ->
                             when (key) {
                                 "abc" -> viewModel.returnToTextKeyboard()
-                                "?123" -> {
-                                    callbacks.onCommitTypedBeforeModeChange?.invoke()
-                                    viewModel.enterPanel(PanelType.NUMBER)
-                                    callbacks.onKeyPress("clear_composition", false)
-                                }
+                                "?123" -> viewModel.enterPanel(PanelType.NUMBER)
                                 else -> callbacks.onKeyPress(key, false)
                             }
                         }
@@ -3612,10 +3605,7 @@ fun KeyboardView(
                                 "abc" -> viewModel.setKeyboardState(
                                     initialKeyboardLayoutState(state.isAsciiMode, state.currentSchemaId)
                                 )
-                                "number" -> {
-                                    callbacks.onCommitTypedBeforeModeChange?.invoke()
-                                    viewModel.enterPanel(PanelType.NUMBER)
-                                }
+                                "number" -> viewModel.enterPanel(PanelType.NUMBER)
                                 "symbol" -> viewModel.showOverlay(OverlayRoute.Symbol)
                                 "emoji" -> viewModel.showOverlay(OverlayRoute.Emoji)
                                 "ime_switch" -> {
@@ -4918,10 +4908,7 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanels(
                                     }
                                 },
                                 onBack = { viewModel.returnToTextKeyboard() },
-                                onNumber = {
-                                    callbacks.onCommitTypedBeforeModeChange?.invoke()
-                                    viewModel.enterPanel(PanelType.NUMBER)
-                                },
+                                onNumber = { viewModel.enterPanel(PanelType.NUMBER) },
                                 shadowEnabled = kbShadowEnabled,
                                 shadowElevation = kbShadowElevationDp,
                                 shadowShapeRadius = kbShadowShapeRadiusDp,
