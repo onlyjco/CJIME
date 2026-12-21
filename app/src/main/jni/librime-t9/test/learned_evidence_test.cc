@@ -219,5 +219,71 @@ TEST(LearnedEvidence, SchemesTurnItOn) {
        at = gradle.find("learned_code_prior: ", at + 1))
     if (gradle.compare(at, 24, "learned_code_prior: 10\\n") == 0) ++count;
   EXPECT_EQ(count, 2u) << "26 keys and double pinyin: one pick is a tenth, as on the other layouts";
+  const std::string dp_t9 = ReadAll(root + "/app/src/main/java/com/kingzcheung/xime/settings/DoublePinyinScheme.kt");
+  ASSERT_FALSE(dp_t9.empty());
+  EXPECT_NE(dp_t9.find("  learned_evidence_prior: 3000\n"), std::string::npos);
+  EXPECT_NE(dp_t9.find("  learned_code_prior: 10\n"), std::string::npos);
+  EXPECT_NE(dp_t9.find("  learned_evidence_share: 0.5\n"), std::string::npos);
+}
+
+TEST(LearnedEvidence, SingleAbbrevKeyFilter) {
+  EXPECT_TRUE(cyime::IsSingleAbbrevKey('h'));
+  EXPECT_TRUE(cyime::IsSingleAbbrevKey('G'));
+  EXPECT_TRUE(cyime::IsSingleAbbrevKey(std::string("a")));
+  EXPECT_TRUE(cyime::IsSingleAbbrevKey(std::string("Z")));
+  EXPECT_FALSE(cyime::IsSingleAbbrevKey('2'));
+  EXPECT_FALSE(cyime::IsSingleAbbrevKey('\''));
+  EXPECT_FALSE(cyime::IsSingleAbbrevKey(std::string("")));
+  EXPECT_FALSE(cyime::IsSingleAbbrevKey(std::string("ha")));
+  EXPECT_FALSE(cyime::IsSingleAbbrevKey(std::string("www")));
+}
+
+TEST(LearnedEvidence, SingleAbbrevCodeWeightBalancesResponsivenessAndSafety) {
+  const double scale = 1e8;
+  const double dict_hao = std::log(10178830.0 / scale);
+  const double dict_ha = std::log(2404456.0 / scale);
+  const double dict_hen = std::log(4625541.0 / scale);
+  const double code_sum_ha = 2407509.0 / scale;
+  const double key_sum_h = 94412715.0 / scale;
+  const double key_sum_G = 160485191.0 / scale;
+  const double dict_ge = std::log(10883648.0 / scale);
+
+  // Without abbrev picks, matches LearnedCodeWeight exactly.
+  EXPECT_NEAR(
+      cyime::LearnedAbbrevCodeWeight(dict_ha, 3.0, code_sum_ha, 10.0, 0.0, key_sum_h,
+                                     cyime::kDefaultAbbrevPrior, 3000.0),
+      cyime::LearnedCodeWeight(dict_ha, 3.0, code_sum_ha, 10.0, 3000.0), 1e-12);
+
+  // With abbrev picks clamped to total_evidence, never double-counts.
+  EXPECT_NEAR(
+      cyime::LearnedAbbrevCodeWeight(dict_ha, 1.0, code_sum_ha, 10.0, 5.0, key_sum_h,
+                                     cyime::kDefaultAbbrevPrior, 3000.0),
+      cyime::LearnedAbbrevCodeWeight(dict_ha, 1.0, code_sum_ha, 10.0, 1.0, key_sum_h,
+                                     cyime::kDefaultAbbrevPrior, 3000.0), 1e-12);
+
+  // 26-key `h -> 哈`: 1 pick beats 很 (#5), 3 picks still stay behind 好 (#1), 4 picks pass 好.
+  const double w1 = cyime::LearnedAbbrevCodeWeight(dict_ha, 1.0, code_sum_ha, 10.0, 1.0, key_sum_h,
+                                                   cyime::kDefaultAbbrevPrior, 3000.0);
+  const double w3 = cyime::LearnedAbbrevCodeWeight(dict_ha, 3.0, code_sum_ha, 10.0, 3.0, key_sum_h,
+                                                   cyime::kDefaultAbbrevPrior, 3000.0);
+  const double w4 = cyime::LearnedAbbrevCodeWeight(dict_ha, 4.0, code_sum_ha, 10.0, 4.0, key_sum_h,
+                                                   cyime::kDefaultAbbrevPrior, 3000.0);
+  EXPECT_GT(w1, dict_hen);
+  EXPECT_LT(w3, dict_hao);
+  EXPECT_GT(w4, dict_hao);
+
+  // 14-key merged `G -> 哈`: 3 picks pass 个 (#1).
+  const double g2 = cyime::LearnedAbbrevCodeWeight(dict_ha, 2.0, code_sum_ha, 10.0, 2.0, key_sum_G,
+                                                   cyime::kDefaultAbbrevPrior, 3000.0);
+  const double g3 = cyime::LearnedAbbrevCodeWeight(dict_ha, 3.0, code_sum_ha, 10.0, 3.0, key_sum_G,
+                                                   cyime::kDefaultAbbrevPrior, 3000.0);
+  EXPECT_LT(g2, dict_ge);
+  EXPECT_GT(g3, dict_ge);
+
+  // Fallback when key_sum is missing: matches LearnedCodeWeight.
+  EXPECT_NEAR(
+      cyime::LearnedAbbrevCodeWeight(dict_ha, 2.0, code_sum_ha, 10.0, 2.0, 0.0,
+                                     cyime::kDefaultAbbrevPrior, 3000.0),
+      cyime::LearnedCodeWeight(dict_ha, 2.0, code_sum_ha, 10.0, 3000.0), 1e-12);
 }
 #endif

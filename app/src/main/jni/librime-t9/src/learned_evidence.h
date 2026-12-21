@@ -59,6 +59,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <string>
 
 namespace cyime {
 
@@ -86,6 +87,36 @@ inline double LearnedCodeWeight(double dictionary_weight, double evidence, doubl
                                 double prior_commits) {
   const double per_pick = std::max(code_sum > 0 ? code_sum / code_prior : 0.0, 1.0 / prior_commits);
   return AddEvidence(dictionary_weight, std::max(0.0, evidence) * per_pick);
+}
+
+// Single-key abbreviation learning (e.g. typing `h` on 26-key or merged `G` on 14-key and picking `哈`).
+// The prior is taken over the whole candidate pool of that key (`key_sum`) instead of one syllable's `code_sum`.
+// Measured on 8105.dict.yaml: prior = 40 puts `h -> 哈` (#10) at #5 after 1 pick and #1 after 4 picks, keeping the
+// rule that 3 picks or fewer never steal #1 from a new install's top choice on 26-key, while 14-key `G -> 哈`
+// (#13) reaches #6 after 1 pick and #1 after 3 picks.
+constexpr double kDefaultAbbrevPrior = 40.0;
+
+inline bool IsSingleAbbrevKey(char key) {
+  return (key >= 'a' && key <= 'z') || (key >= 'A' && key <= 'Z');
+}
+
+inline bool IsSingleAbbrevKey(const std::string& raw) {
+  return raw.size() == 1 && IsSingleAbbrevKey(raw[0]);
+}
+
+// ln P(word) among the words of a single-key abbreviation input: full-code picks still scale by `code_sum / code_prior`
+// while picks made directly via the single key scale by `key_sum / abbrev_prior`. `abbrev_evidence` is clamped to
+// `total_evidence` so picks made via the single key are never counted twice.
+inline double LearnedAbbrevCodeWeight(double dictionary_weight, double total_evidence, double code_sum,
+                                      double code_prior, double abbrev_evidence, double key_sum,
+                                      double abbrev_prior, double prior_commits) {
+  const double total = std::max(0.0, total_evidence);
+  const double abbrev = std::min(std::max(0.0, abbrev_evidence), total);
+  const double full = total - abbrev;
+  const double per_full = std::max(code_sum > 0 && code_prior > 0 ? code_sum / code_prior : 0.0,
+                                   1.0 / prior_commits);
+  const double per_abbrev = std::max(key_sum > 0 && abbrev_prior > 0 ? key_sum / abbrev_prior : 0.0, per_full);
+  return AddEvidence(dictionary_weight, full * per_full + abbrev * per_abbrev);
 }
 
 // How much the evidence raised the word over what the dictionary alone gave it (>= 0, ln units): the share of the

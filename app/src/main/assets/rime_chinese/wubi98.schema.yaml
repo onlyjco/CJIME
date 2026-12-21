@@ -46,7 +46,6 @@ engine:
     - cyime_datetime
     - simplifier@emoji
     - simplifier@cyime_symbols
-    - simplifier@cyime_chemistry
     - simplifier@traditionalize
     - simplifier@traditionalize_user
     - uniquifier
@@ -92,11 +91,6 @@ emoji:
 cyime_symbols:
   option_name: cyime_symbol_names
   opencc_config: cyime_symbols.json
-  inherit_comment: false
-
-cyime_chemistry:
-  option_name: cyime_chemical_formulas
-  opencc_config: cyime_chemistry.json
   inherit_comment: false
 
 traditionalize:

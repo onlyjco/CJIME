@@ -19,6 +19,7 @@
 #include <opencc/Config.hpp>
 #include <opencc/Converter.hpp>
 #include "candidate_learning.h"
+#include <learned_evidence.h>
 #include "candidate_policy.h"
 #include "candidate_pins.h"
 #include "jni_text.h"
@@ -2475,6 +2476,11 @@ public:
             // Fetch/Erase must see the previous commit, including a pending write batch shared with the translator.
             userDictionary->CommitPendingTransaction();
             forgotten = cyime::learning::ForgetPhrase(*userDictionary, *dictionary, *phrase);
+            const std::string& rawInput = context->input();
+            if (segment.end > segment.start && segment.end - segment.start == 1 &&
+                segment.end <= rawInput.size() && cyime::IsSingleAbbrevKey(rawInput[segment.start])) {
+                forgotten = userDictionary->ForgetAbbrev(rawInput[segment.start], phrase->text()) || forgotten;
+            }
             // Committing a phrase also credits each of its words (records without commits of their own).
             // Those rank the words up and build the same sentence again in its place, so the forget looked
             // like it did nothing (11-02: 妁双侧 came back after forgetting it). Forget them as well.

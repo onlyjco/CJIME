@@ -312,6 +312,9 @@ data class DoublePinyinScheme(
             |  left_panel_mode: pinyin
             |  double_pinyin: true
             |  isDisplayOriginalPreedit: false
+            |  learned_evidence_prior: 3000
+            |  learned_code_prior: 10
+            |  learned_evidence_share: 0.5
             |
             |cyime:
             |  candidate_policy: true
