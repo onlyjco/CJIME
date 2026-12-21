@@ -364,7 +364,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     /** 输入会话开始/结束：只记要的状态；收起静下来时不真的回到 STARTED，免得帧钟又走起来。 */
     private fun setInputLifecycleResumed(resumed: Boolean) {
         inputLifecycleResumed = resumed
-        if (!hiddenQuiet) lifecycleRegistry.handleLifecycleEvent(
+        if (destroying || hiddenQuiet || lifecycleRegistry.currentState == Lifecycle.State.DESTROYED) return
+        if (!resumed && !lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        lifecycleRegistry.handleLifecycleEvent(
             if (resumed) Lifecycle.Event.ON_RESUME else Lifecycle.Event.ON_PAUSE)
     }
 
@@ -3626,6 +3628,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     voiceModelLoading = state.voiceModelLoading,
                                     onVoiceToggle = if (state.isSttEnabled) ({ toggleHardwareMicrophoneInPlace() }) else null,
                                     onVoicePillBoundsChanged = { updateHardwareVoicePillBounds(it) },
+                                    onExpandedChanged = { expanded -> keyRouter.setHardwareBarExpanded(expanded) },
                                 )
                             }
                           }
@@ -7170,12 +7173,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             stopVoicePillResume()
             predictionManager.invalidatePendingPredictions()
             mainHandler.removeCallbacksAndMessages(null)
-            if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-            }
-            if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.CREATED)) {
-                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-            }
             com.kingzcheung.xime.association.AssociationManager.flushLearning()
             predictionManager.flushEnglishLearning()
             serviceScope.cancel()
@@ -7226,7 +7223,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             try {
                 keyProcessingDispatcher.close()
             } finally {
-                super.onDestroy()
+                try {
+                    super.onDestroy()
+                } finally {
+                    mainHandler.removeCallbacks(quietHiddenKeyboard)
+                    if (!hiddenQuiet && lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+                    }
+                    if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+                        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+                    }
+                }
             }
         }
     }

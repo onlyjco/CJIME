@@ -908,7 +908,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     /** 切换贴底合并与分体悬浮时清掉旧容器测得的候选显示个数，避免分离后候选栏变短。 */
     internal fun clearHardwareShown() {
         hardwareNavigation.clearShown()
+        hardwareNavigation.setBarExpanded(false)
         hardwareSelectionRevision.intValue++
+    }
+
+    /** 同步物理键盘悬浮候选卡的展开态，使第 2 行带编号候选的数字键选词与界面一致。 */
+    internal fun setHardwareBarExpanded(expanded: Boolean) {
+        if (hardwareNavigation.setBarExpanded(expanded)) {
+            hardwareSelectionRevision.intValue++
+        }
     }
 
     /** 工具条这一组按几个分（放得下的个数）；在组合里读，量完会重画。 */

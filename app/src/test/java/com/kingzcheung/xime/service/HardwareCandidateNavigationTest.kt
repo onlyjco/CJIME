@@ -574,4 +574,26 @@ class HardwareCandidateNavigationTest {
         assertEquals(HardwareCandidateDecision.LiteralSpace,
             physicalCandidateDecision(HardwareCandidateKey.SPACE, snapshot(CandidateState(), english = true), false))
     }
+
+    @Test fun expandedFloatingBarAllowsDigitSelectionBeyondTheFirstRow() {
+        val navigation = HardwareCandidateNavigation()
+        navigation.reportShown(tenOnOnePage.candidates, 4)
+        // 收起态：窗口被首行 fitCount=4 截断，按第 5 个候选（下标 4）会落回 DefaultInput（原样上屏拼音+数字）。
+        val collapsed = HardwareCandidateSnapshot(1, pinyin26, tenOnOnePage, false, windowStep = navigation.step(tenOnOnePage))
+        assertEquals(4, collapsed.words.size)
+        assertEquals(HardwareCandidateDecision.DefaultInput,
+            physicalCandidateDecision(HardwareCandidateKey.DIGIT, collapsed, true, digitIndex = 4))
+        // 展开态：第 1~2 行共标出 1~9、0 编号，窗口放开至 HARDWARE_PAGE_SIZE（10），数字 5 与 0 均可准确选中。
+        assertTrue(navigation.setBarExpanded(true))
+        assertEquals(HARDWARE_PAGE_SIZE, navigation.step(tenOnOnePage))
+        val expanded = HardwareCandidateSnapshot(1, pinyin26, tenOnOnePage, false, windowStep = navigation.step(tenOnOnePage))
+        assertEquals(10, expanded.words.size)
+        assertEquals(HardwareCandidateDecision.Confirm(4, false),
+            physicalCandidateDecision(HardwareCandidateKey.DIGIT, expanded, true, digitIndex = 4))
+        assertEquals(HardwareCandidateDecision.Confirm(9, false),
+            physicalCandidateDecision(HardwareCandidateKey.DIGIT, expanded, true, digitIndex = 9))
+        // 收起后恢复按首行 fitCount 切窗。
+        assertTrue(navigation.setBarExpanded(false))
+        assertEquals(4, navigation.step(tenOnOnePage))
+    }
 }

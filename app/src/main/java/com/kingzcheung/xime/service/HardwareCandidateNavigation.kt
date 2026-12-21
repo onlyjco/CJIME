@@ -163,6 +163,14 @@ internal class HardwareCandidateNavigation {
     // 否则 +/- 和上下键一次跳 10 个，被栏边裁掉的那几个永远翻不到（用户 11-13，平板接物理键盘）。
     private data class Shown(val words: List<String>, val count: Int)
     @Volatile private var shown: Shown? = null
+    // 物理键盘悬浮候选卡展开后，第 1~2 行共标出 1~9、0（最多 10 个）编号；此时按键窗口不再卡在首行 fitCount。
+    @Volatile private var barExpanded = false
+
+    fun setBarExpanded(expanded: Boolean): Boolean {
+        if (barExpanded == expanded) return false
+        barExpanded = expanded
+        return true
+    }
 
     /** The row drew [words] and [count] of them fit completely. Called from composition. */
     fun reportShown(words: List<String>, count: Int): Boolean {
@@ -181,8 +189,9 @@ internal class HardwareCandidateNavigation {
     /** Latest row's count, for windows not measured yet (paging back into the previous page). */
     private fun estimate(): Int = shown?.count?.coerceIn(1, HARDWARE_PAGE_SIZE) ?: HARDWARE_PAGE_SIZE
 
-    /** Paging stride for the window starting at [start]: what the row shows of it, else the numbered ten. */
+    /** Paging stride for the window starting at [start]: full numbered ten when expanded, else what the row shows. */
     fun step(state: CandidateState, start: Int = windowStart(state)): Int {
+        if (barExpanded) return HARDWARE_PAGE_SIZE
         val current = shown ?: return HARDWARE_PAGE_SIZE
         val words = state.candidates.drop(start).take(HARDWARE_PAGE_SIZE)
         return if (current.words.size <= words.size && current.words == words.take(current.words.size))

@@ -87,24 +87,31 @@ object RimeConfigHelper {
      * 同版本已部署冷启快路径判定：进程被系统回收重启后，若 APK 未更新、build 产物完整且无未同步的 yaml/词库改动，
      * 跳过全量资源遍历与大词典 SHA-256，直接拉起引擎会话，避免切密码键盘或后台杀进程后闪出「正在加载词库」。
      */
-    internal fun canUseColdStartFastPath(context: Context): Boolean {
-        if (!SettingsPreferences.isDeploymentDone(context)) return false
+    internal fun coldStartFastPathMissReason(context: Context): String? {
+        if (!SettingsPreferences.isDeploymentDone(context)) return "deploymentNotDone"
         val stamp = currentApkStamp(context)
-        if (stamp.isEmpty()) return false
+        if (stamp.isEmpty()) return "emptyApkStamp"
         val prefs = SettingsPreferences.getPrefsPublic(context)
-        if (prefs.getString(DEPLOYED_APK_STAMP, "") != stamp) return false
+        if (prefs.getString(DEPLOYED_APK_STAMP, "") != stamp) return "apkStampChanged"
         val rimeDir = File(context.filesDir, "rime")
-        if (!rimeDir.isDirectory || File(rimeDir, SchemaManager.ASSET_INSTALL_MARKER).exists()) return false
+        if (!rimeDir.isDirectory) return "missingRimeDir"
+        if (File(rimeDir, SchemaManager.ASSET_INSTALL_MARKER).exists()) return "assetInstallMarker"
         val buildDir = File(rimeDir, "build")
-        if (!buildDir.isDirectory || removeBrokenBuildArtifacts(buildDir).isNotEmpty()) return false
-        if (!hasRequiredBuildArtifacts(context)) return false
-        if (changedSinceHash(context) != "none") return false
+        if (!buildDir.isDirectory) return "missingBuildDir"
+        val damaged = removeBrokenBuildArtifacts(buildDir)
+        if (damaged.isNotEmpty()) return "damagedBuild=${damaged.take(3).joinToString(",")}"
+        if (!hasRequiredBuildArtifacts(context)) return "missingBuildArtifacts"
+        val changed = changedSinceHash(context)
+        if (changed != "none") return "changedSince=$changed"
         val cellState = runCatching { com.kingzcheung.xime.settings.CellDictionaryManager.store(context).read() }.getOrNull()
         if (cellState != null && (cellState.selected != cellState.applied || cellState.selectedEnglish != cellState.appliedEnglish)) {
-            return false
+            return "cellDictionaryPending"
         }
-        return true
+        return null
     }
+
+    internal fun canUseColdStartFastPath(context: Context): Boolean =
+        coldStartFastPathMissReason(context) == null
 
     /** 这次要准备的是哪些语言：只看还没编译出来的启用方案，中文早已编译好时不再说「准备中文」。 */
     private fun preparingNotice(context: Context): String {
@@ -125,7 +132,8 @@ object RimeConfigHelper {
         try {
             // 每步用时进共享日志：用户报「键盘加载半分钟」时一眼看出慢在拷资源、起引擎还是重新编译。
             val t0 = android.os.SystemClock.elapsedRealtime()
-            if (canUseColdStartFastPath(context)) {
+            val fastPathMiss = coldStartFastPathMissReason(context)
+            if (fastPathMiss == null) {
                 val rimePath = File(context.filesDir, "rime").absolutePath
                 RimeEngine.getInstance().initialize(rimePath, rimePath)
                 if (deploymentUsable(context)) {
@@ -133,6 +141,9 @@ object RimeConfigHelper {
                     FileLogger.w(TAG, "prepareEngine: fastPath init=${android.os.SystemClock.elapsedRealtime() - t0}ms")
                     return@withLock true
                 }
+                FileLogger.w(TAG, "prepareEngine: fastPath skipped (deploymentUnusable)")
+            } else {
+                FileLogger.w(TAG, "prepareEngine: fastPath skipped ($fastPathMiss)")
             }
             val (user, shared) = initializeRimeDataAsync(context)
             val t1 = android.os.SystemClock.elapsedRealtime()
@@ -516,6 +527,7 @@ object RimeConfigHelper {
                 SettingsPreferences.setDeploymentHash(context, "")
                 FileLogger.w(TAG, "Rebuilding damaged Rime cache: ${damaged.joinToString()}")
             }
+            val hashStartedAtWall = System.currentTimeMillis()
             val hashStartedAt = android.os.SystemClock.elapsedRealtime()
             val currentHash = computeDeploymentHash(context)
             val storedHash = SettingsPreferences.getDeploymentHash(context)
@@ -526,7 +538,7 @@ object RimeConfigHelper {
             if (damaged.isEmpty() && currentHash.isNotEmpty() && currentHash == storedHash && deploymentUsable(context)) {
                 // 升级前部署的还没有分方案摘要：补存一次，下次启停方案就能走快路。
                 if (storedDeploymentParts(context) == null) storeDeploymentParts(context, parts)
-                storeApkStampIfMissing(context)
+                storeApkStampIfMissing(context, verifiedAt = hashStartedAtWall)
                 SettingsPreferences.setDeploymentDone(context, true)
                 return true
             }
@@ -687,7 +699,7 @@ object RimeConfigHelper {
         }
     }
 
-    private fun storeApkStampIfMissing(context: Context) {
+    private fun storeApkStampIfMissing(context: Context, verifiedAt: Long = System.currentTimeMillis()) {
         val stamp = currentApkStamp(context)
         if (stamp.isEmpty()) return
         val prefs = SettingsPreferences.getPrefsPublic(context)
@@ -697,8 +709,10 @@ object RimeConfigHelper {
             editor.putString(DEPLOYED_APK_STAMP, stamp)
             dirty = true
         }
-        if (prefs.getLong(DEPLOYMENT_HASH_AT, 0L) <= 0L) {
-            editor.putLong(DEPLOYMENT_HASH_AT, System.currentTimeMillis())
+        val recordedAt = prefs.getLong(DEPLOYMENT_HASH_AT, 0L)
+        // 哈希已核对一致且产物可用时，若旧时间戳落后于某些无内容变更的 yaml mtime，推进至本次校验起点以恢复冷启快路径。
+        if (recordedAt <= 0L || (recordedAt < verifiedAt && changedSinceHash(context) != "none")) {
+            editor.putLong(DEPLOYMENT_HASH_AT, verifiedAt)
             dirty = true
         }
         if (dirty) editor.apply()

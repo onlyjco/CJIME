@@ -72,6 +72,8 @@ fun HardwareKeyboardSettingsContent(onBack: () -> Unit) {
                 options.selectSecondSemicolon) { save("select_second_semicolon", it) }
             HardwareOption("单引号选第 3 候选", "组词时按 ' 选中第 3 个候选（候选不足 3 个时仍作拼音分词）",
                 options.selectThirdApostrophe) { save("select_third_apostrophe", it) }
+            Text("开启双拼/全拼辅助码后，组词时按 ` 键进入形码筛选（空闲时仍输入反引号）。",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             Text("浮窗与浮条", style = MaterialTheme.typography.titleMedium)
             HardwareOption("候选跟随光标", "候选窗显示在光标旁边，并自动避开输入行", options.followCursor) { save("follow_cursor", it) }

@@ -121,10 +121,12 @@ fun HardwareKeyboardCandidateBar(
     voiceModelLoading: Boolean = false,
     onVoiceToggle: (() -> Unit)? = null,
     onVoicePillBoundsChanged: (Rect?) -> Unit = {},
+    onExpandedChanged: (Boolean) -> Unit = {},
 ) {
     val reportBounds by rememberUpdatedState(onBoundsChanged)
     val reportPreeditBounds by rememberUpdatedState(onPreeditBoundsChanged)
     val reportVoicePillBounds by rememberUpdatedState(onVoicePillBoundsChanged)
+    val reportExpanded by rememberUpdatedState(onExpandedChanged)
     val displayText = if (showPreedit) preeditText.ifEmpty { inputText } else ""
     // 中文组词中若引擎无候选（如极少数无解乱码），视觉上兜底展示原编码，避免候选栏凭空蒸发。
     val fallbackRawCandidate = !bottomDocked && candidates.isEmpty() && inputText.isNotEmpty()
@@ -150,11 +152,14 @@ fun HardwareKeyboardCandidateBar(
     val showCandidates = !bottomDocked && shownCandidates.isNotEmpty()
     // 直接按 inputSessionId + inputActive 同步复位展开态，避免空格上屏进联想首帧残留一帧旧展开态造成闪烁。
     var expanded by remember(inputSessionId, inputActive) { mutableStateOf(false) }
+    LaunchedEffect(expanded, showCandidates, fallbackRawCandidate) {
+        reportExpanded(expanded && showCandidates && !fallbackRawCandidate)
+    }
     LaunchedEffect(showCandidates) { if (!showCandidates) reportBounds(null) }
     LaunchedEffect(displayText) { if (displayText.isEmpty()) reportPreeditBounds(null) }
     LaunchedEffect(voiceActive) { if (!voiceActive) reportVoicePillBounds(null) }
     DisposableEffect(Unit) {
-        onDispose { reportBounds(null); reportPreeditBounds(null); reportVoicePillBounds(null) }
+        onDispose { reportBounds(null); reportPreeditBounds(null); reportVoicePillBounds(null); reportExpanded(false) }
     }
     val voiceLevel by animateFloatAsState(
         targetValue = if (voiceActive && voiceRecognitionState == com.kingzcheung.xime.speech.RecognitionState.LISTENING) {
@@ -393,7 +398,11 @@ fun HardwareKeyboardCandidateBar(
                                         }
                                         if (showExpandButton) {
                                             KeyboardToolbarButton(
-                                                onClick = { expanded = !expanded },
+                                                onClick = {
+                                                    val next = !expanded
+                                                    expanded = next
+                                                    reportExpanded(next && showCandidates && !fallbackRawCandidate)
+                                                },
                                                 background = Color.Transparent,
                                                 modifier = Modifier.testTag(
                                                     if (expanded) "hardware-candidate-collapse" else "hardware-candidate-expand",
