@@ -211,7 +211,57 @@ class StudioKeyboardGeometryTest {
         assertEquals(4, merged.rightSlots.sumOf { it.rowSpan })
         assertEquals(4, merged.sidePanelRowSpan)
         assertFalse(merged.showSymbolKey)
+        assertFalse(merged.showLeftNumberKey)
+        assertTrue(merged.showBottomNumberKey)
         assertEquals(112, merged.heightForSpan(rowHeightDp = 54, gapDp = 4, span = 2))
+
+        val movedLeft = resolveNineGridPreviewPlan(
+            mergeZeroIntoEnter = false,
+            symbolHidden = true,
+            enterLabel = "↵",
+            numberHidden = false,
+            extendSideRailWhenSymbolHidden = false,
+        )
+        assertEquals(3, movedLeft.sidePanelRowSpan)
+        assertFalse(movedLeft.showSymbolKey)
+        assertTrue(movedLeft.showLeftNumberKey)
+        assertFalse(movedLeft.showBottomNumberKey)
+    }
+
+    @Test
+    fun nineGridOutlineMatchesSideRailExtendOption() {
+        val metrics = resolveStudioKeyBodyMetrics(
+            screenWidthDp = 390f,
+            totalHeightDp = 280f,
+            wideKeys = false,
+            seamless = false,
+        )
+        val hiddenSymbolStyle = KeyCustomStyleConfig(enabled = true, hiddenKeys = setOf("symbol"))
+
+        val extended = buildStudioKeyboardOutlineCells(
+            form = KeyboardFormChip.T9,
+            customStyle = hiddenSymbolStyle,
+            inputSettings = KeyboardInputPreferences(nineGridExtendSideRailWhenSymbolHidden = true),
+            bodyMetrics = metrics,
+        )
+        assertEquals(1.0f, extended.first { it.keyId == "side_t9" }.heightFraction, 0.01f)
+        val bottomNum = extended.first { it.keyId == "number" }
+        assertTrue("123 应留在底排中间列", bottomNum.xFraction > 0.1f)
+        val extendedSpace = extended.first { it.keyId == "space" }
+        val extendedMainCenter = (NineGridFrame.SIDE + NineGridFrame.MAIN / 2f) /
+            (NineGridFrame.SIDE + NineGridFrame.MAIN + NineGridFrame.ACTION)
+        assertEquals(extendedMainCenter, extendedSpace.xFraction + extendedSpace.widthFraction / 2f, 0.01f)
+
+        val numberInRail = buildStudioKeyboardOutlineCells(
+            form = KeyboardFormChip.T9,
+            customStyle = hiddenSymbolStyle,
+            inputSettings = KeyboardInputPreferences(nineGridExtendSideRailWhenSymbolHidden = false),
+            bodyMetrics = metrics,
+        )
+        assertEquals(0.75f, numberInRail.first { it.keyId == "side_t9" }.heightFraction, 0.01f)
+        val railNum = numberInRail.first { it.keyId == "number" }
+        assertEquals(0f, railNum.xFraction, 0.001f)
+        assertEquals(0.75f, railNum.yFraction, 0.01f)
     }
 
     @Test

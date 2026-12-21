@@ -41,4 +41,18 @@ class FlypyReadingTest {
         assertEquals(null, t9DoublePinyinKeys("8'572", "shuang pin", flypy))
         assertEquals(null, t9DoublePinyinKeys("", "shuang pin", flypy))
     }
+
+    @Test fun merged14DoublePinyinKeepsCompletedFullPinyinOnPendingInitial() {
+        assertEquals("u", mergedDoublePinyinFullPreedit("u", "ui", "shi", merged14Groups))
+        assertEquals("shuang", mergedDoublePinyinFullPreedit("ul", "ul", "shuang", merged14Groups))
+        assertEquals("shuang'p", mergedDoublePinyinFullPreedit("ulp", "ul pb", "shuang pin", merged14Groups))
+        assertEquals("shuang'p", mergedDoublePinyinFullPreedit("ulo", "ul pb", "shuang pin", merged14Groups))
+        assertEquals("shuang'u", mergedDoublePinyinFullPreedit("ulu", "ul uu", "shuang shu", merged14Groups))
+        assertEquals("shuang'pin", mergedDoublePinyinFullPreedit("ulpb", "ul pb", "shuang pin", merged14Groups))
+        assertEquals("shuang'pin'x", mergedDoublePinyinFullPreedit("ulpbx", "ul pb", "shuang pin", merged14Groups))
+        assertEquals("shuang", mergedDoublePinyinFullPreedit("ul", "ul pb", "shuang pin", merged14Groups))
+        assertEquals(null, mergedDoublePinyinFullPreedit("ulpa", "ul pb", "shuang pin", merged14Groups))
+        assertEquals(null, mergedDoublePinyinFullPreedit("", "ul", "shuang", merged14Groups))
+        assertEquals(null, mergedDoublePinyinFullPreedit("ulp", "ulpb", "shuang pin", merged14Groups))
+    }
 }

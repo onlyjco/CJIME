@@ -2499,6 +2499,9 @@ internal fun T9StudioTab(
             "隐藏「!@# 符号」键" in keys -> {
                 selectedFn = KeyFunctionTarget.SYMBOL.name; selectedT9StyleId = "symbol"; t9SubTab = 0
             }
+            "隐藏符号键时左栏向下延伸" in keys -> {
+                selectedFn = KeyFunctionTarget.SIDE_T9.name; selectedT9StyleId = null; t9SubTab = 0
+            }
             "隐藏「123 数字」键" in keys -> {
                 selectedFn = KeyFunctionTarget.NUMBER.name; selectedT9StyleId = "number"; t9SubTab = 0
             }
@@ -2606,11 +2609,20 @@ internal fun T9StudioTab(
     val t9UnifiedHost = remember { UnifiedKeyOverlayHost() }
     val t9UnifiedImg = rememberUnifiedKeyOverlayImage(t9CustomStyle, isDark)
     val t9UnifiedAlpha = t9CustomStyle.resolveUnifiedKeyOverlayAlpha()
-    val t9Plan = remember(inputSettings.t9MergeZeroIntoEnter, t9CustomStyle) {
+    val t9SymbolHidden = t9CustomStyle.isKeyHidden("symbol")
+    val t9NumberHidden = t9CustomStyle.isKeyHidden("number")
+    val t9Plan = remember(
+        inputSettings.t9MergeZeroIntoEnter,
+        inputSettings.nineGridExtendSideRailWhenSymbolHidden,
+        t9SymbolHidden,
+        t9NumberHidden,
+    ) {
         resolveNineGridPreviewPlan(
             mergeZeroIntoEnter = inputSettings.t9MergeZeroIntoEnter,
-            symbolHidden = t9CustomStyle.isKeyHidden("symbol"),
+            symbolHidden = t9SymbolHidden,
             enterLabel = "↵",
+            numberHidden = t9NumberHidden,
+            extendSideRailWhenSymbolHidden = inputSettings.nineGridExtendSideRailWhenSymbolHidden,
         )
     }
     val t9RowH = 54
@@ -2623,11 +2635,11 @@ internal fun T9StudioTab(
             .settingsSearchAnchor("九键滑动动作", bleed = 4.dp, bleedVertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(t9Gap.dp),
     ) {
-        // 第 1 列：左侧符号栏 + 底排 !@#（与真键盘 NineGridFrame.SIDE 一致：隐藏符号键时侧栏占满 4 排）
+        // 第 1 列：左侧符号栏 + 底排 !@#（或未开启向下延伸时移入的 123）
         Column(Modifier.weight(t9Plan.sideWeight), verticalArrangement = Arrangement.spacedBy(t9Gap.dp)) {
             val sideSel = active == KeyFunctionTarget.SIDE_T9
             StudioSideBarPreview(
-                symbols = SideSymbolTarget.T9.resolve(inputSettings.symbolsFor(SideSymbolTarget.T9)).take(if (t9Plan.showSymbolKey) 4 else 5),
+                symbols = SideSymbolTarget.T9.resolve(inputSettings.symbolsFor(SideSymbolTarget.T9)).take(if (t9Plan.sidePanelRowSpan == 3) 4 else 5),
                 selected = sideSel,
                 heightDp = t9Plan.heightForSpan(t9RowH, t9Gap, t9Plan.sidePanelRowSpan),
                 customStyle = t9CustomStyle,
@@ -2646,6 +2658,18 @@ internal fun T9StudioTab(
                     isDark = isDark,
                 ) {
                     paintOrSelectT9("symbol") { selectedFn = KeyFunctionTarget.SYMBOL.name; selectedT9StyleId = "symbol" }
+                }
+            } else if (t9Plan.showLeftNumberKey) {
+                StudioBoxKeyCap(
+                    label = t9CustomStyle.resolvedNumberLabel(),
+                    selected = active == KeyFunctionTarget.NUMBER,
+                    special = true,
+                    heightDp = t9RowH,
+                    customStyle = t9CustomStyle,
+                    styleKeyId = "number",
+                    isDark = isDark,
+                ) {
+                    paintOrSelectT9("number") { selectedFn = KeyFunctionTarget.NUMBER.name; selectedT9StyleId = "number" }
                 }
             }
         }
@@ -2740,13 +2764,12 @@ internal fun T9StudioTab(
                     }
                 }
             }
-            val t9NumberHidden = t9CustomStyle.isKeyHidden("number")
             val t9LangHidden = t9CustomStyle.isKeyHidden("language")
             val t9SpaceWeight = (t9Plan.bottomSpaceWeight +
-                (if (t9NumberHidden) t9Plan.bottomModeWeight else 0f) +
+                (if (!t9Plan.showBottomNumberKey) t9Plan.bottomModeWeight else 0f) +
                 (if (t9LangHidden) t9Plan.bottomLanguageWeight else 0f)) * t9CustomStyle.widthScaleFor("space")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(t9Gap.dp)) {
-                if (!t9NumberHidden) {
+                if (t9Plan.showBottomNumberKey) {
                     StudioKeyCap(
                         t9CustomStyle.resolvedNumberLabel(),
                         t9Plan.bottomModeWeight * t9CustomStyle.widthScaleFor("number"),
@@ -2904,15 +2927,21 @@ internal fun T9StudioTab(
             }
         }
         if (activeStyleId != null && !isT9SideRail && t9SubTab == 1) {
+            val numberInFixedRail = activeStyleId == "number" && t9Plan.showLeftNumberKey
             val t9AllowWidth = activeStyleId !in LetterSwipeBindings.t9Digits &&
-                activeStyleId !in setOf("delete", "reset", "0")
+                activeStyleId !in setOf("delete", "reset", "0") &&
+                !numberInFixedRail
             PerKeyGeometryPanel(
                 context = context,
                 keyId = activeStyleId,
                 label = activeStyleLabel,
                 customStyle = t9CustomStyle,
                 allowWidth = t9AllowWidth,
-                widthDisabledHint = "九键主九宫格与右侧功能列为固定等宽结构，不支持单键宽窄调节；可继续调节内缩与圆角。",
+                widthDisabledHint = if (numberInFixedRail) {
+                    "当前 123 键已移入固定宽度的九键左侧栏，不支持单独调宽；可继续调节内缩与圆角，或在左侧符号栏开启「隐藏符号键时左栏向下延伸」让 123 回到可调宽的底排。"
+                } else {
+                    "九键主九宫格与右侧功能列为固定等宽结构，不支持单键宽窄调节；可继续调节内缩与圆角。"
+                },
             )
         } else if (activeStyleId != null && t9SubTab == 2) {
             PerKeySkinPanel(context, activeStyleId, activeStyleLabel, t9CustomStyle, isDark, skinBrush) {
@@ -2925,7 +2954,19 @@ internal fun T9StudioTab(
                 if (it != null) skinBrush = null
             }
         } else when (active) {
-            KeyFunctionTarget.SIDE_T9 -> SideSymbolEditor(SideSymbolTarget.T9)
+            KeyFunctionTarget.SIDE_T9 -> {
+                StudioSwitchRow(
+                    title = "隐藏符号键时左栏向下延伸",
+                    subtitle = "仅在隐藏「!@# 符号」键后生效；开启后 123 留在底排保持空格居中，关闭则将 123 移入左栏",
+                    checked = inputSettings.nineGridExtendSideRailWhenSymbolHidden,
+                ) { enabled ->
+                    KeyboardInputPreferences.update(context) {
+                        copy(nineGridExtendSideRailWhenSymbolHidden = enabled)
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                SideSymbolEditor(SideSymbolTarget.T9)
+            }
             KeyFunctionTarget.T9_GRID -> {
                 val swipeDirName = LetterSwipeBindings.directions.getValue(
                     LetterSwipeBindings.lowerDirection(inputSettings.reverseSymbolSwipe)
@@ -5559,11 +5600,20 @@ internal fun StrokeKeyboardStudioSection(
     val strokeUnifiedHost = remember { UnifiedKeyOverlayHost() }
     val strokeUnifiedImg = rememberUnifiedKeyOverlayImage(customStyle, isDark)
     val strokeUnifiedAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
-    val strokePlan = remember(inputSettings.strokeMergeZeroIntoEnter, customStyle) {
+    val strokeSymbolHidden = customStyle.isKeyHidden("symbol")
+    val strokeNumberHidden = customStyle.isKeyHidden("number")
+    val strokePlan = remember(
+        inputSettings.strokeMergeZeroIntoEnter,
+        inputSettings.nineGridExtendSideRailWhenSymbolHidden,
+        strokeSymbolHidden,
+        strokeNumberHidden,
+    ) {
         resolveNineGridPreviewPlan(
             mergeZeroIntoEnter = inputSettings.strokeMergeZeroIntoEnter,
-            symbolHidden = customStyle.isKeyHidden("symbol"),
+            symbolHidden = strokeSymbolHidden,
             enterLabel = "确定",
+            numberHidden = strokeNumberHidden,
+            extendSideRailWhenSymbolHidden = inputSettings.nineGridExtendSideRailWhenSymbolHidden,
         )
     }
     val strokeRowH = 54
@@ -5573,10 +5623,10 @@ internal fun StrokeKeyboardStudioSection(
         Modifier.fillMaxWidth().registerUnifiedKeyOverlayHost(strokeUnifiedHost),
         horizontalArrangement = Arrangement.spacedBy(strokeGap.dp),
     ) {
-        // 左侧符号栏 + !@#（NineGridFrame.SIDE：隐藏符号键时侧栏占满 4 排）
+        // 左侧符号栏 + !@#（或未开启向下延伸时移入的 123）
         Column(Modifier.weight(strokePlan.sideWeight), verticalArrangement = Arrangement.spacedBy(strokeGap.dp)) {
             StudioSideBarPreview(
-                symbols = SideSymbolTarget.STROKE.resolve(inputSettings.symbolsFor(SideSymbolTarget.STROKE)).take(if (strokePlan.showSymbolKey) 4 else 5),
+                symbols = SideSymbolTarget.STROKE.resolve(inputSettings.symbolsFor(SideSymbolTarget.STROKE)).take(if (strokePlan.sidePanelRowSpan == 3) 4 else 5),
                 selected = selectedTarget == "side",
                 heightDp = strokePlan.heightForSpan(strokeRowH, strokeGap, strokePlan.sidePanelRowSpan),
                 customStyle = customStyle,
@@ -5601,6 +5651,16 @@ internal fun StrokeKeyboardStudioSection(
                     styleKeyId = "symbol",
                     isDark = isDark,
                 ) { paintOrSelectStroke("symbol") }
+            } else if (strokePlan.showLeftNumberKey) {
+                StudioBoxKeyCap(
+                    label = customStyle.resolvedNumberLabel(),
+                    selected = selectedTarget == "number",
+                    special = true,
+                    heightDp = strokeRowH,
+                    customStyle = customStyle,
+                    styleKeyId = "number",
+                    isDark = isDark,
+                ) { paintOrSelectStroke("number") }
             }
         }
 
@@ -5680,13 +5740,12 @@ internal fun StrokeKeyboardStudioSection(
                     }
                 }
             }
-            val strokeNumberHidden = customStyle.isKeyHidden("number")
             val strokeLangHidden = customStyle.isKeyHidden("language")
             val strokeSpaceWeight = (strokePlan.bottomSpaceWeight +
-                (if (strokeNumberHidden) strokePlan.bottomModeWeight else 0f) +
+                (if (!strokePlan.showBottomNumberKey) strokePlan.bottomModeWeight else 0f) +
                 (if (strokeLangHidden) strokePlan.bottomLanguageWeight else 0f)) * customStyle.widthScaleFor("space")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(strokeGap.dp)) {
-                if (!strokeNumberHidden) {
+                if (strokePlan.showBottomNumberKey) {
                     StudioKeyCap(
                         label = customStyle.resolvedNumberLabel(),
                         weight = strokePlan.bottomModeWeight * customStyle.widthScaleFor("number"),
@@ -5807,6 +5866,16 @@ internal fun StrokeKeyboardStudioSection(
             if (strokeSideSubTab == 1) {
                 PerKeySkinPanel(context, "side_stroke", "笔画左侧符号栏", customStyle, isDark, skinBrush) { skinBrush = it }
             } else {
+                StudioSwitchRow(
+                    title = "隐藏符号键时左栏向下延伸",
+                    subtitle = "仅在隐藏「!@# 符号」键后生效；开启后 123 留在底排保持空格居中，关闭则将 123 移入左栏",
+                    checked = inputSettings.nineGridExtendSideRailWhenSymbolHidden,
+                ) { enabled ->
+                    KeyboardInputPreferences.update(context) {
+                        copy(nineGridExtendSideRailWhenSymbolHidden = enabled)
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SideSymbolEditor(SideSymbolTarget.STROKE)
             }
         }
@@ -5826,7 +5895,17 @@ internal fun StrokeKeyboardStudioSection(
                 SettingsChoiceChip(selected = effectiveSubTab == 3, onClick = { keySubTab = 3 }, label = { Text("单键音效") })
             }
             when (effectiveSubTab) {
-                1 -> PerKeyGeometryPanel(context, selectedTarget, targetTitle, customStyle)
+                1 -> {
+                    val numberInFixedRail = selectedTarget == "number" && strokePlan.showLeftNumberKey
+                    PerKeyGeometryPanel(
+                        context = context,
+                        keyId = selectedTarget,
+                        label = targetTitle,
+                        customStyle = customStyle,
+                        allowWidth = !numberInFixedRail,
+                        widthDisabledHint = "当前 123 键已移入固定宽度的笔画左侧栏，不支持单独调宽；可继续调节内缩与圆角，或在左侧符号栏开启「隐藏符号键时左栏向下延伸」让 123 回到可调宽的底排。",
+                    )
+                }
                 2 -> PerKeySkinPanel(context, selectedTarget, targetTitle, customStyle, isDark, skinBrush) {
                     skinBrush = it
                     if (it != null) soundBrush = null
@@ -6252,9 +6331,13 @@ private fun SymbolKeyPanel(
         ) { KeyboardInputPreferences.update(context) { copy(numberKeyboardSwapSymbolReturn = it) } }
     }
 
-    if (!isSymbolKey && customStyle.isKeyHidden("symbol")) {
+    if (customStyle.isKeyHidden("symbol")) {
         Text(
-            text = "当前已隐藏 !@# 符号键：长按 123 不拖动可打开符号面板。",
+            text = if (isSymbolKey) {
+                "九键/笔画隐藏 !@# 后，可在左侧符号栏设置「隐藏符号键时左栏向下延伸」；长按 123 不拖动仍可打开符号面板。"
+            } else {
+                "当前已隐藏 !@# 符号键：长按 123 不拖动可打开符号面板。九键/笔画如需调整 123 占位，请点选左侧符号栏。"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -483,7 +483,8 @@ private fun StrokeKeyboardContent(
     val strokeSymbolHidden = customStyleForRail.isKeyHidden("symbol")
     val strokeNumberHidden = customStyleForRail.isKeyHidden("number")
     val strokeLanguageHidden = customStyleForRail.isKeyHidden("language")
-    val strokeNumberInLeftRail = strokeSymbolHidden && !strokeNumberHidden
+    val strokeExtendSideRail = LocalKeyboardInputPreferences.current.nineGridExtendSideRailWhenSymbolHidden
+    val strokeNumberInLeftRail = strokeSymbolHidden && !strokeNumberHidden && !strokeExtendSideRail
     val showStrokeBottomNumber = !strokeNumberHidden && !strokeNumberInLeftRail
 
     Row(

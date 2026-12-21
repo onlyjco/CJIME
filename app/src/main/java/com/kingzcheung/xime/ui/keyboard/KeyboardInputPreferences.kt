@@ -332,6 +332,8 @@ data class KeyboardInputPreferences(
      * 下一项/上一项、长按换中英、拖到候选上屏英文都不能用；数字 0 改成在回车上滑（数字键盘照旧有 0）。见 [T9_MERGE_ZERO_ENTER_KEY]。
      */
     val t9MergeZeroIntoEnter: Boolean = false,
+    /** 九键/笔画隐藏 !@# 符号键后，左侧符号栏是否向下延伸占满 4 排（开启时 123 留在底排保持空格居中；关闭时 123 移入左栏）。默认开。 */
+    val nineGridExtendSideRailWhenSymbolHidden: Boolean = true,
     /** 笔画键盘同款：去掉 0 键、回车加高占两格，0 改成在回车上滑（用户 11-17 转来，默认关）。见 [STROKE_MERGE_ZERO_ENTER_KEY]。 */
     val strokeMergeZeroIntoEnter: Boolean = false,
     /** 长按语言键弹出列表，与空格长按分开设置；默认 0.15 秒（2026-10-13 用户要求）。 */
@@ -569,6 +571,8 @@ data class KeyboardInputPreferences(
         const val NUMBER_KEY_CTRL_ENABLED_KEY = "number_key_ctrl_enabled"
         /** 九键去掉 0 键合并大回车，见 [t9MergeZeroIntoEnter]。新键（11-15），读不到就是关。 */
         const val T9_MERGE_ZERO_ENTER_KEY = "t9_merge_zero_enter"
+        /** 九键/笔画隐藏 !@# 符号键后左栏向下延伸，见 [nineGridExtendSideRailWhenSymbolHidden]。默认开。 */
+        const val NINE_GRID_EXTEND_SIDE_RAIL_WHEN_SYMBOL_HIDDEN_KEY = "nine_grid_extend_side_rail_when_symbol_hidden"
         /** 笔画键盘去掉 0 键合并大回车，见 [strokeMergeZeroIntoEnter]。新键（11-17），读不到就是关。 */
         const val STROKE_MERGE_ZERO_ENTER_KEY = "stroke_merge_zero_enter"
 
@@ -599,7 +603,7 @@ data class KeyboardInputPreferences(
                 "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, CHINESE_ENGLISH_CANDIDATES_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", EMOJI_SIZE_SCALE_KEY, CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
                 JAPANESE_KANJI_KEY, KOREAN_HANJA_KEY, CANTONESE_CHARACTERS_KEY,
                 "fourteen_letter_swipe", "fourteen_letter_swipe_dp", SYMBOL_SWIPE_DP_KEY, "reverse_symbol_swipe", CLEAR_ALL_WHILE_COMPOSING_KEY, CLEAR_BEFORE_CURSOR_ONLY_KEY, SWIPE_DISTANCE_DELETE_KEY, com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, REVERSE_DELETE_SWIPE_KEY, DELETE_SWIPE_TOP_KEY, DELETE_SWIPE_BOTTOM_KEY, ENTER_SWIPE_TOP_KEY, ENTER_SWIPE_BOTTOM_KEY, CLEAR_SWIPE_PERCENT_KEY, "shift_syllable_split", SHIFT_TAP_LOCKS_KEY, "flick_direction_disc_v2",
-                "glide_typing_v2", "letter_long_press_menu", LETTER_LONG_PRESS_MENU_V2_KEY, LETTER_LONG_PRESS_DEFAULT_KEY, LETTER_LONG_PRESS_HIDE_VOWEL_ACCENTS_KEY, "t9_flick_letters", "t9_glide_typing", "language_key_hold_seconds", "language_key_hold_seconds_v2", LANGUAGE_KEY_IME_PICKER_KEY, LANGUAGE_KEY_ON_LEFT_KEY, SYMBOL_KEY_CTRL_ENABLED_KEY, NUMBER_KEY_CTRL_ENABLED_KEY, "symbol_key_hold_seconds", com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY, com.kingzcheung.xime.keyboard.CtrlShortcuts.T9_OVERRIDES_PREF_KEY, "t9_candidate_drag_percent", T9_MERGE_ZERO_ENTER_KEY, STROKE_MERGE_ZERO_ENTER_KEY,
+                "glide_typing_v2", "letter_long_press_menu", LETTER_LONG_PRESS_MENU_V2_KEY, LETTER_LONG_PRESS_DEFAULT_KEY, LETTER_LONG_PRESS_HIDE_VOWEL_ACCENTS_KEY, "t9_flick_letters", "t9_glide_typing", "language_key_hold_seconds", "language_key_hold_seconds_v2", LANGUAGE_KEY_IME_PICKER_KEY, LANGUAGE_KEY_ON_LEFT_KEY, SYMBOL_KEY_CTRL_ENABLED_KEY, NUMBER_KEY_CTRL_ENABLED_KEY, "symbol_key_hold_seconds", com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY, com.kingzcheung.xime.keyboard.CtrlShortcuts.T9_OVERRIDES_PREF_KEY, "t9_candidate_drag_percent", T9_MERGE_ZERO_ENTER_KEY, NINE_GRID_EXTEND_SIDE_RAIL_WHEN_SYMBOL_HIDDEN_KEY, STROKE_MERGE_ZERO_ENTER_KEY,
                 SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, "qwerty_comma_key", "qwerty_period_key", "qwerty_period_key_v2", com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS,
                 DOUBLE_PINYIN_KEY_HINTS_KEY, DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY,
                 com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY,
@@ -794,6 +798,9 @@ data class KeyboardInputPreferences(
             ifChanged(before.t9FlickLetters, after.t9FlickLetters) { editor.putBoolean("t9_flick_letters", it) }
             ifChanged(before.t9GlideTyping, after.t9GlideTyping) { editor.putBoolean("t9_glide_typing", it) }
             ifChanged(before.t9MergeZeroIntoEnter, after.t9MergeZeroIntoEnter) { editor.putBoolean(T9_MERGE_ZERO_ENTER_KEY, it) }
+            ifChanged(before.nineGridExtendSideRailWhenSymbolHidden, after.nineGridExtendSideRailWhenSymbolHidden) {
+                editor.putBoolean(NINE_GRID_EXTEND_SIDE_RAIL_WHEN_SYMBOL_HIDDEN_KEY, it)
+            }
             ifChanged(before.strokeMergeZeroIntoEnter, after.strokeMergeZeroIntoEnter) { editor.putBoolean(STROKE_MERGE_ZERO_ENTER_KEY, it) }
             ifChanged(before.cursorStepDp.coerceIn(6f, 24f), after.cursorStepDp.coerceIn(6f, 24f)) {
                 editor.putFloat("cursor_step_dp", it)
@@ -1026,6 +1033,7 @@ data class KeyboardInputPreferences(
                 t9FlickLetters = prefs.getBoolean("t9_flick_letters", false),
                 t9GlideTyping = prefs.getBoolean("t9_glide_typing", false),
                 t9MergeZeroIntoEnter = prefs.getBoolean(T9_MERGE_ZERO_ENTER_KEY, false),
+                nineGridExtendSideRailWhenSymbolHidden = prefs.getBoolean(NINE_GRID_EXTEND_SIDE_RAIL_WHEN_SYMBOL_HIDDEN_KEY, true),
                 strokeMergeZeroIntoEnter = prefs.getBoolean(STROKE_MERGE_ZERO_ENTER_KEY, false),
                 keyTextScale = prefs.getFloat("key_text_scale", DEFAULT_KEY_TEXT_SCALE)
                     .takeIf { it.isFinite() }?.coerceIn(0.8f, 1.6f) ?: DEFAULT_KEY_TEXT_SCALE,

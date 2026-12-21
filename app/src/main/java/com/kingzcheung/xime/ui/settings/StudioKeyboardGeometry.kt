@@ -373,6 +373,8 @@ internal data class NineGridPreviewPlan(
     val bottomLanguageWeight: Float = NineGridFrame.BOTTOM_LANGUAGE,
     val sidePanelRowSpan: Int,
     val showSymbolKey: Boolean,
+    val showLeftNumberKey: Boolean = false,
+    val showBottomNumberKey: Boolean = true,
     val rightSlots: List<NineGridRightSlot>,
 ) {
     fun heightForSpan(rowHeightDp: Int, gapDp: Int, span: Int): Int =
@@ -383,7 +385,11 @@ internal fun resolveNineGridPreviewPlan(
     mergeZeroIntoEnter: Boolean,
     symbolHidden: Boolean,
     enterLabel: String,
+    numberHidden: Boolean = false,
+    extendSideRailWhenSymbolHidden: Boolean = true,
 ): NineGridPreviewPlan {
+    val numberInLeftRail = symbolHidden && !numberHidden && !extendSideRailWhenSymbolHidden
+    val hasBottomLeftModeKey = !symbolHidden || numberInLeftRail
     val rightSlots = if (mergeZeroIntoEnter) {
         listOf(
             NineGridRightSlot("delete", "⌫", rowSpan = 1, special = true),
@@ -399,8 +405,10 @@ internal fun resolveNineGridPreviewPlan(
         )
     }
     return NineGridPreviewPlan(
-        sidePanelRowSpan = if (symbolHidden) 4 else 3,
+        sidePanelRowSpan = if (hasBottomLeftModeKey) 3 else 4,
         showSymbolKey = !symbolHidden,
+        showLeftNumberKey = numberInLeftRail,
+        showBottomNumberKey = !numberHidden && !numberInLeftRail,
         rightSlots = rightSlots,
     )
 }
@@ -470,6 +478,8 @@ internal fun buildStudioKeyboardOutlineCells(
             mergeZeroIntoEnter = mergeZero,
             symbolHidden = symbolHidden,
             enterLabel = "↵",
+            numberHidden = numberHidden,
+            extendSideRailWhenSymbolHidden = inputSettings.nineGridExtendSideRailWhenSymbolHidden,
         )
         val totalColW = plan.sideWeight + plan.mainWeight + plan.actionWeight
         val sideWFrac = plan.sideWeight / totalColW
@@ -506,6 +516,16 @@ internal fun buildStudioKeyboardOutlineCells(
                 heightFraction = rowHeights[3],
                 isSpecial = true,
             )
+        } else if (plan.showLeftNumberKey) {
+            cells += StudioOutlineCell(
+                keyId = "number",
+                label = customStyle.resolvedNumberLabel(),
+                xFraction = 0f,
+                yFraction = rowTops[3],
+                widthFraction = sideWFrac,
+                heightFraction = rowHeights[3],
+                isSpecial = true,
+            )
         }
         // 中间 3x3 宫格
         val gridLabels = if (isT9) {
@@ -534,10 +554,10 @@ internal fun buildStudioKeyboardOutlineCells(
                 )
             }
         }
-        // 中间底排（123 / 空格 / 语言）：隐藏的键把宽度补给空格
+        // 中间底排（123 / 空格 / 语言）：隐藏或移入左栏的键把宽度补给空格
         val bottomItems = buildList {
-            if (!numberHidden) add(OutlineRowItem("number", customStyle.resolvedNumberLabel(), plan.bottomModeWeight, isSpecial = true))
-            val extraSpace = (if (numberHidden) plan.bottomModeWeight else 0f) +
+            if (plan.showBottomNumberKey) add(OutlineRowItem("number", customStyle.resolvedNumberLabel(), plan.bottomModeWeight, isSpecial = true))
+            val extraSpace = (if (!plan.showBottomNumberKey) plan.bottomModeWeight else 0f) +
                 (if (languageHidden) plan.bottomLanguageWeight else 0f)
             add(OutlineRowItem("space", "空格", plan.bottomSpaceWeight + extraSpace))
             if (!languageHidden) add(OutlineRowItem("language", "🌐", plan.bottomLanguageWeight, isSpecial = true))

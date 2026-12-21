@@ -559,13 +559,32 @@ internal fun mergedDoublePinyinFullPreedit(
     strictLowercase: Boolean = false,
 ): String? {
     val input = PinyinEditBuffer.normalized(raw, keepCase = strictLowercase).replace("'", "")
-    val keys = PinyinEditBuffer.normalized(keysReading).replace("'", "")
+    val codeParts = PinyinEditBuffer.normalized(keysReading).split(' ', '\'').filter { it.isNotEmpty() }
+    val keys = codeParts.joinToString("")
     val syllables = spelling.trim().split(' ', '\'').filter { it.isNotEmpty() }
-    if (keys.isEmpty() || keys.length > input.length || syllables.isEmpty()) return null
+    if (input.isEmpty() || keys.isEmpty() || syllables.isEmpty() || codeParts.size != syllables.size) return null
     if (syllables.any { syllable -> syllable.any { it !in 'a'..'z' && it != 'ü' } }) return null
-    if (keys.indices.any { !mergedKeyCharMatchesReading(input[it], keys[it], groups, strictLowercase) }) return null
-    val rest = input.drop(keys.length).lowercase()
-    return syllables.joinToString("'") + if (rest.isEmpty()) "" else "'$rest"
+    val matchLen = minOf(input.length, keys.length)
+    if ((0 until matchLen).any { !mergedKeyCharMatchesReading(input[it], keys[it], groups, strictLowercase) }) return null
+    if (keys.length <= input.length) {
+        val rest = input.drop(keys.length).lowercase()
+        return syllables.joinToString("'") + if (rest.isEmpty()) "" else "'$rest"
+    }
+    // 输入停在下一音节的声母（keys 比 input 长）时，保留已按完音节的全拼，避免整排来回闪成双拼键。
+    var consumed = 0
+    val completed = ArrayList<String>(syllables.size)
+    for (i in codeParts.indices) {
+        val len = codeParts[i].length
+        if (consumed + len <= input.length) {
+            completed += syllables[i]
+            consumed += len
+        } else {
+            break
+        }
+    }
+    val rest = keys.substring(consumed, input.length).lowercase()
+    return if (rest.isEmpty()) completed.joinToString("'")
+    else (completed + rest).joinToString("'")
 }
 
 /** 14 键编码条找读音时，除了首选再往后看几个候选。 */

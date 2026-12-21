@@ -549,7 +549,7 @@ private fun T9KeyboardContent(
     val dragSpace = LocalKeyDragSpace.current
     val t9SymbolHidden = t9CustomKeyStyle.isKeyHidden("symbol")
     val t9NumberHidden = t9CustomKeyStyle.isKeyHidden("number")
-    val t9NumberInLeftRail = t9SymbolHidden && !t9NumberHidden
+    val t9NumberInLeftRail = t9SymbolHidden && !t9NumberHidden && !t9InputPrefs.nineGridExtendSideRailWhenSymbolHidden
 
     Row(
         modifier = Modifier
