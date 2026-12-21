@@ -55,6 +55,8 @@ data class InputUIState(
     /** 点了还在部署的方案：它的名字，键盘上方显示「正在准备…」，好了自动换上（用户 11-23）。 */
     val schemePreparing: String? = null,
     val voiceRecognitionState: RecognitionState = RecognitionState.IDLE,
+    /** 语音模型正在冷加载（按需加载期间可能持续数秒，期间麦克风已在预缓冲音频）。 */
+    val voiceModelLoading: Boolean = false,
     val voiceRecognizedText: String = "",
     val voiceAmplitude: Float = 0f,
     /** 语音输入中把键盘收成底部悬浮条（仿 Gboard），语音继续听写。 */

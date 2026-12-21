@@ -118,6 +118,7 @@ fun HardwareKeyboardCandidateBar(
     voiceActive: Boolean = false,
     voiceAmplitudeProvider: () -> Float = { 0f },
     voiceRecognitionState: com.kingzcheung.xime.speech.RecognitionState = com.kingzcheung.xime.speech.RecognitionState.IDLE,
+    voiceModelLoading: Boolean = false,
     onVoiceToggle: (() -> Unit)? = null,
     onVoicePillBoundsChanged: (Rect?) -> Unit = {},
 ) {
@@ -168,6 +169,15 @@ fun HardwareKeyboardCandidateBar(
             voiceHasListened = false
         } else if (voiceRecognitionState == com.kingzcheung.xime.speech.RecognitionState.LISTENING) {
             voiceHasListened = true
+        }
+    }
+    var showModelLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(voiceActive, voiceModelLoading) {
+        if (voiceActive && voiceModelLoading) {
+            kotlinx.coroutines.delay(com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_DEBOUNCE_MS)
+            showModelLoading = true
+        } else {
+            showModelLoading = false
         }
     }
     var showVoiceStarting by remember { mutableStateOf(false) }
@@ -438,12 +448,13 @@ fun HardwareKeyboardCandidateBar(
                         HardwareVoiceLevelBars(
                             level = voiceLevel,
                             color = visuals.accentColor,
-                            processing = voiceFinishing || voiceStarting,
+                            processing = voiceFinishing || voiceStarting || showModelLoading,
                         )
                         Text(
                             text = when {
                                 voiceFinishing -> "正在识别..."
-                                voiceStarting -> "准备中..."
+                                showModelLoading -> com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_NOTICE
+                                voiceStarting -> com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_SHORT
                                 else -> "正在聆听，点此结束"
                             },
                             color = visuals.textColor,

@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.service
 
+import android.view.KeyEvent
 import android.view.inputmethod.InputConnection
 import kotlinx.coroutines.yield
 
@@ -63,6 +64,51 @@ internal const val CLEAR_UNDO_LIMIT = 2_097_152
  * 轮与轮之间让出主线程，长文本不卡界面；[stillCurrent] 为假（换了输入框）就停。
  * 返回清掉的全部文字（供撤回，含清完后光标两边还剩的字）；没删成或超过 [undoLimit] 时为 null。
  */
+/**
+ * 需要清空光标后内容且未开启「仅清空光标前」（或光标前与选区已空）时，部分 Flutter 输入框（如闲鱼）
+ * 会吞掉 `deleteSurroundingText` 或批处理内 `commitText("", 1)`，只清空缓存不删画面文字；
+ * 在批处理外优先走 `performContextMenuAction(selectAll)`（全文未截断且选区长度与全文一致时）+ `KEYCODE_DEL`，
+ * 仅剩光标后内容且 `selectAll` 未生效时再退到 `setSelection(0, afterLen)` + `KEYCODE_DEL`/`commitText("", 1)`，
+ * 否则返回 null 交给常规 `deleteSurroundingText` 路径处理。
+ */
+private fun InputConnection.deleteSelectedWithDelOrCommit(): Boolean {
+    val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)
+    val up = KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL)
+    if (sendKeyEvent(down)) {
+        sendKeyEvent(up)
+        return true
+    }
+    return commitText("", 1)
+}
+
+private fun InputConnection.tryClearWholeDocumentOutsideBatch(
+    beforeLen: Int,
+    selectedLen: Int,
+    afterLen: Int,
+    allowSelectAll: Boolean,
+): Boolean? {
+    val expectedLen = beforeLen + selectedLen + afterLen
+    if (allowSelectAll) {
+        val menuOk = runCatching { performContextMenuAction(android.R.id.selectAll) }.getOrDefault(false)
+        val selLen = runCatching { getSelectedText(0)?.length ?: 0 }.getOrDefault(0)
+        if (menuOk && selLen == expectedLen) {
+            return deleteSelectedWithDelOrCommit()
+        }
+        if (menuOk || selLen > 0) {
+            // 部分全选可能已改动选区/光标；回退常规删除前先把选区恢复回原位置。
+            runCatching { setSelection(beforeLen, beforeLen + selectedLen) }
+        }
+    }
+    if (beforeLen == 0 && selectedLen == 0) {
+        val setOk = setSelection(0, afterLen)
+        val selLen = if (setOk) runCatching { getSelectedText(0)?.length ?: 0 }.getOrDefault(0) else 0
+        if (setOk && selLen > 0) {
+            return deleteSelectedWithDelOrCommit()
+        }
+    }
+    return null
+}
+
 internal suspend fun InputConnection.clearDocument(
     document: ClearedDocument,
     limit: Int,
@@ -73,13 +119,24 @@ internal suspend fun InputConnection.clearDocument(
     val effectiveBeforeOnly = beforeOnly && (document.before.isNotEmpty() || document.selected.isNotEmpty())
     @Suppress("NAME_SHADOWING") val document = if (effectiveBeforeOnly) document.beforeCursorOnly() else document
     if (document.text.isEmpty()) return null
-    beginBatchEdit()
-    try {
-        if (document.selected.isNotEmpty() && !commitText("", 1)) return null
-        if ((document.before.isNotEmpty() || document.after.isNotEmpty()) &&
-            !deleteSurroundingText(document.before.length, document.after.length)) return null
-    } finally {
-        endBatchEdit()
+    val outsideResult = if (!effectiveBeforeOnly && document.after.isNotEmpty()) {
+        tryClearWholeDocumentOutsideBatch(
+            beforeLen = document.before.length,
+            selectedLen = document.selected.length,
+            afterLen = document.after.length,
+            allowSelectAll = document.text.length < limit,
+        )
+    } else null
+    if (outsideResult == false) return null
+    if (outsideResult == null) {
+        beginBatchEdit()
+        try {
+            if (document.selected.isNotEmpty() && !commitText("", 1)) return null
+            if ((document.before.isNotEmpty() || document.after.isNotEmpty()) &&
+                !deleteSurroundingText(document.before.length, document.after.length)) return null
+        } finally {
+            endBatchEdit()
+        }
     }
     // 光标前的块越删越靠前，按删的顺序收起来最后倒过来拼；光标后的块直接往后接。
     val beforeChunks = mutableListOf(document.before)
@@ -93,7 +150,17 @@ internal suspend fun InputConnection.clearDocument(
         val nextBefore = getTextBeforeCursor(limit, 0)?.toString().orEmpty()
         val nextAfter = if (effectiveBeforeOnly) "" else getTextAfterCursor(limit, 0)?.toString().orEmpty()
         if (nextBefore.isEmpty() && nextAfter.isEmpty()) break
-        if (!deleteSurroundingText(nextBefore.length, nextAfter.length)) break
+        val ok = if (!effectiveBeforeOnly && nextAfter.isNotEmpty()) {
+            tryClearWholeDocumentOutsideBatch(
+                beforeLen = nextBefore.length,
+                selectedLen = 0,
+                afterLen = nextAfter.length,
+                allowSelectAll = (nextBefore.length + nextAfter.length) < limit,
+            ) ?: deleteSurroundingText(nextBefore.length, nextAfter.length)
+        } else {
+            deleteSurroundingText(nextBefore.length, nextAfter.length)
+        }
+        if (!ok) break
         rounds++
         cleared += nextBefore.length + nextAfter.length
         if (keepUndo && cleared > undoLimit) {
@@ -103,12 +170,14 @@ internal suspend fun InputConnection.clearDocument(
         if (keepUndo) { beforeChunks += nextBefore; after.append(nextAfter) }
     }
     if (!keepUndo) return null
+    val remBefore = getTextBeforeCursor(limit, 0)?.toString().orEmpty()
+    val remAfter = getTextAfterCursor(limit, 0)?.toString().orEmpty()
     return ClearedDocument(
         before = beforeChunks.asReversed().joinToString(""),
         selected = document.selected,
         after = after.toString(),
-        remainingBefore = getTextBeforeCursor(limit, 0)?.toString().orEmpty(),
-        remainingAfter = getTextAfterCursor(limit, 0)?.toString().orEmpty(),
+        remainingBefore = remBefore,
+        remainingAfter = remAfter,
     )
 }
 

@@ -98,6 +98,11 @@ class VoiceRecognitionHandler(
             if (partial) handlePartialResult(raw, parts) else handleSpeechResult(raw, parts)
         }
         speechRecognitionManager.noticeCallback = { showVoiceNotice(it) }
+        speechRecognitionManager.modelLoadingCallback = { loading ->
+            if ((!loading || acceptsInputSession()) && getState().voiceModelLoading != loading) {
+                onStateChanged(getState().copy(voiceModelLoading = loading))
+            }
+        }
         speechRecognitionManager.finishDeadlineExtendedCallback = { budgetMs -> extendFinishTimeout(budgetMs) }
 
         speechRecognitionManager.setCallbacks(

@@ -586,6 +586,7 @@ fun KeyboardView(
         LocalFunctionKeyColors provides KeyboardKeyColors(visuals.specialKeyBgColor, visuals.specialKeyTextColor),
         LocalKeyboardInputActions provides KeyboardInputActions(
             englishLetters = state.isAsciiMode,
+            voiceModelLoading = state.voiceModelLoading,
             onLetterSwipeAction = { action ->
                 when {
                     action.startsWith("text:") -> callbacks.onCommitText?.invoke(action.removePrefix("text:"))
@@ -936,6 +937,7 @@ fun KeyboardView(
                 awakeSessionId = state.inputSessionId,
                 voiceContinuousSession = state.voiceContinuousSession,
                 voiceRecognitionState = state.voiceRecognitionState,
+                voiceModelLoading = state.voiceModelLoading,
                 voiceAmplitudeProvider = { voiceAmplitudeState.value },
                 voiceNotice = state.voiceNotice,
                 enterKeyText = state.enterKeyText,
@@ -1183,7 +1185,7 @@ fun KeyboardView(
         }
         var wasCandidateExpanded by remember { mutableStateOf(candidatePageExpanded) }
         LaunchedEffect(candidatePageExpanded) {
-            if (wasCandidateExpanded && !candidatePageExpanded) { strokeCode = ""; strokeWindow = false }
+            if (wasCandidateExpanded && !candidatePageExpanded) strokeWindow = false
             wasCandidateExpanded = candidatePageExpanded
         }
         LaunchedEffect(state.inputSessionId, state.currentSchemaId) {
@@ -2079,11 +2081,8 @@ fun KeyboardView(
         val unusedQuickActions = if (inlineEditor.active) inlineEditor.unused.mapNotNull(::quickAction) else emptyList()
         val startInlineEditing: (() -> Unit)? = callbacks.onUpdateQuickActions?.let { {
             toolbarFeedback()
-            if (menuOverlayOpen && !hints.saveHintShownInMenu && hints.saveHintShownTotal < 5) {
-                hints.saveHintShownInMenu = true
-                val nextCount = hints.saveHintShownTotal + 1
-                hints.saveHintShownTotal = nextCount
-                hintPrefs.edit().putInt("inline_quick_action_save_hint_count", nextCount).apply()
+            if (menuOverlayOpen && hints.showSaveHintForCurrentMenuOpen) {
+                hints.showSaveHintForCurrentMenuOpen = false
                 hints.showInlineSaveHint = true
             }
             inlineEditor.start(QuickActionLayout(state.toolbarButtons, state.menuButtons),
@@ -2731,6 +2730,7 @@ fun KeyboardView(
                 isVoiceSticky = state.voiceSticky,
                 voiceAmplitudeProvider = { voiceAmplitudeState.value },
                 voiceRecognitionState = state.voiceRecognitionState,
+                voiceModelLoading = state.voiceModelLoading,
                 voicePluginName = state.voicePluginName,
                 toolbarActions = toolbarQuickActions,
                 visuals = CandidateBarVisuals(
@@ -3884,6 +3884,7 @@ fun KeyboardView(
 
         KeyboardStatusOverlays(
             voiceNotice = state.voiceNotice,
+            voiceModelLoading = state.voiceModelLoading,
             onDismissVoiceNotice = callbacks.onDismissVoiceNotice,
             forgetUndoMessage = state.forgetUndoMessage,
             onUndoForget = callbacks.onUndoForget,
@@ -4261,11 +4262,11 @@ private fun rememberKeyboardVisualBundle(
 
 private class KeyboardHintOverlayState(
     initialVoiceContinuous: Boolean,
-    initialSaveHintShownTotal: Int,
+    initialEditHintShownTotal: Int,
 ) {
     var voiceContinuous by mutableStateOf(initialVoiceContinuous)
-    var saveHintShownTotal by mutableIntStateOf(initialSaveHintShownTotal)
-    var saveHintShownInMenu by mutableStateOf(false)
+    var editHintShownTotal by mutableIntStateOf(initialEditHintShownTotal)
+    var showSaveHintForCurrentMenuOpen by mutableStateOf(false)
     var showInlineSaveHint by mutableStateOf(false)
     var showInlineEditHint by mutableStateOf(false)
     var systemImePickerAnchor by mutableStateOf<Rect?>(null)
@@ -4290,7 +4291,7 @@ private fun rememberKeyboardHintOverlayState(
     val state = remember(hintPrefs) {
         KeyboardHintOverlayState(
             initialVoiceContinuous = SettingsPreferences.isSttPillResume(keyboardContext),
-            initialSaveHintShownTotal = hintPrefs.getInt("inline_quick_action_save_hint_count", 0),
+            initialEditHintShownTotal = hintPrefs.getInt("inline_quick_action_edit_hint_count", 0),
         )
     }
     DisposableEffect(hintPrefs) {
@@ -4305,10 +4306,8 @@ private fun rememberKeyboardHintOverlayState(
     LaunchedEffect(inputSessionId) {
         state.showInlineSaveHint = false
         state.showInlineEditHint = false
+        state.showSaveHintForCurrentMenuOpen = false
         state.systemImePickerAnchor = null
-    }
-    LaunchedEffect(inputSessionId, menuOverlayOpen) {
-        state.saveHintShownInMenu = false
     }
     LaunchedEffect(state.showInlineSaveHint) {
         if (state.showInlineSaveHint) {
@@ -4320,10 +4319,22 @@ private fun rememberKeyboardHintOverlayState(
         if (!inlineEditor.active) state.showInlineSaveHint = false
     }
     LaunchedEffect(menuOverlayOpen) {
-        state.showInlineEditHint = menuOverlayOpen && !inlineEditor.active && state.saveHintShownTotal < 5
-        if (state.showInlineEditHint) {
+        if (!menuOverlayOpen) {
+            state.showInlineEditHint = false
+            state.showSaveHintForCurrentMenuOpen = false
+            return@LaunchedEffect
+        }
+        if (!inlineEditor.active && state.editHintShownTotal < 3) {
+            val nextCount = state.editHintShownTotal + 1
+            state.editHintShownTotal = nextCount
+            hintPrefs.edit().putInt("inline_quick_action_edit_hint_count", nextCount).apply()
+            state.showSaveHintForCurrentMenuOpen = true
+            state.showInlineEditHint = true
             kotlinx.coroutines.delay(1000L)
             state.showInlineEditHint = false
+        } else {
+            state.showInlineEditHint = false
+            state.showSaveHintForCurrentMenuOpen = false
         }
     }
     LaunchedEffect(page) {
@@ -4361,6 +4372,7 @@ private fun VoiceMainKeyboardSection(
         rightActive = state.voiceRightActive,
         pluginName = state.voicePluginName,
         recognitionState = state.voiceRecognitionState,
+        voiceModelLoading = state.voiceModelLoading,
         recognizedText = state.voiceRecognizedText,
         amplitude = voiceAmplitudeState.value,
         spectrum = voiceSpectrumState.value,
@@ -4417,6 +4429,7 @@ private fun KeyboardTopNoticePill(
     actionTag: String? = null,
     onAction: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
+    leadingLoading: Boolean = false,
 ) {
     val pillShape = RoundedCornerShape(12.dp)
     val swipeScope = rememberCoroutineScope()
@@ -4469,6 +4482,14 @@ private fun KeyboardTopNoticePill(
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (leadingLoading) {
+            androidx.compose.material3.CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                color = keyTextColor,
+                strokeWidth = 2.dp,
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         Text(message, color = keyTextColor, fontSize = 13.sp, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
         if (actionLabel != null && onAction != null) {
             androidx.compose.material3.TextButton(
@@ -4506,6 +4527,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.KeyboardForgetUndoLayer
 @Composable
 private fun KeyboardStatusOverlays(
     voiceNotice: String?,
+    voiceModelLoading: Boolean = false,
     onDismissVoiceNotice: (() -> Unit)?,
     forgetUndoMessage: String?,
     onUndoForget: (() -> Unit)?,
@@ -4523,12 +4545,30 @@ private fun KeyboardStatusOverlays(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier) {
-        if (voiceNotice != null || forgetUndoMessage != null) {
+        var showModelLoading by remember { mutableStateOf(false) }
+        LaunchedEffect(voiceModelLoading) {
+            if (voiceModelLoading) {
+                kotlinx.coroutines.delay(com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_DEBOUNCE_MS)
+                showModelLoading = true
+            } else {
+                showModelLoading = false
+            }
+        }
+        if (voiceNotice != null || forgetUndoMessage != null || showModelLoading) {
             KeyboardTopFloatingNoticePopup {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    if (showModelLoading) {
+                        KeyboardTopNoticePill(
+                            message = com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_NOTICE,
+                            keyTextColor = keyTextColor,
+                            keyboardBgColor = keyboardBgColor,
+                            tag = "voice-model-loading",
+                            leadingLoading = true,
+                        )
+                    }
                     voiceNotice?.let { notice ->
                         KeyboardTopNoticePill(
                             message = notice,

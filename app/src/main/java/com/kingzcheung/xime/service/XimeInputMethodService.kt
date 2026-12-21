@@ -1368,6 +1368,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             voiceSticky = false,
             voiceButtonState = VoiceButtonState(),
             voiceRecognitionState = RecognitionState.IDLE,
+            voiceModelLoading = false,
             voiceRecognizedText = "",
             voiceAmplitude = 0f
         )
@@ -3622,6 +3623,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     voiceActive = state.isVoiceMode,
                                     voiceAmplitudeProvider = { voiceAmplitudeState.value },
                                     voiceRecognitionState = state.voiceRecognitionState,
+                                    voiceModelLoading = state.voiceModelLoading,
                                     onVoiceToggle = if (state.isSttEnabled) ({ toggleHardwareMicrophoneInPlace() }) else null,
                                     onVoicePillBoundsChanged = { updateHardwareVoicePillBounds(it) },
                                 )
@@ -3749,6 +3751,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     forgetUndoMessage = state.forgetUndoMessage,
                                     schemePreparing = state.schemePreparing,
                                     voiceRecognitionState = state.voiceRecognitionState,
+                                    voiceModelLoading = state.voiceModelLoading,
                                     voiceRecognizedText = state.voiceRecognizedText,
                                     isSttEnabled = state.isSttEnabled,
                                     toolbarButtons = state.toolbarButtons,
@@ -6552,6 +6555,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 spaceVoiceContinuousOverride = if (temporaryVoiceContinuous && voicePillResume.armed) true else null,
                 voiceButtonState = VoiceButtonState(),
                 voiceRecognitionState = RecognitionState.IDLE,
+                voiceModelLoading = false,
                 voiceRecognizedText = "",
                 voiceAmplitude = 0f
             )

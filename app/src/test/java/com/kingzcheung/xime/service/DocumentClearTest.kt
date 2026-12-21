@@ -203,4 +203,76 @@ class DocumentClearTest {
         assertFalse(cleared.canRestoreInto(null, ""))
         assertEquals(2..2, cleared.restoredSelection)
     }
+
+    @Test fun afterOnlyClearUsesSelectionAndCommitTextWithFallback() {
+        val field = Field("后面的字", 0)
+        val cleared = clearBefore(field)!!
+        assertEquals("", field.text)
+        assertEquals("后面的字", cleared.text)
+        verify(field.connection).setSelection(0, 4)
+        verify(field.connection).commitText("", 1)
+        verify(field.connection, never()).deleteSurroundingText(0, 4)
+
+        // 若编辑器假报 setSelection 成功但选区仍空，应回退到 deleteSurroundingText。
+        val fakeSelection = Field("后面的字", 0)
+        whenever(fakeSelection.connection.setSelection(any(), any())).thenReturn(true)
+        whenever(fakeSelection.connection.getSelectedText(any())).thenReturn(null)
+        val fallbackCleared = clearBefore(fakeSelection)!!
+        assertEquals("", fakeSelection.text)
+        assertEquals("后面的字", fallbackCleared.text)
+        verify(fakeSelection.connection).deleteSurroundingText(0, 4)
+
+        // 若编辑器支持 selectAll + KEYCODE_DEL（如 Flutter/闲鱼），应优先在批处理外走该路径。
+        val flutterLike = Field("闲鱼后面", 0)
+        whenever(flutterLike.connection.performContextMenuAction(android.R.id.selectAll)).thenAnswer {
+            flutterLike.start = 0; flutterLike.end = flutterLike.text.length; true
+        }
+        whenever(flutterLike.connection.sendKeyEvent(any())).thenAnswer {
+            if (flutterLike.start != flutterLike.end) {
+                flutterLike.text = flutterLike.text.substring(0, flutterLike.start) + flutterLike.text.substring(flutterLike.end)
+                flutterLike.end = flutterLike.start
+            }
+            true
+        }
+        val flutterCleared = clearBefore(flutterLike)!!
+        assertEquals("", flutterLike.text)
+        assertEquals("闲鱼后面", flutterCleared.text)
+        verify(flutterLike.connection).performContextMenuAction(android.R.id.selectAll)
+        verify(flutterLike.connection, times(2)).sendKeyEvent(any())
+        verify(flutterLike.connection, never()).beginBatchEdit()
+        verify(flutterLike.connection, never()).deleteSurroundingText(any(), any())
+    }
+
+    @Test fun fullClearWithBothSidesUsesSelectAllOnlyWhenSelectionMatchesFullText() {
+        val matching = Field("前面后面", 2)
+        whenever(matching.connection.performContextMenuAction(android.R.id.selectAll)).thenAnswer {
+            matching.start = 0; matching.end = matching.text.length; true
+        }
+        whenever(matching.connection.sendKeyEvent(any())).thenAnswer {
+            if (matching.start != matching.end) {
+                matching.text = matching.text.substring(0, matching.start) + matching.text.substring(matching.end)
+                matching.end = matching.start
+            }
+            true
+        }
+        val cleared = clear(matching)!!
+        assertEquals("", matching.text)
+        assertEquals("前面后面", cleared.text)
+        verify(matching.connection).performContextMenuAction(android.R.id.selectAll)
+        verify(matching.connection, times(2)).sendKeyEvent(any())
+        verify(matching.connection, never()).beginBatchEdit()
+        verify(matching.connection, never()).deleteSurroundingText(any(), any())
+
+        // 若 selectAll 只选中了部分文本（长度不等于全文），应跳过并回退到 deleteSurroundingText。
+        val partial = Field("前面后面", 2)
+        whenever(partial.connection.performContextMenuAction(android.R.id.selectAll)).thenAnswer {
+            partial.start = 0; partial.end = 2; true
+        }
+        val fallback = clear(partial)!!
+        assertEquals("", partial.text)
+        assertEquals("前面后面", fallback.text)
+        verify(partial.connection).performContextMenuAction(android.R.id.selectAll)
+        verify(partial.connection, never()).sendKeyEvent(any())
+        verify(partial.connection).deleteSurroundingText(2, 2)
+    }
 }

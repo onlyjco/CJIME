@@ -338,6 +338,7 @@ fun CandidateBar(
     voiceAmplitudeProvider: (() -> Float)? = null,
     voiceSpectrum: FloatArray = FloatArray(16),
     voiceRecognitionState: RecognitionState = RecognitionState.IDLE,
+    voiceModelLoading: Boolean = false,
     voicePluginName: String = "",
     /** 点拼音打开编辑；参数是点在第几个字母后面（算不出来是 null，光标照旧）。 */
     onEditPreedit: ((Int?) -> Unit)? = null,
@@ -784,10 +785,38 @@ fun CandidateBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (showCompositionCancel && strokeFilterLabel.isNotEmpty()) {
+                val formattedStroke = when {
+                    strokeFilterLabel.length <= 2 -> strokeFilterLabel
+                    strokeFilterLabel.length <= 4 -> strokeFilterLabel.chunked(2).joinToString("\n")
+                    strokeFilterLabel.length <= 6 -> strokeFilterLabel.chunked(3).joinToString("\n")
+                    else -> ("…" + strokeFilterLabel.takeLast(5)).chunked(3).joinToString("\n")
+                }
+                val strokeFontSize = when {
+                    strokeFilterLabel.length <= 1 -> 14.sp
+                    strokeFilterLabel.length == 2 -> 11.sp
+                    strokeFilterLabel.length <= 4 -> 9.5.sp
+                    else -> 9.sp
+                }
+                val strokeLineHeight = if (strokeFilterLabel.length <= 2) strokeFontSize else (strokeFontSize.value + 1f).sp
                 KeyboardToolbarButton({ callbacks.onCancelInput?.invoke() }, edgePressedFill,
-                    slotWidth = edgeSlot, restingFill = edgeButtonFill, cornerRadius = edgeCorner, continuousPill = true,
-                    pressedFill = edgePressedFill) {
-                    Text(strokeFilterLabel, color = protectedVisuals.textColor, fontSize = 10.sp, lineHeight = 10.sp, maxLines = 2)
+                    slotWidth = edgeSlot,
+                    restingFill = protectedVisuals.accentColor.copy(alpha = 0.14f),
+                    cornerRadius = edgeCorner, continuousPill = true,
+                    pressedFill = protectedVisuals.accentColor.copy(alpha = 0.24f)) {
+                    Text(
+                        formattedStroke,
+                        color = protectedVisuals.accentColor,
+                        fontSize = strokeFontSize,
+                        lineHeight = strokeLineHeight,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        maxLines = 2,
+                        softWrap = false,
+                        style = androidx.compose.ui.text.TextStyle(
+                            platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 Spacer(Modifier.width(4.dp).fillMaxHeight().candidateGapTaps())
             } else if (showCompositionCancel && closesAssociation && associationCancelCross) {
@@ -1036,10 +1065,12 @@ fun CandidateBar(
                             editor?.toolbarArea = it.boundsInRoot()
                         }, left = { leftWidth, rightWidth ->
                             ToolbarHalf(toolbarActions, protectedVisuals, iconButtonTint, voiceAmplitude, voiceRecognitionState,
-                                leftWidth, rightWidth, rightSide = false, slotWidth = toolbarSlot, amplitudeProvider = amplitudeReader)
+                                leftWidth, rightWidth, rightSide = false, slotWidth = toolbarSlot, amplitudeProvider = amplitudeReader,
+                                voiceModelLoading = voiceModelLoading)
                         }, right = { leftWidth, rightWidth ->
                             ToolbarHalf(toolbarActions, protectedVisuals, iconButtonTint, voiceAmplitude, voiceRecognitionState,
-                                leftWidth, rightWidth, rightSide = true, slotWidth = toolbarSlot, amplitudeProvider = amplitudeReader)
+                                leftWidth, rightWidth, rightSide = true, slotWidth = toolbarSlot, amplitudeProvider = amplitudeReader,
+                                voiceModelLoading = voiceModelLoading)
                         })
                     } else if (inlineSuggestions.isEmpty()) {
                         val editor = LocalInlineQuickActionEditor.current
@@ -1053,7 +1084,8 @@ fun CandidateBar(
                             ToolbarActionButton(action, protectedVisuals, iconButtonTint, voiceAmplitude, voiceRecognitionState,
                                 allowLongClick = !toolbarScrollable,
                                 modifier = Modifier.fillMaxWidth(),
-                                amplitudeProvider = amplitudeReader)
+                                amplitudeProvider = amplitudeReader,
+                                voiceModelLoading = voiceModelLoading)
                         }
                     }
 
@@ -1210,6 +1242,7 @@ internal fun ToolbarActionButton(
     allowLongClick: Boolean = true,
     modifier: Modifier = Modifier,
     amplitudeProvider: (() -> Float)? = null,
+    voiceModelLoading: Boolean = false,
 ) {
     val inlineEditor = LocalInlineQuickActionEditor.current
     val voiceActive = action.active && action.item.id == "voice"
@@ -1273,7 +1306,11 @@ internal fun ToolbarActionButton(
             .then(if (voiceActive) Modifier.microphoneLevelHalo({ voiceLevel }, visuals.accentColor) else Modifier)
             .semantics {
                 selected = action.active
-                if (voiceActive) stateDescription = if (voiceState == RecognitionState.PROCESSING) "正在转录" else "正在聆听，点击结束"
+                if (voiceActive) stateDescription = when {
+                    voiceModelLoading -> com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_NOTICE
+                    voiceState == RecognitionState.PROCESSING -> "正在转录"
+                    else -> "正在聆听，点击结束"
+                }
             }
             .then(when {
                 inlineEditor?.active == true -> Modifier
@@ -3477,6 +3514,7 @@ private fun ToolbarHalf(
     leftWidth: androidx.compose.ui.unit.Dp, rightWidth: androidx.compose.ui.unit.Dp, rightSide: Boolean,
     slotWidth: androidx.compose.ui.unit.Dp? = null,
     amplitudeProvider: (() -> Float)? = null,
+    voiceModelLoading: Boolean = false,
 ) {
     val total = (leftWidth.value + rightWidth.value).coerceAtLeast(1f)
     val leftCount = kotlin.math.round(actions.size * leftWidth.value / total).toInt().coerceIn(0, actions.size)
@@ -3489,6 +3527,7 @@ private fun ToolbarHalf(
             action, visuals, tint, amplitude, voiceState,
             modifier = Modifier.fillMaxWidth(),
             amplitudeProvider = amplitudeProvider,
+            voiceModelLoading = voiceModelLoading,
         )
     }
 }

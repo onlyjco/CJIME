@@ -5,7 +5,11 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -118,6 +122,8 @@ import com.kingzcheung.xime.settings.StudioSkinImageManager
 import com.kingzcheung.xime.settings.VoicePadSlotSkin
 import com.kingzcheung.xime.settings.rememberStudioSkinImage
 import com.kingzcheung.xime.speech.RecognitionState
+import com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_BAR_HINT
+import com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_SHORT
 import com.kingzcheung.xime.ui.menubar.clipboardPreviewText
 import com.kingzcheung.xime.ui.theme.KeyShapes
 import com.kingzcheung.xime.ui.theme.keyboardBackground
@@ -171,6 +177,7 @@ internal fun FloatingVoicePad(
     awakeSessionId: Long = 0L,
     voiceContinuousSession: Boolean,
     voiceRecognitionState: RecognitionState,
+    voiceModelLoading: Boolean = false,
     voiceAmplitudeProvider: () -> Float,
     voiceNotice: String? = null,
     enterKeyText: String,
@@ -361,8 +368,8 @@ internal fun FloatingVoicePad(
     // 启动录音瞬间引擎会短暂处于 PROCESSING（约 30~120ms），延迟 320ms 再显示“准备中...”，
     // 消除点击语音时按钮文字“按住说话 -> 准备中... -> 点按结束”造成的闪烁与横向位置抖动。
     var showStartingProcessing by remember { mutableStateOf(false) }
-    LaunchedEffect(isVoiceMode, voiceRecognitionState) {
-        if (isVoiceMode && voiceRecognitionState != RecognitionState.LISTENING) {
+    LaunchedEffect(isVoiceMode, voiceRecognitionState, voiceModelLoading) {
+        if (isVoiceMode && (voiceRecognitionState != RecognitionState.LISTENING || voiceModelLoading)) {
             delay(VOICE_PAD_STARTING_PROCESSING_DEBOUNCE_MS)
             showStartingProcessing = true
         } else {
@@ -681,6 +688,7 @@ internal fun FloatingVoicePad(
                                 isVoiceMode = isVoiceMode,
                                 voiceContinuousSession = voiceContinuousSession,
                                 voiceRecognitionState = voiceRecognitionState,
+                                voiceModelLoading = voiceModelLoading,
                                 showStartingProcessing = showStartingProcessing,
                                 showFinishingProcessing = showFinishingProcessing,
                                 voiceAmplitudeProvider = voiceAmplitudeProvider,
@@ -731,6 +739,8 @@ internal fun FloatingVoicePad(
                                 isVoiceMode = isVoiceMode,
                                 voiceContinuousSession = voiceContinuousSession,
                                 voiceRecognitionState = voiceRecognitionState,
+                                showStartingProcessing = showStartingProcessing,
+                                voiceModelLoading = voiceModelLoading,
                                 voiceAmplitudeProvider = voiceAmplitudeProvider,
                                 touchLocked = touchLocked,
                                 keyBgColor = keyBgColor,
@@ -1381,6 +1391,7 @@ private fun FloatingVoiceBarContent(
     isVoiceMode: Boolean,
     voiceContinuousSession: Boolean,
     voiceRecognitionState: RecognitionState,
+    voiceModelLoading: Boolean = false,
     showStartingProcessing: Boolean,
     showFinishingProcessing: Boolean,
     voiceAmplitudeProvider: () -> Float,
@@ -1601,7 +1612,7 @@ private fun FloatingVoiceBarContent(
                 val headerText = when {
                     cancelArmed -> "松手取消"
                     sendArmed -> "松手发送"
-                    voiceActiveUi && showStartingProcessing -> "准备中..."
+                    voiceActiveUi && showStartingProcessing -> if (voiceModelLoading) VOICE_MODEL_LOADING_BAR_HINT else "准备中..."
                     showFinishingProcessing -> "识别中..."
                     voiceContinuousSession && (voiceActiveUi || voiceHolding) -> "连续语音"
                     voiceActiveUi || voiceHolding -> "聆听中"
@@ -1839,7 +1850,7 @@ private fun FloatingVoiceBarContent(
                             voiceHolding && config.holdSwipeSendCancel -> "松手上屏"
                             voiceHolding && config.releaseAutoSend -> "松手发送"
                             voiceHolding -> "松手结束"
-                            voiceActiveUi && showStartingProcessing -> "准备中..."
+                            voiceActiveUi && showStartingProcessing -> VOICE_MODEL_LOADING_SHORT
                             voiceActiveUi -> "点按结束"
                             else -> "按住说话"
                         }
@@ -2113,12 +2124,29 @@ private fun FloatingVoiceBarContent(
 }
 
 @Composable
+private fun rememberVoiceLoadingPulse(active: Boolean): androidx.compose.runtime.State<Float> {
+    if (!active) return remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val transition = rememberInfiniteTransition(label = "voiceOrbLoading")
+    return transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(700),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "voiceOrbLoadingPulse",
+    )
+}
+
+@Composable
 private fun FloatingVoiceOrbContent(
     config: FloatingVoicePadConfig,
     orbSizeDp: Dp,
     isVoiceMode: Boolean,
     voiceContinuousSession: Boolean,
     voiceRecognitionState: RecognitionState,
+    showStartingProcessing: Boolean = false,
+    voiceModelLoading: Boolean = false,
     voiceAmplitudeProvider: () -> Float,
     touchLocked: Boolean,
     keyBgColor: Color,
@@ -2234,6 +2262,8 @@ private fun FloatingVoiceOrbContent(
         enabled = isVoiceMode && !cancelArmed && !sendArmed && voiceRecognitionState == RecognitionState.LISTENING,
         amplitudeProvider = voiceAmplitudeProvider,
     )
+    val orbLoadingPulseActive = isVoiceMode && !cancelArmed && !sendArmed && showStartingProcessing && voiceModelLoading
+    val orbLoadingPulse = rememberVoiceLoadingPulse(orbLoadingPulseActive)
 
     val baseBg = customBgColor ?: if (touchLocked) specialKeyBgColor else keyBgColor
     val baseFg = customFgColor ?: keyTextColor
@@ -2322,14 +2352,22 @@ private fun FloatingVoiceOrbContent(
                         )
                     }
                 }
-                // 球内实时音量光圈：静音起始紧凑包裹麦克风（直径 20%），发声时平滑撑开至 48%。
+                // 球内实时音量光圈：静音起始紧凑包裹麦克风（直径 20%），发声时平滑撑开至 48%；冷加载模型时轻呼吸提示正在准备。
                 if (isVoiceMode && !cancelArmed && !sendArmed) {
-                    val v = voiceLevel.value
-                    val haloRadius = size.minDimension * (0.20f + 0.28f * v)
-                    drawCircle(
-                        color = accentColor.copy(alpha = ((0.14f + 0.30f * v) * visualAlpha).coerceIn(0f, 1f)),
-                        radius = haloRadius,
-                    )
+                    if (orbLoadingPulseActive) {
+                        val p = orbLoadingPulse.value
+                        drawCircle(
+                            color = accentColor.copy(alpha = ((0.10f + 0.22f * p) * visualAlpha).coerceIn(0f, 1f)),
+                            radius = size.minDimension * (0.24f + 0.14f * p),
+                        )
+                    } else {
+                        val v = voiceLevel.value
+                        val haloRadius = size.minDimension * (0.20f + 0.28f * v)
+                        drawCircle(
+                            color = accentColor.copy(alpha = ((0.14f + 0.30f * v) * visualAlpha).coerceIn(0f, 1f)),
+                            radius = haloRadius,
+                        )
+                    }
                 }
             }
             .then(

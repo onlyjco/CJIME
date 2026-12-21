@@ -1104,6 +1104,7 @@ data class KeyboardInputActions(
     val onCommitText: ((String) -> Unit)? = null,
     val isVoiceMode: Boolean = false,
     val voiceSticky: Boolean = false,
+    val voiceModelLoading: Boolean = false,
     /** 当前是否存在未上屏编码/候选（按需读取，避免触发整盘重组）；用于空格锁定语音期间有候选时优先选词不断开语音。 */
     val hasActiveComposition: () -> Boolean = { false },
     val onCommitExactText: ((String) -> Unit)? = null,

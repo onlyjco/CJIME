@@ -143,6 +143,11 @@ class SpeechRecognitionManager(
     private var errorCallback: ((String, Boolean) -> Unit)? = null
     /** 不结束语音的提示（如在线接口失败、这次改用本地）。 */
     @Volatile var noticeCallback: ((String) -> Unit)? = null
+    /** 首次按需冷加载本地/插件语音模型状态回调（在主线程回调）。 */
+    @Volatile var modelLoadingCallback: ((Boolean) -> Unit)? = null
+    private val modelLoadingLock = Any()
+    private var notifiedModelLoading = false
+    private var modelLoadingSeq = 0L
     /** 在线或插件后端进入本地补识别时通知外层刷新收尾超时预算。 */
     @Volatile var finishDeadlineExtendedCallback: ((Long) -> Unit)? = null
     private var amplitudeCallback: ((Float) -> Unit)? = null
@@ -199,12 +204,14 @@ class SpeechRecognitionManager(
                     // 已有加载进行中（如设置开启触发的预加载），等待其完成
                     loadingCancelled = false
                     loadPending = true
+                    setModelLoading(true)
                     return
                 }
                 loadingInProgress = true
                 loadingCancelled = false
                 loadPending = true
             }
+            setModelLoading(true)
             // 模型按需加载约 2 秒：期间保留预启动的麦克风，加载完由录音线程接着读缓冲，开头不丢。
             mainHandler.removeCallbacks(preStartTimeoutRunnable)
             Thread {
@@ -214,6 +221,7 @@ class SpeechRecognitionManager(
                         mainHandler.post {
                             loadPending = false
                             stopAfterLoad = false
+                            setModelLoading(false)
                             releasePreStart()
                             errorCallback?.invoke("语音引擎没能启动：本地语音模型没下载或加载失败，请到 设置 → 语音输入 检查模型", true)
                             setState(RecognitionState.ERROR)
@@ -224,6 +232,7 @@ class SpeechRecognitionManager(
                         mainHandler.post {
                             loadPending = false
                             stopAfterLoad = false
+                            setModelLoading(false)
                             releasePreStart()
                             if (!released) { scheduleBackendRelease(sessionId); setState(RecognitionState.IDLE) }
                         }
@@ -233,6 +242,8 @@ class SpeechRecognitionManager(
                         loadPending = false
                         if (recordingThread == null && !loadingCancelled && !released) {
                             startRecording()
+                        } else {
+                            setModelLoading(false)
                         }
                     }
                 } finally {
@@ -245,6 +256,7 @@ class SpeechRecognitionManager(
             return
         }
 
+        setModelLoading(false)
         startRecording()
     }
 
@@ -269,6 +281,7 @@ class SpeechRecognitionManager(
         val drainBytes = if (stopAfterLoad) {
             stopAfterLoad = false
             if (preStarted == null) {
+                setModelLoading(false)
                 setState(RecognitionState.IDLE)
                 scheduleBackendRelease(sessionId)
                 return
@@ -366,8 +379,31 @@ class SpeechRecognitionManager(
     fun getState(): RecognitionState = currentState
     val finishTimeoutMs: Long get() = maxOf(JOIN_TIMEOUT_MS, backend?.finishTimeoutMs ?: JOIN_TIMEOUT_MS)
 
+    private fun setModelLoading(loading: Boolean) {
+        val seq: Long
+        val cb: ((Boolean) -> Unit)?
+        synchronized(modelLoadingLock) {
+            if (notifiedModelLoading == loading) return
+            notifiedModelLoading = loading
+            seq = ++modelLoadingSeq
+            cb = modelLoadingCallback
+        }
+        if (cb == null) return
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            cb(loading)
+        } else {
+            mainHandler.post {
+                val current = synchronized(modelLoadingLock) { seq == modelLoadingSeq }
+                if (current) cb(loading)
+            }
+        }
+    }
+
     private fun setState(state: RecognitionState) {
         currentState = state
+        if (state == RecognitionState.IDLE || state == RecognitionState.ERROR) {
+            setModelLoading(false)
+        }
         stateCallback?.invoke(state)
     }
 
@@ -751,7 +787,12 @@ class SpeechRecognitionManager(
                 attempted = true
                 backendOperationStartedAt = System.nanoTime()
                 // The later failure line replaces the backend's toast/notice, so it must carry the backend's reason.
-                check(currentBackend.start(language)) { callbacks.reportedError ?: "启动语音引擎失败" }
+                setModelLoading(true)
+                try {
+                    check(currentBackend.start(language)) { callbacks.reportedError ?: "启动语音引擎失败" }
+                } finally {
+                    setModelLoading(false)
+                }
                 backendOperationStartedAt = 0L
                 FileLogger.i(TAG, "ASR backend ready session=$session elapsedMs=${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestedAt)}")
                 while (!cancelRequested && !released) {
@@ -767,8 +808,13 @@ class SpeechRecognitionManager(
                                 val prefix = callbacks.parts
                                 if (cancelRequested || released) break
                                 callbacks = SegmentCallbacks(prefix, chunk.language).also { it.bind() }
-                                check(currentBackend.start(chunk.language)) {
-                                    callbacks.reportedError ?: "无法切换到${chunk.language.displayName}语音，请检查该语言模型"
+                                setModelLoading(true)
+                                try {
+                                    check(currentBackend.start(chunk.language)) {
+                                        callbacks.reportedError ?: "无法切换到${chunk.language.displayName}语音，请检查该语言模型"
+                                    }
+                                } finally {
+                                    setModelLoading(false)
                                 }
                             }
                             activeLanguage = chunk.language
@@ -795,6 +841,7 @@ class SpeechRecognitionManager(
                 // A third immediate start must not jump past the original unfinished stop.
                 if (!attempted) previousRecording?.awaitBackendFinished()
                 backendOperationStartedAt = 0L
+                setModelLoading(false)
                 audioQueue.clear()
                 backendFinished.countDown()
                 completeRecording()

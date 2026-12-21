@@ -86,6 +86,7 @@ data class KeyboardUiState(
     val forgetUndoMessage: String? = null,
     val schemePreparing: String? = null,
     val voiceRecognitionState: RecognitionState = RecognitionState.IDLE,
+    val voiceModelLoading: Boolean = false,
     val voiceRecognizedText: String = "",
     val isSttEnabled: Boolean = true,
     val toolbarButtons: List<String> = ToolbarButton.DEFAULT_VISIBLE.map { it.id },

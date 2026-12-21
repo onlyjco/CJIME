@@ -21,8 +21,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.kingzcheung.xime.speech.RecognitionState
+import com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_DEBOUNCE_MS
+import com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_NOTICE
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
 
 @Composable
@@ -57,6 +62,7 @@ fun VoiceKeyboardLayout(
     rightActive: Boolean = false,
     pluginName: String = "",
     recognitionState: RecognitionState = RecognitionState.IDLE,
+    voiceModelLoading: Boolean = false,
     recognizedText: String = "",
     amplitude: Float = 0f,
     spectrum: FloatArray = FloatArray(16)
@@ -91,10 +97,19 @@ fun VoiceKeyboardLayout(
                 )
             }
             
+            var showModelLoading by remember { mutableStateOf(false) }
+            LaunchedEffect(recognitionState, voiceModelLoading) {
+                if ((recognitionState == RecognitionState.PROCESSING || recognitionState == RecognitionState.LISTENING) && voiceModelLoading) {
+                    kotlinx.coroutines.delay(VOICE_MODEL_LOADING_DEBOUNCE_MS)
+                    showModelLoading = true
+                } else {
+                    showModelLoading = false
+                }
+            }
             val statusText = when (recognitionState) {
                 RecognitionState.IDLE -> "长按空格开始说话"
-                RecognitionState.LISTENING -> "正在聆听..."
-                RecognitionState.PROCESSING -> "正在识别..."
+                RecognitionState.LISTENING -> if (showModelLoading) VOICE_MODEL_LOADING_NOTICE else "正在聆听..."
+                RecognitionState.PROCESSING -> if (showModelLoading) VOICE_MODEL_LOADING_NOTICE else "正在识别..."
                 RecognitionState.ERROR -> "识别出错"
             }
             
