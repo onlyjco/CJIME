@@ -175,7 +175,7 @@ jobs:
               "tag_name": tag,
               "name": f"CJIME {tag}",
               "body": body,
-              "target_commitish": "main",
+              "target_commitish": "master",
               "prerelease": False,
           }))
           PY
@@ -188,7 +188,10 @@ jobs:
           if [ "$HTTP_CODE" = "201" ] || [ "$HTTP_CODE" = "200" ]; then
             RELEASE_ID=$(jq -r '.id // empty' "$RESP")
           else
-            echo "Gitee create release returned HTTP $HTTP_CODE; checking existing tag ${TAG}..."
+            echo "Gitee create release returned HTTP $HTTP_CODE; body:"
+            cat "$RESP"
+            echo ""
+            echo "Checking existing tag ${TAG}..."
             HTTP_CODE=$(curl -sS -o "$RESP" -w "%{http_code}" \
               "${API_BASE}/releases/tags/${TAG}?access_token=${GITEE_TOKEN}")
             if [ "$HTTP_CODE" != "200" ]; then
