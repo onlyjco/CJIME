@@ -29,27 +29,58 @@ data class AppReleaseAsset(
     val mirrors: List<String> = emptyList(),
 )
 
+/** Gitee 列表里筛出的最新 Android 正式版，以及同发行版下 `SHA256SUMS.txt` 的官方校验地址（若有）。 */
+data class GiteeReleaseCandidate(
+    val release: AppRelease,
+    val sha256SumsUrl: String?,
+)
+
 /**
- * 不需要自己的服务器：版本信息直接取 GitHub Releases。
+ * 不需要自己的服务器：优先查国内可达的 Gitee Releases，失败或未同步时降级到 GitHub Releases（REST API → 网页版）。
  * 同一个仓库里还有 Windows 版（windows-日期）和模型（models）的发布，只认 x.y / x.y.z 标签；草稿和预发布不算。
- * 优先走 GitHub REST API；遇到未认证限流（403/429）或接口异常时，自动降级解析 GitHub 网页版发布页与资产列表。
  */
 object AppUpdateCatalog {
     const val RELEASES_API = "https://api.github.com/repos/onlyjco/CJIME/releases?per_page=30"
     const val RELEASES_PAGE = "https://github.com/onlyjco/CJIME/releases"
     const val RELEASES_LATEST_PAGE = "$RELEASES_PAGE/latest"
+    const val GITEE_RELEASES_API = "https://gitee.com/api/v5/repos/onlyjco/cjime/releases?per_page=30&direction=desc"
+    const val GITEE_RELEASES_PAGE = "https://gitee.com/onlyjco/cjime/releases"
+    const val SHA256SUMS_NAME = "SHA256SUMS.txt"
 
-    fun releasesPage(@Suppress("UNUSED_PARAMETER") domestic: Boolean = false): String = RELEASES_PAGE
+    private val GITHUB_REDIRECT_HOSTS = setOf("github.com", "release-assets.githubusercontent.com")
+    private val GITEE_REDIRECT_HOSTS = setOf("gitee.com", "foruda.gitee.com")
+
+    fun releasesPage(domestic: Boolean = false): String = if (domestic) GITEE_RELEASES_PAGE else RELEASES_PAGE
 
     fun releaseTagPage(tag: String): String = "$RELEASES_PAGE/tag/$tag"
+
+    fun giteeReleaseTagPage(tag: String): String = "$GITEE_RELEASES_PAGE/tag/$tag"
 
     fun expandedAssetsUrl(tag: String): String = "$RELEASES_PAGE/expanded_assets/$tag"
 
     fun githubAssetUrl(tag: String, name: String) = "https://github.com/onlyjco/CJIME/releases/download/$tag/$name"
 
-    /** APK 初始下载地址白名单：仅允许本仓库 GitHub Release 的 HTTPS 精确路径。 */
-    fun isValidAssetDownloadUrl(url: String, tag: String, name: String): Boolean =
+    fun giteeAssetUrl(tag: String, name: String) = "$GITEE_RELEASES_PAGE/download/$tag/$name"
+
+    fun isValidGitHubAssetUrl(url: String, tag: String, name: String): Boolean =
         versionOfTag(tag) != null && apkName.matches(name) && url == githubAssetUrl(tag, name)
+
+    fun isValidGiteeAssetUrl(url: String, tag: String, name: String): Boolean =
+        versionOfTag(tag) != null && apkName.matches(name) && url == giteeAssetUrl(tag, name)
+
+    fun isValidGiteeAuxAssetUrl(url: String, tag: String, name: String): Boolean =
+        versionOfTag(tag) != null && name == SHA256SUMS_NAME && url == giteeAssetUrl(tag, name)
+
+    /** APK 初始下载地址白名单：仅允许本仓库 GitHub / Gitee Release 的 HTTPS 精确路径。 */
+    fun isValidAssetDownloadUrl(url: String, tag: String, name: String): Boolean =
+        isValidGitHubAssetUrl(url, tag, name) || isValidGiteeAssetUrl(url, tag, name)
+
+    /** 按初始下载地址隔离允许跳转的域名，防止跨源重定向。 */
+    fun allowedAssetRedirectHosts(initialUrl: String, tag: String, name: String): Set<String> = when {
+        isValidGitHubAssetUrl(initialUrl, tag, name) -> GITHUB_REDIRECT_HOSTS
+        isValidGiteeAssetUrl(initialUrl, tag, name) || isValidGiteeAuxAssetUrl(initialUrl, tag, name) -> GITEE_REDIRECT_HOSTS
+        else -> emptySet()
+    }
 
     /**
      * F-Droid 和用它仓库的客户端。从这些商店装的包由商店推送更新：F-Droid 收录规则不许应用绕过商店自己下载安装新版，
@@ -98,7 +129,8 @@ object AppUpdateCatalog {
                 if ((match.groupValues[1] == "-full") != full) return@mapNotNull null
                 val url = "https://github.com${hrefMatch.groupValues[1]}"
                 val sha = sha256Pattern.find(chunk)?.groupValues?.get(1)?.lowercase()
-                match.groupValues[2] to AppReleaseAsset(name, url, 0L, sha)
+                val mirrors = if (sha != null) listOf(giteeAssetUrl(tag, name)) else emptyList()
+                match.groupValues[2] to AppReleaseAsset(name, url, 0L, sha, mirrors)
             }
         val chosen = (abis + "universal").firstNotNullOfOrNull { abi -> assets.firstOrNull { it.first == abi }?.second }
         return AppRelease(version, tag, releaseTagPage(tag), chosen)
@@ -131,6 +163,54 @@ object AppUpdateCatalog {
             .maxWithOrNull { a, b -> compareVersions(a.version, b.version) }
     }
 
+    /** Gitee 发布列表里版本号最大的 Android 正式版（不含源码 zip/tar）；sha256 另从同版本 `SHA256SUMS.txt` 拉取核对。 */
+    fun latestGitee(releasesJson: String, full: Boolean, abis: List<String>): GiteeReleaseCandidate? {
+        val releases = runCatching { json.parseToJsonElement(releasesJson) as? JsonArray }.getOrNull() ?: return null
+        return releases.mapNotNull { (it as? JsonObject)?.let { release -> parseGiteeRelease(release, full, abis) } }
+            .maxWithOrNull { a, b -> compareVersions(a.release.version, b.release.version) }
+    }
+
+    private fun parseGiteeRelease(release: JsonObject, full: Boolean, abis: List<String>): GiteeReleaseCandidate? {
+        if (release.flag("draft") || release.flag("prerelease")) return null
+        val tag = release.text("tag_name") ?: return null
+        val version = androidTag.find(tag)?.groupValues?.get(1) ?: return null
+        val rawAssets = runCatching { release["assets"]?.jsonArray }.getOrNull().orEmpty()
+            .mapNotNull { it as? JsonObject }
+        var sha256SumsUrl: String? = null
+        val apkAssets = rawAssets.mapNotNull { asset ->
+            val name = asset.text("name") ?: return@mapNotNull null
+            val url = asset.text("browser_download_url") ?: return@mapNotNull null
+            if (name == SHA256SUMS_NAME && isValidGiteeAuxAssetUrl(url, tag, name)) {
+                sha256SumsUrl = url
+                return@mapNotNull null
+            }
+            val match = apkName.find(name) ?: return@mapNotNull null
+            if ((match.groupValues[1] == "-full") != full) return@mapNotNull null
+            if (!isValidGiteeAssetUrl(url, tag, name)) return@mapNotNull null
+            match.groupValues[2] to AppReleaseAsset(name, url, 0L, sha256 = null)
+        }
+        val chosen = (abis + "universal").firstNotNullOfOrNull { abi -> apkAssets.firstOrNull { it.first == abi }?.second }
+        val notes = release.text("body").orEmpty().trim()
+        return GiteeReleaseCandidate(
+            release = AppRelease(version, tag, giteeReleaseTagPage(tag), chosen, notes),
+            sha256SumsUrl = sha256SumsUrl,
+        )
+    }
+
+    /** 解析标准 `sha256sum` 输出（`<64hex>  <文件名>` 或 `<64hex> *<文件名>`）。 */
+    fun parseSha256Sums(content: String): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        val linePattern = Regex("""^([0-9a-fA-F]{64})\s+\*?(\S+)\s*$""")
+        content.lineSequence().forEach { raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) return@forEach
+            val match = linePattern.matchEntire(line) ?: return@forEach
+            val fileName = match.groupValues[2].substringAfterLast('/').substringAfterLast('\\')
+            out[fileName] = match.groupValues[1].lowercase()
+        }
+        return out
+    }
+
     private fun parseRelease(release: JsonObject, full: Boolean, abis: List<String>): AppRelease? {
         if (release.flag("draft") || release.flag("prerelease")) return null
         val tag = release.text("tag_name") ?: return null
@@ -143,10 +223,11 @@ object AppUpdateCatalog {
                 val match = apkName.find(name) ?: return@mapNotNull null
                 if ((match.groupValues[1] == "-full") != full) return@mapNotNull null
                 val url = asset.text("browser_download_url")
-                    ?.takeIf { isValidAssetDownloadUrl(it, tag, name) }
+                    ?.takeIf { isValidGitHubAssetUrl(it, tag, name) }
                     ?: return@mapNotNull null
                 val sha = asset.text("digest")?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase()
-                match.groupValues[2] to AppReleaseAsset(name, url, asset.number("size") ?: 0L, sha)
+                val mirrors = if (sha != null) listOf(giteeAssetUrl(tag, name)) else emptyList()
+                match.groupValues[2] to AppReleaseAsset(name, url, asset.number("size") ?: 0L, sha, mirrors)
             }
         val chosen = (abis + "universal").firstNotNullOfOrNull { abi -> assets.firstOrNull { it.first == abi }?.second }
         val notes = release.text("body").orEmpty().trim()

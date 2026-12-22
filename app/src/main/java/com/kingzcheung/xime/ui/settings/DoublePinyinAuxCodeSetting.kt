@@ -364,7 +364,7 @@ internal fun DoublePinyinAuxCodeSetting(
         SettingsToggleItem(
             icon = Icons.Outlined.Tune,
             title = "双拼直接辅助",
-            subtitle = "双拼免按「辅」键，在字音后直接接 1～2 码形码句中连打消歧（26 键、14 键、合并键及导入码表均支持）",
+            subtitle = "双拼免按「辅」键，在字音后直接接 1～2 码形码句中连打消歧（26 键、14 键、合并键及导入码表均支持）；关闭后仍可点「辅」键手动筛选",
             checked = keyboardPrefs.doublePinyinDirectAux,
             onCheckedChange = { enabled ->
                 KeyboardInputPreferences.update(appContext) { copy(doublePinyinDirectAux = enabled) }

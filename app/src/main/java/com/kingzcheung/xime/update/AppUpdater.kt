@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit
 sealed interface AppUpdateState {
     data object Idle : AppUpdateState
     data object Checking : AppUpdateState
-    /** [latest] 是 GitHub 上最新的正式版；没有任何正式版时为 null。 */
+    /** [latest] 是更新源上最新的正式版；没有任何正式版时为 null。 */
     data class UpToDate(val latest: String?) : AppUpdateState
     data class Available(val release: AppRelease) : AppUpdateState
     data class Downloading(val release: AppRelease, val downloaded: Long, val total: Long) : AppUpdateState
@@ -44,7 +44,8 @@ sealed interface AppUpdateState {
 }
 
 /**
- * 应用内检查更新：查 GitHub Releases（优先 REST API，遇限流或接口异常自动降级到 GitHub 网页版发布页），下载同版本类型（轻量版 / 完整版）的安装包，核对哈希和签名后交给系统安装程序。
+ * 应用内检查更新：优先查国内可达的 Gitee Releases，失败或暂未同步时降级到 GitHub Releases（REST API → 网页版），
+ * 下载同版本类型（轻量版 / 完整版）的安装包，核对 SHA-256 与签名后交给系统安装程序。
  * Android 不允许普通应用静默安装，每次都由用户在系统界面里点「安装」。自动检查默认打开（只查不下载），手动关过的保持关。
  */
 object AppUpdater {
@@ -120,13 +121,15 @@ object AppUpdater {
                 }
                 val name = assetObj.optString("name")
                 val url = assetObj.optString("url")
-                if (name.isNotBlank() && AppUpdateCatalog.isValidAssetDownloadUrl(url, tag, name)) {
+                val sha256 = assetObj.optString("sha256").takeIf { it.isNotBlank() }
+                val giteeWithoutSha = AppUpdateCatalog.isValidGiteeAssetUrl(url, tag, name) && sha256 == null
+                if (name.isNotBlank() && AppUpdateCatalog.isValidAssetDownloadUrl(url, tag, name) && !giteeWithoutSha) {
                     AppReleaseAsset(
                         name = name,
                         url = url,
                         sizeBytes = assetObj.optLong("sizeBytes", 0L),
-                        sha256 = assetObj.optString("sha256").takeIf { it.isNotBlank() },
-                        // 旧缓存不再信任第三方镜像地址，统一只认本仓库 GitHub Release 下载链接。
+                        sha256 = sha256,
+                        // 旧缓存不再信任第三方镜像地址，仅保留本仓库官方 GitHub / Gitee 下载链接。
                         mirrors = mirrors.filter { AppUpdateCatalog.isValidAssetDownloadUrl(it, tag, name) },
                     )
                 } else null
@@ -177,29 +180,32 @@ object AppUpdater {
         .followRedirects(true)
         .build()
 
-    // APK 下载单独关闭自动跳转，逐跳校验 HTTPS 与 GitHub 官方资产域名。
+    // 检查更新元数据用更短超时，主源不通时快速切换备用源。
+    private val metadataClient = client.newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    // APK 与校验文件下载单独关闭自动跳转，逐跳校验 HTTPS 与同源官方域名。
     private val assetClient = client.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
 
-    private val allowedAssetRedirectHosts = setOf(
-        "github.com",
-        "release-assets.githubusercontent.com",
-    )
-
     private fun executeAssetRequest(
         initialUrl: String,
         tag: String,
         name: String,
+        httpClient: OkHttpClient = assetClient,
         buildRequest: (okhttp3.HttpUrl) -> Request,
     ): Response {
-        if (!AppUpdateCatalog.isValidAssetDownloadUrl(initialUrl, tag, name)) {
+        val allowedHosts = AppUpdateCatalog.allowedAssetRedirectHosts(initialUrl, tag, name)
+        if (allowedHosts.isEmpty()) {
             throw IOException("拒绝从非官方地址下载安装包")
         }
         var currentUrl = initialUrl.toHttpUrlOrNull() ?: throw IOException("下载地址无效")
         repeat(6) { hop ->
-            val response = assetClient.newCall(buildRequest(currentUrl)).execute()
+            val response = httpClient.newCall(buildRequest(currentUrl)).execute()
             if (response.code !in setOf(301, 302, 303, 307, 308)) return response
             val location = response.header("Location")
             response.close()
@@ -209,7 +215,7 @@ object AppUpdater {
                 nextUrl.port == 443 &&
                 nextUrl.username.isEmpty() &&
                 nextUrl.password.isEmpty() &&
-                nextUrl.host.lowercase() in allowedAssetRedirectHosts
+                nextUrl.host.lowercase() in allowedHosts
             if (!validRedirect) throw IOException("拒绝跳转到非官方下载域名")
             currentUrl = nextUrl
         }
@@ -322,22 +328,97 @@ object AppUpdater {
         }
     }
 
-    /** 检查 onlyjco/CJIME GitHub Releases 最新正式版：优先 REST API，遇限流或失败时自动降级到网页版发布页。 */
+    /**
+     * 检查最新正式版：国内环境优先 Gitee Releases API（含强制 SHA256SUMS.txt 校验），
+     * Gitee 异常、为空或缺少校验文件时自动降级到 GitHub Releases（REST API → 网页版）。
+     */
     private fun fetchLatest(): AppRelease? {
-        val latest = try {
-            fetchFromGitHubApi()
-        } catch (apiError: Exception) {
-            if (apiError is CancellationException) throw apiError
-            FileLogger.w(TAG, "GitHub API 查询失败（${apiError.message}），尝试网页版兜底")
-            try {
-                fetchFromGitHubWeb()
-            } catch (webError: Exception) {
-                if (webError is CancellationException) throw webError
-                FileLogger.w(TAG, "GitHub 网页版兜底查询也失败：${webError.message}")
-                throw webError
+        var giteeError: Exception? = null
+        var unverifiedGiteeFallback: AppRelease? = null
+        try {
+            val gitee = fetchFromGiteeApi()
+            if (gitee != null) {
+                val release = gitee.release
+                if (privateBuild) return release.copy(asset = null)
+                val asset = release.asset
+                if (asset == null || !AppUpdateCatalog.isNewer(release.version, BuildConfig.VERSION_NAME)) {
+                    return release
+                }
+                val sha = gitee.sha256SumsUrl?.let { fetchSha256FromGitee(release.tag, it, asset.name) }
+                if (sha != null) {
+                    val exactSize = fetchAssetContentLength(release.tag, asset.name, asset.url)
+                    return release.copy(
+                        asset = asset.copy(
+                            sizeBytes = exactSize.takeIf { it > 0L } ?: asset.sizeBytes,
+                            sha256 = sha,
+                            mirrors = listOf(AppUpdateCatalog.githubAssetUrl(release.tag, asset.name)),
+                        ),
+                    )
+                }
+                FileLogger.w(TAG, "Gitee ${release.tag} 缺少 ${AppUpdateCatalog.SHA256SUMS_NAME} 校验信息，尝试 GitHub 兜底")
+                unverifiedGiteeFallback = release.copy(asset = null)
             }
-        } ?: return null
-        return if (privateBuild) latest.copy(asset = null) else latest
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            giteeError = e
+            FileLogger.w(TAG, "Gitee API 查询失败（${e.message}），尝试 GitHub 兜底")
+        }
+
+        val github = try {
+            fetchFromGitHub()
+        } catch (ghError: Exception) {
+            if (ghError is CancellationException) throw ghError
+            if (unverifiedGiteeFallback != null) return unverifiedGiteeFallback
+            throw giteeError ?: ghError
+        }
+        val chosen = github ?: unverifiedGiteeFallback ?: return null
+        return if (privateBuild) chosen.copy(asset = null) else chosen
+    }
+
+    private fun fetchFromGiteeApi(): GiteeReleaseCandidate? {
+        val builder = Request.Builder()
+            .url(AppUpdateCatalog.GITEE_RELEASES_API)
+            .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
+            .header("Accept", "application/json")
+        metadataClient.newCall(builder.build()).execute().use { response ->
+            if (response.code == 403 || response.code == 429) throw IOException("rate-limited")
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            return AppUpdateCatalog.latestGitee(response.body.string(), BuildConfig.BUNDLED_MODELS, Build.SUPPORTED_ABIS.toList())
+        }
+    }
+
+    private fun fetchSha256FromGitee(tag: String, url: String, apkName: String): String? = runCatching {
+        val shortClient = assetClient.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+        executeAssetRequest(url, tag, AppUpdateCatalog.SHA256SUMS_NAME, httpClient = shortClient) { target ->
+            Request.Builder()
+                .url(target)
+                .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
+                .build()
+        }.use { response ->
+            if (!response.isSuccessful) return@runCatching null
+            val bytes = response.body.source().let { src ->
+                src.request(65_536L)
+                src.buffer.readByteArray(src.buffer.size.coerceAtMost(65_536L))
+            }
+            AppUpdateCatalog.parseSha256Sums(bytes.toString(Charsets.UTF_8))[apkName]
+        }
+    }.getOrNull()
+
+    private fun fetchFromGitHub(): AppRelease? = try {
+        fetchFromGitHubApi()
+    } catch (apiError: Exception) {
+        if (apiError is CancellationException) throw apiError
+        FileLogger.w(TAG, "GitHub API 查询失败（${apiError.message}），尝试网页版兜底")
+        try {
+            fetchFromGitHubWeb()
+        } catch (webError: Exception) {
+            if (webError is CancellationException) throw webError
+            FileLogger.w(TAG, "GitHub 网页版兜底查询也失败：${webError.message}")
+            throw webError
+        }
     }
 
     private fun fetchFromGitHubApi(): AppRelease? {
@@ -346,7 +427,7 @@ object AppUpdater {
             .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
-        client.newCall(builder.build()).execute().use { response ->
+        metadataClient.newCall(builder.build()).execute().use { response ->
             if (response.code == 403 || response.code == 429) throw IOException("rate-limited")
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             return AppUpdateCatalog.latest(response.body.string(), BuildConfig.BUNDLED_MODELS, Build.SUPPORTED_ABIS.toList())
@@ -361,7 +442,7 @@ object AppUpdater {
             .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
             .header("Accept", "text/html")
             .build()
-        val html = client.newCall(assetsReq).execute().use { response ->
+        val html = metadataClient.newCall(assetsReq).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             response.body.string()
         }
@@ -384,7 +465,7 @@ object AppUpdater {
             .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
             .header("Accept", "text/html")
             .build()
-        client.newCall(req).execute().use { response ->
+        metadataClient.newCall(req).execute().use { response ->
             if (!response.isSuccessful) ""
             else AppUpdateCatalog.extractReleaseNotesFromHtml(response.body.string())
         }
@@ -396,7 +477,7 @@ object AppUpdater {
             .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
             .header("Accept", "text/html")
             .build()
-        val redirectedTag = client.newCall(latestReq).execute().use { response ->
+        val redirectedTag = metadataClient.newCall(latestReq).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             val finalUrl = response.request.url.toString()
             AppUpdateCatalog.tagFromReleaseUrl(finalUrl)?.takeIf { AppUpdateCatalog.versionOfTag(it) != null }
@@ -408,7 +489,7 @@ object AppUpdater {
             .header("User-Agent", "CJIME/${BuildConfig.VERSION_NAME}")
             .header("Accept", "text/html")
             .build()
-        val listHtml = client.newCall(listReq).execute().use { response ->
+        val listHtml = metadataClient.newCall(listReq).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             response.body.string()
         }
@@ -416,7 +497,11 @@ object AppUpdater {
     }
 
     private fun fetchAssetContentLength(tag: String, name: String, url: String): Long = runCatching {
-        executeAssetRequest(url, tag, name) { target ->
+        val shortClient = assetClient.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+        executeAssetRequest(url, tag, name, httpClient = shortClient) { target ->
             Request.Builder()
                 .url(target)
                 .head()
@@ -610,8 +695,8 @@ object AppUpdater {
         return when {
             chain.any { it is java.net.UnknownHostException || it is java.net.ConnectException ||
                 it is java.net.SocketTimeoutException || it is javax.net.ssl.SSLException } ->
-                "连不上 GitHub，请检查网络后重试，或点上面的「查看最新版本」在浏览器里下载"
-            "rate-limited" in text -> "GitHub 暂时限制了查询次数，过一会儿再试"
+                "连不上 Gitee 或 GitHub，请检查网络后重试，或在发布页下载"
+            "rate-limited" in text -> "更新服务器暂时限制了查询次数，过一会儿再试"
             "ENOSPC" in text || "No space left" in text -> "存储空间不够，清理一些空间后重试"
             "校验失败" in text || "不完整" in text -> "下载的安装包不完整，请重试"
             else -> "失败：${chain.firstNotNullOfOrNull { it.message } ?: "未知原因"}"

@@ -1478,9 +1478,9 @@ private fun KeyboardFunctionTabBody(
                 }
                 StudioSwitchRow(
                     title = "键盘面板滑动光标",
-                    subtitle = "在键盘按键区直接左右滑动移动光标；与「滑行输入」互斥；与「按键区笔画筛选」同开时，有中文候选优先筛选，无候选时移动光标",
+                    subtitle = "在键盘按键区直接左右滑动移动光标；与「滑行输入」互斥；与「按键区笔画筛选」同开时，有中文候选优先筛选，无候选时移动光标；在九键按键上优先「拂动选字母」",
                     checked = keyboardCursorOn,
-                    subtitleJumps = listOf("滑行输入", "按键区笔画筛选"),
+                    subtitleJumps = listOf("滑行输入", "按键区笔画筛选", "拂动选字母"),
                 ) { enabled ->
                     applyGestureToggle { com.kingzcheung.xime.ui.keyboard.InputGestureConflicts.setKeyboardSwipeCursor(it, enabled) }
                 }

@@ -2062,10 +2062,8 @@ fun SwipeableIconKeyButton(
         contentAlignment = Alignment.Center
     ) {
         val contentScale = keyContentScale(maxWidth.value, maxHeight.value)
-        val hintSize = 10f * adaptiveHintScale(contentScale) * (customStyle.activeTypography().keySubTextScale ?: 1f)
-        val renderedIconSize = keyIconSizeDp(maxWidth.value, maxHeight.value, iconSize.value).dp
-        val hintOffset = KeyboardKeyMetrics.hintOffsetDp(maxHeight.value, hintSize, density.fontScale, contentScale).dp
-        val hintFits = KeyboardKeyMetrics.hintClearsIcon(hintOffset.value, hintSize, density.fontScale, renderedIconSize.value)
+        val preferredHintSize = 10f * adaptiveHintScale(contentScale) * (customStyle.activeTypography().keySubTextScale ?: 1f)
+        val preferredIconSize = keyIconSizeDp(maxWidth.value, maxHeight.value, iconSize.value)
         Box(Modifier.fillMaxSize().graphicsLayer {
             alpha = 1f - (flickPreview?.progress ?: 0f)
         }, contentAlignment = Alignment.Center) {
@@ -2077,6 +2075,40 @@ fun SwipeableIconKeyButton(
         val topDefaultHint = if (useCustomDeleteSwipe) deleteTopAction.keyCapHint else swipeText
         val bottomDefaultHint = if (useCustomDeleteSwipe) deleteBottomAction.keyCapHint else null
         val activeCtrlFace = ctrlFaceLabel?.takeIf { it.isNotBlank() }
+        // 先算最终要显示的提示字，只有确实要画提示字时才触发自适应缩小，不改变纯图标键的默认尺寸。
+        val topHintText = if (isDeleteActionKey) {
+            if (!showIcon || hideDeleteLabel) null
+            else deleteCustomLabel ?: topDefaultHint?.takeIf { !hideHintWithFunctionKeys || !inputPrefsNow.hideFunctionKeyHints }
+        } else {
+            swipeText?.takeIf { !hideHintWithFunctionKeys || !inputPrefsNow.hideFunctionKeyHints }
+        }
+        val bottomHintText = if (isDeleteActionKey) {
+            if (showIcon && !hideDeleteLabel && !inputPrefsNow.hideFunctionKeyHints) bottomDefaultHint else null
+        } else {
+            swipeBottomText?.takeIf { !inputPrefsNow.hideFunctionKeyHints }
+        }
+        val hasVisibleHint = activeCtrlFace == null && honeycombEdge == null && showIcon &&
+            (!topHintText.isNullOrEmpty() || !bottomHintText.isNullOrEmpty())
+        val hintLayout = if (hasVisibleHint) {
+            KeyboardKeyMetrics.fitIconKeyHints(
+                heightDp = this@BoxWithConstraints.maxHeight.value,
+                preferredHintSp = preferredHintSize,
+                preferredIconDp = preferredIconSize,
+                fontScale = density.fontScale,
+                contentScale = contentScale,
+            )
+        } else {
+            KeyboardKeyMetrics.IconKeyHintLayout(
+                hintSizeSp = preferredHintSize,
+                iconSizeDp = preferredIconSize,
+                hintOffsetDp = KeyboardKeyMetrics.hintOffsetDp(this@BoxWithConstraints.maxHeight.value, preferredHintSize, density.fontScale, contentScale),
+                fits = false,
+            )
+        }
+        val hintSize = hintLayout.hintSizeSp
+        val renderedIconSize = hintLayout.iconSizeDp.dp
+        val hintOffset = hintLayout.hintOffsetDp.dp
+        val hintFits = hintLayout.fits
         if (activeCtrlFace != null) {
             val ctrlSp = minOf(
                 keyLabelSizeSp(
@@ -2152,18 +2184,7 @@ fun SwipeableIconKeyButton(
         // the icon; the swipe still works.
         // 「功能键不显示提示字」只藏这行字，滑动和滑动时的预览照旧（GitHub #60）。
         // 删除键启用图标时，上方提示字支持自定义文字（输空格隐藏），下方同步显示下方滑动动作文字。
-        val topHintText = if (isDeleteActionKey) {
-            if (!showIcon || hideDeleteLabel) null
-            else deleteCustomLabel ?: topDefaultHint?.takeIf { !hideHintWithFunctionKeys || !inputPrefsNow.hideFunctionKeyHints }
-        } else {
-            swipeText?.takeIf { !hideHintWithFunctionKeys || !inputPrefsNow.hideFunctionKeyHints }
-        }
-        val bottomHintText = if (isDeleteActionKey) {
-            if (showIcon && !hideDeleteLabel && !inputPrefsNow.hideFunctionKeyHints) bottomDefaultHint else null
-        } else {
-            swipeBottomText?.takeIf { !inputPrefsNow.hideFunctionKeyHints }
-        }
-        if (activeCtrlFace == null && honeycombEdge == null && hintFits && (!topHintText.isNullOrEmpty() || !bottomHintText.isNullOrEmpty())) {
+        if (hasVisibleHint && hintFits) {
             val iconCornerOpacity = inputPrefsNow.cornerHintOpacity
             val iconSubColor = customStyle.paletteFor(customStyleDark).keySubTextArgb?.let {
                 val c = Color(it)
@@ -2205,7 +2226,7 @@ fun SwipeableIconKeyButton(
         flickPreview?.let {
             val labelSize = keyLabelSizeSp(it.text, KeyboardKeyMetrics.LabelSize.value,
                 maxWidth.value, maxHeight.value, density.fontScale)
-            KeyFlickLabel(it, feedbackColors.foreground, maxWidth.value, maxHeight.value, hintSize, labelSize)
+            KeyFlickLabel(it, feedbackColors.foreground, maxWidth.value, maxHeight.value, preferredHintSize, labelSize)
         }
     }
 }

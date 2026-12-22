@@ -31,6 +31,7 @@ class AppUpdateCatalogTest {
         assertEquals("CJIME-V1.1-arm64-v8a.apk", latest.asset!!.name)
         assertEquals(121031364L, latest.asset!!.sizeBytes)
         assertEquals("abcdef", latest.asset!!.sha256)
+        assertEquals(listOf("https://gitee.com/onlyjco/cjime/releases/download/V1.1/CJIME-V1.1-arm64-v8a.apk"), latest.asset!!.mirrors)
         assertEquals("https://github.com/onlyjco/CJIME/releases/tag/V1.1", latest.pageUrl)
     }
 
@@ -62,7 +63,9 @@ class AppUpdateCatalogTest {
     @Test
     fun missingDigestStillOffersTheApk() {
         val list = "[" + release("1.16.1", asset("CJIME-1.16.1-arm64-v8a.apk", digest = null, tag = "1.16.1")) + "]"
-        assertNull(AppUpdateCatalog.latest(list, false, listOf("arm64-v8a"))!!.asset!!.sha256)
+        val asset = AppUpdateCatalog.latest(list, false, listOf("arm64-v8a"))!!.asset!!
+        assertNull(asset.sha256)
+        assertTrue(asset.mirrors.isEmpty())
     }
 
     @Test
@@ -76,6 +79,21 @@ class AppUpdateCatalogTest {
         val withQuery = "https://github.com/onlyjco/CJIME/releases/download/V1.9/CJIME-V1.9-arm64-v8a.apk?foo=bar"
         assertFalse(AppUpdateCatalog.isValidAssetDownloadUrl(withQuery, "V1.9", "CJIME-V1.9-arm64-v8a.apk"))
         assertTrue(AppUpdateCatalog.isValidAssetDownloadUrl("https://github.com/onlyjco/CJIME/releases/download/V1.9/CJIME-V1.9-arm64-v8a.apk", "V1.9", "CJIME-V1.9-arm64-v8a.apk"))
+        assertTrue(AppUpdateCatalog.isValidAssetDownloadUrl("https://gitee.com/onlyjco/cjime/releases/download/V1.9/CJIME-V1.9-arm64-v8a.apk", "V1.9", "CJIME-V1.9-arm64-v8a.apk"))
+        assertFalse(AppUpdateCatalog.isValidAssetDownloadUrl("https://gitee.com/onlyjco/cjime/releases/download/V1.9/CJIME-V1.9-arm64-v8a.apk?foo=bar", "V1.9", "CJIME-V1.9-arm64-v8a.apk"))
+        assertEquals(
+            setOf("github.com", "release-assets.githubusercontent.com"),
+            AppUpdateCatalog.allowedAssetRedirectHosts("https://github.com/onlyjco/CJIME/releases/download/V1.9/CJIME-V1.9-arm64-v8a.apk", "V1.9", "CJIME-V1.9-arm64-v8a.apk"),
+        )
+        assertEquals(
+            setOf("gitee.com", "foruda.gitee.com"),
+            AppUpdateCatalog.allowedAssetRedirectHosts("https://gitee.com/onlyjco/cjime/releases/download/V1.9/CJIME-V1.9-arm64-v8a.apk", "V1.9", "CJIME-V1.9-arm64-v8a.apk"),
+        )
+        assertEquals(
+            setOf("gitee.com", "foruda.gitee.com"),
+            AppUpdateCatalog.allowedAssetRedirectHosts("https://gitee.com/onlyjco/cjime/releases/download/V1.9/SHA256SUMS.txt", "V1.9", "SHA256SUMS.txt"),
+        )
+        assertTrue(AppUpdateCatalog.allowedAssetRedirectHosts("https://evil.example/a.apk", "V1.9", "CJIME-V1.9-arm64-v8a.apk").isEmpty())
     }
 
     @Test
@@ -102,9 +120,63 @@ class AppUpdateCatalogTest {
     }
 
     @Test
-    fun alwaysOpensGitHubReleases() {
-        assertEquals(AppUpdateCatalog.RELEASES_PAGE, AppUpdateCatalog.releasesPage(domestic = true))
+    fun opensGiteeForDomesticAndGitHubOtherwise() {
+        assertEquals(AppUpdateCatalog.GITEE_RELEASES_PAGE, AppUpdateCatalog.releasesPage(domestic = true))
         assertEquals(AppUpdateCatalog.RELEASES_PAGE, AppUpdateCatalog.releasesPage(domestic = false))
+    }
+
+    @Test
+    fun parsesGiteeReleasesAndSha256Sums() {
+        val giteeJson = """
+            [
+              {
+                "tag_name": "CJIME",
+                "prerelease": false,
+                "body": "测试发行版",
+                "assets": [
+                  {"browser_download_url":"https://gitee.com/onlyjco/cjime/releases/download/CJIME/CJIME-V2.3.8-arm64-v8a.apk","name":"CJIME-V2.3.8-arm64-v8a.apk"}
+                ]
+              },
+              {
+                "tag_name": "V2.4.0",
+                "prerelease": true,
+                "body": "预发布",
+                "assets": []
+              },
+              {
+                "tag_name": "V2.3.9",
+                "prerelease": false,
+                "body": "正式版更新说明",
+                "assets": [
+                  {"browser_download_url":"https://gitee.com/onlyjco/cjime/releases/download/V2.3.9/CJIME-V2.3.9-arm64-v8a.apk","name":"CJIME-V2.3.9-arm64-v8a.apk"},
+                  {"browser_download_url":"https://gitee.com/onlyjco/cjime/releases/download/V2.3.9/SHA256SUMS.txt","name":"SHA256SUMS.txt"},
+                  {"browser_download_url":"https://gitee.com/onlyjco/cjime/archive/refs/tags/V2.3.9.zip","name":"V2.3.9.zip"}
+                ]
+              }
+            ]
+        """.trimIndent()
+        val candidate = AppUpdateCatalog.latestGitee(giteeJson, full = false, abis = listOf("arm64-v8a"))!!
+        assertEquals("2.3.9", candidate.release.version)
+        assertEquals("V2.3.9", candidate.release.tag)
+        assertEquals("https://gitee.com/onlyjco/cjime/releases/tag/V2.3.9", candidate.release.pageUrl)
+        assertEquals("CJIME-V2.3.9-arm64-v8a.apk", candidate.release.asset!!.name)
+        assertEquals("https://gitee.com/onlyjco/cjime/releases/download/V2.3.9/CJIME-V2.3.9-arm64-v8a.apk", candidate.release.asset!!.url)
+        assertEquals("https://gitee.com/onlyjco/cjime/releases/download/V2.3.9/SHA256SUMS.txt", candidate.sha256SumsUrl)
+        assertEquals("正式版更新说明", candidate.release.releaseNotes)
+
+        val shaA = "1bd635620e90118fafdc87a87d53338de0cd576707327d29095bf45c2d7de41f"
+        val shaB = "a6d75e11a57365b87741473319b6bf86bff57d8dd4412faadcb7c892e6f72010"
+        val sums = AppUpdateCatalog.parseSha256Sums(
+            """
+            # comment
+            $shaA  CJIME-V2.3.9-arm64-v8a.apk
+            ${shaB.uppercase()} *./CJIME-V2.3.9-full-arm64-v8a.apk
+            invalid line
+            """.trimIndent()
+        )
+        assertEquals(shaA, sums["CJIME-V2.3.9-arm64-v8a.apk"])
+        assertEquals(shaB, sums["CJIME-V2.3.9-full-arm64-v8a.apk"])
+        assertEquals(2, sums.size)
     }
 
     @Test
@@ -152,6 +224,7 @@ class AppUpdateCatalogTest {
         assertEquals("CJIME-V1.4-arm64-v8a.apk", lite.asset!!.name)
         assertEquals("https://github.com/onlyjco/CJIME/releases/download/V1.4/CJIME-V1.4-arm64-v8a.apk", lite.asset!!.url)
         assertEquals(sha, lite.asset!!.sha256)
+        assertEquals(listOf("https://gitee.com/onlyjco/cjime/releases/download/V1.4/CJIME-V1.4-arm64-v8a.apk"), lite.asset!!.mirrors)
 
         val full = AppUpdateCatalog.parseExpandedAssets("V1.4", expandedHtml, full = true, abis = listOf("arm64-v8a"))!!
         assertEquals("CJIME-V1.4-full-arm64-v8a.apk", full.asset!!.name)

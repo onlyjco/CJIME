@@ -112,6 +112,55 @@ internal object KeyboardKeyMetrics {
      */
     fun hintClearsIcon(hintCenterAboveDp: Float, hintSizeSp: Float, fontScale: Float, iconDp: Float): Boolean =
         hintCenterAboveDp - hintSizeSp * fontScale / 2f >= iconDp * 0.375f + 1f
+
+    data class IconKeyHintLayout(
+        val hintSizeSp: Float,
+        val iconSizeDp: Float,
+        val hintOffsetDp: Float,
+        val fits: Boolean,
+    )
+
+    /**
+     * 图标功能键（删除「清空/撤回」、回车「发送」等）提示字自适应排版：
+     * 默认放得下时保持原值不变；放不下（如多排快捷栏压矮键高、放大角标字号或系统字号）时，
+     * 依次放开贴边偏移、温和缩小提示字号、微收图标尺寸（底线 7sp / 16dp），始终守住与图标 1dp 间距；
+     * 仅极端矮键连底线都压图标时才隐藏文字并恢复原图标尺寸。
+     */
+    fun fitIconKeyHints(
+        heightDp: Float,
+        preferredHintSp: Float,
+        preferredIconDp: Float,
+        fontScale: Float,
+        contentScale: Float,
+        minHintSp: Float = 7f,
+        minIconDp: Float = 16f,
+    ): IconKeyHintLayout {
+        val fs = fontScale.coerceAtLeast(0.1f)
+        val defaultOffset = hintOffsetDp(heightDp, preferredHintSp, fs, contentScale)
+        if (hintClearsIcon(defaultOffset, preferredHintSp, fs, preferredIconDp)) {
+            return IconKeyHintLayout(preferredHintSp, preferredIconDp, defaultOffset, fits = true)
+        }
+        fun maxEdgeOffset(hintSp: Float): Float = ((heightDp - hintSp * fs * 1.2f) / 2f - 1f).coerceAtLeast(0f)
+        val expandedOffset = maxEdgeOffset(preferredHintSp)
+        if (hintClearsIcon(expandedOffset, preferredHintSp, fs, preferredIconDp)) {
+            return IconKeyHintLayout(preferredHintSp, preferredIconDp, expandedOffset, fits = true)
+        }
+        val hintFloor = minOf(preferredHintSp, minHintSp)
+        val iconFloor = minOf(preferredIconDp, minIconDp)
+        // 由 (h - 1.2*s*fs)/2 - 1 - 0.5*s*fs >= icon*0.375 + 1 解得 s 的上限；留 0.02sp 浮点余量。
+        fun tryWithIcon(iconDp: Float): IconKeyHintLayout? {
+            val available = (heightDp / 2f - 1f) - (iconDp * 0.375f + 1f)
+            val candidateSp = (available / (1.1f * fs) - 0.02f).coerceAtMost(preferredHintSp)
+            if (candidateSp < hintFloor) return null
+            val offset = maxEdgeOffset(candidateSp)
+            return if (hintClearsIcon(offset, candidateSp, fs, iconDp)) {
+                IconKeyHintLayout(candidateSp, iconDp, offset, fits = true)
+            } else null
+        }
+        tryWithIcon(preferredIconDp)?.let { return it }
+        tryWithIcon(iconFloor)?.let { return it }
+        return IconKeyHintLayout(preferredHintSp, preferredIconDp, defaultOffset, fits = false)
+    }
 }
 
 /** Grid siblings share one scale; sub-pixel cell allocation must not change their font size. */
