@@ -22,7 +22,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -69,6 +68,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -91,8 +91,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -108,6 +111,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.settings.CandidateCommentContent
@@ -1375,9 +1379,6 @@ internal fun QwertyStudioTab(
             }
             "空格右侧句号键" in keys || "隐藏「。」句号键" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.PERIOD.name; keySubTab = 0
-            }
-            "对齐数字与符号键盘" in keys || "切换键盘保持对齐" in keys -> {
-                selectedLetter = null; selectedFn = KeyFunctionTarget.ENTER.name; keySubTab = 1
             }
             "第二排两侧留白" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name; keySubTab = 0
@@ -6752,6 +6753,7 @@ internal fun StudioSliderRow(
     steps: Int,
     searchAliases: List<String> = emptyList(),
     enabled: Boolean = true,
+    onReset: (() -> Unit)? = null,
     onValueChange: (Float) -> Unit,
 ) {
     val anchorMod = (listOf(title) + searchAliases).distinct().fold(Modifier.fillMaxWidth()) { acc, key ->
@@ -6759,8 +6761,20 @@ internal fun StudioSliderRow(
     }
     Column(anchorMod.alpha(if (enabled) 1f else 0.45f)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
-            Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (onReset != null) {
+                    TextButton(
+                        onClick = onReset,
+                        enabled = enabled,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(28.dp),
+                    ) {
+                        Text("恢复默认", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
         }
         Slider(
             value = value,
@@ -7557,6 +7571,7 @@ private fun StudioHiddenBottomKeysBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PerKeyGeometryPanel(
     context: Context,
@@ -7570,45 +7585,22 @@ private fun PerKeyGeometryPanel(
     val widthScale = geo?.widthScale ?: customStyle.widthScaleFor(keyId)
     val insetDp = geo?.visualInsetDp ?: 0f
     val cornerDp = geo?.cornerRadiusDp
-    val canAlignToPanel = keyId in setOf("enter", "symbol", "number") &&
-        customStyle.geometryScope in setOf(null, KeyCustomStyleConfig.SCOPE_FOURTEEN, KeyCustomStyleConfig.SCOPE_CUSTOM)
-    val splitEnabled = remember(context) { KeyboardInputPreferences.read(context).splitKeyboardEnabled }
-    val aligned = geo?.alignToPanelColumn == true
-
-    if (canAlignToPanel) {
-        val alignSubtitle = when {
-            splitEnabled -> "分体键盘模式下暂不启用，保持分体对称比例"
-            keyId == "number" && !customStyle.isKeyHidden("symbol") ->
-                "开启后会连同左侧 !@# 一起按数字键盘对齐（!@# 占 1/6、123 占 2/9）；符号键盘 123 保持 1/6（空格自动让宽）"
-            else -> "与数字、符号键盘侧栏同宽（1/6），切键盘时不跳位（空格自动让宽）"
-        }
-        StudioSwitchRow(
-            title = "对齐数字与符号键盘",
-            subtitle = alignSubtitle,
-            checked = aligned,
-            enabled = !splitEnabled,
-        ) { enabled ->
-            var next = customStyle.withGeometry(keyId) { it.copy(alignToPanelColumn = enabled) }
-            if (enabled && keyId == "number" && !customStyle.isKeyHidden("symbol")) {
-                next = next.withGeometry("symbol") { it.copy(alignToPanelColumn = true) }
-            }
-            KeyCustomStyleStore.save(context, next)
-        }
-    }
 
     if (allowWidth) {
-        val widthSliderEnabled = !(canAlignToPanel && aligned && !splitEnabled)
         val inputPrefsNow = remember(context) { KeyboardInputPreferences.read(context) }
         val ruler = remember(keyId, customStyle.geometryScope, inputPrefsNow.numberKeyboardSwapSpaceDot) {
             resolveStudioWidthRuler(keyId, customStyle.geometryScope, inputPrefsNow.numberKeyboardSwapSpaceDot)
         }
         if (ruler != null) {
             val unitWidth = ruler.toUnitWidth(widthScale)
-            val isDefault = kotlin.math.abs(unitWidth - ruler.baseUnitWidth) < 0.008f
+            val isDefault = geo?.widthScale == null || kotlin.math.abs(unitWidth - ruler.baseUnitWidth) < 0.005f
             val anchorMod = listOf("宽窄比例（同排其他键自动让宽）", "单键宽窄与内缩圆角").fold(Modifier.fillMaxWidth()) { acc, key ->
                 acc.settingsSearchAnchor(key, bleed = 6.dp, bleedVertical = 4.dp)
             }
-            Column(anchorMod.alpha(if (widthSliderEnabled) 1f else 0.45f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val span = (ruler.maxUnitWidth - ruler.minUnitWidth).coerceAtLeast(0.01f)
+            val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            val trackColors = SliderDefaults.colors()
+            Column(anchorMod, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("宽窄比例（${ruler.unitDescription}）", style = MaterialTheme.typography.bodyMedium)
@@ -7618,52 +7610,70 @@ private fun PerKeyGeometryPanel(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text(
-                        when {
-                            !widthSliderEnabled -> "已对齐"
-                            isDefault -> "${"%.2f".format(unitWidth)}（默认）"
-                            else -> "%.2f".format(unitWidth)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val trackPad = 10.dp
-                    val usable = (maxWidth - trackPad * 2).coerceAtLeast(1.dp)
-                    val span = (ruler.maxUnitWidth - ruler.minUnitWidth).coerceAtLeast(0.01f)
-                    Slider(
-                        value = unitWidth,
-                        onValueChange = { u ->
-                            KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = ruler.toWidthScale(u)) })
-                        },
-                        valueRange = ruler.minUnitWidth..ruler.maxUnitWidth,
-                        enabled = widthSliderEnabled,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    ruler.presets.forEach { preset ->
-                        val frac = ((preset.unitWidth - ruler.minUnitWidth) / span).coerceIn(0f, 1f)
-                        val active = kotlin.math.abs(unitWidth - preset.unitWidth) < 0.012f
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = trackPad + usable * frac - 1.dp, bottom = 6.dp)
-                                .size(width = 2.dp, height = 6.dp)
-                                .background(
-                                    if (active) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                    RoundedCornerShape(1.dp),
-                                ),
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (!isDefault) {
+                            TextButton(
+                                onClick = {
+                                    KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = null) })
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp),
+                            ) {
+                                Text("恢复默认", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        Text(
+                            if (isDefault) "${"%.2f".format(unitWidth)}（默认）" else "%.2f".format(unitWidth),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
+                Slider(
+                    value = unitWidth,
+                    onValueChange = { u ->
+                        KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = ruler.toWidthScale(u)) })
+                    },
+                    valueRange = ruler.minUnitWidth..ruler.maxUnitWidth,
+                    track = { sliderState ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawWithContent {
+                                    drawContent()
+                                    val rtl = layoutDirection == LayoutDirection.Rtl
+                                    val tickW = 2.dp.toPx()
+                                    val tickH = 7.dp.toPx()
+                                    val topY = size.height + 2.dp.toPx()
+                                    ruler.presets.forEach { preset ->
+                                        if (!ruler.isAtPreset(unitWidth, preset)) {
+                                            val rawFrac = ((ruler.snappedUnitWidth(preset) - ruler.minUnitWidth) / span).coerceIn(0f, 1f)
+                                            val frac = if (rtl) 1f - rawFrac else rawFrac
+                                            drawRoundRect(
+                                                color = tickColor,
+                                                topLeft = Offset(size.width * frac - tickW / 2f, topY),
+                                                size = Size(tickW, tickH),
+                                                cornerRadius = CornerRadius(1.dp.toPx()),
+                                            )
+                                        }
+                                    }
+                                },
+                        ) {
+                            SliderDefaults.Track(
+                                sliderState = sliderState,
+                                colors = trackColors,
+                                drawStopIndicator = null,
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 if (ruler.presets.isNotEmpty()) {
                     ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
                         ruler.presets.forEach { preset ->
-                            val selected = kotlin.math.abs(unitWidth - preset.unitWidth) < 0.012f
+                            val selected = ruler.isAtPreset(unitWidth, preset)
                             SettingsChoiceChip(
                                 selected = selected,
-                                enabled = widthSliderEnabled,
                                 onClick = {
                                     KeyCustomStyleStore.save(
                                         context,
@@ -7677,14 +7687,17 @@ private fun PerKeyGeometryPanel(
                 }
             }
         } else {
+            val isDefaultScale = geo?.widthScale == null || kotlin.math.abs(widthScale - 1f) < 0.005f
             StudioSliderRow(
                 title = "宽窄比例（同排其他键自动让宽）",
-                valueLabel = if (!widthSliderEnabled) "已对齐" else "${"%.2f".format(widthScale)}x",
+                valueLabel = if (isDefaultScale) "1.00x（默认）" else "${"%.2f".format(widthScale)}x",
                 value = widthScale.coerceIn(KeyCustomStyleConfig.MIN_WIDTH_SCALE, KeyCustomStyleConfig.MAX_WIDTH_SCALE),
                 valueRange = KeyCustomStyleConfig.MIN_WIDTH_SCALE..KeyCustomStyleConfig.MAX_WIDTH_SCALE,
                 steps = 0,
-                enabled = widthSliderEnabled,
                 searchAliases = listOf("单键宽窄与内缩圆角"),
+                onReset = if (!isDefaultScale) {
+                    { KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = null) }) }
+                } else null,
             ) { v ->
                 KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = v) })
             }

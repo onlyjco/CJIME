@@ -1566,7 +1566,10 @@ private fun FloatingVoiceBarContent(
     // 上排工具栏与下排按键按比例同步缩放（不再写死固定高度）
     val topBarHeightDp = (barHeightDp * 0.40f).coerceIn(38.dp, 64.dp)
     val topBarBtnDp = (topBarHeightDp * 0.86f).coerceIn(32.dp, 50.dp)
-    val topBarIconDp = (topBarHeightDp * 0.56f).coerceIn(21.dp, 31.dp)
+    val topBarIconDp = (topBarHeightDp * 0.56f).coerceIn(22.dp, 31.dp)
+    val maxBarIconDp = (topBarBtnDp - 6.dp).coerceAtLeast(22.dp)
+    val assignmentIconDp = topBarIconDp.coerceAtMost(maxBarIconDp)
+    val balancedIconDp = (topBarIconDp * (24f / 22f)).coerceAtMost(maxBarIconDp)
 
     val customCardBgColor = cardSkin.bgArgb?.let(::Color)
     val cardBackgroundModifier = if (customCardBgColor != null || barCardImage != null) {
@@ -1667,7 +1670,7 @@ private fun FloatingVoiceBarContent(
                     description = "剪贴板与常用语",
                     tint = if (phrasesOpen) accentColor else topBarFg.copy(alpha = 0.82f),
                     buttonSize = topBarBtnDp,
-                    iconSize = topBarIconDp,
+                    iconSize = assignmentIconDp,
                     onClick = onTogglePhrases,
                 )
                 VoiceBarIconAction(
@@ -1675,7 +1678,7 @@ private fun FloatingVoiceBarContent(
                     description = "切换单钮球",
                     tint = topBarFg.copy(alpha = 0.82f),
                     buttonSize = topBarBtnDp,
-                    iconSize = topBarIconDp,
+                    iconSize = balancedIconDp,
                     onClick = onSwitchToOrb,
                 )
                 VoiceBarIconAction(
@@ -1683,7 +1686,7 @@ private fun FloatingVoiceBarContent(
                     description = "切回完整键盘",
                     tint = topBarFg.copy(alpha = 0.82f),
                     buttonSize = topBarBtnDp,
-                    iconSize = topBarIconDp,
+                    iconSize = balancedIconDp,
                     onClick = onExitToKeyboard,
                 )
                 VoiceBarIconAction(
@@ -1691,7 +1694,7 @@ private fun FloatingVoiceBarContent(
                     description = "收起键盘",
                     tint = topBarFg.copy(alpha = 0.82f),
                     buttonSize = topBarBtnDp,
-                    iconSize = topBarIconDp,
+                    iconSize = balancedIconDp,
                     onClick = onHideKeyboard,
                 )
             }

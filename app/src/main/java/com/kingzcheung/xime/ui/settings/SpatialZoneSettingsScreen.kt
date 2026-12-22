@@ -461,9 +461,11 @@ internal fun SpatialHomeKeyboardCanvas(
                                     keyTextScale = previewTypo.keyTextScale ?: 1f,
                                     unifiedOverlayImg = previewUnifiedImg,
                                     unifiedOverlayAlpha = previewUnifiedAlpha,
-                                    showActionTag = true,
                                     tick = tick,
                                 )
+                                Box(Modifier.align(Alignment.Center)) {
+                                    ZoneMiniHintBadge("主键盘设置")
+                                }
                             }
                         }
                     }
@@ -2228,7 +2230,6 @@ private fun ZoneLocalPreviewStrip(
                                 keyTextScale = previewTypo.keyTextScale ?: 1f,
                                 unifiedOverlayImg = previewUnifiedImg,
                                 unifiedOverlayAlpha = previewUnifiedAlpha,
-                                showActionTag = false,
                                 tick = tick,
                             )
                         }
@@ -2264,7 +2265,6 @@ private fun ZoneLocalPreviewStrip(
                             keyFont = keyFont,
                             unifiedOverlayImg = previewUnifiedImg,
                             unifiedOverlayAlpha = previewUnifiedAlpha,
-                            showActionTag = false,
                             rowModifier = Modifier.fillMaxWidth().height(26.dp),
                             keySurfaceModifier = { Modifier },
                         )
@@ -2312,7 +2312,6 @@ private fun PreviewKeyRowsForForm(
     keyTextScale: Float,
     unifiedOverlayImg: androidx.compose.ui.graphics.ImageBitmap?,
     unifiedOverlayAlpha: Float,
-    showActionTag: Boolean,
     tick: Int = 0,
 ) {
     val context = LocalContext.current
@@ -2635,7 +2634,6 @@ private fun PreviewKeyRowsForForm(
             keyFont = keyFont,
             unifiedOverlayImg = unifiedOverlayImg,
             unifiedOverlayAlpha = unifiedOverlayAlpha,
-            showActionTag = showActionTag,
             rowModifier = Modifier.fillMaxWidth().weight(1f),
             keySurfaceModifier = ::keySurfaceModifier,
         )
@@ -2666,7 +2664,6 @@ private fun PreviewRealBottomRow(
     keyFont: androidx.compose.ui.text.font.FontFamily?,
     unifiedOverlayImg: androidx.compose.ui.graphics.ImageBitmap?,
     unifiedOverlayAlpha: Float,
-    showActionTag: Boolean,
     rowModifier: Modifier,
     keySurfaceModifier: () -> Modifier,
 ) {
@@ -2680,66 +2677,6 @@ private fun PreviewRealBottomRow(
     val commaVisible = !isT9Form && inputSettings.qwertyCommaKey && !customStyle.isKeyHidden("comma")
     val periodVisible = !isT9Form && inputSettings.qwertyPeriodKey && !customStyle.isKeyHidden("period")
     val languageVisible = !customStyle.isKeyHidden("language")
-    val splitEnabled = inputSettings.splitKeyboardEnabled
-    val symbolAligned = !splitEnabled && symbolVisible && customStyle.isAlignedToPanelColumn("symbol")
-    val numberAligned = !splitEnabled && numberVisible && customStyle.isAlignedToPanelColumn("number")
-    val enterAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("enter")
-    val anyAligned = symbolAligned || numberAligned || enterAligned
-
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val screenWidthDp = configuration.screenWidthDp.toFloat().coerceAtLeast(300f)
-    val portraitBodyHeightDp = remember(context, screenWidthDp, customStyle) {
-        val totalHeightDp = com.kingzcheung.xime.settings.KeyboardHeightProfiles.fixed(context, landscape = false).toFloat()
-        val barScale = com.kingzcheung.xime.ui.keyboard.candidateBarScale(screenWidthDp, totalHeightDp)
-        (totalHeightDp - com.kingzcheung.xime.ui.keyboard.candidateBarHeightDp(barScale)).coerceAtLeast(160f)
-    }
-
-    val aligned = if (anyAligned) {
-        val seamless = com.kingzcheung.xime.ui.theme.KeyShapes.current.isSeamless
-        val basePolicy = if (inputSettings.wideKeys) com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.Qwerty.widened()
-        else com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.Qwerty
-        val effectivePolicy = if (seamless) basePolicy.copy(minGutter = 0f) else basePolicy
-        val insetFloor = when {
-            seamless -> 0f
-            inputSettings.wideKeys -> minOf(8f, com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.WideKeysGutter)
-            else -> 8f
-        }
-        val panelMetrics = com.kingzcheung.xime.ui.keyboard.keyboardGridMetrics(
-            policy = effectivePolicy,
-            availableWidthDp = screenWidthDp,
-            availableHeightDp = portraitBodyHeightDp,
-            columns = 10f,
-            rows = 4f,
-            verticalInsetDp = if (seamless) 0f else 8f,
-            allowShrink = false,
-            horizontalInsetDp = insetFloor,
-            applyGutter = true,
-            widthFraction = 1f,
-            growthSpacing = if (seamless) (0f to 0f) else com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardKeyConfig().spacingFor("qwerty"),
-        )
-        val panelInnerW = (screenWidthDp - 2f * panelMetrics.gutterX).coerceAtLeast(1f)
-        com.kingzcheung.xime.ui.keyboard.resolveAlignedBottomRowWeights(
-            bottom = bottom,
-            panelInnerWidthDp = panelInnerW,
-            panelGutterDp = panelMetrics.gutterX,
-            qwertyInnerWidthDp = panelInnerW,
-            qwertyGutterDp = panelMetrics.gutterX,
-            symbolVisible = symbolVisible,
-            numberVisible = numberVisible,
-            commaVisible = commaVisible,
-            periodVisible = periodVisible,
-            languageVisible = languageVisible,
-            symbolAligned = symbolAligned,
-            numberAligned = numberAligned,
-            enterAligned = enterAligned,
-            symbolScale = customStyle.widthScaleFor("symbol"),
-            numberScale = customStyle.widthScaleFor("number"),
-            commaScale = customStyle.widthScaleFor("comma"),
-            periodScale = customStyle.widthScaleFor("period"),
-            languageScale = customStyle.widthScaleFor("language"),
-            enterScale = customStyle.widthScaleFor("enter"),
-        )
-    } else null
 
     val modeCount = (if (symbolVisible) 1 else 0) + (if (numberVisible) 1 else 0)
     val punctCount = (if (commaVisible) 1 else 0) + (if (periodVisible) 1 else 0)
@@ -2752,14 +2689,14 @@ private fun PreviewRealBottomRow(
         ?: if (customStyle.showSpaceIcon) "␣" else " "
     val spaceFg = colors.keyText
     val items = buildList {
-        if (symbolVisible) add(PreviewBottomKeyItem("symbol", customStyle.resolvedSymbolLabel(), aligned?.symbol ?: (bottom.mode * customStyle.widthScaleFor("symbol")), colors.specialBg, colors.specialText, true))
-        if (numberVisible) add(PreviewBottomKeyItem("number", customStyle.resolvedNumberLabel(), aligned?.number ?: (bottom.mode * customStyle.widthScaleFor("number")), colors.specialBg, colors.specialText, true))
-        if (languageVisible && inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", aligned?.language ?: (bottom.language * customStyle.widthScaleFor("language")), colors.specialBg, colors.specialText, true))
-        if (commaVisible) add(PreviewBottomKeyItem("comma", "，", aligned?.comma ?: (bottom.punctuation * customStyle.widthScaleFor("comma")), colors.keyBg, colors.keyText, false))
-        add(PreviewBottomKeyItem("space", spaceLabel, aligned?.space ?: defaultSpaceW, colors.keyBg, spaceFg, false))
-        if (periodVisible) add(PreviewBottomKeyItem("period", "。", aligned?.period ?: (bottom.punctuation * customStyle.widthScaleFor("period")), colors.keyBg, colors.keyText, false))
-        if (languageVisible && !inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", aligned?.language ?: (bottom.language * customStyle.widthScaleFor("language")), colors.specialBg, colors.specialText, true))
-        add(PreviewBottomKeyItem("enter", "↵", aligned?.enter ?: (bottom.enter * customStyle.widthScaleFor("enter")), colors.enterBg, colors.specialText, true))
+        if (symbolVisible) add(PreviewBottomKeyItem("symbol", customStyle.resolvedSymbolLabel(), bottom.mode * customStyle.widthScaleFor("symbol"), colors.specialBg, colors.specialText, true))
+        if (numberVisible) add(PreviewBottomKeyItem("number", customStyle.resolvedNumberLabel(), bottom.mode * customStyle.widthScaleFor("number"), colors.specialBg, colors.specialText, true))
+        if (languageVisible && inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", bottom.language * customStyle.widthScaleFor("language"), colors.specialBg, colors.specialText, true))
+        if (commaVisible) add(PreviewBottomKeyItem("comma", "，", bottom.punctuation * customStyle.widthScaleFor("comma"), colors.keyBg, colors.keyText, false))
+        add(PreviewBottomKeyItem("space", spaceLabel, defaultSpaceW, colors.keyBg, spaceFg, false))
+        if (periodVisible) add(PreviewBottomKeyItem("period", "。", bottom.punctuation * customStyle.widthScaleFor("period"), colors.keyBg, colors.keyText, false))
+        if (languageVisible && !inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", bottom.language * customStyle.widthScaleFor("language"), colors.specialBg, colors.specialText, true))
+        add(PreviewBottomKeyItem("enter", "↵", bottom.enter * customStyle.widthScaleFor("enter"), colors.enterBg, colors.specialText, true))
     }
 
     Row(modifier = rowModifier, horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {
@@ -2788,7 +2725,6 @@ private fun PreviewRealBottomRow(
                 contentAlignment = Alignment.Center,
             ) {
                 when {
-                    showActionTag && item.id == "space" -> ZoneMiniHintBadge("主键盘设置")
                     item.id == "language" -> Icon(
                         imageVector = Icons.Default.Language,
                         contentDescription = "切换语言",

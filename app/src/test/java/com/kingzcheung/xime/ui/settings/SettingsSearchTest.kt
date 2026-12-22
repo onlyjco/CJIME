@@ -324,8 +324,6 @@ class SettingsSearchTest {
         assertTrue("语言键位置" in titles("中/英切换键"))
         assertTrue("隐藏语言键" in titles("语言切换键"))
         assertTrue("功能亮点" in titles("新手引导"))
-        assertTrue("对齐数字与符号键盘" in titles("对齐数字与符号键盘"))
-        assertTrue("对齐数字与符号键盘" in titles("切换键盘保持对齐"))
     }
 
     @Test fun splitSearchEntriesRouteToExactTargets() {

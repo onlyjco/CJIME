@@ -19,7 +19,6 @@ import com.kingzcheung.xime.ui.keyboard.candidateBarScale
 import com.kingzcheung.xime.ui.keyboard.keyboardGridMetrics
 import com.kingzcheung.xime.ui.keyboard.numberKeyboardWeights
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
-import com.kingzcheung.xime.ui.keyboard.resolveAlignedBottomRowWeights
 import com.kingzcheung.xime.ui.theme.KeyShapes
 import kotlin.math.roundToInt
 
@@ -171,6 +170,16 @@ internal data class StudioWidthRuler(
 
     fun toWidthScale(unitWidth: Float): Float =
         (unitWidth / baseUnitWidth).coerceIn(KeyCustomStyleConfig.MIN_WIDTH_SCALE, KeyCustomStyleConfig.MAX_WIDTH_SCALE)
+
+    /** 某预设在当前键 0.01 widthScale 量化步长下实际落点的单位宽度。 */
+    fun snappedUnitWidth(preset: WidthRulerPreset): Float {
+        val snappedScale = (toWidthScale(preset.unitWidth) * 100f).roundToInt() / 100f
+        return toUnitWidth(snappedScale)
+    }
+
+    /** 判定当前键宽是否恰好落在某预设对应的 0.01 量化档位上，避免小数取整导致邻档误亮或点击后不亮。 */
+    fun isAtPreset(unitWidth: Float, preset: WidthRulerPreset): Boolean =
+        kotlin.math.abs(unitWidth - snappedUnitWidth(preset)) < 0.001f
 }
 
 /**
@@ -245,71 +254,26 @@ internal fun resolveStudioBottomRowWeights(
     customStyle: KeyCustomStyleConfig,
     inputSettings: KeyboardInputPreferences,
 ): StudioBottomRowWeights {
-    val splitEnabled = inputSettings.splitKeyboardEnabled
     val symbolVisible = !customStyle.isKeyHidden("symbol")
     val numberVisible = !customStyle.isKeyHidden("number")
     val languageVisible = bottomWeights.language > 0f && !customStyle.isKeyHidden("language")
     val commaVisible = inputSettings.qwertyCommaKey && !customStyle.isKeyHidden("comma")
     val periodVisible = inputSettings.qwertyPeriodKey && !customStyle.isKeyHidden("period")
 
-    val symbolAligned = !splitEnabled && symbolVisible && customStyle.isAlignedToPanelColumn("symbol")
-    val numberAligned = !splitEnabled && numberVisible && customStyle.isAlignedToPanelColumn("number")
-    val enterAligned = !splitEnabled && customStyle.isAlignedToPanelColumn("enter")
-    val anyAligned = symbolAligned || numberAligned || enterAligned
-
-    if (!anyAligned) {
-        val hiddenModeCount = (if (symbolVisible) 0 else 1) + (if (numberVisible) 0 else 1)
-        val hiddenModeWeight = bottomWeights.mode * hiddenModeCount
-        val hiddenLanguageWeight = if (bottomWeights.language > 0f && !languageVisible) bottomWeights.language else 0f
-        val punctuationCount = (if (commaVisible) 1 else 0) + (if (periodVisible) 1 else 0)
-        val spaceW = (bottomWeights.space + bottomWeights.punctuation * (1 - punctuationCount) +
-            hiddenModeWeight + hiddenLanguageWeight).coerceAtLeast(1f) * customStyle.widthScaleFor("space")
-        return StudioBottomRowWeights(
-            symbol = if (symbolVisible) bottomWeights.mode * customStyle.widthScaleFor("symbol") else 0f,
-            number = if (numberVisible) bottomWeights.mode * customStyle.widthScaleFor("number") else 0f,
-            comma = if (commaVisible) bottomWeights.punctuation * customStyle.widthScaleFor("comma") else 0f,
-            space = spaceW,
-            period = if (periodVisible) bottomWeights.punctuation * customStyle.widthScaleFor("period") else 0f,
-            language = if (languageVisible) bottomWeights.language * customStyle.widthScaleFor("language") else 0f,
-            enter = bottomWeights.enter * customStyle.widthScaleFor("enter"),
-            symbolVisible = symbolVisible,
-            numberVisible = numberVisible,
-            commaVisible = commaVisible,
-            periodVisible = periodVisible,
-            languageVisible = languageVisible,
-        )
-    }
-
-    val resolved = resolveAlignedBottomRowWeights(
-        bottom = bottomWeights,
-        panelInnerWidthDp = bodyMetrics.innerWidthDp,
-        panelGutterDp = bodyMetrics.gutterXDp,
-        qwertyInnerWidthDp = bodyMetrics.innerWidthDp,
-        qwertyGutterDp = bodyMetrics.gutterXDp,
-        symbolVisible = symbolVisible,
-        numberVisible = numberVisible,
-        commaVisible = commaVisible,
-        periodVisible = periodVisible,
-        languageVisible = languageVisible,
-        symbolAligned = symbolAligned,
-        numberAligned = numberAligned,
-        enterAligned = enterAligned,
-        symbolScale = customStyle.widthScaleFor("symbol"),
-        numberScale = customStyle.widthScaleFor("number"),
-        commaScale = customStyle.widthScaleFor("comma"),
-        periodScale = customStyle.widthScaleFor("period"),
-        languageScale = customStyle.widthScaleFor("language"),
-        enterScale = customStyle.widthScaleFor("enter"),
-    )
-    val total = bottomWeights.total
+    val hiddenModeCount = (if (symbolVisible) 0 else 1) + (if (numberVisible) 0 else 1)
+    val hiddenModeWeight = bottomWeights.mode * hiddenModeCount
+    val hiddenLanguageWeight = if (bottomWeights.language > 0f && !languageVisible) bottomWeights.language else 0f
+    val punctuationCount = (if (commaVisible) 1 else 0) + (if (periodVisible) 1 else 0)
+    val spaceW = (bottomWeights.space + bottomWeights.punctuation * (1 - punctuationCount) +
+        hiddenModeWeight + hiddenLanguageWeight).coerceAtLeast(1f) * customStyle.widthScaleFor("space")
     return StudioBottomRowWeights(
-        symbol = if (symbolVisible) resolved.symbol * total else 0f,
-        number = if (numberVisible) resolved.number * total else 0f,
-        comma = if (commaVisible) resolved.comma * total else 0f,
-        space = resolved.space * total * customStyle.widthScaleFor("space"),
-        period = if (periodVisible) resolved.period * total else 0f,
-        language = if (languageVisible) resolved.language * total else 0f,
-        enter = resolved.enter * total,
+        symbol = if (symbolVisible) bottomWeights.mode * customStyle.widthScaleFor("symbol") else 0f,
+        number = if (numberVisible) bottomWeights.mode * customStyle.widthScaleFor("number") else 0f,
+        comma = if (commaVisible) bottomWeights.punctuation * customStyle.widthScaleFor("comma") else 0f,
+        space = spaceW,
+        period = if (periodVisible) bottomWeights.punctuation * customStyle.widthScaleFor("period") else 0f,
+        language = if (languageVisible) bottomWeights.language * customStyle.widthScaleFor("language") else 0f,
+        enter = bottomWeights.enter * customStyle.widthScaleFor("enter"),
         symbolVisible = symbolVisible,
         numberVisible = numberVisible,
         commaVisible = commaVisible,

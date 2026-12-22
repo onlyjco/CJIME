@@ -281,6 +281,22 @@ class StudioKeyboardGeometryTest {
 
         assertNull(resolveStudioWidthRuler("qw", scope = KeyCustomStyleConfig.SCOPE_FOURTEEN))
         assertNull(resolveStudioWidthRuler("numrow_1", scope = null))
+
+        // 验证 isAtPreset 精确匹配 0.01 量化档位，避免点击后不亮或邻档误亮
+        val enterModePreset = entRuler.presets.first { it.label == "!@#" }
+        assertTrue(entRuler.isAtPreset(entRuler.toUnitWidth(0.71f), enterModePreset))
+        assertFalse(entRuler.isAtPreset(entRuler.toUnitWidth(0.70f), enterModePreset))
+        assertFalse(entRuler.isAtPreset(entRuler.toUnitWidth(0.72f), enterModePreset))
+
+        val shiftLetterPreset = shiftRuler.presets.first { it.label == "字母" }
+        assertTrue(shiftRuler.isAtPreset(shiftRuler.toUnitWidth(0.67f), shiftLetterPreset))
+        assertFalse(shiftRuler.isAtPreset(shiftRuler.toUnitWidth(0.66f), shiftLetterPreset))
+        assertFalse(shiftRuler.isAtPreset(shiftRuler.toUnitWidth(0.68f), shiftLetterPreset))
+
+        val symLetterPreset = symRuler.presets.first { it.label == "字母" }
+        assertTrue(symRuler.isAtPreset(symRuler.toUnitWidth(0.83f), symLetterPreset))
+        assertFalse(symRuler.isAtPreset(symRuler.toUnitWidth(0.82f), symLetterPreset))
+        assertFalse(symRuler.isAtPreset(symRuler.toUnitWidth(0.84f), symLetterPreset))
     }
 
     @Test

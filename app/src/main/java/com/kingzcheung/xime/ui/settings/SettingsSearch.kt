@@ -266,7 +266,6 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("九键隐藏符号键与数字键", ninePath, nine, "九键 9键 隐藏符号键 隐藏数字键 隐藏语言键 !@# 123 隐藏 去掉 左侧符号栏", anchor = "隐藏「!@# 符号」键"),
         SettingsSearchEntry("隐藏符号键时左栏向下延伸", ninePath, nine, "九键 笔画 隐藏符号键 左侧符号栏 向下延伸 空格居中 123 移入左栏 双键位", anchor = "隐藏符号键时左栏向下延伸"),
         SettingsSearchEntry("按住 !@# / 123 键当 Ctrl 快捷键", layouts, keysQwerty, "Ctrl 快捷键 符号键 数字键 !@# 123 按住 复制 粘贴 剪切 全选 撤销 重做", anchor = "按住此键当 Ctrl 快捷键"),
-        SettingsSearchEntry("对齐数字与符号键盘", layouts, keysQwerty, "切换键盘保持对齐 对齐 回车 符号键 数字键 宽度对齐 数字键盘 符号键盘 切键盘 位置对齐", anchor = "对齐数字与符号键盘"),
         SettingsSearchEntry("26 键第二排两侧留白", layouts, keysQwerty, "第二排 留白 缩进 A L 延伸 整排拉伸 整排均分 等宽 26键 中排 两侧留白", anchor = "第二排两侧留白"),
         SettingsSearchEntry("14 键第二排两侧留白", layouts, keysFourteen, "第二排 留白 缩进 AS L 延伸 整排拉伸 整排均分 等宽 14键 中排 两侧留白", anchor = "第二排两侧留白"),
         SettingsSearchEntry("自定义布局第二排两侧留白", layouts, keysCustom, "第二排 留白 缩进 延伸 整排拉伸 整排均分 等宽 自定义布局 中排 两侧留白", anchor = "第二排两侧留白"),
