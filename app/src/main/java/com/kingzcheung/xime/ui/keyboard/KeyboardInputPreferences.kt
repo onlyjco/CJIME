@@ -378,8 +378,6 @@ data class KeyboardInputPreferences(
     val bottomLiftRightAction: BottomLiftAction = BottomLiftAction.CLIPBOARD,
     /** 数字键盘左下角互换「主键盘/返回」和「!@#」符号按钮位置；默认关。 */
     val numberKeyboardSwapSymbolReturn: Boolean = false,
-    /** 数字键盘五列等宽（左栏、1-9 三列、右栏及底排五键严格 1:1:1:1:1 等宽对齐）；默认关。 */
-    val numberKeyboardEqualWidth: Boolean = false,
     /** 数字键盘互换右侧「空格」与底排「.」小数点位置；默认关。 */
     val numberKeyboardSwapSpaceDot: Boolean = false,
     /** 固定键盘按键区左右两边不触发系统边缘手势（返回、侧边栏），默认关（11-20 荣耀用户：边缘手势吞掉贴边按键）。 */
@@ -547,8 +545,6 @@ data class KeyboardInputPreferences(
         const val BOTTOM_LIFT_RIGHT_ACTION_KEY = "bottom_lift_right_action"
         /** 数字键盘互换符号与主键盘返回按钮，见 [numberKeyboardSwapSymbolReturn]。 */
         const val NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY = "number_keyboard_swap_symbol_return"
-        /** 数字键盘五列等宽，见 [numberKeyboardEqualWidth]。 */
-        const val NUMBER_KEYBOARD_EQUAL_WIDTH_KEY = "number_keyboard_equal_width"
         /** 数字键盘互换空格与小数点，见 [numberKeyboardSwapSpaceDot]。 */
         const val NUMBER_KEYBOARD_SWAP_SPACE_DOT_KEY = "number_keyboard_swap_space_dot"
         /** 底部留白快捷按钮每次打开后的提示代数（每次从关打开递增，触发进入主键盘时提醒一次）。 */
@@ -613,7 +609,7 @@ data class KeyboardInputPreferences(
                 SettingsPreferences.KEY_SWIPE_UP_HINTS_ENABLED, SettingsPreferences.KEY_SWIPE_DOWN_HINTS_ENABLED,
                 *SideSymbolTarget.entries.map { it.prefKey }.toTypedArray(),
                 com.kingzcheung.xime.settings.NumberRowBindings.PREF_KEY,
-                BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, SPACE_STROKE_FILTER_KEY, KEYBOARD_STROKE_FILTER_KEY, EXPANDED_BAR_STROKE_FILTER_KEY, EXPANDED_GRID_STROKE_FILTER_KEY, BOTTOM_LIFT_ACTIONS_KEY, BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY, NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, NUMBER_KEYBOARD_EQUAL_WIDTH_KEY, NUMBER_KEYBOARD_SWAP_SPACE_DOT_KEY, EDGE_GESTURE_EXCLUSION_KEY, SENTENCE_PARTIAL_EDIT_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY,
+                BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, SPACE_STROKE_FILTER_KEY, KEYBOARD_STROKE_FILTER_KEY, EXPANDED_BAR_STROKE_FILTER_KEY, EXPANDED_GRID_STROKE_FILTER_KEY, BOTTOM_LIFT_ACTIONS_KEY, BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY, NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, NUMBER_KEYBOARD_SWAP_SPACE_DOT_KEY, EDGE_GESTURE_EXCLUSION_KEY, SENTENCE_PARTIAL_EDIT_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY,
                 "handwriting_pause_seconds", "handwriting_pause_seconds_v2", "handwriting_formula_delimiter") + FrostedGlassPreferences.keys +
                 com.kingzcheung.xime.settings.KeyGapLightPreferences.keys
         }
@@ -824,9 +820,6 @@ data class KeyboardInputPreferences(
             ifChanged(before.numberKeyboardSwapSymbolReturn, after.numberKeyboardSwapSymbolReturn) {
                 editor.putBoolean(NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, it)
             }
-            ifChanged(before.numberKeyboardEqualWidth, after.numberKeyboardEqualWidth) {
-                editor.putBoolean(NUMBER_KEYBOARD_EQUAL_WIDTH_KEY, it)
-            }
             ifChanged(before.numberKeyboardSwapSpaceDot, after.numberKeyboardSwapSpaceDot) {
                 editor.putBoolean(NUMBER_KEYBOARD_SWAP_SPACE_DOT_KEY, it)
             }
@@ -934,7 +927,6 @@ data class KeyboardInputPreferences(
                 bottomLiftRightAction = BottomLiftAction.fromId(
                     prefs.getString(BOTTOM_LIFT_RIGHT_ACTION_KEY, null), BottomLiftAction.CLIPBOARD),
                 numberKeyboardSwapSymbolReturn = prefs.getBoolean(NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, false),
-                numberKeyboardEqualWidth = prefs.getBoolean(NUMBER_KEYBOARD_EQUAL_WIDTH_KEY, false),
                 numberKeyboardSwapSpaceDot = prefs.getBoolean(NUMBER_KEYBOARD_SWAP_SPACE_DOT_KEY, false),
                 edgeGestureExclusion = prefs.getBoolean(EDGE_GESTURE_EXCLUSION_KEY, false),
                 sentencePartialEditEnabled = prefs.getBoolean(SENTENCE_PARTIAL_EDIT_KEY, true),

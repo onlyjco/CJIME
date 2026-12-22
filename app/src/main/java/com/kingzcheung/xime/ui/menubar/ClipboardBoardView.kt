@@ -1711,10 +1711,10 @@ private fun ClipboardRecordCard(
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = card.item.title,
-                            color = textColor,
+                            color = if (highlighted) textColor else colors.primary,
                             fontSize = 16.sp,
                             lineHeight = 23.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = if (oneLine) 1 else if (previewHeight != null) 3 else maxLines,
                             overflow = TextOverflow.Ellipsis,
                         )

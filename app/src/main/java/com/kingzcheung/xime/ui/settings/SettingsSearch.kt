@@ -254,7 +254,6 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("加宽按键", kbSizePath, kbSize, "按键宽度 键宽 宽键 按键间距 键间距 间隙 缝 留白 边距 误触 按错 手机"),
         SettingsSearchEntry("合并键均匀排布", layouts, keysFourteen, "合并键 合并 14键 17键 18键 20键 自定义布局 键宽 均匀 等宽 单键 放宽 对齐 小屏 窄屏"),
         SettingsSearchEntry("数字框自动数字键盘", layouts, keysNumber, "数字 验证码 号码 电话 数字键盘 自动弹出"),
-        SettingsSearchEntry("数字键盘五列对齐", layouts, keysNumber, "数字键盘 对齐 五列 等宽 均分 0 键宽度 竖缝", anchor = "数字键盘五列对齐"),
         SettingsSearchEntry("数字键盘互换空格与小数点", layouts, keysNumber, "数字键盘 空格 小数点 点 互换 对调 位置", anchor = "数字键盘互换空格与小数点"),
         SettingsSearchEntry("数字键盘返回键与 123 同位", layouts, keysNumber, "数字键盘 同位 同位返回 互换 对调 符号 返回 主键盘 九键 123 中文 !@# 位置"),
         SettingsSearchEntry("数字键盘左栏符号", layouts, keysNumber, "数字键盘 左栏 侧栏 符号 运算符 加减乘除 + - * / 冒号 自定义 顺序 上下滑 数字侧栏"),

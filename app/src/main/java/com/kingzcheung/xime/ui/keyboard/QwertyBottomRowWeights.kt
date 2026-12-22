@@ -35,7 +35,6 @@ internal fun resolveAlignedBottomRowWeights(
     panelGutterDp: Float,
     qwertyInnerWidthDp: Float,
     qwertyGutterDp: Float,
-    numberKeyboardEqualWidth: Boolean = false,
     symbolVisible: Boolean,
     numberVisible: Boolean,
     commaVisible: Boolean,
@@ -52,7 +51,7 @@ internal fun resolveAlignedBottomRowWeights(
     enterScale: Float,
 ): PanelAlignedBottomWeights {
     val safePanelW = panelInnerWidthDp.coerceAtLeast(1f)
-    val numWeights = numberKeyboardWeights(numberKeyboardEqualWidth)
+    val numWeights = numberKeyboardWeights()
     val panelTotal = (numWeights.side + numWeights.main + numWeights.action).coerceAtLeast(0.01f)
     val leftEdgeCellDp = safePanelW * (numWeights.bottomMode1 / panelTotal)
     val secondCellDp = safePanelW * (numWeights.bottomMode2 / panelTotal)

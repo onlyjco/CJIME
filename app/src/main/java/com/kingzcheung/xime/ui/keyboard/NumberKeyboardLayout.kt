@@ -113,7 +113,7 @@ fun NumberKeyboardLayout(
         return
     }
     // 与九键/笔画（NineGridFrame）使用同一套 T9 间距与列宽策略，保证键宽、键缝与两侧留白完全一致。
-    KeyboardKeySpacingScope(modifier, columns = 5f * 3f / 3.4f,
+    KeyboardKeySpacingScope(modifier, columns = NineGridFrame.UNIT_COLUMNS,
         policy = KeyVisualPolicy.T9, allowShrink = isFloatingMode, applyGutter = true,
         growthSpacing = keySpacingX?.value to keySpacingY?.value) { bodyModifier ->
 
@@ -213,35 +213,22 @@ internal data class NumberKeyboardWeights(
 )
 
 /**
- * [aligned] = true 时维持原有窄侧栏与宽数字区比例（0.8 : 3.4 : 0.8），
- * 将底排五键严格按上方五列竖缝对齐（0.8 | 1.133 | 1.133 | 1.133 | 0.8）。
+ * 数字键盘五列权重（固定五列对齐，唯一默认形态）：
+ * 维持 1 : 4 : 1（总权重 6，左右各 1/6 ≈ 16.67%），底排五键严格按上方五列竖缝对齐（1 | 4/3 | 4/3 | 4/3 | 1）。
  */
-internal fun numberKeyboardWeights(aligned: Boolean): NumberKeyboardWeights =
-    if (aligned) {
-        val digitCol = NineGridFrame.MAIN / 3f
-        NumberKeyboardWeights(
-            side = NineGridFrame.SIDE,
-            main = NineGridFrame.MAIN,
-            action = NineGridFrame.ACTION,
-            bottomMode1 = NineGridFrame.SIDE,
-            bottomMode2 = digitCol,
-            zero = digitCol,
-            fourthBottom = digitCol,
-            enter = NineGridFrame.ACTION,
-        )
-    } else {
-        val mode = NineGridFrame.BOTTOM_MODE
-        NumberKeyboardWeights(
-            side = NineGridFrame.SIDE,
-            main = NineGridFrame.MAIN,
-            action = NineGridFrame.ACTION,
-            bottomMode1 = mode,
-            bottomMode2 = mode,
-            zero = NineGridFrame.MAIN - 2f * mode,
-            fourthBottom = NineGridFrame.ACTION,
-            enter = NineGridFrame.ACTION,
-        )
-    }
+internal fun numberKeyboardWeights(): NumberKeyboardWeights {
+    val digitCol = NineGridFrame.MAIN / 3f
+    return NumberKeyboardWeights(
+        side = NineGridFrame.SIDE,
+        main = NineGridFrame.MAIN,
+        action = NineGridFrame.ACTION,
+        bottomMode1 = NineGridFrame.SIDE,
+        bottomMode2 = digitCol,
+        zero = digitCol,
+        fourthBottom = digitCol,
+        enter = NineGridFrame.ACTION,
+    )
+}
 
 @Composable
 private fun NumberRows(
@@ -259,7 +246,7 @@ private fun NumberRows(
     enterKeyText: String = "确定",
 ) {
     val inputPrefs = LocalKeyboardInputPreferences.current
-    val weights = numberKeyboardWeights(inputPrefs.numberKeyboardEqualWidth)
+    val weights = numberKeyboardWeights()
     val swapSpaceDot = inputPrefs.numberKeyboardSwapSpaceDot
     // 左栏符号和数字键同一个字号（用户 11-18：符号和按键字号不一样）。
     val symFontSize = if (compactMode) 16.sp else KeyboardKeyMetrics.LabelSize

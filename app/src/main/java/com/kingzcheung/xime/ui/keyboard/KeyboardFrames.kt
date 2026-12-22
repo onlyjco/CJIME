@@ -5,16 +5,18 @@ package com.kingzcheung.xime.ui.keyboard
  * 键盘本身和「按键符号」编辑页的布局示意都从这里取宽高比例，改了这里两边一起变，编辑页画出的位置和键盘对得上。
  */
 internal object NineGridFrame {
-    /** 左栏、主键区、右栏的宽度比。 */
-    const val SIDE = 0.8f
-    const val MAIN = 3.4f
-    const val ACTION = 0.8f
+    /** 左栏、主键区、右栏的宽度比（总权重 6，左右各占 1/6 ≈ 16.67%，与 6 列符号键盘严丝合缝）。 */
+    const val SIDE = 1f
+    const val MAIN = 4f
+    const val ACTION = 1f
+    /** 等效单位列数：总宽 6 份中主键区占 4 份放 3 列，6 * 3 / 4 = 4.5。 */
+    const val UNIT_COLUMNS = 6f * 3f / 4f
     /** 九键、笔画左栏：上面三排高是符号面板，最下一排是 !@# 键。 */
     const val SIDE_PANEL_ROWS = 3f
-    /** 九键、笔画最下一排：123 | 空格 | 语言；数字键盘底排的两个模式键也是这么宽。 */
-    const val BOTTOM_MODE = 0.8f
-    const val BOTTOM_SPACE = 1.8f
-    const val BOTTOM_LANGUAGE = 0.8f
+    /** 九键、笔画最下一排：123 | 空格 | 语言（合计 = MAIN = 4f）。 */
+    const val BOTTOM_MODE = 1f
+    const val BOTTOM_SPACE = 2f
+    const val BOTTOM_LANGUAGE = 1f
     /** 左栏符号面板一屏放几格，多出的上下滑。 */
     const val SIDE_VISIBLE_SLOTS = 4
 }

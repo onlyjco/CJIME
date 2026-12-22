@@ -5096,14 +5096,6 @@ internal fun NumberKeyboardStudioSection(
             modifier = Modifier.settingsSearchAnchor("数字框自动数字键盘", bleed = 4.dp, bleedVertical = 4.dp),
         )
         SettingsChoiceChip(
-            selected = inputSettings.numberKeyboardEqualWidth,
-            onClick = {
-                KeyboardInputPreferences.update(context) { copy(numberKeyboardEqualWidth = !numberKeyboardEqualWidth) }
-            },
-            label = { Text("五列对齐") },
-            modifier = Modifier.settingsSearchAnchor("数字键盘五列对齐", bleed = 4.dp, bleedVertical = 4.dp),
-        )
-        SettingsChoiceChip(
             selected = inputSettings.numberKeyboardSwapSpaceDot,
             onClick = {
                 KeyboardInputPreferences.update(context) { copy(numberKeyboardSwapSpaceDot = !numberKeyboardSwapSpaceDot) }
@@ -5125,7 +5117,7 @@ internal fun NumberKeyboardStudioSection(
     // 与实盘 NumberKeyboardLayout 共用权重与互换逻辑，预览与实盘比例严格一致。
     val numRowH = 52
     val numRailH = numRowH * 3 + 4 * 2
-    val numWeights = com.kingzcheung.xime.ui.keyboard.numberKeyboardWeights(inputSettings.numberKeyboardEqualWidth)
+    val numWeights = com.kingzcheung.xime.ui.keyboard.numberKeyboardWeights()
     val swapSpaceDot = inputSettings.numberKeyboardSwapSpaceDot
     val numberUnifiedHost = remember { UnifiedKeyOverlayHost() }
     StudioBrushKeyboardHost(numberUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyNumber(id, paint) }) {
@@ -5177,6 +5169,7 @@ internal fun NumberKeyboardStudioSection(
                     customStyle = customStyle,
                     styleKeyId = "period",
                     isDark = isDark,
+                    upHint = com.kingzcheung.xime.ui.keyboard.NUMBER_DOT_ALTERNATE,
                 ) { paintOrSelectNumber("period") { selectedTarget = "period" } }
             } else {
                 StudioBoxKeyCap(
@@ -5245,6 +5238,7 @@ internal fun NumberKeyboardStudioSection(
                 customStyle = customStyle,
                 styleKeyId = "period",
                 isDark = isDark,
+                upHint = com.kingzcheung.xime.ui.keyboard.NUMBER_DOT_ALTERNATE,
             ) { paintOrSelectNumber("period") { selectedTarget = "period" } }
         }
         StudioKeyCap(
@@ -6772,6 +6766,7 @@ private fun StudioBoxKeyCap(
     styleKeyId: String? = null,
     isDark: Boolean = false,
     hidden: Boolean = false,
+    upHint: String? = null,
     onClick: () -> Unit,
 ) {
     val defaultBg = studioPreviewKeyBg(
@@ -6848,6 +6843,34 @@ private fun StudioBoxKeyCap(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
+                    }
+                } else if (!upHint.isNullOrEmpty()) {
+                    val studioSubColor = customStyle.paletteFor(isDark).keySubTextArgb?.let(::Color)
+                    val cornerColor = studioSubColor ?: (customSkin?.second ?: defaultText).copy(alpha = 0.72f)
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(vertical = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        Text(
+                            upHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            lineHeight = 11.sp,
+                            color = cornerColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip,
+                        )
+                        Text(
+                            label,
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = customSkin?.second ?: defaultText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(11.dp))
                     }
                 } else {
                     Text(
@@ -8081,7 +8104,6 @@ private fun PerKeySkinPanel(
                 bodyMetrics = keyBodyMetrics,
                 bottomRow = bottomRow,
                 customStyle = customStyle,
-                numberKeyboardEqualWidth = skinInputSettings.numberKeyboardEqualWidth,
                 numberKeyboardSwapSpaceDot = skinInputSettings.numberKeyboardSwapSpaceDot,
                 numberRowKeyCount = skinInputSettings.numberRowKeys().size,
             )

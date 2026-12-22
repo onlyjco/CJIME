@@ -131,7 +131,7 @@ fun T9KeyboardLayout(
     candidateState: State<CandidateState> = remember { mutableStateOf(CandidateState()) },
     onGestureAction: ((GestureAction, String) -> Unit)? = null,
 ) {
-    KeyboardKeySpacingScope(modifier, columns = 5f * 3f / 3.4f,
+    KeyboardKeySpacingScope(modifier, columns = NineGridFrame.UNIT_COLUMNS,
         policy = KeyVisualPolicy.T9, allowShrink = isFloatingMode, applyGutter = true,
         growthSpacing = keySpacingX?.value to keySpacingY?.value) { bodyModifier ->
     val controller = t9Controller

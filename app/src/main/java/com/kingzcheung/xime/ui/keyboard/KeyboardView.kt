@@ -4963,6 +4963,7 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanels(
                                 shadowElevation = kbShadowElevationDp,
                                 shadowShapeRadius = kbShadowShapeRadiusDp,
                                 keyCornerRadius = kbKeyCornerRadiusDp,
+                                spacingSection = numberKeyboardSpacingSection(state.inputProfile, state.isAsciiMode),
                                 specialKeyBackgroundColor = specialKeyBgColor,
                                 specialKeyTextColor = specialKeyTextColor,
                                 bubbleBackgroundColor = themeSpecialKeyColor,

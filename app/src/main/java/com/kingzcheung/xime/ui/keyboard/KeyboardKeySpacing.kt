@@ -72,7 +72,7 @@ internal val LocalKeyboardKeyVisualMetrics = staticCompositionLocalOf { KeyVisua
  * 键盘体尺寸上下文：算出 gutter、每侧 inset 与内容缩放。
  *
  * - 命中区域不变：gutter 只作用于内容尺寸，键仍按整格接收触摸（见 KeyButton）。
- * - [columns] 是“单位列数”（26 键 = 首行键数；九键/数字/笔画 = 4.41）。
+ * - [columns] 是“单位列数”（26 键 = 首行键数；九键/数字/笔画/符号 = 4.5）。
  * - [policy] 决定缝的目标值与上下限，集中定义在 [KeyVisualPolicy]。
  * - [allowShrink] 悬浮键盘：允许整体缩小，不套用手机最小缝。
  * - [applyGutter] 是否把算出的 gutter 作为内容左右边距（手机呼吸空间 + 大屏居中）。

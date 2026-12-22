@@ -49,7 +49,7 @@ internal data class KeyVisualPolicy(
             gapX = 6f, gapY = 6f,
             minGapX = 3.5f, minGapY = 3.5f,
             maxGapX = 12f, maxGapY = 12f,
-            referenceCellWidth = 344f / (5f * 3f / 3.4f),
+            referenceCellWidth = 344f / NineGridFrame.UNIT_COLUMNS,
             maxKeyWidth = 140f, minGutter = 8f,
         )
 
@@ -160,8 +160,8 @@ internal fun standardLetterRowGeometry(
  *
  * 纯函数：不依赖 Context 与 Compose，可直接 JVM 单测（见 KeyVisualPolicyTest）。
  *
- * @param columns 每行“单位列数”：26 键 = 首行键数；九键/数字/笔画 = 4.41
- *   （左功能列 0.8 + 主区 3.4 的单位数，与按键实际宽度同尺度）。
+ * @param columns 每行“单位列数”：26 键 = 首行键数；九键/数字/笔画/符号 = 4.5
+ *   （总宽 6 份中主键区占 4 份放 3 列，6 * 3 / 4 = 4.5）。
  * @param verticalInsetDp 上下预留（底部留白等），与列无关的先扣掉。
  * @param allowShrink 悬浮键盘：允许缝缩到目标值以下（不套用手机最小缝）。
  */

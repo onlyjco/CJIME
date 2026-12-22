@@ -1356,9 +1356,9 @@ internal fun FloatingVoicePad(
                                             Spacer(Modifier.width(4.dp))
                                             Text(
                                                 text = entryTitle,
-                                                color = panelTextColor,
+                                                color = accentColor,
                                                 fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Medium,
+                                                fontWeight = FontWeight.SemiBold,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                             )

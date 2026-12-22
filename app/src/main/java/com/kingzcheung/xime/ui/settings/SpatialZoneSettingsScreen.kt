@@ -2696,8 +2696,8 @@ private fun PreviewRealBottomRow(
 
     val aligned = if (anyAligned) {
         val seamless = com.kingzcheung.xime.ui.theme.KeyShapes.current.isSeamless
-        val basePolicy = if (inputSettings.wideKeys) com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.Qwerty.widened()
-        else com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.Qwerty
+        val basePolicy = if (inputSettings.wideKeys) com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.T9.widened()
+        else com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.T9
         val effectivePolicy = if (seamless) basePolicy.copy(minGutter = 0f) else basePolicy
         val insetFloor = when {
             seamless -> 0f
@@ -2708,7 +2708,7 @@ private fun PreviewRealBottomRow(
             policy = effectivePolicy,
             availableWidthDp = screenWidthDp,
             availableHeightDp = portraitBodyHeightDp,
-            columns = 10f,
+            columns = com.kingzcheung.xime.ui.keyboard.NineGridFrame.UNIT_COLUMNS,
             rows = 4f,
             verticalInsetDp = if (seamless) 0f else 8f,
             allowShrink = false,
@@ -2724,7 +2724,6 @@ private fun PreviewRealBottomRow(
             panelGutterDp = panelMetrics.gutterX,
             qwertyInnerWidthDp = panelInnerW,
             qwertyGutterDp = panelMetrics.gutterX,
-            numberKeyboardEqualWidth = inputSettings.numberKeyboardEqualWidth,
             symbolVisible = symbolVisible,
             numberVisible = numberVisible,
             commaVisible = commaVisible,

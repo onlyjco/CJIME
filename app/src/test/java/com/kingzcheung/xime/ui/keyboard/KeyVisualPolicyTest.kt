@@ -37,7 +37,7 @@ class KeyVisualPolicyTest {
         for ((policy, columns) in listOf(
             KeyVisualPolicy.FourteenKey to 5f,
             KeyVisualPolicy.FourteenKey to 6f,
-            KeyVisualPolicy.T9 to (5f * 3f / 3.4f),
+            KeyVisualPolicy.T9 to NineGridFrame.UNIT_COLUMNS,
         )) {
             val normal = keyVisualMetrics(policy, 360f, 260f, columns)
             val wide = keyVisualMetrics(policy.widened(), 360f, 260f, columns)
@@ -75,7 +75,7 @@ class KeyVisualPolicyTest {
     }
 
     @Test fun phoneNineKeyUsesSixDpGapsOnWideKeys() {
-        val m = keyVisualMetrics(KeyVisualPolicy.T9, 360f, 260f, columns = 4.41f)
+        val m = keyVisualMetrics(KeyVisualPolicy.T9, 360f, 260f, columns = NineGridFrame.UNIT_COLUMNS)
         assertEquals(3.15f, m.insetX!!, tolerance)      // 6dp × 1.05 / 2
         assertEquals(3.15f, m.insetY!!, tolerance)
         assertEquals(56.7f, m.capShortEdge, tolerance)
@@ -110,7 +110,7 @@ class KeyVisualPolicyTest {
     }
 
     @Test fun wideningKeyboardAloneIncreasesBothGapsForLettersAndNineKey() {
-        for ((policy, columns) in listOf(KeyVisualPolicy.Qwerty to 10f, KeyVisualPolicy.T9 to (5f * 3f / 3.4f))) {
+        for ((policy, columns) in listOf(KeyVisualPolicy.Qwerty to 10f, KeyVisualPolicy.T9 to NineGridFrame.UNIT_COLUMNS)) {
             val phone = keyVisualMetrics(policy, 360f, 300f, columns)
             val tablet = keyVisualMetrics(policy, 680f, 300f, columns)
             // 高度不变也应明显拉开间距，回归此前被短边卡住的平板横屏情形。
@@ -122,8 +122,8 @@ class KeyVisualPolicyTest {
     }
 
     @Test fun shrinkingTheActualFloatingKeyboardRestoresCompactGaps() {
-        val large = keyVisualMetrics(KeyVisualPolicy.T9, 680f, 340f, 4.41f, allowShrink = true)
-        val small = keyVisualMetrics(KeyVisualPolicy.T9, 280f, 180f, 4.41f, allowShrink = true)
+        val large = keyVisualMetrics(KeyVisualPolicy.T9, 680f, 340f, NineGridFrame.UNIT_COLUMNS, allowShrink = true)
+        val small = keyVisualMetrics(KeyVisualPolicy.T9, 280f, 180f, NineGridFrame.UNIT_COLUMNS, allowShrink = true)
         assertTrue(large.insetX!! > small.insetX!! * 1.8f)
         assertTrue(large.insetY!! > small.insetY!! * 1.8f)
         assertTrue(small.insetX * 2f < 6f)

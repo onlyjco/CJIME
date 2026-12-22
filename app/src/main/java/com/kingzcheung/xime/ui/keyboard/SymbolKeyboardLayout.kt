@@ -127,6 +127,7 @@ fun SymbolKeyboardLayout(
     enterKeyText: String = "回车",
     bubbleBackgroundColor: Color = specialKeyBackgroundColor,
     keyCornerRadius: Dp = LocalKeyCornerRadius.current,
+    spacingSection: String = "number",
 ) {
     val context = LocalContext.current
     // 常用在首屏；最近使用（LRU）作为紧邻分类，点击符号时置顶记录
@@ -215,7 +216,7 @@ fun SymbolKeyboardLayout(
         )
     }
 
-    val keySpacing = KeysConfigHelper.getKeyboardKeyConfig().spacingFor("qwerty")
+    val keySpacing = KeysConfigHelper.getKeyboardKeyConfig().spacingFor(spacingSection)
     // The spacing scope hands back a fresh modifier; keep the host's glass inheritance marker,
     // otherwise the panel paints a second keyboard background over the glass.
     val inheritBackground = modifier.inheritsKeyboardBackground()
@@ -224,8 +225,10 @@ fun SymbolKeyboardLayout(
     val gapLight = rememberKeyGapLight()
     val symbolScopedCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
         .withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_SYMBOL)
+    // 与数字键盘共用 T9 视觉策略、4.5 列基准与间距来源，消除数字 <-> 符号切页时键缝收缩导致“微微放大”。
     KeyboardKeySpacingScope(modifier.padding(bottom = bottomPaddingDp.dp),
-        policy = KeyVisualPolicy.Qwerty, allowShrink = isFloatingMode, applyGutter = true,
+        columns = NineGridFrame.UNIT_COLUMNS,
+        policy = KeyVisualPolicy.T9, allowShrink = isFloatingMode, applyGutter = true,
         growthSpacing = keySpacing) { bodyModifier ->
     CompositionLocalProvider(
         com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides symbolScopedCustomStyle,
@@ -253,27 +256,26 @@ fun SymbolKeyboardLayout(
     KeyGapLightLayer(gapLight, Modifier.matchParentSize())
     KeyboardSwipeBubbleOverlay(swipeBubble, bubbleBackgroundColor, textColor, specialKeyTextColor, keyboardWidthPx)
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val numWeights = numberKeyboardWeights(LocalKeyboardInputPreferences.current.numberKeyboardEqualWidth)
-        val numTotal = (numWeights.side + numWeights.main + numWeights.action).coerceAtLeast(0.01f)
+        val leftGridBaseWeight = NineGridFrame.SIDE + NineGridFrame.MAIN
+        val rightRailBaseWeight = NineGridFrame.ACTION
         val rightRailScales = listOf("delete", "space", "symbol_lock")
             .map { symbolScopedCustomStyle.widthScaleFor(it) }
             .filter { kotlin.math.abs(it - 1f) > 0.005f }
         val rightRailScale = if (rightRailScales.isEmpty()) 1f else rightRailScales.average().toFloat()
-        val baseRightRailWeight = numWeights.action / numTotal
-        val rightRailWeight = baseRightRailWeight * rightRailScale
-        val gridAreaWeight = (1f - baseRightRailWeight).coerceAtLeast(0.5f)
-        val gridAreaWidthDp = (maxWidth.value * (gridAreaWeight / (gridAreaWeight + rightRailWeight))).coerceAtLeast(1f)
+        val rightRailWeight = rightRailBaseWeight * rightRailScale
+        val gridAreaWidthDp = (maxWidth.value * (leftGridBaseWeight / (leftGridBaseWeight + rightRailWeight))).coerceAtLeast(1f)
         val gridHeightDp = (maxHeight.value * 0.75f).coerceAtLeast(1f)
         val grid = symbolGridGeometry(gridAreaWidthDp, gridHeightDp)
-        val symbolColumns = grid.columns.coerceAtLeast(1)
+        // 手机上按 NineGridFrame 1:4:1 固定为 5 符号列 + 1 右栏（共 6 严格等列）；宽屏（>=560dp）保留自适应多列。
+        val symbolColumns = if (maxWidth.value < 560f) grid.columns.coerceIn(4, 5) else grid.columns.coerceAtLeast(4)
         val cellWidth = (gridAreaWidthDp / symbolColumns).dp
         // 和字母键同一个字号：同一基准、同一键帽尺度，也跟「按键字号」走（用户 11-18：符号和按键字号不一样）。
         val symbolFontSize = keyLabelSizeSp("中", KeyboardKeyMetrics.LabelSize.value, gridAreaWidthDp / symbolColumns,
             grid.rowHeightDp, LocalDensity.current.fontScale,
             LocalKeyboardInputPreferences.current.keyTextScale).sp
-        // 直接复用外层 KeyboardKeySpacingScope 算出的按键间距度量，与普通键盘、数字键盘保持完全一致的键缝（含「加宽按键」与自定义间距）。
+        // 直接复用外层 KeyboardKeySpacingScope 算出的按键间距度量，与数字键盘保持完全一致的键缝。
         Column(modifier = Modifier.fillMaxSize()) {
-        // 上三排：左侧符号网格（84%）+ 右侧竖排动作列（与数字键盘右栏严格同宽 16%）
+        // 上三排：左侧符号网格（5/6 ≈ 83.33%）+ 右侧竖排动作列（1/6 ≈ 16.67%，与数字键盘/九键右栏同宽）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -281,7 +283,7 @@ fun SymbolKeyboardLayout(
         ) {
             Box(
                 modifier = Modifier
-                    .weight(gridAreaWeight)
+                    .weight(leftGridBaseWeight)
                     .fillMaxHeight()
             ) {
                 HorizontalPager(
@@ -356,7 +358,7 @@ fun SymbolKeyboardLayout(
                 }
             }
 
-            // 右侧竖排与数字键盘严格同宽（NineGridFrame.ACTION / 5f = 16%）：右上删除、中间空格、下方锁定。
+            // 右侧竖排与数字键盘/九键严格同宽（NineGridFrame.ACTION / 6f ≈ 16.67%）：右上删除、中间空格、下方锁定。
             Column(
                 modifier = Modifier
                     .weight(rightRailWeight)
@@ -420,12 +422,12 @@ fun SymbolKeyboardLayout(
             }
         }
 
-        // 底栏与数字键盘完全同源（NineGridFrame / 五列对齐开关）：返回、123 与回车严格对齐数字键盘，分类栏占剩余宽度。
+        // 底栏与符号自身网格 100% 垂直对齐（手机 6 列时为 1 | 1 | 3 | 1），右下回车与右栏同宽（1/6）。
         val compactBottom = symbolColumns <= 4
-        val baseBackWeight = numWeights.bottomMode1
-        val baseNumberWeight = numWeights.bottomMode2
-        val baseEnterWeight = numWeights.enter
-        val baseStripWeight = (numTotal - baseBackWeight - baseNumberWeight - baseEnterWeight).coerceAtLeast(1.2f)
+        val baseBackWeight = leftGridBaseWeight / symbolColumns
+        val baseNumberWeight = leftGridBaseWeight / symbolColumns
+        val baseEnterWeight = rightRailBaseWeight
+        val baseStripWeight = (leftGridBaseWeight - baseBackWeight - baseNumberWeight).coerceAtLeast(1f)
         val backKeyWeight = baseBackWeight * symbolScopedCustomStyle.widthScaleFor("back")
         val numberKeyWeight = baseNumberWeight * symbolScopedCustomStyle.widthScaleFor("number")
         val stripWeight = baseStripWeight * symbolScopedCustomStyle.widthScaleFor("_symbol_category")

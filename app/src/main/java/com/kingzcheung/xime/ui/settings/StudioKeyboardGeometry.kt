@@ -127,7 +127,7 @@ internal fun resolveStudioKeyBodyMetrics(
         policy = effectivePolicy,
         availableWidthDp = safeW,
         availableHeightDp = bodyHeightDp,
-        columns = if (numberKeyboardT9) 5f * 3f / 3.4f else 10f,
+        columns = if (numberKeyboardT9) NineGridFrame.UNIT_COLUMNS else 10f,
         rows = 4f,
         verticalInsetDp = if (seamless) 0f else 8f,
         allowShrink = false,
@@ -205,7 +205,6 @@ internal fun resolveStudioBottomRowWeights(
         panelGutterDp = bodyMetrics.gutterXDp,
         qwertyInnerWidthDp = bodyMetrics.innerWidthDp,
         qwertyGutterDp = bodyMetrics.gutterXDp,
-        numberKeyboardEqualWidth = inputSettings.numberKeyboardEqualWidth,
         symbolVisible = symbolVisible,
         numberVisible = numberVisible,
         commaVisible = commaVisible,
@@ -250,7 +249,6 @@ internal fun resolveStudioSingleKeyAspectRatio(
     bottomRow: StudioBottomRowWeights,
     customStyle: KeyCustomStyleConfig,
     bottomWeights: QwertyBottomRowWeights = QwertyBottomRowWeights.Standard,
-    numberKeyboardEqualWidth: Boolean = false,
     numberKeyboardSwapSpaceDot: Boolean = false,
     numberRowKeyCount: Int = 10,
 ): Float {
@@ -262,7 +260,7 @@ internal fun resolveStudioSingleKeyAspectRatio(
     val isMergedGrid = scopeName in setOf(KeyCustomStyleConfig.SCOPE_FOURTEEN, "luan17") ||
         (keyId.length == 2 && keyId.all { it.isLetter() })
     val isBottomKey = keyId in setOf("symbol", "number", "comma", "space", "period", "language", "enter")
-    val numWeights = if (scopeName == "number") numberKeyboardWeights(numberKeyboardEqualWidth) else null
+    val numWeights = if (scopeName == "number") numberKeyboardWeights() else null
     val numTotal = numWeights?.let { (it.side + it.main + it.action).coerceAtLeast(0.01f) }
 
     val cellW = when {

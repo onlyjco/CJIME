@@ -18,7 +18,7 @@ class V211NumberAndPunctuationTest {
 
     @Test
     fun alignedNumberKeyboardKeepsOriginalColumnWidthsAndAlignsBottomRow() {
-        val aligned = numberKeyboardWeights(aligned = true)
+        val aligned = numberKeyboardWeights()
         val digitCol = NineGridFrame.MAIN / 3f
         assertEquals(NineGridFrame.SIDE, aligned.side, 0.0001f)
         assertEquals(NineGridFrame.MAIN, aligned.main, 0.0001f)
@@ -30,19 +30,12 @@ class V211NumberAndPunctuationTest {
         assertEquals(NineGridFrame.ACTION, aligned.enter, 0.0001f)
         val topSum = aligned.side + aligned.main + aligned.action
         val bottomSum = aligned.bottomMode1 + aligned.bottomMode2 + aligned.zero + aligned.fourthBottom + aligned.enter
+        assertEquals(6f, topSum, 0.0001f)
         assertEquals(topSum, bottomSum, 0.0001f)
-
-        val standard = numberKeyboardWeights(aligned = false)
-        assertEquals(NineGridFrame.SIDE, standard.side, 0.0001f)
-        assertEquals(NineGridFrame.MAIN, standard.main, 0.0001f)
-        assertEquals(NineGridFrame.ACTION, standard.action, 0.0001f)
-        assertEquals(NineGridFrame.BOTTOM_MODE, standard.bottomMode1, 0.0001f)
-        assertEquals(NineGridFrame.BOTTOM_MODE, standard.bottomMode2, 0.0001f)
     }
 
     @Test
     fun numberKeyboardTogglesAreWatchedForLiveUpdates() {
-        assertTrue(KeyboardInputPreferences.NUMBER_KEYBOARD_EQUAL_WIDTH_KEY in KeyboardInputPreferences.watchedKeys)
         assertTrue(KeyboardInputPreferences.NUMBER_KEYBOARD_SWAP_SPACE_DOT_KEY in KeyboardInputPreferences.watchedKeys)
     }
 

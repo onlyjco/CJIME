@@ -2439,8 +2439,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                     if (raw.isNotEmpty()) {
                                         target.replaceSelectionInEditor(raw, clearToolComposing = false)
                                         clearCandidateStateAfterInternalCommit()
+                                    } else {
+                                        QuickSendFormEditTextHolder.editText?.requestFocus()
                                     }
-                                    QuickSendFormEditTextHolder.editText?.requestFocus()
                                 }
                             }
                             return

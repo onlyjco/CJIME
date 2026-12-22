@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.keyboard.KeyboardInputPage
 import com.kingzcheung.xime.keyboard.modeSlotTarget
 
-val LocalModeSlotWeight = staticCompositionLocalOf { 0.8f }
+val LocalModeSlotWeight = staticCompositionLocalOf { 1f }
 val LocalTextModeLabel = staticCompositionLocalOf { "中文" }
 
 /** A mode key is deliberately a text key, never a language/globe key. */

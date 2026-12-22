@@ -16,9 +16,9 @@ internal data class KeyboardAspectLimits(val min: Float, val max: Float) {
         val Letters = KeyboardAspectLimits(1.375f, 2.4f)
         // Keypads have fewer, deliberately wider buttons, including side actions.
         val Keypad = KeyboardAspectLimits(0.9f, 2f)
-        // T9's three centre columns occupy 3.4 of the total five weight units.
-        val T9 = KeyboardAspectLimits((5f * 3f / 3.4f) / 4f * 0.8f,
-            (5f * 3f / 3.4f) / 4f * 1.8f)
+        // T9's three centre columns occupy 4 of the total 6 weight units (UNIT_COLUMNS = 4.5).
+        val T9 = KeyboardAspectLimits(NineGridFrame.UNIT_COLUMNS / 4f * 0.8f,
+            NineGridFrame.UNIT_COLUMNS / 4f * 1.8f)
         fun forLayout(kind: LayoutKind, split: Boolean = false, splitGapFraction: Float = 0.1f): KeyboardAspectLimits = when (kind) {
             LayoutKind.T9 -> T9
             LayoutKind.KANA_KEYPAD, LayoutKind.STROKE_KEYPAD,

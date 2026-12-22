@@ -108,7 +108,7 @@ fun StrokeKeyboardLayout(
     /** 回车键的动作名（[EnterKeyAction.label]）；键面照旧写「确定」，只用来判断长按回车换行（#418）。 */
     enterKeyText: String = "确定",
 ) {
-    KeyboardKeySpacingScope(modifier, columns = 5f * 3f / 3.4f,
+    KeyboardKeySpacingScope(modifier, columns = NineGridFrame.UNIT_COLUMNS,
         policy = KeyVisualPolicy.T9, allowShrink = isFloatingMode, applyGutter = true,
         growthSpacing = keySpacingX?.value to keySpacingY?.value) { bodyModifier ->
     StrokeKeyboardSwipeOverlay(

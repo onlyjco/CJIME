@@ -7,7 +7,7 @@ class KeyboardVerticalGrowthTest {
     private fun grid(width: Float, height: Float, keypad: Boolean = false,
         floating: Boolean = false, spacing: Pair<Float?, Float?> = null to null): KeyVisualMetrics =
         keyboardGridMetrics((if (keypad) KeyVisualPolicy.T9 else KeyVisualPolicy.Qwerty)
-            .copy(maxKeyWidth = Float.MAX_VALUE), width, height, if (keypad) 5f * 3f / 3.4f else 10f,
+            .copy(maxKeyWidth = Float.MAX_VALUE), width, height, if (keypad) NineGridFrame.UNIT_COLUMNS else 10f,
             allowShrink = floating, growthSpacing = spacing)
 
     private fun cap(m: KeyVisualMetrics, spacing: Pair<Float?, Float?> = null to null) =

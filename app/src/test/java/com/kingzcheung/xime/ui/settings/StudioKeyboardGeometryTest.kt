@@ -106,28 +106,18 @@ class StudioKeyboardGeometryTest {
             numStyle,
             KeyboardInputPreferences(),
         )
-        val zeroStandard = resolveStudioSingleKeyAspectRatio(
-            keyId = "0",
-            bodyMetrics = metrics,
-            bottomRow = bottom,
-            customStyle = numStyle,
-            numberKeyboardEqualWidth = false,
-        )
         val zeroAligned = resolveStudioSingleKeyAspectRatio(
             keyId = "0",
             bodyMetrics = metrics,
             bottomRow = bottom,
             customStyle = numStyle,
-            numberKeyboardEqualWidth = true,
         )
         val digitOne = resolveStudioSingleKeyAspectRatio(
             keyId = "1",
             bodyMetrics = metrics,
             bottomRow = bottom,
             customStyle = numStyle,
-            numberKeyboardEqualWidth = false,
         )
-        assertTrue("Standard keypad 0 ($zeroStandard) should be wider than digit 1 ($digitOne)", zeroStandard > digitOne * 1.4f)
         assertEquals("Aligned keypad 0 should match digit 1 width", digitOne, zeroAligned, 0.001f)
 
         val baseStyle = KeyCustomStyleConfig()
@@ -138,24 +128,24 @@ class StudioKeyboardGeometryTest {
         val numRowTaller = resolveStudioSingleKeyAspectRatio("numrow_0", metrics, bottom, tallerNumStyle, numberRowKeyCount = 10)
         assertTrue("Taller ROW_NUM ($numRowTaller) should reduce aspect ratio vs default ($numRow10)", numRowTaller < numRow10)
 
-        // 对齐模式下底排小数点（或互换后的空格）应与 0 键宽度一致；右侧操作列按 0.8 权重计算。
+        // 固定五列对齐模式下底排小数点（或互换后的空格）应与 0 键宽度一致；右侧操作列按 1.0 权重（1/6）计算。
         val periodAligned = resolveStudioSingleKeyAspectRatio(
             "period", metrics, bottom, numStyle,
-            numberKeyboardEqualWidth = true, numberKeyboardSwapSpaceDot = false,
+            numberKeyboardSwapSpaceDot = false,
         )
         assertEquals("Aligned period should match 0 aspect", zeroAligned, periodAligned, 0.001f)
         val spaceSwapped = resolveStudioSingleKeyAspectRatio(
             "space", metrics, bottom, numStyle,
-            numberKeyboardEqualWidth = true, numberKeyboardSwapSpaceDot = true,
+            numberKeyboardSwapSpaceDot = true,
         )
         assertEquals("Swapped space should match 0 aspect", zeroAligned, spaceSwapped, 0.001f)
         val periodSwapped = resolveStudioSingleKeyAspectRatio(
             "period", metrics, bottom, numStyle,
-            numberKeyboardEqualWidth = true, numberKeyboardSwapSpaceDot = true,
+            numberKeyboardSwapSpaceDot = true,
         )
         val enterAligned = resolveStudioSingleKeyAspectRatio(
             "enter", metrics, bottom, numStyle,
-            numberKeyboardEqualWidth = true, numberKeyboardSwapSpaceDot = true,
+            numberKeyboardSwapSpaceDot = true,
         )
         assertEquals("Swapped period should move to action column matching enter", enterAligned, periodSwapped, 0.001f)
 
