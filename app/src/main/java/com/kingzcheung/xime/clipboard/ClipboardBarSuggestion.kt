@@ -4,7 +4,7 @@ import android.content.Context
 
 /**
  * 「退格不删建议条」：默认关（退格先收起候选栏建议条）；
- * 打开后框里有字时退格只删字并保留建议条，框空后退格再收起建议条，验证码建议条改为常驻 10 秒。
+ * 打开后框里有字时退格或清空会保留建议条，框空后再按退格才收起。
  */
 internal const val CLIPBOARD_BAR_KEEP_ON_DELETE_KEY = "keep_bar_on_delete"
 

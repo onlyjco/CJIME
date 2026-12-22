@@ -531,7 +531,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("新短信验证码自动复制", clipboard, SettingsRoutes.ClipboardPanel, "验证码 短信 自动复制 code"),
         SettingsSearchEntry("验证码发到其他设备", clipboard, SettingsRoutes.ClipboardPanel, "验证码 短信 电脑 平板 同步 发送 code"),
         SettingsSearchEntry("记录密码等敏感内容", clipboard, SettingsRoutes.ClipboardPanel, "密码 敏感 银行卡 密码管理器 剪贴板 password"),
-        SettingsSearchEntry("退格不删建议条", clipboard, SettingsRoutes.ClipboardPanel, "退格 删除 建议条 候选栏 粘贴建议 验证码 10秒 常驻 剪贴板"),
+        SettingsSearchEntry("退格不删建议条", clipboard, SettingsRoutes.ClipboardPanel, "退格 删除 清空 建议条 候选栏 粘贴建议 验证码 常驻 剪贴板"),
         SettingsSearchEntry("上屏后自动关闭剪贴板", clipboard, SettingsRoutes.ClipboardPanel, "剪贴板 关闭 粘贴 连续贴"),
         SettingsSearchEntry("粘贴后移到最前", clipboard, SettingsRoutes.ClipboardPanel, "剪贴板 粘贴 置顶 移到最前 排序 最前面 排位"),
         SettingsSearchEntry("候选栏显示刚复制的内容", clipboard, SettingsRoutes.ClipboardPanel,

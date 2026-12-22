@@ -2980,9 +2980,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 "clear_composition" -> {
                     // 只清输入态（预编辑/候选/联想/partial 累积/计算器/左栏），不动已上屏文本。
                     // 清理逻辑见 clearInputStateForKeys()（与 clear_all 输入态分支共用）。
+                    val keepClipboardBar = com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(service)
+                    val hadClipboard = candState.isShowingRecentClipboard
                     val toRestore = previousAssociations.takeIf { candState.isComposing || candState.inputText.isNotEmpty() }
-                    clearInputStateForKeys()
+                    clearInputStateForKeys(preserveClipboard = keepClipboardBar)
                     if (toRestore != null) withEditor { restorePreviousAssociations(toRestore) }
+                    else if (!hadClipboard || keepClipboardBar) withEditor { service.syncRecentClipboardPreview() }
                     needsUIUpdate = true
                 }
                 "clear_candidates_and_associations" -> {
@@ -3042,7 +3045,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         val toRestore = previousAssociations.takeIf {
                             pendingEnglish.isEmpty() && (candState.isComposing || candState.inputText.isNotEmpty())
                         }
-                        clearInputStateForKeys()
+                        val keepClipboardBar = com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(service)
+                        val hadClipboard = candState.isShowingRecentClipboard
+                        clearInputStateForKeys(preserveClipboard = keepClipboardBar)
                         if (clearedPlainText.isNotEmpty() && !service.isSecretEditor()) {
                             service.lastClearedText = clearedPlainText
                             service.lastClearedTextAnchor = withEditor {
@@ -3059,12 +3064,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             service.lastClearedTextAnchor = null
                         }
                         if (toRestore != null) withEditor { restorePreviousAssociations(toRestore) }
+                        else if (!hadClipboard || keepClipboardBar) withEditor { service.syncRecentClipboardPreview() }
                     } else {
                         // 直接上屏的英文已经在输入框里，跟着下面整框一起删、一起撤回，这里不单独回删。
                         // 输入框本来是空的（只有拼音）时，撤回照原来一样放回拼音。
+                        val keepClipboardBar = com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(service)
+                        val hadClipboard = candState.isShowingRecentClipboard
                         service.predictionManager.invalidatePendingPredictions()
                         val composedText = if (scope.composition && candState.pendingEnglishText.isEmpty()) candState.inputText else ""
-                        if (scope.composition) clearInputStateForKeys()
+                        if (scope.composition) clearInputStateForKeys(preserveClipboard = keepClipboardBar)
                         // 空闲态：清空整个输入框（光标前、选区、光标后），记下来供下滑撤回原位恢复。
                         service.calculatorEngine.clear()
                         updateCalculatorCandidates()
@@ -3072,8 +3080,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         service.t9PartialSegments.clear()
                         endQueuedComposition()
                         service.sessionController.resetGlideTracking()
-                        service.candidateState.value = service.candidateState.value.copy(
-                            candidates = emptyList(),
+                        val curAfterCalc = service.candidateState.value
+                        val keepClipboardNow = keepClipboardBar && curAfterCalc.isShowingRecentClipboard
+                        service.candidateState.value = curAfterCalc.copy(
+                            candidates = if (keepClipboardNow) curAfterCalc.candidates else emptyList(),
                             candidateComments = emptyList(),
                             associationCandidates = emptyList(),
                             pendingEnglishText = "",
@@ -3081,7 +3091,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             inputText = "",
                             isComposing = false,
                             glideUnderlineRanges = emptyList(),
-                            isShowingRecentClipboard = false,
+                            isShowingRecentClipboard = keepClipboardNow,
+                            clipboardImage = if (keepClipboardNow) curAfterCalc.clipboardImage else null,
+                            clipboardExtractedCount = if (keepClipboardNow) curAfterCalc.clipboardExtractedCount else 0,
+                            clipboardDualItems = if (keepClipboardNow) curAfterCalc.clipboardDualItems else false,
+                            smsVerificationCode = if (keepClipboardNow) curAfterCalc.smsVerificationCode else null,
                             candidateActions = emptyList()
                         )
                         var rejected: String? = null
@@ -3110,6 +3124,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             }
                         }
                         rejected?.let(::unlearnRejectedCommit)
+                        if (!hadClipboard || keepClipboardBar) withEditor { service.syncRecentClipboardPreview() }
                     }
                     if (savedComposition) {
                         val saved = withEditor {
@@ -4720,7 +4735,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         service.calculatorEngine.handleDelete()
         // Only replace candidates owned by the calculator. Clearing ordinary pinyin
         // candidates here momentarily empties the list and collapses its expanded page.
-        if (calculatorWasActive || service.calculatorEngine.isActive()) updateCalculatorCandidates()
+        if (calculatorWasActive || service.calculatorEngine.isActive()) {
+            updateCalculatorCandidates()
+            if (calculatorWasActive && !service.calculatorEngine.isActive()) {
+                withEditor { service.syncRecentClipboardPreview() }
+            }
+        }
 
         // 数字/符号键盘：直接发送系统退格，不经过 Rime
         // 防止 T9 残留状态被 Rime 退格修改导致 UI 不一致
@@ -4930,6 +4950,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 sendTransformedResult(result) {
                     if (associationsToRestore != null) restorePreviousAssociations(associationsToRestore)
                     if (service.calculatorEngine.isActive()) updateCalculatorCandidates()
+                    else if (result.candidates.isEmpty() && result.inputText.isEmpty() && result.preeditText.isEmpty() &&
+                        associationsToRestore == null) {
+                        service.syncRecentClipboardPreview()
+                    }
                 }
             }
 
@@ -5468,7 +5492,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 显式清 preeditText（与提交路径"残留根治"一致），不依赖 updateUI 自愈；
      * 输入框模式清 composing 区；T9 方案重置左侧候选区（其他键盘无左栏，跳过）。
      */
-    private suspend fun clearInputStateForKeys(keepInlineText: Boolean = false) {
+    private suspend fun clearInputStateForKeys(
+        keepInlineText: Boolean = false,
+        preserveClipboard: Boolean = false,
+    ) {
         directEnglishAutoCapped = false
         discardPreviousAssociations()
         service.predictionManager.invalidatePendingPredictions()
@@ -5477,8 +5504,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         service.t9PartialSegments.clear()
         endQueuedComposition()
         service.sessionController.resetGlideTracking()
-        service.candidateState.value = service.candidateState.value.copy(
-            candidates = emptyList(),
+        val curState = service.candidateState.value
+        val keepClipboard = preserveClipboard && curState.isShowingRecentClipboard
+        service.candidateState.value = curState.copy(
+            candidates = if (keepClipboard) curState.candidates else emptyList(),
             candidateComments = emptyList(),
             associationCandidates = emptyList(),
             pendingEnglishText = "",
@@ -5486,7 +5515,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             preeditText = "",
             isComposing = false,
             glideUnderlineRanges = emptyList(),
-            isShowingRecentClipboard = false,
+            isShowingRecentClipboard = keepClipboard,
+            clipboardImage = if (keepClipboard) curState.clipboardImage else null,
+            clipboardExtractedCount = if (keepClipboard) curState.clipboardExtractedCount else 0,
+            clipboardDualItems = if (keepClipboard) curState.clipboardDualItems else false,
+            smsVerificationCode = if (keepClipboard) curState.smsVerificationCode else null,
             candidateActions = emptyList(),
             expandedCandidates = emptyList(),
             expandedCandidateActions = emptyList(),
@@ -5561,8 +5594,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 calculatorCandidates = listOf(result, candidate),
             )
         } else {
-            // 如果计算器之前有显示但现在已清除，也要清空候选栏
-            if (service.candidateState.value.candidates.isNotEmpty() && !service.calculatorEngine.isActive()) {
+            // 如果计算器之前有显示但现在已清除，也要清空候选栏（不动剪贴板胶囊）
+            if (service.candidateState.value.calculatorCandidates.isNotEmpty() && !service.calculatorEngine.isActive()) {
                 service.candidateState.value.copy(
                     candidates = emptyList(),
                     candidateComments = emptyList(),

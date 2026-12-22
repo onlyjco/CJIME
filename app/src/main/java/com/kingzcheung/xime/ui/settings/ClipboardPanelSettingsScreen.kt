@@ -230,7 +230,7 @@ private fun ClipboardPasteSettings() {
         SettingsToggleItem(
             icon = Icons.TwoTone.ContentPaste,
             title = "退格不删建议条",
-            subtitle = "打开后：框里有字时退格只删字、保留候选栏粘贴建议条，框空后再收起；验证码建议条改为常驻 10 秒",
+            subtitle = "打开后：框里有字时退格或清空均保留候选栏粘贴建议条，框空后再退格才收起",
             checked = keepBarOnDelete,
             onCheckedChange = {
                 keepBarOnDelete = it

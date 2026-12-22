@@ -6339,7 +6339,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     /** 同步校验候选栏最近剪贴板预览：有效则保持/回填，过期或已消费则清除。 */
-    private fun syncRecentClipboardPreview(readMissed: Boolean = false) {
+    internal fun syncRecentClipboardPreview(readMissed: Boolean = false) {
         if (!::clipboardManager.isInitialized) return
         runCatching {
             if (readMissed) clipboardManager.readMissedCopy()
