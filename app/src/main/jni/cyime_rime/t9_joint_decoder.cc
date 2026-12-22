@@ -15,6 +15,7 @@
 #include <gram_db.h>
 #include <gram_encoding.h>
 #include <learned_evidence.h>
+#include <learned_spelling.h>
 #include <rime/dict/dictionary.h>
 #include <rime/dict/prism.h>
 #include <rime/dict/user_dictionary.h>
@@ -1176,6 +1177,57 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
         if (learned_whole_line(line)) continue;  // another learned phrase: the dictionary words list it
         if (line->text != top->text) displaced_line = line.get();
         break;
+      }
+    }
+  }
+  // CyIME: narrow pure-initials multi-char learned recall on nine-key (learned_spelling.h):
+  // surface a 3+ char word typed strictly by 1 initial per digit (picked >= 2 times) at #2,
+  // never stealing #1 from the top full-spelled/model candidate.
+  if (o.t9_ngram_user_input_weight_ > 0 && total >= cyime::kMinLearnedInitialsLen &&
+      learned_whole.count(static_cast<int>(total)) && !final.empty()) {
+    an<DictEntry> best_init;
+    double best_ev = 0.0;
+    for (const auto& entry : learned_whole.at(static_cast<int>(total))) {
+      if (!entry) continue;
+      if (q.enable_correction && q.IsCorrection(entry->code, total, 0)) continue;
+      const double ev = std::max(entry->learned, entry->evidence);
+      if (!cyime::IsPureInitialsLearnedWord(entry->IsPredictiveMatch(), entry->code.size(),
+                                            entry->quality_len, total, ev)) {
+        continue;
+      }
+      if (!best_init || ev > best_ev || (ev == best_ev && entry->weight > best_init->weight)) {
+        best_init = entry;
+        best_ev = ev;
+      }
+    }
+    if (best_init) {
+      auto existing = std::find_if(final.begin(), final.end(),
+                                   [&](const auto& item) { return item.second && item.second->text == best_init->text; });
+      if (existing == final.end()) {
+        const double second_score =
+            (final.size() >= 3 && final[0].first - final[2].first >= 2e-4)
+                ? 0.5 * (final[0].first + final[2].first)
+                : final[0].first - 1e-4;
+        auto line = New<T9Line>();
+        line->entry = best_init;
+        line->end = total;
+        line->code = best_init->code;
+        line->text = best_init->text;
+        line->matched_length = 0.0;
+        line->score = second_score;
+        line->prior = T9WholeTextPrior(o.t9_gram_db_, line->text);
+        final.insert(final.begin() + 1, {second_score, line});
+        if (final.size() > effective_result_budget) final.resize(effective_result_budget);
+      } else {
+        const size_t pos = static_cast<size_t>(existing - final.begin());
+        if (pos >= 2) {
+          std::rotate(final.begin() + 1, existing, existing + 1);
+          const double second_score =
+              (final.size() >= 3 && final[0].first - final[2].first >= 2e-4)
+                  ? 0.5 * (final[0].first + final[2].first)
+                  : final[0].first - 1e-4;
+          final[1].first = second_score;
+        }
       }
     }
   }

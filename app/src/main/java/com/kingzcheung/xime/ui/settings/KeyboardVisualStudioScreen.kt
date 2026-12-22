@@ -2968,105 +2968,129 @@ internal fun T9StudioTab(
                 SideSymbolEditor(SideSymbolTarget.T9)
             }
             KeyFunctionTarget.T9_GRID -> {
-                val swipeDirName = LetterSwipeBindings.directions.getValue(
-                    LetterSwipeBindings.lowerDirection(inputSettings.reverseSymbolSwipe)
-                )
-                val gestureTaken = inputSettings.t9FlickLetters || inputSettings.t9GlideTyping
-                val slot = "$selectedT9Digit.lower"
-                val currentAction = t9Swipes[slot].orEmpty()
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("数字键「$selectedT9Digit」${swipeDirName}动作", style = MaterialTheme.typography.labelLarge)
-                    if (t9Swipes.isNotEmpty()) {
-                        TextButton(onClick = {
-                            t9Swipes = emptyMap()
-                            LetterSwipeBindings.saveT9(context, emptyMap())
-                        }) { Text("清空全部") }
+                val isActionSlot = activeStyleId == "reset" || activeStyleId == "0"
+                if (isActionSlot) {
+                    Text(
+                        text = if (activeStyleId == "reset") {
+                            "「重输」为右侧固定功能键（点击清空当前输入态），不支持自定义 1-9 上下滑手势；可切换到上方「尺寸圆角」「单键皮肤」「单键音效」单独调整外观。"
+                        } else {
+                            "「0 / 下一项」为右侧固定功能键（空闲输 0，输入或联想时切下一项候选），不支持自定义 1-9 上下滑手势；可切换到上方「尺寸圆角」「单键皮肤」「单键音效」单独调整外观。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (activeStyleId == "0") {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        StudioSliderRow(
+                            title = "「下一项」拖选候选距离",
+                            valueLabel = "${inputSettings.candidateDragPercent.roundToInt()}%",
+                            value = inputSettings.candidateDragPercent.coerceIn(20f, 80f),
+                            valueRange = 20f..80f,
+                            steps = 5,
+                            searchAliases = listOf("拖到候选选词的距离"),
+                        ) { KeyboardInputPreferences.update(context) { copy(candidateDragPercent = (it / 10f).roundToInt() * 10f) } }
                     }
-                }
-                Text(
-                    text = if (gestureTaken) {
-                        "提示：当前已开启「九键拂动选字母」或「九键滑行」，${swipeDirName}手势可能被字母拂动或滑行优先占用。"
-                    } else {
-                        "在九键 1-9 上${swipeDirName}可触发选中的编辑功能；反方向滑动照常直接输入数字。点上方九键数字格可快速切换。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    (mapOf("" to "不设") + LetterSwipeBindings.actions).forEach { (id, title) ->
-                        SettingsChoiceChip(
-                            selected = currentAction == id,
-                            onClick = {
-                                val next = if (id.isEmpty()) t9Swipes - slot else t9Swipes + (slot to id)
-                                t9Swipes = next
-                                LetterSwipeBindings.saveT9(context, next)
-                            },
-                            label = { Text(title) },
+                } else {
+                    val swipeDirName = LetterSwipeBindings.directions.getValue(
+                        LetterSwipeBindings.lowerDirection(inputSettings.reverseSymbolSwipe)
+                    )
+                    val gestureTaken = inputSettings.t9FlickLetters || inputSettings.t9GlideTyping
+                    val slot = "$selectedT9Digit.lower"
+                    val currentAction = t9Swipes[slot].orEmpty()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("数字键「$selectedT9Digit」${swipeDirName}动作", style = MaterialTheme.typography.labelLarge)
+                        if (t9Swipes.isNotEmpty()) {
+                            TextButton(onClick = {
+                                t9Swipes = emptyMap()
+                                LetterSwipeBindings.saveT9(context, emptyMap())
+                            }) { Text("清空全部") }
+                        }
+                    }
+                    Text(
+                        text = if (gestureTaken) {
+                            "提示：当前已开启「九键拂动选字母」或「九键滑行」，${swipeDirName}手势可能被字母拂动或滑行优先占用。"
+                        } else {
+                            "在九键 1-9 上${swipeDirName}可触发选中的编辑功能；反方向滑动照常直接输入数字。点上方九键数字格可快速切换。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        (mapOf("" to "不设") + LetterSwipeBindings.actions).forEach { (id, title) ->
+                            SettingsChoiceChip(
+                                selected = currentAction == id,
+                                onClick = {
+                                    val next = if (id.isEmpty()) t9Swipes - slot else t9Swipes + (slot to id)
+                                    t9Swipes = next
+                                    LetterSwipeBindings.saveT9(context, next)
+                                },
+                                label = { Text(title) },
+                            )
+                        }
+                    }
+                    val summary = LetterSwipeBindings.t9Digits.mapNotNull { d ->
+                        t9Swipes["$d.lower"]?.let { LetterSwipeBindings.actions[it] }?.let { "$d $it" }
+                    }
+                    if (summary.isNotEmpty()) {
+                        Text(
+                            text = "当前已绑定（${swipeDirName}）：${summary.joinToString(" / ")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                }
-                val summary = LetterSwipeBindings.t9Digits.mapNotNull { d ->
-                    t9Swipes["$d.lower"]?.let { LetterSwipeBindings.actions[it] }?.let { "$d $it" }
-                }
-                if (summary.isNotEmpty()) {
-                    Text(
-                        text = "当前已绑定（${swipeDirName}）：${summary.joinToString(" / ")}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    PerKeyCornerVisibilitySection(
+                        context = context,
+                        keyId = selectedT9Digit,
+                        customStyle = t9CustomStyle,
+                        globalUp = inputSettings.swipeUpHints,
+                        globalDown = inputSettings.swipeDownHints,
                     )
-                }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    KeyCtrlActionPicker(
+                        keyId = "t9_$selectedT9Digit",
+                        keyTitle = "九键数字「$selectedT9Digit」",
+                        inputSettings = inputSettings,
+                        context = context,
+                    )
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                PerKeyCornerVisibilitySection(
-                    context = context,
-                    keyId = selectedT9Digit,
-                    customStyle = t9CustomStyle,
-                    globalUp = inputSettings.swipeUpHints,
-                    globalDown = inputSettings.swipeDownHints,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                KeyCtrlActionPicker(
-                    keyId = "t9_$selectedT9Digit",
-                    keyTitle = "九键数字「$selectedT9Digit」",
-                    inputSettings = inputSettings,
-                    context = context,
-                )
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                ShortcutActionShowIconsSwitchRow(context, inputSettings)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                StudioSliderRow(
-                    title = "「下一项」拖选候选距离",
-                    valueLabel = "${inputSettings.candidateDragPercent.roundToInt()}%",
-                    value = inputSettings.candidateDragPercent.coerceIn(20f, 80f),
-                    valueRange = 20f..80f,
-                    steps = 5,
-                    searchAliases = listOf("拖到候选选词的距离"),
-                ) { KeyboardInputPreferences.update(context) { copy(candidateDragPercent = (it / 10f).roundToInt() * 10f) } }
-                if (inputSettings.t9FlickLetters) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    ShortcutActionShowIconsSwitchRow(context, inputSettings)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     StudioSliderRow(
-                        title = "滑动触发距离",
-                        valueLabel = "${inputSettings.fourteenLetterSwipeDp.roundToInt()} dp",
-                        value = inputSettings.fourteenLetterSwipeDp.coerceIn(12f, 72f),
-                        valueRange = 12f..72f,
-                        steps = 29,
-                    ) { KeyboardInputPreferences.update(context) { copy(fourteenLetterSwipeDp = (it / 2f).roundToInt() * 2f) } }
+                        title = "「下一项」拖选候选距离",
+                        valueLabel = "${inputSettings.candidateDragPercent.roundToInt()}%",
+                        value = inputSettings.candidateDragPercent.coerceIn(20f, 80f),
+                        valueRange = 20f..80f,
+                        steps = 5,
+                        searchAliases = listOf("拖到候选选词的距离"),
+                    ) { KeyboardInputPreferences.update(context) { copy(candidateDragPercent = (it / 10f).roundToInt() * 10f) } }
+                    if (inputSettings.t9FlickLetters) {
+                        StudioSliderRow(
+                            title = "滑动触发距离",
+                            valueLabel = "${inputSettings.fourteenLetterSwipeDp.roundToInt()} dp",
+                            value = inputSettings.fourteenLetterSwipeDp.coerceIn(12f, 72f),
+                            valueRange = 12f..72f,
+                            steps = 29,
+                        ) { KeyboardInputPreferences.update(context) { copy(fourteenLetterSwipeDp = (it / 2f).roundToInt() * 2f) } }
+                    }
+                    StudioSliderRow(
+                        title = "长按符号触发时长",
+                        valueLabel = "${"%.2f".format(inputSettings.symbolLongPressSeconds)} 秒",
+                        value = inputSettings.symbolLongPressSeconds.coerceIn(0.1f, 1f),
+                        valueRange = 0.1f..1f,
+                        steps = 17,
+                    ) { KeyboardInputPreferences.update(context) { copy(symbolLongPressSeconds = (it * 20f).roundToInt() / 20f) } }
                 }
-                StudioSliderRow(
-                    title = "长按符号触发时长",
-                    valueLabel = "${"%.2f".format(inputSettings.symbolLongPressSeconds)} 秒",
-                    value = inputSettings.symbolLongPressSeconds.coerceIn(0.1f, 1f),
-                    valueRange = 0.1f..1f,
-                    steps = 17,
-                ) { KeyboardInputPreferences.update(context) { copy(symbolLongPressSeconds = (it * 20f).roundToInt() / 20f) } }
             }
             KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings)
             KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings)

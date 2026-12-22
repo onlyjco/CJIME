@@ -33,6 +33,20 @@ TEST(LearnedSpelling, SpeltInFull) {
   EXPECT_FALSE(SpeltInFull(true, 4.0, 4));
 }
 
+TEST(LearnedSpelling, PureInitialsLearnedWordGate) {
+  using cyime::IsPureInitialsLearnedWord;
+  // Qualifying 3-char and 4-char pure-initials learned words (picked >= 2 times).
+  EXPECT_TRUE(IsPureInitialsLearnedWord(false, 3, 0.0, 3, 2.0));
+  EXPECT_TRUE(IsPureInitialsLearnedWord(false, 4, 0.0, 4, 3.5));
+  // Rejected: < 3 chars, single accidental pick, partial abbreviation (yi+sh), predictive, mismatched length.
+  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 2, 0.0, 2, 5.0));
+  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 4, 0.0, 4, 1.0));
+  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 2, 2.0, 4, 5.0));
+  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 4, 1.0, 4, 5.0));
+  EXPECT_FALSE(IsPureInitialsLearnedWord(true, 4, 0.0, 4, 5.0));
+  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 3, 0.0, 4, 5.0));
+}
+
 #ifdef CYIME_RIME_PATCH
 // The rule is only worth its test while the user-phrase priority in Rime calls it, in both copies of the patch.
 TEST(LearnedSpelling, RimePatchUsesTheRule) {
@@ -47,6 +61,9 @@ TEST(LearnedSpelling, RimePatchUsesTheRule) {
     const auto use = patch.find("cyime::LearnedPhraseYields(", tie);
     EXPECT_NE(use, std::string::npos) << path << ": ScriptTranslation::PrepareCandidate no longer applies LearnedPhraseYields";
     EXPECT_LT(use, patch.find("kNumExactMatchOnTop", tie)) << path;
+    const auto pure = patch.find("cyime::IsPureInitialsLearnedWord(", tie);
+    EXPECT_NE(pure, std::string::npos) << path;
+    EXPECT_LT(pure, use) << path;
   }
 }
 #endif

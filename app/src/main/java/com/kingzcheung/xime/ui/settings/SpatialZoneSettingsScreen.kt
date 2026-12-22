@@ -2253,6 +2253,7 @@ private fun ZoneLocalPreviewStrip(
                     Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         PreviewRealBottomRow(
                             context = context,
+                            form = remember(tick) { detectActiveFormChip(context) },
                             colors = colors,
                             inputSettings = inputSettings,
                             customStyle = customStyle,
@@ -2623,6 +2624,7 @@ private fun PreviewKeyRowsForForm(
 
         PreviewRealBottomRow(
             context = context,
+            form = form,
             colors = colors,
             inputSettings = inputSettings,
             customStyle = customStyle,
@@ -2653,6 +2655,7 @@ private data class PreviewBottomKeyItem(
 @Composable
 private fun PreviewRealBottomRow(
     context: Context,
+    form: KeyboardFormChip,
     colors: CanvasPalette,
     inputSettings: KeyboardInputPreferences,
     customStyle: KeyCustomStyleConfig,
@@ -2667,11 +2670,15 @@ private fun PreviewRealBottomRow(
     rowModifier: Modifier,
     keySurfaceModifier: () -> Modifier,
 ) {
+    val isT9Form = form == KeyboardFormChip.T9
     val bottom = com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights.Standard
-    val symbolVisible = !customStyle.isKeyHidden("symbol")
-    val numberVisible = !customStyle.isKeyHidden("number")
-    val commaVisible = inputSettings.qwertyCommaKey && !customStyle.isKeyHidden("comma")
-    val periodVisible = inputSettings.qwertyPeriodKey && !customStyle.isKeyHidden("period")
+    val symbolRawHidden = customStyle.isKeyHidden("symbol")
+    // 九键主键盘底排没有逗号和句号（都在左侧符号栏）；隐藏符号键且关闭左栏延伸时 123 移入左栏。
+    val symbolVisible = !isT9Form && !symbolRawHidden
+    val numberVisible = !customStyle.isKeyHidden("number") &&
+        (!isT9Form || !symbolRawHidden || inputSettings.nineGridExtendSideRailWhenSymbolHidden)
+    val commaVisible = !isT9Form && inputSettings.qwertyCommaKey && !customStyle.isKeyHidden("comma")
+    val periodVisible = !isT9Form && inputSettings.qwertyPeriodKey && !customStyle.isKeyHidden("period")
     val languageVisible = !customStyle.isKeyHidden("language")
     val splitEnabled = inputSettings.splitKeyboardEnabled
     val symbolAligned = !splitEnabled && symbolVisible && customStyle.isAlignedToPanelColumn("symbol")
