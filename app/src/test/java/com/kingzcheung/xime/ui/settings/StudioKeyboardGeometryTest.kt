@@ -128,7 +128,7 @@ class StudioKeyboardGeometryTest {
         val numRowTaller = resolveStudioSingleKeyAspectRatio("numrow_0", metrics, bottom, tallerNumStyle, numberRowKeyCount = 10)
         assertTrue("Taller ROW_NUM ($numRowTaller) should reduce aspect ratio vs default ($numRow10)", numRowTaller < numRow10)
 
-        // 固定五列对齐模式下底排小数点（或互换后的空格）应与 0 键宽度一致；右侧操作列按 1.0 权重（1/6）计算。
+        // 默认五列对齐下底排小数点（或互换后的空格）应与 0 键宽度一致；右侧操作列按 1.0 权重（1/6）计算。
         val periodAligned = resolveStudioSingleKeyAspectRatio(
             "period", metrics, bottom, numStyle,
             numberKeyboardSwapSpaceDot = false,
@@ -278,6 +278,17 @@ class StudioKeyboardGeometryTest {
         val numSpaceSwapped = resolveStudioWidthRuler("space", scope = KeyCustomStyleConfig.SCOPE_NUMBER, numberKeyboardSwapSpaceDot = true)!!
         assertEquals(1f, numSpaceDefault.baseUnitWidth, 0.001f)
         assertEquals(4f / 3f, numSpaceSwapped.baseUnitWidth, 0.001f)
+
+        val t9Number = resolveStudioWidthRuler("number", scope = KeyCustomStyleConfig.SCOPE_T9)!!
+        val strokeNumber = resolveStudioWidthRuler("number", scope = KeyCustomStyleConfig.SCOPE_STROKE)!!
+        assertEquals(1f, t9Number.baseUnitWidth, 0.001f)
+        assertEquals(1f, strokeNumber.baseUnitWidth, 0.001f)
+
+        val symBack = resolveStudioWidthRuler("back", scope = KeyCustomStyleConfig.SCOPE_SYMBOL)!!
+        val symStrip = resolveStudioWidthRuler("_symbol_category", scope = KeyCustomStyleConfig.SCOPE_SYMBOL)!!
+        assertEquals(1f, symBack.baseUnitWidth, 0.001f)
+        assertEquals(3f, symStrip.baseUnitWidth, 0.001f)
+        assertTrue(symStrip.presets.any { it.label == "分类栏" && kotlin.math.abs(it.unitWidth - 3f) < 0.001f })
 
         assertNull(resolveStudioWidthRuler("qw", scope = KeyCustomStyleConfig.SCOPE_FOURTEEN))
         assertNull(resolveStudioWidthRuler("numrow_1", scope = null))

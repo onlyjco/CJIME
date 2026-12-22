@@ -53,25 +53,15 @@ internal fun resolveQwertyBottomRowWeights(
     val rawEnter = bottom.enter * enterScale
 
     val otherSum = rawSymbol + rawNumber + rawComma + rawPeriod + rawLanguage + rawEnter
-    val total = bottom.total
-    val safeMinSpace = minSpaceWeight.coerceIn(0.5f, total)
-    val baseSpace: Float
-    val scaleOther: Float
-    if (total - otherSum >= safeMinSpace || otherSum <= 1e-4f) {
-        baseSpace = (total - otherSum).coerceAtLeast(safeMinSpace)
-        scaleOther = 1f
-    } else {
-        baseSpace = safeMinSpace
-        scaleOther = (total - safeMinSpace).coerceAtLeast(0.05f) / otherSum
-    }
+    val sol = solveElasticRow(total = bottom.total, otherSum = otherSum, minElastic = minSpaceWeight, elasticScale = spaceScale)
 
     return ResolvedQwertyBottomWeights(
-        symbol = rawSymbol * scaleOther,
-        number = rawNumber * scaleOther,
-        comma = rawComma * scaleOther,
-        space = baseSpace * spaceScale,
-        period = rawPeriod * scaleOther,
-        language = rawLanguage * scaleOther,
-        enter = rawEnter * scaleOther,
+        symbol = rawSymbol * sol.otherScale,
+        number = rawNumber * sol.otherScale,
+        comma = rawComma * sol.otherScale,
+        space = sol.elastic,
+        period = rawPeriod * sol.otherScale,
+        language = rawLanguage * sol.otherScale,
+        enter = rawEnter * sol.otherScale,
     )
 }

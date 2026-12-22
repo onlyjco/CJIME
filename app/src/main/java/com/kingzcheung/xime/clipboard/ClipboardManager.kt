@@ -38,6 +38,10 @@ import com.kingzcheung.xime.platform.AndroidPlatform
 
 internal const val MAX_FAVORITE_TITLE_LENGTH = 32
 
+/** 规范化常用语标题：换行压成空格、去首尾空白并截断至 [MAX_FAVORITE_TITLE_LENGTH]。 */
+internal fun normalizeFavoriteTitle(raw: String): String =
+    raw.replace(Regex("[\\r\\n]+"), " ").trim().take(MAX_FAVORITE_TITLE_LENGTH)
+
 data class ClipboardItem(
     val id: Long = 0,
     val text: String,

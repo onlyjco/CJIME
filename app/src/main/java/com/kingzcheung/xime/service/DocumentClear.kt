@@ -105,6 +105,9 @@ private fun InputConnection.tryClearWholeDocumentOutsideBatch(
         if (setOk && selLen > 0) {
             return deleteSelectedWithDelOrCommit()
         }
+        if (setOk) {
+            runCatching { setSelection(0, 0) }
+        }
     }
     return null
 }

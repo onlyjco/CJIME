@@ -16,7 +16,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1703,10 +1703,10 @@ private fun ClipboardRecordCard(
                 if (showTitle) {
                     Row(modifier = containerModifier, verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Outlined.Label,
+                            imageVector = Icons.AutoMirrored.Outlined.Label,
                             contentDescription = null,
-                            tint = textColor.copy(alpha = 0.72f),
-                            modifier = Modifier.size(13.dp),
+                            tint = (if (highlighted) textColor else colors.primary).copy(alpha = 0.85f),
+                            modifier = Modifier.size(15.dp),
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(

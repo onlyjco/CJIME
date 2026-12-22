@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -141,6 +142,9 @@ import com.kingzcheung.xime.ui.keyboard.FormulaDelimiter
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.NineGridFrame
 import com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights
+import com.kingzcheung.xime.ui.keyboard.resolveNineGridBottomRowWeights
+import com.kingzcheung.xime.ui.keyboard.resolveNumberBottomRowWeights
+import com.kingzcheung.xime.ui.keyboard.resolveSymbolBottomRowWeights
 import com.kingzcheung.xime.ui.keyboard.SYLLABLE_SEPARATOR
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
 import com.kingzcheung.xime.ui.keyboard.SpaceHoldAction
@@ -2767,14 +2771,21 @@ internal fun T9StudioTab(
                 }
             }
             val t9LangHidden = t9CustomStyle.isKeyHidden("language")
-            val t9SpaceWeight = (t9Plan.bottomSpaceWeight +
-                (if (!t9Plan.showBottomNumberKey) t9Plan.bottomModeWeight else 0f) +
-                (if (t9LangHidden) t9Plan.bottomLanguageWeight else 0f)) * t9CustomStyle.widthScaleFor("space")
+            val t9BottomW = resolveNineGridBottomRowWeights(
+                showNumber = t9Plan.showBottomNumberKey,
+                showLanguage = !t9LangHidden,
+                numberScale = t9CustomStyle.widthScaleFor("number"),
+                languageScale = t9CustomStyle.widthScaleFor("language"),
+                spaceScale = t9CustomStyle.widthScaleFor("space"),
+                modeBase = t9Plan.bottomModeWeight,
+                languageBase = t9Plan.bottomLanguageWeight,
+                total = t9Plan.bottomModeWeight + t9Plan.bottomSpaceWeight + t9Plan.bottomLanguageWeight,
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(t9Gap.dp)) {
                 if (t9Plan.showBottomNumberKey) {
                     StudioKeyCap(
                         t9CustomStyle.resolvedNumberLabel(),
-                        t9Plan.bottomModeWeight * t9CustomStyle.widthScaleFor("number"),
+                        t9BottomW.number,
                         active == KeyFunctionTarget.NUMBER,
                         special = true,
                         heightDp = t9RowH,
@@ -2788,7 +2799,7 @@ internal fun T9StudioTab(
                 if (!t9LangHidden && inputSettings.languageKeyOnLeft) {
                     StudioKeyCap(
                         "🌐",
-                        t9Plan.bottomLanguageWeight * t9CustomStyle.widthScaleFor("language"),
+                        t9BottomW.language,
                         active == KeyFunctionTarget.LANGUAGE,
                         special = true,
                         heightDp = t9RowH,
@@ -2801,7 +2812,7 @@ internal fun T9StudioTab(
                 }
                 StudioKeyCap(
                     t9CustomStyle.customSpaceLabel?.takeIf { it.isNotEmpty() } ?: "空格",
-                    t9SpaceWeight,
+                    t9BottomW.space,
                     active == KeyFunctionTarget.SPACE,
                     special = false,
                     heightDp = t9RowH,
@@ -2814,7 +2825,7 @@ internal fun T9StudioTab(
                 if (!t9LangHidden && !inputSettings.languageKeyOnLeft) {
                     StudioKeyCap(
                         "🌐",
-                        t9Plan.bottomLanguageWeight * t9CustomStyle.widthScaleFor("language"),
+                        t9BottomW.language,
                         active == KeyFunctionTarget.LANGUAGE,
                         special = true,
                         heightDp = t9RowH,
@@ -2931,7 +2942,7 @@ internal fun T9StudioTab(
         if (activeStyleId != null && !isT9SideRail && t9SubTab == 1) {
             val numberInFixedRail = activeStyleId == "number" && t9Plan.showLeftNumberKey
             val t9AllowWidth = activeStyleId !in LetterSwipeBindings.t9Digits &&
-                activeStyleId !in setOf("delete", "reset", "0") &&
+                activeStyleId !in setOf("delete", "reset", "0", "symbol", "enter") &&
                 !numberInFixedRail
             PerKeyGeometryPanel(
                 context = context,
@@ -2959,7 +2970,7 @@ internal fun T9StudioTab(
             KeyFunctionTarget.SIDE_T9 -> {
                 StudioSwitchRow(
                     title = "隐藏符号键时左栏向下延伸",
-                    subtitle = "仅在隐藏「!@# 符号」键后生效；开启后 123 留在底排保持空格居中，关闭则将 123 移入左栏",
+                    subtitle = "仅在隐藏「!@# 符号」键后生效（九键与笔画共用）；开启后 123 留在底排保持空格居中，关闭则将 123 移入左栏",
                     checked = inputSettings.nineGridExtendSideRailWhenSymbolHidden,
                 ) { enabled ->
                     KeyboardInputPreferences.update(context) {
@@ -5204,11 +5215,23 @@ internal fun NumberKeyboardStudioSection(
         } else {
             listOf("back" to "返回", "symbol" to customStyle.resolvedSymbolLabel())
         }
+        val numBottomW = resolveNumberBottomRowWeights(
+            baseMode1 = numWeights.bottomMode1,
+            baseMode2 = numWeights.bottomMode2,
+            baseZero = numWeights.zero,
+            baseFourth = numWeights.fourthBottom,
+            baseEnter = numWeights.enter,
+            mode1Scale = customStyle.widthScaleFor(leftPair[0].first),
+            mode2Scale = customStyle.widthScaleFor(leftPair[1].first),
+            zeroScale = customStyle.widthScaleFor("0"),
+            fourthScale = customStyle.widthScaleFor(if (swapSpaceDot) "space" else "period"),
+            enterScale = customStyle.widthScaleFor("enter"),
+        )
         leftPair.forEachIndexed { idx, (id, label) ->
-            val modeWeight = if (idx == 0) numWeights.bottomMode1 else numWeights.bottomMode2
+            val modeWeight = if (idx == 0) numBottomW.mode1 else numBottomW.mode2
             StudioKeyCap(
                 label = label,
-                weight = modeWeight * customStyle.widthScaleFor(id),
+                weight = modeWeight,
                 selected = selectedTarget == id,
                 special = true,
                 heightDp = numRowH,
@@ -5219,7 +5242,7 @@ internal fun NumberKeyboardStudioSection(
         }
         StudioKeyCap(
             label = "0",
-            weight = numWeights.zero * customStyle.widthScaleFor("0"),
+            weight = numBottomW.zero,
             selected = selectedTarget == "0",
             special = false,
             heightDp = numRowH,
@@ -5230,7 +5253,7 @@ internal fun NumberKeyboardStudioSection(
         if (swapSpaceDot) {
             StudioKeyCap(
                 label = customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() } ?: "空格",
-                weight = numWeights.fourthBottom * customStyle.widthScaleFor("space"),
+                weight = numBottomW.fourth,
                 selected = selectedTarget == "space",
                 special = false,
                 heightDp = numRowH,
@@ -5247,7 +5270,7 @@ internal fun NumberKeyboardStudioSection(
             val numberDotUpVisible = customStyle.resolveUpCornerVisible("period", SettingsPreferences.isSwipeUpHintsEnabled(context))
             StudioKeyCap(
                 label = ".",
-                weight = numWeights.fourthBottom * customStyle.widthScaleFor("period"),
+                weight = numBottomW.fourth,
                 selected = selectedTarget == "period",
                 special = false,
                 heightDp = numRowH,
@@ -5261,7 +5284,7 @@ internal fun NumberKeyboardStudioSection(
         }
         StudioKeyCap(
             label = "↵",
-            weight = numWeights.enter * customStyle.widthScaleFor("enter"),
+            weight = numBottomW.enter,
             selected = selectedTarget == "enter",
             special = true,
             heightDp = numRowH,
@@ -5391,12 +5414,10 @@ internal fun SymbolKeyboardStudioSection(
     soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
 
     val previewSymbols = remember(inputSettings) {
-        SideSymbolTarget.COMMON.resolve(inputSettings.symbolsFor(SideSymbolTarget.COMMON)).take(12)
+        SideSymbolTarget.COMMON.resolve(inputSettings.symbolsFor(SideSymbolTarget.COMMON)).take(15)
     }
-    val rightScales = listOf("delete", "space", "symbol_lock")
-        .map { customStyle.widthScaleFor(it) }
-        .filter { kotlin.math.abs(it - 1f) > 0.005f }
-    val rightWeight = if (rightScales.isEmpty()) 1f else rightScales.average().toFloat()
+    // 右栏与右下回车固定占 1/6（NineGridFrame.ACTION），与真键盘 SymbolKeyboardLayout 完全一致。
+    val rightWeight = NineGridFrame.ACTION
 
     val symbolUnifiedHost = remember { UnifiedKeyOverlayHost() }
     StudioBrushKeyboardHost(symbolUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeySymbol(id, paint) }) {
@@ -5405,8 +5426,8 @@ internal fun SymbolKeyboardStudioSection(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Column(Modifier.weight(4f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(0..3, 4..7, 8..11).forEach { range ->
+        Column(Modifier.weight(NineGridFrame.SIDE + NineGridFrame.MAIN), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(0..4, 5..9, 10..14).forEach { range ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     range.forEach { idx ->
                         val sym = previewSymbols.getOrElse(idx) { "#" }
@@ -5443,10 +5464,20 @@ internal fun SymbolKeyboardStudioSection(
         }
     }
 
+    val symBottomW = resolveSymbolBottomRowWeights(
+        baseBack = 1f,
+        baseNumber = 1f,
+        baseStrip = 3f,
+        baseEnter = 1f,
+        backScale = customStyle.widthScaleFor("back"),
+        numberScale = customStyle.widthScaleFor("number"),
+        stripScale = customStyle.widthScaleFor("_symbol_category"),
+        enterScale = 1f,
+    )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         StudioKeyCap(
             label = "中文",
-            weight = 1f * customStyle.widthScaleFor("back"),
+            weight = symBottomW.back,
             selected = selectedTarget == "back",
             special = true,
             customStyle = customStyle,
@@ -5455,7 +5486,7 @@ internal fun SymbolKeyboardStudioSection(
         ) { paintOrSelectSymbol("back") { selectedTarget = "back" } }
         StudioKeyCap(
             label = customStyle.resolvedNumberLabel(),
-            weight = 1f * customStyle.widthScaleFor("number"),
+            weight = symBottomW.number,
             selected = selectedTarget == "number",
             special = true,
             customStyle = customStyle,
@@ -5464,7 +5495,7 @@ internal fun SymbolKeyboardStudioSection(
         ) { paintOrSelectSymbol("number") { selectedTarget = "number" } }
         StudioKeyCap(
             label = "最近 常用 中 英",
-            weight = 2f * customStyle.widthScaleFor("_symbol_category"),
+            weight = symBottomW.strip,
             selected = selectedTarget == "_symbol_category",
             special = true,
             customStyle = customStyle,
@@ -5473,7 +5504,7 @@ internal fun SymbolKeyboardStudioSection(
         ) { paintOrSelectSymbol("_symbol_category") { selectedTarget = "_symbol_category" } }
         StudioKeyCap(
             label = "↵",
-            weight = 1f * customStyle.widthScaleFor("enter"),
+            weight = symBottomW.enter,
             selected = selectedTarget == "enter",
             special = true,
             customStyle = customStyle,
@@ -5543,7 +5574,17 @@ internal fun SymbolKeyboardStudioSection(
                 SettingsChoiceChip(selected = effectiveSubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键音效") })
             }
             when (effectiveSubTab) {
-                0 -> PerKeyGeometryPanel(context, selectedTarget, targetTitle, customStyle)
+                0 -> {
+                    val symAllowWidth = selectedTarget !in setOf("delete", "space", "symbol_lock", "enter")
+                    PerKeyGeometryPanel(
+                        context = context,
+                        keyId = selectedTarget,
+                        label = targetTitle,
+                        customStyle = customStyle,
+                        allowWidth = symAllowWidth,
+                        widthDisabledHint = "符号键盘右侧功能列与右下回车固定占 1/6 列宽以保证上下竖缝对齐，可继续调节内缩与圆角。",
+                    )
+                }
                 1 -> PerKeySkinPanel(context, selectedTarget, targetTitle, customStyle, isDark, skinBrush) {
                     skinBrush = it
                     if (it != null) soundBrush = null
@@ -5777,14 +5818,21 @@ internal fun StrokeKeyboardStudioSection(
                 }
             }
             val strokeLangHidden = customStyle.isKeyHidden("language")
-            val strokeSpaceWeight = (strokePlan.bottomSpaceWeight +
-                (if (!strokePlan.showBottomNumberKey) strokePlan.bottomModeWeight else 0f) +
-                (if (strokeLangHidden) strokePlan.bottomLanguageWeight else 0f)) * customStyle.widthScaleFor("space")
+            val strokeBottomW = resolveNineGridBottomRowWeights(
+                showNumber = strokePlan.showBottomNumberKey,
+                showLanguage = !strokeLangHidden,
+                numberScale = customStyle.widthScaleFor("number"),
+                languageScale = customStyle.widthScaleFor("language"),
+                spaceScale = customStyle.widthScaleFor("space"),
+                modeBase = strokePlan.bottomModeWeight,
+                languageBase = strokePlan.bottomLanguageWeight,
+                total = strokePlan.bottomModeWeight + strokePlan.bottomSpaceWeight + strokePlan.bottomLanguageWeight,
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(strokeGap.dp)) {
                 if (strokePlan.showBottomNumberKey) {
                     StudioKeyCap(
                         label = customStyle.resolvedNumberLabel(),
-                        weight = strokePlan.bottomModeWeight * customStyle.widthScaleFor("number"),
+                        weight = strokeBottomW.number,
                         selected = selectedTarget == "number",
                         special = true,
                         heightDp = strokeRowH,
@@ -5796,7 +5844,7 @@ internal fun StrokeKeyboardStudioSection(
                 if (!strokeLangHidden && inputSettings.languageKeyOnLeft) {
                     StudioKeyCap(
                         label = "🌐",
-                        weight = strokePlan.bottomLanguageWeight * customStyle.widthScaleFor("language"),
+                        weight = strokeBottomW.language,
                         selected = selectedTarget == "language",
                         special = true,
                         heightDp = strokeRowH,
@@ -5807,7 +5855,7 @@ internal fun StrokeKeyboardStudioSection(
                 }
                 StudioKeyCap(
                     label = "空格",
-                    weight = strokeSpaceWeight,
+                    weight = strokeBottomW.space,
                     selected = selectedTarget == "space",
                     special = false,
                     heightDp = strokeRowH,
@@ -5818,7 +5866,7 @@ internal fun StrokeKeyboardStudioSection(
                 if (!strokeLangHidden && !inputSettings.languageKeyOnLeft) {
                     StudioKeyCap(
                         label = "🌐",
-                        weight = strokePlan.bottomLanguageWeight * customStyle.widthScaleFor("language"),
+                        weight = strokeBottomW.language,
                         selected = selectedTarget == "language",
                         special = true,
                         heightDp = strokeRowH,
@@ -5904,7 +5952,7 @@ internal fun StrokeKeyboardStudioSection(
             } else {
                 StudioSwitchRow(
                     title = "隐藏符号键时左栏向下延伸",
-                    subtitle = "仅在隐藏「!@# 符号」键后生效；开启后 123 留在底排保持空格居中，关闭则将 123 移入左栏",
+                    subtitle = "仅在隐藏「!@# 符号」键后生效（九键与笔画共用）；开启后 123 留在底排保持空格居中，关闭则将 123 移入左栏",
                     checked = inputSettings.nineGridExtendSideRailWhenSymbolHidden,
                 ) { enabled ->
                     KeyboardInputPreferences.update(context) {
@@ -5933,13 +5981,20 @@ internal fun StrokeKeyboardStudioSection(
             when (effectiveSubTab) {
                 1 -> {
                     val numberInFixedRail = selectedTarget == "number" && strokePlan.showLeftNumberKey
+                    val strokeAllowWidth = selectedTarget in setOf("language", "space") ||
+                        (selectedTarget == "number" && !numberInFixedRail) ||
+                        selectedTarget.startsWith("stroke_")
                     PerKeyGeometryPanel(
                         context = context,
                         keyId = selectedTarget,
                         label = targetTitle,
                         customStyle = customStyle,
-                        allowWidth = !numberInFixedRail,
-                        widthDisabledHint = "当前 123 键已移入固定宽度的笔画左侧栏，不支持单独调宽；可继续调节内缩与圆角，或在左侧符号栏开启「隐藏符号键时左栏向下延伸」让 123 回到可调宽的底排。",
+                        allowWidth = strokeAllowWidth,
+                        widthDisabledHint = if (numberInFixedRail) {
+                            "当前 123 键已移入固定宽度的笔画左侧栏，不支持单独调宽；可继续调节内缩与圆角，或在左侧符号栏开启「隐藏符号键时左栏向下延伸」让 123 回到可调宽的底排。"
+                        } else {
+                            "笔画键盘左右功能列为固定列宽结构，不支持单键宽窄调节；可继续调节内缩与圆角。"
+                        },
                     )
                 }
                 2 -> PerKeySkinPanel(context, selectedTarget, targetTitle, customStyle, isDark, skinBrush) {
@@ -6768,7 +6823,7 @@ internal fun StudioSliderRow(
                         onClick = onReset,
                         enabled = enabled,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.height(28.dp),
+                        modifier = Modifier.heightIn(min = 32.dp),
                     ) {
                         Text("恢复默认", style = MaterialTheme.typography.labelSmall)
                     }
@@ -7605,7 +7660,7 @@ private fun PerKeyGeometryPanel(
                     Column(Modifier.weight(1f)) {
                         Text("宽窄比例（${ruler.unitDescription}）", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "当前键默认 ${"%.2f".format(ruler.baseUnitWidth)}，同排其他键自动让宽",
+                            "当前键默认 ${"%.2f".format(ruler.baseUnitWidth)}，优先由弹性键吸收增减",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -7617,7 +7672,7 @@ private fun PerKeyGeometryPanel(
                                     KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = null) })
                                 },
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                modifier = Modifier.height(28.dp),
+                                modifier = Modifier.heightIn(min = 32.dp),
                             ) {
                                 Text("恢复默认", style = MaterialTheme.typography.labelSmall)
                             }

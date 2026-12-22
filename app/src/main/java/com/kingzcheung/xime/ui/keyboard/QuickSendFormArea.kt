@@ -26,6 +26,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult
 import com.kingzcheung.xime.clipboard.MAX_FAVORITE_TITLE_LENGTH
+import com.kingzcheung.xime.clipboard.normalizeFavoriteTitle
 import com.kingzcheung.xime.service.QuickSendFormCodeEditTextHolder
 import com.kingzcheung.xime.service.QuickSendFormEditTextHolder
 import com.kingzcheung.xime.service.QuickSendFormTitleEditTextHolder
@@ -67,6 +68,9 @@ fun QuickSendFormArea(
     val currentOnTitleFocusChange by rememberUpdatedState(onTitleFocusChange)
     val density = LocalDensity.current
     val gap = with(density) { 8.dp.roundToPx() }
+    val padH = with(density) { 6.dp.roundToPx() }
+    val padVSmall = with(density) { 2.dp.roundToPx() }
+    val padVBody = with(density) { 4.dp.roundToPx() }
     val safeTop = WindowInsets.statusBars.getTop(density)
     var availableHeight by remember { mutableIntStateOf(0) }
     val position = remember(gap, safeTop) { object : PopupPositionProvider {
@@ -98,7 +102,7 @@ fun QuickSendFormArea(
             // 编码/标题输入框未显示时保留原值，绝不静默清空。
             val code = if (showCode) QuickSendFormCodeEditTextHolder.editText?.text?.toString().orEmpty() else initialCode
             val phraseTitle = if (showTitle) {
-                QuickSendFormTitleEditTextHolder.editText?.text?.toString()?.trim()?.take(MAX_FAVORITE_TITLE_LENGTH).orEmpty()
+                normalizeFavoriteTitle(QuickSendFormTitleEditTextHolder.editText?.text?.toString().orEmpty())
             } else initialTitle
             if (text.isEmpty()) {
                 editor?.error = ClipboardDraftSaveResult.EMPTY_TEXT.errorMessage
@@ -153,7 +157,7 @@ fun QuickSendFormArea(
                                         isSingleLine = true
                                         filters = arrayOf(android.text.InputFilter.LengthFilter(MAX_FAVORITE_TITLE_LENGTH))
                                         gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                                        setPadding(12, 4, 12, 4)
+                                        setPadding(padH, padVSmall, padH, padVSmall)
                                         setText(initialTitle)
                                         setSelection(initialTitle.length)
                                         imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION or
@@ -200,7 +204,7 @@ fun QuickSendFormArea(
                                     minLines = 1
                                     isVerticalScrollBarEnabled = !singleLine
                                     gravity = Gravity.TOP or Gravity.START
-                                    setPadding(12, 8, 12, 8)
+                                    setPadding(padH, padVBody, padH, padVBody)
                                     setText(initialText)
                                     setSelection(initialText.length)
 
@@ -246,7 +250,7 @@ fun QuickSendFormArea(
                                     textSize = 14f
                                     isSingleLine = true
                                     gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                                    setPadding(12, 4, 12, 4)
+                                    setPadding(padH, padVSmall, padH, padVSmall)
                                     setText(initialCode)
                                     setSelection(initialCode.length)
 

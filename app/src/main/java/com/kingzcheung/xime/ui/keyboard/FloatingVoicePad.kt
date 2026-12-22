@@ -49,7 +49,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -1067,8 +1067,8 @@ internal fun FloatingVoicePad(
         // 唯一单气泡：手势预览 > 瞬时提示/撤回清空（后者顶掉前者） > 单钮球被动语音状态
         val passiveOrbBanner: VoicePadBanner.Notice? = when {
             config.style != FloatingVoicePadStyle.ORB -> null
-            isVoiceMode && showStartingProcessing -> VoicePadBanner.Notice("准备中...")
-            showFinishingProcessing -> VoicePadBanner.Notice("识别中...")
+            isVoiceMode && showStartingProcessing -> VoicePadBanner.Notice("准备中…")
+            showFinishingProcessing -> VoicePadBanner.Notice("识别中…")
             isVoiceMode -> when {
                 orbHoldingVoice && config.holdSwipeSendCancel -> VoicePadBanner.Notice(
                     if (config.holdSwipeReverse) "下滑发送 / 上滑取消" else "上滑发送 / 下滑取消",
@@ -1348,10 +1348,10 @@ internal fun FloatingVoicePad(
                                     if (entryTitle.isNotEmpty()) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(
-                                                imageVector = Icons.Outlined.Label,
+                                                imageVector = Icons.AutoMirrored.Outlined.Label,
                                                 contentDescription = null,
-                                                tint = panelTextColor.copy(alpha = 0.72f),
-                                                modifier = Modifier.size(13.dp),
+                                                tint = accentColor.copy(alpha = 0.85f),
+                                                modifier = Modifier.size(15.dp),
                                             )
                                             Spacer(Modifier.width(4.dp))
                                             Text(
@@ -1645,13 +1645,11 @@ private fun FloatingVoiceBarContent(
                 val headerText = when {
                     cancelArmed -> "松手取消"
                     sendArmed -> "松手发送"
-                    voiceActiveUi && showStartingProcessing -> if (voiceModelLoading) VOICE_MODEL_LOADING_BAR_HINT else "准备中..."
-                    showFinishingProcessing -> "识别中..."
+                    voiceActiveUi && showStartingProcessing -> if (voiceModelLoading) VOICE_MODEL_LOADING_BAR_HINT else "准备中…"
+                    showFinishingProcessing -> "识别中…"
                     voiceContinuousSession && (voiceActiveUi || voiceHolding) -> "连续语音"
                     voiceActiveUi || voiceHolding -> "聆听中"
                     voiceContinuousSession -> "连续语音"
-                    config.holdSwipeSendCancel -> if (config.holdSwipeReverse) "下滑发" else "上滑发"
-                    config.releaseAutoSend -> "自动发"
                     else -> "语音键盘"
                 }
                 Text(

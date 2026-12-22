@@ -260,11 +260,8 @@ fun SymbolKeyboardLayout(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val leftGridBaseWeight = NineGridFrame.SIDE + NineGridFrame.MAIN
         val rightRailBaseWeight = NineGridFrame.ACTION
-        val rightRailScales = listOf("delete", "space", "symbol_lock")
-            .map { symbolScopedCustomStyle.widthScaleFor(it) }
-            .filter { kotlin.math.abs(it - 1f) > 0.005f }
-        val rightRailScale = if (rightRailScales.isEmpty()) 1f else rightRailScales.average().toFloat()
-        val rightRailWeight = rightRailBaseWeight * rightRailScale
+        // 右栏与右下回车固定占 1/6 列宽，确保上三排与底排竖缝始终对齐。
+        val rightRailWeight = rightRailBaseWeight
         val gridAreaWidthDp = (maxWidth.value * (leftGridBaseWeight / (leftGridBaseWeight + rightRailWeight))).coerceAtLeast(1f)
         val gridHeightDp = (maxHeight.value * 0.75f).coerceAtLeast(1f)
         val grid = symbolGridGeometry(gridAreaWidthDp, gridHeightDp)
@@ -430,10 +427,20 @@ fun SymbolKeyboardLayout(
         val baseNumberWeight = leftGridBaseWeight / symbolColumns
         val baseEnterWeight = rightRailBaseWeight
         val baseStripWeight = (leftGridBaseWeight - baseBackWeight - baseNumberWeight).coerceAtLeast(1f)
-        val backKeyWeight = baseBackWeight * symbolScopedCustomStyle.widthScaleFor("back")
-        val numberKeyWeight = baseNumberWeight * symbolScopedCustomStyle.widthScaleFor("number")
-        val stripWeight = baseStripWeight * symbolScopedCustomStyle.widthScaleFor("_symbol_category")
-        val enterKeyWeight = baseEnterWeight * symbolScopedCustomStyle.widthScaleFor("enter")
+        val resolvedBottom = resolveSymbolBottomRowWeights(
+            baseBack = baseBackWeight,
+            baseNumber = baseNumberWeight,
+            baseStrip = baseStripWeight,
+            baseEnter = baseEnterWeight,
+            backScale = symbolScopedCustomStyle.widthScaleFor("back"),
+            numberScale = symbolScopedCustomStyle.widthScaleFor("number"),
+            stripScale = symbolScopedCustomStyle.widthScaleFor("_symbol_category"),
+            enterScale = 1f,
+        )
+        val backKeyWeight = resolvedBottom.back
+        val numberKeyWeight = resolvedBottom.number
+        val stripWeight = resolvedBottom.strip
+        val enterKeyWeight = resolvedBottom.enter
         val tabListState = androidx.compose.foundation.lazy.rememberLazyListState()
         LaunchedEffect(selectedTabIndex, displayCategories.size) {
             if (selectedTabIndex in displayCategories.indices) {

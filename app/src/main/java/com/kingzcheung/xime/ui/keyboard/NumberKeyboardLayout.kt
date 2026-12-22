@@ -339,30 +339,45 @@ private fun NumberRows(
                 else -> listOf(2, 1)
             }
             val zeroWeight = if (t9SplitHalf) weights.zero + weights.bottomMode2 else weights.zero
+            val mode1KeyId = if (modeSlots[0] == 1) "symbol" else "back"
+            val mode2KeyId = modeSlots.getOrNull(1)?.let { if (it == 1) "symbol" else "back" }
+            val resolvedBottom = resolveNumberBottomRowWeights(
+                baseMode1 = weights.bottomMode1,
+                baseMode2 = weights.bottomMode2,
+                baseZero = zeroWeight,
+                baseFourth = weights.fourthBottom,
+                baseEnter = weights.enter,
+                mode1Scale = customKeyStyle.widthScaleFor(mode1KeyId),
+                mode2Scale = if (mode2KeyId != null) customKeyStyle.widthScaleFor(mode2KeyId) else 1f,
+                zeroScale = customKeyStyle.widthScaleFor("0"),
+                fourthScale = customKeyStyle.widthScaleFor(if (swapSpaceDot) "space" else "period"),
+                enterScale = customKeyStyle.widthScaleFor("enter"),
+                hasMode2 = modeSlots.size > 1,
+            )
             modeSlots.forEachIndexed { idx, slot ->
-                val modeWeight = if (idx == 0) weights.bottomMode1 else weights.bottomMode2
+                val modeWeight = if (idx == 0) resolvedBottom.mode1 else resolvedBottom.mode2
                 KeyboardModeKey(slot = slot, page = KeyboardInputPage.NUMBERS,
                     onKeyPress = onKeyPress, backgroundColor = specialKeyBackgroundColor,
-                    textColor = specialKeyTextColor, modifier = Modifier.weight(modeWeight * customKeyStyle.widthScaleFor(if (slot == 1) "symbol" else "back")),
+                    textColor = specialKeyTextColor, modifier = Modifier.weight(modeWeight),
                     onKeyPressDown = onKeyPressDown, shadowEnabled = shadowEnabled,
                     shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
             }
             KeyButton(text = "0", onClick = { onKeyPress("0") },
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                modifier = Modifier.weight(zeroWeight * customKeyStyle.widthScaleFor("0")).testTag("number-zero"), onPress = { onKeyPressDown?.invoke("0") },
+                modifier = Modifier.weight(resolvedBottom.zero).testTag("number-zero"), onPress = { onKeyPressDown?.invoke("0") },
                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                 shadowShapeRadius = shadowShapeRadius, fontSize = keyFontSize)
             if (swapSpaceDot) {
                 SpaceKeyButton(schemaName = "空格", onClick = { onKeyPress("space") },
                     backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                    modifier = Modifier.weight(weights.fourthBottom * customKeyStyle.widthScaleFor("space")), onPress = { onKeyPressDown?.invoke("space") },
+                    modifier = Modifier.weight(resolvedBottom.fourth), onPress = { onKeyPressDown?.invoke("space") },
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                     shadowShapeRadius = shadowShapeRadius, fontSize = ctrlFontSize)
             } else {
                 // 点键上角标「:」（IP 后面接端口），统一跟随全盘「反转上下滑方向」规则。
                 SwipeableKeyButton(text = ".", onClick = { onKeyPress(".") },
                     backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                    modifier = Modifier.weight(weights.fourthBottom * customKeyStyle.widthScaleFor("period")).testTag("number-dot-key"), onPress = { onKeyPressDown?.invoke(".") },
+                    modifier = Modifier.weight(resolvedBottom.fourth).testTag("number-dot-key"), onPress = { onKeyPressDown?.invoke(".") },
                     swipeText = NUMBER_DOT_ALTERNATE, symbolInputText = NUMBER_DOT_ALTERNATE,
                     onSwipe = { onKeyPress(NUMBER_DOT_ALTERNATE) }, onSwipeStateChange = onSwipeStateChange,
                     followSymbolSwipeDirection = true,
@@ -371,7 +386,7 @@ private fun NumberRows(
             }
             ActionKeyButton(text = enterKeyText, onClick = { onKeyPress("enter") },
                 backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
-                modifier = Modifier.weight(weights.enter * customKeyStyle.widthScaleFor("enter")), onPress = { onKeyPressDown?.invoke("enter") },
+                modifier = Modifier.weight(resolvedBottom.enter), onPress = { onKeyPressDown?.invoke("enter") },
                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                 shadowShapeRadius = shadowShapeRadius, fontSize = ctrlFontSize)
         }

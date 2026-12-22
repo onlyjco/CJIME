@@ -19,6 +19,7 @@ import com.kingzcheung.xime.ui.keyboard.candidateBarScale
 import com.kingzcheung.xime.ui.keyboard.keyboardGridMetrics
 import com.kingzcheung.xime.ui.keyboard.numberKeyboardWeights
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.resolveNineGridBottomRowWeights
 import com.kingzcheung.xime.ui.keyboard.resolveQwertyBottomRowWeights
 import com.kingzcheung.xime.ui.theme.KeyShapes
 import kotlin.math.roundToInt
@@ -198,26 +199,33 @@ internal fun resolveStudioWidthRuler(
         KeyCustomStyleConfig.SCOPE_NUMBER,
         KeyCustomStyleConfig.SCOPE_T9,
         KeyCustomStyleConfig.SCOPE_STROKE,
+        KeyCustomStyleConfig.SCOPE_SYMBOL,
     )
     if (isNineGrid) {
         val digitUnit = NineGridFrame.MAIN / 3f
         val base = when {
+            scope == KeyCustomStyleConfig.SCOPE_SYMBOL && keyId == "_symbol_category" -> 3f
+            scope == KeyCustomStyleConfig.SCOPE_SYMBOL && keyId in setOf("delete", "space", "symbol_lock", "back", "number", "enter") ->
+                NineGridFrame.SIDE
             scope == KeyCustomStyleConfig.SCOPE_NUMBER && keyId == "space" ->
                 if (numberKeyboardSwapSpaceDot) digitUnit else NineGridFrame.ACTION
             scope == KeyCustomStyleConfig.SCOPE_NUMBER && (keyId == "0" || keyId == "period" || (keyId.length == 1 && keyId[0] in '1'..'9')) ->
                 digitUnit
             keyId == "space" -> NineGridFrame.BOTTOM_SPACE
-            keyId in setOf("side_number", "side_t9", "side_stroke", "delete", "at", "symbol", "back", "enter", "language", "reset") ->
+            keyId in setOf("side_number", "side_t9", "side_stroke", "delete", "at", "symbol", "number", "back", "enter", "language", "reset") ->
                 NineGridFrame.SIDE
             else -> return null
         }
         val minU = base * KeyCustomStyleConfig.MIN_WIDTH_SCALE
         val maxU = base * KeyCustomStyleConfig.MAX_WIDTH_SCALE
-        val candidates = listOf(
-            WidthRulerPreset("侧栏", NineGridFrame.SIDE),
-            WidthRulerPreset("数字格", digitUnit),
-            WidthRulerPreset("空格", NineGridFrame.BOTTOM_SPACE),
-        ).filter { it.unitWidth in (minU - 0.005f)..(maxU + 0.005f) }
+        val candidates = buildList {
+            add(WidthRulerPreset("侧栏", NineGridFrame.SIDE))
+            add(WidthRulerPreset("数字格", digitUnit))
+            add(WidthRulerPreset("空格", NineGridFrame.BOTTOM_SPACE))
+            if (scope == KeyCustomStyleConfig.SCOPE_SYMBOL) {
+                add(WidthRulerPreset("分类栏", 3f))
+            }
+        }.filter { it.unitWidth in (minU - 0.005f)..(maxU + 0.005f) }
         return StudioWidthRuler(base, minU, maxU, candidates, "1.00 = 侧栏宽（1/6）")
     }
 
@@ -235,10 +243,16 @@ internal fun resolveStudioWidthRuler(
     }
     val minU = base * KeyCustomStyleConfig.MIN_WIDTH_SCALE
     val maxU = base * KeyCustomStyleConfig.MAX_WIDTH_SCALE
-    val candidates = if (keyId == "space") {
-        listOf(WidthRulerPreset("默认", bottom.space))
-    } else {
-        listOf(
+    val candidates = when (keyId) {
+        "space" -> listOf(WidthRulerPreset("默认", bottom.space))
+        // enter 自身即 1.70，省略相距仅 0.03 的「侧栏 1.67」刻度以免两条细线粘连。
+        "enter" -> listOf(
+            WidthRulerPreset("字母", 1.0f),
+            WidthRulerPreset("!@#", bottom.mode),
+            WidthRulerPreset("Shift/删", 1.5f),
+            WidthRulerPreset("回车", bottom.enter),
+        ).filter { it.unitWidth in (minU - 0.005f)..(maxU + 0.005f) }
+        else -> listOf(
             WidthRulerPreset("字母", 1.0f),
             WidthRulerPreset("!@#", bottom.mode),
             WidthRulerPreset("Shift/删", 1.5f),
@@ -607,13 +621,21 @@ internal fun buildStudioKeyboardOutlineCells(
                 )
             }
         }
-        // 中间底排（123 / 空格 / 语言）：隐藏或移入左栏的键把宽度补给空格
+        // 中间底排（123 / 空格 / 语言）：与真键盘共用弹性行解算（空格优先吸收增减量）
+        val nineBottomW = resolveNineGridBottomRowWeights(
+            showNumber = plan.showBottomNumberKey,
+            showLanguage = !languageHidden,
+            numberScale = customStyle.widthScaleFor("number"),
+            languageScale = customStyle.widthScaleFor("language"),
+            spaceScale = customStyle.widthScaleFor("space"),
+            modeBase = plan.bottomModeWeight,
+            languageBase = plan.bottomLanguageWeight,
+            total = plan.bottomModeWeight + plan.bottomSpaceWeight + plan.bottomLanguageWeight,
+        )
         val bottomItems = buildList {
-            if (plan.showBottomNumberKey) add(OutlineRowItem("number", customStyle.resolvedNumberLabel(), plan.bottomModeWeight, isSpecial = true))
-            val extraSpace = (if (!plan.showBottomNumberKey) plan.bottomModeWeight else 0f) +
-                (if (languageHidden) plan.bottomLanguageWeight else 0f)
-            add(OutlineRowItem("space", "空格", plan.bottomSpaceWeight + extraSpace))
-            if (!languageHidden) add(OutlineRowItem("language", "🌐", plan.bottomLanguageWeight, isSpecial = true))
+            if (plan.showBottomNumberKey) add(OutlineRowItem("number", customStyle.resolvedNumberLabel(), nineBottomW.number, isSpecial = true))
+            add(OutlineRowItem("space", "空格", nineBottomW.space))
+            if (!languageHidden) add(OutlineRowItem("language", "🌐", nineBottomW.language, isSpecial = true))
         }
         val bottomSum = bottomItems.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(0.01f)
         var bx = sideWFrac

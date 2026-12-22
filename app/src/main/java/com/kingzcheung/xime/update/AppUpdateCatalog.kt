@@ -154,7 +154,7 @@ object AppUpdateCatalog {
         parseVersion(candidate).isNotEmpty() && compareVersions(candidate, current) > 0
 
     /**
-     * 发布列表里版本号最大的 Android 正式版。[full] 是否完整版（内置模型），[abis] 设备支持的架构，按偏好排序；
+     * 发布列表里版本号最大的 Android 正式版。[full] 是否内置模型，[abis] 设备支持的架构，按偏好排序；
      * 安装包按这两项挑，找不到时退到 universal，再没有就只给发布页。
      */
     fun latest(releasesJson: String, full: Boolean, abis: List<String>): AppRelease? {

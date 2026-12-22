@@ -69,8 +69,9 @@ jobs:
 
       - name: Setup signing keystore
         run: |
-          cat > app/keystore.properties <<'EOF'
-          keyBase64=${{ secrets.SIGNING_KEY }}
+          SIGNING_KEY_LINE=$(printf '%s' "${{ secrets.SIGNING_KEY }}" | tr -d '\r\n')
+          cat > app/keystore.properties <<EOF
+          keyBase64=${SIGNING_KEY_LINE}
           storePassword=${{ secrets.KEY_STORE_PASSWORD }}
           keyAlias=${{ secrets.ALIAS }}
           keyPassword=${{ secrets.KEY_PASSWORD }}
@@ -87,7 +88,7 @@ jobs:
 
       - name: Verify APK signatures
         run: |
-          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           for apk in app/build/outputs/apk/distribution/CJIME-*.apk; do
             OUT=$("$APKSIGNER" verify --verbose --min-sdk-version 23 --print-certs "$apk")
             # vivo OriginOS rejects APKs without a v1 (JAR) signature as 「安装包缺乏开发者证书」.
@@ -174,7 +175,7 @@ jobs:
               "tag_name": tag,
               "name": f"CJIME {tag}",
               "body": body,
-              "target_commitish": "master",
+              "target_commitish": "main",
               "prerelease": False,
           }))
           PY

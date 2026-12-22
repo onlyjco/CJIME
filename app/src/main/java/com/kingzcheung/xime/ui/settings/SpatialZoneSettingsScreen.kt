@@ -49,7 +49,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -2667,45 +2666,60 @@ private fun PreviewRealBottomRow(
     rowModifier: Modifier,
     keySurfaceModifier: () -> Modifier,
 ) {
-    val isT9Form = form == KeyboardFormChip.T9
+    val isNineGridForm = form == KeyboardFormChip.T9 || form == KeyboardFormChip.STROKE
     val bottom = com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights.Standard
     val symbolRawHidden = customStyle.isKeyHidden("symbol")
-    // 九键主键盘底排没有逗号和句号（都在左侧符号栏）；隐藏符号键且关闭左栏延伸时 123 移入左栏。
-    val symbolVisible = !isT9Form && !symbolRawHidden
+    // 九键/笔画主键盘底排没有逗号和句号（都在左侧符号栏）；隐藏符号键且关闭左栏延伸时 123 移入左栏。
+    val symbolVisible = !isNineGridForm && !symbolRawHidden
     val numberVisible = !customStyle.isKeyHidden("number") &&
-        (!isT9Form || !symbolRawHidden || inputSettings.nineGridExtendSideRailWhenSymbolHidden)
-    val commaVisible = !isT9Form && inputSettings.qwertyCommaKey && !customStyle.isKeyHidden("comma")
-    val periodVisible = !isT9Form && inputSettings.qwertyPeriodKey && !customStyle.isKeyHidden("period")
+        (!isNineGridForm || !symbolRawHidden || inputSettings.nineGridExtendSideRailWhenSymbolHidden)
+    val commaVisible = !isNineGridForm && inputSettings.qwertyCommaKey && !customStyle.isKeyHidden("comma")
+    val periodVisible = !isNineGridForm && inputSettings.qwertyPeriodKey && !customStyle.isKeyHidden("period")
     val languageVisible = !customStyle.isKeyHidden("language")
-
-    val resolved = com.kingzcheung.xime.ui.keyboard.resolveQwertyBottomRowWeights(
-        bottom = bottom,
-        symbolVisible = symbolVisible,
-        numberVisible = numberVisible,
-        commaVisible = commaVisible,
-        periodVisible = periodVisible,
-        languageVisible = languageVisible,
-        symbolScale = customStyle.widthScaleFor("symbol"),
-        numberScale = customStyle.widthScaleFor("number"),
-        commaScale = customStyle.widthScaleFor("comma"),
-        periodScale = customStyle.widthScaleFor("period"),
-        languageScale = customStyle.widthScaleFor("language"),
-        enterScale = customStyle.widthScaleFor("enter"),
-        spaceScale = customStyle.widthScaleFor("space"),
-    )
 
     val spaceLabel = customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() }
         ?: if (customStyle.showSpaceIcon) "␣" else " "
     val spaceFg = colors.keyText
-    val items = buildList {
-        if (symbolVisible) add(PreviewBottomKeyItem("symbol", customStyle.resolvedSymbolLabel(), resolved.symbol, colors.specialBg, colors.specialText, true))
-        if (numberVisible) add(PreviewBottomKeyItem("number", customStyle.resolvedNumberLabel(), resolved.number, colors.specialBg, colors.specialText, true))
-        if (languageVisible && inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", resolved.language, colors.specialBg, colors.specialText, true))
-        if (commaVisible) add(PreviewBottomKeyItem("comma", "，", resolved.comma, colors.keyBg, colors.keyText, false))
-        add(PreviewBottomKeyItem("space", spaceLabel, resolved.space, colors.keyBg, spaceFg, false))
-        if (periodVisible) add(PreviewBottomKeyItem("period", "。", resolved.period, colors.keyBg, colors.keyText, false))
-        if (languageVisible && !inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", resolved.language, colors.specialBg, colors.specialText, true))
-        add(PreviewBottomKeyItem("enter", "↵", resolved.enter, colors.enterBg, colors.specialText, true))
+    val items = if (isNineGridForm) {
+        val nineW = com.kingzcheung.xime.ui.keyboard.resolveNineGridBottomRowWeights(
+            showNumber = numberVisible,
+            showLanguage = languageVisible,
+            numberScale = customStyle.widthScaleFor("number"),
+            languageScale = customStyle.widthScaleFor("language"),
+            spaceScale = customStyle.widthScaleFor("space"),
+        )
+        buildList {
+            if (numberVisible) add(PreviewBottomKeyItem("number", customStyle.resolvedNumberLabel(), nineW.number, colors.specialBg, colors.specialText, true))
+            if (languageVisible && inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", nineW.language, colors.specialBg, colors.specialText, true))
+            add(PreviewBottomKeyItem("space", spaceLabel, nineW.space, colors.keyBg, spaceFg, false))
+            if (languageVisible && !inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", nineW.language, colors.specialBg, colors.specialText, true))
+        }
+    } else {
+        val resolved = com.kingzcheung.xime.ui.keyboard.resolveQwertyBottomRowWeights(
+            bottom = bottom,
+            symbolVisible = symbolVisible,
+            numberVisible = numberVisible,
+            commaVisible = commaVisible,
+            periodVisible = periodVisible,
+            languageVisible = languageVisible,
+            symbolScale = customStyle.widthScaleFor("symbol"),
+            numberScale = customStyle.widthScaleFor("number"),
+            commaScale = customStyle.widthScaleFor("comma"),
+            periodScale = customStyle.widthScaleFor("period"),
+            languageScale = customStyle.widthScaleFor("language"),
+            enterScale = customStyle.widthScaleFor("enter"),
+            spaceScale = customStyle.widthScaleFor("space"),
+        )
+        buildList {
+            if (symbolVisible) add(PreviewBottomKeyItem("symbol", customStyle.resolvedSymbolLabel(), resolved.symbol, colors.specialBg, colors.specialText, true))
+            if (numberVisible) add(PreviewBottomKeyItem("number", customStyle.resolvedNumberLabel(), resolved.number, colors.specialBg, colors.specialText, true))
+            if (languageVisible && inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", resolved.language, colors.specialBg, colors.specialText, true))
+            if (commaVisible) add(PreviewBottomKeyItem("comma", "，", resolved.comma, colors.keyBg, colors.keyText, false))
+            add(PreviewBottomKeyItem("space", spaceLabel, resolved.space, colors.keyBg, spaceFg, false))
+            if (periodVisible) add(PreviewBottomKeyItem("period", "。", resolved.period, colors.keyBg, colors.keyText, false))
+            if (languageVisible && !inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", resolved.language, colors.specialBg, colors.specialText, true))
+            add(PreviewBottomKeyItem("enter", "↵", resolved.enter, colors.enterBg, colors.specialText, true))
+        }
     }
 
     Row(modifier = rowModifier, horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {

@@ -1226,7 +1226,7 @@ X-ASR · 中英整句定稿	X-ASR · Chinese-English sentence finalizing
 SenseVoice · 多语言	SenseVoice · Multilingual
 支持中英日粤韩，停顿后出字；可独立识别，也可为流式模型二次校正。	Supports Chinese, English, Japanese, Cantonese and Korean; text appears after pauses. Works alone or refines a streaming model.
 当前在线语音插件尚未声明{0}支持，请使用本地多语言模型	The current online voice plugin doesn't declare {0} support yet; please use the local multilingual model
-语音引擎没能启动：本地语音模型没下载或加载失败，请到 设置 → 语音转文本 检查模型	Voice engine couldn't start: the local voice model isn't downloaded or failed to load. Check the model in Settings → Speech to text
+语音引擎没能启动：本地语音模型没下载或加载失败，请到 设置 → 语音输入 检查模型	Voice engine couldn't start: the local voice model isn't downloaded or failed to load. Check the model in Settings → Speech input
 语音识别	Speech recognition
 录音已停止：{0}	Recording stopped: {0}
 启动语音引擎失败	Failed to start the voice engine
@@ -2408,7 +2408,7 @@ APP 版本要求	Required app version
 版本	Version
 已不再提供：翻译已并入「AI 改写」，可以卸载。键盘上方的翻译栏是插件市场里的「翻译」	No longer offered: translation has merged into “AI rewrite”, so this can be uninstalled. The translation bar above the keyboard is “Translate” in the plugin market
 已并入「AI 改写」，可以卸载	Merged into “AI rewrite”; can be uninstalled
-已内置：语音转文本 › 在线语音，可以卸载	Now built in: Speech to text › Online voice; can be uninstalled
+已内置：语音输入 › 在线语音，可以卸载	Now built in: Speech input › Online voice; can be uninstalled
 已内置：打字统计，可以卸载	Now built in: Typing stats; can be uninstalled
 已内置：颜文字键盘，可以卸载	Now built in: Kaomoji keyboard; can be uninstalled
 已不再提供，可以卸载	No longer offered; can be uninstalled

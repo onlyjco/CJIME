@@ -45,7 +45,7 @@ sealed interface AppUpdateState {
 
 /**
  * 应用内检查更新：优先查国内可达的 Gitee Releases，失败或暂未同步时降级到 GitHub Releases（REST API → 网页版），
- * 下载同版本类型（轻量版 / 完整版）的安装包，核对 SHA-256 与签名后交给系统安装程序。
+ * 下载同架构、同模型配置（是否内置模型）的安装包，核对 SHA-256 与签名后交给系统安装程序。
  * Android 不允许普通应用静默安装，每次都由用户在系统界面里点「安装」。自动检查默认打开（只查不下载），手动关过的保持关。
  */
 object AppUpdater {
@@ -334,7 +334,7 @@ object AppUpdater {
      */
     private fun fetchLatest(): AppRelease? {
         var giteeError: Exception? = null
-        var unverifiedGiteeFallback: AppRelease? = null
+        var giteeFallback: AppRelease? = null
         try {
             val gitee = fetchFromGiteeApi()
             if (gitee != null) {
@@ -342,21 +342,23 @@ object AppUpdater {
                 if (privateBuild) return release.copy(asset = null)
                 val asset = release.asset
                 if (asset == null || !AppUpdateCatalog.isNewer(release.version, BuildConfig.VERSION_NAME)) {
-                    return release
+                    // Gitee 同步滞后或缺附件时继续查 GitHub，避免被旧版本或空资产挡住新版发现。
+                    giteeFallback = release
+                } else {
+                    val sha = gitee.sha256SumsUrl?.let { fetchSha256FromGitee(release.tag, it, asset.name) }
+                    if (sha != null) {
+                        val exactSize = fetchAssetContentLength(release.tag, asset.name, asset.url)
+                        return release.copy(
+                            asset = asset.copy(
+                                sizeBytes = exactSize.takeIf { it > 0L } ?: asset.sizeBytes,
+                                sha256 = sha,
+                                mirrors = listOf(AppUpdateCatalog.githubAssetUrl(release.tag, asset.name)),
+                            ),
+                        )
+                    }
+                    FileLogger.w(TAG, "Gitee ${release.tag} 缺少 ${AppUpdateCatalog.SHA256SUMS_NAME} 校验信息，尝试 GitHub 兜底")
+                    giteeFallback = release.copy(asset = null)
                 }
-                val sha = gitee.sha256SumsUrl?.let { fetchSha256FromGitee(release.tag, it, asset.name) }
-                if (sha != null) {
-                    val exactSize = fetchAssetContentLength(release.tag, asset.name, asset.url)
-                    return release.copy(
-                        asset = asset.copy(
-                            sizeBytes = exactSize.takeIf { it > 0L } ?: asset.sizeBytes,
-                            sha256 = sha,
-                            mirrors = listOf(AppUpdateCatalog.githubAssetUrl(release.tag, asset.name)),
-                        ),
-                    )
-                }
-                FileLogger.w(TAG, "Gitee ${release.tag} 缺少 ${AppUpdateCatalog.SHA256SUMS_NAME} 校验信息，尝试 GitHub 兜底")
-                unverifiedGiteeFallback = release.copy(asset = null)
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -368,10 +370,15 @@ object AppUpdater {
             fetchFromGitHub()
         } catch (ghError: Exception) {
             if (ghError is CancellationException) throw ghError
-            if (unverifiedGiteeFallback != null) return unverifiedGiteeFallback
+            if (giteeFallback != null) return giteeFallback
             throw giteeError ?: ghError
         }
-        val chosen = github ?: unverifiedGiteeFallback ?: return null
+        val chosen = when {
+            github == null -> giteeFallback ?: return null
+            giteeFallback == null -> github
+            AppUpdateCatalog.compareVersions(github.version, giteeFallback.version) >= 0 -> github
+            else -> giteeFallback
+        }
         return if (privateBuild) chosen.copy(asset = null) else chosen
     }
 
@@ -640,7 +647,7 @@ object AppUpdater {
         return digest.digest().joinToString("") { "%02x".format(it) } == sha256.lowercase()
     }
 
-    /** 装之前先自己看一遍：是 CyIME、比现在的新、签名一致；否则系统安装程序只会报一句看不懂的冲突。 */
+    /** 装之前先自己看一遍：是 CJ输入法、比现在的新、签名一致；否则系统安装程序只会报一句看不懂的冲突。 */
     private fun verifyApk(context: Context, apk: File): String? {
         val pm = context.packageManager
         val archive = pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNING_CERTIFICATES)

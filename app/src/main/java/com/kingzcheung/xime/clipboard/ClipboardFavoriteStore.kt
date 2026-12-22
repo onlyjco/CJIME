@@ -80,7 +80,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             for (clip in clips) {
                 if (clip.text.isEmpty()) continue
                 val trimmedCode = clip.code.trim()
-                val trimmedTitle = clip.title.trim().take(MAX_FAVORITE_TITLE_LENGTH)
+                val trimmedTitle = normalizeFavoriteTitle(clip.title)
                 val idx = current.indexOfFirst { it is ClipboardCard.Text && it.item.text == clip.text }
                 if (idx >= 0) {
                     existing++
@@ -140,7 +140,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
     private fun addTextLocked(text: String, code: String = "", title: String = ""): ClipboardDraftSaveResult {
         if (text.isEmpty()) return ClipboardDraftSaveResult.EMPTY_TEXT
         val trimmedCode = code.trim()
-        val trimmedTitle = title.trim().take(MAX_FAVORITE_TITLE_LENGTH)
+        val trimmedTitle = normalizeFavoriteTitle(title)
         val now = System.currentTimeMillis()
         return synchronized(lock) {
             val current = _items.value.toMutableList()
@@ -200,7 +200,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                     entry.item.title.takeIf { it.isNotEmpty() }
                 } else null
             }
-            val resolvedTitle = (newTitle?.trim()?.take(MAX_FAVORITE_TITLE_LENGTH) ?: old.item.title)
+            val resolvedTitle = (newTitle?.let(::normalizeFavoriteTitle) ?: old.item.title)
                 .ifEmpty { duplicateTitle.orEmpty() }
             val updated = ClipboardCard.Text(
                 old.item.copy(
@@ -551,7 +551,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                                             isPinned = false,
                                             timestamp = timestamp,
                                             sensitive = false,
-                                            title = obj.optString("title", "").trim().take(MAX_FAVORITE_TITLE_LENGTH),
+                                            title = normalizeFavoriteTitle(obj.optString("title", "")),
                                         )
                                     )
                                 )

@@ -82,7 +82,7 @@ internal object ClipboardImport {
                     timestamp = item.optLong("timestamp", 0).coerceAtLeast(0),
                     group = if (favorite) null else (item.opt("group") as? String)?.trim()?.takeIf { it.isNotEmpty() },
                     favorite = favorite,
-                    title = if (favorite) (item.opt("title") as? String).orEmpty().trim().take(MAX_FAVORITE_TITLE_LENGTH) else "",
+                    title = if (favorite) normalizeFavoriteTitle((item.opt("title") as? String).orEmpty()) else "",
                 )
             }
         }
@@ -135,7 +135,7 @@ internal object ClipboardImport {
                                 timestamp = time(heading.trim()),
                                 group = if (inFavorites) null else group?.trim(),
                                 favorite = inFavorites,
-                                title = title.trim().take(MAX_FAVORITE_TITLE_LENGTH),
+                                title = normalizeFavoriteTitle(title),
                             )
                         }
                         i = end

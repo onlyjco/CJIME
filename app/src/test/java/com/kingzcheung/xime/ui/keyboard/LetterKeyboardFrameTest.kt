@@ -138,6 +138,39 @@ class LetterKeyboardFrameTest {
         assertEquals(2.9f * 1.2f, scaledSpace.space, 0.0001f)
     }
 
+    @Test fun nineGridNumberAndSymbolBottomRowsAbsorbIntoElasticSlots() {
+        val t9 = resolveNineGridBottomRowWeights(
+            showNumber = true, showLanguage = true,
+            numberScale = 1.5f, languageScale = 1f,
+        )
+        assertEquals(4f, t9.number + t9.language + t9.space, 0.0001f)
+        assertEquals(1.5f, t9.number, 0.0001f)
+        assertEquals(1f, t9.language, 0.0001f)
+        assertEquals(1.5f, t9.space, 0.0001f)
+
+        val num = numberKeyboardWeights()
+        val numW = resolveNumberBottomRowWeights(
+            baseMode1 = num.bottomMode1, baseMode2 = num.bottomMode2, baseZero = num.zero,
+            baseFourth = num.fourthBottom, baseEnter = num.enter,
+            mode1Scale = 1.2f, mode2Scale = 1f, zeroScale = 1f, fourthScale = 1f, enterScale = 1f,
+        )
+        assertEquals(6f, numW.mode1 + numW.mode2 + numW.zero + numW.fourth + numW.enter, 0.0001f)
+        assertEquals(1.2f, numW.mode1, 0.0001f)
+        assertEquals(num.bottomMode2, numW.mode2, 0.0001f)
+        assertEquals(num.enter, numW.enter, 0.0001f)
+        assertEquals(num.zero - 0.2f, numW.zero, 0.0001f)
+
+        val symW = resolveSymbolBottomRowWeights(
+            baseBack = 1f, baseNumber = 1f, baseStrip = 3f, baseEnter = 1f,
+            backScale = 1.3f, numberScale = 1.2f, stripScale = 1f, enterScale = 1f,
+        )
+        assertEquals(6f, symW.back + symW.number + symW.strip + symW.enter, 0.0001f)
+        assertEquals(1.3f, symW.back, 0.0001f)
+        assertEquals(1.2f, symW.number, 0.0001f)
+        assertEquals(1f, symW.enter, 0.0001f)
+        assertEquals(2.5f, symW.strip, 0.0001f)
+    }
+
     @Test fun fourteenMMatchesQwertyWithoutStagger() {
         val phone = standardLetterRowGeometry(fourteen, 40f, false, false)!!
         assertEquals(0f, fourteenMBorrowedWeight(phone.outerKeyWeight, phone.deleteKeyWeight), 0f)

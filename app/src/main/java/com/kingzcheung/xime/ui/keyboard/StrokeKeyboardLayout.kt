@@ -629,8 +629,13 @@ private fun StrokeKeyboardContent(
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) {
                 val languageOnLeft = LocalKeyboardInputPreferences.current.languageKeyOnLeft
-                val spaceBonusWeight = (if (!showStrokeBottomNumber) NineGridFrame.BOTTOM_MODE else 0f) +
-                    (if (strokeLanguageHidden) NineGridFrame.BOTTOM_LANGUAGE else 0f)
+                val bottomW = resolveNineGridBottomRowWeights(
+                    showNumber = showStrokeBottomNumber,
+                    showLanguage = !strokeLanguageHidden,
+                    numberScale = customKeyStyle.widthScaleFor("number"),
+                    languageScale = customKeyStyle.widthScaleFor("language"),
+                    spaceScale = customKeyStyle.widthScaleFor("space"),
+                )
                 @Composable
                 fun StrokeLanguageKey() {
                     if (!strokeLanguageHidden) {
@@ -638,7 +643,7 @@ private fun StrokeKeyboardContent(
                             icon = rememberVectorPainter(Icons.Default.Language),
                             onClick = { onKeyPress("ime_switch") },
                             backgroundColor = specialKeyBackgroundColor, iconColor = specialKeyTextColor,
-                            modifier = Modifier.weight(NineGridFrame.BOTTOM_LANGUAGE * customKeyStyle.widthScaleFor("language")),
+                            modifier = Modifier.weight(bottomW.language),
                             onPress = { onKeyPressDown?.invoke("ime_switch") },
                             shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                         )
@@ -648,7 +653,7 @@ private fun StrokeKeyboardContent(
                     KeyboardModeKey(
                         slot = 2, onKeyPress = onKeyPress,
                         backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
-                        modifier = Modifier.weight(NineGridFrame.BOTTOM_MODE * customKeyStyle.widthScaleFor("number")), onKeyPressDown = onKeyPressDown,
+                        modifier = Modifier.weight(bottomW.number), onKeyPressDown = onKeyPressDown,
                         shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                         allowMergedCtrlDrag = strokeSymbolHidden,
                     )
@@ -659,7 +664,7 @@ private fun StrokeKeyboardContent(
                     onKeyPressDown = onKeyPressDown,
                     backgroundColor = keyBackgroundColor,
                     textColor = keyTextColor,
-                    modifier = Modifier.weight(NineGridFrame.BOTTOM_SPACE * customKeyStyle.widthScaleFor("space") + spaceBonusWeight),
+                    modifier = Modifier.weight(bottomW.space),
                     shadowEnabled = shadowEnabled,
                     shadowElevation = shadowElevation,
                     shadowShapeRadius = shadowShapeRadius,

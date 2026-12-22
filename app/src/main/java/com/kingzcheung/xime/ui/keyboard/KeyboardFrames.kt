@@ -21,6 +21,126 @@ internal object NineGridFrame {
     const val SIDE_VISIBLE_SLOTS = 4
 }
 
+/** 弹性行解算结果：固定槽按比例保持原宽（空间不足时等比缩减），差值优先由弹性槽吸收。 */
+internal data class ElasticRowSolution(
+    val elastic: Float,
+    val otherScale: Float,
+)
+
+internal fun solveElasticRow(
+    total: Float,
+    otherSum: Float,
+    minElastic: Float,
+    elasticScale: Float = 1f,
+): ElasticRowSolution {
+    val safeMin = minElastic.coerceIn(0.5f, total)
+    val baseElastic: Float
+    val otherScale: Float
+    if (total - otherSum >= safeMin || otherSum <= 1e-4f) {
+        baseElastic = (total - otherSum).coerceAtLeast(safeMin)
+        otherScale = 1f
+    } else {
+        baseElastic = safeMin
+        otherScale = (total - safeMin).coerceAtLeast(0.05f) / otherSum
+    }
+    return ElasticRowSolution(elastic = baseElastic * elasticScale, otherScale = otherScale)
+}
+
+internal data class NineGridBottomWeights(
+    val number: Float,
+    val language: Float,
+    val space: Float,
+)
+
+/** 九键 / 笔画底排权重（守恒 NineGridFrame.MAIN = 4f）：123 与语言键增减优先由空格吸收。 */
+internal fun resolveNineGridBottomRowWeights(
+    showNumber: Boolean,
+    showLanguage: Boolean,
+    numberScale: Float,
+    languageScale: Float,
+    spaceScale: Float = 1f,
+    modeBase: Float = NineGridFrame.BOTTOM_MODE,
+    languageBase: Float = NineGridFrame.BOTTOM_LANGUAGE,
+    total: Float = NineGridFrame.MAIN,
+): NineGridBottomWeights {
+    val rawNumber = if (showNumber) modeBase * numberScale else 0f
+    val rawLanguage = if (showLanguage) languageBase * languageScale else 0f
+    val sol = solveElasticRow(total = total, otherSum = rawNumber + rawLanguage, minElastic = 1f, elasticScale = spaceScale)
+    return NineGridBottomWeights(
+        number = rawNumber * sol.otherScale,
+        language = rawLanguage * sol.otherScale,
+        space = sol.elastic,
+    )
+}
+
+internal data class NumberBottomWeights(
+    val mode1: Float,
+    val mode2: Float,
+    val zero: Float,
+    val fourth: Float,
+    val enter: Float,
+)
+
+/** 数字键盘底排权重（守恒 6f）：!@# / 返回 / . / 空格 / 回车增减优先由 0 键吸收。 */
+internal fun resolveNumberBottomRowWeights(
+    baseMode1: Float,
+    baseMode2: Float,
+    baseZero: Float,
+    baseFourth: Float,
+    baseEnter: Float,
+    mode1Scale: Float,
+    mode2Scale: Float,
+    zeroScale: Float,
+    fourthScale: Float,
+    enterScale: Float,
+    hasMode2: Boolean = true,
+): NumberBottomWeights {
+    val rawMode1 = baseMode1 * mode1Scale
+    val rawMode2 = if (hasMode2) baseMode2 * mode2Scale else 0f
+    val rawFourth = baseFourth * fourthScale
+    val rawEnter = baseEnter * enterScale
+    val total = baseMode1 + (if (hasMode2) baseMode2 else 0f) + baseZero + baseFourth + baseEnter
+    val sol = solveElasticRow(total = total, otherSum = rawMode1 + rawMode2 + rawFourth + rawEnter, minElastic = 1f, elasticScale = zeroScale)
+    return NumberBottomWeights(
+        mode1 = rawMode1 * sol.otherScale,
+        mode2 = rawMode2 * sol.otherScale,
+        zero = sol.elastic,
+        fourth = rawFourth * sol.otherScale,
+        enter = rawEnter * sol.otherScale,
+    )
+}
+
+internal data class SymbolBottomWeights(
+    val back: Float,
+    val number: Float,
+    val strip: Float,
+    val enter: Float,
+)
+
+/** 符号键盘底栏权重（守恒 leftGridBaseWeight + rightRailBaseWeight = 6f）：中文 / 123 / 回车增减优先由分类栏吸收。 */
+internal fun resolveSymbolBottomRowWeights(
+    baseBack: Float,
+    baseNumber: Float,
+    baseStrip: Float,
+    baseEnter: Float,
+    backScale: Float,
+    numberScale: Float,
+    stripScale: Float,
+    enterScale: Float,
+): SymbolBottomWeights {
+    val rawBack = baseBack * backScale
+    val rawNumber = baseNumber * numberScale
+    val rawEnter = baseEnter * enterScale
+    val total = baseBack + baseNumber + baseStrip + baseEnter
+    val sol = solveElasticRow(total = total, otherSum = rawBack + rawNumber + rawEnter, minElastic = 1f, elasticScale = stripScale)
+    return SymbolBottomWeights(
+        back = rawBack * sol.otherScale,
+        number = rawNumber * sol.otherScale,
+        strip = sol.elastic,
+        enter = rawEnter * sol.otherScale,
+    )
+}
+
 /**
  * 手写键盘的骨架：画板 + 右侧一列（删除 + 手写侧栏三格），底下一排和 26 键底排同权重；
  * 全屏手写时右侧一列收起，底部多一排（手写展开栏六格 + 删除）。键盘和「按键符号 › 手写」的示意都从这里取。

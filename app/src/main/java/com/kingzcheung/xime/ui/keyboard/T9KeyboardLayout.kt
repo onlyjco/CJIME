@@ -987,8 +987,13 @@ private fun T9DigitGridColumn(
         }
         Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
             val languageOnLeft = LocalKeyboardInputPreferences.current.languageKeyOnLeft
-            val spaceBonusWeight = (if (!showBottomNumber) NineGridFrame.BOTTOM_MODE else 0f) +
-                (if (t9LanguageHidden) NineGridFrame.BOTTOM_LANGUAGE else 0f)
+            val bottomW = resolveNineGridBottomRowWeights(
+                showNumber = showBottomNumber,
+                showLanguage = !t9LanguageHidden,
+                numberScale = t9CustomKeyStyle.widthScaleFor("number"),
+                languageScale = t9CustomKeyStyle.widthScaleFor("language"),
+                spaceScale = t9CustomKeyStyle.widthScaleFor("space"),
+            )
             @Composable
             fun T9LanguageKey() {
                 if (!t9LanguageHidden) {
@@ -996,7 +1001,7 @@ private fun T9DigitGridColumn(
                         icon = rememberVectorPainter(Icons.Default.Language),
                         onClick = { onKeyPress("ime_switch") },
                         backgroundColor = specialKeyBackgroundColor, iconColor = specialKeyTextColor,
-                        modifier = Modifier.weight(NineGridFrame.BOTTOM_LANGUAGE * t9CustomKeyStyle.widthScaleFor("language")),
+                        modifier = Modifier.weight(bottomW.language),
                         onPress = { onKeyPressDown?.invoke("ime_switch") },
                         shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                     )
@@ -1006,7 +1011,7 @@ private fun T9DigitGridColumn(
                 KeyboardModeKey(
                     slot = 2, onKeyPress = onKeyPress,
                     backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
-                    modifier = Modifier.weight(NineGridFrame.BOTTOM_MODE * t9CustomKeyStyle.widthScaleFor("number")), onKeyPressDown = onKeyPressDown,
+                    modifier = Modifier.weight(bottomW.number), onKeyPressDown = onKeyPressDown,
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                     ctrlTargets = ctrlTargets, onCtrlShortcut = onCtrlShortcut,
                     allowMergedCtrlDrag = symbolHidden,
@@ -1019,7 +1024,7 @@ private fun T9DigitGridColumn(
                 onKeyPress = onKeyPress, onKeyPressDown = onKeyPressDown,
                 onVoiceModeChange = callbacks.onVoiceModeChange,
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                modifier = Modifier.weight(NineGridFrame.BOTTOM_SPACE * t9CustomKeyStyle.widthScaleFor("space") + spaceBonusWeight),
+                modifier = Modifier.weight(bottomW.space),
                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
             )
             if (!languageOnLeft) T9LanguageKey()

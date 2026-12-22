@@ -12,7 +12,7 @@ enum class PluginCategory(
     val activation: Activation
 ) {
     EMOJI("emoji", "表情", Activation.MULTI),
-    ASR("speech", "语音转文本", Activation.SINGLE),
+    ASR("speech", "语音输入", Activation.SINGLE),
     PREDICTION("prediction", "智能预测", Activation.MULTI),
     CLIPBOARD_SYNC("clipboard_sync", "剪贴板同步", Activation.SINGLE),
     BACKUP("backup", "备份", Activation.SINGLE),
