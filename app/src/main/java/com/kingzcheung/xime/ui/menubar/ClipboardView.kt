@@ -69,7 +69,7 @@ fun ClipboardView(
     onQuickSendAddClick: (() -> Unit)? = null,
     onQuickSendEditItem: ((Long, String, String) -> Unit)? = null,
     onFavoriteAddClick: ((Boolean) -> Unit)? = null,
-    onFavoriteEditItem: ((Long, String, String) -> Unit)? = null,
+    onFavoriteEditItem: ((Long, String, String, String) -> Unit)? = null,
     onFavoritesModeChange: ((Boolean) -> Unit)? = null,
     onPullRemote: (() -> Unit)? = null,
     pullRemoteAvailable: Boolean = false,

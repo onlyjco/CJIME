@@ -1375,7 +1375,7 @@ internal fun QwertyStudioTab(
             "空格右侧句号键" in keys || "隐藏「。」句号键" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.PERIOD.name; keySubTab = 0
             }
-            "切换键盘保持对齐" in keys -> {
+            "对齐数字与符号键盘" in keys || "切换键盘保持对齐" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.ENTER.name; keySubTab = 1
             }
             "第二排两侧留白" in keys -> {
@@ -7498,11 +7498,11 @@ private fun PerKeyGeometryPanel(
         val alignSubtitle = when {
             splitEnabled -> "分体键盘模式下暂不启用，保持分体对称比例"
             keyId == "number" && !customStyle.isKeyHidden("symbol") ->
-                "与数字/符号键盘底部键位宽度对齐（开启后将同时对齐 !@#，由空格自动让宽）"
-            else -> "与数字/符号键盘底部对应键位宽度对齐（由空格自动让宽）"
+                "开启后会连同左侧 !@# 一起对齐，保证两键竖缝都与数字/符号键盘一致（空格自动让宽）"
+            else -> "与数字、符号键盘底部同位键宽一致，切键盘时不跳位（空格自动让宽）"
         }
         StudioSwitchRow(
-            title = "切换键盘保持对齐",
+            title = "对齐数字与符号键盘",
             subtitle = alignSubtitle,
             checked = aligned,
             enabled = !splitEnabled,

@@ -210,6 +210,40 @@ class AuditSecurityRegressionTest {
     }
 
     @Test
+    fun `favorite title persists across reload, matches search, and survives empty duplicate edit`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("clipboard_favorites", Context.MODE_PRIVATE).edit().clear().commit()
+        val store = ClipboardFavoriteStore.getInstance(context)
+        store.reload()
+        store.removeCards(store.items.value)
+
+        assertEquals(
+            com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult.SAVED,
+            store.addTextDraft("北京市朝阳区某某路1号", "dz", title = "公司地址"),
+        )
+        assertEquals(
+            com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult.SAVED,
+            store.addTextDraft("上海市浦东新区", "sh", title = "家里"),
+        )
+        store.reload()
+        val saved = store.items.value.map { (it as ClipboardCard.Text).item }
+        assertEquals("公司地址", saved.first { it.text.startsWith("北京") }.title)
+        assertEquals(1, store.search(com.kingzcheung.xime.clipboard.ClipboardLiveQuery("公司地址")).size)
+        assertEquals(1, store.search(com.kingzcheung.xime.clipboard.ClipboardLiveQuery("朝阳区")).size)
+        assertEquals(1, store.search(com.kingzcheung.xime.clipboard.ClipboardLiveQuery("gsdz")).size)
+
+        val home = saved.first { it.text.startsWith("上海") }
+        assertEquals(
+            com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult.SAVED,
+            store.updateTextDraft(home.id, "北京市朝阳区某某路1号", "dz2", newTitle = ""),
+        )
+        store.reload()
+        val merged = (store.items.value.single() as ClipboardCard.Text).item
+        assertEquals("公司地址", merged.title)
+        assertEquals("dz2", merged.code)
+    }
+
+    @Test
     fun `voice container ACTION_CANCEL clears pending action without firing undo or search`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         var state = InputUIState(isVoiceMode = true, voiceSticky = false)

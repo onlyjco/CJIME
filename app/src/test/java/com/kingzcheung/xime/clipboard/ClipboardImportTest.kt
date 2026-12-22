@@ -87,9 +87,11 @@ class ClipboardImportTest {
     }
 
     @Test fun jsonAndMarkdownRoundTripFavoritesWithCodeAndPinnedState() {
+        val longTitle = "超长标题".repeat(12)
         val favorites = listOf(
-            ExportedFavorite("常用地址A", code = "dz", pinned = true, timestamp = 1_700_000_050_000),
-            ExportedFavorite("问候语\n第二行", code = "wh", pinned = false, timestamp = 1_700_000_045_000),
+            ExportedFavorite("常用地址A", code = "dz", pinned = true, timestamp = 1_700_000_050_000, title = "家里地址"),
+            ExportedFavorite("问候语\n第二行", code = "wh", pinned = false, timestamp = 1_700_000_045_000, title = longTitle),
+            ExportedFavorite("无标题常用语", code = "", pinned = false, timestamp = 1_700_000_040_000),
         )
         for (format in listOf(ClipboardExportFormat.JSON, ClipboardExportFormat.MD)) {
             val raw = StringWriter().also {
@@ -101,8 +103,19 @@ class ClipboardImportTest {
             assertEquals(format.name, favorites.map { it.text }, parsedFavs.map { it.text })
             assertEquals(format.name, favorites.map { it.code }, parsedFavs.map { it.code })
             assertEquals(format.name, favorites.map { it.pinned }, parsedFavs.map { it.pinned })
+            assertEquals(format.name, favorites.map { it.title.take(MAX_FAVORITE_TITLE_LENGTH) }, parsedFavs.map { it.title })
             assertEquals(format.name, items.map { it.text }, parsedClips.map { it.text })
+            assertTrue(format.name, parsedClips.all { it.title.isEmpty() })
         }
+        val legacyJson = """{"format":"xime-clipboard","favorites":[{"text":"旧常用语","pinned":true}]}"""
+        val legacyParsed = ClipboardImport.parse(legacyJson).single()
+        assertTrue(legacyParsed.favorite)
+        assertEquals("", legacyParsed.title)
+        val txtRaw = StringWriter().also {
+            ClipboardExport.write(items, ClipboardExportFormat.TXT, it, 1_700_000_100_000, favorites = favorites) { item -> groups[item.id] }
+        }.toString()
+        assertTrue(txtRaw.contains("常用地址A"))
+        assertTrue(!txtRaw.contains("家里地址"))
     }
 }
 

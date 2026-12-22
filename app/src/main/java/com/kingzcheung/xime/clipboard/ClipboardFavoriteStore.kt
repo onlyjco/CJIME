@@ -62,6 +62,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                 code = card.item.code,
                 pinned = card.key in pinned,
                 timestamp = card.item.timestamp,
+                title = card.item.title,
             )
         }
     }
@@ -79,12 +80,20 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             for (clip in clips) {
                 if (clip.text.isEmpty()) continue
                 val trimmedCode = clip.code.trim()
+                val trimmedTitle = clip.title.trim().take(MAX_FAVORITE_TITLE_LENGTH)
                 val idx = current.indexOfFirst { it is ClipboardCard.Text && it.item.text == clip.text }
                 if (idx >= 0) {
                     existing++
                     val old = current[idx] as ClipboardCard.Text
-                    if (old.item.code.isEmpty() && trimmedCode.isNotEmpty()) {
-                        current[idx] = ClipboardCard.Text(old.item.copy(code = trimmedCode))
+                    val fillCode = old.item.code.isEmpty() && trimmedCode.isNotEmpty()
+                    val fillTitle = old.item.title.isEmpty() && trimmedTitle.isNotEmpty()
+                    if (fillCode || fillTitle) {
+                        current[idx] = ClipboardCard.Text(
+                            old.item.copy(
+                                code = if (fillCode) trimmedCode else old.item.code,
+                                title = if (fillTitle) trimmedTitle else old.item.title,
+                            )
+                        )
                         changed = true
                     }
                     if (clip.pinned && nextPins.add(old.key)) {
@@ -100,6 +109,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                             isPinned = false,
                             timestamp = if (clip.timestamp > 0L) clip.timestamp else now,
                             sensitive = false,
+                            title = trimmedTitle,
                         ),
                     )
                     current.add(card)
@@ -120,15 +130,17 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         is ClipboardCard.Image -> addImage(card.item)
     }
 
-    fun addText(text: String, code: String = ""): Boolean = addTextLocked(text, code) == ClipboardDraftSaveResult.SAVED
+    fun addText(text: String, code: String = "", title: String = ""): Boolean =
+        addTextLocked(text, code, title) == ClipboardDraftSaveResult.SAVED
 
     /** 在 IO 单写者线程串行持久化新增常用语，单批 commit 成功后才发布新快照，失败返回 FAILED 且不污染内存。 */
-    suspend fun addTextDraft(text: String, code: String = ""): ClipboardDraftSaveResult =
-        withContext(ioDispatcher) { addTextLocked(text, code) }
+    suspend fun addTextDraft(text: String, code: String = "", title: String = ""): ClipboardDraftSaveResult =
+        withContext(ioDispatcher) { addTextLocked(text, code, title) }
 
-    private fun addTextLocked(text: String, code: String = ""): ClipboardDraftSaveResult {
+    private fun addTextLocked(text: String, code: String = "", title: String = ""): ClipboardDraftSaveResult {
         if (text.isEmpty()) return ClipboardDraftSaveResult.EMPTY_TEXT
         val trimmedCode = code.trim()
+        val trimmedTitle = title.trim().take(MAX_FAVORITE_TITLE_LENGTH)
         val now = System.currentTimeMillis()
         return synchronized(lock) {
             val current = _items.value.toMutableList()
@@ -138,6 +150,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                 val updated = ClipboardCard.Text(
                     old.item.copy(
                         code = trimmedCode.ifEmpty { old.item.code },
+                        title = trimmedTitle.ifEmpty { old.item.title },
                         isPinned = false,
                         timestamp = now,
                         sensitive = false,
@@ -157,6 +170,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                             isPinned = false,
                             timestamp = now,
                             sensitive = false,
+                            title = trimmedTitle,
                         )
                     )
                 )
@@ -166,14 +180,14 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         }
     }
 
-    fun updateText(id: Long, newText: String, newCode: String? = null): Boolean =
-        updateTextLocked(id, newText, newCode) == ClipboardDraftSaveResult.SAVED
+    fun updateText(id: Long, newText: String, newCode: String? = null, newTitle: String? = null): Boolean =
+        updateTextLocked(id, newText, newCode, newTitle) == ClipboardDraftSaveResult.SAVED
 
     /** 在 IO 单写者线程串行持久化编辑常用语，条目与置顶集合一次编码同批 commit 后发布快照。 */
-    suspend fun updateTextDraft(id: Long, newText: String, newCode: String? = null): ClipboardDraftSaveResult =
-        withContext(ioDispatcher) { updateTextLocked(id, newText, newCode) }
+    suspend fun updateTextDraft(id: Long, newText: String, newCode: String? = null, newTitle: String? = null): ClipboardDraftSaveResult =
+        withContext(ioDispatcher) { updateTextLocked(id, newText, newCode, newTitle) }
 
-    private fun updateTextLocked(id: Long, newText: String, newCode: String? = null): ClipboardDraftSaveResult {
+    private fun updateTextLocked(id: Long, newText: String, newCode: String? = null, newTitle: String? = null): ClipboardDraftSaveResult {
         if (newText.isEmpty()) return ClipboardDraftSaveResult.EMPTY_TEXT
         val now = System.currentTimeMillis()
         return synchronized(lock) {
@@ -181,10 +195,18 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             val index = current.indexOfFirst { it is ClipboardCard.Text && it.item.id == id }
             if (index < 0) return@synchronized ClipboardDraftSaveResult.MISSING_ITEM
             val old = current[index] as ClipboardCard.Text
+            val duplicateTitle = current.withIndex().firstNotNullOfOrNull { (i, entry) ->
+                if (i != index && entry is ClipboardCard.Text && entry.item.text == newText) {
+                    entry.item.title.takeIf { it.isNotEmpty() }
+                } else null
+            }
+            val resolvedTitle = (newTitle?.trim()?.take(MAX_FAVORITE_TITLE_LENGTH) ?: old.item.title)
+                .ifEmpty { duplicateTitle.orEmpty() }
             val updated = ClipboardCard.Text(
                 old.item.copy(
                     text = newText,
                     code = newCode?.trim() ?: old.item.code,
+                    title = resolvedTitle,
                     isPinned = false,
                     timestamp = now,
                     sensitive = false,
@@ -334,19 +356,22 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
 
     fun isSearchInFavorites(): Boolean = searchInFavorites
 
-    private fun cachedSearchKey(text: String): Pair<String, String> =
-        searchKeyCache.computeIfAbsent(text) {
-            val key = ClipboardSearch.key(text, AndroidPinyinInitials::initialOf)
+    private fun searchSource(item: ClipboardItem): String =
+        if (item.title.isEmpty()) item.text else "${item.title}\n${item.text}"
+
+    private fun cachedSearchKey(item: ClipboardItem): Pair<String, String> =
+        searchKeyCache.computeIfAbsent(searchSource(item)) { source ->
+            val key = ClipboardSearch.key(source, AndroidPinyinInitials::initialOf)
             key to ClipboardSearch.t9Digits(key)
         }
 
     private fun pruneSearchKeyCache(list: List<ClipboardCard>) {
-        val activeTexts = list.mapNotNullTo(hashSetOf()) { (it as? ClipboardCard.Text)?.item?.text }
-        searchKeyCache.keys.retainAll(activeTexts)
+        val activeKeys = list.mapNotNullTo(hashSetOf()) { (it as? ClipboardCard.Text)?.item?.let(::searchSource) }
+        searchKeyCache.keys.retainAll(activeKeys)
     }
 
     /**
-     * 按正常剪贴板一致的口径搜索收藏内容（原文、拼音首字母、T9 数字、编码或图片标签）。
+     * 按正常剪贴板一致的口径搜索收藏内容（标题、原文、拼音首字母、T9 数字、编码或图片标签）。
      */
     @Volatile internal var lastSearchCache: Pair<String, List<ClipboardCard>>? = null
 
@@ -363,10 +388,13 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             when (card) {
                 is ClipboardCard.Text -> {
                     val text = card.item.text
-                    if (display.isNotEmpty() && (text.contains(display, ignoreCase = true) ||
+                    val title = card.item.title
+                    if (display.isNotEmpty() && (title.contains(display, ignoreCase = true) ||
+                            text.contains(display, ignoreCase = true) ||
                             card.item.code.contains(display, ignoreCase = true))) return@filter true
-                    if (textPart.isNotEmpty() && text.contains(textPart, ignoreCase = true)) return@filter true
-                    val (recordKey, recordT9) = cachedSearchKey(text)
+                    if (textPart.isNotEmpty() && (title.contains(textPart, ignoreCase = true) ||
+                            text.contains(textPart, ignoreCase = true))) return@filter true
+                    val (recordKey, recordT9) = cachedSearchKey(card.item)
                     (combinedKey.isNotEmpty() && recordKey.contains(combinedKey, ignoreCase = true)) ||
                         (t9Key.isNotEmpty() && recordT9.contains(t9Key))
                 }
@@ -523,6 +551,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                                             isPinned = false,
                                             timestamp = timestamp,
                                             sensitive = false,
+                                            title = obj.optString("title", "").trim().take(MAX_FAVORITE_TITLE_LENGTH),
                                         )
                                     )
                                 )
@@ -612,6 +641,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                     obj.put("id", card.item.id)
                     obj.put("text", card.item.text)
                     obj.put("code", card.item.code)
+                    if (card.item.title.isNotEmpty()) obj.put("title", card.item.title)
                     obj.put("timestamp", card.item.timestamp)
                 }
                 is ClipboardCard.Image -> {

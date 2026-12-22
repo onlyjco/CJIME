@@ -91,9 +91,12 @@ data class InputUIState(
     val quickSendFormFocused: Boolean = false,
     /** 快捷发送表单内焦点是否在"触发编码"输入框（false=在文本输入框）；决定按键输入路由目标。 */
     val quickSendCodeFocused: Boolean = false,
+    /** 常用语表单内焦点是否在"标题"输入框（决定按键输入路由目标）。 */
+    val quickSendTitleFocused: Boolean = false,
     val quickSendEditingItemId: Long? = null,
     val quickSendEditingItemText: String = "",
     val quickSendEditingItemCode: String = "",
+    val quickSendEditingItemTitle: String = "",
     /** 非空表示快捷编辑弹窗正在编辑个人记忆英文词（原词文本），保存时改写 EnglishWordMemory。 */
     val quickSendEditingEnglishWord: String? = null,
     val quickSendDraftKind: QuickSendDraftKind = QuickSendDraftKind.CLIPBOARD_ADD,

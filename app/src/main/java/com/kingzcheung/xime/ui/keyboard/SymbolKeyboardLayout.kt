@@ -253,18 +253,27 @@ fun SymbolKeyboardLayout(
     KeyGapLightLayer(gapLight, Modifier.matchParentSize())
     KeyboardSwipeBubbleOverlay(swipeBubble, bubbleBackgroundColor, textColor, specialKeyTextColor, keyboardWidthPx)
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val numWeights = numberKeyboardWeights(LocalKeyboardInputPreferences.current.numberKeyboardEqualWidth)
+        val numTotal = (numWeights.side + numWeights.main + numWeights.action).coerceAtLeast(0.01f)
+        val rightRailScales = listOf("delete", "space", "symbol_lock")
+            .map { symbolScopedCustomStyle.widthScaleFor(it) }
+            .filter { kotlin.math.abs(it - 1f) > 0.005f }
+        val rightRailScale = if (rightRailScales.isEmpty()) 1f else rightRailScales.average().toFloat()
+        val baseRightRailWeight = numWeights.action / numTotal
+        val rightRailWeight = baseRightRailWeight * rightRailScale
+        val gridAreaWeight = (1f - baseRightRailWeight).coerceAtLeast(0.5f)
+        val gridAreaWidthDp = (maxWidth.value * (gridAreaWeight / (gridAreaWeight + rightRailWeight))).coerceAtLeast(1f)
         val gridHeightDp = (maxHeight.value * 0.75f).coerceAtLeast(1f)
-        val grid = symbolGridGeometry(maxWidth.value, gridHeightDp)
-        val columns = grid.columns
-        val symbolColumns = (columns - 1).coerceAtLeast(1)
-        val cellWidth = maxWidth / columns
+        val grid = symbolGridGeometry(gridAreaWidthDp, gridHeightDp)
+        val symbolColumns = grid.columns.coerceAtLeast(1)
+        val cellWidth = (gridAreaWidthDp / symbolColumns).dp
         // 和字母键同一个字号：同一基准、同一键帽尺度，也跟「按键字号」走（用户 11-18：符号和按键字号不一样）。
-        val symbolFontSize = keyLabelSizeSp("中", KeyboardKeyMetrics.LabelSize.value, maxWidth.value / columns,
+        val symbolFontSize = keyLabelSizeSp("中", KeyboardKeyMetrics.LabelSize.value, gridAreaWidthDp / symbolColumns,
             grid.rowHeightDp, LocalDensity.current.fontScale,
             LocalKeyboardInputPreferences.current.keyTextScale).sp
         // 直接复用外层 KeyboardKeySpacingScope 算出的按键间距度量，与普通键盘、数字键盘保持完全一致的键缝（含「加宽按键」与自定义间距）。
         Column(modifier = Modifier.fillMaxSize()) {
-        // 上三排：左侧符号网格 + 右侧竖排动作列（与数字键盘右栏同列宽、同排布）
+        // 上三排：左侧符号网格（84%）+ 右侧竖排动作列（与数字键盘右栏严格同宽 16%）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -272,7 +281,7 @@ fun SymbolKeyboardLayout(
         ) {
             Box(
                 modifier = Modifier
-                    .weight(symbolColumns.toFloat())
+                    .weight(gridAreaWeight)
                     .fillMaxHeight()
             ) {
                 HorizontalPager(
@@ -347,11 +356,7 @@ fun SymbolKeyboardLayout(
                 }
             }
 
-            // 右侧竖排与数字键盘同步：右上删除（带「清空」角标）、中间空格与锁定切换，最下回车在底栏。
-            val rightRailScales = listOf("delete", "space", "symbol_lock")
-                .map { symbolScopedCustomStyle.widthScaleFor(it) }
-                .filter { kotlin.math.abs(it - 1f) > 0.005f }
-            val rightRailWeight = if (rightRailScales.isEmpty()) 1f else rightRailScales.average().toFloat()
+            // 右侧竖排与数字键盘严格同宽（NineGridFrame.ACTION / 5f = 16%）：右上删除、中间空格、下方锁定。
             Column(
                 modifier = Modifier
                     .weight(rightRailWeight)
@@ -415,17 +420,14 @@ fun SymbolKeyboardLayout(
             }
         }
 
-        // 底栏与数字键盘按列对齐：按钮调大缩到 4 列时适度收窄两侧功能键，给中间分类标签栏留出可辨识的滑动宽度。
-        val compactBottom = columns <= 4
-        val baseModeWeight = if (compactBottom) 0.78f else 1f
-        val baseEnterWeight = if (compactBottom) 0.84f else 1f
-        val baseStripWeight = if (compactBottom) {
-            (columns.toFloat() - baseModeWeight * 2f - baseEnterWeight).coerceAtLeast(1.5f)
-        } else {
-            (columns - 3).toFloat().coerceAtLeast(1f)
-        }
-        val backKeyWeight = baseModeWeight * symbolScopedCustomStyle.widthScaleFor("back")
-        val numberKeyWeight = baseModeWeight * symbolScopedCustomStyle.widthScaleFor("number")
+        // 底栏与数字键盘完全同源（NineGridFrame / 五列对齐开关）：返回、123 与回车严格对齐数字键盘，分类栏占剩余宽度。
+        val compactBottom = symbolColumns <= 4
+        val baseBackWeight = numWeights.bottomMode1
+        val baseNumberWeight = numWeights.bottomMode2
+        val baseEnterWeight = numWeights.enter
+        val baseStripWeight = (numTotal - baseBackWeight - baseNumberWeight - baseEnterWeight).coerceAtLeast(1.2f)
+        val backKeyWeight = baseBackWeight * symbolScopedCustomStyle.widthScaleFor("back")
+        val numberKeyWeight = baseNumberWeight * symbolScopedCustomStyle.widthScaleFor("number")
         val stripWeight = baseStripWeight * symbolScopedCustomStyle.widthScaleFor("_symbol_category")
         val enterKeyWeight = baseEnterWeight * symbolScopedCustomStyle.widthScaleFor("enter")
         val tabListState = androidx.compose.foundation.lazy.rememberLazyListState()

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -1195,15 +1196,18 @@ internal fun FloatingVoicePad(
             val favoriteStore = remember(context) { ClipboardFavoriteStore.getInstance(context) }
             val favoriteCards by favoriteStore.items.collectAsState()
 
-            val clipboardTexts = remember(clipboardItems) {
+            val clipboardEntries = remember(clipboardItems) {
                 clipboardItems
                     .filter { !it.sensitive && it.text.isNotEmpty() }
-                    .map { it.text }
+                    .map { it.text to "" }
             }
-            val favoriteTexts = remember(favoriteCards) {
-                favoriteCards.mapNotNull { (it as? ClipboardCard.Text)?.item?.text?.takeIf(String::isNotEmpty) }
+            val favoriteEntries = remember(favoriteCards) {
+                favoriteCards.mapNotNull {
+                    val item = (it as? ClipboardCard.Text)?.item ?: return@mapNotNull null
+                    if (item.text.isEmpty()) null else (item.text to item.title)
+                }
             }
-            val displayList = if (activeTab == 0) clipboardTexts else favoriteTexts
+            val displayList = if (activeTab == 0) clipboardEntries else favoriteEntries
 
             val popoverWidthDp = if (config.style == FloatingVoicePadStyle.BAR) {
                 cardWidthDp
@@ -1325,12 +1329,15 @@ internal fun FloatingVoicePad(
                             verticalArrangement = Arrangement.spacedBy(5.dp),
                             contentPadding = PaddingValues(bottom = 2.dp),
                         ) {
-                            items(displayList) { entryText ->
+                            items(displayList) { (entryText, entryTitle) ->
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(panelCardBg.copy(alpha = 0.88f))
+                                        .semantics {
+                                            if (entryTitle.isNotEmpty()) contentDescription = "$entryTitle，常用语"
+                                        }
                                         .clickable {
                                             view.performKeyboardHaptic(HapticFeedbackConstants.KEYBOARD_TAP)
                                             onCommitText(entryText)
@@ -1338,13 +1345,33 @@ internal fun FloatingVoicePad(
                                         }
                                         .padding(horizontal = 9.dp, vertical = 7.dp),
                                 ) {
-                                    Text(
-                                        text = clipboardPreviewText(entryText),
-                                        color = panelTextColor,
-                                        fontSize = 12.5.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    if (entryTitle.isNotEmpty()) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Label,
+                                                contentDescription = null,
+                                                tint = panelTextColor.copy(alpha = 0.72f),
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = entryTitle,
+                                                color = panelTextColor,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = clipboardPreviewText(entryText),
+                                            color = panelTextColor,
+                                            fontSize = 12.5.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }

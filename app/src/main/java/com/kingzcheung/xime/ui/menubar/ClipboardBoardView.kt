@@ -16,6 +16,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.focused
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -103,7 +105,7 @@ internal fun ConnectedClipboardBoard(
     onSystemPaste: () -> Unit, onPullRemote: (() -> Unit)?, modifier: Modifier = Modifier,
     onAddPinned: (() -> Unit)? = null, onEditText: ((Long, String, String) -> Unit)? = null,
     onAddFavorite: ((returnToFavorites: Boolean) -> Unit)? = null,
-    onEditFavoriteText: ((Long, String, String) -> Unit)? = null,
+    onEditFavoriteText: ((Long, String, String, String) -> Unit)? = null,
     onFavoritesModeChange: ((Boolean) -> Unit)? = null,
     onOpenSearch: (() -> Unit)? = null,
     /** 长按菜单的「翻译」：交给 AI 改写的翻译；null（没装或没开 AI 改写）不显示这一项。 */
@@ -557,7 +559,7 @@ internal fun ClipboardBoardView(
     isFavorited: (ClipboardCard) -> Boolean = { false },
     onToggleFavorite: ((ClipboardCard) -> Unit)? = null,
     onAddFavorite: (() -> Unit)? = null,
-    onEditFavoriteText: ((Long, String, String) -> Unit)? = null,
+    onEditFavoriteText: ((Long, String, String, String) -> Unit)? = null,
     onRemoveFavorites: ((List<ClipboardCard>) -> Unit)? = null,
     onReorderFavorites: ((List<String>) -> Unit)? = null,
     onImageLoadFailed: ((String) -> Unit)? = null,
@@ -717,7 +719,8 @@ internal fun ClipboardBoardView(
     }
     val addPinned = onAddPinned?.let { add -> { onFormOpen(tab, true); add() } }
     val editText = onEditText?.let { edit -> { id: Long, text: String, code: String -> onFormOpen(tab, false); edit(id, text, code) } }
-    val editFavoriteText = onEditFavoriteText ?: editText
+    val editFavoriteText: ((Long, String, String, String) -> Unit)? =
+        onEditFavoriteText ?: editText?.let { edit -> { id, text, code, _ -> edit(id, text, code) } }
     DisposableEffect(keyboard) { onDispose { keyboard?.attach(null) } }
     val showRightRail = showControls && searchChip && searchQuery == null
     val keySpacing = com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardKeyConfig().spacingFor("qwerty")
@@ -1464,11 +1467,17 @@ internal fun ClipboardBoardView(
                     })
                 } else if (card is ClipboardCard.Text) {
                     add(LongPressMenuEntry(Icons.Default.ContentCut, "拆字") { haptic(); onSplit(card.item.text, card.item.id) })
-                    val targetEdit = if (favoritesMode) editFavoriteText else editText
-                    targetEdit?.let { edit -> add(LongPressMenuEntry(Icons.Default.Edit, "编辑") {
-                        haptic()
-                        edit(card.item.id, card.item.text, card.item.code)
-                    }) }
+                    if (favoritesMode) {
+                        editFavoriteText?.let { edit -> add(LongPressMenuEntry(Icons.Default.Edit, "编辑") {
+                            haptic()
+                            edit(card.item.id, card.item.text, card.item.code, card.item.title)
+                        }) }
+                    } else {
+                        editText?.let { edit -> add(LongPressMenuEntry(Icons.Default.Edit, "编辑") {
+                            haptic()
+                            edit(card.item.id, card.item.text, card.item.code)
+                        }) }
+                    }
                     onTranslateText?.let { translate -> add(LongPressMenuEntry(Icons.Default.Translate, "翻译",
                         tag = "clipboard-item-translate") { haptic(); translate(card.item.text) }) }
                 }
@@ -1666,7 +1675,13 @@ private fun ClipboardRecordCard(
                     colors.onSurface.copy(alpha = if (panelSurface.isNearBlack()) idleBorderAlpha(panelSurface) else .08f), shape)
             }
         )
-        .semantics { focused = keyboardFocused; if (selecting) selected = chosen }
+        .semantics {
+            focused = keyboardFocused
+            if (selecting) selected = chosen
+            if (!masked && card is ClipboardCard.Text && card.item.title.isNotBlank()) {
+                contentDescription = "${card.item.title}，常用语"
+            }
+        }
         .testTag("clipboard-card:${card.key}")
         .combinedClickable(
             enabled = !reordering,
@@ -1677,19 +1692,48 @@ private fun ClipboardRecordCard(
             onLongClickLabel = if (selecting) "切换选择" else "更多操作",
         )) {
         when (card) {
-            is ClipboardCard.Text -> Text(if (masked) com.kingzcheung.xime.clipboard.ClipboardLinkChoices.SENSITIVE_MASK
-                else clipboardPreviewText(card.item.text),
-                // A one-line record is as tall as a pinned row and its line sits in the middle; the old
-                // 48dp floor left a strip under the text (user 10-30). Longer text grows the card.
-                Modifier.align(Alignment.CenterStart).fillMaxWidth()
+            is ClipboardCard.Text -> {
+                val showTitle = !masked && card.item.title.isNotBlank()
+                val textColor = if (highlighted) colors.onSecondaryContainer else colors.onSurface
+                val containerModifier = Modifier.align(Alignment.CenterStart).fillMaxWidth()
                     .heightIn(min = if (previewHeight == null) ClipboardPinnedRowHeight else 0.dp)
                     .wrapContentHeight(Alignment.CenterVertically)
                     .padding(start = if (selecting) 28.dp else 8.dp,
-                        end = if (pinned) 26.dp else 8.dp, top = if (oneLine) 0.dp else 8.dp, bottom = if (oneLine) 0.dp else 8.dp),
-                color = if (highlighted) colors.onSecondaryContainer else colors.onSurface,
-                fontSize = 16.sp, lineHeight = 23.sp,
-                maxLines = if (oneLine) 1 else if (previewHeight != null) 3 else maxLines,
-                overflow = TextOverflow.Ellipsis)
+                        end = if (pinned) 26.dp else 8.dp, top = if (oneLine) 0.dp else 8.dp, bottom = if (oneLine) 0.dp else 8.dp)
+                if (showTitle) {
+                    Row(modifier = containerModifier, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Label,
+                            contentDescription = null,
+                            tint = textColor.copy(alpha = 0.72f),
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = card.item.title,
+                            color = textColor,
+                            fontSize = 16.sp,
+                            lineHeight = 23.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                            maxLines = if (oneLine) 1 else if (previewHeight != null) 3 else maxLines,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Text(
+                        if (masked) com.kingzcheung.xime.clipboard.ClipboardLinkChoices.SENSITIVE_MASK
+                        else clipboardPreviewText(card.item.text),
+                        // A one-line record is as tall as a pinned row and its line sits in the middle; the old
+                        // 48dp floor left a strip under the text (user 10-30). Longer text grows the card.
+                        modifier = containerModifier,
+                        color = textColor,
+                        fontSize = 16.sp,
+                        lineHeight = 23.sp,
+                        maxLines = if (oneLine) 1 else if (previewHeight != null) 3 else maxLines,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             is ClipboardCard.Image -> {
                 val context = LocalContext.current
                 val density = LocalDensity.current

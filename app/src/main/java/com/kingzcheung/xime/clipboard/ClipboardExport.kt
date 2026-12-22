@@ -23,6 +23,7 @@ internal data class ExportedFavorite(
     val code: String = "",
     val pinned: Boolean = false,
     val timestamp: Long = 0L,
+    val title: String = "",
 )
 
 internal object ClipboardExport {
@@ -65,9 +66,10 @@ internal object ClipboardExport {
                     out.write("\n## 常用语\n")
                     for (fav in favorites) {
                         val stamp = if (fav.timestamp > 0L) time(fav.timestamp) else time(now)
+                        val titleNote = if (fav.title.isNotEmpty()) "（标题 ${fav.title}）" else ""
                         val codeNote = if (fav.code.isNotEmpty()) "（编码 ${fav.code}）" else ""
                         val pinnedNote = if (fav.pinned) "（固定）" else ""
-                        out.write("\n### $stamp$codeNote$pinnedNote\n\n")
+                        out.write("\n### $stamp$titleNote$codeNote$pinnedNote\n\n")
                         val fence = "`".repeat(maxOf(3, longestRun(fav.text, '`') + 1))
                         out.write("$fence\n${fav.text}\n$fence\n")
                     }
@@ -105,6 +107,7 @@ internal object ClipboardExport {
                     for (fav in favorites) favArray.put(JSONObject().apply {
                         put("text", fav.text)
                         put("pinned", fav.pinned)
+                        if (fav.title.isNotEmpty()) put("title", fav.title)
                         if (fav.code.isNotEmpty()) put("code", fav.code)
                         if (fav.timestamp > 0L) {
                             put("time", time(fav.timestamp))

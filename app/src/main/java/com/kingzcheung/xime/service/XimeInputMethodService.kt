@@ -188,6 +188,11 @@ object QuickSendFormCodeEditTextHolder {
     var editText: android.widget.EditText? = null
 }
 
+/** 常用语表单的可选标题输入框 holder（与正文、编码输入框独立）。 */
+object QuickSendFormTitleEditTextHolder {
+    var editText: android.widget.EditText? = null
+}
+
 /** 通用工具面板输入框 holder（与快捷发送独立，避免互相覆盖）。 */
 object ToolPanelEditTextHolder {
     private class InlineComposingMarker
@@ -3787,6 +3792,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     quickSendEditingItemId = state.quickSendEditingItemId,
                                     quickSendEditingItemText = state.quickSendEditingItemText,
                                     quickSendEditingItemCode = state.quickSendEditingItemCode,
+                                    quickSendEditingItemTitle = state.quickSendEditingItemTitle,
                                     quickSendEditingEnglishWord = state.quickSendEditingEnglishWord,
                                     quickSendDraftKind = state.quickSendDraftKind,
                                     quickSendReturnToFavorites = state.quickSendReturnToFavorites,

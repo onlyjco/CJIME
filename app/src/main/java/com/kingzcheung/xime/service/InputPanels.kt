@@ -21,6 +21,7 @@ internal object QuickSendTransitions {
         itemId: Long? = null,
         text: String = "",
         code: String = "",
+        title: String = "",
         ocr: Boolean = false,
         englishWord: String? = null,
         kind: QuickSendDraftKind = when {
@@ -36,9 +37,11 @@ internal object QuickSendTransitions {
             ocrDraft = ocr || kind == QuickSendDraftKind.OCR,
             quickSendFormFocused = true,
             quickSendCodeFocused = false,
+            quickSendTitleFocused = false,
             quickSendEditingItemId = itemId,
             quickSendEditingItemText = englishWord ?: text,
             quickSendEditingItemCode = code,
+            quickSendEditingItemTitle = title,
             quickSendEditingEnglishWord = englishWord,
             quickSendDraftKind = kind,
             quickSendReturnToFavorites = returnToFavorites,
@@ -51,9 +54,11 @@ internal object QuickSendTransitions {
         ocrDraft = false,
         quickSendFormFocused = false,
         quickSendCodeFocused = false,
+        quickSendTitleFocused = false,
         quickSendEditingItemId = null,
         quickSendEditingItemText = "",
         quickSendEditingItemCode = "",
+        quickSendEditingItemTitle = "",
         quickSendEditingEnglishWord = null,
         quickSendDraftKind = QuickSendDraftKind.CLIPBOARD_ADD,
         quickSendReturnToFavorites = false,
@@ -65,14 +70,20 @@ internal object QuickSendTransitions {
         if (focused) state.copy(
             quickSendFormFocused = true,
             quickSendCodeFocused = false,
+            quickSendTitleFocused = false,
             enterKeyText = if (state.quickSendEditingEnglishWord != null) "完成" else "换行",
         )
-        else state.copy(quickSendFormFocused = false, quickSendCodeFocused = false)
+        else state.copy(quickSendFormFocused = false, quickSendCodeFocused = false, quickSendTitleFocused = false)
 
     /** Enter in the one-line code field only returns to the text, never saves. */
     fun codeFocus(state: InputUIState, focused: Boolean) =
-        if (focused) state.copy(quickSendFormFocused = true, quickSendCodeFocused = true, enterKeyText = "下一步")
+        if (focused) state.copy(quickSendFormFocused = true, quickSendCodeFocused = true, quickSendTitleFocused = false, enterKeyText = "下一步")
         else state.copy(quickSendCodeFocused = false)
+
+    /** Enter in the one-line title field moves focus to the body text, never saves. */
+    fun titleFocus(state: InputUIState, focused: Boolean) =
+        if (focused) state.copy(quickSendFormFocused = true, quickSendTitleFocused = true, quickSendCodeFocused = false, enterKeyText = "下一步")
+        else state.copy(quickSendTitleFocused = false)
 }
 
 /**
@@ -84,6 +95,7 @@ internal fun XimeInputMethodService.openQuickSend(
     itemId: Long? = null,
     text: String = "",
     code: String = "",
+    title: String = "",
     ocr: Boolean = false,
     kind: QuickSendDraftKind = when {
         ocr -> QuickSendDraftKind.OCR
@@ -101,6 +113,7 @@ internal fun XimeInputMethodService.openQuickSend(
         itemId = itemId,
         text = text,
         code = code,
+        title = title,
         ocr = ocr,
         kind = kind,
         returnToFavorites = returnToFavorites,
@@ -129,10 +142,12 @@ internal fun XimeInputMethodService.closeQuickSend() {
     if (!state.showQuickSendForm && !state.quickSendFormFocused) return
     stopVoiceForClosedEditor(QuickSendFormEditTextHolder.editText)
     stopVoiceForClosedEditor(QuickSendFormCodeEditTextHolder.editText)
+    stopVoiceForClosedEditor(QuickSendFormTitleEditTextHolder.editText)
     clearCompositionForPanelSwitch()
     uiState.value = QuickSendTransitions.close(state, editorEnterKeyText())
     QuickSendFormEditTextHolder.editText = null
     QuickSendFormEditTextHolder.onSubmit = null
     QuickSendFormCodeEditTextHolder.editText = null
+    QuickSendFormTitleEditTextHolder.editText = null
     syncInputTargetGeneration()
 }

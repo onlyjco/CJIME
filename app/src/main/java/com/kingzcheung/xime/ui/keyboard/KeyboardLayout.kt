@@ -1190,18 +1190,15 @@ fun KeyboardLayout(
                             widthFraction = 1f,
                             growthSpacing = if (seamless) (0f to 0f) else KeysConfigHelper.getKeyboardKeyConfig().spacingFor("number"),
                         )
-                        val panelTopSpace = if (seamless) 0f else panelMetrics.topSpaceDp
-                        val panelBottomSpace = if (seamless) 0f else panelMetrics.bottomSpaceDp
                         val panelInnerW = (keyboardWidth.value - 2f * panelMetrics.gutterX).coerceAtLeast(1f)
-                        val panelInnerH = (keyboardHeight.value - panelTopSpace - panelBottomSpace - KeyboardGridBottomMargin.value).coerceAtLeast(1f)
                         val qwertyInnerW = (keyboardWidth.value - 2f * qwertyMetrics.gutterX).coerceAtLeast(1f)
                         resolveAlignedBottomRowWeights(
                             bottom = bottom,
                             panelInnerWidthDp = panelInnerW,
-                            panelInnerHeightDp = panelInnerH,
                             panelGutterDp = panelMetrics.gutterX,
                             qwertyInnerWidthDp = qwertyInnerW,
                             qwertyGutterDp = qwertyMetrics.gutterX,
+                            numberKeyboardEqualWidth = LocalKeyboardInputPreferences.current.numberKeyboardEqualWidth,
                             symbolVisible = !symbolHidden,
                             numberVisible = !numberHidden,
                             commaVisible = commaOnLeft,

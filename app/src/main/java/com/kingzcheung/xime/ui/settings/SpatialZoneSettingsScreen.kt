@@ -2717,17 +2717,14 @@ private fun PreviewRealBottomRow(
             widthFraction = 1f,
             growthSpacing = if (seamless) (0f to 0f) else com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardKeyConfig().spacingFor("number"),
         )
-        val topSpace = if (seamless) 0f else panelMetrics.topSpaceDp
-        val bottomSpace = if (seamless) 0f else panelMetrics.bottomSpaceDp
         val panelInnerW = (screenWidthDp - 2f * panelMetrics.gutterX).coerceAtLeast(1f)
-        val panelInnerH = (portraitBodyHeightDp - topSpace - bottomSpace - com.kingzcheung.xime.ui.keyboard.KeyboardGridBottomMargin.value).coerceAtLeast(1f)
         com.kingzcheung.xime.ui.keyboard.resolveAlignedBottomRowWeights(
             bottom = bottom,
             panelInnerWidthDp = panelInnerW,
-            panelInnerHeightDp = panelInnerH,
             panelGutterDp = panelMetrics.gutterX,
             qwertyInnerWidthDp = panelInnerW,
             qwertyGutterDp = panelMetrics.gutterX,
+            numberKeyboardEqualWidth = inputSettings.numberKeyboardEqualWidth,
             symbolVisible = symbolVisible,
             numberVisible = numberVisible,
             commaVisible = commaVisible,

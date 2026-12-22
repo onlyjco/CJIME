@@ -2181,20 +2181,10 @@ fun KeyboardView(
                             if (state.quickSendEditingItemId != null) "编辑剪贴板" else "新增固定"
                     }
                 }
-                QuickSendFormArea(
-                    title = formTitle,
-                    backgroundColor = Color.Transparent,
-                    textColor = visuals.neutralInputTextColor,
-                    accentColor = visuals.candidateAccentColor,
-                    isFocused = state.quickSendFormFocused,
-                    initialText = state.quickSendEditingItemText,
-                    initialCode = state.quickSendEditingItemCode,
-                    cardBgColor = visuals.neutralInputBgColor,
-                    editingItemId = state.quickSendEditingItemId,
-                    draftKey = draftGeneration,
-                    saving = savingGeneration == draftGeneration,
-                    onClose = { text: String, code: String ->
-                        if (savingGeneration == draftGeneration) return@QuickSendFormArea
+                val isFavoriteDraft = draftKind == com.kingzcheung.xime.service.QuickSendDraftKind.FAVORITE_ADD ||
+                    draftKind == com.kingzcheung.xime.service.QuickSendDraftKind.FAVORITE_EDIT
+                val submitDraft: (String, String, String) -> Unit = { text, code, phraseTitle ->
+                    if (savingGeneration != draftGeneration) {
                         val capturedId = state.quickSendEditingItemId
                         val capturedKind = draftKind
                         val capturedReturnToFavorites = state.quickSendReturnToFavorites
@@ -2205,7 +2195,7 @@ fun KeyboardView(
                                     text = text,
                                     code = code,
                                     editingItemId = null,
-                                    add = { newText, newCode -> favoriteStore.addTextDraft(newText, newCode) },
+                                    add = { newText, newCode -> favoriteStore.addTextDraft(newText, newCode, phraseTitle) },
                                     update = { _, _, _ -> ClipboardDraftSaveResult.FAILED },
                                 )
                                 com.kingzcheung.xime.service.QuickSendDraftKind.FAVORITE_EDIT -> submitClipboardDraft(
@@ -2213,7 +2203,7 @@ fun KeyboardView(
                                     code = code,
                                     editingItemId = capturedId,
                                     add = { _, _ -> ClipboardDraftSaveResult.FAILED },
-                                    update = { id, newText, newCode -> favoriteStore.updateTextDraft(id, newText, newCode) },
+                                    update = { id, newText, newCode -> favoriteStore.updateTextDraft(id, newText, newCode, phraseTitle) },
                                 )
                                 com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_ADD,
                                 com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_EDIT,
@@ -2250,7 +2240,27 @@ fun KeyboardView(
                                 }
                             }
                         }
+                    }
+                }
+                QuickSendFormArea(
+                    title = formTitle,
+                    backgroundColor = Color.Transparent,
+                    textColor = visuals.neutralInputTextColor,
+                    accentColor = visuals.candidateAccentColor,
+                    isFocused = state.quickSendFormFocused,
+                    initialText = state.quickSendEditingItemText,
+                    initialCode = state.quickSendEditingItemCode,
+                    showTitle = isFavoriteDraft,
+                    initialTitle = state.quickSendEditingItemTitle,
+                    onTitleFocusChange = { focused: Boolean ->
+                        callbacks.onQuickSendTitleFocusChange?.invoke(focused)
                     },
+                    onSaveWithTitle = submitDraft,
+                    cardBgColor = visuals.neutralInputBgColor,
+                    editingItemId = state.quickSendEditingItemId,
+                    draftKey = draftGeneration,
+                    saving = savingGeneration == draftGeneration,
+                    onClose = { text: String, code: String -> submitDraft(text, code, state.quickSendEditingItemTitle) },
                     onCancel = {
                         savingGeneration = null
                         callbacks.onHideQuickSendForm?.invoke()
@@ -4842,9 +4852,9 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanels(
                                     viewModel.closeOverlay()
                                     callbacks.onShowFavoriteAddForm?.invoke(returnToFavorites)
                                 },
-                                onFavoriteEditItem = { id, text, code ->
+                                onFavoriteEditItem = { id, text, code, title ->
                                     viewModel.closeOverlay()
-                                    callbacks.onEditFavoriteTextItem?.invoke(id, text, code)
+                                    callbacks.onEditFavoriteTextItem?.invoke(id, text, code, title)
                                 },
                                 onFavoritesModeChange = { fav ->
                                     viewModel.replaceOverlayRoute(OverlayRoute.Clipboard(p.route.tab, favorites = fav))

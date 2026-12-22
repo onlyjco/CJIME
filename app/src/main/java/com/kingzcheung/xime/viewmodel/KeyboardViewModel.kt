@@ -124,6 +124,7 @@ data class KeyboardUiState(
     val quickSendEditingItemId: Long? = null,
     val quickSendEditingItemText: String = "",
     val quickSendEditingItemCode: String = "",
+    val quickSendEditingItemTitle: String = "",
     val quickSendEditingEnglishWord: String? = null,
     val quickSendDraftKind: com.kingzcheung.xime.service.QuickSendDraftKind =
         com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_ADD,

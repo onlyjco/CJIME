@@ -61,14 +61,13 @@ class LetterKeyboardFrameTest {
 
     @Test fun alignedBottomRowMatchesPanelEdgesExactlyAndSumsToOne() {
         val innerW = 384f
-        val innerH = 226f // 400dp 手机、250dp 键盘高：panelCols = 6，每列宽 64dp
-        val res = resolveAlignedBottomRowWeights(
+        val standard = resolveAlignedBottomRowWeights(
             bottom = QwertyBottomRowWeights.Standard,
             panelInnerWidthDp = innerW,
-            panelInnerHeightDp = innerH,
             panelGutterDp = 8f,
             qwertyInnerWidthDp = innerW,
             qwertyGutterDp = 8f,
+            numberKeyboardEqualWidth = false,
             symbolVisible = true,
             numberVisible = true,
             commaVisible = true,
@@ -84,12 +83,47 @@ class LetterKeyboardFrameTest {
             languageScale = 1f,
             enterScale = 1f,
         )
-        val total = res.symbol + res.number + res.comma + res.space + res.period + res.language + res.enter
-        assertEquals(1f, total, 0.0001f)
-        assertEquals(1f / 6f, res.symbol, 0.0001f)
-        assertEquals(1f / 6f, res.number, 0.0001f)
-        assertEquals(1f / 6f, res.enter, 0.0001f)
-        assertTrue(res.space >= 0.16f - 0.0001f)
+        val stdNum = numberKeyboardWeights(false)
+        val stdTotal = stdNum.side + stdNum.main + stdNum.action
+        assertEquals(1f, standard.symbol + standard.number + standard.comma + standard.space + standard.period + standard.language + standard.enter, 0.0001f)
+        assertEquals(stdNum.bottomMode1 / stdTotal, standard.symbol, 0.0001f)
+        assertEquals(stdNum.bottomMode2 / stdTotal, standard.number, 0.0001f)
+        assertEquals(stdNum.enter / stdTotal, standard.enter, 0.0001f)
+        assertEquals(0.16f, standard.symbol, 0.0001f)
+        assertEquals(0.16f, standard.number, 0.0001f)
+        assertEquals(0.16f, standard.enter, 0.0001f)
+        assertTrue(standard.space >= 0.16f - 0.0001f)
+
+        val equalWidth = resolveAlignedBottomRowWeights(
+            bottom = QwertyBottomRowWeights.Standard,
+            panelInnerWidthDp = innerW,
+            panelGutterDp = 8f,
+            qwertyInnerWidthDp = innerW,
+            qwertyGutterDp = 8f,
+            numberKeyboardEqualWidth = true,
+            symbolVisible = true,
+            numberVisible = true,
+            commaVisible = true,
+            periodVisible = true,
+            languageVisible = true,
+            symbolAligned = true,
+            numberAligned = true,
+            enterAligned = true,
+            symbolScale = 1f,
+            numberScale = 1f,
+            commaScale = 1f,
+            periodScale = 1f,
+            languageScale = 1f,
+            enterScale = 1f,
+        )
+        val eqNum = numberKeyboardWeights(true)
+        val eqTotal = eqNum.side + eqNum.main + eqNum.action
+        assertEquals(1f, equalWidth.symbol + equalWidth.number + equalWidth.comma + equalWidth.space + equalWidth.period + equalWidth.language + equalWidth.enter, 0.0001f)
+        assertEquals(eqNum.bottomMode1 / eqTotal, equalWidth.symbol, 0.0001f)
+        assertEquals(eqNum.bottomMode2 / eqTotal, equalWidth.number, 0.0001f)
+        assertEquals(eqNum.enter / eqTotal, equalWidth.enter, 0.0001f)
+        assertEquals(3.4f / 3f / 5f, equalWidth.number, 0.0001f)
+        assertTrue(equalWidth.space >= 0.16f - 0.0001f)
     }
 
     @Test fun fourteenMMatchesQwertyWithoutStagger() {

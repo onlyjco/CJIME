@@ -14,6 +14,7 @@ internal data class ImportedClip(
     val timestamp: Long = 0,
     val group: String? = null,
     val favorite: Boolean = false,
+    val title: String = "",
 )
 
 /**
@@ -33,6 +34,7 @@ internal object ClipboardImport {
     private val PINNED_SUFFIX = Regex("（固定）$")
     private val GROUP_SUFFIX = Regex("（分组 (.+)）$")
     private val CODE_SUFFIX = Regex("（编码 (.+)）$")
+    private val TITLE_SUFFIX = Regex("（标题 (.+)）$")
 
     fun parse(raw: String): List<ImportedClip> {
         val content = normalize(raw)
@@ -80,6 +82,7 @@ internal object ClipboardImport {
                     timestamp = item.optLong("timestamp", 0).coerceAtLeast(0),
                     group = if (favorite) null else (item.opt("group") as? String)?.trim()?.takeIf { it.isNotEmpty() },
                     favorite = favorite,
+                    title = if (favorite) (item.opt("title") as? String).orEmpty().trim().take(MAX_FAVORITE_TITLE_LENGTH) else "",
                 )
             }
         }
@@ -113,6 +116,9 @@ internal object ClipboardImport {
                     val headingPinned = PINNED_SUFFIX.find(heading)?.also { heading = heading.substring(0, it.range.first) } != null
                     val group = GROUP_SUFFIX.find(heading)?.also { heading = heading.substring(0, it.range.first) }?.groupValues?.get(1)
                     val code = CODE_SUFFIX.find(heading)?.also { heading = heading.substring(0, it.range.first) }?.groupValues?.get(1).orEmpty()
+                    val title = if (inFavorites) {
+                        TITLE_SUFFIX.find(heading)?.also { heading = heading.substring(0, it.range.first) }?.groupValues?.get(1).orEmpty()
+                    } else ""
                     var j = i + 1
                     while (j < lines.size && lines[j].isBlank()) j++
                     if (j < lines.size && FENCE.matches(lines[j])) {
@@ -129,6 +135,7 @@ internal object ClipboardImport {
                                 timestamp = time(heading.trim()),
                                 group = if (inFavorites) null else group?.trim(),
                                 favorite = inFavorites,
+                                title = title.trim().take(MAX_FAVORITE_TITLE_LENGTH),
                             )
                         }
                         i = end

@@ -36,6 +36,8 @@ import java.io.FileInputStream
 import android.content.ClipboardManager as AndroidClipboardManager
 import com.kingzcheung.xime.platform.AndroidPlatform
 
+internal const val MAX_FAVORITE_TITLE_LENGTH = 32
+
 data class ClipboardItem(
     val id: Long = 0,
     val text: String,
@@ -47,6 +49,8 @@ data class ClipboardItem(
     val consumed: Boolean = false,
     /** A password kept by 「记录密码等敏感内容」: shown as dots, pasted privately (#95). */
     val sensitive: Boolean = false,
+    /** 常用语可选标题（用于替代正文显示，点击上屏仍提交 [text]）；空字符串表示未设置。 */
+    val title: String = "",
 )
 
 class ClipboardManager private constructor(private val context: Context) {

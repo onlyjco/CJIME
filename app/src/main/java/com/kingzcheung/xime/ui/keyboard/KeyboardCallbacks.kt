@@ -239,13 +239,15 @@ data class KeyboardCallbacks(
     val onClipboardPullRemote: (() -> Unit)? = null,
     val onHideQuickSendForm: (() -> Unit)? = null,
     val onQuickSendEditItem: ((Long, String, String) -> Unit)? = null,
-    val onEditFavoriteTextItem: ((Long, String, String) -> Unit)? = null,
+    val onEditFavoriteTextItem: ((Long, String, String, String) -> Unit)? = null,
     val canEditEnglishWord: ((String) -> Boolean)? = null,
     val onEditEnglishMemoryWord: ((String) -> Unit)? = null,
     val onSaveEnglishMemoryWord: ((String, String) -> com.kingzcheung.xime.settings.EnglishWordMemory.RenameResult)? = null,
     val onQuickSendFormFocusChange: ((Boolean) -> Unit)? = null,
     /** 快捷发送表单"触发编码"输入框焦点变化（决定按键输入路由到编码框）。 */
     val onQuickSendCodeFocusChange: ((Boolean) -> Unit)? = null,
+    /** 常用语表单"标题"输入框焦点变化（决定按键输入路由到标题框）。 */
+    val onQuickSendTitleFocusChange: ((Boolean) -> Unit)? = null,
     /**
      * 切到语音/手写前调用。
      * 服务层负责上屏首位候选词或待确认英文，再由键盘层切换布局。

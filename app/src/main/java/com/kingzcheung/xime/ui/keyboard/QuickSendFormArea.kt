@@ -25,8 +25,10 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult
+import com.kingzcheung.xime.clipboard.MAX_FAVORITE_TITLE_LENGTH
 import com.kingzcheung.xime.service.QuickSendFormCodeEditTextHolder
 import com.kingzcheung.xime.service.QuickSendFormEditTextHolder
+import com.kingzcheung.xime.service.QuickSendFormTitleEditTextHolder
 
 /** A separate editor window above the keyboard; existing IME input still targets the draft. */
 @Composable
@@ -47,6 +49,10 @@ fun QuickSendFormArea(
     title: String? = if (editingItemId != null) "编辑剪贴板" else "新增固定",
     // Clipboard items no longer carry a trigger code; phrases with codes live in 自定义短语.
     showCode: Boolean = false,
+    showTitle: Boolean = false,
+    initialTitle: String = "",
+    onTitleFocusChange: (Boolean) -> Unit = {},
+    onSaveWithTitle: ((text: String, code: String, title: String) -> Unit)? = null,
     onRetake: (() -> Unit)? = null,
     draftKey: Any? = editingItemId,
     placeholder: String = if (onRetake == null) "输入剪贴板内容" else "",
@@ -58,6 +64,7 @@ fun QuickSendFormArea(
     val popupText = MaterialTheme.colorScheme.onSurface
     val currentOnFocusChange by rememberUpdatedState(onFocusChange)
     val currentOnCodeFocusChange by rememberUpdatedState(onCodeFocusChange)
+    val currentOnTitleFocusChange by rememberUpdatedState(onTitleFocusChange)
     val density = LocalDensity.current
     val gap = with(density) { 8.dp.roundToPx() }
     val safeTop = WindowInsets.statusBars.getTop(density)
@@ -79,7 +86,7 @@ fun QuickSendFormArea(
     val maxHeight = if (availableHeight > 0) with(density) { availableHeight.toDp() }
         else (LocalConfiguration.current.screenHeightDp * .45f).dp
     // Short drafts wrap tightly; long drafts scroll only after using the free space above the IME.
-    val editorMaxHeight = (maxHeight - (if (title == null) 60.dp else 92.dp) - if (showCode) 44.dp else 0.dp).coerceAtLeast(24.dp)
+    val editorMaxHeight = (maxHeight - (if (title == null) 60.dp else 92.dp) - (if (showCode) 44.dp else 0.dp) - (if (showTitle) 44.dp else 0.dp)).coerceAtLeast(24.dp)
     // The popup is a sub-window where Android offers no text menu; the editor reports when the
     // footer should show selection actions instead.
     var selectionActions by remember(draftKey) { mutableStateOf(false) }
@@ -88,12 +95,16 @@ fun QuickSendFormArea(
         if (!saving) {
             val editor = QuickSendFormEditTextHolder.editText
             val text = editor?.text?.toString().orEmpty()
-            // 编码输入框未显示时保留原编码 initialCode，绝不把已有编码静默清空为 ""。
+            // 编码/标题输入框未显示时保留原值，绝不静默清空。
             val code = if (showCode) QuickSendFormCodeEditTextHolder.editText?.text?.toString().orEmpty() else initialCode
+            val phraseTitle = if (showTitle) {
+                QuickSendFormTitleEditTextHolder.editText?.text?.toString()?.trim()?.take(MAX_FAVORITE_TITLE_LENGTH).orEmpty()
+            } else initialTitle
             if (text.isEmpty()) {
                 editor?.error = ClipboardDraftSaveResult.EMPTY_TEXT.errorMessage
                 editor?.requestFocus()
-            } else onClose(text, code)
+            } else if (onSaveWithTitle != null) onSaveWithTitle(text, code, phraseTitle)
+            else onClose(text, code)
         }
     }
     val currentSave by rememberUpdatedState(save)
@@ -131,6 +142,51 @@ fun QuickSendFormArea(
                 // not replace text or move the cursor back to the initial saved content.
                 key(draftKey) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        if (showTitle) {
+                            AndroidView(
+                                factory = { context ->
+                                    android.widget.EditText(context).apply {
+                                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                        showSoftInputOnFocus = false
+                                        hint = "标题（选填，替代正文显示）"
+                                        textSize = 14f
+                                        isSingleLine = true
+                                        filters = arrayOf(android.text.InputFilter.LengthFilter(MAX_FAVORITE_TITLE_LENGTH))
+                                        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                                        setPadding(12, 4, 12, 4)
+                                        setText(initialTitle)
+                                        setSelection(initialTitle.length)
+                                        imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION or
+                                            EditorInfo.IME_ACTION_NEXT
+                                        onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus ->
+                                            currentOnTitleFocusChange(hasFocus)
+                                        }
+                                        setOnClickListener {
+                                            requestFocus()
+                                            currentOnTitleFocusChange(true)
+                                        }
+                                        QuickSendFormTitleEditTextHolder.editText = this
+                                    }
+                                },
+                                update = { editText ->
+                                    editText.isEnabled = !saving
+                                    editText.setTextColor(popupText.toArgb())
+                                    editText.setHintTextColor(popupText.copy(alpha = 0.4f).toArgb())
+                                },
+                                onReset = null,
+                                onRelease = { editText ->
+                                    if (QuickSendFormTitleEditTextHolder.editText === editText) {
+                                        QuickSendFormTitleEditTextHolder.editText = null
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(40.dp).testTag("favorite-title-editor"),
+                            )
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = popupText.copy(alpha = 0.10f),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
                         AndroidView(
                             factory = { context ->
                                 PopupSelectableEditText(context).apply {

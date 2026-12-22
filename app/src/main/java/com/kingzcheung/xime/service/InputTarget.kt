@@ -9,7 +9,7 @@ import android.widget.EditText
  */
 internal sealed interface InputTarget {
     object Host : InputTarget
-    data class QuickSend(val code: Boolean, val englishMemory: Boolean = false) : InputTarget
+    data class QuickSend(val code: Boolean, val englishMemory: Boolean = false, val title: Boolean = false) : InputTarget
     object ToolPanel : InputTarget
     object ClipboardSearch : InputTarget
 
@@ -19,7 +19,11 @@ internal sealed interface InputTarget {
     /** The keyboard's own editor for this target; null for the host or a panel not composed yet. */
     fun editText(): EditText? = when (this) {
         Host -> null
-        is QuickSend -> if (code) QuickSendFormCodeEditTextHolder.editText else QuickSendFormEditTextHolder.editText
+        is QuickSend -> when {
+            title -> QuickSendFormTitleEditTextHolder.editText
+            code -> QuickSendFormCodeEditTextHolder.editText
+            else -> QuickSendFormEditTextHolder.editText
+        }
         ToolPanel, ClipboardSearch -> ToolPanelEditTextHolder.editText
     }
 }
@@ -104,8 +108,9 @@ internal fun InputUIState.toolPanelFocusAfter(viewFocused: Boolean): Boolean = v
 
 internal val InputUIState.inputTarget: InputTarget get() = when {
     quickSendFormFocused -> InputTarget.QuickSend(
-        code = quickSendCodeFocused && quickSendEditingEnglishWord == null,
+        code = quickSendCodeFocused && !quickSendTitleFocused && quickSendEditingEnglishWord == null,
         englishMemory = quickSendEditingEnglishWord != null,
+        title = quickSendTitleFocused && quickSendEditingEnglishWord == null,
     )
     toolPanelInputFocused -> if (clipboardSearchVisible) InputTarget.ClipboardSearch else InputTarget.ToolPanel
     else -> InputTarget.Host

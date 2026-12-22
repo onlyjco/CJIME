@@ -202,10 +202,10 @@ internal fun resolveStudioBottomRowWeights(
     val resolved = resolveAlignedBottomRowWeights(
         bottom = bottomWeights,
         panelInnerWidthDp = bodyMetrics.innerWidthDp,
-        panelInnerHeightDp = bodyMetrics.innerHeightDp,
         panelGutterDp = bodyMetrics.gutterXDp,
         qwertyInnerWidthDp = bodyMetrics.innerWidthDp,
         qwertyGutterDp = bodyMetrics.gutterXDp,
+        numberKeyboardEqualWidth = inputSettings.numberKeyboardEqualWidth,
         symbolVisible = symbolVisible,
         numberVisible = numberVisible,
         commaVisible = commaVisible,

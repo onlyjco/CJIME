@@ -839,11 +839,12 @@ internal fun rememberImeKeyboardCallbacks(
                     returnToFavorites = false,
                 )
             },
-            onEditFavoriteTextItem = { id, text, code ->
+            onEditFavoriteTextItem = { id, text, code, title ->
                 service.openQuickSend(
                     itemId = id,
                     text = text,
                     code = code,
+                    title = title,
                     kind = QuickSendDraftKind.FAVORITE_EDIT,
                     returnToFavorites = true,
                 )
@@ -886,6 +887,10 @@ internal fun rememberImeKeyboardCallbacks(
             },
             onQuickSendCodeFocusChange = { focused: Boolean ->
                 service.uiState.value = QuickSendTransitions.codeFocus(service.uiState.value, focused)
+                service.syncInputTargetGeneration()
+            },
+            onQuickSendTitleFocusChange = { focused: Boolean ->
+                service.uiState.value = QuickSendTransitions.titleFocus(service.uiState.value, focused)
                 service.syncInputTargetGeneration()
             },
         )

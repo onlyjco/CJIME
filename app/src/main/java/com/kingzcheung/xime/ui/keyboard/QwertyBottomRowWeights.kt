@@ -24,17 +24,18 @@ internal data class PanelAlignedBottomWeights(
 
 /**
  * 与数字/符号面板底排同源对齐的 26 键 / 14 键底排权重：
- * - [panelInnerWidthDp] / [panelInnerHeightDp] 为数字/符号面板减去外边距与底边距后的真实内容区；
+ * - 直接复用 [numberKeyboardWeights]，确保主键盘开启对齐后与数字、符号键盘切页 0 像素跳位；
+ * - [panelInnerWidthDp] 为数字/符号面板减去外边距后的内容区宽度；
  * - [panelGutterDp] / [qwertyGutterDp] 用于两面板外边距不同（如 14 键或开启数字行）时仍按屏幕绝对边缘对齐；
  * - 返回的权重之和严格等于 1.0，避免因其余按键拥挤压缩对齐键导致漂移。
  */
 internal fun resolveAlignedBottomRowWeights(
     bottom: QwertyBottomRowWeights,
     panelInnerWidthDp: Float,
-    panelInnerHeightDp: Float,
     panelGutterDp: Float,
     qwertyInnerWidthDp: Float,
     qwertyGutterDp: Float,
+    numberKeyboardEqualWidth: Boolean = false,
     symbolVisible: Boolean,
     numberVisible: Boolean,
     commaVisible: Boolean,
@@ -51,24 +52,16 @@ internal fun resolveAlignedBottomRowWeights(
     enterScale: Float,
 ): PanelAlignedBottomWeights {
     val safePanelW = panelInnerWidthDp.coerceAtLeast(1f)
-    val safePanelH = panelInnerHeightDp.coerceAtLeast(1f)
-    val panelCols = symbolGridGeometry(safePanelW, (safePanelH * 0.75f).coerceAtLeast(1f)).columns.toFloat()
-    val compactBottom = panelCols <= 4f
-    val baseModeWeight = if (compactBottom) 0.78f else 1f
-    val baseEnterWeight = if (compactBottom) 0.84f else 1f
-    val numberBottomCenter = if (compactBottom) {
-        (panelCols - baseModeWeight * 2f - baseEnterWeight).coerceAtLeast(1.5f)
-    } else {
-        (panelCols - 3f).coerceAtLeast(1.5f)
-    }
-    val panelBottomTotal = baseModeWeight * 2f + baseEnterWeight + numberBottomCenter
-    val modeCellDp = safePanelW * (baseModeWeight / panelBottomTotal)
-    val enterCellDp = safePanelW * (baseEnterWeight / panelBottomTotal)
+    val numWeights = numberKeyboardWeights(numberKeyboardEqualWidth)
+    val panelTotal = (numWeights.side + numWeights.main + numWeights.action).coerceAtLeast(0.01f)
+    val leftEdgeCellDp = safePanelW * (numWeights.bottomMode1 / panelTotal)
+    val secondCellDp = safePanelW * (numWeights.bottomMode2 / panelTotal)
+    val enterCellDp = safePanelW * (numWeights.enter / panelTotal)
     val safeQwertyInner = qwertyInnerWidthDp.coerceAtLeast(1f)
 
-    // 两侧贴边键按屏幕绝对边缘对齐，第 2 个键按面板单格宽度对齐。
-    val edgeAlignFrac = ((panelGutterDp + modeCellDp - qwertyGutterDp) / safeQwertyInner).coerceIn(0.08f, 0.35f)
-    val cellAlignFrac = (modeCellDp / safeQwertyInner).coerceIn(0.08f, 0.35f)
+    // 两侧贴边键按屏幕绝对边缘对齐，第 2 个键按数字/符号面板对应第 2 格宽度对齐。
+    val edgeAlignFrac = ((panelGutterDp + leftEdgeCellDp - qwertyGutterDp) / safeQwertyInner).coerceIn(0.08f, 0.35f)
+    val cellAlignFrac = (secondCellDp / safeQwertyInner).coerceIn(0.08f, 0.35f)
     val enterAlignFrac = ((panelGutterDp + enterCellDp - qwertyGutterDp) / safeQwertyInner).coerceIn(0.08f, 0.35f)
 
     val symFrac = when {
