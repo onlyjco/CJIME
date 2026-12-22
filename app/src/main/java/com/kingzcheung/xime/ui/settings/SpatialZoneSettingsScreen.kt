@@ -2678,25 +2678,34 @@ private fun PreviewRealBottomRow(
     val periodVisible = !isT9Form && inputSettings.qwertyPeriodKey && !customStyle.isKeyHidden("period")
     val languageVisible = !customStyle.isKeyHidden("language")
 
-    val modeCount = (if (symbolVisible) 1 else 0) + (if (numberVisible) 1 else 0)
-    val punctCount = (if (commaVisible) 1 else 0) + (if (periodVisible) 1 else 0)
-    val hiddenModeW = bottom.mode * (2 - modeCount).coerceAtLeast(0)
-    val hiddenLangW = if (!languageVisible) bottom.language else 0f
-    val defaultSpaceW = (bottom.space + bottom.punctuation * (1 - punctCount) + hiddenModeW + hiddenLangW)
-        .coerceAtLeast(1f) * customStyle.widthScaleFor("space")
+    val resolved = com.kingzcheung.xime.ui.keyboard.resolveQwertyBottomRowWeights(
+        bottom = bottom,
+        symbolVisible = symbolVisible,
+        numberVisible = numberVisible,
+        commaVisible = commaVisible,
+        periodVisible = periodVisible,
+        languageVisible = languageVisible,
+        symbolScale = customStyle.widthScaleFor("symbol"),
+        numberScale = customStyle.widthScaleFor("number"),
+        commaScale = customStyle.widthScaleFor("comma"),
+        periodScale = customStyle.widthScaleFor("period"),
+        languageScale = customStyle.widthScaleFor("language"),
+        enterScale = customStyle.widthScaleFor("enter"),
+        spaceScale = customStyle.widthScaleFor("space"),
+    )
 
     val spaceLabel = customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() }
         ?: if (customStyle.showSpaceIcon) "␣" else " "
     val spaceFg = colors.keyText
     val items = buildList {
-        if (symbolVisible) add(PreviewBottomKeyItem("symbol", customStyle.resolvedSymbolLabel(), bottom.mode * customStyle.widthScaleFor("symbol"), colors.specialBg, colors.specialText, true))
-        if (numberVisible) add(PreviewBottomKeyItem("number", customStyle.resolvedNumberLabel(), bottom.mode * customStyle.widthScaleFor("number"), colors.specialBg, colors.specialText, true))
-        if (languageVisible && inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", bottom.language * customStyle.widthScaleFor("language"), colors.specialBg, colors.specialText, true))
-        if (commaVisible) add(PreviewBottomKeyItem("comma", "，", bottom.punctuation * customStyle.widthScaleFor("comma"), colors.keyBg, colors.keyText, false))
-        add(PreviewBottomKeyItem("space", spaceLabel, defaultSpaceW, colors.keyBg, spaceFg, false))
-        if (periodVisible) add(PreviewBottomKeyItem("period", "。", bottom.punctuation * customStyle.widthScaleFor("period"), colors.keyBg, colors.keyText, false))
-        if (languageVisible && !inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", bottom.language * customStyle.widthScaleFor("language"), colors.specialBg, colors.specialText, true))
-        add(PreviewBottomKeyItem("enter", "↵", bottom.enter * customStyle.widthScaleFor("enter"), colors.enterBg, colors.specialText, true))
+        if (symbolVisible) add(PreviewBottomKeyItem("symbol", customStyle.resolvedSymbolLabel(), resolved.symbol, colors.specialBg, colors.specialText, true))
+        if (numberVisible) add(PreviewBottomKeyItem("number", customStyle.resolvedNumberLabel(), resolved.number, colors.specialBg, colors.specialText, true))
+        if (languageVisible && inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", resolved.language, colors.specialBg, colors.specialText, true))
+        if (commaVisible) add(PreviewBottomKeyItem("comma", "，", resolved.comma, colors.keyBg, colors.keyText, false))
+        add(PreviewBottomKeyItem("space", spaceLabel, resolved.space, colors.keyBg, spaceFg, false))
+        if (periodVisible) add(PreviewBottomKeyItem("period", "。", resolved.period, colors.keyBg, colors.keyText, false))
+        if (languageVisible && !inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", resolved.language, colors.specialBg, colors.specialText, true))
+        add(PreviewBottomKeyItem("enter", "↵", resolved.enter, colors.enterBg, colors.specialText, true))
     }
 
     Row(modifier = rowModifier, horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {

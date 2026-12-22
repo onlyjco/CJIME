@@ -19,6 +19,7 @@ import com.kingzcheung.xime.ui.keyboard.candidateBarScale
 import com.kingzcheung.xime.ui.keyboard.keyboardGridMetrics
 import com.kingzcheung.xime.ui.keyboard.numberKeyboardWeights
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.resolveQwertyBottomRowWeights
 import com.kingzcheung.xime.ui.theme.KeyShapes
 import kotlin.math.roundToInt
 
@@ -260,20 +261,29 @@ internal fun resolveStudioBottomRowWeights(
     val commaVisible = inputSettings.qwertyCommaKey && !customStyle.isKeyHidden("comma")
     val periodVisible = inputSettings.qwertyPeriodKey && !customStyle.isKeyHidden("period")
 
-    val hiddenModeCount = (if (symbolVisible) 0 else 1) + (if (numberVisible) 0 else 1)
-    val hiddenModeWeight = bottomWeights.mode * hiddenModeCount
-    val hiddenLanguageWeight = if (bottomWeights.language > 0f && !languageVisible) bottomWeights.language else 0f
-    val punctuationCount = (if (commaVisible) 1 else 0) + (if (periodVisible) 1 else 0)
-    val spaceW = (bottomWeights.space + bottomWeights.punctuation * (1 - punctuationCount) +
-        hiddenModeWeight + hiddenLanguageWeight).coerceAtLeast(1f) * customStyle.widthScaleFor("space")
+    val resolved = resolveQwertyBottomRowWeights(
+        bottom = bottomWeights,
+        symbolVisible = symbolVisible,
+        numberVisible = numberVisible,
+        commaVisible = commaVisible,
+        periodVisible = periodVisible,
+        languageVisible = languageVisible,
+        symbolScale = customStyle.widthScaleFor("symbol"),
+        numberScale = customStyle.widthScaleFor("number"),
+        commaScale = customStyle.widthScaleFor("comma"),
+        periodScale = customStyle.widthScaleFor("period"),
+        languageScale = customStyle.widthScaleFor("language"),
+        enterScale = customStyle.widthScaleFor("enter"),
+        spaceScale = customStyle.widthScaleFor("space"),
+    )
     return StudioBottomRowWeights(
-        symbol = if (symbolVisible) bottomWeights.mode * customStyle.widthScaleFor("symbol") else 0f,
-        number = if (numberVisible) bottomWeights.mode * customStyle.widthScaleFor("number") else 0f,
-        comma = if (commaVisible) bottomWeights.punctuation * customStyle.widthScaleFor("comma") else 0f,
-        space = spaceW,
-        period = if (periodVisible) bottomWeights.punctuation * customStyle.widthScaleFor("period") else 0f,
-        language = if (languageVisible) bottomWeights.language * customStyle.widthScaleFor("language") else 0f,
-        enter = bottomWeights.enter * customStyle.widthScaleFor("enter"),
+        symbol = resolved.symbol,
+        number = resolved.number,
+        comma = resolved.comma,
+        space = resolved.space,
+        period = resolved.period,
+        language = resolved.language,
+        enter = resolved.enter,
         symbolVisible = symbolVisible,
         numberVisible = numberVisible,
         commaVisible = commaVisible,

@@ -59,6 +59,85 @@ class LetterKeyboardFrameTest {
         }
     }
 
+    @Test fun qwertyBottomRowAbsorbsDeltasIntoSpaceAndKeepsEnterWidth() {
+        val bottom = QwertyBottomRowWeights.Standard
+        // 123 调到回车宽度（1.70）：回车仍保持 1.70，差值 0.50 由空格吸收，总权重守恒 10.0。
+        val matchEnter = resolveQwertyBottomRowWeights(
+            bottom = bottom,
+            symbolVisible = true,
+            numberVisible = true,
+            commaVisible = true,
+            periodVisible = true,
+            languageVisible = true,
+            symbolScale = 1f,
+            numberScale = 1.7f / bottom.mode,
+            commaScale = 1f,
+            periodScale = 1f,
+            languageScale = 1f,
+            enterScale = 1f,
+        )
+        assertEquals(10f, matchEnter.symbol + matchEnter.number + matchEnter.comma + matchEnter.space + matchEnter.period + matchEnter.language + matchEnter.enter, 0.0001f)
+        assertEquals(1.7f, matchEnter.number, 0.0001f)
+        assertEquals(1.7f, matchEnter.enter, 0.0001f)
+        assertEquals(1.2f, matchEnter.symbol, 0.0001f)
+        assertEquals(2.4f, matchEnter.space, 0.0001f)
+
+        // 123 调到 1.50：占整排 15.0%，可与上排 Shift 精确对齐。
+        val matchShift = resolveQwertyBottomRowWeights(
+            bottom = bottom,
+            symbolVisible = true,
+            numberVisible = true,
+            commaVisible = true,
+            periodVisible = true,
+            languageVisible = true,
+            symbolScale = 1f,
+            numberScale = 1.5f / bottom.mode,
+            commaScale = 1f,
+            periodScale = 1f,
+            languageScale = 1f,
+            enterScale = 1f,
+        )
+        assertEquals(1.5f, matchShift.number, 0.0001f)
+        assertEquals(1.7f, matchShift.enter, 0.0001f)
+        assertEquals(2.6f, matchShift.space, 0.0001f)
+
+        // 极端放大：空格触底 1.0f 后非空格键等比缩减，总和仍守恒 10.0。
+        val overflow = resolveQwertyBottomRowWeights(
+            bottom = bottom,
+            symbolVisible = true,
+            numberVisible = true,
+            commaVisible = true,
+            periodVisible = true,
+            languageVisible = true,
+            symbolScale = 2f,
+            numberScale = 2f,
+            commaScale = 2f,
+            periodScale = 2f,
+            languageScale = 2f,
+            enterScale = 2f,
+        )
+        assertEquals(1f, overflow.space, 0.0001f)
+        assertEquals(10f, overflow.symbol + overflow.number + overflow.comma + overflow.space + overflow.period + overflow.language + overflow.enter, 0.0001f)
+
+        // 手动调节空格倍率：在解算后的空格基础上乘 spaceScale。
+        val scaledSpace = resolveQwertyBottomRowWeights(
+            bottom = bottom,
+            symbolVisible = true,
+            numberVisible = true,
+            commaVisible = true,
+            periodVisible = true,
+            languageVisible = true,
+            symbolScale = 1f,
+            numberScale = 1f,
+            commaScale = 1f,
+            periodScale = 1f,
+            languageScale = 1f,
+            enterScale = 1f,
+            spaceScale = 1.2f,
+        )
+        assertEquals(2.9f * 1.2f, scaledSpace.space, 0.0001f)
+    }
+
     @Test fun fourteenMMatchesQwertyWithoutStagger() {
         val phone = standardLetterRowGeometry(fourteen, 40f, false, false)!!
         assertEquals(0f, fourteenMBorrowedWeight(phone.outerKeyWeight, phone.deleteKeyWeight), 0f)

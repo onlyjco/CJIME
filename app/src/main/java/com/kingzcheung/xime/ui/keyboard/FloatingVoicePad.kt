@@ -1567,9 +1567,12 @@ private fun FloatingVoiceBarContent(
     val topBarHeightDp = (barHeightDp * 0.40f).coerceIn(38.dp, 64.dp)
     val topBarBtnDp = (topBarHeightDp * 0.86f).coerceIn(32.dp, 50.dp)
     val topBarIconDp = (topBarHeightDp * 0.56f).coerceIn(22.dp, 31.dp)
-    val maxBarIconDp = (topBarBtnDp - 6.dp).coerceAtLeast(22.dp)
+    val maxBarIconDp = (topBarBtnDp - 4.dp).coerceAtLeast(22.dp)
     val assignmentIconDp = topBarIconDp.coerceAtMost(maxBarIconDp)
-    val balancedIconDp = (topBarIconDp * (24f / 22f)).coerceAtMost(maxBarIconDp)
+    // 按各自 24x24 视口内真实图形边界补偿缩放，使单钮球/键盘/下箭头视觉体量与剪贴板基本一致。
+    val orbIconDp = (topBarIconDp * 1.18f).coerceAtMost(maxBarIconDp)
+    val keyboardIconDp = (topBarIconDp * 1.16f).coerceAtMost(maxBarIconDp)
+    val arrowIconDp = (topBarIconDp * 1.32f).coerceAtMost(maxBarIconDp)
 
     val customCardBgColor = cardSkin.bgArgb?.let(::Color)
     val cardBackgroundModifier = if (customCardBgColor != null || barCardImage != null) {
@@ -1678,7 +1681,7 @@ private fun FloatingVoiceBarContent(
                     description = "切换单钮球",
                     tint = topBarFg.copy(alpha = 0.82f),
                     buttonSize = topBarBtnDp,
-                    iconSize = balancedIconDp,
+                    iconSize = orbIconDp,
                     onClick = onSwitchToOrb,
                 )
                 VoiceBarIconAction(
@@ -1686,7 +1689,7 @@ private fun FloatingVoiceBarContent(
                     description = "切回完整键盘",
                     tint = topBarFg.copy(alpha = 0.82f),
                     buttonSize = topBarBtnDp,
-                    iconSize = balancedIconDp,
+                    iconSize = keyboardIconDp,
                     onClick = onExitToKeyboard,
                 )
                 VoiceBarIconAction(
@@ -1694,7 +1697,7 @@ private fun FloatingVoiceBarContent(
                     description = "收起键盘",
                     tint = topBarFg.copy(alpha = 0.82f),
                     buttonSize = topBarBtnDp,
-                    iconSize = balancedIconDp,
+                    iconSize = arrowIconDp,
                     onClick = onHideKeyboard,
                 )
             }

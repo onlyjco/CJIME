@@ -1142,8 +1142,6 @@ fun KeyboardLayout(
                         if (!symbolHidden) add(1)
                         if (!numberHidden) add(2)
                     }
-                    val hiddenModeWeight = bottom.mode * (2 - modeSlots.size).coerceAtLeast(0)
-                    val hiddenLanguageWeight = if (languageHidden) bottom.language else 0f
                     // 空格左侧逗号、右侧句号；支持在可视化自定义中单独隐藏。
                     val commaOnLeft = bottomPrefs.qwertyCommaKey && !customKeyStyle.isKeyHidden("comma")
                     val periodOnRight = bottomPrefs.qwertyPeriodKey && !customKeyStyle.isKeyHidden("period")
@@ -1152,16 +1150,28 @@ fun KeyboardLayout(
                     val (leftPunctuation, rightPunctuation) = spacePunctuationKeys(commaOnLeft, periodOnRight,
                         punctuationFull, english = englishBottomPunct,
                         japanese = LocalKeyboardPunctuation.current?.japanese == true)
-                    val punctuationCount = (if (commaOnLeft) 1 else 0) + (if (periodOnRight) 1 else 0)
-                    val defaultBottomSpaceWeight = (bottom.space + bottom.punctuation * (1 - punctuationCount) +
-                        hiddenModeWeight + hiddenLanguageWeight).coerceAtLeast(1f)
-                    val symbolKeyWeight = if (symbolHidden) 0f else bottom.mode * customKeyStyle.widthScaleFor("symbol")
-                    val numberKeyWeight = if (numberHidden) 0f else bottom.mode * customKeyStyle.widthScaleFor("number")
-                    val commaKeyWeight = bottom.punctuation * customKeyStyle.widthScaleFor("comma")
-                    val periodKeyWeight = bottom.punctuation * customKeyStyle.widthScaleFor("period")
-                    val languageKeyWeight = bottom.language * customKeyStyle.widthScaleFor("language")
-                    val enterKeyWeight = bottom.enter * customKeyStyle.widthScaleFor("enter")
-                    val bottomSpaceWeight = defaultBottomSpaceWeight
+                    val resolvedBottom = resolveQwertyBottomRowWeights(
+                        bottom = bottom,
+                        symbolVisible = !symbolHidden,
+                        numberVisible = !numberHidden,
+                        commaVisible = commaOnLeft,
+                        periodVisible = rightPunctuation != null,
+                        languageVisible = !languageHidden,
+                        symbolScale = customKeyStyle.widthScaleFor("symbol"),
+                        numberScale = customKeyStyle.widthScaleFor("number"),
+                        commaScale = customKeyStyle.widthScaleFor("comma"),
+                        periodScale = customKeyStyle.widthScaleFor("period"),
+                        languageScale = customKeyStyle.widthScaleFor("language"),
+                        enterScale = customKeyStyle.widthScaleFor("enter"),
+                        spaceScale = customKeyStyle.widthScaleFor("space"),
+                    )
+                    val symbolKeyWeight = resolvedBottom.symbol
+                    val numberKeyWeight = resolvedBottom.number
+                    val commaKeyWeight = resolvedBottom.comma
+                    val periodKeyWeight = resolvedBottom.period
+                    val languageKeyWeight = resolvedBottom.language
+                    val enterKeyWeight = resolvedBottom.enter
+                    val bottomSpaceWeight = resolvedBottom.space
                     // 键面写什么就上屏什么：只有与当前宽度一致的全角标点走普通按键；
                     // 半角模式下滑的全角标点、中文状态的半角标点都原样上屏，避免被宽度设置转回去。
                     val commitPunctuation: (String) -> Unit = { text ->
@@ -1632,7 +1642,7 @@ fun KeyboardLayout(
                                 shadowEnabled = shadowEnabled,
                                 shadowElevation = shadowElevation,
                                 shadowShapeRadius = shadowShapeRadius,
-                                modifier = Modifier.weight(spaceWeight * customKeyStyle.widthScaleFor("space")),
+                                modifier = Modifier.weight(spaceWeight),
                                 onKeyPress = onKeyPress,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
