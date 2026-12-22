@@ -174,7 +174,14 @@ fun KeyboardLayoutScreen(
             is KeyboardLayoutState.Number -> {
                 val isJapaneseKana = !uiState.isAsciiMode &&
                     uiState.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.KANA_KEYPAD
-                val spacing = kbKey.spacingFor(numberKeyboardSpacingSection(uiState.inputProfile, uiState.isAsciiMode))
+                val numberUseT9Policy = numberKeyboardUsesT9Policy(uiState.inputProfile, uiState.isAsciiMode)
+                val spacing = kbKey.spacingFor(
+                    numberKeyboardSpacingSection(
+                        uiState.inputProfile,
+                        uiState.isAsciiMode,
+                        hasNumberSpacingOverride = "number" in kbKey.spacingOverrides,
+                    )
+                )
                 NumberKeyboardLayout(
                     onKeyPress = onKeyPress,
                     keyBackgroundColor = keyBgColor,
@@ -193,6 +200,7 @@ fun KeyboardLayoutScreen(
                     isFloatingMode = uiState.isFloatingMode,
                     specialKeyTextColor = specialKeyTextColor,
                     isJapaneseKana = isJapaneseKana,
+                    useT9VisualPolicy = numberUseT9Policy,
                     enterKeyText = uiState.enterKeyText,
                 )
             }
@@ -276,6 +284,7 @@ fun KeyboardLayoutScreen(
                                 onKeyPressDown = callbacks.onKeyPressDown,
                                 isFloatingMode = false,
                                 specialKeyTextColor = specialKeyTextColor,
+                                useT9VisualPolicy = true,
                                 enterKeyText = uiState.enterKeyText,
                             )
                         },

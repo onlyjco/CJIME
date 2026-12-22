@@ -1163,7 +1163,7 @@ fun KeyboardLayout(
                         val qwertyMetrics = LocalKeyboardKeyVisualMetrics.current
                         val seamless = com.kingzcheung.xime.ui.theme.KeyShapes.current.isSeamless
                         val widenedPanel = LocalKeyboardInputPreferences.current.wideKeys
-                        val basePanelPolicy = if (widenedPanel) KeyVisualPolicy.T9.widened() else KeyVisualPolicy.T9
+                        val basePanelPolicy = if (widenedPanel) KeyVisualPolicy.Qwerty.widened() else KeyVisualPolicy.Qwerty
                         val effectivePanelPolicy = when {
                             LocalKeyboardExplicitWidth.current -> basePanelPolicy.copy(
                                 maxKeyWidth = Float.MAX_VALUE,
@@ -1181,14 +1181,14 @@ fun KeyboardLayout(
                             policy = effectivePanelPolicy,
                             availableWidthDp = keyboardWidth.value,
                             availableHeightDp = keyboardHeight.value,
-                            columns = NineGridFrame.UNIT_COLUMNS,
+                            columns = 10f,
                             rows = 4f,
                             verticalInsetDp = if (seamless) 0f else 8f,
                             allowShrink = uiState.isFloatingMode,
                             horizontalInsetDp = panelInsetFloor,
                             applyGutter = true,
                             widthFraction = 1f,
-                            growthSpacing = if (seamless) (0f to 0f) else KeysConfigHelper.getKeyboardKeyConfig().spacingFor("number"),
+                            growthSpacing = if (seamless) (0f to 0f) else KeysConfigHelper.getKeyboardKeyConfig().spacingFor("qwerty"),
                         )
                         val panelInnerW = (keyboardWidth.value - 2f * panelMetrics.gutterX).coerceAtLeast(1f)
                         val qwertyInnerW = (keyboardWidth.value - 2f * qwertyMetrics.gutterX).coerceAtLeast(1f)

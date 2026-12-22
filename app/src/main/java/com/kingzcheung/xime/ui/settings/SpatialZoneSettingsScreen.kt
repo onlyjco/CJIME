@@ -2696,8 +2696,8 @@ private fun PreviewRealBottomRow(
 
     val aligned = if (anyAligned) {
         val seamless = com.kingzcheung.xime.ui.theme.KeyShapes.current.isSeamless
-        val basePolicy = if (inputSettings.wideKeys) com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.T9.widened()
-        else com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.T9
+        val basePolicy = if (inputSettings.wideKeys) com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.Qwerty.widened()
+        else com.kingzcheung.xime.ui.keyboard.KeyVisualPolicy.Qwerty
         val effectivePolicy = if (seamless) basePolicy.copy(minGutter = 0f) else basePolicy
         val insetFloor = when {
             seamless -> 0f
@@ -2708,14 +2708,14 @@ private fun PreviewRealBottomRow(
             policy = effectivePolicy,
             availableWidthDp = screenWidthDp,
             availableHeightDp = portraitBodyHeightDp,
-            columns = com.kingzcheung.xime.ui.keyboard.NineGridFrame.UNIT_COLUMNS,
+            columns = 10f,
             rows = 4f,
             verticalInsetDp = if (seamless) 0f else 8f,
             allowShrink = false,
             horizontalInsetDp = insetFloor,
             applyGutter = true,
             widthFraction = 1f,
-            growthSpacing = if (seamless) (0f to 0f) else com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardKeyConfig().spacingFor("number"),
+            growthSpacing = if (seamless) (0f to 0f) else com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardKeyConfig().spacingFor("qwerty"),
         )
         val panelInnerW = (screenWidthDp - 2f * panelMetrics.gutterX).coerceAtLeast(1f)
         com.kingzcheung.xime.ui.keyboard.resolveAlignedBottomRowWeights(

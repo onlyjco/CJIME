@@ -9,7 +9,11 @@ class NumberKeyboardSpacingTest {
         fun profile(layout: InputLayout) = InputProfile(InputLanguage.CHINESE, InputScheme.PINYIN,
             layout, EngineProfile.Direct)
         assertEquals("t9", numberKeyboardSpacingSection(profile(InputLayout.T9), false))
-        assertEquals("number", numberKeyboardSpacingSection(profile(InputLayout.T9), true))
-        assertEquals("number", numberKeyboardSpacingSection(profile(InputLayout.QWERTY), false))
+        assertEquals("qwerty", numberKeyboardSpacingSection(profile(InputLayout.T9), true))
+        assertEquals("qwerty", numberKeyboardSpacingSection(profile(InputLayout.QWERTY), false))
+        assertEquals("number", numberKeyboardSpacingSection(profile(InputLayout.QWERTY), false, hasNumberSpacingOverride = true))
+        assertEquals(true, numberKeyboardUsesT9Policy(profile(InputLayout.T9), false))
+        assertEquals(false, numberKeyboardUsesT9Policy(profile(InputLayout.T9), true))
+        assertEquals(false, numberKeyboardUsesT9Policy(profile(InputLayout.QWERTY), false))
     }
 }

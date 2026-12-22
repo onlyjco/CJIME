@@ -127,7 +127,8 @@ fun SymbolKeyboardLayout(
     enterKeyText: String = "回车",
     bubbleBackgroundColor: Color = specialKeyBackgroundColor,
     keyCornerRadius: Dp = LocalKeyCornerRadius.current,
-    spacingSection: String = "number",
+    spacingSection: String = "qwerty",
+    useT9VisualPolicy: Boolean = false,
 ) {
     val context = LocalContext.current
     // 常用在首屏；最近使用（LRU）作为紧邻分类，点击符号时置顶记录
@@ -225,10 +226,11 @@ fun SymbolKeyboardLayout(
     val gapLight = rememberKeyGapLight()
     val symbolScopedCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
         .withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_SYMBOL)
-    // 与数字键盘共用 T9 视觉策略、4.5 列基准与间距来源，消除数字 <-> 符号切页时键缝收缩导致“微微放大”。
+    // 键缝策略与列基准跟随当前主键盘（26 键/14 键用 Qwerty，九键/笔画用 T9），消除切页时键帽缩胀。
     KeyboardKeySpacingScope(modifier.padding(bottom = bottomPaddingDp.dp),
-        columns = NineGridFrame.UNIT_COLUMNS,
-        policy = KeyVisualPolicy.T9, allowShrink = isFloatingMode, applyGutter = true,
+        columns = if (useT9VisualPolicy) NineGridFrame.UNIT_COLUMNS else 10f,
+        policy = if (useT9VisualPolicy) KeyVisualPolicy.T9 else KeyVisualPolicy.Qwerty,
+        allowShrink = isFloatingMode, applyGutter = true,
         growthSpacing = keySpacing) { bodyModifier ->
     CompositionLocalProvider(
         com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides symbolScopedCustomStyle,
@@ -466,8 +468,9 @@ fun SymbolKeyboardLayout(
                     .testTag("symbol-category-strip"),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                val tabMinWidth = if (compactBottom) 44.dp else minOf(cellWidth, 64.dp).coerceAtLeast(44.dp)
-                val tabFontSize = if (compactBottom) 14.sp else 16.sp
+                // 紧凑标签宽度（不再按整格 cellWidth≈64dp 撑开），手机默认栏宽下可同时展示 5 个左右分类。
+                val tabMinWidth = 36.dp
+                val tabFontSize = if (compactBottom) 13.5.sp else 14.5.sp
                 val glass = LocalKeyboardInputPreferences.current.frostedGlass
                 val customStyle = symbolScopedCustomStyle
                 val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
@@ -532,7 +535,7 @@ fun SymbolKeyboardLayout(
                                 textColor = categoryTextColor,
                                 selectedBackgroundColor = categoryTextColor.copy(alpha = 0.14f),
                                 fontSize = tabFontSize,
-                                horizontalPadding = if (compactBottom) 8.dp else 6.dp,
+                                horizontalPadding = if (compactBottom) 6.dp else 7.dp,
                                 modifier = Modifier.widthIn(min = tabMinWidth).fillMaxHeight()
                                     .testTag("symbol-category:${category.id}"),
                             )
@@ -546,7 +549,7 @@ fun SymbolKeyboardLayout(
                         pageKey = displayCategories.size,
                         layoutReady = tabListState.layoutInfo.totalItemsCount > 0,
                         initialCanScrollBackward = tabListState.firstVisibleItemIndex > 0,
-                        initialCanScrollForward = displayCategories.size > 4,
+                        initialCanScrollForward = displayCategories.size > 5,
                         listState = tabListState,
                         touchState = tabScrollHintTouch,
                     )

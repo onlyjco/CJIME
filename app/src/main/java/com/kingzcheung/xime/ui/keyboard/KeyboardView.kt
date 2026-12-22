@@ -3760,7 +3760,13 @@ fun KeyboardView(
                 val panelType = (underlyingPage as KeyboardPage.Panel).type
                 val japaneseNumberPage = !state.isAsciiMode &&
                     state.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.KANA_KEYPAD
-                val numberSpacing = kbKey.spacingFor(numberKeyboardSpacingSection(state.inputProfile, state.isAsciiMode))
+                val numberUseT9Policy = numberKeyboardUsesT9Policy(state.inputProfile, state.isAsciiMode)
+                val numberSpacingSection = numberKeyboardSpacingSection(
+                    state.inputProfile,
+                    state.isAsciiMode,
+                    hasNumberSpacingOverride = "number" in kbKey.spacingOverrides,
+                )
+                val numberSpacing = kbKey.spacingFor(numberSpacingSection)
                 val panelSuppressCursorMove = remember { mutableStateOf(false) }
                 val panelCursorMod = keyboardSwipeCursor(callbacks.onCursorMove, inputPreferences, panelSuppressCursorMove)
                 CompositionLocalProvider(LocalSuppressCursorMove provides panelSuppressCursorMove,
@@ -3795,6 +3801,7 @@ fun KeyboardView(
                         isFloatingMode = state.isFloatingMode,
                         specialKeyTextColor = visuals.specialKeyTextColor,
                         isJapaneseKana = japaneseNumberPage,
+                        useT9VisualPolicy = numberUseT9Policy,
                         modifier = Modifier.weight(1f).fillMaxWidth().then(panelCursorMod)
                     )
 
@@ -4939,6 +4946,12 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanels(
                     }
                     is OverlayRoute.Symbol -> {
                         val symbolOverlayHost = remember { UnifiedKeyOverlayHost() }
+                        val symbolUseT9Policy = numberKeyboardUsesT9Policy(state.inputProfile, state.isAsciiMode)
+                        val symbolSpacingSection = numberKeyboardSpacingSection(
+                            state.inputProfile,
+                            state.isAsciiMode,
+                            hasNumberSpacingOverride = "number" in com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardKeyConfig().spacingOverrides,
+                        )
                         CompositionLocalProvider(
                             LocalKeyReleaseFeedback provides callbacks.onKeyRelease,
                             LocalUnifiedKeyOverlayHost provides symbolOverlayHost,
@@ -4963,7 +4976,8 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanels(
                                 shadowElevation = kbShadowElevationDp,
                                 shadowShapeRadius = kbShadowShapeRadiusDp,
                                 keyCornerRadius = kbKeyCornerRadiusDp,
-                                spacingSection = numberKeyboardSpacingSection(state.inputProfile, state.isAsciiMode),
+                                spacingSection = symbolSpacingSection,
+                                useT9VisualPolicy = symbolUseT9Policy,
                                 specialKeyBackgroundColor = specialKeyBgColor,
                                 specialKeyTextColor = specialKeyTextColor,
                                 bubbleBackgroundColor = themeSpecialKeyColor,

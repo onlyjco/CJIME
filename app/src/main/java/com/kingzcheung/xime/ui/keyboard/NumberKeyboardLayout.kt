@@ -57,12 +57,22 @@ import com.kingzcheung.xime.util.SubcharHelper
 import com.kingzcheung.xime.settings.InputProfile
 import com.kingzcheung.xime.settings.LayoutKind
 
-/** A keypad's number page inherits the text page's geometry settings. */
-internal fun numberKeyboardSpacingSection(profile: InputProfile, ascii: Boolean): String = when {
+/** 数字/符号面板跟随当前主键盘的间距分区：九键/笔画/日语九键保持自身分区，其余跟随 26 键（除非 YAML 显式覆盖 number）。 */
+internal fun numberKeyboardSpacingSection(
+    profile: InputProfile,
+    ascii: Boolean,
+    hasNumberSpacingOverride: Boolean = false,
+): String = when {
     !ascii && profile.layout.kind == LayoutKind.KANA_KEYPAD -> "japanese_kana"
     !ascii && profile.layout.kind == LayoutKind.T9 -> "t9"
-    else -> "number"
+    !ascii && profile.layout.kind == LayoutKind.STROKE_KEYPAD -> "stroke"
+    hasNumberSpacingOverride -> "number"
+    else -> "qwerty"
 }
+
+/** 数字/符号面板是否沿用九键视觉策略（false 时跟随 26 键 Qwerty 紧凑缝与 10 列基准）。 */
+internal fun numberKeyboardUsesT9Policy(profile: InputProfile, ascii: Boolean): Boolean =
+    !ascii && profile.layout.kind in setOf(LayoutKind.KANA_KEYPAD, LayoutKind.T9, LayoutKind.STROKE_KEYPAD)
 
 /** Numeric keypad; slot one opens symbols, slot two returns to the original text mode. */
 @Composable
@@ -84,6 +94,7 @@ fun NumberKeyboardLayout(
     isFloatingMode: Boolean = false,
     specialKeyTextColor: Color = Color.White,
     isJapaneseKana: Boolean = false,
+    useT9VisualPolicy: Boolean = false,
     /** 回车键动作名（换行、发送、搜索等），与主键盘同一来源，决定回车键图标。 */
     enterKeyText: String = "确定",
 ) {
@@ -112,9 +123,11 @@ fun NumberKeyboardLayout(
         }
         return
     }
-    // 与九键/笔画（NineGridFrame）使用同一套 T9 间距与列宽策略，保证键宽、键缝与两侧留白完全一致。
-    KeyboardKeySpacingScope(modifier, columns = NineGridFrame.UNIT_COLUMNS,
-        policy = KeyVisualPolicy.T9, allowShrink = isFloatingMode, applyGutter = true,
+    // 键缝策略与列基准跟随当前主键盘（见 numberKeyboardUsesT9Policy），消除切页时键帽四周缩胀。
+    KeyboardKeySpacingScope(modifier,
+        columns = if (useT9VisualPolicy) NineGridFrame.UNIT_COLUMNS else 10f,
+        policy = if (useT9VisualPolicy) KeyVisualPolicy.T9 else KeyVisualPolicy.Qwerty,
+        allowShrink = isFloatingMode, applyGutter = true,
         growthSpacing = keySpacingX?.value to keySpacingY?.value) { bodyModifier ->
 
     val swipeBubble = rememberSwipeBubbleController()
