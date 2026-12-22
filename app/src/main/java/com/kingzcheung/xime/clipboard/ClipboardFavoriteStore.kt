@@ -126,7 +126,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
     }
 
     fun addCard(card: ClipboardCard): Boolean = when (card) {
-        is ClipboardCard.Text -> if (card.item.sensitive) false else addText(card.item.text, card.item.code)
+        is ClipboardCard.Text -> if (card.item.sensitive) false else addText(card.item.text, card.item.code, card.item.title)
         is ClipboardCard.Image -> addImage(card.item)
     }
 

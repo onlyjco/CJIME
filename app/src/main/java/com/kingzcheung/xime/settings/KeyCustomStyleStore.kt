@@ -1425,7 +1425,7 @@ data class KeyCustomStyleConfig(
         val raw = update(prev)
         val preserveUnitWidth = scope == SCOPE_CUSTOM && geometry[keyId]?.widthScale != null
         val normalized = KeyGeometryOverride(
-            widthScale = raw.widthScale?.let { (it.coerceIn(MIN_WIDTH_SCALE, MAX_WIDTH_SCALE) * 10f).roundToInt() / 10f }
+            widthScale = raw.widthScale?.let { (it.coerceIn(MIN_WIDTH_SCALE, MAX_WIDTH_SCALE) * 100f).roundToInt() / 100f }
                 ?.takeUnless { it == 1f && !preserveUnitWidth },
             visualInsetDp = raw.visualInsetDp?.let { (it.coerceIn(MIN_INSET_DP, MAX_INSET_DP) * 2f).roundToInt() / 2f }
                 ?.takeUnless { it == 0f },

@@ -68,44 +68,44 @@ internal val VoicePadIcon: ImageVector by lazy {
  */
 internal val VoiceOrbSwitchIcon: ImageVector by lazy {
     ImageVector.Builder("VoiceOrbSwitch", 24.dp, 24.dp, 24f, 24f)
-        // 外圆环（r=9.2，视觉与 RadioButtonChecked 外圈一致）
+        // 外圆环收至 r=7.8 / 描边 1.75（外径约 17.35），与同排剪贴板、键盘图标的视觉边界均衡。
         .path(
             fill = null,
             stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.95f,
+            strokeLineWidth = 1.75f,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round,
         ) {
-            moveTo(12.0f, 2.8f)
-            arcTo(9.2f, 9.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 11.99f, 2.8f)
+            moveTo(12.0f, 4.2f)
+            arcTo(7.8f, 7.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 11.99f, 4.2f)
             close()
         }
-        // 中央麦克风音头胶囊
+        // 中央麦克风音头胶囊（按 0.85 比例同步微缩居中）
         .path(fill = SolidColor(Color.Black)) {
-            moveTo(12.0f, 6.8f)
-            curveTo(12.88f, 6.8f, 13.55f, 7.5f, 13.55f, 8.35f)
-            lineTo(13.55f, 11.25f)
-            curveTo(13.55f, 12.1f, 12.88f, 12.8f, 12.0f, 12.8f)
-            curveTo(11.12f, 12.8f, 10.45f, 12.1f, 10.45f, 11.25f)
-            lineTo(10.45f, 8.35f)
-            curveTo(10.45f, 7.5f, 11.12f, 6.8f, 12.0f, 6.8f)
+            moveTo(12.0f, 7.58f)
+            curveTo(12.75f, 7.58f, 13.32f, 8.18f, 13.32f, 8.9f)
+            lineTo(13.32f, 11.36f)
+            curveTo(13.32f, 12.08f, 12.75f, 12.68f, 12.0f, 12.68f)
+            curveTo(11.25f, 12.68f, 10.68f, 12.08f, 10.68f, 11.36f)
+            lineTo(10.68f, 8.9f)
+            curveTo(10.68f, 8.18f, 11.25f, 7.58f, 12.0f, 7.58f)
             close()
         }
         // 麦克风 U 型支架与底座
         .path(
             fill = null,
             stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.5f,
+            strokeLineWidth = 1.35f,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round,
         ) {
-            moveTo(8.7f, 11.0f)
-            curveTo(8.7f, 13.0f, 10.18f, 14.55f, 12.0f, 14.55f)
-            curveTo(13.82f, 14.55f, 15.3f, 13.0f, 15.3f, 11.0f)
-            moveTo(12.0f, 14.55f)
-            lineTo(12.0f, 16.8f)
-            moveTo(10.1f, 16.8f)
-            lineTo(13.9f, 16.8f)
+            moveTo(9.20f, 11.15f)
+            curveTo(9.20f, 12.85f, 10.45f, 14.17f, 12.0f, 14.17f)
+            curveTo(13.55f, 14.17f, 14.80f, 12.85f, 14.80f, 11.15f)
+            moveTo(12.0f, 14.17f)
+            lineTo(12.0f, 16.08f)
+            moveTo(10.38f, 16.08f)
+            lineTo(13.62f, 16.08f)
         }
         .build()
 }

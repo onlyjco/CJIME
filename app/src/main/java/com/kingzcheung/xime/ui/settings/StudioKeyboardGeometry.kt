@@ -158,6 +158,87 @@ internal fun resolveStudioKeyBodyMetrics(
  * 计算与真键盘 KeyboardLayout 完全一致的底排权重：
  * 隐藏的符号/数字/逗号/句号/语言键不再占宽，其剩余宽度如实分配给空格键。
  */
+internal data class WidthRulerPreset(val label: String, val unitWidth: Float)
+
+internal data class StudioWidthRuler(
+    val baseUnitWidth: Float,
+    val minUnitWidth: Float,
+    val maxUnitWidth: Float,
+    val presets: List<WidthRulerPreset>,
+    val unitDescription: String,
+) {
+    fun toUnitWidth(widthScale: Float): Float = (baseUnitWidth * widthScale).coerceIn(minUnitWidth, maxUnitWidth)
+
+    fun toWidthScale(unitWidth: Float): Float =
+        (unitWidth / baseUnitWidth).coerceIn(KeyCustomStyleConfig.MIN_WIDTH_SCALE, KeyCustomStyleConfig.MAX_WIDTH_SCALE)
+}
+
+/**
+ * 统一单键「宽窄比例」滑杆标尺（底层仍存相对 widthScale，零迁移无损兼容旧配置）：
+ * - 26 键 / 14 键 / 自定义布局：1.00 = 1 个字母键宽（10% 行宽）；
+ * - 九键 / 数字 / 笔画：1.00 = 侧栏宽（1/6）；
+ * - 合并双字母键、数字行等基准不固定的按键返回 null，保留相对倍率滑杆。
+ */
+internal fun resolveStudioWidthRuler(
+    keyId: String,
+    scope: String?,
+    numberKeyboardSwapSpaceDot: Boolean = false,
+): StudioWidthRuler? {
+    val isNineGrid = scope in setOf(
+        KeyCustomStyleConfig.SCOPE_NUMBER,
+        KeyCustomStyleConfig.SCOPE_T9,
+        KeyCustomStyleConfig.SCOPE_STROKE,
+    )
+    if (isNineGrid) {
+        val digitUnit = NineGridFrame.MAIN / 3f
+        val base = when {
+            scope == KeyCustomStyleConfig.SCOPE_NUMBER && keyId == "space" ->
+                if (numberKeyboardSwapSpaceDot) digitUnit else NineGridFrame.ACTION
+            scope == KeyCustomStyleConfig.SCOPE_NUMBER && (keyId == "0" || keyId == "period" || (keyId.length == 1 && keyId[0] in '1'..'9')) ->
+                digitUnit
+            keyId == "space" -> NineGridFrame.BOTTOM_SPACE
+            keyId in setOf("side_number", "side_t9", "side_stroke", "delete", "at", "symbol", "back", "enter", "language", "reset") ->
+                NineGridFrame.SIDE
+            else -> return null
+        }
+        val minU = base * KeyCustomStyleConfig.MIN_WIDTH_SCALE
+        val maxU = base * KeyCustomStyleConfig.MAX_WIDTH_SCALE
+        val candidates = listOf(
+            WidthRulerPreset("侧栏", NineGridFrame.SIDE),
+            WidthRulerPreset("数字格", digitUnit),
+            WidthRulerPreset("空格", NineGridFrame.BOTTOM_SPACE),
+        ).filter { it.unitWidth in (minU - 0.005f)..(maxU + 0.005f) }
+        return StudioWidthRuler(base, minU, maxU, candidates, "1.00 = 侧栏宽（1/6）")
+    }
+
+    if (scope !in setOf(null, KeyCustomStyleConfig.SCOPE_FOURTEEN, KeyCustomStyleConfig.SCOPE_CUSTOM)) return null
+    val bottom = QwertyBottomRowWeights.Standard
+    val base = when {
+        keyId == "shift" || keyId == "delete" -> 1.5f
+        keyId == "symbol" || keyId == "number" -> bottom.mode
+        keyId == "comma" || keyId == "period" -> bottom.punctuation
+        keyId == "language" -> bottom.language
+        keyId == "enter" -> bottom.enter
+        keyId == "space" -> bottom.space
+        keyId.length == 1 && keyId[0].isLetter() -> 1.0f
+        else -> return null
+    }
+    val minU = base * KeyCustomStyleConfig.MIN_WIDTH_SCALE
+    val maxU = base * KeyCustomStyleConfig.MAX_WIDTH_SCALE
+    val candidates = if (keyId == "space") {
+        listOf(WidthRulerPreset("默认", bottom.space))
+    } else {
+        listOf(
+            WidthRulerPreset("字母", 1.0f),
+            WidthRulerPreset("!@#", bottom.mode),
+            WidthRulerPreset("Shift/删", 1.5f),
+            WidthRulerPreset("侧栏", 10f / 6f),
+            WidthRulerPreset("回车", bottom.enter),
+        ).filter { it.unitWidth in (minU - 0.005f)..(maxU + 0.005f) }
+    }
+    return StudioWidthRuler(base, minU, maxU, candidates, "1.00 = 1 个字母键宽")
+}
+
 internal fun resolveStudioBottomRowWeights(
     bodyMetrics: StudioKeyBodyMetrics,
     bottomWeights: QwertyBottomRowWeights,

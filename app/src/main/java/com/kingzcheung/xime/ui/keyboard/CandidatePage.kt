@@ -258,7 +258,7 @@ internal fun strokeFilterDeleteDrag(clear: () -> Unit): DeleteDragSession {
 /**
  * 展开候选页左右侧栏宽度：
  * - 分体键盘沿用主键盘分体侧键宽度；
- * - 九键恢复对齐自身 NineGridFrame 16% 侧栏（宽屏/平板设上限 64dp，窄浮窗设下限 44dp），展开时不跳宽；
+ * - 九键恢复对齐自身 NineGridFrame 16.67%（1/6）侧栏（宽屏/平板设上限 64dp，窄浮窗设下限 44dp），展开时不跳宽；
  * - 26/14/自定义等非分体布局收窄至紧凑侧栏（左 14% 限 46..56dp、右 15.5% 限 50..62dp），
  *   把更多水平空间让给中间候选流，竖屏单字列数从 4 列提升至 5~6 列。
  */
@@ -279,7 +279,7 @@ internal fun expandedCandidateRailWidths(
         return left to right
     }
     if (t9) {
-        val t9Rail = (maxWidth * (NineGridFrame.SIDE / 5f)).coerceIn(44.dp, 64.dp)
+        val t9Rail = (maxWidth * (NineGridFrame.SIDE / (NineGridFrame.SIDE + NineGridFrame.MAIN + NineGridFrame.ACTION))).coerceIn(44.dp, 64.dp)
         return t9Rail to t9Rail
     }
     if (alignWithNumberGrid || qwerty != null) {

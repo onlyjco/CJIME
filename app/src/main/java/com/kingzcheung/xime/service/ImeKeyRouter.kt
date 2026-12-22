@@ -2418,7 +2418,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 } else {
                     when (key) {
                         "enter" -> if (target.code || target.title) {
-                            // 单行标题/编码框回车：等前面排队按键落盘，如有未上屏组合先原样提交到当前框，再把焦点切回正文框，不插入换行。
+                            // 单行标题/编码框回车：等前面排队按键落盘；有未上屏组合时原样提交并留在当前框，空组词态才切回正文框，不插入换行。
                             postRimeJob("quicksend_code_enter") {
                                 val schemaId = service.uiState.value.currentSchemaId
                                 val profile = service.uiState.value.inputProfile

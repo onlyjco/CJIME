@@ -970,6 +970,16 @@ class KeyCustomStyleStoreTest {
     }
 
     @Test
+    fun widthScalePreservesHundredthPrecision() {
+        val cfg = KeyCustomStyleConfig.EMPTY
+            .withGeometry("symbol") { it.copy(widthScale = 1.25f) }
+            .withGeometry("enter") { it.copy(widthScale = 0.882f) }
+        val decoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(cfg))
+        assertEquals(1.25f, decoded.widthScaleFor("symbol"), 0.0001f)
+        assertEquals(0.88f, decoded.widthScaleFor("enter"), 0.0001f)
+    }
+
+    @Test
     fun spaceAndDeleteLabelsAndIconTogglesRoundTrip() {
         val cfg = KeyCustomStyleConfig.EMPTY
             .withSpaceStyle(label = "我的空格", englishLabel = "EN Space", showIcon = false)

@@ -22,6 +22,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -5161,6 +5162,12 @@ internal fun NumberKeyboardStudioSection(
                 paintOrSelectNumber("delete") { selectedTarget = "delete" }
             }
             if (swapSpaceDot) {
+                val numberCornerAlign = when (customStyle.upCornerAlign) {
+                    KeyCustomStyleConfig.CORNER_ALIGN_START -> Alignment.TopStart
+                    KeyCustomStyleConfig.CORNER_ALIGN_CENTER -> Alignment.TopCenter
+                    else -> Alignment.TopEnd
+                }
+                val numberDotUpVisible = customStyle.resolveUpCornerVisible("period", SettingsPreferences.isSwipeUpHintsEnabled(context))
                 StudioBoxKeyCap(
                     ".",
                     selectedTarget == "period",
@@ -5169,7 +5176,9 @@ internal fun NumberKeyboardStudioSection(
                     customStyle = customStyle,
                     styleKeyId = "period",
                     isDark = isDark,
-                    upHint = com.kingzcheung.xime.ui.keyboard.NUMBER_DOT_ALTERNATE,
+                    upHint = com.kingzcheung.xime.ui.keyboard.NUMBER_DOT_ALTERNATE.takeIf { numberDotUpVisible },
+                    upHintAlign = numberCornerAlign,
+                    cornerHintOpacity = inputSettings.cornerHintOpacity,
                 ) { paintOrSelectNumber("period") { selectedTarget = "period" } }
             } else {
                 StudioBoxKeyCap(
@@ -5229,6 +5238,12 @@ internal fun NumberKeyboardStudioSection(
                 isDark = isDark,
             ) { paintOrSelectNumber("space") { selectedTarget = "space" } }
         } else {
+            val numberCornerAlign = when (customStyle.upCornerAlign) {
+                KeyCustomStyleConfig.CORNER_ALIGN_START -> Alignment.TopStart
+                KeyCustomStyleConfig.CORNER_ALIGN_CENTER -> Alignment.TopCenter
+                else -> Alignment.TopEnd
+            }
+            val numberDotUpVisible = customStyle.resolveUpCornerVisible("period", SettingsPreferences.isSwipeUpHintsEnabled(context))
             StudioKeyCap(
                 label = ".",
                 weight = numWeights.fourthBottom * customStyle.widthScaleFor("period"),
@@ -5238,7 +5253,9 @@ internal fun NumberKeyboardStudioSection(
                 customStyle = customStyle,
                 styleKeyId = "period",
                 isDark = isDark,
-                upHint = com.kingzcheung.xime.ui.keyboard.NUMBER_DOT_ALTERNATE,
+                upHint = com.kingzcheung.xime.ui.keyboard.NUMBER_DOT_ALTERNATE.takeIf { numberDotUpVisible },
+                upHintAlign = numberCornerAlign,
+                cornerHintOpacity = inputSettings.cornerHintOpacity,
             ) { paintOrSelectNumber("period") { selectedTarget = "period" } }
         }
         StudioKeyCap(
@@ -6767,6 +6784,8 @@ private fun StudioBoxKeyCap(
     isDark: Boolean = false,
     hidden: Boolean = false,
     upHint: String? = null,
+    upHintAlign: Alignment = Alignment.TopEnd,
+    cornerHintOpacity: Float = 1f,
     onClick: () -> Unit,
 ) {
     val defaultBg = studioPreviewKeyBg(
@@ -6845,15 +6864,29 @@ private fun StudioBoxKeyCap(
                         )
                     }
                 } else if (!upHint.isNullOrEmpty()) {
-                    val studioSubColor = customStyle.paletteFor(isDark).keySubTextArgb?.let(::Color)
-                    val cornerColor = studioSubColor ?: (customSkin?.second ?: defaultText).copy(alpha = 0.72f)
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(vertical = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceEvenly,
-                    ) {
+                    val studioSubColor = customStyle.paletteFor(isDark).keySubTextArgb?.let {
+                        val c = Color(it)
+                        c.copy(alpha = (c.alpha * cornerHintOpacity).coerceIn(0f, 1f))
+                    }
+                    val cornerColor = studioSubColor
+                        ?: (customSkin?.second ?: defaultText).copy(alpha = (0.60f * cornerHintOpacity).coerceIn(0f, 1f))
+                    val cornerPad = when (upHintAlign) {
+                        Alignment.TopStart -> Modifier.padding(top = 2.dp, start = 4.dp)
+                        Alignment.TopCenter -> Modifier.padding(top = 2.dp)
+                        else -> Modifier.padding(top = 2.dp, end = 4.dp)
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        Text(
+                            label,
+                            modifier = Modifier.align(Alignment.Center).padding(horizontal = 2.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = customSkin?.second ?: defaultText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             upHint,
+                            modifier = Modifier.align(upHintAlign).then(cornerPad),
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
                             lineHeight = 11.sp,
@@ -6862,15 +6895,6 @@ private fun StudioBoxKeyCap(
                             softWrap = false,
                             overflow = TextOverflow.Clip,
                         )
-                        Text(
-                            label,
-                            modifier = Modifier.padding(horizontal = 2.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = customSkin?.second ?: defaultText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(11.dp))
                     }
                 } else {
                     Text(
@@ -6989,6 +7013,7 @@ private fun RowScope.StudioKeyCap(
     hidden: Boolean = false,
     upHint: String? = null,
     downHint: String? = null,
+    upHintAlign: Alignment? = null,
     cornerHintOpacity: Float = 1f,
     centerVectorIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     centerBitmapIcon: androidx.compose.ui.graphics.ImageBitmap? = null,
@@ -7054,7 +7079,40 @@ private fun RowScope.StudioKeyCap(
                         singleKeyCrop = customStyle.resolveKeyImageCrop(styleKeyId, isDark),
                     ),
             ) {
-                if (showHints) {
+                if (showHints && upHintAlign != null && downHint.isNullOrEmpty() && centerBitmapIcon == null && centerVectorIcon == null) {
+                    val studioSubColor = customStyle.paletteFor(isDark).keySubTextArgb?.let {
+                        val c = Color(it)
+                        c.copy(alpha = (c.alpha * cornerHintOpacity).coerceIn(0f, 1f))
+                    }
+                    val cornerColor = studioSubColor
+                        ?: (customSkin?.second ?: defaultText).copy(alpha = (0.60f * cornerHintOpacity).coerceIn(0f, 1f))
+                    val cornerPad = when (upHintAlign) {
+                        Alignment.TopStart -> Modifier.padding(top = 2.dp, start = 4.dp)
+                        Alignment.TopCenter -> Modifier.padding(top = 2.dp)
+                        else -> Modifier.padding(top = 2.dp, end = 4.dp)
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        Text(
+                            label,
+                            modifier = Modifier.align(Alignment.Center).padding(horizontal = 2.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = customSkin?.second ?: defaultText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            upHint.orEmpty(),
+                            modifier = Modifier.align(upHintAlign).then(cornerPad),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            lineHeight = 11.sp,
+                            color = cornerColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip,
+                        )
+                    }
+                } else if (showHints) {
                     val studioSubColor = customStyle.paletteFor(isDark).keySubTextArgb?.let {
                         val c = Color(it)
                         c.copy(alpha = (c.alpha * cornerHintOpacity).coerceIn(0f, 1f))
@@ -7521,8 +7579,8 @@ private fun PerKeyGeometryPanel(
         val alignSubtitle = when {
             splitEnabled -> "分体键盘模式下暂不启用，保持分体对称比例"
             keyId == "number" && !customStyle.isKeyHidden("symbol") ->
-                "开启后会连同左侧 !@# 一起对齐，保证两键竖缝都与数字/符号键盘一致（空格自动让宽）"
-            else -> "与数字、符号键盘底部同位键宽一致，切键盘时不跳位（空格自动让宽）"
+                "开启后会连同左侧 !@# 一起按数字键盘对齐（!@# 占 1/6、123 占 2/9）；符号键盘 123 保持 1/6（空格自动让宽）"
+            else -> "与数字、符号键盘侧栏同宽（1/6），切键盘时不跳位（空格自动让宽）"
         }
         StudioSwitchRow(
             title = "对齐数字与符号键盘",
@@ -7540,16 +7598,96 @@ private fun PerKeyGeometryPanel(
 
     if (allowWidth) {
         val widthSliderEnabled = !(canAlignToPanel && aligned && !splitEnabled)
-        StudioSliderRow(
-            title = "宽窄比例（同排其他键自动让宽）",
-            valueLabel = if (!widthSliderEnabled) "已对齐" else "${"%.1f".format(widthScale)}x",
-            value = widthScale.coerceIn(KeyCustomStyleConfig.MIN_WIDTH_SCALE, KeyCustomStyleConfig.MAX_WIDTH_SCALE),
-            valueRange = KeyCustomStyleConfig.MIN_WIDTH_SCALE..KeyCustomStyleConfig.MAX_WIDTH_SCALE,
-            steps = 13,
-            enabled = widthSliderEnabled,
-            searchAliases = listOf("单键宽窄与内缩圆角"),
-        ) { v ->
-            KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = v) })
+        val inputPrefsNow = remember(context) { KeyboardInputPreferences.read(context) }
+        val ruler = remember(keyId, customStyle.geometryScope, inputPrefsNow.numberKeyboardSwapSpaceDot) {
+            resolveStudioWidthRuler(keyId, customStyle.geometryScope, inputPrefsNow.numberKeyboardSwapSpaceDot)
+        }
+        if (ruler != null) {
+            val unitWidth = ruler.toUnitWidth(widthScale)
+            val isDefault = kotlin.math.abs(unitWidth - ruler.baseUnitWidth) < 0.008f
+            val anchorMod = listOf("宽窄比例（同排其他键自动让宽）", "单键宽窄与内缩圆角").fold(Modifier.fillMaxWidth()) { acc, key ->
+                acc.settingsSearchAnchor(key, bleed = 6.dp, bleedVertical = 4.dp)
+            }
+            Column(anchorMod.alpha(if (widthSliderEnabled) 1f else 0.45f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("宽窄比例（${ruler.unitDescription}）", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "当前键默认 ${"%.2f".format(ruler.baseUnitWidth)}，同排其他键自动让宽",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        when {
+                            !widthSliderEnabled -> "已对齐"
+                            isDefault -> "${"%.2f".format(unitWidth)}（默认）"
+                            else -> "%.2f".format(unitWidth)
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val trackPad = 10.dp
+                    val usable = (maxWidth - trackPad * 2).coerceAtLeast(1.dp)
+                    val span = (ruler.maxUnitWidth - ruler.minUnitWidth).coerceAtLeast(0.01f)
+                    Slider(
+                        value = unitWidth,
+                        onValueChange = { u ->
+                            KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = ruler.toWidthScale(u)) })
+                        },
+                        valueRange = ruler.minUnitWidth..ruler.maxUnitWidth,
+                        enabled = widthSliderEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    ruler.presets.forEach { preset ->
+                        val frac = ((preset.unitWidth - ruler.minUnitWidth) / span).coerceIn(0f, 1f)
+                        val active = kotlin.math.abs(unitWidth - preset.unitWidth) < 0.012f
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = trackPad + usable * frac - 1.dp, bottom = 6.dp)
+                                .size(width = 2.dp, height = 6.dp)
+                                .background(
+                                    if (active) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                    RoundedCornerShape(1.dp),
+                                ),
+                        )
+                    }
+                }
+                if (ruler.presets.isNotEmpty()) {
+                    ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
+                        ruler.presets.forEach { preset ->
+                            val selected = kotlin.math.abs(unitWidth - preset.unitWidth) < 0.012f
+                            SettingsChoiceChip(
+                                selected = selected,
+                                enabled = widthSliderEnabled,
+                                onClick = {
+                                    KeyCustomStyleStore.save(
+                                        context,
+                                        customStyle.withGeometry(keyId) { it.copy(widthScale = ruler.toWidthScale(preset.unitWidth)) },
+                                    )
+                                },
+                                label = { Text("${preset.label} ${"%.2f".format(preset.unitWidth)}") },
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            StudioSliderRow(
+                title = "宽窄比例（同排其他键自动让宽）",
+                valueLabel = if (!widthSliderEnabled) "已对齐" else "${"%.2f".format(widthScale)}x",
+                value = widthScale.coerceIn(KeyCustomStyleConfig.MIN_WIDTH_SCALE, KeyCustomStyleConfig.MAX_WIDTH_SCALE),
+                valueRange = KeyCustomStyleConfig.MIN_WIDTH_SCALE..KeyCustomStyleConfig.MAX_WIDTH_SCALE,
+                steps = 0,
+                enabled = widthSliderEnabled,
+                searchAliases = listOf("单键宽窄与内缩圆角"),
+            ) { v ->
+                KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = v) })
+            }
         }
     } else if (!widthDisabledHint.isNullOrBlank()) {
         Text(

@@ -1566,7 +1566,7 @@ private fun FloatingVoiceBarContent(
     // 上排工具栏与下排按键按比例同步缩放（不再写死固定高度）
     val topBarHeightDp = (barHeightDp * 0.40f).coerceIn(38.dp, 64.dp)
     val topBarBtnDp = (topBarHeightDp * 0.86f).coerceIn(32.dp, 50.dp)
-    val topBarIconDp = (topBarHeightDp * 0.48f).coerceIn(18.dp, 28.dp)
+    val topBarIconDp = (topBarHeightDp * 0.56f).coerceIn(21.dp, 31.dp)
 
     val customCardBgColor = cardSkin.bgArgb?.let(::Color)
     val cardBackgroundModifier = if (customCardBgColor != null || barCardImage != null) {

@@ -255,6 +255,35 @@ class StudioKeyboardGeometryTest {
     }
 
     @Test
+    fun unifiedWidthRulerMapsBottomKeysAndNineGridToSharedUnits() {
+        val symRuler = resolveStudioWidthRuler("symbol", scope = null)!!
+        val entRuler = resolveStudioWidthRuler("enter", scope = null)!!
+        val shiftRuler = resolveStudioWidthRuler("shift", scope = null)!!
+        assertEquals(1.2f, symRuler.baseUnitWidth, 0.001f)
+        assertEquals(1.7f, entRuler.baseUnitWidth, 0.001f)
+        assertEquals(1.5f, shiftRuler.baseUnitWidth, 0.001f)
+        assertEquals(1.25f, symRuler.toWidthScale(1.5f), 0.001f)
+        assertEquals(1.5f, symRuler.toUnitWidth(symRuler.toWidthScale(1.5f)), 0.001f)
+        assertEquals(1.5f, entRuler.toUnitWidth(entRuler.toWidthScale(1.5f)), 0.001f)
+        assertTrue(symRuler.presets.any { it.label == "Shift/删" && kotlin.math.abs(it.unitWidth - 1.5f) < 0.001f })
+        assertTrue(entRuler.presets.any { it.label == "Shift/删" && kotlin.math.abs(it.unitWidth - 1.5f) < 0.001f })
+
+        val numSide = resolveStudioWidthRuler("enter", scope = KeyCustomStyleConfig.SCOPE_NUMBER)!!
+        val numDigit = resolveStudioWidthRuler("0", scope = KeyCustomStyleConfig.SCOPE_NUMBER)!!
+        assertEquals(1f, numSide.baseUnitWidth, 0.001f)
+        assertEquals(4f / 3f, numDigit.baseUnitWidth, 0.001f)
+        assertEquals(1f, numDigit.toUnitWidth(numDigit.toWidthScale(1f)), 0.001f)
+
+        val numSpaceDefault = resolveStudioWidthRuler("space", scope = KeyCustomStyleConfig.SCOPE_NUMBER, numberKeyboardSwapSpaceDot = false)!!
+        val numSpaceSwapped = resolveStudioWidthRuler("space", scope = KeyCustomStyleConfig.SCOPE_NUMBER, numberKeyboardSwapSpaceDot = true)!!
+        assertEquals(1f, numSpaceDefault.baseUnitWidth, 0.001f)
+        assertEquals(4f / 3f, numSpaceSwapped.baseUnitWidth, 0.001f)
+
+        assertNull(resolveStudioWidthRuler("qw", scope = KeyCustomStyleConfig.SCOPE_FOURTEEN))
+        assertNull(resolveStudioWidthRuler("numrow_1", scope = null))
+    }
+
+    @Test
     fun singleKeyPreviewBucketAvoidsBackgroundBudget() {
         assertEquals(StudioSkinImageBucket.KEY, studioKeyImageBucket("a"))
         assertEquals(StudioSkinImageBucket.KEY, studioKeyImageBucket("shift"))
