@@ -22,6 +22,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -5416,54 +5417,6 @@ internal fun SymbolKeyboardStudioSection(
     val previewSymbols = remember(inputSettings) {
         SideSymbolTarget.COMMON.resolve(inputSettings.symbolsFor(SideSymbolTarget.COMMON)).take(15)
     }
-    // 右栏与右下回车固定占 1/6（NineGridFrame.ACTION），与真键盘 SymbolKeyboardLayout 完全一致。
-    val rightWeight = NineGridFrame.ACTION
-
-    val symbolUnifiedHost = remember { UnifiedKeyOverlayHost() }
-    StudioBrushKeyboardHost(symbolUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeySymbol(id, paint) }) {
-    Column(
-        modifier = Modifier.fillMaxWidth().registerUnifiedKeyOverlayHost(symbolUnifiedHost),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Column(Modifier.weight(NineGridFrame.SIDE + NineGridFrame.MAIN), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(0..4, 5..9, 10..14).forEach { range ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    range.forEach { idx ->
-                        val sym = previewSymbols.getOrElse(idx) { "#" }
-                        StudioKeyCap(
-                            label = sym,
-                            weight = 1f,
-                            selected = selectedTarget == "_symbol_cell",
-                            special = false,
-                            heightDp = 46,
-                            customStyle = customStyle,
-                            styleKeyId = "_symbol_cell",
-                            isDark = isDark,
-                        ) { paintOrSelectSymbol("_symbol_cell") { selectedTarget = "_symbol_cell" } }
-                    }
-                }
-            }
-        }
-        Column(Modifier.weight(rightWeight), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioBoxKeyCap("⌫", selectedTarget == "delete", special = true, heightDp = 46, customStyle = customStyle, styleKeyId = "delete", isDark = isDark) {
-                paintOrSelectSymbol("delete") { selectedTarget = "delete" }
-            }
-            StudioBoxKeyCap(
-                customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() } ?: "空格",
-                selectedTarget == "space",
-                special = false,
-                heightDp = 46,
-                customStyle = customStyle,
-                styleKeyId = "space",
-                isDark = isDark,
-            ) { paintOrSelectSymbol("space") { selectedTarget = "space" } }
-            StudioBoxKeyCap("锁定", selectedTarget == "symbol_lock", special = false, heightDp = 46, customStyle = customStyle, styleKeyId = "symbol_lock", isDark = isDark) {
-                paintOrSelectSymbol("symbol_lock") { selectedTarget = "symbol_lock" }
-            }
-        }
-    }
-
     val symBottomW = resolveSymbolBottomRowWeights(
         baseBack = 1f,
         baseNumber = 1f,
@@ -5474,44 +5427,115 @@ internal fun SymbolKeyboardStudioSection(
         stripScale = customStyle.widthScaleFor("_symbol_category"),
         enterScale = 1f,
     )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        StudioKeyCap(
-            label = "中文",
-            weight = symBottomW.back,
-            selected = selectedTarget == "back",
-            special = true,
-            customStyle = customStyle,
-            styleKeyId = "back",
-            isDark = isDark,
-        ) { paintOrSelectSymbol("back") { selectedTarget = "back" } }
-        StudioKeyCap(
-            label = customStyle.resolvedNumberLabel(),
-            weight = symBottomW.number,
-            selected = selectedTarget == "number",
-            special = true,
-            customStyle = customStyle,
-            styleKeyId = "number",
-            isDark = isDark,
-        ) { paintOrSelectSymbol("number") { selectedTarget = "number" } }
-        StudioKeyCap(
-            label = "最近 常用 中 英",
-            weight = symBottomW.strip,
-            selected = selectedTarget == "_symbol_category",
-            special = true,
-            customStyle = customStyle,
-            styleKeyId = "_symbol_category",
-            isDark = isDark,
-        ) { paintOrSelectSymbol("_symbol_category") { selectedTarget = "_symbol_category" } }
-        StudioKeyCap(
-            label = "↵",
-            weight = symBottomW.enter,
-            selected = selectedTarget == "enter",
-            special = true,
-            customStyle = customStyle,
-            styleKeyId = "enter",
-            isDark = isDark,
-        ) { paintOrSelectSymbol("enter") { selectedTarget = "enter" } }
-    }
+
+    val symbolUnifiedHost = remember { UnifiedKeyOverlayHost() }
+    StudioBrushKeyboardHost(symbolUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeySymbol(id, paint) }) {
+    val gap = 4.dp
+    // 用同一套 6 等列公式 colW = (maxWidth - 5 * gap) / 6 精确计算四行宽度，消除嵌套间距导致的竖缝错位。
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth().registerUnifiedKeyOverlayHost(symbolUnifiedHost),
+    ) {
+        val colW = ((maxWidth - gap * 5) / 6f).coerceAtLeast(24.dp)
+        val leftRowW = colW * 5 + gap * 4
+        val leftUsableW = (leftRowW - gap * 2).coerceAtLeast(1.dp)
+        val leftTotal = (symBottomW.back + symBottomW.number + symBottomW.strip).coerceAtLeast(0.01f)
+        val backW: androidx.compose.ui.unit.Dp
+        val numW: androidx.compose.ui.unit.Dp
+        val stripW: androidx.compose.ui.unit.Dp
+        if (kotlin.math.abs(leftTotal - 5f) < 0.001f) {
+            backW = colW * symBottomW.back
+            numW = colW * symBottomW.number
+            stripW = (leftRowW - gap * 2 - backW - numW).coerceAtLeast(colW)
+        } else {
+            backW = leftUsableW * (symBottomW.back / leftTotal)
+            numW = leftUsableW * (symBottomW.number / leftTotal)
+            stripW = (leftUsableW - backW - numW).coerceAtLeast(colW)
+        }
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
+            listOf(0..4, 5..9, 10..14).forEachIndexed { rowIdx, range ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    range.forEach { idx ->
+                        val sym = previewSymbols.getOrElse(idx) { "#" }
+                        Box(Modifier.width(colW)) {
+                            StudioBoxKeyCap(
+                                label = sym,
+                                selected = selectedTarget == "_symbol_cell",
+                                special = false,
+                                heightDp = 46,
+                                customStyle = customStyle,
+                                styleKeyId = "_symbol_cell",
+                                isDark = isDark,
+                            ) { paintOrSelectSymbol("_symbol_cell") { selectedTarget = "_symbol_cell" } }
+                        }
+                    }
+                    Box(Modifier.width(colW)) {
+                        when (rowIdx) {
+                            0 -> StudioBoxKeyCap("⌫", selectedTarget == "delete", special = true, heightDp = 46, customStyle = customStyle, styleKeyId = "delete", isDark = isDark) {
+                                paintOrSelectSymbol("delete") { selectedTarget = "delete" }
+                            }
+                            1 -> StudioBoxKeyCap(
+                                customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() } ?: "空格",
+                                selectedTarget == "space",
+                                special = false,
+                                heightDp = 46,
+                                customStyle = customStyle,
+                                styleKeyId = "space",
+                                isDark = isDark,
+                            ) { paintOrSelectSymbol("space") { selectedTarget = "space" } }
+                            else -> StudioBoxKeyCap("锁定", selectedTarget == "symbol_lock", special = false, heightDp = 46, customStyle = customStyle, styleKeyId = "symbol_lock", isDark = isDark) {
+                                paintOrSelectSymbol("symbol_lock") { selectedTarget = "symbol_lock" }
+                            }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                Box(Modifier.width(backW)) {
+                    StudioBoxKeyCap(
+                        label = "中文",
+                        selected = selectedTarget == "back",
+                        special = true,
+                        heightDp = 46,
+                        customStyle = customStyle,
+                        styleKeyId = "back",
+                        isDark = isDark,
+                    ) { paintOrSelectSymbol("back") { selectedTarget = "back" } }
+                }
+                Box(Modifier.width(numW)) {
+                    StudioBoxKeyCap(
+                        label = customStyle.resolvedNumberLabel(),
+                        selected = selectedTarget == "number",
+                        special = true,
+                        heightDp = 46,
+                        customStyle = customStyle,
+                        styleKeyId = "number",
+                        isDark = isDark,
+                    ) { paintOrSelectSymbol("number") { selectedTarget = "number" } }
+                }
+                Box(Modifier.width(stripW)) {
+                    StudioBoxKeyCap(
+                        label = "最近 常用 中 英",
+                        selected = selectedTarget == "_symbol_category",
+                        special = true,
+                        heightDp = 46,
+                        customStyle = customStyle,
+                        styleKeyId = "_symbol_category",
+                        isDark = isDark,
+                    ) { paintOrSelectSymbol("_symbol_category") { selectedTarget = "_symbol_category" } }
+                }
+                Box(Modifier.width(colW)) {
+                    StudioBoxKeyCap(
+                        label = "↵",
+                        selected = selectedTarget == "enter",
+                        special = true,
+                        heightDp = 46,
+                        customStyle = customStyle,
+                        styleKeyId = "enter",
+                        isDark = isDark,
+                    ) { paintOrSelectSymbol("enter") { selectedTarget = "enter" } }
+                }
+            }
+        }
     }
     }
 
@@ -6800,6 +6824,38 @@ internal fun StudioSwitchRow(
 }
 
 @Composable
+private fun ResetDefaultCapsuleButton(
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val container = if (enabled) primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+    val content = if (enabled) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+    val borderColor = if (enabled) primary.copy(alpha = 0.38f) else MaterialTheme.colorScheme.outlineVariant
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = container,
+        border = BorderStroke(0.8.dp, borderColor),
+        modifier = Modifier.heightIn(min = 28.dp),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "恢复默认",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = content,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
 internal fun StudioSliderRow(
     title: String,
     valueLabel: String,
@@ -6817,16 +6873,9 @@ internal fun StudioSliderRow(
     Column(anchorMod.alpha(if (enabled) 1f else 0.45f)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (onReset != null) {
-                    TextButton(
-                        onClick = onReset,
-                        enabled = enabled,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.heightIn(min = 32.dp),
-                    ) {
-                        Text("恢复默认", style = MaterialTheme.typography.labelSmall)
-                    }
+                    ResetDefaultCapsuleButton(enabled = enabled, onClick = onReset)
                 }
                 Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
@@ -7665,16 +7714,10 @@ private fun PerKeyGeometryPanel(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (!isDefault) {
-                            TextButton(
-                                onClick = {
-                                    KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = null) })
-                                },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                modifier = Modifier.heightIn(min = 32.dp),
-                            ) {
-                                Text("恢复默认", style = MaterialTheme.typography.labelSmall)
+                            ResetDefaultCapsuleButton {
+                                KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = null) })
                             }
                         }
                         Text(
