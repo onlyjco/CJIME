@@ -1,18 +1,17 @@
 package com.kingzcheung.xime.service
 
-/** 剪贴板/常用语/OCR/英文记忆草稿的唯一目标类型，彻底消除单例暂存目标与 UI 状态分置导致的串写风险。 */
+/** 剪贴板/常用语/英文记忆草稿的唯一目标类型，彻底消除单例暂存目标与 UI 状态分置导致的串写风险。 */
 enum class QuickSendDraftKind {
     CLIPBOARD_ADD,
     CLIPBOARD_EDIT,
     FAVORITE_ADD,
     FAVORITE_EDIT,
-    OCR,
     ENGLISH_WORD,
 }
 
 /**
  * Quick-send form transitions. The form's fields in [InputUIState] change only here, so every way
- * of opening it (new, edit, favorite, OCR review) and every way of closing it (its button, the tool panel,
+ * of opening it (new, edit, favorite) and every way of closing it (its button, the tool panel,
  * the window hiding, the compact toolbar) leaves the same state behind.
  */
 internal object QuickSendTransitions {
@@ -22,11 +21,9 @@ internal object QuickSendTransitions {
         text: String = "",
         code: String = "",
         title: String = "",
-        ocr: Boolean = false,
         englishWord: String? = null,
         kind: QuickSendDraftKind = when {
             englishWord != null -> QuickSendDraftKind.ENGLISH_WORD
-            ocr -> QuickSendDraftKind.OCR
             itemId != null -> QuickSendDraftKind.CLIPBOARD_EDIT
             else -> QuickSendDraftKind.CLIPBOARD_ADD
         },
@@ -34,7 +31,6 @@ internal object QuickSendTransitions {
     ) =
         state.copy(
             showQuickSendForm = true,
-            ocrDraft = ocr || kind == QuickSendDraftKind.OCR,
             quickSendFormFocused = true,
             quickSendCodeFocused = false,
             quickSendTitleFocused = false,
@@ -51,7 +47,6 @@ internal object QuickSendTransitions {
 
     fun close(state: InputUIState, enterKeyText: String) = state.copy(
         showQuickSendForm = false,
-        ocrDraft = false,
         quickSendFormFocused = false,
         quickSendCodeFocused = false,
         quickSendTitleFocused = false,
@@ -96,9 +91,7 @@ internal fun XimeInputMethodService.openQuickSend(
     text: String = "",
     code: String = "",
     title: String = "",
-    ocr: Boolean = false,
     kind: QuickSendDraftKind = when {
-        ocr -> QuickSendDraftKind.OCR
         itemId != null -> QuickSendDraftKind.CLIPBOARD_EDIT
         else -> QuickSendDraftKind.CLIPBOARD_ADD
     },
@@ -114,7 +107,6 @@ internal fun XimeInputMethodService.openQuickSend(
         text = text,
         code = code,
         title = title,
-        ocr = ocr,
         kind = kind,
         returnToFavorites = returnToFavorites,
     )

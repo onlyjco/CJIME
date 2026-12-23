@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <cache-path name="document_ocr" path="document_ocr/" />
     <cache-path name="emoji_cache" path="emoji_cache/" />
     <!-- 11-29: fixed and grouped clipboard images must survive clearing the cache; same name, so old URIs still resolve. -->
     <files-path name="clipboard_images" path="clipboard_images/" />

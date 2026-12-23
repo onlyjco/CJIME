@@ -215,7 +215,6 @@ android {
         jniLibs {
             useLegacyPackaging = true
             // tasks-native.gradle.kts extracts this same 1.28.0 runtime for C++ consumers.
-            // The Java OCR binding contributes an identical copy plus onnxruntime4j_jni.
             pickFirsts.add("**/libonnxruntime.so")
             pickFirsts.add("**/libc++_shared.so")
             pickFirsts.add("**/libcytranslate.so")

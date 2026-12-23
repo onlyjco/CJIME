@@ -1118,7 +1118,7 @@ class ClipboardManager private constructor(private val context: Context) {
         return insertImageToMediaStore(imageFile)
     }
 
-    /** 把图片插入 MediaStore（Pictures/CyIME），返回系统 content URI。 */
+    /** 把图片插入 MediaStore（Pictures/CJIME），返回系统 content URI。 */
     private fun insertImageToMediaStore(imageFile: File): Uri? {
         if (!AndroidPlatform.mediaStoreDownloads) {
             Log.e(TAG, "MediaStore fallback requires API 29+, clipboard image copy failed")

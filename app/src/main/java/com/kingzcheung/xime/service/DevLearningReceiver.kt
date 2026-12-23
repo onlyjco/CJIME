@@ -43,7 +43,7 @@ import kotlin.concurrent.thread
  *   回 `result=sent|newline|nothing|other`（只报长度）。做法见 [EnterProbe.methods]；给 QQ、微信试哪种回车发送、哪种换行。
  *   会真的发出消息，只在文件传输助手、我的电脑这类发给自己的聊天里用。
  * 输入法正在部署时回 busy，稍后重试。每个 op 的结果写进广播结果（am broadcast 会打印 data=...）和 logcat 标签 DevLearning。
- * 用法：adb shell am broadcast -n com.cyletix.cyime/com.kingzcheung.xime.service.DevLearningReceiver -a com.cyletix.cyime.DEV_LEARNING --es op unlearn
+ * 用法：adb shell am broadcast -n com.onlyjco.cjime/com.kingzcheung.xime.service.DevLearningReceiver -a com.onlyjco.cjime.DEV_LEARNING --es op unlearn
  * 只有 adb（持有 DUMP 权限）能发，普通应用发不进来。
  */
 class DevLearningReceiver : BroadcastReceiver() {

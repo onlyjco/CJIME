@@ -409,7 +409,7 @@ fun SettingsMainContent(
                         HomeModuleItem(
                             icon = Icons.TwoTone.GraphicEq,
                             title = "语音输入",
-                            subtitle = if (entryStatus.sttEnabled) "已启用听写" else "离线与在线",
+                            subtitle = "离线与在线",
                             onClick = onNavigateToSpeechToText,
                         ),
                         HomeModuleItem(
@@ -815,7 +815,6 @@ internal data class MainEntryStatus(
     val imeSelected: Boolean = false,
     val keyboardConnected: Boolean = false,
     val themeName: String = "",
-    val sttEnabled: Boolean = false,
 )
 
 internal fun readMainEntryStatus(context: android.content.Context): MainEntryStatus {
@@ -833,7 +832,6 @@ internal fun readMainEntryStatus(context: android.content.Context): MainEntrySta
             com.kingzcheung.xime.settings.HardwareKeyboardPreferences.typedKeyboards(context),
         ),
         themeName = if (glass) context.getString(R.string.status_glass_suffix, theme) else theme,
-        sttEnabled = SettingsPreferences.isSttEnabled(context),
     )
 }
 

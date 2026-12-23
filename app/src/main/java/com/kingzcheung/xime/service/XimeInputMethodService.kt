@@ -3787,7 +3787,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     t9RightCandidateSelectedCount = state.t9RightCandidateSelectedCount,
                                     t9SelectedCandidatePinyin = state.t9SelectedCandidatePinyin,
                                     showQuickSendForm = state.showQuickSendForm,
-                                    ocrDraft = state.ocrDraft,
                                     quickSendFormFocused = state.quickSendFormFocused,
                                     quickSendEditingItemId = state.quickSendEditingItemId,
                                     quickSendEditingItemText = state.quickSendEditingItemText,

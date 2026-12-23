@@ -39,9 +39,9 @@ object StorageHousekeeping {
     internal const val SHARED_COPY_MAX_AGE_MS = 24L * 60 * 60 * 1000
     /**
      * 缓存目录里自己管大小的：图片加载缓存（32 MB）、剪贴板图片（有预算，被历史引用）、更新安装包（只留一个版本）、
-     * 打字速度分享图（一张）、文字识别截图（上面单独清）。WebView 的缓存由它自己管。
+     * 打字速度分享图（一张）。WebView 的缓存由它自己管。
      */
-    private val SELF_MANAGED_CACHE = setOf("coil_cache", "clipboard_images", "updates", "stats_share", "ocr-frames", SHARED_COPIES)
+    private val SELF_MANAGED_CACHE = setOf("coil_cache", "clipboard_images", "updates", "stats_share", SHARED_COPIES)
     /** 其余的（导出、导入、下载失败、测试留下的临时文件）三天没动过就删：正在用的文件不会三天不写。 */
     internal const val STALE_CACHE_MAX_AGE_MS = 3L * 24 * 60 * 60 * 1000
 
@@ -117,8 +117,6 @@ object StorageHousekeeping {
      */
     fun findLeftovers(cacheDir: File, modelsDir: File, rimeDir: File): List<File> =
         cacheDir.listFiles { file -> CACHE_TEMP.matches(file.name) }.orEmpty().toList() +
-            // 文字识别请求的截图，识别完即删；进程被杀时留下。
-            File(cacheDir, "ocr-frames").listFiles { file -> file.isFile }.orEmpty() +
             modelsDir.listFiles { file -> MODEL_PREVIOUS.matches(file.name) || MODEL_STAGING.matches(file.name) ||
                 file.name in RETIRED_MODELS }.orEmpty() +
             rimeDir.listFiles { file -> file.isFile && RUNTIME_INSTALLING.matches(file.name) }.orEmpty()

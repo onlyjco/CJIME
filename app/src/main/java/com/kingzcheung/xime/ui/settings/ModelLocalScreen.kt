@@ -276,7 +276,7 @@ internal fun ModelImportSection(
     }
 }
 
-/** 内置 OCR 与下载的模型用同一种行样式，只是没有删除按钮。 */
+/** 内置模型与下载的模型用同一种行样式，只是没有删除按钮。 */
 @Composable
 private fun ModelLocalRow(
     item: ModelItemState,

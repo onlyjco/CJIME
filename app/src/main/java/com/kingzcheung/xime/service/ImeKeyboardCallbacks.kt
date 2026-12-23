@@ -867,9 +867,6 @@ internal fun rememberImeKeyboardCallbacks(
                 }
                 res
             },
-            onReviewOcrText = { text ->
-                service.openQuickSend(text = text, ocr = true, kind = QuickSendDraftKind.OCR, returnToFavorites = false)
-            },
             onHideQuickSendForm = {
                 android.util.Log.d("QuickSendForm", "onHideQuickSendForm invoked")
                 val current = service.uiState.value

@@ -231,7 +231,6 @@ data class KeyboardCallbacks(
     val onTCandidateTransform: ((RimeProcessResult) -> List<com.kingzcheung.xime.service.T9CandidateInjection>?)? = null,
     val onShowQuickSendForm: (() -> Unit)? = null,
     val onShowFavoriteAddForm: ((returnToFavorites: Boolean) -> Unit)? = null,
-    val onReviewOcrText: ((String) -> Unit)? = null,
     /**
      * 从剪贴板面板主动拉取远端剪贴板内容（仅剪贴板同步已启用时非空）。
      * 由剪贴板面板导航头的「拉取」按钮触发。

@@ -446,12 +446,12 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     /** Lines that scrolled out of [segments] (kept to [MAX_LINES]), already written out. */
     private val archived = StringBuilder()
     private var savedUri: android.net.Uri? = null
-    /** Where the file is, once written ("下载/CyIME字幕/…"). */
+    /** Where the file is, once written ("下载/CJ输入法字幕/…"). */
     var savedWhere by mutableStateOf<String?>(null); private set
     private val autoSave = Runnable { writeTranscript() }
 
     // Like Google Live Transcribe, saved captions are kept for 3 days and then removed (setting
-    // 「字幕只保留 3 天」, on by default). Only this app's own files in 下载/CyIME字幕 are touched.
+    // 「字幕只保留 3 天」, on by default). Only this app's own files in 下载/CJ输入法字幕 are touched.
     init { if (CaptionAutoSave.keepsThreeDays(app)) io.execute { pruneOldCaptions() } }
 
     private fun pruneOldCaptions() {
@@ -545,7 +545,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         sessionName = newSessionName()
     }
 
-    /** Earlier caption files in 下载/CyIME字幕, newest first. */
+    /** Earlier caption files in 下载/CJ输入法字幕, newest first. */
     internal fun savedCaptions(): List<SavedCaption> = runCatching {
         if (AndroidPlatform.mediaStoreDownloads) {
             val out = ArrayList<SavedCaption>()

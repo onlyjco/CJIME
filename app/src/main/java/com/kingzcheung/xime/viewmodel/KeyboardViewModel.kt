@@ -119,7 +119,6 @@ data class KeyboardUiState(
     val t9RightCandidateSelectedCount: Long = 0L,
     val t9SelectedCandidatePinyin: String = "",
     val showQuickSendForm: Boolean = false,
-    val ocrDraft: Boolean = false,
     val quickSendFormFocused: Boolean = false,
     val quickSendEditingItemId: Long? = null,
     val quickSendEditingItemText: String = "",
@@ -826,7 +825,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
         restarting: Boolean, forceNumberPanel: Boolean,
     ) {
         if (restarting && !handwriting) return
-        // The picker or the user may already have opened OCR while the engine was preparing.
+        // The picker or the user may already have opened another panel while the engine was preparing.
         // Snapshot NOW, not when the background work started, so cancel/other tools also win.
         val visiblePage = _page.value
         if (handwriting) switchMain(MainType.HANDWRITING)

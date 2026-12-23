@@ -993,7 +993,6 @@ zh、ch、sh 需要三个不同的键	zh, ch and sh need three different keys
 键盘与设置	Keyboard & settings
 语音与字幕	Voice & captions
 AI 模型	AI models
-文字识别	Text recognition
 九键模糊音 uan 和 uang	9-key fuzzy uan and uang
 滑行时实时显示词	Show words live while gliding
 液态玻璃	Liquid glass
@@ -1149,7 +1148,6 @@ zhuan 也出“装”，zhuang 也出“专”	zhuan also gives “装”, zhuan
 运行日志文件(保留当日日志)	Log files (today's log is kept)
 缓存	Cache
 图片与临时文件缓存，可安全清理	Image and temporary file cache; safe to clear
-文字识别模型	Text recognition model
 说话人声纹	Speaker voiceprints
 字幕模式区分说话人用的声音特征	Voice features used by caption mode to tell speakers apart
 外部目录数据	External folder data
@@ -3840,7 +3838,6 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 支持搜狗、QQ、百度、Gboard、微软拼音、Rime 等格式	Sogou, QQ, Baidu, Gboard, Microsoft Pinyin, Rime and more
 只复制新短信里的验证码，不读历史短信、不进剪贴板历史，10 分钟后删除	Copies only the code from new SMS; old messages aren't read and nothing goes into clipboard history. Deleted after 10 minutes
 数字键盘左侧一列的符号	Symbols in the left column of the number pad
-文字识别模型，用到时自动准备	Text recognition model, prepared when needed
 文本和 Rime 词典最多 200 万个词，搜狗词库和 JSON 最多 25 万个词。单字会跳过；形码只认笔画，五笔等形码词库不能从这里导入。	Text and Rime dictionaries hold up to 2 million words; Sogou and JSON up to 250,000. Single characters are skipped; of shape codes only strokes are read, so Wubi and similar dictionaries can't be imported here.
 新增：保留已学的，加入文件里的内容。\n替换：用文件内容替换已学的。\n也可以选普通文字文件，当作打过一遍来学。	Add: keep what's learned and add the file's entries.\nReplace: replace what's learned with the file.\nYou can also pick a plain text file to learn from.
 方案市场的安装包，不影响已安装的方案	Scheme packages from the market; installed schemes aren't affected

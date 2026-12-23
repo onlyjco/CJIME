@@ -25,7 +25,6 @@ import java.nio.file.attribute.BasicFileAttributes
  * - plugins      filesDir/plugins + plugin_icons；不就地清除（批量卸载会连配置
  *                丢失），由插件管理页逐个卸载，本页只统计并引导跳转
  * - schemas      rime 其余数据（方案/用户词库/自定义配置），只统计不清除
- * - ocr_models   no_backup 里从安装包解出的文字识别模型，只统计
  * - speaker      字幕模式识别说话人用的声纹，只统计
  * - external     Android/data 下的外部目录（语音调校录音、个人手写模型等），只统计
  * - other        应用数据目录其余部分（配置、数据库等），只统计
@@ -43,7 +42,6 @@ object StorageStats {
     const val ID_PLUGINS = "plugins"
     const val ID_SCHEMAS = "schemas"
     const val ID_MARKET_PACKAGES = "market_packages"
-    const val ID_OCR_MODELS = "ocr_models"
     const val ID_SPEAKER = "speaker"
     const val ID_EXTERNAL = "external"
     const val ID_OTHER = "other"
@@ -109,7 +107,6 @@ object StorageStats {
         val counter = SizeCounter()
         // 顺序决定硬链接归属：模型在前，rime/ 里指向同一份模型的链接不再计入方案。
         val modelsSize = counter.count(modelsDir(context)) + counter.count(legacyAsrModelsDir(context))
-        val ocrSize = counter.count(context.noBackupFilesDir)
         val speakerSize = counter.count(speakerDir(context))
         val buildSize = counter.count(rimeBuildDir(context)) + counter.count(rimeLogsDir(context))
         val schemasSize = counter.count(rimeDir(context))
@@ -182,13 +179,6 @@ object StorageStats {
                 description = "图片与临时文件缓存，可安全清理",
                 sizeBytes = cacheSize,
                 clearable = true,
-            ),
-            Category(
-                id = ID_OCR_MODELS,
-                title = "文字识别模型",
-                description = "文字识别模型，用到时自动准备",
-                sizeBytes = ocrSize,
-                clearable = false,
             ),
             Category(
                 id = ID_SPEAKER,

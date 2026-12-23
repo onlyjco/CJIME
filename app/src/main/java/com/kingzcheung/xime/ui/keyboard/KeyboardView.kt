@@ -2175,7 +2175,6 @@ fun KeyboardView(
                         com.kingzcheung.xime.service.QuickSendDraftKind.FAVORITE_ADD -> "新增常用语"
                         com.kingzcheung.xime.service.QuickSendDraftKind.FAVORITE_EDIT -> "编辑常用语"
                         com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_EDIT -> "编辑剪贴板"
-                        com.kingzcheung.xime.service.QuickSendDraftKind.OCR -> "核对识别结果"
                         com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_ADD,
                         com.kingzcheung.xime.service.QuickSendDraftKind.ENGLISH_WORD ->
                             if (state.quickSendEditingItemId != null) "编辑剪贴板" else "新增固定"
@@ -2207,7 +2206,6 @@ fun KeyboardView(
                                 )
                                 com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_ADD,
                                 com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_EDIT,
-                                com.kingzcheung.xime.service.QuickSendDraftKind.OCR,
                                 com.kingzcheung.xime.service.QuickSendDraftKind.ENGLISH_WORD -> submitClipboardDraft(
                                     text = text,
                                     code = code,

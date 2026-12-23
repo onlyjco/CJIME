@@ -20,7 +20,7 @@ class QuickSendTransitionsTest {
         for (state in listOf(
             QuickSendTransitions.open(InputUIState()),
             QuickSendTransitions.open(InputUIState(), itemId = 7, text = "地址", code = "dz"),
-            QuickSendTransitions.open(InputUIState(), text = "识别结果", ocr = true),
+            QuickSendTransitions.open(InputUIState(), text = "常用语", kind = QuickSendDraftKind.FAVORITE_ADD),
         )) {
             assertTrue(state.showQuickSendForm)
             assertEquals(InputTarget.QuickSend(code = false), state.inputTarget)
@@ -29,21 +29,25 @@ class QuickSendTransitionsTest {
         val edit = QuickSendTransitions.open(InputUIState(), itemId = 7, text = "地址", code = "dz")
         assertEquals(7L, edit.quickSendEditingItemId)
         assertEquals("dz", edit.quickSendEditingItemCode)
-        assertFalse(edit.ocrDraft)
     }
 
-    /** Closing an OCR draft or an edit leaves nothing of it for the next opening. */
+    /** Closing a favorite draft or an edit leaves nothing of it for the next opening. */
     @Test fun closingLeavesTheSameStateWhateverWasOpen() {
-        val fromOcr = QuickSendTransitions.close(
-            QuickSendTransitions.codeFocus(QuickSendTransitions.open(InputUIState(), text = "x", ocr = true), true), "搜索")
+        val fromFavorite = QuickSendTransitions.close(
+            QuickSendTransitions.codeFocus(
+                QuickSendTransitions.open(InputUIState(), text = "x", kind = QuickSendDraftKind.FAVORITE_ADD),
+                true,
+            ),
+            "搜索",
+        )
         val fromEdit = QuickSendTransitions.close(QuickSendTransitions.open(InputUIState(), 3, "a", "b"), "搜索")
-        assertEquals(fromOcr, fromEdit)
-        assertEquals(InputTarget.Host, fromOcr.inputTarget)
-        assertFalse(fromOcr.showQuickSendForm || fromOcr.ocrDraft)
-        assertNull(fromOcr.quickSendEditingItemId)
-        assertEquals(QuickSendDraftKind.CLIPBOARD_ADD, fromOcr.quickSendDraftKind)
-        assertFalse(fromOcr.quickSendReturnToFavorites)
-        assertEquals("搜索", fromOcr.enterKeyText)
+        assertEquals(fromFavorite, fromEdit)
+        assertEquals(InputTarget.Host, fromFavorite.inputTarget)
+        assertFalse(fromFavorite.showQuickSendForm)
+        assertNull(fromFavorite.quickSendEditingItemId)
+        assertEquals(QuickSendDraftKind.CLIPBOARD_ADD, fromFavorite.quickSendDraftKind)
+        assertFalse(fromFavorite.quickSendReturnToFavorites)
+        assertEquals("搜索", fromFavorite.enterKeyText)
     }
 
     @Test fun hidingWindowAfterFavoriteDraftNeverCrossWritesSubsequentClipboardEdit() {
