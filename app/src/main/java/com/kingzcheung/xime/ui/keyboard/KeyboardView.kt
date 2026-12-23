@@ -2477,7 +2477,7 @@ fun KeyboardView(
                 CandidateGlossary.swapHeld(shiftModeNow == com.kingzcheung.xime.viewmodel.ShiftMode.HELD)
             val candidateBarState = remember(
                 cs.candidates, cs.candidateComments, cs.inputText, cs.preeditText, cs.isComposing,
-                cs.associationCandidates, cs.pendingEnglishText, cs.englishAutoCorrectionWord, cs.englishPins, cs.englishFirstCompletionPending, cs.isShowingRecentClipboard, cs.hasNextPage,
+                cs.associationCandidates, cs.favoriteMatches, cs.pendingEnglishText, cs.englishAutoCorrectionWord, cs.englishPins, cs.englishFirstCompletionPending, cs.isShowingRecentClipboard, cs.hasNextPage,
                 cs.calculatorCandidates, handwritingCandidates, handwritingComments, showHandwritingCandidates,
                 railExpanded, expandedDataMode, isHandwritingPage, cs.smsVerificationCode, cs.clipboardImage, cs.clipboardExtractedCount, cs.clipboardDualItems,
                 cs.candidateFocus, cs.engineRevision, cs.candidateActions, state.inputProfile,

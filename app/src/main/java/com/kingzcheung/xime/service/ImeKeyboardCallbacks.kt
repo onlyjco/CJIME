@@ -701,7 +701,10 @@ internal fun rememberImeKeyboardCallbacks(
                 if (service.isChineseMode != chineseMode) {
                     service.isChineseMode = chineseMode
                     if (!chineseMode) {
-                        service.candidateState.value = service.candidateState.value.copy(associationCandidates = emptyList())
+                        service.candidateState.value = service.candidateState.value.copy(
+                            associationCandidates = emptyList(),
+                            favoriteMatches = emptyList(),
+                        )
                     }
                 }
             },

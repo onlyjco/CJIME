@@ -42,8 +42,10 @@ import com.kingzcheung.xime.settings.PerformanceCosts
 import com.kingzcheung.xime.clipboard.CLIPBOARD_IMAGE_HEIGHT_KEY
 import com.kingzcheung.xime.clipboard.CLIPBOARD_SHOW_IN_BAR_KEY
 import com.kingzcheung.xime.clipboard.CLIPBOARD_SPLIT_IN_BAR_KEY
+import com.kingzcheung.xime.clipboard.FAVORITE_TRIGGER_CAPSULE_KEY
 import com.kingzcheung.xime.clipboard.clipboardShowsInCandidateBar
 import com.kingzcheung.xime.clipboard.clipboardSplitsInCandidateBar
+import com.kingzcheung.xime.clipboard.favoriteTriggerCapsuleEnabled
 import com.kingzcheung.xime.clipboard.ClipboardImageHeight
 import com.kingzcheung.xime.clipboard.clipboardImageHeight
 import com.kingzcheung.xime.clipboard.CLIPBOARD_RECENT_IMAGE_COUNT_KEY
@@ -225,6 +227,7 @@ private fun ClipboardPasteSettings() {
     }
     var showInBar by remember { mutableStateOf(clipboardShowsInCandidateBar(context)) }
     var splitInBar by remember { mutableStateOf(clipboardSplitsInCandidateBar(context)) }
+    var favoriteCapsule by remember { mutableStateOf(favoriteTriggerCapsuleEnabled(context)) }
     var pasteToTop by remember { mutableStateOf(prefs.getBoolean(CLIPBOARD_PASTE_TO_TOP_KEY, true)) }
     SettingsSection(title = "粘贴", content = {
         SettingsToggleItem(
@@ -258,6 +261,16 @@ private fun ClipboardPasteSettings() {
                 prefs.edit().putBoolean(CLIPBOARD_SPLIT_IN_BAR_KEY, it).apply()
             },
             lockMessage = if (showInBar) null else "先打开「候选栏显示刚复制的内容」",
+        )
+        SettingsToggleItem(
+            icon = Icons.TwoTone.ContentPaste,
+            title = "候选栏显示常用语替换胶囊",
+            subtitle = "上屏常用语标题或触发编码后，在左侧显示替换胶囊，点击替换为正文",
+            checked = favoriteCapsule,
+            onCheckedChange = {
+                favoriteCapsule = it
+                prefs.edit().putBoolean(FAVORITE_TRIGGER_CAPSULE_KEY, it).apply()
+            },
         )
         SettingsToggleItem(
             icon = Icons.TwoTone.ContentPaste,

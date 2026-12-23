@@ -27,6 +27,12 @@ internal const val CLIPBOARD_SPLIT_IN_BAR_KEY = "split_links_in_candidate_bar"
 internal fun clipboardSplitsInCandidateBar(context: Context): Boolean =
     context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE).getBoolean(CLIPBOARD_SPLIT_IN_BAR_KEY, false)
 
+/** 上屏常用语标题或触发编码后，是否在候选栏左侧显示替换胶囊（默认开）。 */
+internal const val FAVORITE_TRIGGER_CAPSULE_KEY = "favorite_trigger_capsule"
+
+internal fun favoriteTriggerCapsuleEnabled(context: Context): Boolean =
+    context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE).getBoolean(FAVORITE_TRIGGER_CAPSULE_KEY, true)
+
 /** 候选栏连续复制并排双胶囊的时间门槛（毫秒）：两条未消费记录间隔在此范围内时左右并排显示（左新右旧）。 */
 internal const val CONSECUTIVE_COPY_WINDOW_MS = 12_000L
 

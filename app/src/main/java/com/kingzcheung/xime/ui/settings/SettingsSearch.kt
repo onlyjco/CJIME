@@ -536,6 +536,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
             "剪贴板 候选栏 最新复制 刚复制 最近复制 自动显示 弹出 不显示 隐私 关掉"),
         SettingsSearchEntry("候选栏拆分链接与号码", clipboard, SettingsRoutes.ClipboardPanel,
             "剪贴板 候选栏 胶囊 拆分 链接 网址 号码 手机号 单号 B站 BV 双胶囊"),
+        SettingsSearchEntry("候选栏显示常用语替换胶囊", clipboard, SettingsRoutes.ClipboardPanel,
+            "常用语 标题 触发编码 编码 替换 胶囊 候选栏 上屏 联想 关闭 关掉"),
         SettingsSearchEntry("卡片显示行数", clipboard, SettingsRoutes.ClipboardPanel,
             "剪贴板 卡片 行数 几行 显示 记录 折叠 最多显示 剪贴板卡片最多显示 卡片最多显示"),
         SettingsSearchEntry("卡片文字大小", clipboard, SettingsRoutes.ClipboardPanel,

@@ -8405,7 +8405,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      * 不匹配时不做任何操作（调用方决定降级策略）。需在主线程调用。
      */
     internal fun updateFavoriteMatchesAfterCommit(delivered: String) {
-        if (applicationContext == null || uiState.value.inputTarget.isInternal) {
+        if (applicationContext == null || uiState.value.inputTarget.isInternal ||
+            !com.kingzcheung.xime.clipboard.favoriteTriggerCapsuleEnabled(this)
+        ) {
             if (candidateState.value.favoriteMatches.isNotEmpty()) {
                 candidateState.value = candidateState.value.copy(favoriteMatches = emptyList())
             }
