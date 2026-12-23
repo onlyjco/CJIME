@@ -334,6 +334,40 @@ internal class EditorCursor(private val clock: () -> Long = { System.nanoTime() 
         sendDirection(ic, if (toEnd) KeyEvent.KEYCODE_MOVE_END else KeyEvent.KEYCODE_MOVE_HOME, selecting)
     }
 
+    /** 移动光标到全文开头或全文末尾（优先直接 setSelection，读不到全文的宿主回退 Ctrl+Home / Ctrl+End）。 */
+    fun moveToDocumentBoundary(ic: InputConnection, toEnd: Boolean) {
+        bind(ic)
+        resetSelection()
+        if (!toEnd) {
+            if (runCatching { ic.setSelection(0, 0) }.getOrDefault(false)) return
+        } else {
+            val extracted = snapshot(ic)
+            if (extracted != null) {
+                val end = extendedDocumentEnd(ic, extracted)
+                if (end != null && setSelection(ic, end, selecting = false)) return
+            }
+        }
+        dropDragText()
+        val keyCode = if (toEnd) KeyEvent.KEYCODE_MOVE_END else KeyEvent.KEYCODE_MOVE_HOME
+        val downTime = android.os.SystemClock.uptimeMillis()
+        val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        runCatching {
+            ic.sendKeyEvent(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+            ic.sendKeyEvent(KeyEvent(downTime, downTime, KeyEvent.ACTION_UP, keyCode, 0, meta))
+        }
+    }
+
+    private fun extendedDocumentEnd(ic: InputConnection, extracted: ExtractedText): Int? {
+        val endpoint = extracted.startOffset + maxOf(extracted.selectionStart, extracted.selectionEnd)
+        var requested = 256
+        while (requested <= 1_048_576) {
+            val after = runCatching { ic.getTextAfterCursor(requested, 0) }.getOrNull() ?: return null
+            if (after.length < requested) return endpoint + after.length
+            requested *= 2
+        }
+        return null
+    }
+
     private fun extendedParagraphBoundary(ic: InputConnection, extracted: ExtractedText, toEnd: Boolean): Int? {
         val endpoint = extracted.startOffset + if (toEnd) maxOf(extracted.selectionStart, extracted.selectionEnd)
             else minOf(extracted.selectionStart, extracted.selectionEnd)

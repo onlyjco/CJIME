@@ -47,7 +47,13 @@ class CandidateEmojiSchemaTest {
         val rows = File(root, "cyime_emoji.txt").readLines().filter { '\t' in it }.associate { row ->
             row.substringBefore('\t') to row.substringAfter('\t').split(' ').drop(1)
         }
-        assertTrue("悬浮" !in rows && "奶茶" !in rows)
+        assertTrue("悬浮" !in rows)
+        // 国旗与旧频率表未收录的 2018 年后常用新表情已放行。
+        assertTrue(rows.getValue("新加坡").contains("🇸🇬"))
+        assertTrue(rows.getValue("日本").contains("🇯🇵"))
+        assertTrue(rows.getValue("香港").contains("🇭🇰"))
+        assertTrue(rows.getValue("奶茶").contains("🧋"))
+        assertTrue(rows.getValue("红包").contains("🧧"))
         assertTrue(rows.getValue("开心").contains("😄") && rows.getValue("点赞").contains("👍"))
         assertTrue(rows.getValue("捂脸").isNotEmpty())
         assertTrue(File(root, "emoji.txt").readLines().any { it.startsWith("悬浮\t") })

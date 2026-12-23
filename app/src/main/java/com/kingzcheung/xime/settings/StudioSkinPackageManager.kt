@@ -1,9 +1,15 @@
 package com.kingzcheung.xime.settings
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.FileProvider
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
@@ -1956,6 +1962,214 @@ object StudioSkinPackageManager {
     private fun slotMetaFile(context: Context, slotId: String): File =
         File(savedSlotsDir(context), "slot_${sanitizeSlotId(slotId)}.meta.json")
 
+    private fun slotThumbFile(context: Context, slotId: String, isDark: Boolean): File =
+        File(savedSlotsDir(context), "slot_${sanitizeSlotId(slotId)}.thumb_${if (isDark) "dark" else "light"}.jpg")
+
+    private fun decodeThumbBitmap(file: File, maxW: Int, maxH: Int): Bitmap? {
+        if (!file.isFile) return null
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= maxW && bounds.outHeight / (sample * 2) >= maxH) {
+                sample *= 2
+            }
+            BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            })
+        }.getOrNull()
+    }
+
+    private fun drawCenterCrop(canvas: Canvas, bmp: Bitmap, dst: RectF, alpha: Float = 1f) {
+        val bw = bmp.width.toFloat().coerceAtLeast(1f)
+        val bh = bmp.height.toFloat().coerceAtLeast(1f)
+        val scale = maxOf(dst.width() / bw, dst.height() / bh)
+        val sw = dst.width() / scale
+        val sh = dst.height() / scale
+        val left = ((bw - sw) / 2f).toInt().coerceIn(0, bmp.width - 1)
+        val top = ((bh - sh) / 2f).toInt().coerceIn(0, bmp.height - 1)
+        val right = (left + sw.toInt()).coerceIn(left + 1, bmp.width)
+        val bottom = (top + sh.toInt()).coerceIn(top + 1, bmp.height)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            this.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
+        }
+        canvas.drawBitmap(bmp, Rect(left, top, right, bottom), dst, paint)
+    }
+
+    /** 将一份已解包的皮肤预览渲染成浅色/深色两张 320x156 迷你键盘缩略图，供管理列表与切换面板直接展示。 */
+    private fun writeSlotThumbnails(context: Context, slotId: String, preview: SkinImportPreview) {
+        val skinsDir = File(preview.stagingDir, "skins")
+        listOf(false, true).forEach { isDark ->
+            runCatching {
+                val bmp = renderMiniKeyboardBitmap(context, preview, skinsDir, isDark)
+                val target = slotThumbFile(context, slotId, isDark)
+                val tmp = File(target.parentFile, "${target.name}.tmp")
+                try {
+                    tmp.outputStream().use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                        out.flush()
+                    }
+                    atomicReplaceFile(tmp, target)
+                } finally {
+                    tmp.delete()
+                    bmp.recycle()
+                }
+            }
+        }
+    }
+
+    private fun renderMiniKeyboardBitmap(
+        context: Context,
+        preview: SkinImportPreview,
+        skinsDir: File,
+        isDark: Boolean,
+    ): Bitmap {
+        val w = 320
+        val h = 156
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val style = preview.style
+        val baseScheme = preview.appearance?.themeId?.let { KeyboardThemes.getThemeById(it) }
+            ?: KeyboardThemes.getThemeById(SettingsPreferences.getKeyboardTheme(context))
+        val palette = style.paletteFor(isDark)
+        val bgArgb = palette.keyboardBgArgb ?: (if (isDark) baseScheme.keyboardBgDark else baseScheme.keyboardBgLight).toArgb()
+        val keyBgArgb = palette.keyBgArgb ?: (if (isDark) baseScheme.keyBgDark else baseScheme.keyBgLight).toArgb()
+        val fnBgArgb = palette.functionKeyBgArgb ?: (if (isDark) baseScheme.specialKeyDark else baseScheme.specialKeyLight).toArgb()
+        val enterBgArgb = palette.enterKeyBgArgb
+            ?: (if (isDark) baseScheme.enterKeyDark ?: baseScheme.accentDark else baseScheme.enterKeyLight ?: baseScheme.accentLight).toArgb()
+        val effectiveDark = style.effectiveSkinDark(isDark)
+        val bgFileName = preview.appearance?.let { app ->
+            if (effectiveDark && app.customBgDarkSeparate == true) app.customBgDarkFile ?: app.customBgLightFile
+            else app.customBgLightFile
+        }
+        val bgBmp = bgFileName?.takeIf { it.isNotBlank() }?.let { name ->
+            decodeThumbBitmap(File(skinsDir, name.substringAfterLast('/')), w, h)
+        }
+        val overlayBmp = style.resolveUnifiedKeyOverlayFile(isDark)?.takeIf { it.isNotBlank() }?.let { name ->
+            decodeThumbBitmap(File(skinsDir, name.substringAfterLast('/')), w, h)
+        }
+        val bgVeil = preview.appearance?.let { app ->
+            (if (effectiveDark) app.customBgVeilDark else app.customBgVeilLight)?.coerceIn(0f, 0.9f)
+        } ?: 0f
+        val fullRect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = bgArgb
+        canvas.drawRect(fullRect, paint)
+        if (bgBmp != null) {
+            drawCenterCrop(canvas, bgBmp, fullRect)
+            if (bgVeil > 0.01f) {
+                paint.color = android.graphics.Color.argb(
+                    (bgVeil * 255).toInt().coerceIn(0, 220),
+                    if (isDark) 0 else 255,
+                    if (isDark) 0 else 255,
+                    if (isDark) 0 else 255,
+                )
+                canvas.drawRect(fullRect, paint)
+            }
+            bgBmp.recycle()
+        }
+        val corner = ((style.globalCornerRadiusDp ?: 7f).coerceIn(0f, 18f) * 1.15f).coerceIn(2f, 14f)
+        val padX = 10f
+        val padTop = 10f
+        val padBottom = 10f
+        val gapX = 5f
+        val gapY = 6f
+        val rowH = (h - padTop - padBottom - gapY * 3) / 4f
+        val rowW = w - padX * 2f
+        val unitW = (rowW - gapX * 9f) / 10f
+        val overlayAlpha = style.resolveUnifiedKeyOverlayAlpha()
+        val transparentKeys = style.isTransparentKeysActive
+        val clipPath = android.graphics.Path()
+        fun drawKey(x: Float, y: Float, kw: Float, kh: Float, fillColor: Int) {
+            val rect = RectF(x, y, x + kw, y + kh)
+            if (!transparentKeys) {
+                paint.color = fillColor
+                canvas.drawRoundRect(rect, corner, corner, paint)
+            } else {
+                paint.color = if (isDark) 0x33FFFFFF else 0x33000000
+                canvas.drawRoundRect(rect, corner, corner, paint)
+            }
+            if (overlayBmp != null && overlayAlpha > 0.02f) {
+                val save = canvas.save()
+                clipPath.reset()
+                clipPath.addRoundRect(rect, corner, corner, android.graphics.Path.Direction.CW)
+                canvas.clipPath(clipPath)
+                drawCenterCrop(canvas, overlayBmp, fullRect, overlayAlpha)
+                canvas.restoreToCount(save)
+            }
+        }
+        // 顶部候选栏细条
+        val barRect = RectF(padX, 4f, w - padX, 8f)
+        paint.color = if (isDark) 0x33FFFFFF else 0x22000000
+        canvas.drawRoundRect(barRect, 2f, 2f, paint)
+        // Row 0: 10 letters
+        for (i in 0 until 10) {
+            drawKey(padX + i * (unitW + gapX), padTop, unitW, rowH, keyBgArgb)
+        }
+        // Row 1: 9 letters centered
+        val row1Y = padTop + (rowH + gapY)
+        val row1Start = padX + (unitW + gapX) * 0.5f
+        for (i in 0 until 9) {
+            drawKey(row1Start + i * (unitW + gapX), row1Y, unitW, rowH, keyBgArgb)
+        }
+        // Row 2: shift + 7 + delete
+        val row2Y = padTop + (rowH + gapY) * 2
+        val sideW = unitW * 1.45f
+        drawKey(padX, row2Y, sideW, rowH, fnBgArgb)
+        val midStart = padX + sideW + gapX
+        val midUnit = (rowW - sideW * 2 - gapX * 8) / 7f
+        for (i in 0 until 7) {
+            drawKey(midStart + i * (midUnit + gapX), row2Y, midUnit, rowH, keyBgArgb)
+        }
+        drawKey(w - padX - sideW, row2Y, sideW, rowH, fnBgArgb)
+        // Row 3: sym + num + space + comma + enter
+        val row3Y = padTop + (rowH + gapY) * 3
+        val bottomWeights = floatArrayOf(1.3f, 1.2f, 4.5f, 1.1f, 1.9f)
+        val bottomColors = intArrayOf(fnBgArgb, fnBgArgb, keyBgArgb, fnBgArgb, enterBgArgb)
+        val bottomUsable = rowW - gapX * 4f
+        var bx = padX
+        for (i in bottomWeights.indices) {
+            val kw = bottomUsable * (bottomWeights[i] / 10f)
+            drawKey(bx, row3Y, kw, rowH, bottomColors[i])
+            bx += kw + gapX
+        }
+        overlayBmp?.recycle()
+        return bmp
+    }
+
+    /** 读取本地皮肤槽位的缩略图文件；若不存在或已过期则自动从槽位 ZIP 懒生成并缓存。 */
+    fun ensureSlotThumbnail(context: Context, slotId: String, isDark: Boolean, updatedAtMs: Long = 0L): File? {
+        val target = slotThumbFile(context, slotId, isDark)
+        if (target.isFile && target.length() > 0L && target.lastModified() >= updatedAtMs) {
+            return target
+        }
+        val zipFile = slotZipFile(context, slotId)
+        if (!zipFile.isFile) return null
+        val stage = File(context.cacheDir, "studio_skin_thumb_${System.nanoTime()}").apply { mkdirs() }
+        return try {
+            val preview = zipFile.inputStream().use { input ->
+                inspectPackageZip(
+                    input = input,
+                    stagingDir = stage,
+                    verifyImage = { f ->
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(f.absolutePath, opts)
+                        StudioSkinImageManager.isValidSkinImageBounds(opts.outWidth, opts.outHeight)
+                    },
+                    verifyFont = { true },
+                )
+            }
+            writeSlotThumbnails(context, slotId, preview)
+            target.takeIf { it.isFile && it.length() > 0L }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            stage.deleteRecursively()
+        }
+    }
+
     private fun sanitizeSlotId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "").take(40).ifEmpty { "s${System.currentTimeMillis()}" }
 
@@ -2054,7 +2268,7 @@ object StudioSkinPackageManager {
             // 发布前用正式读取器完整回读校验临时包（JSON、贴图尺寸、字体、预算上限），确保新包一定可打开再覆盖旧槽位。
             val verifyStage = File(context.cacheDir, "studio_skin_verify_${System.nanoTime()}").apply { mkdirs() }
             try {
-                tmpZip.inputStream().use { verifyIn ->
+                val verifiedPreview = tmpZip.inputStream().use { verifyIn ->
                     inspectPackageZip(
                         input = verifyIn,
                         stagingDir = verifyStage,
@@ -2068,6 +2282,7 @@ object StudioSkinPackageManager {
                         },
                     )
                 }
+                writeSlotThumbnails(context, id, verifiedPreview)
             } finally {
                 verifyStage.deleteRecursively()
             }
@@ -2361,6 +2576,8 @@ object StudioSkinPackageManager {
         val metaFile = slotMetaFile(context, slotId)
         if (zipFile.exists()) zipFile.delete()
         if (metaFile.exists()) metaFile.delete()
+        slotThumbFile(context, slotId, false).delete()
+        slotThumbFile(context, slotId, true).delete()
         if (getActiveSavedSlotId(context) == slotId && !zipFile.exists() && !metaFile.exists()) {
             setActiveSavedSlotId(context, null)
         }

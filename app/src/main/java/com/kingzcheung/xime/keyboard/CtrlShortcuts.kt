@@ -39,6 +39,8 @@ object CtrlShortcuts {
         "clipboard" to "剪贴板历史",
         "home" to "段首",
         "end" to "段尾",
+        "doc_start" to "文首",
+        "doc_end" to "文尾",
         "select_paragraph_start" to "选到段首",
         "select_paragraph_end" to "选到段尾",
         ENTER_COMMAND to "发送",
@@ -245,6 +247,8 @@ object CtrlShortcuts {
         binding == "clipboard" -> "剪贴板"
         binding == "home" -> "段首"
         binding == "end" -> "段尾"
+        binding == "doc_start" -> "文首"
+        binding == "doc_end" -> "文尾"
         binding == "select_paragraph_start" -> "选首"
         binding == "select_paragraph_end" -> "选尾"
         binding == "hide_keyboard" -> "收起"
@@ -267,6 +271,8 @@ object CtrlShortcuts {
         binding == "clipboard" -> "剪贴板历史"
         binding == "home" -> "段首"
         binding == "end" -> "段尾"
+        binding == "doc_start" -> "文首"
+        binding == "doc_end" -> "文尾"
         binding == "select_paragraph_start" -> "选到段首"
         binding == "select_paragraph_end" -> "选到段尾"
         binding == "hide_keyboard" -> "收起键盘"

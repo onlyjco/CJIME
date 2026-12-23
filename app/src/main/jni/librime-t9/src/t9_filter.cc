@@ -305,7 +305,11 @@ std::string T9ConvertCandidatePreedit(const std::string& preedit,
     // first (2026-11-08, learned B站 / fuck).
     if (comment.empty() || comment[0] == '~' ||
         std::none_of(comment.begin(), comment.end(), [](unsigned char c) { return std::isalpha(c); })) {
-        return candidate_text;
+        // 仅含拉丁字母的候选（英文九键词、个人英文词库如 B站/fuck）才用候选文本作为编码显示；
+        // 纯中文候选缺少拼音注释时不能把汉字顶替到编码区，回退 preedit 由上层过滤数字并保留上一帧拼音。
+        const bool has_latin = std::any_of(candidate_text.begin(), candidate_text.end(),
+            [](unsigned char c) { return std::isalpha(c); });
+        return has_latin ? candidate_text : preedit;
     }
     return T9ConvertPreedit(preedit, comment);
 }

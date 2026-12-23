@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -521,8 +522,12 @@ internal fun SavedSkinSlotsCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                // 双色缩略色卡（浅色 + 深色背景与主色点）
-                                SkinSlotSwatchBadge(slot)
+                                // 真实迷你键盘缩略图（加载前以双色色卡占位）
+                                SkinSlotPreviewThumb(
+                                    slot = slot,
+                                    isDark = isSystemInDarkTheme(),
+                                    modifier = Modifier.size(width = 76.dp, height = 38.dp),
+                                )
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         slot.name,
@@ -581,20 +586,51 @@ internal fun SavedSkinSlotsCard(
                     )
                     if (slots.isNotEmpty() && overwriteTarget == null) {
                         Text(
-                            "也可以点击下方已有槽位直接覆盖更新：",
+                            "点选下方槽位可直接覆盖更新：",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        ScrollableRowWithHint {
-                            slots.forEach { existing ->
-                                SettingsChoiceChip(
-                                    selected = false,
-                                    onClick = {
-                                        overwriteTarget = existing
-                                        saveName = existing.name
-                                    },
-                                    label = existing.name,
-                                )
+                        val dialogDark = isSystemInDarkTheme()
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            slots.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    pair.forEach { existing ->
+                                        Surface(
+                                            onClick = {
+                                                overwriteTarget = existing
+                                                saveName = existing.name
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                SkinSlotPreviewThumb(
+                                                    slot = existing,
+                                                    isDark = dialogDark,
+                                                    modifier = Modifier.size(width = 44.dp, height = 24.dp),
+                                                    cornerRadius = 5.dp,
+                                                )
+                                                Text(
+                                                    existing.name,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -851,16 +887,54 @@ internal fun SavedSkinSlotsCard(
 }
 
 @Composable
-internal fun SkinSlotSwatchBadge(slot: SavedSkinSlot) {
+internal fun SkinSlotPreviewThumb(
+    slot: SavedSkinSlot,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+    cornerRadius: androidx.compose.ui.unit.Dp = 7.dp,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var thumbBitmap by remember(slot.id, slot.updatedAtMs, isDark) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(slot.id, slot.updatedAtMs, isDark) {
+        thumbBitmap = withContext(Dispatchers.IO) {
+            val file = StudioSkinPackageManager.ensureSlotThumbnail(context, slot.id, isDark, slot.updatedAtMs)
+                ?: return@withContext null
+            runCatching { BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    val shape = RoundedCornerShape(cornerRadius)
+    val bmp = thumbBitmap
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            SkinSlotSwatchBadge(slot, modifier = Modifier.fillMaxSize(), cornerRadius = cornerRadius)
+        }
+    }
+}
+
+@Composable
+internal fun SkinSlotSwatchBadge(
+    slot: SavedSkinSlot,
+    modifier: Modifier = Modifier.size(width = 42.dp, height = 30.dp),
+    cornerRadius: androidx.compose.ui.unit.Dp = 8.dp,
+) {
     val lightBg = slot.lightBgArgb?.let(::Color) ?: Color(0xFFECEFF3)
     val lightKey = slot.lightKeyBgArgb?.let(::Color) ?: Color.White
     val darkBg = slot.darkBgArgb?.let(::Color) ?: Color(0xFF1C1C1E)
     val darkKey = slot.darkKeyBgArgb?.let(::Color) ?: Color(0xFF2C2C2E)
     val accent = (slot.lightAccentArgb ?: slot.darkAccentArgb)?.let(::Color) ?: MaterialTheme.colorScheme.primary
     Row(
-        modifier = Modifier
-            .size(width = 42.dp, height = 30.dp)
-            .clip(RoundedCornerShape(8.dp)),
+        modifier = modifier.clip(RoundedCornerShape(cornerRadius)),
     ) {
         Box(
             modifier = Modifier.weight(1f).fillMaxHeight().background(lightBg),

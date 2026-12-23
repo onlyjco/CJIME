@@ -144,6 +144,8 @@ TEST(T9PreeditConverterTest, KeyRunRulesThatAlreadyWorkStayTheSame) {
 TEST(T9PreeditConverterTest, EnglishKeysCommentUsesCandidateText) {
     EXPECT_EQ(T9ConvertCandidatePreedit("3825", "3825", "fuck"), "fuck");
     EXPECT_EQ(T9ConvertCandidatePreedit("29426", "29426", "B站"), "B站");
+    EXPECT_EQ(T9ConvertCandidatePreedit("2498", "", "必须"), "2498");
+    EXPECT_EQ(T9ConvertCandidatePreedit("2498", "2498", "必须"), "2498");
 }
 
 TEST(T9PreeditConverterTest, NoDigits) {

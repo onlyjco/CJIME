@@ -28,7 +28,7 @@ import com.kingzcheung.xime.keyboard.SkinShirtIcon
 import com.kingzcheung.xime.settings.SavedSkinSlot
 import com.kingzcheung.xime.settings.StudioSkinPackageManager
 import com.kingzcheung.xime.ui.keyboard.keyboardPanelBackground
-import com.kingzcheung.xime.ui.settings.SkinSlotSwatchBadge
+import com.kingzcheung.xime.ui.settings.SkinSlotPreviewThumb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -195,33 +195,43 @@ fun SkinPickerView(
                                 BorderStroke(0.5.dp, keyTextColor.copy(alpha = 0.14f))
                             },
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                SkinSlotSwatchBadge(slot)
-                                Text(
-                                    text = slot.name,
-                                    color = keyTextColor,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
+                                SkinSlotPreviewThumb(
+                                    slot = slot,
+                                    isDark = backgroundColor.luminanceCompat() < 0.45f,
+                                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                                    cornerRadius = 8.dp,
                                 )
-                                when {
-                                    isApplying -> CircularProgressIndicator(
-                                        color = accentColor,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = slot.name,
+                                        color = keyTextColor,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
                                     )
-                                    isActive -> Icon(
-                                        imageVector = Icons.Outlined.Check,
-                                        contentDescription = "当前皮肤",
-                                        tint = accentColor,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                    when {
+                                        isApplying -> CircularProgressIndicator(
+                                            color = accentColor,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        isActive -> Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = "当前皮肤",
+                                            tint = accentColor,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

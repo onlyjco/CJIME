@@ -696,6 +696,9 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
             "home", "end", "select_paragraph_start", "select_paragraph_end" -> editCursor {
                 editorCursor.moveToParagraphBoundary(it, toEnd = action.endsWith("end"), selecting = action.startsWith("select_"))
             }
+            "doc_start", "doc_end" -> editCursor {
+                editorCursor.moveToDocumentBoundary(it, toEnd = action == "doc_end")
+            }
             "arrow_left", "arrow_right", "select_arrow_left", "select_arrow_right" -> editCursor {
                 editorCursor.move(it, if (action.endsWith("left")) -1 else 1, action.startsWith("select_"))
             }

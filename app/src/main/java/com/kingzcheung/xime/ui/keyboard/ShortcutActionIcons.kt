@@ -16,6 +16,8 @@ import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.LastPage
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.material.icons.outlined.VerticalAlignBottom
+import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
@@ -46,6 +48,8 @@ internal object ShortcutActionIcons {
         "favorites" -> Icons.AutoMirrored.Outlined.Assignment
         "home" -> Icons.Outlined.FirstPage
         "end" -> Icons.Outlined.LastPage
+        "doc_start" -> Icons.Outlined.VerticalAlignTop
+        "doc_end" -> Icons.Outlined.VerticalAlignBottom
         "select_paragraph_start" -> Icons.Outlined.AlignHorizontalLeft
         "select_paragraph_end" -> Icons.Outlined.AlignHorizontalRight
         "hide_keyboard" -> Icons.Outlined.KeyboardHide

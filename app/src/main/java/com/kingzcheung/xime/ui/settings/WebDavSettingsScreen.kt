@@ -255,7 +255,7 @@ fun WebDavSettingsContent(
                 SettingsToggleItem(
                     icon = Icons.TwoTone.Person,
                     title = "包含个人词库与学习数据",
-                    subtitle = "自造词、英文词库/固定词与词频$personalSizeText（云端备份自动剥离在线语音 API 密钥）",
+                    subtitle = "自造词、英文词库/固定词与词频$personalSizeText（恢复时会覆盖本机已有学习记录；云端备份自动剥离在线语音 API 密钥）",
                     checked = includePersonal,
                     onCheckedChange = { includePersonal = it; BackupChoices.setIncludePersonal(context, it) },
                 )

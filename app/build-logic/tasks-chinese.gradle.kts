@@ -173,6 +173,11 @@ val prepareChineseDictionaries by tasks.registering {
         // 只留第 0–10 档（中位数以上）；肤色、性别、男女职业合并到同一表情上。
         // 频率表偏全球/欧美语料，额外精简放行中文聊天常用的 6 个方框汉字（不放宽全局档位，也不纳入「有/无/月/指/得」以免污染高频单字）。
         val zhSquareKeep = setOf("🉑", "🈲", "🈴", "🈳", "🈵", "㊙")
+        fun isFlagEmoji(plain: String): Boolean {
+            val cps = plain.codePoints().toArray()
+            if (cps.size == 2 && cps[0] in 0x1F1E6..0x1F1FF && cps[1] in 0x1F1E6..0x1F1FF) return true
+            return cps.size >= 2 && cps[0] == 0x1F3F4 && cps[1] == 0xE0067
+        }
         val usageGroup = HashMap<String, Int>()
         emojiFrequency.readLines().filter { it.isNotBlank() && !it.startsWith("#") }.forEach { line ->
             val (group, emoji) = line.split('\t')
@@ -199,10 +204,15 @@ val prepareChineseDictionaries by tasks.registering {
             val tab = line.indexOf('\t')
             if (tab < 0) return@mapNotNull null
             val values = line.substring(tab + 1).split(' ')
-            val common = values.drop(1).filter { emoji -> plainEmoji(emoji) in zhSquareKeep || usage(emoji)?.let { it <= 10 } == true }
+            val common = values.drop(1).filter { emoji ->
+                val plain = plainEmoji(emoji)
+                val tier = usage(emoji)
+                // 国旗/子地区旗全量放行（零单字污染）；旧频率表未收录的新版表情（tier == null）默认放行，避免误杀 🧧🧋🥰🥹 等高频新表情。
+                plain in zhSquareKeep || isFlagEmoji(plain) || tier == null || tier <= 10
+            }
             if (common.isEmpty()) null else line.substring(0, tab + 1) + (values.take(1) + common).joinToString(" ")
         }.also { commonRows = it.size }.joinToString("\n", postfix = "\n"))
-        check(commonRows in 1500..4000) { "Common emoji table changed: $commonRows rows" }
+        check(commonRows in 2500..4500) { "Common emoji table changed: $commonRows rows" }
         fun reweight(name: String, table: File) {
             val estimated = java.util.zip.GZIPInputStream(table.inputStream()).bufferedReader().useLines { lines ->
                 lines.associate { line -> line.substringBeforeLast('\t') to line.substringAfterLast('\t') }
