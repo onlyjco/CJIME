@@ -238,6 +238,9 @@ internal fun rememberImeKeyboardCallbacks(
                 service.feedbackManager.performKeyPressEffect(view = view)
                 service.keyRouter.selectAssociation(index)
             },
+            onFavoriteMatchSelect = { match ->
+                service.selectFavoriteMatch(match)
+            },
             canForgetAssociation = { word ->
                 val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
                 val state = service.candidateState.value
@@ -264,7 +267,8 @@ internal fun rememberImeKeyboardCallbacks(
                 // ImeSessionController/updateUIWithResult 的在途回填校验）。
                 service.candidateState.value = service.candidateState.value.copy(
                     associationCandidates = emptyList(),
-                    pendingEnglishText = ""
+                    pendingEnglishText = "",
+                    favoriteMatches = emptyList(),
                 )
             },
             onToggleDarkMode = { service.toggleDarkMode() },

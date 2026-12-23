@@ -108,6 +108,7 @@ data class KeyboardCallbacks(
     val onUndoPinyinSyllable: ((com.kingzcheung.xime.rime.PinyinSyllableChoices, () -> Unit,
         (com.kingzcheung.xime.rime.PinyinSyllableChoices?) -> Unit) -> Unit)? = null,
     val onAssociationSelect: ((Int) -> Unit)? = null,
+    val onFavoriteMatchSelect: ((com.kingzcheung.xime.clipboard.FavoriteTriggerMatch) -> Unit)? = null,
     val canForgetAssociation: ((String) -> Boolean)? = null,
     val onAssociationDelete: ((String) -> Unit)? = null,
     val englishAssociationPinPlaces: ((String) -> IntArray?) = { null },

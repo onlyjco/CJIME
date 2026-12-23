@@ -1335,6 +1335,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             candidates = emptyList(),
             candidateComments = emptyList(),
             associationCandidates = emptyList(),
+            favoriteMatches = emptyList(),
             isComposing = false,
             candidateActions = emptyList(),
         )
@@ -4756,8 +4757,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 service.sendDeleteKey()
                 // 打数字给的短语：按删后剩下的数字重新给。
                 if (digitsBefore != null) refreshDigitPhrasesAfterDelete(digitsBefore.dropLastCharacter())
-                else if (candState.isDigitPhraseList) service.candidateState.value = service.candidateState.value.copy(
-                    associationCandidates = emptyList(), digitPhrases = emptyList(), digitPhraseText = "")
+                else if (candState.isDigitPhraseList || candState.favoriteMatches.isNotEmpty()) service.candidateState.value = service.candidateState.value.copy(
+                    associationCandidates = emptyList(), digitPhrases = emptyList(), digitPhraseText = "", favoriteMatches = emptyList())
             }
         } else when {
             // 1. 英文待处理文本：滑行刚上屏且光标仍紧跟该词时，首按退格整词删除（含自动补的前导空格）；否则逐个字符删除。
@@ -5051,6 +5052,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     deletionRecovery = recovery,
                     digitPhrases = emptyList(),
                     digitPhraseText = "",
+                    favoriteMatches = emptyList(),
                 )
                 // 打数字给的短语：删字后没有放回的那一组时，按删后剩下的数字重新给。
                 if (recovery.isEmpty()) digitsBefore?.let { withEditor { refreshDigitPhrasesAfterDelete(it.dropLastCharacter()) } }

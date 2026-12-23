@@ -299,6 +299,7 @@ data class CandidateBarCallbacks(
     val onClearAssociation: (() -> Unit)? = null,
     val onInputTextClick: (() -> Unit)? = null,
     val onAssociationSelect: ((Int) -> Unit)? = null,
+    val onFavoriteMatchSelect: ((com.kingzcheung.xime.clipboard.FavoriteTriggerMatch) -> Unit)? = null,
     val onDismissClipboardPreview: (() -> Unit)? = null,
     val onOpenClipboard: (() -> Unit)? = null,
     val onClipboardImageSelect: ((com.kingzcheung.xime.clipboard.ClipboardImage) -> Unit)? = null,
@@ -550,7 +551,8 @@ fun CandidateBar(
     // 和打字候选同一规矩（用户 10-30：原来每按一下都把高亮滚到最左，像在翻页，看着永远是第一个）。
     // 纯联想态栏里只有联想词，联想序号就是 LazyRow 的序号。
     val associationSpacingPx = with(density) { 4.dp.roundToPx() }
-    LaunchedEffect(displayCandidates, displayAssociation, associationHighlight) {
+    val favoriteMatches = (state as? CandidateBarState.AssociationOnly)?.favoriteMatches.orEmpty()
+    LaunchedEffect(displayCandidates, displayAssociation, associationHighlight, favoriteMatches) {
         if (associationHighlight == null) candidateListState.scrollToItem(0)
         else candidateListState.revealItem(associationHighlight, associationSpacingPx)
     }
@@ -1013,6 +1015,17 @@ fun CandidateBar(
                         }
                     }
 
+                    if (favoriteMatches.isNotEmpty()) {
+                        itemsIndexed(favoriteMatches, key = { _, m -> "fav-${m.id}-${m.matchedToken}" }) { _, match ->
+                            FavoriteTriggerCapsule(
+                                match = match,
+                                visuals = protectedVisuals,
+                                fontSize = (candidateTextSize - 1f).coerceIn(12f, 15f).sp,
+                                onClick = { callbacks.onFavoriteMatchSelect?.invoke(match) },
+                            )
+                        }
+                    }
+
                     itemsIndexed(displayAssociation, key = { index, _ -> "assoc-$index" }) { index, candidate ->
                         val assocState = state as? CandidateBarState.AssociationOnly
                         val shownText = candidateNumberedText(candidate, index, showNumberLabels && assocState != null)
@@ -1115,7 +1128,7 @@ fun CandidateBar(
                             protectedVisuals.textColor, toolbarSlot)
                     }
                 }
-                !candidatePageExpanded && displayAssociation.isNotEmpty() && callbacks.onClearAssociation != null && callbacks.onCancelInput == null &&
+                !candidatePageExpanded && (displayAssociation.isNotEmpty() || favoriteMatches.isNotEmpty()) && callbacks.onClearAssociation != null && callbacks.onCancelInput == null &&
                     !(associationExpandAsCancel && closesAssociation && !isGlidePreview && strokeFilterLabel.isEmpty()) -> {
                     val clearInteractionSource = remember { MutableInteractionSource() }
                     val isClearPressed by clearInteractionSource.collectIsPressedAsState()
@@ -1393,6 +1406,56 @@ internal fun microphoneLevel(peak: Float): Float {
 internal fun Modifier.microphoneLevelHalo(level: () -> Float, color: Color): Modifier = drawBehind {
     val value = level()
     drawCircle(color.copy(alpha = 0.18f + 0.30f * value), radius = (28.dp.toPx() + 14.dp.toPx() * value) / 2f)
+}
+
+@Composable
+private fun FavoriteTriggerCapsule(
+    match: com.kingzcheung.xime.clipboard.FavoriteTriggerMatch,
+    visuals: CandidateBarVisuals,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    onClick: () -> Unit,
+) {
+    val preview = remember(match.text) {
+        match.text.replace(Regex("[\\r\\n]+"), " ").trim()
+    }
+    val capsuleColor = visuals.preeditBackgroundColor.takeIf { it != Color.Unspecified }
+        ?: MaterialTheme.colorScheme.surfaceContainer
+    val liquidEdge = com.kingzcheung.xime.ui.theme.LiquidGlass.surfacesOn()
+    Row(
+        modifier = Modifier
+            .heightIn(min = 32.dp)
+            .widthIn(max = 188.dp)
+            .clip(CircleShape)
+            .background(capsuleColor)
+            .then(
+                if (liquidEdge) Modifier.liquidGlassEdge(CAPSULE_RADIUS)
+                else Modifier.border(1.dp, visuals.accentColor.copy(alpha = 0.45f), CircleShape),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("favorite-trigger-capsule"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = match.label,
+            color = visuals.accentColor,
+            fontSize = fontSize,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 72.dp),
+        )
+        Text(
+            text = preview,
+            color = visuals.textColor,
+            fontSize = fontSize,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable

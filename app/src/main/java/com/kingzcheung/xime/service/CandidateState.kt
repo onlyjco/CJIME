@@ -60,6 +60,8 @@ data class CandidateState(
     /** 「打数字出短语」放上去的那一组；[digitPhraseText] 是光标前那串数字（原样），选了就换掉它。见 DigitPhrases。 */
     val digitPhrases: List<String> = emptyList(),
     val digitPhraseText: String = "",
+    /** 上屏文本精确命中常用语标题或触发编码时展示的轻量替换胶囊（点击前不做额外 IPC 校验）。 */
+    val favoriteMatches: List<com.kingzcheung.xime.clipboard.FavoriteTriggerMatch> = emptyList(),
     /**
      * 数字键盘算式放上去的那一组（结果、算式 = 结果）；[candidates] 还是这一组时候选栏按计算器显示（能滑、没有展开键）。
      * 计算器引擎不是界面状态，界面按它判断会停在旧值：长算式被当成打字候选，展开页是空的（GitHub #289）。

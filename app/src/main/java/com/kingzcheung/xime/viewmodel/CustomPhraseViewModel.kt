@@ -32,12 +32,60 @@ data class CustomPhraseUiState(
     val editPlace: String = "",
     /** 固定的词（长按候选固定的、短语填了第几位的），按编码排。 */
     val pins: List<PinnedWord> = emptyList(),
+    /** 界面展示与批量取消用的分组结果（同短语同位置在不同键位展开出的编码合并为一行）。 */
+    val pinGroups: List<PinnedWordGroup> = emptyList(),
+    /** loadPins 时缓存的短语展开编码表（原编码 -> 已启用键盘上的编码列表），供 placeOf 无分配查表。 */
+    val phraseTypedCodes: Map<String, List<String>> = emptyMap(),
     /** 从文件导入、导出短语以后的结果（#298）；没导入导出过是 null。 */
     val importMessage: String? = null,
 )
 
 /** 一条固定：编码（九键是数字）、词、第几位（0 排第一）。 */
 data class PinnedWord(val code: String, val word: String, val place: Int)
+
+/** 固定列表的一行展示项；多键位展开出的同源编码合并在此（如自定义 18 键的 yx / yX）。 */
+data class PinnedWordGroup(val codes: List<String>, val word: String, val place: Int) {
+    val displayCode: String get() = codes.joinToString(" / ")
+}
+
+/**
+ * 将同一 (word, place) 且同属某条自定义短语展开编码集合的固定记录合并为一行。
+ * 未命中任何短语展开集合的固定（如长按固定或已停用键盘遗留的旧编码）保持独立行，确保无损可见、可取消。
+ */
+internal fun groupPinnedWords(
+    pins: List<PinnedWord>,
+    entries: List<DictEntry>,
+    phraseTypedCodes: Map<String, List<String>>,
+): List<PinnedWordGroup> {
+    if (pins.isEmpty()) return emptyList()
+    val byWordAndPlace = pins.withIndex().groupBy { it.value.word to it.value.place }
+    val consumed = BooleanArray(pins.size)
+    val groups = mutableListOf<Pair<Int, PinnedWordGroup>>()
+
+    for (entry in entries) {
+        val rawCode = entry.code.trim()
+        val expanded = phraseTypedCodes[rawCode].orEmpty()
+        if (expanded.size <= 1) continue
+        val expandedSet = expanded.toSet()
+        val matchingByPlace = byWordAndPlace.filter { (key, _) -> key.first == entry.word }
+        for ((key, indexedPins) in matchingByPlace) {
+            val hits = indexedPins.filter { !consumed[it.index] && it.value.code in expandedSet }
+            if (hits.size < 2) continue
+            hits.forEach { consumed[it.index] = true }
+            val orderedCodes = expanded.filter { code -> hits.any { it.value.code == code } }
+                .ifEmpty { hits.map { it.value.code } }
+            groups += hits.minOf { it.index } to PinnedWordGroup(orderedCodes, key.first, key.second)
+        }
+    }
+
+    for (i in pins.indices) {
+        if (!consumed[i]) {
+            val p = pins[i]
+            groups += i to PinnedWordGroup(listOf(p.code), p.word, p.place)
+        }
+    }
+    return groups.sortedBy { it.first }.map { it.second }
+}
 
 /** 「固定在第几位」能填的范围，和引擎（candidate_pins.h kMaxPlace）一致。 */
 internal const val MAX_PHRASE_PLACE = com.kingzcheung.xime.settings.PhraseImport.MAX_PLACE
@@ -83,24 +131,35 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
     }
 
     /** 固定的词从引擎读（cyime_pins.txt 由引擎管，长按固定和这里改的是同一份）。读不到就空着。 */
-    private suspend fun loadPins() {
-        val pins = withContext(Dispatchers.IO) {
+    private suspend fun loadPins(entriesSnapshot: List<DictEntry> = _uiState.value.entries) {
+        val loaded = withContext(Dispatchers.IO) {
             try {
                 if (!RimeConfigHelper.prepareEngine(context)) return@withContext null
-                RimeEngine.getInstance().listPins().map { PinnedWord(it.code, it.text, it.place) }
+                val pins = RimeEngine.getInstance().listPins().map { PinnedWord(it.code, it.text, it.place) }
                     .sortedWith(compareBy({ it.code }, { it.place }))
+                val phraseCodes = entriesSnapshot
+                    .map { it.code.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .associateWith { PersonalDictManager.phraseTypedCodes(context, it) }
+                Triple(pins, groupPinnedWords(pins, entriesSnapshot, phraseCodes), phraseCodes)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) { null }
         } ?: return
-        _uiState.update { it.copy(pins = pins) }
+        _uiState.update { it.copy(pins = loaded.first, pinGroups = loaded.second, phraseTypedCodes = loaded.third) }
     }
 
     private fun pinKey(code: String) = code.trim().filterNot { it == ' ' || it == '\'' }
 
-    /** 这条短语现在固定在第几位（按原编码查）；没固定是 null。 */
-    private fun placeOf(entry: DictEntry): Int? =
-        _uiState.value.pins.firstOrNull { it.word == entry.word && it.code == pinKey(entry.code) }?.place?.takeIf { it > 0 }
+    /** 这条短语现在固定在第几位（优先原编码，兼容仅剩展开编码如 18 键 yX 时防止产生孤儿固定）；没固定是 null。 */
+    private fun placeOf(entry: DictEntry): Int? {
+        val state = _uiState.value
+        val raw = pinKey(entry.code)
+        state.pins.firstOrNull { it.word == entry.word && it.code == raw }?.place?.takeIf { it > 0 }?.let { return it }
+        val expanded = state.phraseTypedCodes[entry.code.trim()] ?: return null
+        return state.pins.firstOrNull { it.word == entry.word && it.code in expanded && it.place > 0 }?.place
+    }
 
     /**
      * 短语的「固定在第几位」：旧的那条（改了或删了）在各键盘编码下的固定先取消，新的有位置就按各键盘编码固定。
@@ -124,12 +183,15 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
         loadPins()
     }
 
-    /** 固定的词那一组里点「取消」。 */
-    fun unpin(pin: PinnedWord) {
+    /** 固定的词那一组里点「取消」，同时取消同组内所有展开编码。 */
+    fun unpinGroup(group: PinnedWordGroup) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 try {
-                    if (RimeConfigHelper.prepareEngine(context)) RimeEngine.getInstance().unpinCode(pin.code, pin.word)
+                    if (RimeConfigHelper.prepareEngine(context)) {
+                        val engine = RimeEngine.getInstance()
+                        group.codes.forEach { code -> engine.unpinCode(code, group.word) }
+                    }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {}
@@ -137,6 +199,9 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
             loadPins()
         }
     }
+
+    /** 固定的词那一组里点「取消」。 */
+    fun unpin(pin: PinnedWord) = unpinGroup(PinnedWordGroup(listOf(pin.code), pin.word, pin.place))
 
     fun addEntry(word: String, code: String, weight: Int? = null, place: Int? = null) {
         val trimmedWord = word.trim()

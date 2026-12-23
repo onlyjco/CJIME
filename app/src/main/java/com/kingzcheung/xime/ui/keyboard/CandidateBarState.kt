@@ -20,6 +20,7 @@ sealed interface CandidateBarState {
         val hasMore: Boolean = false,
         val highlightIndex: Int = -1,
         val autoCorrectHighlightWord: String? = null,
+        val favoriteMatches: List<com.kingzcheung.xime.clipboard.FavoriteTriggerMatch> = emptyList(),
     ) : CandidateBarState
 
     data class EnglishCandidates(
@@ -69,6 +70,7 @@ sealed interface CandidateBarState {
             associationHighlightIndex: Int? = null,
             autoCorrectHighlightWord: String? = null,
             expandAssociations: Boolean = true,
+            favoriteMatches: List<com.kingzcheung.xime.clipboard.FavoriteTriggerMatch> = emptyList(),
         ): CandidateBarState {
             val hasCandidates = candidates.isNotEmpty()
             val hasAssociations = associationCandidates.isNotEmpty()
@@ -90,12 +92,13 @@ sealed interface CandidateBarState {
                         associationCandidates = associationCandidates,
                         highlightIndex = hardwareHighlightIndex ?: highlightIndex,
                     )
-                !isComposing && !hasInput && hasAssociations && !hasCandidates ->
+                !isComposing && !hasInput && (hasAssociations || favoriteMatches.isNotEmpty()) && !hasCandidates ->
                     AssociationOnly(
                         candidates = associationCandidates,
                         hasMore = expandAssociations && associationCandidates.size > 1,
                         highlightIndex = hardwareHighlightIndex ?: associationHighlightIndex ?: -1,
                         autoCorrectHighlightWord = autoCorrectHighlightWord,
+                        favoriteMatches = favoriteMatches,
                     )
                 hasCandidates || hasInput ->
                     ChineseCandidates(

@@ -486,6 +486,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             isComposing = published.isComposing,
             glideUnderlineRanges = glideRanges,
             associationCandidates = nextAssociations,
+            favoriteMatches = if (published.isComposing) emptyList() else latestBeforeWrite.favoriteMatches,
             isShowingRecentClipboard = false,
             hasNextPage = snapshot.hasNextPage,
             hasPrevPage = snapshot.hasPrevPage,

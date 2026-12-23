@@ -35,6 +35,10 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
     @Volatile
     private var searchInFavorites: Boolean = false
 
+    /** 上屏文本 -> 匹配到的常用语触发项（内存不可变哈希表，仅在收藏/置顶变更时重建，上屏零 IO/零 IPC）。 */
+    @Volatile
+    private var triggerIndex: Map<String, List<FavoriteTriggerMatch>> = emptyMap()
+
     /** 按正文缓存拼音首字母与九键码检索键；随正文更新/删除自动失效，避免每次搜索重算。 */
     private val searchKeyCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
 
@@ -261,6 +265,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             val filtered = updated.intersect(validKeys)
             if (prefs.edit().putStringSet(KEY_PINNED, filtered).commit()) {
                 _pinnedKeys.value = filtered
+                triggerIndex = buildFavoriteTriggerIndex(_items.value, filtered)
             }
         }
     }
@@ -284,6 +289,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                 val next = if (key in current) current - key else current + key
                 if (prefs.edit().putStringSet(KEY_PINNED, next).commit()) {
                     _pinnedKeys.value = next
+                    triggerIndex = buildFavoriteTriggerIndex(_items.value, next)
                 }
             }
         }
@@ -349,6 +355,10 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             }
         }
     }
+
+    /** 上屏后快速查询标题或触发编码命中的文字常用语（无匹配或无索引时零分配直接返回）。 */
+    fun matchCommitted(committedText: String): List<FavoriteTriggerMatch> =
+        matchFavoriteTrigger(triggerIndex, committedText)
 
     fun setSearchInFavorites(active: Boolean) {
         searchInFavorites = active
@@ -583,7 +593,9 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         _items.value = parsed
         pruneSearchKeyCache(parsed)
         val validKeys = parsed.mapTo(mutableSetOf()) { it.key }
-        _pinnedKeys.value = prefs.getStringSet(KEY_PINNED, emptySet()).orEmpty().intersect(validKeys)
+        val loadedPins = prefs.getStringSet(KEY_PINNED, emptySet()).orEmpty().intersect(validKeys)
+        _pinnedKeys.value = loadedPins
+        triggerIndex = buildFavoriteTriggerIndex(parsed, loadedPins)
         val seedItems = ClipboardOnboardingDefaults.consumeFavoritesSeed(context, parsed.isEmpty())
         if (seedItems.isNotEmpty()) {
             val now = System.currentTimeMillis()
@@ -627,6 +639,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         if (!committed) return false
         _items.value = list
         _pinnedKeys.value = filteredPins
+        triggerIndex = buildFavoriteTriggerIndex(list, filteredPins)
         pruneSearchKeyCache(list)
         return true
     }
@@ -674,5 +687,74 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             instance ?: synchronized(this) {
                 instance ?: ClipboardFavoriteStore(context.applicationContext).also { instance = it }
             }
+    }
+}
+
+data class FavoriteTriggerMatch(
+    val id: Long,
+    val label: String,
+    val text: String,
+    val matchedToken: String,
+    val isCode: Boolean,
+)
+
+/**
+ * 为带标题或触发编码的文字常用语构建 O(1) 触发索引（置顶项排前）。
+ * - 标题按原文精确匹配，避免常见拼音误触发；
+ * - 触发编码按小写索引、忽略大小写匹配；
+ * - 正文与触发词相同时跳过，避免无效自替换。
+ */
+internal fun buildFavoriteTriggerIndex(
+    items: List<ClipboardCard>,
+    pinnedKeys: Set<String>,
+): Map<String, List<FavoriteTriggerMatch>> {
+    val ordered = items.filterIsInstance<ClipboardCard.Text>()
+        .filter { !it.item.sensitive && it.item.text.isNotEmpty() }
+        .sortedByDescending { it.key in pinnedKeys }
+    if (ordered.isEmpty()) return emptyMap()
+    val map = LinkedHashMap<String, MutableList<FavoriteTriggerMatch>>()
+    fun addEntry(key: String, match: FavoriteTriggerMatch) {
+        val list = map.getOrPut(key) { ArrayList(2) }
+        if (list.none { it.id == match.id }) list.add(match)
+    }
+    for (card in ordered) {
+        val item = card.item
+        val title = item.title.trim()
+        val code = item.code.trim()
+        if (title.isNotEmpty() && item.text != title) {
+            addEntry(title, FavoriteTriggerMatch(item.id, title, item.text, title, isCode = false))
+        }
+        if (code.isNotEmpty() && !item.text.equals(code, ignoreCase = true)) {
+            val lowerCode = code.lowercase(java.util.Locale.ROOT)
+            addEntry(
+                lowerCode,
+                FavoriteTriggerMatch(
+                    id = item.id,
+                    label = title.ifEmpty { code },
+                    text = item.text,
+                    matchedToken = code,
+                    isCode = true,
+                ),
+            )
+        }
+    }
+    return map
+}
+
+internal fun matchFavoriteTrigger(
+    index: Map<String, List<FavoriteTriggerMatch>>,
+    committedText: String,
+): List<FavoriteTriggerMatch> {
+    if (index.isEmpty() || committedText.isEmpty()) return emptyList()
+    val exact = index[committedText]
+    val lower = committedText.lowercase(java.util.Locale.ROOT)
+    val candidates = if (exact != null || lower == committedText) exact else index[lower]
+    if (candidates == null) return emptyList()
+    return candidates.mapNotNull { hit ->
+        val ok = if (hit.isCode) committedText.equals(hit.matchedToken, ignoreCase = true)
+        else committedText == hit.matchedToken
+        if (!ok || hit.text == committedText) null
+        else if (hit.matchedToken == committedText) hit
+        else hit.copy(matchedToken = committedText)
     }
 }

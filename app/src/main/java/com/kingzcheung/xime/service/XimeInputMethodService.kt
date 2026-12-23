@@ -5386,6 +5386,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         inputText = "",
                         isComposing = false,
                         associationCandidates = emptyList(),
+                        favoriteMatches = emptyList(),
                         isShowingRecentClipboard = presentation.choices.isNotEmpty() || image != null
                     )
                 } else if (candidateState.value.isShowingRecentClipboard) {
@@ -6351,7 +6352,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             val cur = candidateState.value
             if (!canShowClipboardSuggestions(cur.isComposing, cur.pendingEnglishText, inputCommands.hasPendingCommands)) return
             val hasNonClipboardCandidates = !cur.isShowingRecentClipboard &&
-                (cur.candidates.isNotEmpty() || cur.associationCandidates.isNotEmpty())
+                (cur.candidates.isNotEmpty() || cur.associationCandidates.isNotEmpty() || cur.favoriteMatches.isNotEmpty())
             if (hasNonClipboardCandidates) return
             val showCopied = com.kingzcheung.xime.clipboard.clipboardShowsInCandidateBar(this)
             val items = clipboardManager.getRecentItems(30, includeCopied = showCopied)
@@ -6589,6 +6590,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 isShowingRecentClipboard = keepClipboard,
                 associationCandidates = emptyList(),
                 pendingEnglishText = "",
+                favoriteMatches = emptyList(),
                 englishFirstCompletionPending = false,
                 englishCompletionUpdating = false,
                 englishNextWordsPending = false,
@@ -7849,7 +7851,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     internal fun dismissPredictionsForPaste() {
         predictionManager.invalidatePendingPredictions()
         candidateState.value = candidateState.value.copy(
-            associationCandidates = emptyList(), pendingEnglishText = "",
+            associationCandidates = emptyList(), pendingEnglishText = "", favoriteMatches = emptyList(),
         )
     }
 
@@ -7906,6 +7908,15 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         // not reappear after a paste, including rejected/internal-editor pastes.
         if (isPaste) dismissPredictionsForPaste()
         val result = commitTextSilently(text, isPaste, caret = caret)
+        if (result == TextCommitResult.ACCEPTED_HOST) {
+            if (isPaste || isSecretEditor() || editorInputPolicy.directInput) {
+                if (candidateState.value.favoriteMatches.isNotEmpty()) {
+                    candidateState.value = candidateState.value.copy(favoriteMatches = emptyList())
+                }
+            } else {
+                updateFavoriteMatchesAfterCommit(text)
+            }
+        }
         if (result != TextCommitResult.ACCEPTED_HOST || isPaste || !allowPrediction) return result
         if (isSecretEditor() || editorInputPolicy.directInput) return result
         if (!canPredictAfter(text)) {
@@ -8393,6 +8404,39 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      * 焦点在输入法内部编辑器时作用于对应 EditText，否则宿主 InputConnection。
      * 不匹配时不做任何操作（调用方决定降级策略）。需在主线程调用。
      */
+    internal fun updateFavoriteMatchesAfterCommit(delivered: String) {
+        if (applicationContext == null || uiState.value.inputTarget.isInternal) {
+            if (candidateState.value.favoriteMatches.isNotEmpty()) {
+                candidateState.value = candidateState.value.copy(favoriteMatches = emptyList())
+            }
+            return
+        }
+        val matches = com.kingzcheung.xime.clipboard.ClipboardFavoriteStore
+            .getInstance(this)
+            .matchCommitted(delivered)
+        val current = candidateState.value
+        if (matches != current.favoriteMatches) {
+            candidateState.value = current.copy(
+                favoriteMatches = matches,
+                isShowingRecentClipboard = if (matches.isNotEmpty()) false else current.isShowingRecentClipboard,
+            )
+        }
+    }
+
+    internal fun selectFavoriteMatch(match: com.kingzcheung.xime.clipboard.FavoriteTriggerMatch) {
+        predictionManager.invalidatePendingPredictions()
+        val replaced = replaceBeforeCursor(match.matchedToken, match.text)
+        candidateState.value = candidateState.value.copy(
+            favoriteMatches = emptyList(),
+            associationCandidates = emptyList(),
+        )
+        if (replaced) {
+            feedbackManager.playClipboardCommitSound()
+            val after = runCatching { currentInputConnection?.getTextBeforeCursor(25, 0)?.toString() }.getOrNull()
+            if (after != null) predictionManager.replaceCommittedText(after)
+        }
+    }
+
     internal fun replaceBeforeCursor(expected: String, replacement: String): Boolean {
         val target = uiState.value.inputTarget
         if (target.isInternal) {

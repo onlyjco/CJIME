@@ -317,18 +317,18 @@ private fun CustomPhraseTabContent(
                 }
             }
         }
-        // 固定的词：长按候选「固定」「固定在第 N 位」的，和短语填了第几位的。同一份 cyime_pins.txt，在这里能取消。
-        val pins = uiState.pins.filter { pin ->
+        // 固定的词：长按候选「固定」「固定在第 N 位」的，和短语填了第几位的。同短语同位置在不同键位展开出的编码合并一行。
+        val pins = uiState.pinGroups.filter { pin ->
             uiState.searchQuery.isEmpty() || pin.word.contains(uiState.searchQuery) ||
-                pin.code.contains(uiState.searchQuery, ignoreCase = true)
+                pin.codes.any { it.contains(uiState.searchQuery, ignoreCase = true) }
         }
         if (!uiState.isLoading && pins.isNotEmpty()) {
             item(key = "pins_title") { SettingsGroupTitle("固定的词", Modifier.padding(top = 12.dp)) }
-            itemsIndexed(pins, key = { _, pin -> "pin_${pin.code}_${pin.word}" }) { row, pin ->
+            itemsIndexed(pins, key = { _, pin -> "pin_${pin.place}_${pin.codes.joinToString(",")}_${pin.word}" }) { row, pin ->
                 SettingsGroupRow(row, pins.size) {
                     SettingsListRow(com.kingzcheung.xime.settings.PhraseLineBreaks.shown(pin.word),
-                        "编码 ${pin.code} - " + if (pin.place == 0) "排第一" else "第 ${pin.place} 位") {
-                        TextButton(onClick = { viewModel.unpin(pin) }) { Text("取消固定") }
+                        "编码 ${pin.displayCode} - " + if (pin.place == 0) "排第一" else "第 ${pin.place} 位") {
+                        TextButton(onClick = { viewModel.unpinGroup(pin) }) { Text("取消固定") }
                     }
                 }
             }

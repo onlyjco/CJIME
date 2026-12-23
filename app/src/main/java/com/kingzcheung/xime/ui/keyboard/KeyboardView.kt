@@ -2585,6 +2585,7 @@ fun KeyboardView(
                             ?: if (cs.hasActiveEnglishAutoCorrection || cs.glidedWord.isNotEmpty()) 0 else null,
                         autoCorrectHighlightWord = if (cs.hasActiveEnglishAutoCorrection) cs.englishAutoCorrectionWord else null,
                         expandAssociations = cs.pendingEnglishText.isEmpty(),
+                        favoriteMatches = cs.favoriteMatches,
                     )
                 }
             }
@@ -3011,6 +3012,7 @@ fun KeyboardView(
                             if (candidatePageExpanded) viewModel.setCandidatePageExpanded(false)
                         }
                     },
+                    onFavoriteMatchSelect = callbacks.onFavoriteMatchSelect,
                 ),
                 inlineSuggestions = if (barPage is KeyboardPage.Overlay) emptyList<Any>() else inlineSuggestions,
                 showPreeditPreview = preeditEditSession == null,
