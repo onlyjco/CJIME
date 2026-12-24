@@ -29,11 +29,18 @@ internal object KeyLatencyProbe {
     private const val COMPOSED = 6
     private const val DRAWN = 7
 
-    private class Probe(val layout: String, val inflight: Int, val touchUp: Boolean, val touchEvent: Long,
+    private class Probe(val layout: String, val inflight: Int, val queueOwner: String, val touchUp: Boolean, val touchEvent: Long,
         val touchReceived: Long, val touchDown: Long) {
         var phase = FIRED
         var length = 0
         var engineNanos = 0L
+        var lockWaitNanos = 0L
+        var lockCount = 0L
+        var assocWeNanos = -1L
+        var leftCtxWeNanos = -1L
+        var leftCtxHit = -1
+        var optsNanos = -1L
+        var procOnlyNanos = -1L
         // 后台阶段在输入线程上的 CPU 时间和缺页：墙钟远大于 CPU、且有主缺页，说明在等内存换页而不是在算。
         var cpuStart = 0L
         var faultStart = LongArray(2)
@@ -98,12 +105,12 @@ internal object KeyLatencyProbe {
     }
 
     /** 主线程把这次按键交进输入队列。 */
-    fun fired(layoutId: String) {
+    fun fired(layoutId: String, queueOwner: String = "unknown") {
         if (!enabled) return
         val now = System.nanoTime()
         synchronized(lock) {
             if (probes.size >= MAX_INFLIGHT) { probes.removeFirst(); dropped++ }
-            probes.addLast(Probe(layoutId, probes.size, touchUp, touchEvent, touchReceived, touchDown).also { it.t[0] = now })
+            probes.addLast(Probe(layoutId, probes.size, queueOwner, touchUp, touchEvent, touchReceived, touchDown).also { it.t[0] = now })
         }
     }
 
@@ -141,10 +148,38 @@ internal object KeyLatencyProbe {
         longArrayOf(fields[7].toLong(), fields[9].toLong())
     }.getOrNull()
 
+    fun recordAssocWe(nanos: Long) {
+        if (!enabled) return
+        synchronized(lock) { probes.lastOrNull { it.phase == STARTED || it.phase == POSTED }?.assocWeNanos = nanos }
+    }
+
+    fun recordOpts(nanos: Long) {
+        if (!enabled) return
+        synchronized(lock) { probes.lastOrNull { it.phase == STARTED || it.phase == POSTED }?.optsNanos = nanos }
+    }
+
+    fun recordLeftCtx(nanos: Long, hit: Boolean?) {
+        if (!enabled) return
+        synchronized(lock) {
+            probes.lastOrNull { it.phase == STARTED || it.phase == POSTED }?.let {
+                it.leftCtxWeNanos = nanos
+                it.leftCtxHit = when (hit) { true -> 1; false -> 0; null -> -1 }
+            }
+        }
+    }
+
+    fun recordProcOnly(nanos: Long) {
+        if (!enabled) return
+        synchronized(lock) { probes.lastOrNull { it.phase == STARTED || it.phase == POSTED }?.procOnlyNanos = nanos }
+    }
+
     /** 后台把结果投给主线程；同一按键多次投递取最后一次。 */
     fun posted(compositionLength: Int) {
         if (!enabled) return
-        val engine = com.kingzcheung.xime.rime.EngineTimeMeter.current.get()?.get(0) ?: 0L
+        val meter = com.kingzcheung.xime.rime.EngineTimeMeter.current.get()
+        val engine = meter?.get(0) ?: 0L
+        val lockWait = meter?.get(1) ?: 0L
+        val locks = meter?.get(2) ?: 0L
         val now = System.nanoTime()
         val cpu = android.os.Debug.threadCpuTimeNanos()
         val faults = threadFaults()
@@ -154,6 +189,8 @@ internal object KeyLatencyProbe {
             probe.t[2] = now
             probe.length = compositionLength
             probe.engineNanos = engine
+            probe.lockWaitNanos = lockWait
+            probe.lockCount = locks
             // 同一线程开始、结束才有意义；九键等走别的线程时记 -1。
             if (probe.cpuStart > 0 && cpu >= probe.cpuStart) probe.cpuNanos = cpu - probe.cpuStart
             if (faults != null && probe.faultStart[0] >= 0) {
@@ -197,6 +234,11 @@ internal object KeyLatencyProbe {
                     "hold=${us(probe.touchEvent - probe.touchDown)} dispatch=${us(probe.touchReceived - probe.touchEvent)} " +
                     "main=${us(t[0] - probe.touchReceived)} queue=${us(t[1] - t[0])} bg=${us(t[2] - t[1])} " +
                     "engine=${us(probe.engineNanos)} bgcpu=${if (probe.cpuNanos < 0) -1 else us(probe.cpuNanos)} " +
+                    "lockwait=${us(probe.lockWaitNanos)} locks=${probe.lockCount} " +
+                    "assoc=${if (probe.assocWeNanos < 0) -1 else us(probe.assocWeNanos)} " +
+                    "lctx=${if (probe.leftCtxWeNanos < 0) -1 else us(probe.leftCtxWeNanos)} lctxhit=${probe.leftCtxHit} " +
+                    "opts=${if (probe.optsNanos < 0) -1 else us(probe.optsNanos)} " +
+                    "proc=${if (probe.procOnlyNanos < 0) -1 else us(probe.procOnlyNanos)} qown=${probe.queueOwner} " +
                     "minflt=${probe.minorFaults} majflt=${probe.majorFaults} " +
                     "handoff=${us(t[3] - t[2])} apply=${us(t[4] - t[3])} " +
                     "vsyncwait=${us(frameStart - t[4])} recompose=${us(t[5] - frameStart)} " +

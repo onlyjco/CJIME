@@ -2611,7 +2611,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             key.length == 1 && key[0].isDigit() -> "digit"
             else -> "key"
         }
-        if (latencyKind == "letter" && hardwareEvent == null) KeyLatencyProbe.fired(service.uiState.value.inputProfile.layout.id)
+        if (latencyKind == "letter" && hardwareEvent == null) {
+            KeyLatencyProbe.fired(service.uiState.value.inputProfile.layout.id, service.inputCommands.activeKind)
+        }
         val fromGlide = inGlideSubmission
         val inputContext = InputCommandOwner.requireOwner().context()
         val commandContext = if (submittingGlide) inputContext + glideBatch.asContextElement(true) else inputContext
@@ -2914,9 +2916,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             }
             val priorCandidates = service.candidateState.value
             val emailSuffixesShown = EmailSuffixes.isSuggestionList(priorCandidates.associationCandidates)
-            // Keep the old frame until the first double-pinyin result can replace it in one UI update.
+            // Keep the old frame until the first pinyin/double-pinyin result can replace it in one UI update.
             val deferAssociationClear = hardwareEvent == null && !isShifted && !mergedKey && !service.uiState.value.isAsciiMode &&
-                service.uiState.value.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN &&
+                service.uiState.value.inputProfile.scheme in setOf(
+                    com.kingzcheung.xime.settings.InputScheme.PINYIN,
+                    com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN,
+                ) &&
                 key.length == 1 && key[0] in 'a'..'z' && !priorCandidates.isComposing && priorCandidates.inputText.isEmpty() &&
                 priorCandidates.associationCandidates.isNotEmpty() && !emailSuffixesShown &&
                 !priorCandidates.isShowingRecentClipboard && !priorCandidates.isDigitPhraseList
@@ -2928,10 +2933,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 // isPending would let a previous commit post a prediction after this key.
                 service.predictionManager.invalidatePendingPredictions()
                 if (!deferAssociationClear && (hadPendingPrediction || service.candidateState.value.associationCandidates.isNotEmpty())) {
+                    val assocT0 = if (KeyLatencyProbe.enabled) System.nanoTime() else 0L
                     withEditor {
                         service.predictionManager.invalidatePendingPredictions()
                         service.candidateState.value = service.candidateState.value.copy(associationCandidates = emptyList())
                     }
+                    if (assocT0 != 0L) KeyLatencyProbe.recordAssocWe(System.nanoTime() - assocT0)
                 }
             }
             // Literal English input has no decoder work and must not wait for its lock.
@@ -2957,7 +2964,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // 设置页的候选开关（中英混输、繁体输出、时间日期、表情、符号名、希腊字母、生僻字）：设置一变已由
             // XimeInputMethodService 的设置监听立刻写进引擎；Rime 选项随会话重建而清零，按键前再补一次。
             // 只在变了时写，免得每键触发选项通知；九键数字键也走这里。
-            if (key.length == 1 && key[0].isLetterOrDigit()) service.sessionController.applyCandidateOptions()
+            if (key.length == 1 && key[0].isLetterOrDigit()) {
+                val optsT0 = if (KeyLatencyProbe.enabled) System.nanoTime() else 0L
+                service.sessionController.applyCandidateOptions()
+                if (optsT0 != 0L) KeyLatencyProbe.recordOpts(System.nanoTime() - optsT0)
+            }
             if (schemeCode != null) {
                 // 第三方方案的符号编码键（#87）：先交给 Rime；方案没处理再按空闲时的标点规则上屏。
                 val result = service.rimeEngine.processQueuedKeyAndGetResult(schemeCode[0].code, 0)
@@ -3821,10 +3832,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             }
                             // 26 键/双拼/14 键中文起新输入时传入光标前最多 16 字，让整句词组模型重排参考前文语境。
                             if (preInput.isEmpty() && isChinese && !state.isAsciiMode && !isT9Schema(state.currentSchemaId)) {
+                                val lctxT0 = if (KeyLatencyProbe.enabled) System.nanoTime() else 0L
+                                var lctxHit: Boolean? = null
                                 val leftCtx = withEditor {
                                     if (service.isSecretEditor()) null
-                                    else runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
+                                    else runCatching {
+                                        val read = service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString()
+                                        if (lctxT0 != 0L) lctxHit = TrackedInputConnection.consumeLastBeforeCursorHit()
+                                        read
+                                    }.getOrNull()
                                 }
+                                if (lctxT0 != 0L) KeyLatencyProbe.recordLeftCtx(System.nanoTime() - lctxT0, lctxHit)
                                 service.rimeEngine.setLeftContext(leftCtx)
                             }
                             // 在 process_key 之前按当前引擎输入同步逐键落点证据，确保本次构造候选菜单立即可见。
@@ -3840,8 +3858,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             } else {
                                 clearTapSpatial()
                             }
+                            val procT0 = if (KeyLatencyProbe.enabled) System.nanoTime() else 0L
                             val result = if (capitalsInRime || wordsSentenceCap) service.rimeEngine.processQueuedKeyAndGetResult(char.uppercase()[0].code, 0)
                                 else service.rimeEngine.processQueuedKeyAndGetResult(keyCode, mask)
+                            if (procT0 != 0L) KeyLatencyProbe.recordProcOnly(System.nanoTime() - procT0)
                             // 按 Rime 返回的真实 raw input 对齐/裁剪缓冲，防止拒键、自动提交或串改写造成错位。
                             if (tapSpatialEligible) {
                                 service.rimeEngine.setTapSpatial(tapSpatialBuffer.reconcile(result.inputText))

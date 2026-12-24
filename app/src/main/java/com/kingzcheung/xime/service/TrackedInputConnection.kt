@@ -23,7 +23,11 @@ internal class TrackedInputConnection(internal val base: InputConnection) : Inpu
 
     override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
         if (flags != 0 || n < 0) return super.getTextBeforeCursor(n, flags)
-        memory.textBefore(n)?.let { return it }
+        memory.textBefore(n)?.let {
+            if (KeyLatencyProbe.enabled) lastBeforeCursorHit.set(true)
+            return it
+        }
+        if (KeyLatencyProbe.enabled) lastBeforeCursorHit.set(false)
         // 多要一点，后面要得更长（联想 25 字、九键 16 字）时也能直接回答；给调用方的仍是它要的长度。
         val requested = maxOf(n, EditorTextMemory.CAPACITY)
         val read = super.getTextBeforeCursor(requested, flags)
@@ -117,6 +121,9 @@ internal class TrackedInputConnection(internal val base: InputConnection) : Inpu
 
     companion object {
         private val raw = ThreadLocal<Boolean>()
+        private val lastBeforeCursorHit = ThreadLocal<Boolean?>()
+
+        fun consumeLastBeforeCursorHit(): Boolean? = lastBeforeCursorHit.get().also { lastBeforeCursorHit.remove() }
 
         /** 本线程正在 [withRawConnection] 里：currentInputConnection 应给宿主的原连接。 */
         val wantsRaw: Boolean get() = raw.get() == true

@@ -103,6 +103,10 @@ internal class EditorInputPreparation(private val service: XimeInputMethodServic
                 service.keyboardViewModel.synchronizeInputSession(service.uiState.value.inputSessionId,
                     service.uiState.value.t9ResetSignal, ascii, target)
                 policy.completePreparation(ascii, target)
+                // 趁键盘刚弹出预热光标前文字缓存，避免首键同步跨进程等待宿主。
+                if (!ascii && !service.isSecretEditor() && !service.uiState.value.inputTarget.isInternal && !TerminalEditor.active) {
+                    runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0) }
+                }
                 if (refreshName) service.sessionController.updateSchemaName()
                 else service.sessionController.refreshSchemaSwitches()
                 if (missingHandwriting) android.widget.Toast.makeText(service, "请先下载手写模型", android.widget.Toast.LENGTH_LONG).show()

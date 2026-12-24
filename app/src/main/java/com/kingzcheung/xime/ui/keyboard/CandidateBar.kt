@@ -481,6 +481,12 @@ fun CandidateBar(
     val commentFontFamily = AppFonts.commentFontFamily
 
     val density = LocalDensity.current
+    val fontFamilyResolver = androidx.compose.ui.platform.LocalFontFamilyResolver.current
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+    // 上提到 CandidateBar，避免空闲与中文候选切换时每词清空重建宽度缓存。
+    val candidateWidths = remember(density, fontFamilyResolver, layoutDirection) {
+        candidateTextWidths(density, fontFamilyResolver, layoutDirection)
+    }
     val textMeasurer = rememberTextMeasurer()
     val itemPaddingPx = with(density) { 8.dp.toPx() }
     val spacingPx = with(density) { 4.dp.toPx() }
@@ -1018,6 +1024,7 @@ fun CandidateBar(
                     onNearEnd = callbacks.onCandidateStripNearEnd,
                     scrollKey = (state as? CandidateBarState.ChineseCandidates)?.let { it.inputText to it.candidates.firstOrNull() },
                     itemPadding = candidateItemPadding,
+                    cachedTextWidths = candidateWidths,
                 )
             } else if (state !is CandidateBarState.Idle) BoxWithConstraints(Modifier.weight(1f)) {
                 val showComments = candidateCommentsVisible(maxWidth.value, density.fontScale,
@@ -3540,6 +3547,7 @@ internal fun FixedCandidateStrip(
      * 不算的话每画一次少报一个，下一组少给一个，一路缩到只剩一个（用户 11-19：开「拼音显示英文」只剩一个候选）。
      */
     glossEdgeCounts: Boolean = false,
+    cachedTextWidths: CandidateTextWidths? = null,
 ) {
     val measurer = rememberTextMeasurer()
     var stripOriginX by remember { mutableStateOf(Float.NaN) }
@@ -3547,9 +3555,10 @@ internal fun FixedCandidateStrip(
     // 排窗口只要宽度：只算固有宽度、跨按键记着（见 CandidateTextWidths）；两行排版仍用 measurer。
     val fontFamilyResolver = androidx.compose.ui.platform.LocalFontFamilyResolver.current
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
-    val textWidths = remember(density, fontFamilyResolver, layoutDirection) {
-        candidateTextWidths(density, fontFamilyResolver, layoutDirection)
+    val localTextWidths = remember(density, fontFamilyResolver, layoutDirection) {
+        if (cachedTextWidths != null) null else candidateTextWidths(density, fontFamilyResolver, layoutDirection)
     }
+    val textWidths = cachedTextWidths ?: localTextWidths!!
     val inheritedTextStyle = LocalTextStyle.current
     val commentsAllowed = rememberCandidateCommentsAllowed().let { commentMode ?: it }
     // 选中底色由整条统一画，且坐标严格保存在条内局部坐标系（localBoundingBoxOf），

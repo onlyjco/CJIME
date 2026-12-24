@@ -257,7 +257,11 @@ class RimeEngine {
             val outermost = rimeLock.holdCount == 1
             rimeLock.unlock()
             val heldNanos = System.nanoTime() - acquired
-            if (outermost) EngineTimeMeter.add(heldNanos)
+            if (outermost) {
+                EngineTimeMeter.add(heldNanos)
+                EngineTimeMeter.addLockWait(acquired - requested)
+                EngineTimeMeter.incLocks()
+            }
             val waitMs = (acquired - requested) / 1_000_000
             val heldMs = heldNanos / 1_000_000
             if (waitMs >= 100 || heldMs >= 100) {
@@ -1483,10 +1487,16 @@ class RimeEngine {
         val names = tryLocked(emptyList<String>()) {
             val dicts = listOfNotNull(getSchemaDictionary(schemaId)) + getSchemaPacks(schemaId)
             val prism = getSchemaString(schemaId, "translator/prism") ?: schemaId
-            // 词组模型只给配了 t9/ngram_model 的方案（九键、14 键、注音）；26 键全拼不读它，不再每次弹键盘把一两百 MB 读回内存。
+            // 词组模型只给配了 t9/ngram_model 的方案（rime_ice、九键、14 键、注音等）。
             usesModel = !getSchemaString(schemaId, "t9/ngram_model").isNullOrEmpty()
-            // Most valuable first: every key reads the syllable prism and the main table.
-            listOf("$prism.prism.bin") + dicts.map { "$it.table.bin" }
+            val companionDicts = listOfNotNull(
+                getSchemaString(schemaId, "melt_eng/dictionary"),
+                getSchemaString(schemaId, "cn_en/dictionary"),
+            )
+            // Most valuable first: every key reads the syllable prism and the main table, then companion English/mixed tables.
+            (listOf("$prism.prism.bin") + dicts.map { "$it.table.bin" } +
+                companionDicts.flatMap { listOf("$it.prism.bin", "$it.table.bin") })
+                .distinct()
         }
         val files = names.mapNotNull { name ->
             listOf(userDataDir, sharedDataDir).filter { it.isNotEmpty() }

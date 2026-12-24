@@ -13,6 +13,8 @@ data class InputCommandSample(val kind: String, val waitMillis: Long, val execut
 object EngineTimeMeter {
     internal val current = ThreadLocal<LongArray?>()
     fun add(nanos: Long) { current.get()?.let { it[0] += nanos } }
+    fun addLockWait(nanos: Long) { current.get()?.let { it[1] += nanos } }
+    fun incLocks() { current.get()?.let { it[2] += 1L } }
 }
 
 /** One FIFO for a complete input action, including its suspended editor delivery and cleanup. */
@@ -34,11 +36,16 @@ class InputCommandQueue(
     val hasPendingCommands: Boolean get() = pending.get() != 0
     /** 队列中还有尚未轮到执行的后续命令（不含正在执行的当前命令）。 */
     val hasQueuedCommands: Boolean get() = pending.get() > active.get()
+    /** 当前正在执行的命令类别（仅诊断采样读取）。 */
+    @Volatile var activeKind: String = "idle"
+        private set
 
     private suspend fun <T> measured(enqueued: Long, kind: String, meter: LongArray, block: suspend () -> T): T {
         val started = nanoTime()
+        activeKind = kind
         try { return block() }
         finally {
+            activeKind = "idle"
             // Diagnostics must never stop input or contain the key/text being processed.
             val wait = (started - enqueued) / 1_000_000
             val execution = (nanoTime() - started) / 1_000_000
@@ -69,7 +76,7 @@ class InputCommandQueue(
         onSubmit()
         val turn = CompletableDeferred<Unit>()
         val enqueued = nanoTime()
-        val meter = LongArray(1)
+        val meter = LongArray(4)
         val job = scope.launch(context + current.asContextElement(this) + EngineTimeMeter.current.asContextElement(meter)) {
             turn.await()
             try { measured(enqueued, kind, meter) { block() } }
@@ -89,7 +96,7 @@ class InputCommandQueue(
         val caller = currentCoroutineContext().minusKey(Job).minusKey(ContinuationInterceptor)
         val turn = CompletableDeferred<Unit>()
         val enqueued = nanoTime()
-        val meter = LongArray(1)
+        val meter = LongArray(4)
         val result = scope.async(caller + current.asContextElement(this) + EngineTimeMeter.current.asContextElement(meter)) {
             turn.await(); measured(enqueued, kind, meter, block)
         }

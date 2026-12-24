@@ -454,7 +454,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     @Volatile private var keyProcessingThread: Thread? = null
     private var inputStallWatchdog: InputStallWatchdog? = null
     internal val keyProcessingDispatcher = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-        Thread(r, "key-process").also { it.isDaemon = true; keyProcessingThread = it }
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
+            r.run()
+        }, "key-process").also { it.isDaemon = true; keyProcessingThread = it }
     }.asCoroutineDispatcher()
     
     private val inputLatencyWindow = InputLatencyWindow()
@@ -1595,6 +1598,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY,
                 com.kingzcheung.xime.settings.CustomAuxCodeManager.PREF_KEY -> {
                     com.kingzcheung.xime.rime.AuxCodeComments.prepare(this@XimeInputMethodService)
+                    sessionController.markCandidateOptionsDirty()
                     inputCommands.submit {
                         if (sessionController.applyCandidateOptions(persist = true)) withContext(Dispatchers.Main) { updateUI() }
                     }

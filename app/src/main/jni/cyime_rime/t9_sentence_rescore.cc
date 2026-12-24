@@ -1193,23 +1193,42 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         kept_start = ngram_sentence_start;
         kept_personal_gen = personal_gen;
       }
-      // Scores after a context are not kept by prefix (the kept states assume no history).
-      const bool keep = wholes.empty() && !with_context;
+      // 带前文语境时另建一份按 (ctx_prev2, ctx_prev1) 隔离的前缀 DP 缓存，避免每句重复计算且不串用无前文状态。
+      thread_local std::unordered_map<string, vector<State>> kept_ctx;
+      thread_local uint64_t kept_ctx_model_id = 0;
+      thread_local bool kept_ctx_start = false;
+      thread_local uint64_t kept_ctx_personal_gen = 0;
+      thread_local int32_t kept_ctx_prev2 = ::T9NgramModel::kUnseen;
+      thread_local int32_t kept_ctx_prev1 = ::T9NgramModel::kUnseen;
+      if (with_context && (kept_ctx_model_id != cur_model_id || kept_ctx_start != ngram_sentence_start ||
+          kept_ctx_personal_gen != personal_gen || kept_ctx_prev2 != ctx_prev2 ||
+          kept_ctx_prev1 != ctx_prev1 || kept_ctx.size() > 2048)) {
+        kept_ctx.clear();
+        kept_ctx_model_id = cur_model_id;
+        kept_ctx_start = ngram_sentence_start;
+        kept_ctx_personal_gen = personal_gen;
+        kept_ctx_prev2 = ctx_prev2;
+        kept_ctx_prev1 = ctx_prev1;
+      }
+      auto& active_kept = with_context ? kept_ctx : kept;
+      const bool keep = wholes.empty();
       vector<vector<State>> states(n + 1);
       states[0].push_back(with_context ? State{0, ctx_prev2, ctx_prev1, true} : State{0, root, root, false});
       size_t first = 1;
       string prefix;
       for (; keep && first <= n; ++first) {
         prefix.assign(text, 0, at[first]);
-        const auto known = kept.find(prefix);
-        if (known == kept.end()) break;
+        const auto known = active_kept.find(prefix);
+        if (known == active_kept.end()) break;
         states[first] = known->second;
       }
+      string sub;
+      sub.reserve(32);
       for (size_t end = first; end <= n; ++end) {
         auto& here = states[end];
         for (size_t start = end > 8 ? end - 8 : 0; start < end; ++start) {
           if (states[start].empty()) continue;
-          const string sub = text.substr(at[start], at[end] - at[start]);
+          sub.assign(text, at[start], at[end] - at[start]);
           const int32_t id = word_id(sub);
           const auto whole = id == ::T9NgramModel::kUnseen
               ? std::find_if(wholes.begin(), wholes.end(), [&](const Whole& w) { return w.start == start && w.end == end; })
@@ -1240,7 +1259,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         }
         if (keep) {
           prefix.assign(text, 0, at[end]);
-          kept.emplace(prefix, here);
+          active_kept.emplace(prefix, here);
         }
       }
       double total = -std::numeric_limits<double>::infinity();

@@ -66,8 +66,19 @@ local function match_encoded_prefix(word, code, mode)
     return false
 end
 
-local cache = { key = nil, words = {} }
-local freq_cache = { key = nil, counts = {}, order = {} }
+local cache = { key = nil, words = {}, checked_at = -1, rev = nil }
+local freq_cache = { key = nil, counts = {}, order = {}, checked_at = -1, rev = nil }
+local current_rev = ""
+
+local function cache_fresh(c)
+    local now = (os and os.time and os.time()) or 0
+    return c.rev == current_rev and c.checked_at >= 0 and now >= c.checked_at and (now - c.checked_at) < 2
+end
+
+local function mark_checked(c)
+    c.rev = current_rev
+    c.checked_at = (os and os.time and os.time()) or 0
+end
 
 local function read_all(path)
     local f = io.open(path, "r")
@@ -78,10 +89,12 @@ local function read_all(path)
 end
 
 local function load_words()
+    if cache_fresh(cache) then return cache.words end
     local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
     if not dir then return {} end
     -- 全量内容对比缓存：文件上限 2000 词（~16KB），原地改大小写（如 gemini -> Gemini）字节数和末尾不变时也能可靠重载。
     local raw = read_all(dir .. FILE)
+    mark_checked(cache)
     if not raw then
         cache.key, cache.words = nil, {}
         return cache.words
@@ -97,13 +110,15 @@ local function load_words()
     return cache.words
 end
 
-local demoted_cache = { key = nil, words = {} }
+local demoted_cache = { key = nil, words = {}, checked_at = -1, rev = nil }
 
--- Lowercase words the user pushed back; re-read whenever the file content changes.
+-- Lowercase words the user pushed back; re-read on _cyime_en_mem_rev bump or every 2s.
 local function load_demoted()
+    if cache_fresh(demoted_cache) then return demoted_cache.words end
     local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
     if not dir then return {} end
     local raw = read_all(dir .. DEMOTED_FILE)
+    mark_checked(demoted_cache)
     if not raw then
         demoted_cache.key, demoted_cache.words = nil, {}
         return demoted_cache.words
@@ -140,6 +155,7 @@ local function undemote(word)
         os.remove(dir .. DEMOTED_FILE)
         os.rename(tmp, dir .. DEMOTED_FILE)
     end
+    demoted_cache.checked_at = -1
 end
 
 -- Typed capitals, or an English first candidate, mean English is wanted: the word may lead. Otherwise the first
@@ -160,6 +176,7 @@ local function remember(word)
         if f then
             f:write(word, "\n")
             f:close()
+            cache.checked_at = -1
         end
         return
     end
@@ -179,12 +196,15 @@ local function remember(word)
     if not os.rename(tmp, dir .. FILE) then
         os.remove(tmp)
     end
+    cache.checked_at = -1
 end
 
 local function load_freq()
+    if cache_fresh(freq_cache) then return freq_cache.counts end
     local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
     if not dir then return freq_cache.counts end
     local raw = read_all(dir .. FREQ_FILE)
+    mark_checked(freq_cache)
     if not raw then
         freq_cache.key, freq_cache.counts, freq_cache.order = nil, {}, {}
         return freq_cache.counts
@@ -235,6 +255,7 @@ local function bump_freq(word)
         os.remove(tmp)
     end
     freq_cache.key = nil
+    freq_cache.checked_at = -1
     return next_count
 end
 
@@ -558,6 +579,8 @@ end
 -- Pushed-back dictionary English words (lowercase input only) wait until four other candidates have gone out; when
 -- the input itself is such a word (mean), its English completions (means, meaning) wait too, or one of them led.
 local function cyime_en_memory(input, env)
+    local ctx = env.engine and env.engine.context
+    current_rev = (ctx and ctx.get_property and ctx:get_property("_cyime_en_mem_rev")) or ""
     local schema_id = env.engine.schema and env.engine.schema.schema_id
     local mode = schema_mode(schema_id)
     local code = env.engine.context.input

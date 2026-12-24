@@ -882,9 +882,9 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             name = "full_shape", states = listOf("半角", "全角"), currentIndex = if (fullPunctuation) 1 else 0)
     }
 
-    /** 在引擎线程上刷新菜单栏方案开关状态。 */
+    /** 在引擎线程队列里刷新菜单栏方案开关状态（与按键串行，避免插队）。 */
     internal fun refreshSchemaSwitches() {
-        service.serviceScope.launch(service.keyProcessingDispatcher) {
+        service.keyRouter.postRimeJob(kind = "switches") {
             val schemaId = service.rimeEngine.getCurrentSchema()
             val switches = loadSchemaSwitches(schemaId)
             withContext(Dispatchers.Main) {
@@ -918,6 +918,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 service.schemaController.switchInputMethod()
             } else if (sw.name.isNotEmpty()) {
                 val newValue = !service.rimeEngine.getOption(sw.name)
+                if (sw.name in SETTING_SWITCHES) markCandidateOptionsDirty()
                 service.rimeEngine.setOption(sw.name, newValue)
                 persistSchemaOption(sw.name, newValue)
                 service.updateUI()
@@ -967,11 +968,27 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
      * [persist] 时把方案开关 traditionalization、emoji 同步进 user.yaml：librime 自己重建会话时按
      * switcher/save_options 从那里恢复，旧值不能再盖过设置。按键路径不写文件。
      */
+    @Volatile private var candidateOptionsDirty = true
+    @Volatile private var lastAppliedSessionGen = -1L
+    @Volatile private var lastAppliedScheme: InputScheme? = null
+    @Volatile private var lastAppliedSchemaId: String = ""
+
+    internal fun markCandidateOptionsDirty() {
+        candidateOptionsDirty = true
+    }
+
     internal fun applyCandidateOptions(
         scheme: InputScheme = service.uiState.value.inputProfile.scheme,
         persist: Boolean = false,
     ): Boolean {
         if (!RimeEngine.isInitialized()) return false
+        val sessionGen = service.rimeEngine.currentSessionGeneration()
+        val currentSchemaId = service.uiState.value.currentSchemaId
+        if (!persist && !candidateOptionsDirty &&
+            sessionGen == lastAppliedSessionGen &&
+            scheme == lastAppliedScheme &&
+            currentSchemaId == lastAppliedSchemaId
+        ) return false
         val prefs = SettingsPreferences.getPrefsPublic(service)
         val traditional = prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false)
         // 繁体输出时学词、减学习按简体对词条（#698）。仅对词库是简体、靠 traditionalization 显示繁体的中文方案生效。
@@ -1034,6 +1051,10 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             }
         }
         if (syncDirectAuxTable()) changed = true
+        candidateOptionsDirty = false
+        lastAppliedSessionGen = sessionGen
+        lastAppliedScheme = scheme
+        lastAppliedSchemaId = currentSchemaId
         return changed
     }
 
