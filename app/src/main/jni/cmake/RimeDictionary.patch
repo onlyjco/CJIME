@@ -3265,6 +3265,85 @@ index 9da80fa9..4c8a84a8 100644
  }
  
  void Memory::OnDeleteEntry(Context* ctx) {
+diff --git a/src/rime/gear/opencc.cc b/src/rime/gear/opencc.cc
+index 4b088ed0..013638a6 100644
+--- a/src/rime/gear/opencc.cc
++++ b/src/rime/gear/opencc.cc
+@@ -99,6 +99,58 @@ bool Opencc::ConvertWord(const string& text, vector<string>* forms) {
+   return forms->size() > 0;
+ }
+ 
++bool Opencc::ConvertWordOrText(const string& text,
++                               vector<string>* forms,
++                               string* simplified) {
++  Initialize();
++  if (converter_ == nullptr) {
++    return false;
++  }
++  const list<opencc::ConversionPtr> conversions =
++      converter_->GetConversionChain()->GetConversions();
++  if (conversions.size() == 1) {
++    opencc::DictPtr dict = conversions.front()->GetDict();
++    if (dict == nullptr) {
++      return false;
++    }
++    opencc::Optional<const opencc::DictEntry*> item = dict->Match(text);
++    if (!item.IsNull()) {
++      set<string> word_set;
++      forms->clear();
++      for (const auto& converted_word : item.Get()->Values()) {
++        if (word_set.insert(converted_word).second) {
++          forms->push_back(converted_word);
++        }
++      }
++      return !forms->empty();
++    }
++    string buffer;
++    buffer.reserve(text.size());
++    for (const char* wstr = text.c_str(); *wstr != '\0';) {
++      opencc::Optional<const opencc::DictEntry*> matched =
++          dict->MatchPrefix(wstr);
++      size_t matched_length;
++      if (matched.IsNull()) {
++        matched_length = opencc::UTF8Util::NextCharLength(wstr);
++        buffer.append(wstr, matched_length);
++      } else {
++        matched_length = matched.Get()->KeyLength();
++        buffer.append(matched.Get()->GetDefault());
++      }
++      wstr += matched_length;
++    }
++    if (buffer != text) {
++      *simplified = std::move(buffer);
++      return true;
++    }
++    return false;
++  }
++  if (ConvertWord(text, forms)) {
++    return true;
++  }
++  return ConvertText(text, simplified);
++}
++
+ bool Opencc::RandomConvertText(const string& text, string* simplified) {
+   Initialize();
+   if (dict_ == nullptr)
+diff --git a/src/rime/gear/opencc.h b/src/rime/gear/opencc.h
+index 0f4e0893..ad57e70c 100644
+--- a/src/rime/gear/opencc.h
++++ b/src/rime/gear/opencc.h
+@@ -22,6 +22,11 @@ class RIME_DLL Opencc {
+   virtual ~Opencc() = default;
+ 
+   virtual bool ConvertWord(const string& text, vector<string>* forms);
++  // Single-pass lookup for Simplifier: fills `forms` on exact dictionary match,
++  // or `simplified` on a single-dict fallback conversion without running ConvertText twice.
++  virtual bool ConvertWordOrText(const string& text,
++                                 vector<string>* forms,
++                                 string* simplified);
+   virtual bool RandomConvertText(const string& text, string* simplified);
+   virtual bool ConvertText(const string& text, string* simplified);
+ 
 diff --git a/src/rime/gear/poet.cc b/src/rime/gear/poet.cc
 index dc647cd3..013aaddb 100644
 --- a/src/rime/gear/poet.cc
@@ -6734,6 +6813,40 @@ index 09748afa..f5a659ca 100644
      return kNoop;
    }
    if (key_event.ctrl() || key_event.alt() || key_event.super() ||
+diff --git a/src/rime/gear/simplifier.cc b/src/rime/gear/simplifier.cc
+index a2161c6d..1d81e7d1 100644
+--- a/src/rime/gear/simplifier.cc
++++ b/src/rime/gear/simplifier.cc
+@@ -136,19 +136,18 @@ bool Simplifier::Convert(const an<Candidate>& original,
+     }
+   } else {  //! random_
+     vector<string> forms;
+-    success = opencc_->ConvertWord(original->text(), &forms);
++    string simplified;
++    success = opencc_->ConvertWordOrText(original->text(), &forms, &simplified);
+     if (success) {
+-      for (size_t i = 0; i < forms.size(); ++i) {
+-        if (forms[i] == original->text()) {
+-          result->push_back(original);
+-        } else {
+-          PushBack(original, result, forms[i]);
++      if (!forms.empty()) {
++        for (size_t i = 0; i < forms.size(); ++i) {
++          if (forms[i] == original->text()) {
++            result->push_back(original);
++          } else {
++            PushBack(original, result, forms[i]);
++          }
+         }
+-      }
+-    } else {
+-      string simplified;
+-      success = opencc_->ConvertText(original->text(), &simplified);
+-      if (success) {
++      } else {
+         PushBack(original, result, simplified);
+       }
+     }
 diff --git a/src/rime/gear/table_translator.cc b/src/rime/gear/table_translator.cc
 index 67bc2292..e917a348 100644
 --- a/src/rime/gear/table_translator.cc
@@ -6785,7 +6898,7 @@ index 7fc0f272..0ec06237 100644
    if (user_dict_disabling_patterns_.empty())
      return false;
 diff --git a/src/rime/gear/translator_commons.h b/src/rime/gear/translator_commons.h
-index 6217e5a7..69ad04d0 100644
+index 6217e5a7..b7f5b7e7 100644
 --- a/src/rime/gear/translator_commons.h
 +++ b/src/rime/gear/translator_commons.h
 @@ -54,6 +54,19 @@ class PhraseSyllabifier {
@@ -6808,7 +6921,11 @@ index 6217e5a7..69ad04d0 100644
  };
  
  //
-@@ -78,6 +91,16 @@ class Phrase : public Candidate {
+@@ -75,9 +88,21 @@ class Phrase : public Candidate {
+   void set_preedit(const string& preedit) { entry_->preedit = preedit; }
+   void set_syllabifier(an<PhraseSyllabifier> syllabifier) {
+     syllabifier_ = syllabifier;
++    correction_marks_cached_ = false;
    }
    double weight() const { return entry_->weight; }
    void set_weight(double weight) { entry_->weight = weight; }
@@ -6819,18 +6936,23 @@ index 6217e5a7..69ad04d0 100644
 +    entry_->quality_len = (std::max)(entry_->quality_len + extra_len,
 +                                     static_cast<double>(new_end - start()));
 +    entry_->weight = new_weight;
++    correction_marks_cached_ = false;
 +    set_end(new_end);
 +    set_quality(new_quality);
 +  }
    Code& code() const { return entry_->code; }
    const DictEntry& entry() const { return *entry_; }
    const Language* language() const { return language_; }
-@@ -102,6 +125,18 @@ class Phrase : public Candidate {
+@@ -102,11 +127,29 @@ class Phrase : public Candidate {
    Spans spans() {
      return syllabifier_ ? syllabifier_->Syllabify(this) : Spans();
    }
 +  string correction_marks() {
-+    return syllabifier_ ? syllabifier_->CorrectionMarks(this) : string();
++    if (!correction_marks_cached_) {
++      correction_marks_ = syllabifier_ ? syllabifier_->CorrectionMarks(this) : string();
++      correction_marks_cached_ = true;
++    }
++    return correction_marks_;
 +  }
 +  string display_correction_marks() {
 +    return syllabifier_ ? syllabifier_->DisplayCorrectionMarks(this) : string();
@@ -6844,7 +6966,14 @@ index 6217e5a7..69ad04d0 100644
  
   protected:
    const Language* language_;
-@@ -140,9 +175,13 @@ class Sentence : public Phrase {
+   an<DictEntry> entry_;
+   an<PhraseSyllabifier> syllabifier_;
++  mutable bool correction_marks_cached_ = false;
++  mutable string correction_marks_;
+ };
+ 
+ //
+@@ -140,9 +183,13 @@ class Sentence : public Phrase {
  
  struct Ticket;
  
@@ -6858,7 +6987,7 @@ index 6217e5a7..69ad04d0 100644
    bool IsUserDictDisabledFor(const string& input) const;
  
    const string& delimiters() const { return delimiters_; }
-@@ -170,6 +209,7 @@ class TranslatorOptions {
+@@ -170,6 +217,7 @@ class TranslatorOptions {
    const hash_set<string>& blacklist() { return blacklist_; }
  
   protected:

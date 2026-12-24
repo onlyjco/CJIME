@@ -412,10 +412,24 @@ val prepareChineseDictionaries by tasks.registering {
             .replace(unicodeNext, "if code < 0x1000 or (code >= 0x1f00 and code <= 0x1faf) then"))
         val corrector = File(root, "lua/corrector.lua")
         val source = corrector.readText()
+        val correctorFuncHeader = "function M.func(input, env)\n    for cand in input:iter() do"
         val commentGate = "if env.keep_comment then"
-        check(source.split(commentGate).size == 2) { "Upstream corrector comment gate changed" }
-        corrector.writeText(source.replace(commentGate,
-            "if env.keep_comment or env.engine.context:get_option(\"_cyime_candidate_comments\") then"))
+        val styleCorrect = "cand:get_genuine().comment = string.gsub(M.style, \"{comment}\", c.comment)"
+        val styleKeep = "cand:get_genuine().comment = string.gsub(M.style, \"{comment}\", pinyin)"
+        check(source.split(correctorFuncHeader).size == 2 && source.split(commentGate).size == 2 &&
+            source.split(styleCorrect).size == 2 && source.split(styleKeep).size == 2) {
+            "Upstream corrector comment gate changed"
+        }
+        corrector.writeText(source
+            .replace(correctorFuncHeader, """
+                function M.func(input, env)
+                    local keep_comment = env.keep_comment or env.engine.context:get_option("_cyime_candidate_comments")
+                    local identity_style = M.style == "{comment}"
+                    for cand in input:iter() do
+            """.trimIndent())
+            .replace(styleCorrect, "cand:get_genuine().comment = identity_style and c.comment or string.gsub(M.style, \"{comment}\", c.comment)")
+            .replace(commentGate, "if keep_comment then")
+            .replace(styleKeep, "cand:get_genuine().comment = identity_style and pinyin or string.gsub(M.style, \"{comment}\", pinyin)"))
         // 按键延迟（11-26）：这三个上游滤镜平常打拼音时原样放行每个候选，却要每个候选进一趟 Lua。
         // 加上 tags_match：用不上时 Rime 整个跳过滤镜（条件就是各自函数里「原样放行」的那个判断，候选不变）。
         fun gateLuaFilter(name: String, tail: String, gated: String) {
@@ -446,9 +460,37 @@ val prepareChineseDictionaries by tasks.registering {
 
             return M
         """.trimIndent())
-        // CyIME：让 search.lua 支持 14 键与自建合并键布局的大写代表键模糊辅助码（点按模糊筛、左右滑精准筛）。
+        // CyIME：pin_cand_filter 仅配置少量短码（如 d/m/hm），长输入且未以这些键开头时跳过协程与全量候选遍历。
+        val pinCandLua = File(root, "lua/pin_cand_filter.lua")
+        val pinCandSrc = pinCandLua.readText()
+        val pinCandTail = "return M"
+        check(pinCandSrc.contains("function M.func(input, env)") && pinCandSrc.contains(pinCandTail)) {
+            "Upstream pin_cand_filter changed"
+        }
+        val pinCandIdx = pinCandSrc.lastIndexOf(pinCandTail)
+        pinCandLua.writeText(
+            pinCandSrc.substring(0, pinCandIdx) + """
+                function M.tags_match(seg, env)
+                    if env.pin_cands == nil or next(env.pin_cands) == nil then return false end
+                    local code = env.engine.context.input
+                    local active = seg and code:sub(seg.start + 1, seg._end) or code
+                    if #active == 0 then return false end
+                    if #active <= 2 then return true end
+                    for key in pairs(env.pin_cands) do
+                        if #key > 0 and active:sub(1, #key) == key then return true end
+                    end
+                    return false
+                end
+
+                return M
+            """.trimIndent() + pinCandSrc.substring(pinCandIdx + pinCandTail.length)
+        )
+        // CyIME：让 search.lua 支持 14 键与自建合并键布局的大写代表键模糊辅助码（点按模糊筛、左右滑精准筛），
+        // 并仅在输入包含辅码引导符时进入滤镜协程。
         val searchLua = File(root, "lua/search.lua")
         var searchSrc = searchLua.readText()
+        val searchKeyLine = "env.search_key_alt = alt_lua_punc( search_key )"
+        val searchTagsLine = "    for _, v in ipairs( env.tag ) do if seg.tags[v] then return true end end"
         val dictInitSig = "local function dict_init( search_string, mem, search_limit, code_projection )"
         val dictInitBody = """
             local function dict_init( search_string, mem, search_limit, code_projection )
@@ -466,10 +508,17 @@ val prepareChineseDictionaries by tasks.registering {
         """.trimIndent()
         val dictInitCall = "if env.if_schema_lookup then dict_table = dict_init( fuma, env.search, env.search_limit, env.code_projection ) end"
         val codePatternLine = "local code_pattern = config:get_string( ns .. '/code_pattern' ) or '[a-z;]'"
-        check(searchSrc.contains(dictInitBody) && searchSrc.contains(dictInitCall) && searchSrc.contains(codePatternLine)) {
+        check(searchSrc.contains(dictInitBody) && searchSrc.contains(dictInitCall) && searchSrc.contains(codePatternLine) &&
+            searchSrc.contains(searchKeyLine) && searchSrc.contains(searchTagsLine)) {
             "Upstream search.lua changed"
         }
         searchSrc = searchSrc
+            .replace(searchKeyLine, "env.search_key = search_key\n    env.search_key_alt = alt_lua_punc( search_key )")
+            .replace(searchTagsLine, """
+                local code = env.engine.context.input
+                if env.search_key and #env.search_key > 0 and not code:find( env.search_key, 1, true ) then return false end
+                for _, v in ipairs( env.tag ) do if seg.tags[v] then return true end end
+            """.trimIndent().replace("\n", "\n    "))
             .replace(dictInitBody, """
                 local function expand_merged_fuma( s, groups, limit )
                     if not groups or not s or #s == 0 then return { s } end

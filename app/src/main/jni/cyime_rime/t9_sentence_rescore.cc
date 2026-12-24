@@ -1692,11 +1692,13 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       const int32_t root = ngram_sentence_start ? ngram->Bos() : ::T9NgramModel::kUnseen;
       vector<vector<Node>> states(n + 1);
       states[0].push_back({0.0, root, root, false, 0, -1, true});
+      string sub;
+      sub.reserve(32);
       for (size_t end = 1; end <= n; ++end) {
         auto& here = states[end];
         for (size_t start = end > 8 ? end - 8 : 0; start < end; ++start) {
           if (states[start].empty()) continue;
-          const string sub = text.substr(at[start], at[end] - at[start]);
+          sub.assign(text, at[start], at[end] - at[start]);
           const int32_t id = word_id(sub);
           if (id == ::T9NgramModel::kUnseen && end - start > 1) continue;
           for (size_t si = 0; si < states[start].size(); ++si) {
@@ -2004,6 +2006,26 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       runners_up->clear();
       for (const auto& item : ranked) runners_up->emplace_back(ranked.front().first - item.first, item.second);
     }
+    // Cache total(sentence) and slip counts across stray/tail/slip passes so no sentence is DP-scored 2-3x.
+    std::unordered_map<const Sentence*, double> post_total_cache;
+    std::unordered_map<const Sentence*, std::ptrdiff_t> post_slips_cache;
+    auto cached_total = [&](const an<Sentence>& sentence) -> double {
+      const Sentence* key = sentence.get();
+      const auto it = post_total_cache.find(key);
+      if (it != post_total_cache.end()) return it->second;
+      const double value = total(*sentence);
+      post_total_cache.emplace(key, value);
+      return value;
+    };
+    auto cached_eq_count = [&](const an<Sentence>& sentence) -> std::ptrdiff_t {
+      const Sentence* key = sentence.get();
+      const auto it = post_slips_cache.find(key);
+      if (it != post_slips_cache.end()) return it->second;
+      const string marks = sentence->correction_marks();
+      const std::ptrdiff_t count = std::count(marks.begin(), marks.end(), '=');
+      post_slips_cache.emplace(key, count);
+      return count;
+    };
     // With stray initials (Syllabifier::MarkStrayInitials) the typed reading stands only through initials weighed as
     // slips, so the corrected n-best is chosen by the word model too and leads (清晨 over 清真 in 是清晨的一杯).
     if (!pool.empty() && q.syllables.cyime_stray_initials && q.enable_correction && !slip_only) {
@@ -2018,9 +2040,8 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       vector<Eligible> eligible;
       for (const auto& sentence : *sentences) {
         if (!corrected(sentence)) continue;
-        const string marks = sentence->correction_marks();
-        const int slips = static_cast<int>(std::count(marks.begin(), marks.end(), '='));
-        double value = total(*sentence);
+        const int slips = static_cast<int>(cached_eq_count(sentence));
+        double value = cached_total(sentence);
         if (pay) {
           value -= slip_margin * (std::max<int>(0, slips - 1) +
                                   (needs_fuzzy(sentence) && !needs_fuzzy(chosen) ? 1 : 0));
@@ -2060,10 +2081,9 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       vector<Eligible> eligible;
       for (const auto& sentence : *sentences) {
         if (!corrected(sentence) || !CorrectedOnlyAtTail(q, *sentence)) continue;
-        const double value = total(*sentence);
+        const double value = cached_total(sentence);
         if (value > chosen_score + tail_correction_margin) {
-          const string marks = sentence->correction_marks();
-          const int slips = static_cast<int>(std::count(marks.begin(), marks.end(), '='));
+          const int slips = static_cast<int>(cached_eq_count(sentence));
           eligible.push_back({value, slips, sentence});
         }
       }
@@ -2099,16 +2119,15 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     bool slip_runner_up_confident = false;
     if (slip_margin > 0 && q.enable_correction && std::isfinite(chosen_score) && !corrected(chosen)) {
       auto slips_of = [&](const an<Sentence>& sentence) {
-        const string marks = sentence->correction_marks();
-        return std::max<std::ptrdiff_t>(1, std::count(marks.begin(), marks.end(), '=')) +
+        return std::max<std::ptrdiff_t>(1, cached_eq_count(sentence)) +
                (needs_fuzzy(sentence) && !needs_fuzzy(chosen) ? 1 : 0);
       };
       const bool chosen_fuzzy = needs_fuzzy(chosen);
       for (const auto& sentence : *sentences) {
-        if (!corrected(sentence) || total(*sentence) - slip_margin * slips_of(sentence) <= chosen_score) continue;
+        if (!corrected(sentence) || cached_total(sentence) - slip_margin * slips_of(sentence) <= chosen_score) continue;
         for (const auto& typed : TypedCounterparts(q, *sentence, sentence_graph)) {
           if (corrected(typed) || (!chosen_fuzzy && needs_fuzzy(typed))) continue;
-          const double value = total(*typed);
+          const double value = cached_total(typed);
           if (value > chosen_score) { chosen_score = value; chosen = typed; }
         }
       }
@@ -2122,7 +2141,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       for (const auto& sentence : *sentences) {
         if (!corrected(sentence)) continue;
         const std::ptrdiff_t sc = slips_of(sentence);
-        const double raw_score = total(*sentence);
+        const double raw_score = cached_total(sentence);
         const double value = raw_score - slip_margin * sc;
         if (value > chosen_score) eligible.push_back({value, sc, sentence});
         if (value > kept_score) { kept_score = value; kept_fix = sentence; }
@@ -2151,7 +2170,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
             fixed = single_slip.front().sentence;
           }
         }
-        double fixed_raw = total(*fixed);
+        double fixed_raw = cached_total(fixed);
         an<Sentence> fixed_alt = refine_single_char_homophones(fixed, fixed_raw, false);
         sentences->clear();
         sentences->push_back(fixed);

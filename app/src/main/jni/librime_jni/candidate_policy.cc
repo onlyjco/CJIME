@@ -130,15 +130,21 @@ bool Corrected(const an<Phrase>& phrase) {
 // Every corrected syllable is the typed letters with one key replaced, same length (wp=wo, ni for nu): a slip of one
 // key on a whole syllable. Not a reading that grows the letters into a longer syllable (ok read as kong).
 bool OneKeySubstitution(const std::string& marks) {
-  std::istringstream syllables(marks);
   bool corrected = false;
-  for (std::string syllable; syllables >> syllable;) {
-    const auto eq = syllable.find('=');
-    if (eq == std::string::npos) continue;
-    const auto typed = syllable.substr(0, eq), correct = syllable.substr(eq + 1);
-    if (typed.size() != correct.size()) return false;
+  const size_t len = marks.size();
+  size_t i = 0;
+  while (i < len) {
+    while (i < len && (marks[i] == ' ' || marks[i] == '\t' || marks[i] == '\r' || marks[i] == '\n')) ++i;
+    if (i >= len) break;
+    const size_t tok_start = i;
+    while (i < len && marks[i] != ' ' && marks[i] != '\t' && marks[i] != '\r' && marks[i] != '\n') ++i;
+    const size_t eq = marks.find('=', tok_start);
+    if (eq == std::string::npos || eq >= i) continue;
+    const size_t typed_len = eq - tok_start;
+    const size_t correct_len = i - (eq + 1);
+    if (typed_len != correct_len) return false;
     size_t changed = 0;
-    for (size_t i = 0; i < typed.size(); ++i) changed += typed[i] != correct[i];
+    for (size_t k = 0; k < typed_len; ++k) changed += marks[tok_start + k] != marks[eq + 1 + k];
     if (changed != 1) return false;
     corrected = true;
   }

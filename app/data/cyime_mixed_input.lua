@@ -1351,7 +1351,7 @@ local function init(env)
   end)
   env.commit = context.commit_notifier:connect(function()
     env.converted, env.cached = {}, 0
-    context:set_property(META_PROP, "")
+    if context:get_property(META_PROP) ~= "" then context:set_property(META_PROP, "") end
   end)
 end
 
@@ -1934,7 +1934,8 @@ local function translator(input, seg, env)
   if not env.pinyin then return end
   local min_len = env.custom_merged_standalone and 2 or 3
   if #input < min_len or #input > MAX_INPUT then
-    env.engine.context:set_property(META_PROP, "")
+    local ctx = env.engine.context
+    if ctx:get_property(META_PROP) ~= "" then ctx:set_property(META_PROP, "") end
     return
   end
   env.engine.context:set_property(META_PROP, "")

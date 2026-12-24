@@ -66,9 +66,54 @@ local function match_encoded_prefix(word, code, mode)
     return false
 end
 
-local cache = { key = nil, words = {}, checked_at = -1, rev = nil }
+local cache = {
+    key = nil,
+    words = {},
+    idx = { exact_exact = {}, exact_lower = {}, prefix2_exact = {}, prefix2_lower = {}, prefix3_exact = {}, prefix3_lower = {} },
+    checked_at = -1,
+    rev = nil,
+}
 local freq_cache = { key = nil, counts = {}, order = {}, checked_at = -1, rev = nil }
 local current_rev = ""
+
+local function build_word_index(words)
+    local idx = {
+        exact_exact = {}, exact_lower = {},
+        prefix2_exact = {}, prefix2_lower = {},
+        prefix3_exact = {}, prefix3_lower = {},
+    }
+    local seen = {}
+    for i = #words, 1, -1 do
+        local w = words[i]
+        if not seen[w] then
+            seen[w] = true
+            idx.exact_exact[w] = true
+            local lw = w:lower()
+            if not idx.exact_lower[lw] then idx.exact_lower[lw] = w end
+            if #w >= 2 then
+                local p2e = w:sub(1, 2)
+                local b2e = idx.prefix2_exact[p2e]
+                if not b2e then b2e = {}; idx.prefix2_exact[p2e] = b2e end
+                b2e[#b2e + 1] = w
+                local p2l = lw:sub(1, 2)
+                local b2l = idx.prefix2_lower[p2l]
+                if not b2l then b2l = {}; idx.prefix2_lower[p2l] = b2l end
+                b2l[#b2l + 1] = w
+            end
+            if #w >= 3 then
+                local p3e = w:sub(1, 3)
+                local b3e = idx.prefix3_exact[p3e]
+                if not b3e then b3e = {}; idx.prefix3_exact[p3e] = b3e end
+                b3e[#b3e + 1] = w
+                local p3l = lw:sub(1, 3)
+                local b3l = idx.prefix3_lower[p3l]
+                if not b3l then b3l = {}; idx.prefix3_lower[p3l] = b3l end
+                b3l[#b3l + 1] = w
+            end
+        end
+    end
+    return idx
+end
 
 local function cache_fresh(c)
     local now = (os and os.time and os.time()) or 0
@@ -97,6 +142,7 @@ local function load_words()
     mark_checked(cache)
     if not raw then
         cache.key, cache.words = nil, {}
+        cache.idx = build_word_index(cache.words)
         return cache.words
     end
     if raw ~= cache.key then
@@ -106,6 +152,7 @@ local function load_words()
             if w then words[#words + 1] = w end
         end
         cache.key, cache.words = raw, words
+        cache.idx = build_word_index(words)
     end
     return cache.words
 end
@@ -453,24 +500,32 @@ local function remembered_order(input, env, yield)
         for cand in input:iter() do yield(cand) end
         return
     end
-    local words = load_words()
+    load_words()
     local freq = load_freq()
+    local idx = cache.idx
     local lower = code:lower()
     -- Typed capitals spell the word: KFC does not bring back a remembered lowercase kfc.
     local upper = code:find("%u") ~= nil
     local typed = upper and code or lower
-    local exact, prefixes, seen = nil, {}, {}
+    local exact = upper and (idx.exact_exact[code] and code or nil) or idx.exact_lower[lower]
+    local prefixes = {}
     -- Chinese 26 keys wait for 3 letters (two are mostly pinyin); the English words schema only types English.
     local min_prefix = env.engine.schema.schema_id == "cyime_english" and 2 or 3
-    for i = #words, 1, -1 do
-        local w = words[i]
-        local lw = upper and w or w:lower()
-        if not seen[w] then
-            seen[w] = true
-            if lw == typed then
-                exact = exact or w
-            elseif #lower >= min_prefix and #prefixes < MAX_PREFIX and lw:sub(1, #typed) == typed then
-                prefixes[#prefixes + 1] = w
+    if #lower >= min_prefix then
+        local bucket
+        if min_prefix == 2 then
+            bucket = upper and idx.prefix2_exact[typed:sub(1, 2)] or idx.prefix2_lower[lower:sub(1, 2)]
+        else
+            bucket = upper and idx.prefix3_exact[typed:sub(1, 3)] or idx.prefix3_lower[lower:sub(1, 3)]
+        end
+        if bucket then
+            for i = 1, #bucket do
+                local w = bucket[i]
+                local lw = upper and w or w:lower()
+                if lw ~= typed and lw:sub(1, #typed) == typed then
+                    prefixes[#prefixes + 1] = w
+                    if #prefixes >= MAX_PREFIX then break end
+                end
             end
         end
     end
@@ -614,4 +669,34 @@ local function cyime_en_memory(input, env)
     for _, h in ipairs(held) do yield(h) end
 end
 
-return { init = init, func = cyime_en_memory, fini = fini }
+local function tags_match(seg, env)
+    local ctx = env.engine and env.engine.context
+    current_rev = (ctx and ctx.get_property and ctx:get_property("_cyime_en_mem_rev")) or ""
+    local schema_id = env.engine.schema and env.engine.schema.schema_id
+    local mode = schema_mode(schema_id)
+    if mode ~= "qwerty" then return true end
+    local code = ctx and ctx.input or ""
+    if schema_id ~= "cyime_english" and code:match("^%l+$") ~= nil then
+        local demoted = load_demoted()
+        if demoted and next(demoted) ~= nil then return true end
+    end
+    if #code < 2 or #code > 40 or not code:match("^%a+$") then return false end
+    if code:find("%u") ~= nil then return true end
+    load_words()
+    local idx = cache.idx
+    if idx.exact_lower[code] then return true end
+    local min_prefix = schema_id == "cyime_english" and 2 or 3
+    if #code >= min_prefix then
+        local bucket = min_prefix == 2 and idx.prefix2_lower[code:sub(1, 2)] or idx.prefix3_lower[code:sub(1, 3)]
+        if bucket then
+            if #code == min_prefix then return true end
+            for i = 1, #bucket do
+                local lw = bucket[i]:lower()
+                if lw ~= code and lw:sub(1, #code) == code then return true end
+            end
+        end
+    end
+    return false
+end
+
+return { init = init, func = cyime_en_memory, tags_match = tags_match, fini = fini }

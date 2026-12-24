@@ -21,16 +21,25 @@ constexpr size_t kLookahead = 3;
 
 class DatetimeTranslation : public Translation {
  public:
-  DatetimeTranslation(an<Translation> source, size_t input_end, const std::tm& now)
+  DatetimeTranslation(an<Translation> source, size_t input_end)
       : source_(source) {
     for (size_t i = 0; i < kLookahead && !source_->exhausted(); ++i) {
       if (auto cand = source_->Peek()) head_.push_back(cand);
       source_->Next();
     }
+    bool time_loaded = false;
+    std::tm now = {};
     for (size_t i = 0; i < head_.size(); ++i) {
       const auto word = head_[i];
       if (word->end() != input_end) continue;
-      const auto texts = datetime_hints::ForWord(word->text(), now);
+      const auto& text = word->text();
+      if (text != "时间" && text != "日期" && text != "星期") continue;
+      if (!time_loaded) {
+        const time_t raw = std::time(nullptr);
+        localtime_r(&raw, &now);
+        time_loaded = true;
+      }
+      const auto texts = datetime_hints::ForWord(text, now);
       if (texts.empty()) continue;
       CandidateList merged(head_.begin(), head_.begin() + i + 1);
       for (const auto& text : texts) {
@@ -97,10 +106,7 @@ an<Translation> DatetimeFilter::Apply(an<Translation> translation,
   if (!translation || !engine_) return translation;
   Context* context = engine_->context();
   if (!context || context->get_option("_cyime_datetime_off")) return translation;
-  const time_t now = std::time(nullptr);
-  std::tm local = {};
-  localtime_r(&now, &local);
-  return New<DatetimeTranslation>(translation, context->input().size(), local);
+  return New<DatetimeTranslation>(translation, context->input().size());
 }
 
 }  // namespace rime
