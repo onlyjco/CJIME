@@ -2153,7 +2153,7 @@ public:
             auto displayed = menu->GetCandidateAt(offset + i);
             auto genuine = rime::Candidate::GetGenuineCandidate(displayed);
             if (auto phrase = rime::As<rime::Phrase>(genuine)) {
-                marks[i] = phrase->correction_marks();
+                marks[i] = phrase->display_correction_marks();
                 if (displayed->type() == "cyime_omission") {
                     // Keep the corrected syllables highlighted without repeating the whole sentence.
                     std::istringstream syllables(marks[i]);

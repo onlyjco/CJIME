@@ -5778,8 +5778,21 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 XimeInputMethodService.TAG,
                 "ForgetCandidate: len=${text.length} global=$global index=$engineIndex result=$result undo=${outcome.undo != null}"
             )
-            if (result == 2 && (demoteEnglishWord(text) || demoteMixedCandidateEnglishWord(text))) return@postRimeJob
-            val undo = outcome.undo
+            if (result == 2) {
+                val englishDemoted = demoteEnglishWord(text, showToast = false)
+                val mixedDemoted = !englishDemoted && demoteMixedCandidateEnglishWord(text, showToast = false)
+                if (englishDemoted || mixedDemoted) {
+                    val msgResult = if (mixedDemoted) com.kingzcheung.xime.rime.FORGET_MIXED_DEMOTED else 4
+                    val demoteUndo = outcome.undo?.forKind(com.kingzcheung.xime.rime.RimeEngine.ForgetUndoKind.ENGLISH_DEMOTE)
+                    if (demoteUndo != null) {
+                        withEditor { forgetUndo.offer(demoteUndo, forgetMessage(text, msgResult)) }
+                    } else {
+                        showForgetResult(text, msgResult)
+                    }
+                    return@postRimeJob
+                }
+            }
+            val undo = outcome.undo?.takeIf { result in com.kingzcheung.xime.rime.UNDOABLE_FORGET_RESULTS }
             if (undo != null) {
                 // 可撤销窗口（3 秒）内延后清理个人联想、句内词对与滑行偏好：撤销直接取消清理，完整保留原学习状态；
                 // 超时、继续输入或再次忘记时由 CandidateForgetUndo 统一结算一次。
@@ -5793,12 +5806,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             }
             val auxForgot = if (result != 0) forgetAuxiliaryLearning(text) else false
             if (result == 2 && !auxForgot && service.rimeEngine.demoteZhCandidate(text)) {
+                val zhUndo = outcome.undo?.forKind(com.kingzcheung.xime.rime.RimeEngine.ForgetUndoKind.ZH_DEMOTE)
                 withEditor {
                     refreshAfterForget(service.uiState.value.currentSchemaId)
-                    showForgetResult(text, 4)
+                    if (zhUndo != null) {
+                        forgetUndo.offer(zhUndo, forgetMessage(text, 4))
+                    } else {
+                        showForgetResult(text, 4)
+                    }
                 }
                 return@postRimeJob
             }
+            outcome.undo?.userDict?.delete()
             val effectiveResult = if (result == 2 && auxForgot) 1 else result
             withEditor {
                 refreshAfterForget(service.uiState.value.currentSchemaId)
@@ -5812,7 +5831,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val undo = forgetUndo.take() ?: return
         postRimeJob {
             val restored = service.rimeEngine.undoForget(undo)
-            FileLogger.i(XimeInputMethodService.TAG, "ForgetCandidate undo: len=${undo.text.length} restored=$restored")
+            if (restored && undo.undoKind == com.kingzcheung.xime.rime.RimeEngine.ForgetUndoKind.ENGLISH_DEMOTE) {
+                englishCompletionCache.clear()
+            }
+            FileLogger.i(XimeInputMethodService.TAG, "ForgetCandidate undo: len=${undo.text.length} kind=${undo.undoKind} restored=$restored")
             withEditor {
                 refreshAfterForget(service.uiState.value.currentSchemaId)
                 val message = if (restored) "已放回「${undo.text}」" else "输入已经变了，没能放回「${undo.text}」"
@@ -6124,7 +6146,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 长按删除一个没有学习记录的词库英文词：记进 cyime_en_demoted.txt，lua/cyime_en_memory.lua 把它排到前四个候选之后；
      * 再选它或回车打它就回到原位。覆盖所有挂载 cyime_en_memory.lua 的中文方案（26 键、九键、14 键）；英文单词方案全是英文，不放后面。
      */
-    private suspend fun demoteEnglishWord(text: String, displayText: String = text): Boolean {
+    private suspend fun demoteEnglishWord(
+        text: String,
+        displayText: String = text,
+        showToast: Boolean = true,
+        messageResult: Int = 4,
+    ): Boolean {
         val uiState = service.uiState.value
         val allowSchema = supportsEnglishMemoryRecallSchema(uiState.currentSchemaId) ||
             uiState.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.EXTERNAL
@@ -6138,7 +6165,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
         service.rimeEngine.refreshComposition()
         withEditor { service.updateUI() }
-        showForgetResult(displayText, 4)
+        if (showToast) showForgetResult(displayText, messageResult)
         return true
     }
 
@@ -6147,11 +6174,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 抽取其中英文词（`sith`）写入降权表并清理其个人英文记忆，使下次小写输入不再自动拼出该英文词；
      * 仍可通过 Shift 大写或回车手打重新启用。
      */
-    private suspend fun demoteMixedCandidateEnglishWord(candidateText: String): Boolean {
+    private suspend fun demoteMixedCandidateEnglishWord(candidateText: String, showToast: Boolean = true): Boolean {
         val word = extractMixedEnglishWordForDemote(candidateText) ?: return false
         val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
         com.kingzcheung.xime.settings.EnglishWordMemory.forget(rimeDir, word, exactCase = false)
-        return demoteEnglishWord(word, displayText = candidateText)
+        return demoteEnglishWord(
+            word,
+            displayText = candidateText,
+            showToast = showToast,
+            messageResult = com.kingzcheung.xime.rime.FORGET_MIXED_DEMOTED,
+        )
     }
 
     /**
@@ -6173,6 +6205,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         3 -> "已删除自造的「$text」，以后再用会重新记住"
         4 -> "「$text」以后排到后面，再选它就回到原位"
         com.kingzcheung.xime.rime.FORGET_SENTENCE_BLOCKED -> "这串编码不再首选这条整句「$text」，手选一次就回到原位"
+        com.kingzcheung.xime.rime.FORGET_MIXED_DEMOTED -> {
+            val word = extractMixedEnglishWordForDemote(text)
+            if (word != null) "已隐藏「$text」混输（大写或手打 $word 恢复）" else "已隐藏「$text」混输"
+        }
         else -> "「$text」没有学习记录，不会删掉，排序不变"
     }
 

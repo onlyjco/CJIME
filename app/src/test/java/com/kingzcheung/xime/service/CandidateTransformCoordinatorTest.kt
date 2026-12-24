@@ -121,4 +121,21 @@ class CandidateTransformCoordinatorTest {
             CandidateTransformCoordinator.buildDisplay(items = emptyList(), engineCandidates = engine)
         )
     }
+
+    @Test
+    fun `引用项保留 learned 与 correction 字段`() {
+        val enriched = listOf(
+            RimeCandidate("喜欢", "", learned = true, correction = "xi haun=huan"),
+        )
+        val result = CandidateTransformCoordinator.buildDisplay(
+            items = listOf(
+                CandidateTransformItem(engineIndex = 0, text = null, comment = "自定义注释"),
+            ),
+            engineCandidates = enriched,
+        )!!
+        assertEquals("喜欢", result.candidates[0].text)
+        assertEquals("自定义注释", result.candidates[0].comment)
+        assertTrue(result.candidates[0].learned)
+        assertEquals("xi haun=huan", result.candidates[0].correction)
+    }
 }

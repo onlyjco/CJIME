@@ -2052,7 +2052,9 @@ class RimeEngine {
         result
     }
 
-    /** 长按删除候选之前留的底，3 秒内撤销时照它放回（用户词库、英文记忆文件、固定位置）。 */
+    internal enum class ForgetUndoKind { FULL, ENGLISH_DEMOTE, ZH_DEMOTE }
+
+    /** 长按删除候选之前留的底，3 秒内撤销时照它放回（用户词库、英文记忆文件、固定位置或降权状态）。 */
     internal class ForgetSnapshot(
         val text: String,
         val schemaId: String,
@@ -2060,7 +2062,11 @@ class RimeEngine {
         val userDict: java.io.File,
         val englishFiles: Map<String, ByteArray?>,
         val pinnedPlace: Int?,
-    )
+        val undoKind: ForgetUndoKind = ForgetUndoKind.FULL,
+    ) {
+        fun forKind(kind: ForgetUndoKind): ForgetSnapshot =
+            if (undoKind == kind) this else ForgetSnapshot(text, schemaId, input, userDict, englishFiles, pinnedPlace, kind)
+    }
 
     internal class ForgetOutcome(val result: Int, val undo: ForgetSnapshot?)
 
@@ -2110,7 +2116,7 @@ class RimeEngine {
             rawResult
         }
         if (result == 1 || result == 3 || result == FORGET_SENTENCE_BLOCKED) candidateRevision.incrementAndGet()
-        ForgetOutcome(result, snapshot.takeIf { result in UNDOABLE_FORGET_RESULTS })
+        ForgetOutcome(result, snapshot.takeIf { result in UNDOABLE_FORGET_RESULTS || result == 2 })
     }
 
     /** [text] 是引擎前几个候选里现拼的整句时，它盖住的那段编码（去掉分隔符）；不是整句或对不上时 null。须在锁内调用。 */
@@ -2129,16 +2135,10 @@ class RimeEngine {
             .takeIf { it.isNotEmpty() }
     }
 
-    /** 撤销刚才的长按删除：还原用户词库、英文记忆文件与固定位置，再重出候选。 */
-    @androidx.annotation.WorkerThread
-    internal fun undoForget(snapshot: ForgetSnapshot): Boolean = locked {
-        if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked false
-        if (nativeGetCurrentSchema().orEmpty() != snapshot.schemaId || nativeGetInput().orEmpty() != snapshot.input) return@locked false
-        candidateRevision.incrementAndGet()
-        if (nativeRestoreUserDict(snapshot.userDict.path) < 0) return@locked false
+    private fun restoreEnglishFiles(files: Map<String, ByteArray?>): Boolean {
         val dir = java.io.File(userDataDir)
         var englishOk = true
-        snapshot.englishFiles.forEach { (name, bytes) ->
+        files.forEach { (name, bytes) ->
             val file = java.io.File(dir, name)
             val restored = runCatching {
                 if (bytes == null) !file.exists() || file.delete()
@@ -2149,9 +2149,27 @@ class RimeEngine {
             }.getOrDefault(false)
             if (!restored) englishOk = false
         }
-        snapshot.pinnedPlace?.let { nativeSetCandidatePinnedAt(snapshot.text, it) }
+        return englishOk
+    }
+
+    /** 撤销刚才的长按删除：还原用户词库、英文记忆文件、固定位置或降权状态，再重出候选。 */
+    @androidx.annotation.WorkerThread
+    internal fun undoForget(snapshot: ForgetSnapshot): Boolean = locked {
+        if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked false
+        if (nativeGetCurrentSchema().orEmpty() != snapshot.schemaId || nativeGetInput().orEmpty() != snapshot.input) return@locked false
+        candidateRevision.incrementAndGet()
+        val ok = when (snapshot.undoKind) {
+            ForgetUndoKind.FULL -> {
+                if (nativeRestoreUserDict(snapshot.userDict.path) < 0) return@locked false
+                val restored = restoreEnglishFiles(snapshot.englishFiles)
+                snapshot.pinnedPlace?.let { nativeSetCandidatePinnedAt(snapshot.text, it) }
+                restored
+            }
+            ForgetUndoKind.ENGLISH_DEMOTE -> restoreEnglishFiles(snapshot.englishFiles)
+            ForgetUndoKind.ZH_DEMOTE -> nativeUndemoteZhCandidate(snapshot.text)
+        }
         nativeRefreshComposition()
-        englishOk
+        ok
     }
 
     /**
@@ -2390,8 +2408,11 @@ internal inline fun backspaceComposition(
 /** 删的是现算整句：同一串编码不再把它排第一，手选一次或撤销就回到原位。 */
 internal const val FORGET_SENTENCE_BLOCKED = 5
 
-/** 忘掉后能撤销的结果：1 已忘掉仍有候选、3 已忘掉未再看到、4 英文词后移、5 整句不再首选。 */
-internal val UNDOABLE_FORGET_RESULTS = setOf(1, 3, 4, FORGET_SENTENCE_BLOCKED)
+/** 删的是中英混输候选（例如 洗haunt）：英文词写入降权表，小写不再自动拼出，大写或纯英文手打可恢复。 */
+internal const val FORGET_MIXED_DEMOTED = 6
+
+/** 忘掉后能撤销的结果：1 已忘掉仍有候选、3 已忘掉未再看到、4 英文词后移、5 整句不再首选、6 混输隐藏。 */
+internal val UNDOABLE_FORGET_RESULTS = setOf(1, 3, 4, FORGET_SENTENCE_BLOCKED, FORGET_MIXED_DEMOTED)
 
 /** 繁体输出时将九键学习/退格减学习的词条转回简体对齐底表词库（#698）。 */
 internal inline fun resolveLearnedText(text: String, learnAsSimplified: Boolean, simplify: (String) -> String): String =
