@@ -30,6 +30,7 @@
 #include <rime/resource.h>
 #include <rime/service.h>
 #include <rime/translation.h>
+#include <learned_spelling.h>
 #include <pinyin_syllable_selection.h>
 #include <t9_ngram_model.h>
 #include <t9_pinyin_map.h>
@@ -503,6 +504,14 @@ class PolicyTranslation : public Translation {
                !Corrected(phrase) && !fragmented_sentence(phrase)))
             break;
           if (!has_upper && english && !Corrected(phrase) && phrase->weight() >= *english) break;
+          if (!has_upper && !Corrected(phrase) && !As<Sentence>(phrase) &&
+              phrase->start() == active_start && phrase->end() == end_ &&
+              cyime::IsPureInitialsLearnedWord(
+                  phrase->entry().IsPredictiveMatch(), phrase->entry().code.size(),
+                  phrase->entry().quality_len, end_ - active_start,
+                  std::max(phrase->entry().learned, phrase->entry().evidence),
+                  phrase->entry().commit_count))
+            break;
           insertion = previous;
         }
         std::rotate(insertion, exact, exact + 1);

@@ -1192,7 +1192,7 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
       if (q.enable_correction && q.IsCorrection(entry->code, total, 0)) continue;
       const double ev = std::max(entry->learned, entry->evidence);
       if (!cyime::IsPureInitialsLearnedWord(entry->IsPredictiveMatch(), entry->code.size(),
-                                            entry->quality_len, total, ev)) {
+                                            entry->quality_len, total, ev, entry->commit_count)) {
         continue;
       }
       if (!best_init || ev > best_ev || (ev == best_ev && entry->weight > best_init->weight)) {

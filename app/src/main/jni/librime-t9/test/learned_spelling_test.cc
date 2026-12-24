@@ -35,16 +35,19 @@ TEST(LearnedSpelling, SpeltInFull) {
 
 TEST(LearnedSpelling, PureInitialsLearnedWordGate) {
   using cyime::IsPureInitialsLearnedWord;
-  // Qualifying 3-char and 4-char pure-initials learned words (picked >= 2 times).
-  EXPECT_TRUE(IsPureInitialsLearnedWord(false, 3, 0.0, 3, 2.0));
-  EXPECT_TRUE(IsPureInitialsLearnedWord(false, 4, 0.0, 4, 3.5));
-  // Rejected: < 3 chars, single accidental pick, partial abbreviation (yi+sh), predictive, mismatched length.
-  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 2, 0.0, 2, 5.0));
-  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 4, 0.0, 4, 1.0));
-  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 2, 2.0, 4, 5.0));
-  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 4, 1.0, 4, 5.0));
-  EXPECT_FALSE(IsPureInitialsLearnedWord(true, 4, 0.0, 4, 5.0));
-  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 3, 0.0, 4, 5.0));
+  // Qualifying 3-char and 4-char pure-initials learned words (picked >= 2 times, evidence >= 1.0,
+  // including 2 fresh picks after tick_+1 decay to 1.9995).
+  EXPECT_TRUE(IsPureInitialsLearnedWord(false, 3, 0.0, 3, 1.9995, 2));
+  EXPECT_TRUE(IsPureInitialsLearnedWord(false, 4, 0.0, 4, 1.0, 2));
+  EXPECT_TRUE(IsPureInitialsLearnedWord(false, 4, 0.0, 4, 3.5, 4));
+  // Rejected: < 3 chars, single pick, decayed below 1.0, partial abbreviation (yi+sh), predictive, mismatched length.
+  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 2, 0.0, 2, 5.0, 5));
+  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 4, 0.0, 4, 1.0, 1));
+  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 4, 0.0, 4, 0.99, 2));
+  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 2, 2.0, 4, 5.0, 5));
+  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 4, 1.0, 4, 5.0, 5));
+  EXPECT_FALSE(IsPureInitialsLearnedWord(true, 4, 0.0, 4, 5.0, 5));
+  EXPECT_FALSE(IsPureInitialsLearnedWord(false, 3, 0.0, 4, 5.0, 5));
 }
 
 #ifdef CYIME_RIME_PATCH

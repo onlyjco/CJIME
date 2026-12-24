@@ -28,17 +28,20 @@ inline bool LearnedPhraseYields(bool learned_predictive, double learned_quality_
 
 // Narrow recall rule for multi-character pure-initials user words (26-key, double-pinyin, 14-key, and nine-key):
 // requires length >= 3, exact 1-key-per-syllable pure initials (quality_len == 0, excluding partial abbreviations
-// such as yi+sh on 9474), non-predictive, and at least 2 picks (evidence >= 2.0). Callers keep #1 for the top
-// dictionary/model candidate and surface the qualifying word at #2.
+// such as yi+sh on 9474), non-predictive, at least 2 picks (commit_count >= 2), and remaining long-run evidence >= 1.0.
+// Checking commit_count >= 2 prevents the next-keystroke tick_+1 cliff (2.0 * exp(-1/4000) = 1.9995 < 2.0), while
+// evidence >= 1.0 lets long-unused words decay naturally (~2,773 commits after 2 consecutive picks).
 constexpr size_t kMinLearnedInitialsLen = 3;
-constexpr double kMinLearnedInitialsEvidence = 2.0;
+constexpr int kMinLearnedInitialsCommits = 2;
+constexpr double kMinLearnedInitialsEvidence = 1.0;
 
 inline bool IsPureInitialsLearnedWord(bool predictive, size_t code_size, double quality_len,
-                                      size_t input_length, double evidence) {
+                                      size_t input_length, double evidence, int commit_count) {
   return !predictive &&
          code_size >= kMinLearnedInitialsLen &&
          code_size == input_length &&
          quality_len <= 1e-6 &&
+         commit_count >= kMinLearnedInitialsCommits &&
          evidence + 1e-9 >= kMinLearnedInitialsEvidence;
 }
 

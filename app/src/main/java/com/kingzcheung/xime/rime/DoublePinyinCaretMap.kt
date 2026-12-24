@@ -139,6 +139,37 @@ internal fun t9KeyOf(c: Char): Char = when (c) {
 }
 
 /**
+ * 26 键双拼（及非九键、非合并键双拼）：开启「双拼编码显示全拼」时，引擎回显的读音是全拼（如 "wo xiang"），
+ * 与底层双拼原码（"woxl"）字符数不同，直接交给 [PinyinEditDisplay] 会判定失配并丢掉所有 `'` 分词符。
+ * 这里仿照 [t9DoublePinyinEditKeys] 把读音映回带 `'` 的双拼键串（"wo'xl"），与 [raw] 逐字一一对应。
+ * 光标后原样回显的键照抄；单独声母（含 zh/ch/sh）取首键；任一 token 对不上时返回 null 安全回退。
+ */
+internal fun doublePinyinEditKeys(raw: String, reading: String, scheme: DoublePinyinScheme?): String? {
+    if (scheme == null) return null
+    val keys = raw.filter { it != '\'' && !it.isWhitespace() }
+    if (keys.isEmpty()) return null
+    val out = StringBuilder()
+    var used = 0
+    for (token in reading.lowercase().replace('ü', 'v').split(' ', '\u00A0', '\'').filter { it.isNotEmpty() }) {
+        if (used >= keys.length) return null
+        val mapped = scheme.code(token)?.let { if (used + it.length > keys.length) it.take(keys.length - used) else it }
+            ?: scheme.initials[token]?.toString()
+        val code = when {
+            mapped != null && used + mapped.length <= keys.length &&
+                mapped.indices.all { mapped[it].equals(keys[used + it], ignoreCase = true) } -> mapped
+            used + token.length <= keys.length &&
+                token.indices.all { token[it].equals(keys[used + it], ignoreCase = true) } ->
+                keys.substring(used, used + token.length)
+            else -> return null
+        }
+        if (out.isNotEmpty()) out.append('\'')
+        out.append(code)
+        used += code.length
+    }
+    return if (used == keys.length) out.toString() else null
+}
+
+/**
  * 九键双拼（GitHub #615）：引擎回显的读音是全拼（qi shi ying），一个字却只按两个键。编辑条按「一个字母一个键」
  * 在光标处删键、插键，拿全拼字母换回数字就多出键来（shi 变成 744，实际按的是 84），光标跳到最后、接着删就乱了。
  * 这里把读音换成本方案的双拼键字母（qi'ui'yy），每个字母正好对 [keys] 里的一个数字键，和 26 键双拼编辑栏显示双拼键一样。

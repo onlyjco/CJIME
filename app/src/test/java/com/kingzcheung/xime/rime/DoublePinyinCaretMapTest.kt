@@ -93,4 +93,31 @@ class DoublePinyinCaretMapTest {
         assertEquals(3, snapDoublePinyinCaret("wo'xl'vi", "wo'xiang'zhi", flypy, 4, direction = -1))
         assertEquals(5, snapDoublePinyinCaret("wo'xl'vi", "wo'xiang'zhi", flypy, 4, direction = 1))
     }
+
+    @Test fun fullPinyinReadingConvertsBackToSeparatedDoublePinyinEditKeys() {
+        val ziranma = DoublePinyinScheme.BUILTINS.first { it.id == DoublePinyinScheme.ZIRANMA_ID }
+        // Xiaohe & Ziranma full-pinyin readings keep syllable separators in edit mode.
+        assertEquals("wo'xl", doublePinyinEditKeys("woxl", "wo xiang", flypy))
+        assertEquals("ul'pb", doublePinyinEditKeys("ulpb", "shuang'pin", flypy))
+        assertEquals(
+            ziranma.code("wo")!! + "'" + ziranma.code("xiang")!!,
+            doublePinyinEditKeys(ziranma.code("wo")!! + ziranma.code("xiang")!!, "wo xiang", ziranma),
+        )
+        // PinyinEditDisplay preserves separators when fed doublePinyinEditKeys output.
+        val display = PinyinEditDisplay("woxl", doublePinyinEditKeys("woxl", "wo xiang", flypy)!!)
+        assertEquals("wo'xl", display.text)
+        // Trailing half-syllable initial (special initial sh/zh/ch and plain initial) and echoed tail.
+        assertEquals("wo'xl'v", doublePinyinEditKeys("woxlv", "wo'xiang'zh", flypy))
+        assertEquals("wo'xl'p", doublePinyinEditKeys("woxlp", "wo'xiang'p", flypy))
+        assertEquals("wo'xl'vidc", doublePinyinEditKeys("woxlvidc", "wo'xiang vidc", flypy))
+        // Existing explicit separator and non-matching reading safely fall back.
+        assertEquals("wo'xl", doublePinyinEditKeys("wo'xl", "wo xiang", flypy))
+        assertNull(doublePinyinEditKeys("woxl", "ni hao", flypy))
+        assertNull(doublePinyinEditKeys("woxl", "wo xiang", null))
+        // Non-ASCII scheme key (e.g. Microsoft `;`) safely falls back when raw lacks `;`.
+        val ms = DoublePinyinScheme.BUILTINS.firstOrNull { it.id == "double_pinyin_mspy" }
+        if (ms != null) {
+            assertNull(doublePinyinEditKeys("yy", "ying", ms))
+        }
+    }
 }
