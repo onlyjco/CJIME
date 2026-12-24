@@ -1054,7 +1054,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     /** 主窗口内绘制编码区 / 编辑条的状态与触摸区，消除 Popup 冷开动画及 1↔2 行缩放弹跳。 */
     private val dockedPreeditOverlayHost = com.kingzcheung.xime.ui.keyboard.DockedPreeditBandState().also {
         it.onTouchBoundsChanged = {
-            if (::keyboardContainer.isInitialized) keyboardContainer.requestLayout()
+            if (::keyboardContainer.isInitialized) {
+                if (!keyboardContainer.isInLayout) keyboardContainer.requestLayout()
+                else keyboardContainer.post { keyboardContainer.requestLayout() }
+            }
         }
     }
     /** 屏幕键盘时输入框在屏幕上的范围：弹键盘时向输入框要一次，不常驻监听。窄固定键盘据此判断有没有盖住输入框。 */

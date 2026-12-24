@@ -3917,8 +3917,6 @@ fun KeyboardView(
             modifier = Modifier.matchParentSize(),
         )
 
-        DockedPreeditBandOverlay(modifier = Modifier.matchParentSize().zIndex(25f))
-
         // 长按候选忘掉学习记录：键盘视图内确认覆盖层（同窗口不夺焦点，
         // 避免焦点型弹窗导致 IME 被系统收起）；确认后按来源分发——
         // 候选栏走当前页索引，展开页走全局索引。
@@ -4087,6 +4085,8 @@ fun KeyboardView(
     }
     } // FloatingKeyboardContainer: resize overlay must stay outside the floating card.
         }
+    // 主窗口编码区/编辑条必须留在 FloatingKeyboardContainer 外层，否则会被卡片 .clip() 裁掉顶部透明带内容。
+    DockedPreeditBandOverlay(modifier = Modifier.fillMaxSize().zIndex(25f))
     if (resizeViewportReady) resizeOverlay?.let { controls ->
         KeyboardResizeHostSection(
             state = state,
