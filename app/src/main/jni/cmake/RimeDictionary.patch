@@ -1105,18 +1105,21 @@ index 5996ee2c..ca8cc4fe 100644
      }
  
 diff --git a/src/rime/dict/dictionary.cc b/src/rime/dict/dictionary.cc
-index 1dc47f8f..ef04b29a 100644
+index 1dc47f8f..17c9d0ca 100644
 --- a/src/rime/dict/dictionary.cc
 +++ b/src/rime/dict/dictionary.cc
-@@ -8,6 +8,7 @@
+@@ -6,8 +6,10 @@
+ //
+ #include <filesystem>
  #include <algorithm>
++#include <atomic>
  #include <rime/algo/syllabifier.h>
  #include <rime/common.h>
 +#include <t9_lookup_trace.h>
  #include <rime/dict/dictionary.h>
  #include <rime/resource.h>
  #include <rime/schema.h>
-@@ -58,17 +59,41 @@ struct Chunk {
+@@ -58,17 +60,50 @@ struct Chunk {
          size(a.remaining()),
          cursor(0),
          remaining_code(r),
@@ -1142,13 +1145,20 @@ index 1dc47f8f..ef04b29a 100644
    bool is_predictive_match() const { return matching_code_size < code.size(); }
  };
  
-+// The order key of a chunk's head entry, as compare_chunk_by_head_element reads it: rank is
-+// kExhausted for a spent chunk, else (not exact) * 2^31 + remaining code length; ties go to the
-+// higher score (credibility + weight, the same sum the comparison computes).
++// The order key of a chunk's head entry, as compare_chunk_by_head_element (and PreferCodes)
++// reads it: rank is kExhausted for a spent chunk, else tier bits (0 = preferred exact match,
++// kNotPreferredBit = non-preferred exact match, kNotExactBit = predictive match) plus
++// remaining code length; ties go to the higher score (credibility + weight).
 +struct HeadKey {
 +  static constexpr uint64_t kExhausted = ~uint64_t(0);
++  static constexpr uint64_t kNotPreferredBit = uint64_t(1) << 32;
++  static constexpr uint64_t kNotExactBit = uint64_t(2) << 32;
 +  uint64_t rank = kExhausted;
 +  double score = 0.0;
++
++  bool not_preferred() const {
++    return rank != kExhausted && (rank & (kNotPreferredBit | kNotExactBit)) == kNotPreferredBit;
++  }
 +};
 +
  struct QueryResult {
@@ -1156,19 +1166,23 @@ index 1dc47f8f..ef04b29a 100644
 +  // Head keys in chunk order for DictEntryIterator::Sort; empty when not in use. Every reordering
 +  // of chunks moves the keys along or clears them, and every cursor move reads its key again.
 +  vector<HeadKey> keys;
++  // Tracks which DictEntryIterator::preferred_ predicate populated `keys` (0 = none).
++  uint64_t keys_preferred_id = 0;
  };
  
  bool compare_chunk_by_head_element(const Chunk& a, const Chunk& b) {
-@@ -84,18 +109,41 @@ bool compare_chunk_by_head_element(const Chunk& a, const Chunk& b) {
+@@ -84,18 +119,43 @@ bool compare_chunk_by_head_element(const Chunk& a, const Chunk& b) {
           b.credibility + b.entries[b.cursor].weight;  // by weight desc
  }
  
-+inline HeadKey head_key(const Chunk& c) {
++inline HeadKey head_key(const Chunk& c, bool not_preferred = false) {
 +  HeadKey k;
 +  if (!c.entries || c.cursor >= c.size)
 +    return k;
-+  k.rank = (c.is_exact_match() ? 0 : uint64_t(1) << 31) +
-+           std::min<uint64_t>(c.remaining_code.length(), (uint64_t(1) << 31) - 1);
++  const uint64_t tier = c.is_exact_match()
++      ? (not_preferred ? HeadKey::kNotPreferredBit : 0)
++      : HeadKey::kNotExactBit;
++  k.rank = tier + std::min<uint64_t>(c.remaining_code.length(), (uint64_t(1) << 31) - 1);
 +  k.score = c.credibility + c.entries[c.cursor].weight;
 +  return k;
 +}
@@ -1203,7 +1217,7 @@ index 1dc47f8f..ef04b29a 100644
    if (!extra_code || depth >= extra_code->size)
      return {true, depth, current_pos};
    if (current_pos >= syll_graph.interpreted_length) {
-@@ -114,10 +162,26 @@ CodeMatch match_extra_code(const table::Code* extra_code,
+@@ -114,10 +174,26 @@ CodeMatch match_extra_code(const table::Code* extra_code,
    CodeMatch best_match = kFailed;
    for (const SpellingProperties* props : spellings->second) {
      CodeMatch match = match_extra_code(extra_code, depth + 1, syll_graph,
@@ -1232,74 +1246,92 @@ index 1dc47f8f..ef04b29a 100644
        best_match = match;
    }
    return best_match;
-@@ -128,7 +192,8 @@ CodeMatch match_extra_code(const table::Code* extra_code,
+@@ -128,17 +204,124 @@ CodeMatch match_extra_code(const table::Code* extra_code,
  DictEntryIterator::DictEntryIterator()
      : query_result_(New<dictionary::QueryResult>()) {}
  
 -void DictEntryIterator::AddChunk(dictionary::Chunk&& chunk) {
 +void DictEntryIterator::AddChunk(dictionary::Chunk&& chunk) { T9_WORK_COUNT(dict_chunks); T9_WORK_ADD(dict_chunk_entries, chunk.size);
 +  query_result_->keys.clear();
++  query_result_->keys_preferred_id = 0;
    query_result_->chunks.push_back(std::move(chunk));
    entry_count_ += chunk.size;
  }
-@@ -136,9 +201,66 @@ void DictEntryIterator::AddChunk(dictionary::Chunk&& chunk) {
+ 
++void DictEntryIterator::RebuildKeys() {
++  const auto& chunks = query_result_->chunks;
++  auto& keys = query_result_->keys;
++  const size_t n = chunks.size();
++  keys.resize(n);
++  for (size_t i = 0; i < chunk_index_ && i < n; ++i) {
++    keys[i] = dictionary::HeadKey{};
++  }
++  for (size_t i = chunk_index_; i < n; ++i) {
++    const auto& c = chunks[i];
++    const bool not_pref = preferred_ && c.entries && c.cursor < c.size &&
++                          c.is_exact_match() && !preferred_(c.code);
++    keys[i] = dictionary::head_key(c, not_pref);
++  }
++  query_result_->keys_preferred_id = preferred_id_;
++}
++
  void DictEntryIterator::Sort() {
    auto& chunks = query_result_->chunks;
-   // partial-sort remaining chunks, move best match to chunk_index_
-+  if (!preferred_) {
-+    // std::partial_sort(first, first + 1, last) walks first + 1 .. last once and swaps an element
-+    // with *first whenever it comes strictly before it. Large results (nine-key decoding: hundreds
-+    // of chunks, one sort per entry taken) do the same walk over cached head keys instead of
-+    // calling the comparison on the chunks, so the swaps and the resulting order are unchanged.
-+    auto& keys = query_result_->keys;
-+    const size_t n = chunks.size();
-+    if (chunk_index_ >= n)
-+      return;
-+    if (keys.empty() && n - chunk_index_ <= 16) {
-+      std::partial_sort(chunks.begin() + chunk_index_,
-+                        chunks.begin() + chunk_index_ + 1, chunks.end(),
-+                        dictionary::compare_chunk_by_head_element);
-+      return;
-+    }
-+    if (keys.size() != n) {
-+      keys.resize(n);
-+      for (size_t i = 0; i < n; ++i)
-+        keys[i] = dictionary::head_key(chunks[i]);
-+    }
-+    auto* key = keys.data();
-+    auto* chunk = chunks.data();
-+    for (size_t i = chunk_index_ + 1; i < n; ++i) {
-+      if (dictionary::head_key_before(key[i], key[chunk_index_])) {
-+        std::swap(chunk[chunk_index_], chunk[i]);
-+        std::swap(key[chunk_index_], key[i]);
-+      }
-+    }
+-  // partial-sort remaining chunks, move best match to chunk_index_
+-  std::partial_sort(chunks.begin() + chunk_index_,
+-                    chunks.begin() + chunk_index_ + 1, chunks.end(),
+-                    dictionary::compare_chunk_by_head_element);
++  auto& keys = query_result_->keys;
++  const size_t n = chunks.size();
++  if (chunk_index_ >= n)
++    return;
++  // partial-sort remaining chunks, move best match to chunk_index_.
++  // Cached head keys also hold the PreferCodes tier so predicates like
++  // ScriptSyllabifier::IsCorrection run at most once per chunk instead of
++  // O(chunks) times on every Next().
++  if (!preferred_ && keys.empty() && n - chunk_index_ <= 16) {
++    std::partial_sort(chunks.begin() + chunk_index_,
++                      chunks.begin() + chunk_index_ + 1, chunks.end(),
++                      dictionary::compare_chunk_by_head_element);
 +    return;
 +  }
-+  query_result_->keys.clear();
-   std::partial_sort(chunks.begin() + chunk_index_,
-                     chunks.begin() + chunk_index_ + 1, chunks.end(),
--                    dictionary::compare_chunk_by_head_element);
-+                    [this](const dictionary::Chunk& a, const dictionary::Chunk& b) {
-+                      if (a.entries && a.cursor < a.size && b.entries && b.cursor < b.size &&
-+                          a.is_exact_match() && b.is_exact_match()) {
-+                        const bool x = preferred_(a.code), y = preferred_(b.code);
-+                        if (x != y)
-+                          return x;
-+                      }
-+                      return dictionary::compare_chunk_by_head_element(a, b);
-+                    });
++  if (keys.size() != n || query_result_->keys_preferred_id != preferred_id_) {
++    RebuildKeys();
++  }
++  auto* key = keys.data();
++  auto* chunk = chunks.data();
++  for (size_t i = chunk_index_ + 1; i < n; ++i) {
++    if (dictionary::head_key_before(key[i], key[chunk_index_])) {
++      std::swap(chunk[chunk_index_], chunk[i]);
++      std::swap(key[chunk_index_], key[i]);
++    }
++  }
 +}
 +
 +bool DictEntryIterator::PreferCodes(function<bool(const Code& code)> preferred) {
++  static std::atomic<uint64_t> next_preferred_id{1};
 +  const auto& chunks = query_result_->chunks;
-+  const bool any = std::any_of(chunks.begin() + chunk_index_, chunks.end(),
-+      [&](const dictionary::Chunk& c) {
-+        return c.entries && c.cursor < c.size && c.is_exact_match() && preferred(c.code);
-+      });
-+  if (!any || exhausted())
-+    return any;
++  const size_t n = chunks.size();
++  if (exhausted())
++    return false;
++  vector<dictionary::HeadKey> built(n);
++  bool any = false;
++  for (size_t i = chunk_index_; i < n; ++i) {
++    const auto& c = chunks[i];
++    if (c.entries && c.cursor < c.size && c.is_exact_match()) {
++      const bool pref = preferred(c.code);
++      if (pref) any = true;
++      built[i] = dictionary::head_key(c, !pref);
++    } else {
++      built[i] = dictionary::head_key(c, false);
++    }
++  }
++  if (!any)
++    return false;
 +  preferred_ = std::move(preferred);
++  preferred_id_ = next_preferred_id.fetch_add(1, std::memory_order_relaxed);
++  query_result_->keys = std::move(built);
++  query_result_->keys_preferred_id = preferred_id_;
 +  Sort();
 +  entry_.reset();
 +  while (filter_ && !exhausted() && !filter_(Peek())) {
@@ -1307,10 +1339,44 @@ index 1dc47f8f..ef04b29a 100644
 +    FindNextEntry();
 +  }
 +  return true;
++}
++
++bool DictEntryIterator::SkipNotPreferredExact() {
++  if (!preferred_ || exhausted())
++    return false;
++  auto& chunks = query_result_->chunks;
++  const size_t n = chunks.size();
++  if (query_result_->keys.size() != n ||
++      query_result_->keys_preferred_id != preferred_id_) {
++    RebuildKeys();
++  }
++  bool skipped = false;
++  auto& keys = query_result_->keys;
++  for (size_t i = chunk_index_; i < n; ++i) {
++    if (keys[i].not_preferred()) {
++      chunks[i].cursor = chunks[i].size;
++      keys[i].rank = dictionary::HeadKey::kExhausted;
++      skipped = true;
++    }
++  }
++  if (!skipped)
++    return false;
++  while (chunk_index_ < n && chunks[chunk_index_].cursor >= chunks[chunk_index_].size) {
++    ++chunk_index_;
++  }
++  entry_.reset();
++  if (!exhausted()) {
++    Sort();
++  }
++  while (filter_ && !exhausted() && !filter_(Peek())) {
++    entry_.reset();
++    FindNextEntry();
++  }
++  return !exhausted();
  }
  
  void DictEntryIterator::AddFilter(DictEntryFilter filter) {
-@@ -175,12 +297,41 @@ an<DictEntry> DictEntryIterator::Peek() {
+@@ -175,12 +358,44 @@ an<DictEntry> DictEntryIterator::Peek() {
    return entry_;
  }
  
@@ -1347,22 +1413,28 @@ index 1dc47f8f..ef04b29a 100644
    auto& chunk = query_result_->chunks[chunk_index_];
 -  if (++chunk.cursor >= chunk.size) {
 +  ++chunk.cursor;
-+  if (chunk_index_ < query_result_->keys.size())
-+    query_result_->keys[chunk_index_] = dictionary::head_key(chunk);
++  if (chunk_index_ < query_result_->keys.size() &&
++      query_result_->keys_preferred_id == preferred_id_) {
++    const bool not_pref = query_result_->keys[chunk_index_].not_preferred();
++    query_result_->keys[chunk_index_] = dictionary::head_key(chunk, not_pref);
++  }
 +  if (chunk.cursor >= chunk.size) {
      ++chunk_index_;
    }
    if (exhausted()) {
-@@ -209,6 +360,8 @@ bool DictEntryIterator::Skip(size_t num_entries) {
+@@ -209,6 +424,11 @@ bool DictEntryIterator::Skip(size_t num_entries) {
      auto& chunk = query_result_->chunks[chunk_index_];
      if (chunk.cursor + num_entries < chunk.size) {
        chunk.cursor += num_entries;
-+      if (chunk_index_ < query_result_->keys.size())
-+        query_result_->keys[chunk_index_] = dictionary::head_key(chunk);
++      if (chunk_index_ < query_result_->keys.size() &&
++          query_result_->keys_preferred_id == preferred_id_) {
++        const bool not_pref = query_result_->keys[chunk_index_].not_preferred();
++        query_result_->keys[chunk_index_] = dictionary::head_key(chunk, not_pref);
++      }
        return true;
      }
      num_entries -= (chunk.size - chunk.cursor);
-@@ -242,9 +395,11 @@ static void lookup_table(Table* table,
+@@ -242,9 +462,11 @@ static void lookup_table(Table* table,
                           size_t start_pos,
                           bool predict_word,
                           double initial_credibility,
@@ -1376,7 +1448,7 @@ index 1dc47f8f..ef04b29a 100644
      return;
    }
    // copy result
-@@ -256,17 +411,19 @@ static void lookup_table(Table* table,
+@@ -256,17 +478,19 @@ static void lookup_table(Table* table,
        if (a.extra_code()) {
          do {
            dictionary::CodeMatch match = dictionary::match_extra_code(
@@ -1399,7 +1471,7 @@ index 1dc47f8f..ef04b29a 100644
        }
      }
    }
-@@ -278,7 +435,9 @@ static void collect_chunks(DictEntryCollector* collector,
+@@ -278,7 +502,9 @@ static void collect_chunks(DictEntryCollector* collector,
                             const SyllableGraph& syllable_graph,
                             bool predict_word,
                             double initial_credibility,
@@ -1410,7 +1482,7 @@ index 1dc47f8f..ef04b29a 100644
    for (auto& v : result) {
      size_t end_pos = v.first;
      for (TableAccessor& a : v.second) {
-@@ -287,17 +446,22 @@ static void collect_chunks(DictEntryCollector* collector,
+@@ -287,17 +513,22 @@ static void collect_chunks(DictEntryCollector* collector,
        if (a.extra_code()) {
          do {
            dictionary::CodeMatch match = dictionary::match_extra_code(
@@ -1437,7 +1509,7 @@ index 1dc47f8f..ef04b29a 100644
        }
      }
    }
-@@ -320,15 +484,18 @@ an<DictEntryCollector> Dictionary::Lookup(const SyllableGraph& syllable_graph,
+@@ -320,15 +551,18 @@ an<DictEntryCollector> Dictionary::Lookup(const SyllableGraph& syllable_graph,
                                            const hash_set<string>* blacklist,
                                            bool predict_word,
                                            double initial_credibility,
@@ -1460,7 +1532,7 @@ index 1dc47f8f..ef04b29a 100644
    }
    if (collector->empty())
      return nullptr;
-@@ -342,7 +509,10 @@ map<int, an<DictEntryCollector>> Dictionary::LookupAll(
+@@ -342,7 +576,10 @@ map<int, an<DictEntryCollector>> Dictionary::LookupAll(
      const vector<size_t>& start_positions,
      const hash_set<string>* blacklist,
      bool predict_word,
@@ -1472,7 +1544,7 @@ index 1dc47f8f..ef04b29a 100644
    map<int, an<DictEntryCollector>> result;
    if (!loaded() || start_positions.empty())
      return result;
-@@ -350,7 +520,7 @@ map<int, an<DictEntryCollector>> Dictionary::LookupAll(
+@@ -350,7 +587,7 @@ map<int, an<DictEntryCollector>> Dictionary::LookupAll(
    // start 产生——3 层每层的边跨度 ≤ 图中观测到的最大跨度。
    // 据此把 start 窗口和 advance 下限压到新桶附近，避免全图遍历。
    size_t min_start_pos = 0;
@@ -1481,7 +1553,7 @@ index 1dc47f8f..ef04b29a 100644
    if (min_end_pos != 0) {
      size_t max_span = 0;
      for (const auto& x : syllable_graph.edges) {
-@@ -376,15 +546,16 @@ map<int, an<DictEntryCollector>> Dictionary::LookupAll(
+@@ -376,15 +613,16 @@ map<int, an<DictEntryCollector>> Dictionary::LookupAll(
      if (!table->IsOpen())
        continue;
      map<int, TableQueryResult> per_start;
@@ -1503,16 +1575,19 @@ index 1dc47f8f..ef04b29a 100644
    }
    for (auto it = result.begin(); it != result.end();) {
 diff --git a/src/rime/dict/dictionary.h b/src/rime/dict/dictionary.h
-index 8a854007..cd8eb067 100644
+index 8a854007..7aa9d13b 100644
 --- a/src/rime/dict/dictionary.h
 +++ b/src/rime/dict/dictionary.h
-@@ -35,7 +35,13 @@ class RIME_DLL DictEntryIterator : public DictEntryFilterBinder {
+@@ -35,7 +35,16 @@ class RIME_DLL DictEntryIterator : public DictEntryFilterBinder {
    void AddChunk(dictionary::Chunk&& chunk);
    void Sort();
    void AddFilter(DictEntryFilter filter) override;
 +  // Among exact matches, entries whose code satisfies `preferred` come first;
 +  // weight order is kept within each group. Returns whether any entry does.
 +  bool PreferCodes(function<bool(const Code& code)> preferred);
++  // Skip remaining exact-match chunks marked non-preferred by PreferCodes,
++  // preserving predictive chunks. Returns whether any entry remains.
++  bool SkipNotPreferredExact();
    an<DictEntry> Peek();
 +  // CyIME: the best entry still to come among exact matches whose code satisfies `wanted`, without moving on
 +  // (a copy of the iterator shares its position, so it cannot be used to look ahead). Filters are not applied.
@@ -1520,15 +1595,23 @@ index 8a854007..cd8eb067 100644
    bool Next();
    bool Skip(size_t num_entries);
    bool exhausted() const;
-@@ -49,6 +55,7 @@ class RIME_DLL DictEntryIterator : public DictEntryFilterBinder {
+@@ -43,12 +52,15 @@ class RIME_DLL DictEntryIterator : public DictEntryFilterBinder {
+ 
+  protected:
+   bool FindNextEntry();
++  void RebuildKeys();
+ 
+  private:
+   an<dictionary::QueryResult> query_result_;
    size_t chunk_index_ = 0;
    an<DictEntry> entry_ = nullptr;
    size_t entry_count_ = 0;
 +  function<bool(const Code& code)> preferred_;
++  uint64_t preferred_id_ = 0;
  };
  
  using DictEntryCollector = map<size_t, DictEntryIterator>;
-@@ -77,7 +84,11 @@ class Dictionary : public Class<Dictionary, const Ticket&> {
+@@ -77,7 +89,11 @@ class Dictionary : public Class<Dictionary, const Ticket&> {
        const hash_set<string>* blacklist = nullptr,
        bool predict_word = false,
        double initial_credibility = 0.0,
@@ -1541,7 +1624,7 @@ index 8a854007..cd8eb067 100644
    // 多起点查询：一次表查询覆盖全部 start（共享音节树 BFS），
    // 结果按 start 分组。与逐 start 调 Lookup 的结果等价，但把
    // T9 增量 compose 每键 O(N²) 的查询成本降为 O(N)。
-@@ -86,7 +97,11 @@ class Dictionary : public Class<Dictionary, const Ticket&> {
+@@ -86,7 +102,11 @@ class Dictionary : public Class<Dictionary, const Ticket&> {
        const vector<size_t>& start_positions,
        const hash_set<string>* blacklist = nullptr,
        bool predict_word = false,
@@ -3519,7 +3602,7 @@ index 459f31da..ba242aba 100644
  
  }  // namespace rime
 diff --git a/src/rime/gear/script_translator.cc b/src/rime/gear/script_translator.cc
-index 99e45117..14208070 100644
+index 99e45117..1d1fa3b9 100644
 --- a/src/rime/gear/script_translator.cc
 +++ b/src/rime/gear/script_translator.cc
 @@ -7,8 +7,12 @@
@@ -3795,7 +3878,18 @@ index 99e45117..14208070 100644
  
    an<Phrase> candidate_ = nullptr;
    size_t candidate_index_ = 0;
-@@ -210,6 +335,12 @@ class ScriptTranslation : public Translation {
+@@ -203,13 +328,23 @@ class ScriptTranslation : public Translation {
+   UserDictEntryCollector::reverse_iterator user_phrase_iter_;
+ 
+   const size_t max_corrections_ = 4;
++  static constexpr size_t kMaxSkippedSysCorrections = 256;
+   size_t correction_count_ = 0;
++  size_t exact_partitioned_len_ = 0;
++  size_t skipped_sys_corrections_ = 0;
++  size_t skipped_sys_bucket_len_ = 0;
+   int max_sentences_ = 1;
+   double sentence_cutoff_threshold_ = 0.1;
+ 
    bool enable_correction_;
  };
  
@@ -3808,7 +3902,7 @@ index 99e45117..14208070 100644
  // ScriptTranslator implementation
  
  ScriptTranslator::ScriptTranslator(const Ticket& ticket)
-@@ -227,7 +358,29 @@ ScriptTranslator::ScriptTranslator(const Ticket& ticket)
+@@ -227,7 +362,29 @@ ScriptTranslator::ScriptTranslator(const Ticket& ticket)
                           &enable_word_completion_)) {
        enable_word_completion_ = enable_completion_;
      }
@@ -3838,7 +3932,7 @@ index 99e45117..14208070 100644
      config->GetBool(name_space_ + "/incremental_compose",
                      &incremental_enabled_);
      poet_.reset(new Poet(language(), config));
-@@ -262,18 +415,589 @@ an<Translation> ScriptTranslator::Query(const string& input,
+@@ -262,18 +419,589 @@ an<Translation> ScriptTranslator::Query(const string& input,
    // the translator should survive translations it creates
    auto result = New<ScriptTranslation>(
        this, corrector_.get(), poet_.get(), input, segment.start, end_of_input,
@@ -4435,7 +4529,7 @@ index 99e45117..14208070 100644
  int ScriptTranslator::core_word_length() const {
    if (max_word_length_ <= 0) {
      return core_word_length_;
-@@ -331,6 +1055,7 @@ bool ScriptTranslator::ProcessSegmentOnCommit(CommitEntry& commit_entry,
+@@ -331,6 +1059,7 @@ bool ScriptTranslator::ProcessSegmentOnCommit(CommitEntry& commit_entry,
      queue_.push_back(phrase);
    }
  
@@ -4443,7 +4537,7 @@ index 99e45117..14208070 100644
    if (!recognized || seg.status >= Segment::kConfirmed) {
      ConcatenatePhrases(commit_entry, queue_);
      queue_.clear();
-@@ -340,18 +1065,36 @@ bool ScriptTranslator::ProcessSegmentOnCommit(CommitEntry& commit_entry,
+@@ -340,18 +1069,36 @@ bool ScriptTranslator::ProcessSegmentOnCommit(CommitEntry& commit_entry,
  }
  
  string ScriptTranslator::FormatPreedit(const string& preedit) {
@@ -4480,7 +4574,7 @@ index 99e45117..14208070 100644
    return result;
  }
  
-@@ -413,12 +1156,28 @@ size_t ScriptSyllabifier::BuildSyllableGraph(Prism& prism) {
+@@ -413,12 +1160,28 @@ size_t ScriptSyllabifier::BuildSyllableGraph(Prism& prism) {
      if (inc->enabled)
        cache = &inc->syllable_cache;
    }
@@ -4512,7 +4606,7 @@ index 99e45117..14208070 100644
    vector<bool> path_attributes;
    path_attributes.reserve(8);
  
-@@ -435,7 +1194,15 @@ bool ScriptSyllabifier::IsCorrection(const Code& code,
+@@ -435,7 +1198,15 @@ bool ScriptSyllabifier::IsCorrection(const Code& code,
            if (end_iter != start_iter->second.end()) {
              auto prop_iter = end_iter->second.find(id);
              if (prop_iter != end_iter->second.end()) {
@@ -4529,7 +4623,7 @@ index 99e45117..14208070 100644
                return;
              }
            }
-@@ -446,7 +1213,7 @@ bool ScriptSyllabifier::IsCorrection(const Code& code,
+@@ -446,7 +1217,7 @@ bool ScriptSyllabifier::IsCorrection(const Code& code,
        // pop
        [&](SyllabifyTask* task, size_t depth) { path_attributes.pop_back(); }};
  
@@ -4538,7 +4632,7 @@ index 99e45117..14208070 100644
      for (bool is_correction : path_attributes) {
        if (is_correction)
          return true;
-@@ -455,6 +1222,239 @@ bool ScriptSyllabifier::IsCorrection(const Code& code,
+@@ -455,6 +1226,239 @@ bool ScriptSyllabifier::IsCorrection(const Code& code,
    return false;
  }
  
@@ -4778,7 +4872,7 @@ index 99e45117..14208070 100644
  string ScriptSyllabifier::GetPreeditString(const Phrase& cand) const {
    const auto& delimiters = translator_->delimiters();
    std::stack<size_t> lengths;
-@@ -492,7 +1492,7 @@ string ScriptSyllabifier::GetOriginalSpelling(const Phrase& cand) const {
+@@ -492,7 +1496,7 @@ string ScriptSyllabifier::GetOriginalSpelling(const Phrase& cand) const {
  
  template <class Ptr, class Iter>
  static bool has_exact_match_phrase(Ptr ptr, Iter iter, size_t consumed) {
@@ -4787,7 +4881,7 @@ index 99e45117..14208070 100644
           iter->second.Peek()->IsExactMatch();
  }
  
-@@ -508,13 +1508,15 @@ bool ScriptTranslation::Evaluate(Dictionary* dict, UserDictionary* user_dict) {
+@@ -508,13 +1512,15 @@ bool ScriptTranslation::Evaluate(Dictionary* dict, UserDictionary* user_dict) {
      T9IncTimer pos0_timer("stage-eval-pos0");
      phrase_ =
          dict->Lookup(syllable_graph, 0, &translator_->blacklist(),
@@ -4805,7 +4899,7 @@ index 99e45117..14208070 100644
      }
    }
    if (!phrase_ && !user_phrase_)
-@@ -524,20 +1526,170 @@ bool ScriptTranslation::Evaluate(Dictionary* dict, UserDictionary* user_dict) {
+@@ -524,20 +1530,175 @@ bool ScriptTranslation::Evaluate(Dictionary* dict, UserDictionary* user_dict) {
      phrase_iter_ = phrase_->rbegin();
    if (user_phrase_)
      user_phrase_iter_ = user_phrase_->rbegin();
@@ -4819,9 +4913,11 @@ index 99e45117..14208070 100644
 +  if (enable_correction_ && phrase_ && phrase_iter_ != phrase_->rend() &&
 +      phrase_iter_->first == consumed && !phrase_iter_->second.exhausted() &&
 +      syllabifier_->IsCorrection(phrase_iter_->second.Peek()->code, consumed)) {
-+    phrase_iter_->second.PreferCodes([this, consumed](const Code& code) {
-+      return !syllabifier_->IsCorrection(code, consumed);
-+    });
++    if (phrase_iter_->second.PreferCodes([this, consumed](const Code& code) {
++          return !syllabifier_->IsCorrection(code, consumed);
++        })) {
++      exact_partitioned_len_ = consumed;
++    }
 +  }
 +  // CyIME: whether the code reads the whole input with the final g added (Corrector::CorrectsFinalG; yianzhuan:
 +  // yi an zhuang) and without any other correction.
@@ -4904,6 +5000,9 @@ index 99e45117..14208070 100644
 +    phrase_iter_->second.PreferCodes([this, consumed](const Code& code) {
 +      return !syllabifier_->UsesDoubledLetter(code, consumed);
 +    });
++    if (exact_partitioned_len_ == consumed) {
++      exact_partitioned_len_ = 0;
++    }
 +  }
    auto is_correction_match = [&](auto& iter_pair, size_t len) {
      if (iter_pair.first != len || iter_pair.second.exhausted())
@@ -4979,7 +5078,7 @@ index 99e45117..14208070 100644
  
    bool has_at_least_two_syllables = syllable_graph.edges.size() >= 2;
    DLOG(INFO) << "consumed: " << consumed
-@@ -545,8 +1697,23 @@ bool ScriptTranslation::Evaluate(Dictionary* dict, UserDictionary* user_dict) {
+@@ -545,8 +1706,23 @@ bool ScriptTranslation::Evaluate(Dictionary* dict, UserDictionary* user_dict) {
               << ", has_reliable_user_phrase: " << has_reliable_user_phrase
               << ", has_at_least_two_syllables: " << has_at_least_two_syllables;
    // make sentences when there is no exact-matching phrase candidate
@@ -5005,7 +5104,7 @@ index 99e45117..14208070 100644
      if (max_sentences_ > 1)
        sentences_ = MakeSentences(dict, user_dict);
      else if (max_sentences_) {
-@@ -558,6 +1725,366 @@ bool ScriptTranslation::Evaluate(Dictionary* dict, UserDictionary* user_dict) {
+@@ -558,10 +1734,371 @@ bool ScriptTranslation::Evaluate(Dictionary* dict, UserDictionary* user_dict) {
      }
    }
  
@@ -5372,19 +5471,61 @@ index 99e45117..14208070 100644
    return !CheckEmpty();
  }
  
-@@ -599,8 +2126,9 @@ bool ScriptTranslation::Next() {
+ bool ScriptTranslation::Next() {
++  bool skipping = false;
+   do {
+     if (exhausted())
+       return false;
+@@ -583,8 +2120,28 @@ bool ScriptTranslation::Next() {
+       } break;
+       case kSysPhrase: {
+         DictEntryIterator& iter(phrase_iter_->second);
+-        if (!iter.Next()) {
++        if (phrase_iter_->first != skipped_sys_bucket_len_) {
++          skipped_sys_bucket_len_ = phrase_iter_->first;
++          skipped_sys_corrections_ = 0;
++        }
++        if (skipping && exact_partitioned_len_ > 0 &&
++            phrase_iter_->first == exact_partitioned_len_ &&
++            !syllabifier_->pinyin_constrained() &&
++            candidate_ && candidate_->type() == "phrase" &&
++            candidate_->end() - start_ == exact_partitioned_len_) {
++          // PreferCodes(!IsCorrection) placed every exact non-corrected chunk
++          // ahead of exact corrected chunks; skip the remaining exact corrected
++          // chunks in one pass while keeping predictive entries intact.
++          if (!iter.SkipNotPreferredExact()) {
++            ++phrase_iter_;
++            skipped_sys_corrections_ = 0;
++          }
++        } else if (skipping && ++skipped_sys_corrections_ > kMaxSkippedSysCorrections) {
++          ++phrase_iter_;
++          skipped_sys_corrections_ = 0;
++        } else if (!iter.Next()) {
+           ++phrase_iter_;
++          skipped_sys_corrections_ = 0;
+         }
+       } break;
      }
-   } while (enable_correction_ &&
-            syllabifier_->IsCorrection(candidate_->code(),
+@@ -597,11 +2154,13 @@ bool ScriptTranslation::Next() {
+         break;
+       }
+     }
+-  } while (enable_correction_ &&
+-           syllabifier_->IsCorrection(candidate_->code(),
 -                                      candidate_->end() - start_) &&
 -           // limit the number of correction candidates
-+                                      candidate_->end() - start_, 0, true) &&
-+           // Explicitly selected syllables no longer count as guesses; other
-+           // automatic corrections keep their existing limit.
-            ++correction_count_ > max_corrections_);
+-           ++correction_count_ > max_corrections_);
++    skipping = enable_correction_ &&
++               syllabifier_->IsCorrection(candidate_->code(),
++                                          candidate_->end() - start_, 0, true) &&
++               // Explicitly selected syllables no longer count as guesses; other
++               // automatic corrections keep their existing limit.
++               ++correction_count_ > max_corrections_;
++  } while (skipping);
    if (!CheckEmpty()) {
      ++candidate_index_;
-@@ -647,11 +2175,26 @@ iter_incremented:
+     return true;
+@@ -647,11 +2206,26 @@ iter_incremented:
      candidate_ = nullptr;
      return false;
    }
@@ -5412,7 +5553,7 @@ index 99e45117..14208070 100644
    const size_t full_code_length = end_of_input_ - start_;
    size_t user_phrase_code_length = 0;
    if (user_phrase_ && user_phrase_iter_ != user_phrase_->rend()) {
-@@ -672,10 +2215,42 @@ iter_incremented:
+@@ -672,10 +2246,42 @@ iter_incremented:
              bool user_is_correction = syllabifier_->IsCorrection(
                  uter.Peek()->code, phrase_code_length);
              if (user_is_correction) {
@@ -5455,7 +5596,7 @@ index 99e45117..14208070 100644
              // 長詞聯想之前須至少出一個嚴格匹配的候選
              // 故確定首選之際, 系統嚴格匹配 > 用戶長詞聯想
              const int kNumExactMatchOnTop = 1;
-@@ -705,7 +2280,17 @@ iter_incremented:
+@@ -705,7 +2311,17 @@ iter_incremented:
        ++phrase_iter_;
        goto iter_incremented;
      }
@@ -5474,7 +5615,7 @@ index 99e45117..14208070 100644
      DLOG(INFO) << "phrase '" << entry->text
                 << "', code length: " << phrase_code_length;
      candidate_source_ = kSysPhrase;
-@@ -725,7 +2310,7 @@ iter_incremented:
+@@ -725,7 +2341,7 @@ iter_incremented:
  }
  
  bool ScriptTranslation::CheckEmpty() {
@@ -5483,7 +5624,7 @@ index 99e45117..14208070 100644
                  (!user_phrase_ || user_phrase_iter_ == user_phrase_->rend()));
    return exhausted();
  }
-@@ -733,15 +2318,220 @@ bool ScriptTranslation::CheckEmpty() {
+@@ -733,15 +2349,220 @@ bool ScriptTranslation::CheckEmpty() {
  template <class QueryResult>
  void ScriptTranslation::EnrollEntries(
      map<int, DictEntryList>& entries_by_end_pos,
@@ -5706,7 +5847,7 @@ index 99e45117..14208070 100644
        }
      }
    }
-@@ -761,16 +2551,66 @@ static bool has_completion_edge(const SyllableGraph& graph) {
+@@ -761,16 +2582,66 @@ static bool has_completion_edge(const SyllableGraph& graph) {
  }
  
  // 九键输入特征：纯数字串（用于限定增量回退诊断日志的输出范围）
@@ -5775,7 +5916,7 @@ index 99e45117..14208070 100644
  bool ScriptTranslator::TryBeginIncremental(const string& input,
                                             UserDictionary* user_dict,
                                             size_t* old_interpreted) {
-@@ -806,7 +2646,7 @@ bool ScriptTranslator::TryBeginIncremental(const string& input,
+@@ -806,7 +2677,7 @@ bool ScriptTranslator::TryBeginIncremental(const string& input,
    if (miss) {
      // 仅诊断九键场景的回退（字母输入每键都会 miss，不打扰）；
      // glog 不进 logcat，用 android log 直出（tag 与 [TIMING] 一致）
@@ -5784,7 +5925,7 @@ index 99e45117..14208070 100644
        T9_INC_LOG("T9 incremental MISS (%s): '%s'", miss, input.c_str());
      return false;
    }
-@@ -841,8 +2681,88 @@ void ScriptTranslator::CommitIncremental(const string& input,
+@@ -841,8 +2712,88 @@ void ScriptTranslator::CommitIncremental(const string& input,
      inc->lattice.reset();
  }
  
@@ -5873,7 +6014,7 @@ index 99e45117..14208070 100644
    const auto& syllable_graph = syllabifier_->syllable_graph();
    const size_t interpreted = syllable_graph.interpreted_length;
    const string preceding = translator_->GetPrecedingText(start_);
-@@ -851,10 +2771,11 @@ an<Sentence> ScriptTranslation::MakeSentence(Dictionary* dict,
+@@ -851,10 +2802,11 @@ an<Sentence> ScriptTranslation::MakeSentence(Dictionary* dict,
    auto* inc = translator_->incremental_state();
    size_t old_interpreted = 0;
    const bool use_incremental =
@@ -5887,7 +6028,7 @@ index 99e45117..14208070 100644
  
    if (use_incremental) {
      DLOG(INFO) << "T9 incremental MakeSentence: " << old_interpreted
-@@ -877,6 +2798,9 @@ an<Sentence> ScriptTranslation::MakeSentence(Dictionary* dict,
+@@ -877,6 +2829,9 @@ an<Sentence> ScriptTranslation::MakeSentence(Dictionary* dict,
        sentence->Offset(start_);
        sentence->set_syllabifier(syllabifier_);
      }
@@ -5897,7 +6038,7 @@ index 99e45117..14208070 100644
      translator_->CommitIncremental(input, interpreted, user_dict, preceding,
                                     cacheable);
      return sentence;
-@@ -884,16 +2808,16 @@ an<Sentence> ScriptTranslation::MakeSentence(Dictionary* dict,
+@@ -884,16 +2839,16 @@ an<Sentence> ScriptTranslation::MakeSentence(Dictionary* dict,
  
    WordGraph graph = PrepareForMakingSentence(dict, user_dict);
    an<Sentence> sentence;
@@ -5916,7 +6057,7 @@ index 99e45117..14208070 100644
    } else {
      sentence = poet_->MakeSentence(graph, interpreted, preceding);
    }
-@@ -901,12 +2825,18 @@ an<Sentence> ScriptTranslation::MakeSentence(Dictionary* dict,
+@@ -901,12 +2856,18 @@ an<Sentence> ScriptTranslation::MakeSentence(Dictionary* dict,
      sentence->Offset(start_);
      sentence->set_syllabifier(syllabifier_);
    }
@@ -5935,7 +6076,7 @@ index 99e45117..14208070 100644
    const auto& syllable_graph = syllabifier_->syllable_graph();
    const size_t interpreted = syllable_graph.interpreted_length;
    const string preceding = translator_->GetPrecedingText(start_);
-@@ -915,10 +2845,11 @@ deque<an<Sentence>> ScriptTranslation::MakeSentences(
+@@ -915,10 +2876,11 @@ deque<an<Sentence>> ScriptTranslation::MakeSentences(
    auto* inc = translator_->incremental_state();
    size_t old_interpreted = 0;
    const bool use_incremental =
@@ -5949,7 +6090,7 @@ index 99e45117..14208070 100644
  
    if (use_incremental) {
      // 多句 Poet 算法的 states 列表没有增量接口，但它在缓存图上整体
-@@ -928,11 +2859,15 @@ deque<an<Sentence>> ScriptTranslation::MakeSentences(
+@@ -928,11 +2890,15 @@ deque<an<Sentence>> ScriptTranslation::MakeSentences(
      T9IncTimer t("stage-inc-poet-multi");
      auto sentences = poet_->MakeSentences(
          inc->graph, interpreted, preceding,
@@ -5966,7 +6107,7 @@ index 99e45117..14208070 100644
      translator_->CommitIncremental(input, interpreted, user_dict, preceding,
                                     cacheable);
      return sentences;
-@@ -946,11 +2881,19 @@ deque<an<Sentence>> ScriptTranslation::MakeSentences(
+@@ -946,11 +2912,19 @@ deque<an<Sentence>> ScriptTranslation::MakeSentences(
                                     cacheable);
    auto sentences = poet_->MakeSentences(
        inc && cacheable ? inc->graph : graph, interpreted, preceding,
@@ -5987,7 +6128,7 @@ index 99e45117..14208070 100644
    return sentences;
  }
  
-@@ -980,13 +2923,16 @@ void ScriptTranslation::EnrollIncrementalBuckets(
+@@ -980,13 +2954,16 @@ void ScriptTranslation::EnrollIncrementalBuckets(
          max_span * kMaxSyllablesForUserPhraseQuery;
      const size_t min_start =
          old_interpreted > kReach ? old_interpreted - kReach : 0;
@@ -6005,7 +6146,7 @@ index 99e45117..14208070 100644
      }
    }
    {
-@@ -999,8 +2945,188 @@ void ScriptTranslation::EnrollIncrementalBuckets(
+@@ -999,8 +2976,188 @@ void ScriptTranslation::EnrollIncrementalBuckets(
                                         &translator_->blacklist(), false,
                                         old_interpreted + 1);
      for (auto& kv : sys_buckets)
@@ -6137,7 +6278,7 @@ index 99e45117..14208070 100644
 +    const size_t to = from + lengths[i];
 +    if (!AuxAllows(from, to, words[i])) return false;
 +    from = to;
-   }
++  }
 +  return true;
 +}
 +
@@ -6183,7 +6324,7 @@ index 99e45117..14208070 100644
 +  for (auto& sentence : sentences) {
 +    sentence->Offset(start_);
 +    sentence->set_syllabifier(syllabifier_);
-+  }
+   }
 +  return sentences;
 +}
 +
@@ -6195,7 +6336,7 @@ index 99e45117..14208070 100644
  }
  
  // 全量建图（上游 1.17.0 从 MakeSentence 抽出）；这里并入多源查询
-@@ -1011,24 +3137,43 @@ WordGraph ScriptTranslation::PrepareForMakingSentence(
+@@ -1011,24 +3168,43 @@ WordGraph ScriptTranslation::PrepareForMakingSentence(
      UserDictionary* user_dict) {
    const int kMaxSyllablesForUserPhraseQuery = 5;
    const auto& syllable_graph = syllabifier_->syllable_graph();
