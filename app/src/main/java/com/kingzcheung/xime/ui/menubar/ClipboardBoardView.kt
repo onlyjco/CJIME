@@ -1125,10 +1125,11 @@ internal fun ClipboardBoardView(
                             .graphicsLayer { alpha = if (reorderingFavorites && draggingFavoriteKey == card.key) 0f else 1f },
                         onClick = {
                             if (reorderingFavorites) return@ClipboardRecordCard
-                            haptic()
                             focusedKey = card.key
-                            if (selecting) selected = if (chosen) selected - card.key else selected + card.key
-                            else when (card) {
+                            if (selecting) {
+                                haptic()
+                                selected = if (chosen) selected - card.key else selected + card.key
+                            } else when (card) {
                                 is ClipboardCard.Text -> onSelectText(card.item.text)
                                 is ClipboardCard.Image -> onSelectImage(card.item)
                             }

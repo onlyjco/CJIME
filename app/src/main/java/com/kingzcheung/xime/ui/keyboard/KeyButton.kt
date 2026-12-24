@@ -1360,7 +1360,8 @@ private fun rememberSwipeKeyCapVisuals(
         functionDepth = glassFunctionKeyDepth(resolvedBackground),
     )
     val applySwipeMaterial = swipeUnifiedOverlayImage != null || swipeKeySkinImage != null || resolvedBackground.alpha > 0.01f
-    val effectiveEdgePadding = if (KeyShapes.current.isSeamless) PaddingValues(0.dp) else edgeContentPadding
+    // 无间距模式（无框/分割框）只由 scaledKeyVisualPadding 清零键帽间距，保留 A/L 行两侧留白。
+    val effectiveEdgePadding = edgeContentPadding
     val swipeVisualPadding = customStyle.resolveVisualPadding(styleKeyId, scaledKeyVisualPadding())
     return SwipeKeyCapVisuals(
         hexagonal = hexagonal,
