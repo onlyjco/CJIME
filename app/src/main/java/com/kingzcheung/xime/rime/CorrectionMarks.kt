@@ -66,8 +66,12 @@ object CorrectionMarks {
     }
 
     /**
-     * 输入框模式纠错原地标红（做法 A）：不改变输入框实际显示文本与字符长度，
-     * 返回 [displayText] 中被纠错改动（替换/多余/换位，或漏打邻近字符）的字符区间。
+     * 编码区 / 输入框模式纠错原地标红（做法 A）：不改变实际显示文本与字符长度，
+     * 返回 [displayText] 中被纠错改动的字符区间：
+     * - Replace / Extra / Swap 精确标红出错字符；
+     * - Missing（漏打）在全拼下按出错的声母或韵母段标红（如 chen->cheng 标红 en），跨界或无法拆分时标红整音节；
+     * - 双拼显示全拼（[doublePinyinScheme] != null && ![doublePinyinRawKeys]）时，对比实际敲的两键与正确两键，
+     *   按第 1 键（声母）/ 第 2 键（韵母）映射到 [displayText] 对应音节的声韵段（两键都错或无法拆开标整音节）。
      */
     fun inputBoxErrorRanges(
         displayText: String,
@@ -76,72 +80,63 @@ object CorrectionMarks {
         doublePinyinRawKeys: Boolean = false,
     ): List<IntRange> {
         if (displayText.isEmpty() || marks.isBlank()) return emptyList()
-        val effectiveMarks = if (doublePinyinScheme != null && doublePinyinRawKeys) {
-            doublePinyin(marks, doublePinyinScheme)
-        } else {
-            marks
+        if (doublePinyinScheme != null && !doublePinyinRawKeys) {
+            return doublePinyinFullErrorRanges(displayText, marks, doublePinyinScheme)
         }
-        val useDecodedDoublePinyin = doublePinyinScheme != null && !doublePinyinRawKeys
+        val effectiveMarks = if (doublePinyinScheme != null) doublePinyin(marks, doublePinyinScheme) else marks
         val syllables = effectiveMarks.trim().split(' ').filter { it.isNotEmpty() }
         if (syllables.isEmpty()) return emptyList()
 
         // 收集每个音节期望在 displayText 中出现的字符及其是否标红
         val expectedChars = ArrayList<Pair<Char, Boolean>>()
-        if (useDecodedDoublePinyin) {
-            val fullMarks = doublePinyinFull(marks, doublePinyinScheme!!)
-            for (m in fullMarks) {
+        for (syllable in syllables) {
+            val eq = syllable.indexOf('=')
+            if (eq < 0) {
+                syllable.forEach { expectedChars += it.lowercaseChar() to false }
+                continue
+            }
+            val typed = syllable.substring(0, eq)
+            val correct = syllable.substring(eq + 1)
+            val aligned = align(typed, correct)
+            val startIdx = expectedChars.size
+            var hasMissing = false
+            for (m in aligned) {
                 when (m) {
                     is CorrectionMark.Keep -> expectedChars += m.letter.lowercaseChar() to false
-                    is CorrectionMark.Missing -> expectedChars += m.letter.lowercaseChar() to true
-                    is CorrectionMark.Replace -> expectedChars += m.correct.lowercaseChar() to true
-                    is CorrectionMark.Swap -> m.correct.forEach { expectedChars += it.lowercaseChar() to true }
-                    is CorrectionMark.Extra, CorrectionMark.Gap -> Unit
+                    is CorrectionMark.Replace -> expectedChars += m.typed.lowercaseChar() to true
+                    is CorrectionMark.Extra -> expectedChars += m.letter.lowercaseChar() to true
+                    is CorrectionMark.Swap -> {
+                        val localStart = expectedChars.size - startIdx
+                        if (localStart + 1 < typed.length) {
+                            expectedChars += typed[localStart].lowercaseChar() to true
+                            expectedChars += typed[localStart + 1].lowercaseChar() to true
+                        }
+                    }
+                    is CorrectionMark.Missing -> hasMissing = true
+                    CorrectionMark.Gap -> Unit
                 }
             }
-        } else {
-            for (syllable in syllables) {
-                val eq = syllable.indexOf('=')
-                if (eq < 0) {
-                    syllable.forEach { expectedChars += it.lowercaseChar() to false }
-                    continue
+            val endIdx = expectedChars.size
+            if (hasMissing && endIdx > startIdx) {
+                val range = if (doublePinyinRawKeys) {
+                    0 until (endIdx - startIdx)
+                } else {
+                    missingSyllableSegment(typed.lowercase(), correct.lowercase())
                 }
-                val typed = syllable.substring(0, eq)
-                val correct = syllable.substring(eq + 1)
-                val aligned = align(typed, correct)
-                val startIdx = expectedChars.size
-                val missingAt = ArrayList<Int>()
-                for (m in aligned) {
-                    when (m) {
-                        is CorrectionMark.Keep -> expectedChars += m.letter.lowercaseChar() to false
-                        is CorrectionMark.Replace -> expectedChars += m.typed.lowercaseChar() to true
-                        is CorrectionMark.Extra -> expectedChars += m.letter.lowercaseChar() to true
-                        is CorrectionMark.Swap -> {
-                            val localStart = expectedChars.size - startIdx
-                            if (localStart + 1 < typed.length) {
-                                expectedChars += typed[localStart].lowercaseChar() to true
-                                expectedChars += typed[localStart + 1].lowercaseChar() to true
-                            }
-                        }
-                        is CorrectionMark.Missing -> missingAt += (expectedChars.size - startIdx)
-                        CorrectionMark.Gap -> Unit
-                    }
-                }
-                val endIdx = expectedChars.size
-                if (endIdx > startIdx) {
-                    for (relPos in missingAt) {
-                        val markIdx = (startIdx + (relPos - 1).coerceAtLeast(0)).coerceIn(startIdx, endIdx - 1)
-                        expectedChars[markIdx] = expectedChars[markIdx].first to true
+                for (rel in range) {
+                    val idx = startIdx + rel
+                    if (idx in startIdx until endIdx) {
+                        expectedChars[idx] = expectedChars[idx].first to true
                     }
                 }
             }
         }
         if (expectedChars.none { it.second }) return emptyList()
 
-        // 将期望字母序列与 displayText 尾部对齐（跳过已上屏汉字、空格、分词符等非字母）
+        // 将期望字母序列与 displayText 尾部对齐（跳过已上屏汉字、空格、分词符与零宽断行符等非字母）
         val letterPositions = ArrayList<Int>(displayText.length)
         for (i in displayText.indices) {
-            val ch = displayText[i]
-            if (ch in 'a'..'z' || ch in 'A'..'Z' || ch == ';') {
+            if (isCodeLetter(displayText[i])) {
                 letterPositions += i
             }
         }
@@ -152,16 +147,102 @@ object CorrectionMarks {
             if (actualChar != expectedChars[k].first) return emptyList()
         }
 
-        val rawIndices = expectedChars.indices
-            .filter { expectedChars[it].second }
-            .map { letterPositions[offset + it] }
-        if (rawIndices.isEmpty()) return emptyList()
+        return mergeRanges(
+            expectedChars.indices
+                .filter { expectedChars[it].second }
+                .map { letterPositions[offset + it] },
+        )
+    }
 
+    /** 双拼显示全拼时，引擎 preedit_format 展开的是实际敲的键而非正确读音，需按实际敲的键回映到显示音节。 */
+    private fun doublePinyinFullErrorRanges(
+        displayText: String,
+        marks: String,
+        scheme: com.kingzcheung.xime.settings.DoublePinyinScheme,
+    ): List<IntRange> {
+        val syllables = marks.trim().split(' ').filter { it.isNotEmpty() }
+        if (syllables.isEmpty()) return emptyList()
+        val tokens = extractCodeTokens(displayText)
+        if (tokens.size < syllables.size) return emptyList()
+        val offset = tokens.size - syllables.size
+        val ranges = ArrayList<IntRange>()
+        for (k in syllables.indices) {
+            val tokenRange = tokens[offset + k]
+            val tokenRaw = displayText.substring(tokenRange).lowercase().replace('ü', 'v')
+            val syllable = syllables[k]
+            val eq = syllable.indexOf('=')
+            val typed = (if (eq < 0) syllable else syllable.substring(0, eq)).lowercase()
+            if (matchDoublePinyinToken(tokenRaw, typed, 0, scheme)?.length != typed.length) return emptyList()
+            if (eq < 0) continue
+            val correct = syllable.substring(eq + 1).lowercase().replace('ü', 'v')
+            val correctKeys = scheme.code(correct)
+            if (correctKeys == null || typed.length != 2 || correctKeys.length != 2) {
+                ranges += tokenRange
+                continue
+            }
+            val key0Wrong = typed[0] != correctKeys[0]
+            val key1Wrong = typed[1] != correctKeys[1]
+            if (!key0Wrong && !key1Wrong) continue
+            val initLen = syllableInitialLength(tokenRaw)
+            ranges += when {
+                key0Wrong && key1Wrong -> tokenRange
+                initLen !in 1 until tokenRaw.length -> tokenRange
+                key0Wrong -> tokenRange.first until (tokenRange.first + initLen)
+                else -> (tokenRange.first + initLen)..tokenRange.last
+            }
+        }
+        if (ranges.isEmpty()) return emptyList()
+        return mergeRanges(ranges.flatMap { it.toList() })
+    }
+
+    private fun missingSyllableSegment(typed: String, correct: String): IntRange {
+        if (typed.isEmpty()) return IntRange.EMPTY
+        val typedInitLen = syllableInitialLength(typed)
+        val correctInitLen = syllableInitialLength(correct)
+        val typedInit = typed.substring(0, typedInitLen)
+        val typedFinal = typed.substring(typedInitLen)
+        val correctInit = correct.substring(0, correctInitLen)
+        val correctFinal = correct.substring(correctInitLen)
+        return when {
+            typedInit == correctInit && typedFinal.isNotEmpty() -> typedInitLen until typed.length
+            typedFinal == correctFinal && typedInit.isNotEmpty() -> 0 until typedInitLen
+            else -> 0 until typed.length
+        }
+    }
+
+    private fun syllableInitialLength(syllable: String): Int {
+        if (syllable.isEmpty()) return 0
+        com.kingzcheung.xime.settings.DoublePinyinScheme.SPECIAL_INITIALS
+            .firstOrNull { syllable.startsWith(it) }
+            ?.let { return it.length }
+        return if (syllable[0] in "aeo") 0 else 1
+    }
+
+    private fun isCodeLetter(ch: Char): Boolean = ch in 'a'..'z' || ch in 'A'..'Z' || ch == ';' || ch == 'ü' || ch == 'Ü'
+
+    private fun extractCodeTokens(text: String): List<IntRange> {
+        val tokens = ArrayList<IntRange>()
+        var i = 0
+        while (i < text.length) {
+            if (!isCodeLetter(text[i])) {
+                i++
+                continue
+            }
+            val start = i
+            while (i < text.length && isCodeLetter(text[i])) i++
+            tokens += start until i
+        }
+        return tokens
+    }
+
+    private fun mergeRanges(rawIndices: List<Int>): List<IntRange> {
+        if (rawIndices.isEmpty()) return emptyList()
+        val sorted = rawIndices.distinct().sorted()
         val merged = ArrayList<IntRange>()
-        var rangeStart = rawIndices[0]
-        var rangeEnd = rawIndices[0]
-        for (idx in 1 until rawIndices.size) {
-            val cur = rawIndices[idx]
+        var rangeStart = sorted[0]
+        var rangeEnd = sorted[0]
+        for (idx in 1 until sorted.size) {
+            val cur = sorted[idx]
             if (cur == rangeEnd + 1) {
                 rangeEnd = cur
             } else {

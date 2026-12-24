@@ -346,8 +346,8 @@ fun CandidateBar(
     showPreeditPreview: Boolean = true,
     showNumberLabels: Boolean = false,
     inlinePreeditEditor: (@Composable () -> Unit)? = null,
-    /** 浮在应用上的拼音编辑条：复用拼音气泡同一个 Popup 与模糊窗口，不拆窗、不闪白、无展开动画。 */
-    floatingPreeditEditor: (@Composable (androidx.compose.ui.unit.Dp, Color, androidx.compose.ui.graphics.Shadow?) -> Unit)? = null,
+    /** 浮在应用上的拼音编辑条：复用拼音气泡同一个 Popup、模糊窗口与外层样式，不拆窗、不闪白、不跳尺寸。 */
+    floatingPreeditEditor: (@Composable (PreeditEditorHostStyle) -> Unit)? = null,
     commentsAreGlosses: Boolean = false,
     glidePreviewText: String = "",
     isGlidePreview: Boolean = false,
@@ -694,23 +694,24 @@ fun CandidateBar(
                 com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT -> Alignment.BottomEnd
                 else -> Alignment.BottomStart
             }
+            val lineShownText = remember(preeditText) { com.kingzcheung.xime.rime.pinyinPreviewText(preeditText) }
             Box(Modifier.fillMaxWidth().height(topLineHeight)
                 .then(if (showPreedit && onEditPreedit != null) lineTap.record().clickable(
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                     indication = null,
                     onClickLabel = "编辑拼音",
-                    onClick = { onEditPreedit(if (corrected.isNotEmpty()) null else lineTap.lettersBefore(lineSlop)) },
+                    onClick = { onEditPreedit(lineTap.lettersBefore(lineSlop)) },
                 ) else Modifier)
                 .padding(horizontal = 4.dp).testTag("preedit-line"), contentAlignment = topLineAlign) {
                 if (showPreedit) {
                     var lineLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-                    val lineSelRange = if (corrected.isEmpty()) sentenceSelectionRange(preeditText, LocalSentenceSelection.current.value) else null
+                    val lineSelRange = sentenceSelectionRange(lineShownText, LocalSentenceSelection.current.value)
                     val lineSelFill = candidateSentenceSelectionFill(protectedVisuals.accentColor, protectedVisuals.isDarkTheme)
                     Text(
                         if (corrected.isNotEmpty()) applyUnderlineRanges(
-                            correctionAnnotatedString(corrected, lineColor, LocalCorrectionFullScheme.current),
+                            preeditErrorAnnotatedString(lineShownText, corrected, LocalCorrectionFullScheme.current),
                             activeGlideRanges,
-                        ) else applyUnderlineRanges(AnnotatedString(preeditText), activeGlideRanges),
+                        ) else applyUnderlineRanges(AnnotatedString(lineShownText), activeGlideRanges),
                         color = lineColor, fontSize = lineSize, lineHeight = lineSize, maxLines = 1,
                         overflow = TextOverflow.StartEllipsis, softWrap = false,
                         onTextLayout = { lineLayout = it; lineTap.layout(it) },
@@ -1665,6 +1666,30 @@ internal fun correctionAnnotatedString(marks: String, plain: Color,
         }
     }
 
+/** 编码区纠错原地标红（方案 A）：保留实际显示文本与 `'` 分词符，只把打错/漏打声韵段标红。 */
+internal fun preeditErrorAnnotatedString(
+    displayText: String,
+    marks: String,
+    fullScheme: com.kingzcheung.xime.settings.DoublePinyinScheme? = null,
+): AnnotatedString {
+    val ranges = com.kingzcheung.xime.rime.CorrectionMarks.inputBoxErrorRanges(
+        displayText = displayText,
+        marks = marks,
+        doublePinyinScheme = fullScheme,
+        doublePinyinRawKeys = false,
+    )
+    if (ranges.isEmpty()) return AnnotatedString(displayText)
+    return androidx.compose.ui.text.buildAnnotatedString {
+        append(displayText)
+        val style = androidx.compose.ui.text.SpanStyle(color = CorrectionRed)
+        for (range in ranges) {
+            val start = range.first.coerceIn(0, displayText.length)
+            val end = (range.last + 1).coerceIn(start, displayText.length)
+            if (end > start) addStyle(style, start, end)
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CandidateItem(
@@ -2179,7 +2204,7 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     /** 编码刚清空、窗口还没拆：气泡画成全透明，不能点，模糊也同时调成全透明（见 [PreeditBubbleHost]）。 */
     hidden: Boolean = false,
     underlineRanges: List<IntRange> = emptyList(),
-    floatingEditor: (@Composable (androidx.compose.ui.unit.Dp, Color, androidx.compose.ui.graphics.Shadow?) -> Unit)? = null,
+    floatingEditor: (@Composable (PreeditEditorHostStyle) -> Unit)? = null,
     onBubbleTopInWindow: (Float?) -> Unit = {},
     docked: Boolean = false,
     dockedSurfaceFallback: Color = bubbleColor,
@@ -2453,42 +2478,38 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
             rootWidthPx()?.let { px -> with(popupDensity) { (px - 2 * margin).coerceAtLeast(0).toDp() } }
                 ?: (screenWidth - 16.dp)
         }
-        if (floatingEditor != null && !hidden) {
-            Box(Modifier.onSizeChanged { if (measuredContentWidthPx != it.width) measuredContentWidthPx = it.width }) {
-                floatingEditor(maxWidth, resolvedBgColor, null)
-            }
-        } else {
-            val dragHighlight = if (isDraggingFloating) {
-                Modifier.border(1.5.dp, visuals.accentColor, RoundedCornerShape(effectiveCornerDp))
-            } else Modifier
-            val trackWidthMod = Modifier.onSizeChanged {
-                if (measuredContentWidthPx != it.width) measuredContentWidthPx = it.width
-            }
-            val outerModifier = if (docked) {
-                Modifier.widthIn(max = maxWidth).then(trackWidthMod).then(if (hidden) HiddenPreeditBubble else Modifier)
-            } else {
-                Modifier.widthIn(max = maxWidth).then(trackWidthMod)
-                    .then(dragModifier)
-                    .then(if (hidden) HiddenPreeditBubble else Modifier)
-            }
-            PreeditLabel(
-                text = text,
-                visuals = visuals,
-                onEdit = onEdit.takeUnless { hidden || isDraggingFloating },
-                modifier = outerModifier,
-                solidBackground = resolvedBgColor,
-                maxLines = if (docked) 1 else PREEDIT_BUBBLE_MAX_LINES,
-                underlineRanges = underlineRanges,
-                customStyle = customPreedit,
-                docked = docked,
-                correctedText = correctedText,
-                dockedCardWidthPx = (if (barWidthPx > 0) barWidthPx else lastAnchorWidthPx.value ?: 0).toFloat(),
-                dockedOffsetXInCardPx = dockedOffsetXInCard.value,
-                dockedStripBoost = if (docked) stripBoost else 0f,
-                outerVerticalPadding = if (docked) 0.dp else 4.dp,
-                surfaceOverlayModifier = dragHighlight,
-            )
+        val activeEditor = floatingEditor.takeUnless { hidden }
+        val dragHighlight = if (isDraggingFloating && activeEditor == null) {
+            Modifier.border(1.5.dp, visuals.accentColor, RoundedCornerShape(effectiveCornerDp))
+        } else Modifier
+        val trackWidthMod = Modifier.onSizeChanged {
+            if (measuredContentWidthPx != it.width) measuredContentWidthPx = it.width
         }
+        val outerModifier = if (docked) {
+            Modifier.widthIn(max = maxWidth).then(trackWidthMod).then(if (hidden) HiddenPreeditBubble else Modifier)
+        } else {
+            Modifier.widthIn(max = maxWidth).then(trackWidthMod)
+                .then(dragModifier)
+                .then(if (hidden) HiddenPreeditBubble else Modifier)
+        }
+        PreeditLabel(
+            text = text,
+            visuals = visuals,
+            onEdit = onEdit.takeUnless { hidden || isDraggingFloating || activeEditor != null },
+            modifier = outerModifier,
+            solidBackground = resolvedBgColor,
+            maxLines = if (docked) 1 else PREEDIT_BUBBLE_MAX_LINES,
+            underlineRanges = underlineRanges,
+            customStyle = customPreedit,
+            docked = docked,
+            correctedText = correctedText,
+            dockedCardWidthPx = (if (barWidthPx > 0) barWidthPx else lastAnchorWidthPx.value ?: 0).toFloat(),
+            dockedOffsetXInCardPx = dockedOffsetXInCard.value,
+            dockedStripBoost = if (docked) stripBoost else 0f,
+            outerVerticalPadding = if (docked) 0.dp else 4.dp,
+            surfaceOverlayModifier = dragHighlight,
+            editor = activeEditor,
+        )
     }
 }
 
@@ -2565,11 +2586,14 @@ internal fun PreeditWindowAlpha(hidden: Boolean) {
     SideEffect { applyPopupWindowAlpha(root, if (hidden) 0f else 1f) }
 }
 
-/** Compose Popup 根视图直接持有窗口的 LayoutParams，更新 alpha 后需通知 WindowManager 生效。 */
+/** Compose Popup 根视图直接持有窗口的 LayoutParams，更新 alpha 并关闭系统默认弹窗动画。 */
 internal fun applyPopupWindowAlpha(root: android.view.View, alpha: Float) {
     val params = root.layoutParams as? android.view.WindowManager.LayoutParams ?: return
-    if (params.alpha == alpha) return
+    val needsAlpha = params.alpha != alpha
+    val needsNoAnim = params.windowAnimations != 0
+    if (!needsAlpha && !needsNoAnim) return
     params.alpha = alpha
+    params.windowAnimations = 0
     if (!root.isAttachedToWindow) return
     runCatching {
         (root.context.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager)
@@ -2663,7 +2687,7 @@ private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, on
     marginPx: Int = 0,
     offsetXPx: Int = 0,
     offsetYPx: Int = 0,
-    floatingEditor: (@Composable (androidx.compose.ui.unit.Dp, Color, androidx.compose.ui.graphics.Shadow?) -> Unit)? = null,
+    floatingEditor: (@Composable (PreeditEditorHostStyle) -> Unit)? = null,
     onBubbleTopInWindow: (Float?) -> Unit = {}) {
     val labelSize = remember { IntArray(2) }
     val currentOnBubbleTop by rememberUpdatedState(onBubbleTopInWindow)
@@ -2706,30 +2730,27 @@ private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, on
                 }
             }
         }) {
-            if (floatingEditor != null) {
-                floatingEditor(screenWidth - 16.dp, bubbleColor, null)
+            val rotatedModifier = if (docked) {
+                Modifier.widthIn(max = screenWidth).then(labelModifier)
             } else {
-                val rotatedModifier = if (docked) {
-                    Modifier.widthIn(max = screenWidth).then(labelModifier)
-                } else {
-                    Modifier.widthIn(max = screenWidth - 16.dp).then(labelModifier)
-                }
-                PreeditLabel(
-                    text = text,
-                    visuals = visuals,
-                    onEdit = onEdit,
-                    modifier = rotatedModifier,
-                    solidBackground = bubbleColor,
-                    maxLines = if (docked) 1 else PREEDIT_BUBBLE_MAX_LINES,
-                    underlineRanges = underlineRanges,
-                    customStyle = customStyle,
-                    docked = docked,
-                    correctedText = correctedText,
-                    dockedCardWidthPx = dockedCardWidthPx,
-                    dockedStripBoost = dockedStripBoost,
-                    outerVerticalPadding = if (docked) 0.dp else 4.dp,
-                )
+                Modifier.widthIn(max = screenWidth - 16.dp).then(labelModifier)
             }
+            PreeditLabel(
+                text = text,
+                visuals = visuals,
+                onEdit = onEdit.takeUnless { floatingEditor != null },
+                modifier = rotatedModifier,
+                solidBackground = bubbleColor,
+                maxLines = if (docked) 1 else PREEDIT_BUBBLE_MAX_LINES,
+                underlineRanges = underlineRanges,
+                customStyle = customStyle,
+                docked = docked,
+                correctedText = correctedText,
+                dockedCardWidthPx = dockedCardWidthPx,
+                dockedStripBoost = dockedStripBoost,
+                outerVerticalPadding = if (docked) 0.dp else 4.dp,
+                editor = floatingEditor,
+            )
         }
     }
 }
@@ -2751,7 +2772,8 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
     dockedStripBoost: Float = 0f,
     /** 悬浮气泡外层上下留白：放在 clickable 之后，避免弹窗边缘出现吞触摸死区。 */
     outerVerticalPadding: androidx.compose.ui.unit.Dp = 0.dp,
-    surfaceOverlayModifier: Modifier = Modifier) {
+    surfaceOverlayModifier: Modifier = Modifier,
+    editor: (@Composable (PreeditEditorHostStyle) -> Unit)? = null) {
     val scrollState = rememberScrollState()
     // The input preview must expose newly typed syllables once it reaches the available width.
     // A manual scroll remains untouched until the text or viewport changes.
@@ -2846,12 +2868,12 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
     Box(
         modifier
             .testTag(if (docked) "preedit-line" else "candidate-preedit")
-            .then(if (onEdit != null) tap.record().clickable(
+            .then(if (onEdit != null && editor == null) tap.record().clickable(
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 indication = null,
                 role = Role.Button,
                 onClickLabel = "编辑拼音",
-                onClick = { onEdit(if (correctedText.isNotEmpty()) null else tap.lettersBefore(slop)) },
+                onClick = { onEdit(tap.lettersBefore(slop)) },
             ) else Modifier)
             .then(if (outerVerticalPadding > 0.dp) Modifier.padding(vertical = outerVerticalPadding) else Modifier)
             .then(surfaceBg)
@@ -2903,7 +2925,7 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
             modifier = innerHorizontalPadding,
             contentAlignment = Alignment.CenterStart,
         ) {
-        val shownText = if (onEdit != null && correctedText.isEmpty()) com.kingzcheung.xime.rime.pinyinPreviewText(text) else text
+        val shownText = if (onEdit != null || editor != null) com.kingzcheung.xime.rime.pinyinPreviewText(text) else text
         val effectivePreeditColor = customStyle.textArgbFor(studioDark)?.let(::Color)
             ?: textColor
         val effectivePreeditWeight = customStyle.resolvedWeight(studioTypo.preeditWeightOr(FontWeight.Normal))
@@ -2916,9 +2938,22 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
         val scale = customStyle.textScale ?: studioTypo.preeditTextScale ?: 1f
         val fontSize = (baseFontSp * scale).sp
         val lineHeight = fontSize * 1.35f
-        val rawCaret = if (correctedText.isNotEmpty()) -1 else shownText.indexOf(com.kingzcheung.xime.service.PREEDIT_CARET)
+        if (editor != null) {
+            editor(
+                PreeditEditorHostStyle(
+                    fontSize = fontSize,
+                    lineHeight = lineHeight,
+                    textColor = effectivePreeditColor,
+                    textStyle = textStyle,
+                    maxLines = maxLines,
+                    closeButtonSize = 24.dp,
+                    closeIconSize = 16.dp,
+                ),
+            )
+        } else {
+        val rawCaret = shownText.indexOf(com.kingzcheung.xime.service.PREEDIT_CARET)
         val cleanShownText = if (rawCaret >= 0) shownText.removeRange(rawCaret, rawCaret + 1) else shownText
-        val needsWrap = if (maxLines > 1 && correctedText.isEmpty() && cleanShownText.contains('\'') && constraints.hasBoundedWidth) {
+        val needsWrap = if (maxLines > 1 && cleanShownText.contains('\'') && constraints.hasBoundedWidth) {
             val singleLineWidth = remember(cleanShownText, fontSize, textStyle) {
                 textMeasurer.measure(
                     text = cleanShownText,
@@ -2944,11 +2979,14 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
         }
         val caretBaseColor = if (colorsClose(visuals.accentColor, effectivePreeditColor)) visuals.selectedTextColor else visuals.accentColor
         val annotated = if (correctedText.isNotEmpty()) {
-            applyUnderlineRanges(correctionAnnotatedString(correctedText, effectivePreeditColor, LocalCorrectionFullScheme.current), underlineRanges)
+            applyUnderlineRanges(
+                preeditErrorAnnotatedString(cleanDisplayText, correctedText, LocalCorrectionFullScheme.current),
+                underlineRanges,
+            )
         } else {
             applyUnderlineRanges(AnnotatedString(cleanDisplayText), underlineRanges)
         }
-        val selectionRange = if (correctedText.isEmpty()) sentenceSelectionRange(cleanDisplayText, LocalSentenceSelection.current.value) else null
+        val selectionRange = sentenceSelectionRange(cleanDisplayText, LocalSentenceSelection.current.value)
         val selectionFill = candidateSentenceSelectionFill(visuals.accentColor, visuals.isDarkTheme)
         var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
         val drawSelectionAndCaret = Modifier
@@ -2991,6 +3029,7 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
                 modifier = Modifier.padding(vertical = 4.dp)
                     .heightIn(max = with(density) { viewportPx.toDp() })
                     .verticalScroll(lines, enabled = lines.maxValue > 0).then(drawSelectionAndCaret).then(tap.textModifier()).testTag("candidate-preedit-text"))
+        }
         }
         }
     }

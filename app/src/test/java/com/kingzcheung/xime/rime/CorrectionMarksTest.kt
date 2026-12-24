@@ -62,8 +62,12 @@ class CorrectionMarksTest {
         assertEquals(listOf(5..5), CorrectionMarks.inputBoxErrorRanges("今天 zhing'guo", "zhing=zhong guo"))
         // Extra letter: "chxeng" -> 'x' at index 2
         assertEquals(listOf(2..2), CorrectionMarks.inputBoxErrorRanges("chxeng", "chxeng=cheng"))
-        // Missing letter: "chen gong" with "chen=cheng gong" -> marks adjacent 'n' at index 3
-        assertEquals(listOf(3..3), CorrectionMarks.inputBoxErrorRanges("chen gong", "chen=cheng gong"))
+        // Missing letter in final: "chen gong" with "chen=cheng gong" -> marks final "en" at 2..3
+        assertEquals(listOf(2..3), CorrectionMarks.inputBoxErrorRanges("chen gong", "chen=cheng gong"))
+        // Missing letter in initial: "zong" with "zong=zhong" -> marks initial "z" at 0..0
+        assertEquals(listOf(0..0), CorrectionMarks.inputBoxErrorRanges("zong", "zong=zhong"))
+        // Missing letter with soft wrap break: "wo'men'chen'\u200Bgong" -> marks "en" at 9..10
+        assertEquals(listOf(9..10), CorrectionMarks.inputBoxErrorRanges("wo'men'chen'\u200Bgong", "wo men chen=cheng gong"))
         // Double pinyin raw keys: "uo ni" with "uo=shi ni" -> 'o' at index 1
         assertEquals(
             listOf(1..1),
@@ -74,9 +78,49 @@ class CorrectionMarksTest {
                 doublePinyinRawKeys = true,
             ),
         )
-        // Double pinyin full display: "shi ni" with "uo=shi ni" -> 'i' at index 2
+        // Double pinyin raw keys missing second key: "u ni" with "u=shi ni" -> whole raw key 'u'
         assertEquals(
-            listOf(2..2),
+            listOf(0..0),
+            CorrectionMarks.inputBoxErrorRanges(
+                displayText = "u ni",
+                marks = "u=shi ni",
+                doublePinyinScheme = com.kingzcheung.xime.settings.DoublePinyinScheme.FLYPY,
+                doublePinyinRawKeys = true,
+            ),
+        )
+        // Double pinyin full display formats typed keys ("uo" -> "shuo", not corrected "shi"): marks final "uo" at 5..6
+        assertEquals(
+            listOf(5..6),
+            CorrectionMarks.inputBoxErrorRanges(
+                displayText = "今天 shuo'ni",
+                marks = "uo=shi ni",
+                doublePinyinScheme = com.kingzcheung.xime.settings.DoublePinyinScheme.FLYPY,
+                doublePinyinRawKeys = false,
+            ),
+        )
+        // Double pinyin full display with wrong initial key ("lo" -> "luo" vs "shuo" = "uo"): marks initial "l" at 0..0
+        assertEquals(
+            listOf(0..0),
+            CorrectionMarks.inputBoxErrorRanges(
+                displayText = "luo'ni",
+                marks = "lo=shuo ni",
+                doublePinyinScheme = com.kingzcheung.xime.settings.DoublePinyinScheme.FLYPY,
+                doublePinyinRawKeys = false,
+            ),
+        )
+        // Double pinyin full display zero-initial/both keys wrong ("ai" vs "shi" = "ui"): marks whole syllable "ai"
+        assertEquals(
+            listOf(0..1),
+            CorrectionMarks.inputBoxErrorRanges(
+                displayText = "ai'ni",
+                marks = "ai=shi ni",
+                doublePinyinScheme = com.kingzcheung.xime.settings.DoublePinyinScheme.FLYPY,
+                doublePinyinRawKeys = false,
+            ),
+        )
+        // Double pinyin full display rejects mismatched token text ("shi ni" does not match typed "uo")
+        assertEquals(
+            emptyList<IntRange>(),
             CorrectionMarks.inputBoxErrorRanges(
                 displayText = "shi ni",
                 marks = "uo=shi ni",

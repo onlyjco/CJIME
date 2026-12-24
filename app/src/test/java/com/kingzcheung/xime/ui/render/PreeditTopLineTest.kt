@@ -81,8 +81,12 @@ class PreeditTopLineTest {
         rule.onNodeWithTag("candidate-preedit", true).assertDoesNotExist()
         rule.onNodeWithTag("inline-preedit", true).assertDoesNotExist()
 
-        rule.runOnIdle { corrections.value = mapOf("我们是好朋友" to "wo men shi hao pemg=peng you") }
+        rule.runOnIdle {
+            state.value = typing.copy(preeditText = "wo men shi hao pemg you")
+            corrections.value = mapOf("我们是好朋友" to "wo men shi hao pemg=peng you")
+        }
         rule.onNodeWithTag("preedit-line-correction", true).assertExists()
+        rule.onNodeWithText("wo'men'shi'hao'pemg'you", useUnmergedTree = true).assertExists()
         render("preedit-top-line-typing.png")
 
         rule.runOnIdle { state.value = CandidateBarState.AssociationOnly(listOf("的", "了", "吗"), hasMore = true) }

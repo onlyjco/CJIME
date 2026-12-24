@@ -161,7 +161,7 @@ internal fun doublePinyinEditKeys(raw: String, reading: String, scheme: DoublePi
     return if (used == keys.length) out.toString() else null
 }
 
-private fun matchDoublePinyinToken(token: String, keys: String, used: Int, scheme: DoublePinyinScheme): String? {
+internal fun matchDoublePinyinToken(token: String, keys: String, used: Int, scheme: DoublePinyinScheme): String? {
     fun matchesAt(candidate: String): Boolean =
         used + candidate.length <= keys.length &&
             candidate.indices.all { candidate[it].equals(keys[used + it], ignoreCase = true) }

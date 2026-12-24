@@ -2395,17 +2395,20 @@ fun KeyboardView(
                     onReplace = { editPreedit(text = it) },
                     preedit = candidateState.value.preeditText, inline = true)
             })
-            val drawFloatingPreeditEditor: (@Composable (androidx.compose.ui.unit.Dp, Color, androidx.compose.ui.graphics.Shadow?) -> Unit)? =
-                if (editFrame == null) null else ({ editorWidth, floatingColor, textShadow ->
-                    PreeditEditorContent(editFrame, visuals.neutralInputBgColor, visuals.candidateTextColor, visuals.candidateAccentColor,
+            val drawFloatingPreeditEditor: (@Composable (PreeditEditorHostStyle) -> Unit)? =
+                if (editFrame == null) null else ({ hostStyle ->
+                    PreeditEditorContent(editFrame, visuals.neutralInputBgColor, hostStyle.textColor, visuals.candidateAccentColor,
                         onClose = { exitPreeditEditor() },
                         onCaret = { editPreedit(caret = it) },
                         onReplace = { editPreedit(text = it) },
                         preedit = candidateState.value.preeditText,
-                        floatingColor = floatingColor,
-                        textShadow = textShadow,
-                        preserveTextColor = visuals.customPalette.candidateTextArgb != null,
-                        modifier = Modifier.width(editorWidth))
+                        textSize = hostStyle.fontSize,
+                        textLineHeight = hostStyle.lineHeight,
+                        textStyleOverride = hostStyle.textStyle,
+                        maxLines = hostStyle.maxLines,
+                        externalSurface = true,
+                        closeButtonSize = hostStyle.closeButtonSize,
+                        closeIconSize = hostStyle.closeIconSize)
                 })
 
             // 候选栏与展开页共用：展开页从同一版本中实际显示的候选之后接着排。

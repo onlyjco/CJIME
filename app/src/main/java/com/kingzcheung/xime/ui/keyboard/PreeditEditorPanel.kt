@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -106,9 +107,20 @@ internal class PreeditTapPoint {
     }
 }
 
+/** 由外层 [PreeditLabel] 传给内嵌编辑态的几何与字形样式，保证进入/退出编辑不跳字号、行高、底色或模糊边距。 */
+data class PreeditEditorHostStyle(
+    val fontSize: TextUnit,
+    val lineHeight: TextUnit,
+    val textColor: Color,
+    val textStyle: androidx.compose.ui.text.TextStyle,
+    val maxLines: Int,
+    val closeButtonSize: Dp,
+    val closeIconSize: Dp,
+)
+
 /**
  * 拼音编辑条内容本体：浮在应用上时直接放进拼音气泡同一个 Popup 里切换，不拆窗、不重建模糊、无展开动画、无涟漪闪白；
- * 放在键盘内（floatingColor == null）时保持原样两块样式。
+ * 当 [externalSurface] 为 true 时由外层 [PreeditLabel] 统一承载底色、边框、圆角与留白，实现点开/关闭零视觉跳变。
  */
 @Composable
 internal fun PreeditEditorContent(
@@ -123,11 +135,20 @@ internal fun PreeditEditorContent(
     floatingColor: Color? = null,
     textShadow: Shadow? = null,
     preserveTextColor: Boolean = false,
+    textSize: TextUnit = PreeditStyle.FontSize,
+    textLineHeight: TextUnit = textSize * 1.35f,
+    textStyleOverride: androidx.compose.ui.text.TextStyle? = null,
+    maxLines: Int = 1,
+    externalSurface: Boolean = false,
+    closeButtonSize: Dp = 32.dp,
+    closeIconSize: Dp = 24.dp,
     modifier: Modifier = Modifier,
 ) {
     if (LocalOnBackPressedDispatcherOwner.current != null) BackHandler(onBack = onClose)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val scroll = rememberScrollState()
+    val verticalScroll = rememberScrollState()
+    val density = LocalDensity.current
     val currentCaret by rememberUpdatedState(onCaret)
     // 保持与预览气泡一致的自动音节分隔符，避免点开编辑条时尾部编码间距变化导致位移。
     val display = remember(session.text, session.isT9, session.schemaId, session.protectedText, preedit) {
@@ -141,22 +162,46 @@ internal fun PreeditEditorContent(
         PinyinEditDisplay(session.text, reading, session.isT9,
             includeAutomaticBoundaries = true, isMerged14 = isMerged14, groups = groups)
     }
-    val code = display.text.ifEmpty { " " }
-    val displayCaret = display.displayOffset(session.caret)
-    LaunchedEffect(session.caret, code, layout) {
-        layout?.takeIf { it.layoutInput.text.text == code }?.getCursorRect(displayCaret.coerceIn(0, code.length))?.let {
-            if (it.left < scroll.value) scroll.scrollTo(it.left.toInt().coerceAtLeast(0))
-            else if (it.right > scroll.value + scroll.viewportSize)
-                scroll.scrollTo((it.right - scroll.viewportSize + 16).toInt().coerceAtLeast(0))
+    val rawCode = display.text.ifEmpty { " " }
+    val isMultiLine = maxLines > 1
+    // 多行编辑与 PreeditLabel 保持一致，在隔音符后插入零宽断行符，确保音节边界折行不跳字。
+    val code = if (isMultiLine && rawCode.contains('\'')) rawCode.replace("'", "'\u200B") else rawCode
+    val rawDisplayCaret = display.displayOffset(session.caret)
+    val displayCaret = if (code === rawCode) rawDisplayCaret
+        else rawDisplayCaret + rawCode.take(rawDisplayCaret.coerceIn(0, rawCode.length)).count { it == '\'' }
+    val viewportPx = with(density) { (textLineHeight * maxLines).roundToPx() }
+    LaunchedEffect(session.caret, code, layout, isMultiLine, verticalScroll.maxValue) {
+        val result = layout?.takeIf { it.layoutInput.text.text == code } ?: return@LaunchedEffect
+        val clampedCaret = displayCaret.coerceIn(0, code.length)
+        if (isMultiLine) {
+            if (verticalScroll.maxValue == 0 || verticalScroll.maxValue == Int.MAX_VALUE) return@LaunchedEffect
+            val line = result.getLineForOffset(clampedCaret)
+            val top = result.getLineTop(line).toInt()
+            val bottom = result.getLineBottom(line).toInt()
+            val target = when {
+                top < verticalScroll.value -> top
+                bottom > verticalScroll.value + viewportPx -> bottom - viewportPx
+                else -> verticalScroll.value
+            }
+            verticalScroll.scrollTo(target.coerceIn(0, verticalScroll.maxValue))
+        } else {
+            result.getCursorRect(clampedCaret).let {
+                if (it.left < scroll.value) scroll.scrollTo(it.left.toInt().coerceAtLeast(0))
+                else if (it.right > scroll.value + scroll.viewportSize)
+                    scroll.scrollTo((it.right - scroll.viewportSize + 16).toInt().coerceAtLeast(0))
+            }
         }
     }
-    val codeColor = floatingColor?.let {
-        if (preserveTextColor) textColor.copy(alpha = 1f) else readableThemeText(textColor, it.copy(alpha = 1f))
-    } ?: textColor.copy(alpha = 0.9f)
-    val iconColor = floatingColor?.let { codeColor } ?: textColor
-    val textStyle = LocalTextStyle.current.copy(shadow = if (floatingColor != null) null else textShadow)
-    val lineHeight = PreeditStyle.FontSize * 1.35f
-    val rowSurface = if (floatingColor == null) Modifier
+    val codeColor = when {
+        externalSurface -> textColor
+        floatingColor != null -> if (preserveTextColor) textColor.copy(alpha = 1f)
+            else readableThemeText(textColor, floatingColor.copy(alpha = 1f))
+        else -> textColor.copy(alpha = 0.9f)
+    }
+    val iconColor = if (floatingColor != null || externalSurface) codeColor else textColor
+    val textStyle = textStyleOverride ?: LocalTextStyle.current.copy(shadow = if (floatingColor != null) null else textShadow)
+    val lineHeight = textLineHeight
+    val rowSurface = if (externalSurface || floatingColor == null) Modifier
         else Modifier.heightIn(min = PreeditStyle.SurfaceHeight).clip(RoundedCornerShape(4.dp))
             .background(floatingColor)
     var touchCoordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
@@ -175,15 +220,18 @@ internal fun PreeditEditorContent(
         val maxY = (result.size.height - 1).coerceAtLeast(0).toFloat()
         return Offset(raw.x, raw.y.coerceIn(0f, maxY))
     }
+    fun displayOffsetToRaw(offset: Int): Int =
+        if (code === rawCode) display.rawOffset(offset)
+        else display.rawOffset(offset - code.take(offset.coerceIn(0, code.length)).count { it == '\u200B' })
     val editPointerModifier = Modifier
         .onGloballyPositioned { touchCoordinates = it }
         .pointerInput(code) {
-            // 挂在整高 44dp 外层容器上，消除上下 10dp 留白死区；点在关闭按钮区域交由按钮本身处理。
+            // 挂在整高外层容器上，消除留白死区；点在关闭按钮区域交由按钮本身处理。
             val slop = PreeditTapSlop.toPx()
             detectTapGestures { point ->
                 if (isPointInClose(point)) return@detectTapGestures
                 layout?.let {
-                    currentCaret(display.rawOffset(snapPreeditTap(it, mapPointToText(point, it), slop) { c -> c == '\'' }))
+                    currentCaret(displayOffsetToRaw(snapPreeditTap(it, mapPointToText(point, it), slop, ::isShownPreeditSeparator)))
                 }
             }
         }
@@ -197,30 +245,46 @@ internal fun PreeditEditorContent(
                 if (draggingClose) return@detectDragGestures
                 change.consume()
                 layout?.let {
-                    currentCaret(display.rawOffset(it.getOffsetForPosition(mapPointToText(change.position, it))))
+                    currentCaret(displayOffsetToRaw(it.getOffsetForPosition(mapPointToText(change.position, it))))
                 }
             }
         }
-    val outerModifier = if (floatingColor == null) {
-        modifier.height(44.dp).testTag("preedit-editor")
-            .then(editPointerModifier)
-            .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+    val outerModifier = when {
+        externalSurface -> modifier.testTag("preedit-editor").then(editPointerModifier)
+        floatingColor == null -> {
+            modifier.height(44.dp).testTag("preedit-editor")
+                .then(editPointerModifier)
+                .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+        }
+        else -> {
+            // 外层保持 44dp 全高感应，视觉留白放在 pointerInput 之后，文字起点与基线不位移。
+            modifier.heightIn(min = 44.dp).testTag("preedit-editor")
+                .then(editPointerModifier)
+                .padding(vertical = 6.dp)
+        }
+    }
+    val textScrollModifier = if (isMultiLine) {
+        Modifier.padding(vertical = 4.dp)
+            .heightIn(max = with(density) { viewportPx.toDp() })
+            .verticalScroll(verticalScroll, enabled = verticalScroll.maxValue > 0)
     } else {
-        // 外层保持 44dp 全高感应，视觉留白放在 pointerInput 之后，文字起点与基线不位移。
-        modifier.heightIn(min = 44.dp).testTag("preedit-editor")
-            .then(editPointerModifier)
-            .padding(vertical = 6.dp)
+        Modifier.horizontalScroll(scroll)
+            .padding(vertical = if (!externalSurface && floatingColor != null) 4.dp else 0.dp)
     }
     Row(outerModifier, verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).then(rowSurface), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).then(if (floatingColor == null) Modifier.preeditSurface(keyColor)
-                    else Modifier.heightIn(min = PreeditStyle.SurfaceHeight).padding(horizontal = 8.dp))
-                .testTag("preedit-editor-surface"),
+        val innerRowModifier = if (externalSurface) Modifier.wrapContentWidth() else Modifier.weight(1f)
+        Row(innerRowModifier.then(rowSurface), verticalAlignment = Alignment.CenterVertically) {
+            val textBoxModifier = when {
+                externalSurface -> Modifier.weight(1f, fill = false)
+                floatingColor == null -> Modifier.weight(1f).preeditSurface(keyColor)
+                else -> Modifier.weight(1f).heightIn(min = PreeditStyle.SurfaceHeight).padding(horizontal = 8.dp)
+            }
+            Box(textBoxModifier.testTag("preedit-editor-surface"),
                 contentAlignment = Alignment.CenterStart) {
-                Text(code, color = codeColor, fontSize = PreeditStyle.FontSize, lineHeight = lineHeight,
-                    maxLines = 1, softWrap = false, style = textStyle,
-                    onTextLayout = { layout = it }, modifier = Modifier.fillMaxWidth().horizontalScroll(scroll)
-                        .padding(vertical = if (floatingColor != null) 4.dp else 0.dp)
+                Text(code, color = codeColor, fontSize = textSize, lineHeight = lineHeight,
+                    maxLines = if (isMultiLine) Int.MAX_VALUE else 1, softWrap = isMultiLine, style = textStyle,
+                    onTextLayout = { layout = it }, modifier = (if (externalSurface) Modifier else Modifier.fillMaxWidth())
+                        .then(textScrollModifier)
                         .onGloballyPositioned { textCoordinates = it }
                         .testTag("preedit-editor-code")
                         .semantics {
@@ -237,16 +301,16 @@ internal fun PreeditEditorContent(
                             }
                         })
             }
-            Box(Modifier.padding(start = 4.dp).size(32.dp)
+            Box(Modifier.padding(start = 4.dp).size(closeButtonSize)
                 .onGloballyPositioned { closeCoordinates = it }
                 .clip(RoundedCornerShape(4.dp))
-                .then(if (floatingColor == null) Modifier.background(keyColor.copy(alpha = 0.62f)) else Modifier)
+                .then(if (!externalSurface && floatingColor == null) Modifier.background(keyColor.copy(alpha = 0.62f)) else Modifier)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onClose,
                 ).testTag("preedit-editor-close"), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Close, "关闭拼音编辑", tint = iconColor, modifier = Modifier.size(24.dp))
+                Icon(Icons.Default.Close, "关闭拼音编辑", tint = iconColor, modifier = Modifier.size(closeIconSize))
             }
         }
     }
@@ -299,6 +363,7 @@ internal fun PreeditEditorBar(
             }
             Popup(popupPositionProvider = position,
                 properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
+                PreeditWindowAlpha(hidden = false)
                 PreeditEditorContent(session, keyColor, textColor, accentColor, onClose, onCaret, onReplace,
                     preedit = preedit, floatingColor = floatingColor,
                     modifier = Modifier.width(width).padding(start = 8.dp, end = 4.dp))
