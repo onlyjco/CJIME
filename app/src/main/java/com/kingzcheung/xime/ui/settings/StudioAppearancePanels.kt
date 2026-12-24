@@ -1798,7 +1798,7 @@ internal fun resolvePreeditPreviewStyle(
         ?: if (isInlineLine) defaultTextColor.copy(alpha = 0.75f) else defaultTextColor
 
     val bgImageFile = if (isInlineLine) null else cfg.bgImageFileFor(isDark)
-    val inheritKeyboardBg = isDocked && bgImageFile == null && cfg.bgArgbFor(isDark) == null && !candBarHasOverride
+    val inheritKeyboardBg = isDocked && bgImageFile == null && cfg.bgArgbFor(isDark) == null && !candBarHasOverride && !kbBgHasOverride
     return ResolvedPreeditPreviewStyle(
         preeditStyle = preeditStyle,
         isFloating = isFloating,
@@ -1888,7 +1888,9 @@ internal fun PreeditLivePreviewCard(
     val candBarUsesSchemeBg = customStyle.paletteFor(isDark).let { p ->
         p.candidateBarBgArgb == null && p.keyboardBgArgb == null && customBgImg == null && scheme.keyboardBackground != null
     }
-    val candBarUsesCustomImg = customStyle.paletteFor(isDark).candidateBarBgArgb == null && customBgImg != null
+    val candBarUsesCustomImg = customStyle.paletteFor(isDark).let { p ->
+        p.candidateBarBgArgb == null && p.keyboardBgArgb == null && customBgImg != null
+    }
     val candRowBgModifier = when {
         candBarUsesSchemeBg -> Modifier.keyboardBackground(
             scheme.keyboardBackground,
@@ -1986,16 +1988,12 @@ internal fun PreeditLivePreviewCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(
-                        top = if (compact) 8.dp else 14.dp,
-                        start = if (style.isFloating) 12.dp else 0.dp,
-                        end = if (style.isFloating) 12.dp else 0.dp,
-                        bottom = 0.dp,
-                    ),
+                    .padding(top = if (compact) 8.dp else 14.dp, bottom = 0.dp),
                 horizontalAlignment = style.horizontalAlignment,
             ) {
                 Box(
                     modifier = Modifier
+                        .padding(horizontal = if (style.isFloating) 12.dp else 0.dp)
                         .heightIn(min = style.heightDp)
                         .clip(style.shape)
                         .then(dockedBgModifier)
@@ -2053,7 +2051,7 @@ internal fun PreeditLivePreviewCard(
                                 modifier = Modifier.matchParentSize(),
                             )
                             if (preeditCustomImg == null && customBgVeil > 0.001f) {
-                                Box(Modifier.matchParentSize().background((if (isDark) Color.Black else Color.White).copy(alpha = customBgVeil)))
+                                Box(Modifier.matchParentSize().background((if (isDark) Color.Black else Color.White).copy(alpha = customBgVeil * imgAlpha)))
                             }
                         }
                     }

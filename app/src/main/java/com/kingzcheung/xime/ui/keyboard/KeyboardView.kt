@@ -198,7 +198,7 @@ internal fun sentencePreviewPreedit(
     unchanged: Boolean,
 ): String {
     if (basePreedit.isEmpty()) return replacementDisplay
-    val range = com.kingzcheung.xime.service.displaySelectionForPreview(owner, basePreedit) ?: return replacementDisplay
+    val range = owner.displaySelection(basePreedit) ?: return replacementDisplay
     return if (unchanged) basePreedit
     else basePreedit.substring(0, range.first) + replacementDisplay + basePreedit.substring(range.last + 1)
 }

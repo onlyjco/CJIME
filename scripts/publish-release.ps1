@@ -43,6 +43,7 @@ try {
         throw 'Release blocked: source changed since validation. Commit and rebuild.'
     }
     foreach ($source in @(@('app/src/main/jni/librime', 'cyime-librime.patch'),
+        @('app/src/main/jni/librime-lua', 'cyime-librime-lua.patch'),
         @('app/src/main/jni/librime-lua-deps', 'cyime-lua-android.patch'),
         @('app/src/main/assets/rime', 'cyime-rime-schema.patch'))) {
         & git -C $source[0] apply --reverse --check (Join-Path $root "patches/$($source[1])")

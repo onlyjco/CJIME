@@ -653,6 +653,7 @@ class Delivery:
     def publication_gate(self, editions):
         self.require_committed_sources()
         for subdir, patch in (("app/src/main/jni/librime", "cyime-librime.patch"),
+                              ("app/src/main/jni/librime-lua", "cyime-librime-lua.patch"),
                               ("app/src/main/jni/librime-lua-deps", "cyime-lua-android.patch"),
                               ("app/src/main/assets/rime", "cyime-rime-schema.patch")):
             self.r.run(["git", "-C", str(self.root / subdir), "apply", "--reverse", "--check",

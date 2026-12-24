@@ -906,7 +906,6 @@ internal fun SpatialZoneSettingsScreen(
                 ) {
                     when (zone) {
                         SettingsZone.PREEDIT -> PreeditZoneBody(
-                            tabKey = currentTabKey,
                             context = context,
                             tick = tick,
                             inputSettings = inputSettings,
@@ -986,7 +985,6 @@ internal fun SpatialZoneSettingsScreen(
 
 @Composable
 private fun PreeditZoneBody(
-    tabKey: String,
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,

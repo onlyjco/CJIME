@@ -38,7 +38,7 @@ private fun finalLabel(final: String) = com.kingzcheung.xime.ui.keyboard.doubleP
 
 /** 两个设置入口共用同一项偏好，并响应另一处或备份恢复带来的更改。 */
 @Composable
-internal fun DoublePinyinRawPreeditToggle(compactStudioRow: Boolean = false) {
+internal fun DoublePinyinRawPreeditToggle() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var enabled by remember(context) { mutableStateOf(!SpellingPatches.doublePinyinRawPreedit(context)) }
@@ -57,22 +57,13 @@ internal fun DoublePinyinRawPreeditToggle(compactStudioRow: Boolean = false) {
         enabled = on
         scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
     }
-    if (compactStudioRow) {
-        StudioSwitchRow(
-            title = "双拼编码显示全拼",
-            subtitle = "编码显示成全拼，如 shuang pin",
-            checked = enabled,
-            onCheckedChange = onToggle,
-        )
-    } else {
-        SettingsToggleItem(
-            Icons.TwoTone.Keyboard,
-            "双拼编码显示全拼",
-            "编码显示成全拼，如 shuang pin",
-            checked = enabled,
-            onCheckedChange = onToggle,
-        )
-    }
+    SettingsToggleItem(
+        Icons.TwoTone.Keyboard,
+        "双拼编码显示全拼",
+        "编码显示成全拼，如 shuang pin",
+        checked = enabled,
+        onCheckedChange = onToggle,
+    )
 }
 
 /** 双拼方案：内置的小鹤、首道、自然码等可复制修改；自定义方案改键位后保存。符号与中文26键（14 键版本与中文14键）相同，字母排列随所选字母布局。 */

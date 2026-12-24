@@ -200,9 +200,6 @@ private fun mapKeySliceToDisplayRange(text: String, keyStart: Int, keyEnd: Int):
     return if (startIdx >= 0 && endExclusive > startIdx) startIdx until endExclusive else null
 }
 
-internal fun displaySelectionForPreview(owner: SentenceEditSession, text: String): IntRange? =
-    owner.displaySelection(text)
-
 /** Map sentence characters to the currently displayed spelling, supporting both pure Chinese and mixed Chinese+English (full & double pinyin). */
 internal fun SentenceEditSession.displaySelection(text: String): IntRange? {
     if (text.isEmpty() || start < 0 || end <= start || end >= snapshot.boundaries.size) return null
@@ -431,13 +428,12 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
         owner: SentenceEditSession,
         code: String,
         replacementUnderlines: List<IntRange> = emptyList(),
-        highlightSubToken: Pair<Int, Boolean>? = null,
     ) {
         lastReplacementOwner = owner
         lastReplacementCode = code
         lastReplacementFlags = if (code.isEmpty() || replacementUnderlines.isEmpty()) List(code.length) { false }
             else List(code.length) { i -> replacementUnderlines.any { i in it } }
-        renderPreview(owner, code, replacementUnderlines, highlightSubToken)
+        renderPreview(owner, code, replacementUnderlines, highlightSubToken = null)
     }
 
     /** Update sub-syllable prefix highlight in the host input box without touching stored replacement flags. */

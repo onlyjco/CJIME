@@ -244,7 +244,7 @@ internal fun PreeditDisplayLocationPanel(
     if (!showPreview) {
         Text(
             text = if (showOnExpanded) {
-                "打字时输入框与候选栏均隐藏编码，展开更多候选时在左上角显示编码并支持点按修改读音。"
+                "打字时输入框与候选栏均隐藏编码，展开更多候选时显示编码并支持点按修改读音。"
             } else {
                 "已关闭编码预览，打字时输入框与候选栏均仅显示候选词。"
             },

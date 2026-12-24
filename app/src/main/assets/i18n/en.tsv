@@ -3986,3 +3986,7 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 ，{0} 个单字内置词库里已有	; {0} single characters are already in the built-in dictionary
 ，跳过 {0} 行（读不出拼音）	, {0} lines skipped (no pinyin could be found)
 拼字输入	Component lookup
+编码位置与形态	Code position & style
+控制编码是否显示、显示位置、形态切换及悬浮位置锁定	Controls whether the code is shown, its position, style, and floating lock
+打字时输入框与候选栏均隐藏编码，展开更多候选时显示编码并支持点按修改读音。	Hides the code in both the text field and candidate bar while typing; shows it when expanding more candidates so you can tap to edit syllables.
+已关闭编码预览，打字时输入框与候选栏均仅显示候选词。	Code preview is off; only candidates are shown in the text field and candidate bar while typing.

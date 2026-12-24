@@ -968,13 +968,19 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
      * [persist] 时把方案开关 traditionalization、emoji 同步进 user.yaml：librime 自己重建会话时按
      * switcher/save_options 从那里恢复，旧值不能再盖过设置。按键路径不写文件。
      */
-    @Volatile private var candidateOptionsDirty = true
-    @Volatile private var lastAppliedSessionGen = -1L
-    @Volatile private var lastAppliedScheme: InputScheme? = null
-    @Volatile private var lastAppliedSchemaId: String = ""
+    private data class AppliedCandidateOptionsKey(
+        val version: Int,
+        val sessionGen: Long,
+        val scheme: InputScheme,
+        val schemaId: String,
+    )
+
+    private val candidateOptionsVersion = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var appliedCandidateOptionsKey: AppliedCandidateOptionsKey? = null
 
     internal fun markCandidateOptionsDirty() {
-        candidateOptionsDirty = true
+        candidateOptionsVersion.incrementAndGet()
+        appliedCandidateOptionsKey = null
     }
 
     internal fun applyCandidateOptions(
@@ -982,12 +988,15 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         persist: Boolean = false,
     ): Boolean {
         if (!RimeEngine.isInitialized()) return false
+        val version = candidateOptionsVersion.get()
         val sessionGen = service.rimeEngine.currentSessionGeneration()
-        val currentSchemaId = service.uiState.value.currentSchemaId
-        if (!persist && !candidateOptionsDirty &&
-            sessionGen == lastAppliedSessionGen &&
-            scheme == lastAppliedScheme &&
-            currentSchemaId == lastAppliedSchemaId
+        val currentSchemaId = service.rimeEngine.getCurrentSchema()
+        val cached = appliedCandidateOptionsKey
+        if (!persist && cached != null &&
+            cached.version == version &&
+            cached.sessionGen == sessionGen &&
+            cached.scheme == scheme &&
+            cached.schemaId == currentSchemaId
         ) return false
         val prefs = SettingsPreferences.getPrefsPublic(service)
         val traditional = prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false)
@@ -1051,10 +1060,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             }
         }
         if (syncDirectAuxTable()) changed = true
-        candidateOptionsDirty = false
-        lastAppliedSessionGen = sessionGen
-        lastAppliedScheme = scheme
-        lastAppliedSchemaId = currentSchemaId
+        appliedCandidateOptionsKey = AppliedCandidateOptionsKey(version, sessionGen, scheme, currentSchemaId)
         return changed
     }
 

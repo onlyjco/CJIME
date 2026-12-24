@@ -1596,7 +1596,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_DIRECT_AUX_KEY,
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.FULL_PINYIN_DIRECT_AUX_KEY,
                 com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY,
-                com.kingzcheung.xime.settings.CustomAuxCodeManager.PREF_KEY -> {
+                com.kingzcheung.xime.settings.CustomAuxCodeManager.PREF_KEY,
+                "neighbor_correction",
+                com.kingzcheung.xime.settings.SpellingPatches.Typo.TRANSPOSITION.key,
+                com.kingzcheung.xime.settings.SpellingPatches.Typo.EXTRA.key,
+                com.kingzcheung.xime.settings.SpellingPatches.Typo.OMISSION.key -> {
                     com.kingzcheung.xime.rime.AuxCodeComments.prepare(this@XimeInputMethodService)
                     sessionController.markCandidateOptionsDirty()
                     inputCommands.submit {

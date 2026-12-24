@@ -278,7 +278,6 @@ local function bump_freq(word)
     if not lw:match("^%a+%d*$") then return end
     local counts = load_freq()
     local next_count = math.min(999, (counts[lw] or 0) + 1)
-    counts[lw] = next_count
     local order = {}
     for _, k in ipairs(freq_cache.order) do
         if k ~= lw and counts[k] and counts[k] > 0 then order[#order + 1] = k end
@@ -289,18 +288,20 @@ local function bump_freq(word)
         for i = #order - MAX_WORDS + 1, #order do trimmed[#trimmed + 1] = order[i] end
         order = trimmed
     end
-    freq_cache.order = order
     local tmp = dir .. FREQ_FILE .. "." .. tostring(math.floor(os.clock() * 1000000)) .. ".tmp"
     local f = io.open(tmp, "w")
     if not f then return end
     for _, k in ipairs(order) do
-        local c = counts[k]
+        local c = (k == lw) and next_count or counts[k]
         if c and c > 0 then f:write(k, "\t", c, "\n") end
     end
     f:close()
     if not os.rename(tmp, dir .. FREQ_FILE) then
         os.remove(tmp)
+        return
     end
+    counts[lw] = next_count
+    freq_cache.order = order
     freq_cache.key = nil
     freq_cache.checked_at = -1
     return next_count

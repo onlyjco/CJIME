@@ -42,9 +42,9 @@ data class CandidateState(
     val candidateActions: List<CandidateAction> = emptyList(),
     /** 当前引擎候选中用户以前打过的词（按文字），候选右上角画学习标记。 */
     val learnedCandidates: Set<String> = emptySet(),
-    /** 当前引擎候选中纠错来的词（按文字）→ 引擎给的完整逐音节纠正，供编码区与输入框原地标红及候选下提示共用。 */
+    /** 当前引擎候选中纠错来的词（按文字）→ 引擎给的完整逐音节纠正，供编码区与输入框原地标红及纠错候选旁提示共用。 */
     val correctedCandidates: Map<String, String> = emptyMap(),
-    /** 候选下方小字提示需精简为“仅改动音节”的候选文字集合（如停顿补算的 `cyime_omission`），不影响编码区完整对齐。 */
+    /** 纠错候选旁小字提示需精简为“仅改动音节”的候选文字集合（如停顿补算的 `cyime_omission`），不影响编码区完整对齐。 */
     val compactCorrectionCandidates: Set<String> = emptySet(),
     /** 跨页全量候选（仅候选展开态时由服务层填充，供本地分页与单字筛选）。
      *  空列表 = 未填充或引擎无候选。全局索引用于 selectCandidateByGlobalIndex。 */

@@ -142,7 +142,7 @@ internal fun rememberImeKeyboardCallbacks(
             onOpenSentenceEdit = sentenceEditor::open,
             onSentenceCandidates = sentenceEditor::candidates,
             onApplySentenceEdit = sentenceEditor::apply,
-            onSentencePreview = { owner, code, underlines -> sentenceEditor.preview(owner, code, underlines) },
+            onSentencePreview = sentenceEditor::preview,
             onSentenceHighlightSubToken = sentenceEditor::updateSubHighlight,
             onSentenceDragPreview = sentenceEditor::dragPreview,
             onEndSentencePreview = sentenceEditor::endPreview,
