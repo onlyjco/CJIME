@@ -24,6 +24,10 @@ sealed interface CorrectionMark {
 }
 
 object CorrectionMarks {
+    /** Keep only syllables that changed (`typed=correct`), used for compact candidate-side hints. */
+    fun compactChangedOnly(marks: String): String =
+        marks.trim().split(' ').filter { it.isNotEmpty() && '=' in it }.joinToString(" ")
+
     /** The engine's typed side is already keys; its corrected side is dictionary pinyin. */
     fun doublePinyin(marks: String, scheme: com.kingzcheung.xime.settings.DoublePinyinScheme): String =
         marks.split(' ').joinToString(" ") { syllable ->

@@ -2688,7 +2688,15 @@ fun KeyboardView(
                     }
                 }
             }
-            val correctionMarks = if (correctionVisible && !com.kingzcheung.xime.rime.AuxCodeComments.prefersOverCorrection) allCorrectionMarks else emptyMap()
+            val compactCorrectionMarks = remember(allCorrectionMarks, cs.compactCorrectionCandidates) {
+                if (cs.compactCorrectionCandidates.isEmpty()) allCorrectionMarks
+                else allCorrectionMarks.mapValues { (text, marks) ->
+                    if (text in cs.compactCorrectionCandidates) {
+                        com.kingzcheung.xime.rime.CorrectionMarks.compactChangedOnly(marks)
+                    } else marks
+                }
+            }
+            val correctionMarks = if (correctionVisible && !com.kingzcheung.xime.rime.AuxCodeComments.prefersOverCorrection) compactCorrectionMarks else emptyMap()
             // 「显示自造词角标」关着时不画小铅笔，候选宽度也按没角标算；学习照常。
             val learnedMarkVisible = rememberLearnedMarkVisible()
             androidx.compose.runtime.CompositionLocalProvider(

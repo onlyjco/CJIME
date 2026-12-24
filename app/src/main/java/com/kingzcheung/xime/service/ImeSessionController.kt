@@ -486,6 +486,9 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             candidateComments = published.comments,
             learnedCandidates = candidatesWithComments.filter { it.learned }.mapTo(HashSet()) { it.text },
             correctedCandidates = candidatesWithComments.filter { it.correction.isNotEmpty() }.associate { it.text to it.correction },
+            compactCorrectionCandidates = candidatesWithComments
+                .filter { it.correction.isNotEmpty() && it.compactCorrection }
+                .mapTo(HashSet()) { it.text },
             isComposing = published.isComposing,
             glideUnderlineRanges = glideRanges,
             associationCandidates = nextAssociations,

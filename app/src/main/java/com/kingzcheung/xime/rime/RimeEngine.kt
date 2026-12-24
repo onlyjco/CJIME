@@ -10,8 +10,10 @@ data class RimeCandidate(
     val comment: String,
     /** 用户以前打过的词（用户词库里上屏过的整词，两字以上），候选右上角标记。 */
     val learned: Boolean = false,
-    /** 纠错候选逐音节的“实际敲的=正确拼音”，非纠错为空；见 [CorrectionMarks]。 */
+    /** 纠错候选逐音节的“实际敲的=正确拼音”（完整整段，供编码区与输入框原地标红对齐）；非纠错为空；见 [CorrectionMarks]。 */
     val correction: String = "",
+    /** 候选下方小字纠错提示是否仅展示发生改动的音节（如停顿补算的 `cyime_omission` 候选，避免重复整句）。 */
+    val compactCorrection: Boolean = false,
 )
 
 /**

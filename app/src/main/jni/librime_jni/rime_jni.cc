@@ -110,8 +110,10 @@ struct ProcessResult {
     std::vector<std::pair<std::string, std::string>> candidates;
     // 与 candidates 同序：该候选是用户以前打过的词（候选栏右上角标记）。
     std::vector<bool> learned;
-    // 与 candidates 同序：纠错候选逐音节的“实际敲的=正确拼音”，非纠错候选为空。
+    // 与 candidates 同序：纠错候选逐音节的“实际敲的=正确拼音”（完整整段），非纠错候选为空。
     std::vector<std::string> corrections;
+    // 与 candidates 同序：候选下方小字提示是否仅展示改动音节（cyime_omission）。
+    std::vector<bool> compactCorrections;
     bool isAsciiMode = false;
     bool hasNextPage = false;
     bool hasPrevPage = false;
@@ -127,8 +129,10 @@ struct CompositionResult {
     std::string committedText;
     std::vector<std::pair<std::string, std::string>> candidates;
     std::vector<bool> learned;
-    // 与 candidates 同序：纠错候选逐音节的“实际敲的=正确拼音”，非纠错候选为空。
+    // 与 candidates 同序：纠错候选逐音节的“实际敲的=正确拼音”（完整整段），非纠错候选为空。
     std::vector<std::string> corrections;
+    // 与 candidates 同序：候选下方小字提示是否仅展示改动音节（cyime_omission）。
+    std::vector<bool> compactCorrections;
     bool isAsciiMode = false;
     bool hasNextPage = false;
     bool hasPrevPage = false;
@@ -384,9 +388,11 @@ public:
                 ));
             }
             result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
-            result.corrections = correctionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            fillCorrectionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates,
+                                &result.corrections, &result.compactCorrections);
             if (!continuationPrefix.empty() && !result.corrections.empty()) {
                 result.corrections[0].clear();
+                result.compactCorrections[0] = false;
             }
         }
         result.hasNextPage = !context.menu.is_last_page;
@@ -1932,9 +1938,11 @@ public:
                 ));
             }
             result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
-            result.corrections = correctionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            fillCorrectionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates,
+                                &result.corrections, &result.compactCorrections);
             if (!continuationPrefix.empty() && !result.corrections.empty()) {
                 result.corrections[0].clear();
+                result.compactCorrections[0] = false;
             }
             result.hasNextPage = !context.menu.is_last_page;
             result.hasPrevPage = context.menu.page_no > 0;
@@ -2141,32 +2149,28 @@ public:
     std::unique_ptr<rime::Dictionary> system_dict_;
     std::unique_ptr<rime::Dictionary> cn_en_dict_;
 
-    // A candidate reached through spelling correction: its syllables as "typed=correct" for the
-    // corrected ones and "typed" for the rest, so the candidate bar can show how it was fixed.
-    std::vector<std::string> correctionMarks(size_t offset, size_t count) {
-        std::vector<std::string> marks(count);
+    // A candidate reached through spelling correction: keep full syllable marks so preedit/input-box
+    // highlighting can align to the whole composing text, while flagging cyime_omission candidates so
+    // the candidate-side hint can stay compact without repeating unchanged syllables.
+    void fillCorrectionMarks(size_t offset, size_t count,
+                             std::vector<std::string>* marksOut,
+                             std::vector<bool>* compactOut) {
+        marksOut->assign(count, "");
+        compactOut->assign(count, false);
         auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
-        if (!session || session->context()->composition().empty()) return marks;
+        if (!session || session->context()->composition().empty()) return;
         auto menu = session->context()->composition().back().menu;
-        if (!menu) return marks;
+        if (!menu) return;
         for (size_t i = 0; i < count && offset + i < menu->candidate_count(); ++i) {
             auto displayed = menu->GetCandidateAt(offset + i);
             auto genuine = rime::Candidate::GetGenuineCandidate(displayed);
             if (auto phrase = rime::As<rime::Phrase>(genuine)) {
-                marks[i] = phrase->display_correction_marks();
-                if (displayed->type() == "cyime_omission") {
-                    // Keep the corrected syllables highlighted without repeating the whole sentence.
-                    std::istringstream syllables(marks[i]);
-                    marks[i].clear();
-                    for (std::string syllable; syllables >> syllable;) {
-                        if (syllable.find('=') == std::string::npos) continue;
-                        if (!marks[i].empty()) marks[i] += ' ';
-                        marks[i] += syllable;
-                    }
+                (*marksOut)[i] = phrase->display_correction_marks();
+                if (displayed->type() == "cyime_omission" && !(*marksOut)[i].empty()) {
+                    (*compactOut)[i] = true;
                 }
             }
         }
-        return marks;
     }
 
     // Diagnostic snapshot: preserve actual engine order, type and score, never infer from text.
@@ -3305,7 +3309,7 @@ static bool ensureJniCache(JNIEnv* env) {
     };
     const bool ok =
         load("com/kingzcheung/xime/rime/RimeCandidate",
-             "(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V",
+             "(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Z)V",
              candidate, candidateCtor) &&
         load("com/kingzcheung/xime/rime/RimeProcessResult",
              "(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;[Lcom/kingzcheung/xime/rime/RimeCandidate;ZZZLjava/lang/String;Ljava/lang/String;)V",
@@ -3574,7 +3578,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeProcessKeyAndGetResult(
             return nullptr;
         }
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
-            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
+            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction,
+            static_cast<jboolean>(i < result.compactCorrections.size() && result.compactCorrections[i]));
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
         env->DeleteLocalRef(correction);
@@ -3645,7 +3650,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetProcessResult(
             return nullptr;
         }
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
-            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
+            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction,
+            static_cast<jboolean>(i < result.compactCorrections.size() && result.compactCorrections[i]));
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
         env->DeleteLocalRef(correction);
@@ -3967,7 +3973,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetComposition(
             return nullptr;
         }
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
-            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
+            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction,
+            static_cast<jboolean>(i < result.compactCorrections.size() && result.compactCorrections[i]));
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
         env->DeleteLocalRef(correction);

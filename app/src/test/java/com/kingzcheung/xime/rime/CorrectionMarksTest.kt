@@ -130,5 +130,21 @@ class CorrectionMarksTest {
                 doublePinyinRawKeys = false,
             ),
         )
+        // Compact hint keeps only changed syllables for candidate-side display, while full marks align preedit
+        assertEquals("chen=cheng", CorrectionMarks.compactChangedOnly("chen=cheng gong"))
+        assertEquals("uo=ui", CorrectionMarks.compactChangedOnly("uo=ui ni"))
+        assertEquals("", CorrectionMarks.compactChangedOnly("ni hao"))
+        assertEquals(emptyList<IntRange>(), CorrectionMarks.inputBoxErrorRanges("chen gong", "chen=cheng"))
+        assertEquals(listOf(2..3), CorrectionMarks.inputBoxErrorRanges("chen gong", "chen=cheng gong"))
+        // SHOUDAO full-correction multi-syllable input aligns all 7 syllables (offsets include apostrophes)
+        assertEquals(
+            listOf(1..1, 4..4, 6..6, 10..10, 13..13, 16..16, 19..19),
+            CorrectionMarks.inputBoxErrorRanges(
+                displayText = "jd'hs'us'jj'xb'xb'zb",
+                marks = "jd=jie hs=hun us=hou jj=ji xb=xu xb=xian zb=zong",
+                doublePinyinScheme = com.kingzcheung.xime.settings.DoublePinyinScheme.SHOUDAO,
+                doublePinyinRawKeys = true,
+            ),
+        )
     }
 }
