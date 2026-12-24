@@ -2791,7 +2791,12 @@ fun KeyboardView(
                         callbacks.onDismissClipboardPreview?.invoke()
                         viewModel.showOverlay(OverlayRoute.Clipboard(0))
                     },
-                    onClipboardImageSelect = callbacks.onClipboardImageSelect,
+                    onClipboardImageSelect = callbacks.onClipboardImageSelect?.let { select ->
+                        { image ->
+                            callbacks.onClipboardRecordCommitted?.invoke()
+                            select(image)
+                        }
+                    },
                     onExpandClipboardImages = callbacks.onExpandClipboardImages,
                     onCandidateSelect = select@{ index ->
                         if (sentenceEdit != null) {

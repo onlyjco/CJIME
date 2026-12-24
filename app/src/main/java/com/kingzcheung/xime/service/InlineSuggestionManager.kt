@@ -1,7 +1,6 @@
 package com.kingzcheung.xime.service
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -65,6 +64,11 @@ internal object InlineSuggestionViews {
     // Compose AndroidView 挂载时会用自己的 LayoutParams(-1/-2) 覆盖 contentView.layoutParams，
     // 必须在 inflate 回调第一时间记下系统报来的真实像素宽度，避免重组后丢失宽度变成占满整行或 0 宽。
     val widths = mutableStateMapOf<InlineSuggestionKey, Int>()
+    /** 向系统要的高度（像素，已夹进这条建议的规格），用于高于 44dp 的候选栏内垂直居中。 */
+    private val heights = mutableStateMapOf<InlineSuggestionKey, Int>()
+
+    /** 这条建议实际要到的高度（像素）；还没要过是 null。 */
+    fun inflatedHeightPx(suggestion: Any?): Int? = (suggestion as? InlineSuggestion)?.let { heights[InlineSuggestionKey(it)] }
 
     operator fun get(suggestion: InlineSuggestion): InlineContentView? =
         views[InlineSuggestionKey(suggestion)]
@@ -108,10 +112,12 @@ internal object InlineSuggestionViews {
         } ?: size
         try {
             inflateFitted(suggestion, context, fitted, key)
+            heights[key] = fitted.height
         } catch (e: IllegalArgumentException) {
             Log.w("InlineSuggestion", "inflate rejected size $fitted: ${e.message}")
             views.remove(key)
             widths.remove(key)
+            heights.remove(key)
         }
     }
 
@@ -152,11 +158,13 @@ internal object InlineSuggestionViews {
     fun releaseAll() {
         views.keys.toList().forEach { release(it) }
         widths.clear()
+        heights.clear()
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
     private fun release(key: InlineSuggestionKey) {
         widths.remove(key)
+        heights.remove(key)
         views.remove(key)?.surfaceControl?.let { sc ->
             SurfaceControl.Transaction().reparent(sc, null).apply()
         }
@@ -204,7 +212,6 @@ class InlineSuggestionManager(
             val density = context.resources.displayMetrics.density.takeIf { it > 0f } ?: 2.75f
             val iconStyle = ImageViewStyle.Builder()
                 .setScaleType(ImageView.ScaleType.FIT_CENTER)
-                .setTintList(ColorStateList.valueOf(altTextColor))
                 .build()
             val style = InlineSuggestionUi.newStyleBuilder()
                 .setSingleIconChipStyle(

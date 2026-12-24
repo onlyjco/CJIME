@@ -2537,7 +2537,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     /** A result goes through the normal clipboard paste, so a fixed record stays private. */
     internal fun selectClipboardSearchResult(text: String) {
-        feedbackManager.playClipboardCommitSound()
+        feedbackManager.clipboardCommitFeedback(composeViewRef)
         // "Close after paste" off: back to the clipboard still showing these matches, to paste more.
         val stay = !com.kingzcheung.xime.ui.menubar.clipboardClosesAfterPaste(this)
         closeClipboardSearch(openBoard = stay, keepQuery = stay)
@@ -8539,7 +8539,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             associationCandidates = emptyList(),
         )
         if (replaced) {
-            feedbackManager.playClipboardCommitSound()
+            feedbackManager.clipboardCommitFeedback(composeViewRef)
             val after = runCatching { currentInputConnection?.getTextBeforeCursor(25, 0)?.toString() }.getOrNull()
             if (after != null) predictionManager.replaceCommittedText(after)
         }

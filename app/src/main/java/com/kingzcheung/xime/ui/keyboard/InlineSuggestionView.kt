@@ -1,19 +1,25 @@
 package com.kingzcheung.xime.ui.keyboard
 
+import android.os.Build
 import android.util.Size
+import android.view.SurfaceView
+import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InlineSuggestion
 import android.widget.inline.InlineContentView
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -35,7 +41,7 @@ fun InlineSuggestionView(
     val context = LocalContext.current
     val density = LocalDensity.current
 
-    BoxWithConstraints(modifier = modifier) {
+    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
         val targetHeightPx = with(density) { maxHeight.toPx().toInt() }.coerceAtLeast(1)
 
         // InlineSuggestion#inflate 对同一对象只能调用一次（平台限制），
@@ -57,13 +63,16 @@ fun InlineSuggestionView(
                 maxWidthPx > 0 -> Modifier.widthIn(max = with(density) { maxWidthPx.toDp() })
                 else -> Modifier
             }
+            val heightModifier = InlineSuggestionViews.inflatedHeightPx(realSuggestion)
+                ?.takeIf { it in 1 until targetHeightPx }
+                ?.let { Modifier.height(with(density) { it.toDp() }) } ?: Modifier.fillMaxHeight()
             key(System.identityHashCode(realSuggestion)) {
                 AndroidView(
                     factory = {
                         (view.parent as? ViewGroup)?.removeView(view)
                         view
                     },
-                    modifier = Modifier.fillMaxHeight().then(widthModifier),
+                    modifier = heightModifier.then(widthModifier),
                     update = { it.keepSurfaceVisible() },
                 )
             }
@@ -71,8 +80,18 @@ fun InlineSuggestionView(
     }
 }
 
+@RequiresApi(Build.VERSION_CODES.R)
 private fun InlineContentView.keepSurfaceVisible() {
-    runCatching { setZOrderedOnTop(true) }
+    if (visibility != View.VISIBLE) visibility = View.VISIBLE
+    fun walk(group: ViewGroup) {
+        for (i in 0 until group.childCount) {
+            when (val child = group.getChildAt(i)) {
+                is SurfaceView -> if (child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
+                is ViewGroup -> walk(child)
+            }
+        }
+    }
+    walk(this)
 }
 
 @Composable

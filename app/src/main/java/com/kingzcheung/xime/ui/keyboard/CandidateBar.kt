@@ -122,6 +122,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.compositeOver
@@ -795,6 +797,18 @@ fun CandidateBar(
         }
         // 同心：胶囊圆角 = 键盘卡片圆角 - 胶囊离栏边的距离（上下各 6dp），和卡片四角同心。
         val edgeCorner = if (edgeStyle == EdgeButtonStyle.CONCENTRIC) FloatingKeyboardCardCorner - 6.dp else null
+        // 同步实际渲染字色、强调色与可用宽度给自动填充建议请求（对齐上游 origin/main），
+        // 避免皮肤/毛玻璃/深浅底反色时标题与底色撞色或宽度估算过窄。
+        val autofillTextArgb = protectedVisuals.textColor.takeIf { it.isSpecified }?.toArgb() ?: 0
+        val autofillAccentArgb = protectedVisuals.accentColor.takeIf { it.isSpecified }?.toArgb() ?: 0
+        val autofillRoomPx = with(rowDensity) {
+            (toolbarRowWidth - (edgeSlot ?: 40.dp) * 2 - 16.dp).roundToPx()
+        }
+        SideEffect {
+            com.kingzcheung.xime.service.InlineSuggestionViews.textColorArgb = autofillTextArgb
+            com.kingzcheung.xime.service.InlineSuggestionViews.accentColorArgb = autofillAccentArgb
+            if (autofillRoomPx > 0) com.kingzcheung.xime.service.InlineSuggestionViews.chipMaxWidthPx = autofillRoomPx
+        }
         if (state is CandidateBarState.ClipboardDisplay) {
             ClipboardPreviewBar(state.candidates, protectedVisuals, callbacks, iconButtonContainer, state.image,
                 extractedCount = state.extractedCount, dualItems = state.dualItems,
@@ -941,6 +955,7 @@ fun CandidateBar(
                             InlineSuggestionView(
                                 suggestion = suggestion,
                                 modifier = Modifier.fillMaxHeight(),
+                                maxWidthPx = autofillRoomPx.coerceAtLeast(0),
                             )
                             // 每条尾部 1dp 分隔线：条目之间为间隔，最后一条的尾线
                             // 同时充当与候选词区的分界（与旧平铺布局视觉一致）
