@@ -322,9 +322,67 @@ local words             -- lowercase spelling → dictionary text; loaded once p
 local en_display = {}   -- lowercase spelling → preferred standalone English display from cyime_english.dict.yaml
 local word_weights = {} -- lowercase spelling → frequency weight from cyime_english.dict.yaml
 local mixed_words = {}  -- the cn_en part of words
+local cn_en_loaded = false
 local cn_en_entries = {} -- { code = lower_code, text = text, weight = int } from cyime_cn_en.dict.yaml / cn_en.txt
 local cn_en_text_weights = {} -- text → max weight (reused to rank double-pinyin cn_en_<scheme>.txt entries)
 local prefix3           -- 3-letter prefix → space-separated candidate keys (short first)
+
+-- Lightweight loader for mixed cn_en entries (~20 KB) so len=2 lookups and double-pinyin schema
+-- checks do not force parsing the ~870 KB English word dictionaries.
+local function load_cn_en()
+  if cn_en_loaded then return cn_en_entries end
+  cn_en_loaded = true
+  local shared_root = rime_api.get_shared_data_dir()
+  local user_root = rime_api.get_user_data_dir()
+  local dir = shared_root .. "/en_dicts/"
+  local user = user_root .. "/en_dicts/"
+  local cn_en_seen = {}
+  local cf = io.open(shared_root .. "/cyime_cn_en.dict.yaml", "r") or io.open(user_root .. "/cyime_cn_en.dict.yaml", "r")
+  if cf then
+    local body = false
+    for line in cf:lines() do
+      if body then
+        local text, code, w = line:match("^([^\t#][^\t]*)\t(%a+)\t(%d+)")
+        if text and #code >= 2 and #code <= MAX_WORD then
+          local ck = code:lower()
+          local wt = tonumber(w) or 1
+          if wt > (cn_en_text_weights[text] or 0) then cn_en_text_weights[text] = wt end
+          local pair_key = ck .. "\0" .. text
+          local existing = cn_en_seen[pair_key]
+          if not existing then
+            local entry = { code = ck, text = text, weight = wt }
+            cn_en_seen[pair_key] = entry
+            cn_en_entries[#cn_en_entries + 1] = entry
+          elseif wt > existing.weight then
+            existing.weight = wt
+          end
+        end
+      elseif line == "..." or line == "...\r" then
+        body = true
+      end
+    end
+    cf:close()
+  else
+    local f = io.open(dir .. "cn_en.txt", "r") or io.open(user .. "cn_en.txt", "r")
+    if f then
+      for line in f:lines() do
+        local text, code = line:match("^([^\t#][^\t]*)\t(%a+)$")
+        if text and #code >= 2 and #code <= MAX_WORD then
+          local ck = code:lower()
+          local pair_key = ck .. "\0" .. text
+          if not cn_en_seen[pair_key] then
+            local entry = { code = ck, text = text, weight = 1 }
+            cn_en_seen[pair_key] = entry
+            cn_en_entries[#cn_en_entries + 1] = entry
+          end
+        end
+      end
+      f:close()
+    end
+  end
+  return cn_en_entries
+end
+
 local function load_words()
   if words then return words end
   words = {}
@@ -397,64 +455,18 @@ local function load_words()
     end)
     prefix3[p3] = table.concat(list, " ")
   end
-  -- Mixed words of cyime_cn_en.dict.yaml (with weights) or fallback en_dicts/cn_en.txt (打call, 哆啦A梦, T恤).
-  local cn_en_seen = {}
-  local cf = io.open(shared_root .. "/cyime_cn_en.dict.yaml", "r") or io.open(user_root .. "/cyime_cn_en.dict.yaml", "r")
-  if cf then
-    local body = false
-    for line in cf:lines() do
-      if body then
-        local text, code, w = line:match("^([^\t#][^\t]*)\t(%a+)\t(%d+)")
-        if text and #code >= 2 and #code <= MAX_WORD then
-          local ck = code:lower()
-          local wt = tonumber(w) or 1
-          if wt > (cn_en_text_weights[text] or 0) then cn_en_text_weights[text] = wt end
-          local pair_key = ck .. "\0" .. text
-          local existing = cn_en_seen[pair_key]
-          if not existing then
-            local entry = { code = ck, text = text, weight = wt }
-            cn_en_seen[pair_key] = entry
-            cn_en_entries[#cn_en_entries + 1] = entry
-          elseif wt > existing.weight then
-            existing.weight = wt
-          end
-          if not words[ck] then
-            words[ck] = text
-            mixed_words[ck] = true
-          end
-        end
-      elseif line == "..." or line == "...\r" then
-        body = true
-      end
-    end
-    cf:close()
-  else
-    local f = io.open(dir .. "cn_en.txt", "r") or io.open(user .. "cn_en.txt", "r")
-    if f then
-      for line in f:lines() do
-        local text, code = line:match("^([^\t#][^\t]*)\t(%a+)$")
-        if text and #code >= 2 and #code <= MAX_WORD then
-          local ck = code:lower()
-          local pair_key = ck .. "\0" .. text
-          if not cn_en_seen[pair_key] then
-            local entry = { code = ck, text = text, weight = 1 }
-            cn_en_seen[pair_key] = entry
-            cn_en_entries[#cn_en_entries + 1] = entry
-          end
-          if not words[ck] then
-            words[ck] = text
-            mixed_words[ck] = true
-          end
-        end
-      end
-      f:close()
+  -- Apply mixed words after English dicts to preserve exact precedence (en_ext -> en -> cyime_english -> cn_en).
+  for _, entry in ipairs(load_cn_en()) do
+    if not words[entry.code] then
+      words[entry.code] = entry.text
+      mixed_words[entry.code] = true
     end
   end
   return words
 end
 
 local function load_schema_cn_en_entries(schema)
-  load_words()
+  load_cn_en()
   local user_dict = schema and schema.config and schema.config:get_string("cn_en/user_dict")
   if not user_dict or user_dict == "" or user_dict == "en_dicts/cn_en" then
     return cn_en_entries
@@ -536,6 +548,11 @@ local function encode_with_map(s, map)
     local lm = map[c:lower()]
     return lm or c
   end))
+end
+
+-- Fast C-level table lookup for guaranteed-lowercase inputs (dictionary keys, lowered memory/codes).
+local function encode_lower_with_map(s, map)
+  return (s:gsub(".", map))
 end
 
 local function get_merged_info(schema, is_dp)
@@ -661,7 +678,28 @@ local function cmp_en_weight(a, b)
   return a < b
 end
 
+local function ensure_merged_cn_en_index(merged, schema)
+  if merged.cn_en_exact then return end
+  local map = merged.map
+  local cn_en_idx = {}
+  local entries = load_schema_cn_en_entries(schema)
+  for _, entry in ipairs(entries) do
+    local sig = encode_lower_with_map(entry.code, map)
+    local slot = cn_en_idx[sig]
+    if not slot then cn_en_idx[sig] = { entry } else slot[#slot + 1] = entry end
+  end
+  for sig, list in pairs(cn_en_idx) do
+    table.sort(list, function(a, b)
+      if a.weight ~= b.weight then return a.weight > b.weight end
+      return a.text < b.text
+    end)
+    if #list > 6 then for k = 7, #list do list[k] = nil end end
+  end
+  merged.cn_en_exact = cn_en_idx
+end
+
 local function ensure_merged_en_index(merged, schema)
+  ensure_merged_cn_en_index(merged, schema)
   if merged.en_index then return end
   load_words()
   local idx, short_idx, p4 = {}, {}, {}
@@ -670,14 +708,14 @@ local function ensure_merged_en_index(merged, schema)
     if not mixed_words[key] and key:match("^%l+$") then
       local len = #key
       if len >= 5 then
-        local sig = encode_with_map(key, map)
+        local sig = encode_lower_with_map(key, map)
         local slot = idx[sig]
         if not slot then idx[sig] = { key } else slot[#slot + 1] = key end
         local head4 = sig:sub(1, 4)
         local b = p4[head4]
         if not b then p4[head4] = { key } else b[#b + 1] = key end
       elseif len >= 3 and ((word_weights[key] or 0) > 0 or THREE_LETTER[key]) then
-        local sig = encode_with_map(key, map)
+        local sig = encode_lower_with_map(key, map)
         local slot = short_idx[sig]
         if not slot then short_idx[sig] = { key } else slot[#slot + 1] = key end
       end
@@ -695,24 +733,9 @@ local function ensure_merged_en_index(merged, schema)
     table.sort(list, cmp_en_weight)
     if #list > 24 then for k = 25, #list do list[k] = nil end end
   end
-  local cn_en_idx = {}
-  local entries = load_schema_cn_en_entries(schema)
-  for _, entry in ipairs(entries) do
-    local sig = encode_with_map(entry.code, map)
-    local slot = cn_en_idx[sig]
-    if not slot then cn_en_idx[sig] = { entry } else slot[#slot + 1] = entry end
-  end
-  for sig, list in pairs(cn_en_idx) do
-    table.sort(list, function(a, b)
-      if a.weight ~= b.weight then return a.weight > b.weight end
-      return a.text < b.text
-    end)
-    if #list > 6 then for k = 7, #list do list[k] = nil end end
-  end
   merged.en_index = idx
   merged.en_short = short_idx
   merged.prefix4 = p4
-  merged.cn_en_exact = cn_en_idx
 end
 
 -- Check whether an English candidate matches any exact (long-pressed / single-letter / uppercase) chars in raw_span.
@@ -1452,7 +1475,7 @@ local function translate_merged(input, seg, env, merged, is_dp, mem, emit)
   for _, mw in ipairs(mem.list) do
     local ml = mw:lower()
     if #ml >= 4 and ml:match("^%l+$") then
-      local ms = encode_with_map(ml, merged.map)
+      local ms = encode_lower_with_map(ml, merged.map)
       local slot = mem_sig[ms]
       if not slot then mem_sig[ms] = { mw } else slot[#slot + 1] = mw end
     end
@@ -1566,7 +1589,7 @@ local function translate_merged(input, seg, env, merged, is_dp, mem, emit)
         for _, mw in ipairs(mem.list) do
           local ml = mw:lower()
           if #ml > plen and ml ~= excl and not seen[ml]
-              and encode_with_map(ml:sub(1, plen), merged.map) == en_sig
+              and encode_lower_with_map(ml:sub(1, plen), merged.map) == en_sig
               and matches_merged_exact(ml:sub(1, plen), en_raw, merged) then
             seen[ml] = true
             hits[#hits + 1] = (not merged.uses_upper and en_raw:find("%u")) and match_case(en_raw, mw) or mw
@@ -1578,7 +1601,7 @@ local function translate_merged(input, seg, env, merged, is_dp, mem, emit)
           if bucket then
             for _, key in ipairs(bucket) do
               if #key > plen and key ~= excl and not seen[key]
-                  and encode_with_map(key:sub(1, plen), merged.map) == en_sig
+                  and encode_lower_with_map(key:sub(1, plen), merged.map) == en_sig
                   and matches_merged_exact(key:sub(1, plen), en_raw, merged) then
                 local dw = words[key]
                 if dw then
@@ -1638,7 +1661,7 @@ local function translate_custom_merged_standalone(input, seg, env, merged, is_dp
   if env.engine.context:get_option("cyime_english_candidates_off") then return end
   local n = #input
   if n < 2 or n > MAX_WORD or not input:match("^[%a;]+$") then return end
-  ensure_merged_en_index(merged, env.engine.schema)
+  ensure_merged_cn_en_index(merged, env.engine.schema)
   local sig = encode_with_map(input, merged.map)
   local full_cn, full_kind = convert_cached(env, input, seg)
   local has_cn_word = (full_cn ~= nil and full_kind ~= "sentence" and full_kind ~= "completion" and full_kind ~= false)
@@ -1661,12 +1684,14 @@ local function translate_custom_merged_standalone(input, seg, env, merged, is_dp
 
   if n < 3 or input:find(";", 1, true) then return end
 
+  ensure_merged_en_index(merged, env.engine.schema)
+
   -- 2) Exact standalone English words (user memory first, then frequency-ranked cyime_english/en_dicts).
   local exact_hits = {}
   for _, mw in ipairs(mem.list) do
     local ml = mw:lower()
     if #ml == n and not emitted_lower[ml]
-        and encode_with_map(ml, merged.map) == sig
+        and encode_lower_with_map(ml, merged.map) == sig
         and matches_merged_exact(ml, input, merged) then
       emitted_lower[ml] = true
       local disp = (not merged.uses_upper and input:find("%u")) and match_case(input, mw) or mw
@@ -1708,7 +1733,7 @@ local function translate_custom_merged_standalone(input, seg, env, merged, is_dp
     for _, mw in ipairs(mem.list) do
       local ml = mw:lower()
       if #ml > n and not emitted_lower[ml]
-          and encode_with_map(ml:sub(1, n), merged.map) == sig
+          and encode_lower_with_map(ml:sub(1, n), merged.map) == sig
           and matches_merged_exact(ml:sub(1, n), input, merged) then
         emitted_lower[ml] = true
         local disp = (not merged.uses_upper and input:find("%u")) and match_case(input, mw) or mw
@@ -1722,7 +1747,7 @@ local function translate_custom_merged_standalone(input, seg, env, merged, is_dp
       if bucket then
         for _, key in ipairs(bucket) do
           if #key > n and not emitted_lower[key]
-              and encode_with_map(key:sub(1, n), merged.map) == sig
+              and encode_lower_with_map(key:sub(1, n), merged.map) == sig
               and matches_merged_exact(key:sub(1, n), input, merged) then
             local dw = en_display[key] or words[key]
             if dw then
