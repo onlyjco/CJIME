@@ -302,7 +302,8 @@ object CustomImageTheme {
         themesDir(context).listFiles()?.filter { it.name.startsWith(DARK_PREFIX) }?.forEach { it.delete() }
     }
 
-    /** 从皮肤包/本地保存槽位还原统一背景图配置，并写入主题目录。在 IO 线程调用。 */
+    /** 从皮肤包/本地保存槽位还原统一背景图配置，并写入主题目录。在 IO 线程调用。
+     *  [slideEntries] 为 null 时保留现有轮播图（兼容旧版皮肤包）；非 null 时按顺序整体替换（空列表表示清空）。 */
     internal fun restoreFromPackage(
         context: Context,
         mainImageFile: File?,
@@ -312,6 +313,7 @@ object CustomImageTheme {
         veilLight: Float?,
         veilDark: Float?,
         baseThemeId: String?,
+        slideEntries: List<Pair<File, String?>>? = null,
     ): Boolean {
         if (mainImageFile == null || !mainImageFile.isFile) return false
         val dir = themesDir(context).apply { mkdirs() }
@@ -330,6 +332,29 @@ object CustomImageTheme {
             darkSrc = "themes/$darkName"
         }
 
+        val restoredSlideSrcs = mutableListOf<String>()
+        val restoredSlidePlacements = linkedMapOf<String, ThemeImagePlacement>()
+        val keepSlides = linkedSetOf<String>()
+        if (slideEntries != null) {
+            slideEntries.take(com.kingzcheung.xime.settings.BackgroundMotionPreferences.MAX_SLIDES)
+                .forEachIndexed { index, (slideFile, placementRaw) ->
+                    if (!slideFile.isFile) return@forEachIndexed
+                    val slideExt = slideFile.extension.lowercase().takeIf { it in setOf("jpg", "jpeg", "png", "webp", "gif") } ?: "jpg"
+                    val slideName = "${SLIDE_PREFIX}${stamp}-${index}.$slideExt"
+                    val slideDest = File(dir, slideName)
+                    slideFile.copyTo(slideDest, overwrite = true)
+                    val slideSrc = "themes/$slideName"
+                    restoredSlideSrcs.add(slideSrc)
+                    keepSlides.add(slideName)
+                    if (!placementRaw.isNullOrBlank()) {
+                        val decoded = ThemeImagePlacement.decode(placementRaw)
+                        if (decoded != ThemeImagePlacement.DEFAULT) {
+                            restoredSlidePlacements[slideSrc] = decoded
+                        }
+                    }
+                }
+        }
+
         val prefs = SettingsPreferences.getPrefsPublic(context)
         val resolvedBase = baseThemeId?.takeIf { it.isNotBlank() && it != ID }
             ?: prefs.getString(KEY_BASE, null)
@@ -342,19 +367,37 @@ object CustomImageTheme {
         if (darkSrc != null) editor.putString(KEY_SRC_DARK, darkSrc) else editor.remove(KEY_SRC_DARK)
         veilLight?.takeIf { it.isFinite() }?.let { editor.putFloat(KEY_VEIL_LIGHT, it.coerceIn(0f, MAX_VEIL)) }
         veilDark?.takeIf { it.isFinite() }?.let { editor.putFloat(KEY_VEIL_DARK, it.coerceIn(0f, MAX_VEIL)) }
+        if (slideEntries != null) {
+            val motion = com.kingzcheung.xime.settings.BackgroundMotionPreferences
+            if (restoredSlideSrcs.isEmpty()) {
+                editor.remove(motion.KEY_SLIDES)
+                editor.remove(motion.KEY_SLIDE_PLACEMENTS)
+            } else {
+                editor.putString(motion.KEY_SLIDES, motion.encodeSlides(restoredSlideSrcs))
+                if (restoredSlidePlacements.isEmpty()) {
+                    editor.remove(motion.KEY_SLIDE_PLACEMENTS)
+                } else {
+                    editor.putString(motion.KEY_SLIDE_PLACEMENTS, motion.encodePlacements(restoredSlidePlacements))
+                }
+            }
+        }
         check(editor.commit()) { "无法保存背景图设置" }
 
         val keepMain = mainName
         val keepDark = darkSrc?.removePrefix("themes/")
         dir.listFiles()?.forEach { f ->
-            if (!f.name.startsWith(FILE_PREFIX) || f.name.startsWith(SLIDE_PREFIX)) return@forEach
+            if (!f.name.startsWith(FILE_PREFIX)) return@forEach
+            if (f.name.startsWith(SLIDE_PREFIX)) {
+                if (slideEntries != null && f.name !in keepSlides) f.delete()
+                return@forEach
+            }
             if (f.name == keepMain || f.name == keepDark) return@forEach
             f.delete()
         }
         return true
     }
 
-    /** 皮肤包导入事务前像：备份统一背景图偏好与非轮播背景文件（记录精确字节长度），供失败时无损回滚。 */
+    /** 皮肤包导入事务前像：备份统一背景图偏好与背景文件（可选含轮播图，记录精确字节长度），供失败时无损回滚。 */
     internal data class RollbackSnapshot(
         val src: String?,
         val srcDark: String?,
@@ -365,6 +408,11 @@ object CustomImageTheme {
         val veilLight: Float,
         val hasVeilDark: Boolean,
         val veilDark: Float,
+        val includesSlides: Boolean,
+        val hasSlides: Boolean,
+        val slides: String?,
+        val hasSlidePlacements: Boolean,
+        val slidePlacements: String?,
         val backupDir: File,
         val backedUpFiles: Map<String, Long>,
     ) {
@@ -373,14 +421,16 @@ object CustomImageTheme {
         }
     }
 
-    /** 严格备份所有非轮播自定义背景图；任一文件复制或字节校验失败立即抛错并清理临时目录，绝不进入破坏性写入。 */
-    internal fun captureRollbackSnapshot(context: Context): RollbackSnapshot {
+    /** 严格备份自定义背景图；[includeSlides] 为 true 时一并备份轮播图与摆放偏好。任一文件复制或校验失败立即抛错并清理临时目录。 */
+    internal fun captureRollbackSnapshot(context: Context, includeSlides: Boolean = false): RollbackSnapshot {
         val prefs = SettingsPreferences.getPrefsPublic(context)
+        val motion = com.kingzcheung.xime.settings.BackgroundMotionPreferences
         val backupDir = File(context.cacheDir, "custom_bg_rollback_${System.nanoTime()}").apply { mkdirs() }
         val backedUp = linkedMapOf<String, Long>()
         try {
             themesDir(context).listFiles()?.forEach { f ->
-                if (f.isFile && f.name.startsWith(FILE_PREFIX) && !f.name.startsWith(SLIDE_PREFIX)) {
+                val isSlide = f.name.startsWith(SLIDE_PREFIX)
+                if (f.isFile && f.name.startsWith(FILE_PREFIX) && (includeSlides || !isSlide)) {
                     val expectedLen = f.length()
                     val dest = File(backupDir, f.name)
                     f.copyTo(dest, overwrite = true)
@@ -404,6 +454,11 @@ object CustomImageTheme {
             veilLight = prefs.getFloat(KEY_VEIL_LIGHT, 0f),
             hasVeilDark = prefs.contains(KEY_VEIL_DARK),
             veilDark = prefs.getFloat(KEY_VEIL_DARK, 0f),
+            includesSlides = includeSlides,
+            hasSlides = prefs.contains(motion.KEY_SLIDES),
+            slides = prefs.getString(motion.KEY_SLIDES, null),
+            hasSlidePlacements = prefs.contains(motion.KEY_SLIDE_PLACEMENTS),
+            slidePlacements = prefs.getString(motion.KEY_SLIDE_PLACEMENTS, null),
             backupDir = backupDir,
             backedUpFiles = backedUp,
         )
@@ -433,6 +488,7 @@ object CustomImageTheme {
             }
         }
         // 3. 原图全部核对完好后，再恢复偏好并删除不属于原集合的新背景图
+        val motion = com.kingzcheung.xime.settings.BackgroundMotionPreferences
         val editor = SettingsPreferences.getPrefsPublic(context).edit()
         if (snapshot.src != null) editor.putString(KEY_SRC, snapshot.src) else editor.remove(KEY_SRC)
         if (snapshot.srcDark != null) editor.putString(KEY_SRC_DARK, snapshot.srcDark) else editor.remove(KEY_SRC_DARK)
@@ -441,13 +497,29 @@ object CustomImageTheme {
         editor.putBoolean(KEY_DARK_SEPARATE, snapshot.darkSeparate)
         if (snapshot.hasVeilLight) editor.putFloat(KEY_VEIL_LIGHT, snapshot.veilLight) else editor.remove(KEY_VEIL_LIGHT)
         if (snapshot.hasVeilDark) editor.putFloat(KEY_VEIL_DARK, snapshot.veilDark) else editor.remove(KEY_VEIL_DARK)
+        if (snapshot.includesSlides) {
+            if (snapshot.hasSlides && snapshot.slides != null) editor.putString(motion.KEY_SLIDES, snapshot.slides)
+            else editor.remove(motion.KEY_SLIDES)
+            if (snapshot.hasSlidePlacements && snapshot.slidePlacements != null) editor.putString(motion.KEY_SLIDE_PLACEMENTS, snapshot.slidePlacements)
+            else editor.remove(motion.KEY_SLIDE_PLACEMENTS)
+        }
         check(editor.commit()) { "无法回滚背景图偏好" }
 
         dir.listFiles()?.forEach { f ->
-            if (f.isFile && f.name.startsWith(FILE_PREFIX) && !f.name.startsWith(SLIDE_PREFIX) &&
+            val isSlide = f.name.startsWith(SLIDE_PREFIX)
+            if (f.isFile && f.name.startsWith(FILE_PREFIX) && (snapshot.includesSlides || !isSlide) &&
                 f.name !in snapshot.backedUpFiles) {
                 runCatching { f.delete() }
             }
+        }
+    }
+
+    /** 当前有效的轮播图片及其摆放（按顺序，缺文件的跳过）。 */
+    internal fun slideEntries(context: Context): List<Pair<File, String?>> {
+        val motion = com.kingzcheung.xime.settings.BackgroundMotionPreferences.read(context)
+        return slides(context, motion.slides).mapNotNull { src ->
+            val file = resolveFile(context, src) ?: return@mapNotNull null
+            file to motion.slidePlacements[src]
         }
     }
 

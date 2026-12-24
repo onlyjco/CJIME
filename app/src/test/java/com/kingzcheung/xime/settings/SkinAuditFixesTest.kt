@@ -178,4 +178,27 @@ class SkinAuditFixesTest {
         assertEquals(KeyCustomStyleConfig.ROW2_GAP_KEEP, scoped[KeyCustomStyleConfig.SCOPE_CUSTOM]?.left)
         assertEquals(KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW, scoped[KeyCustomStyleConfig.SCOPE_CUSTOM]?.right)
     }
+
+    @Test fun skinPackageAppearanceRoundTripsSlidesAndPreservesLegacyNull() {
+        val withSlides = SkinPackageAppearance(
+            customBgLightFile = "main.jpg",
+            customBgSlideFiles = listOf("s1.jpg", "s2.jpg"),
+            customBgSlidePlacements = mapOf("s1.jpg" to "fit_height,1.2,0.3,0.4"),
+        )
+        val parsedWithSlides = SkinPackageAppearance.fromJson(withSlides.toJson())!!
+        assertEquals(listOf("s1.jpg", "s2.jpg"), parsedWithSlides.customBgSlideFiles)
+        assertEquals(mapOf("s1.jpg" to "fit_height,1.2,0.3,0.4"), parsedWithSlides.customBgSlidePlacements)
+
+        val emptySlides = SkinPackageAppearance(
+            customBgLightFile = "main.jpg",
+            customBgSlideFiles = emptyList(),
+        )
+        val parsedEmpty = SkinPackageAppearance.fromJson(emptySlides.toJson())!!
+        assertEquals(emptyList<String>(), parsedEmpty.customBgSlideFiles)
+        assertEquals(null, parsedEmpty.customBgSlidePlacements)
+
+        val legacy = SkinPackageAppearance.fromJson(org.json.JSONObject("""{"customBgLightFile":"main.jpg"}"""))!!
+        assertEquals(null, legacy.customBgSlideFiles)
+        assertEquals(null, legacy.customBgSlidePlacements)
+    }
 }

@@ -38,7 +38,8 @@ class CustomImageThemeTest {
             .remove("custom_theme_image_src").remove("custom_theme_image_base")
             .remove("custom_theme_image_placement")
             .remove("custom_theme_image_veil_light").remove("custom_theme_image_veil_dark")
-            .remove(com.kingzcheung.xime.settings.BackgroundMotionPreferences.KEY_SLIDES).commit()
+            .remove(com.kingzcheung.xime.settings.BackgroundMotionPreferences.KEY_SLIDES)
+            .remove(com.kingzcheung.xime.settings.BackgroundMotionPreferences.KEY_SLIDE_PLACEMENTS).commit()
         File(SchemaManager.getRimeDir(context), "themes").listFiles()
             ?.filter { it.name.startsWith("custom-keyboard-bg-") }?.forEach { it.delete() }
     }
@@ -189,5 +190,102 @@ class CustomImageThemeTest {
     @Test fun iosGradientCannotSitUnderTheImage() {
         assertFalse(CustomImageTheme.canUnderlay(themes.first { it.id == TransparentGlassTheme.ID }))
         assertTrue(CustomImageTheme.canUnderlay(themes.first { it.id == SoftBlueTheme.ID }))
+    }
+
+    @Test fun restoreFromPackageReplacesClearsAndRollsBackCarouselSlides() {
+        val dir = File(SchemaManager.getRimeDir(context), "themes").apply { mkdirs() }
+        val mainA = File(context.cacheDir, "pkg_main_a.jpg").apply { writeBytes(byteArrayOf(10, 11)) }
+        val slideA1 = File(context.cacheDir, "pkg_slide_a1.jpg").apply { writeBytes(byteArrayOf(21, 22)) }
+        val slideA2 = File(context.cacheDir, "pkg_slide_a2.jpg").apply { writeBytes(byteArrayOf(23, 24)) }
+        val mainB = File(context.cacheDir, "pkg_main_b.jpg").apply { writeBytes(byteArrayOf(30, 31)) }
+        val slideB1 = File(context.cacheDir, "pkg_slide_b1.jpg").apply { writeBytes(byteArrayOf(41, 42)) }
+        val customPlacement = ThemeImagePlacement("fit_height", 1.3f, 0.25f, 0.75f).encode()
+        try {
+            // 1. 套用带 2 张轮播图的皮肤 A
+            assertTrue(
+                CustomImageTheme.restoreFromPackage(
+                    context = context,
+                    mainImageFile = mainA,
+                    darkImageFile = null,
+                    darkSeparateEnabled = false,
+                    placementEncoded = null,
+                    veilLight = 0.4f,
+                    veilDark = 0.5f,
+                    baseThemeId = SoftBlueTheme.ID,
+                    slideEntries = listOf(slideA1 to customPlacement, slideA2 to null),
+                ),
+            )
+            val motionA = com.kingzcheung.xime.settings.BackgroundMotionPreferences.read(context)
+            assertEquals(2, motionA.slides.size)
+            assertEquals(customPlacement, motionA.slidePlacements[motionA.slides[0]])
+            assertNull(motionA.slidePlacements[motionA.slides[1]])
+            val originalSlideNames = motionA.slides.map { it.removePrefix("themes/") }.toSet()
+
+            // 2. 旧包（slideEntries = null）保留现有轮播图
+            assertTrue(
+                CustomImageTheme.restoreFromPackage(
+                    context = context,
+                    mainImageFile = mainB,
+                    darkImageFile = null,
+                    darkSeparateEnabled = false,
+                    placementEncoded = null,
+                    veilLight = 0.4f,
+                    veilDark = 0.5f,
+                    baseThemeId = SoftBlueTheme.ID,
+                    slideEntries = null,
+                ),
+            )
+            assertEquals(motionA.slides, com.kingzcheung.xime.settings.BackgroundMotionPreferences.read(context).slides)
+
+            // 3. 快照后切换到皮肤 B（1 张轮播图），回滚可完整恢复皮肤 A 的 2 张轮播图与摆放
+            val snap = CustomImageTheme.captureRollbackSnapshot(context, includeSlides = true)
+            try {
+                assertTrue(
+                    CustomImageTheme.restoreFromPackage(
+                        context = context,
+                        mainImageFile = mainB,
+                        darkImageFile = null,
+                        darkSeparateEnabled = false,
+                        placementEncoded = null,
+                        veilLight = 0.2f,
+                        veilDark = 0.3f,
+                        baseThemeId = SoftBlueTheme.ID,
+                        slideEntries = listOf(slideB1 to null),
+                    ),
+                )
+                val motionB = com.kingzcheung.xime.settings.BackgroundMotionPreferences.read(context)
+                assertEquals(1, motionB.slides.size)
+                assertTrue(motionB.slidePlacements.isEmpty())
+                CustomImageTheme.restoreRollbackSnapshot(context, snap)
+            } finally {
+                snap.cleanup()
+            }
+            val restoredA = com.kingzcheung.xime.settings.BackgroundMotionPreferences.read(context)
+            assertEquals(motionA.slides, restoredA.slides)
+            assertEquals(motionA.slidePlacements, restoredA.slidePlacements)
+            val diskSlidesAfterRollback = dir.listFiles()!!.filter { it.name.startsWith("custom-keyboard-bg-slide-") }.map { it.name }.toSet()
+            assertEquals(originalSlideNames, diskSlidesAfterRollback)
+
+            // 4. 切换到显式 0 张轮播图的新皮肤（emptyList），应清空列表与磁盘旧轮播文件
+            assertTrue(
+                CustomImageTheme.restoreFromPackage(
+                    context = context,
+                    mainImageFile = mainB,
+                    darkImageFile = null,
+                    darkSeparateEnabled = false,
+                    placementEncoded = null,
+                    veilLight = 0.2f,
+                    veilDark = 0.3f,
+                    baseThemeId = SoftBlueTheme.ID,
+                    slideEntries = emptyList(),
+                ),
+            )
+            val motionEmpty = com.kingzcheung.xime.settings.BackgroundMotionPreferences.read(context)
+            assertTrue(motionEmpty.slides.isEmpty())
+            assertTrue(motionEmpty.slidePlacements.isEmpty())
+            assertEquals(0, dir.listFiles()!!.count { it.name.startsWith("custom-keyboard-bg-slide-") })
+        } finally {
+            listOf(mainA, slideA1, slideA2, mainB, slideB1).forEach { it.delete() }
+        }
     }
 }

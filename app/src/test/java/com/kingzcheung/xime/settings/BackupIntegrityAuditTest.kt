@@ -242,6 +242,51 @@ class BackupIntegrityAuditTest {
         } catch (_: IllegalArgumentException) {
             // expected
         }
+
+        // Path traversal inside appearance.json customBgSlideFiles / customBgSlidePlacements must fail
+        val evilSlideZip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { zos ->
+                zos.putNextEntry(ZipEntry("style.json"))
+                zos.write("""{"enabled":true}""".toByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("appearance.json"))
+                zos.write("""{"customBgSlideFiles":["../evil.png"]}""".toByteArray())
+                zos.closeEntry()
+            }
+        }.toByteArray()
+        try {
+            StudioSkinPackageManager.inspectPackageZip(
+                input = ByteArrayInputStream(evilSlideZip),
+                stagingDir = tempDir.newFolder("stage-evil-slide"),
+                verifyImage = { true },
+                verifyFont = { true },
+            )
+            fail("Expected traversal customBgSlideFiles to fail")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+
+        val evilSlidePlacementZip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { zos ->
+                zos.putNextEntry(ZipEntry("style.json"))
+                zos.write("""{"enabled":true}""".toByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("appearance.json"))
+                zos.write("""{"customBgSlidePlacements":{"../evil.png":"cover"}}""".toByteArray())
+                zos.closeEntry()
+            }
+        }.toByteArray()
+        try {
+            StudioSkinPackageManager.inspectPackageZip(
+                input = ByteArrayInputStream(evilSlidePlacementZip),
+                stagingDir = tempDir.newFolder("stage-evil-slide-placement"),
+                verifyImage = { true },
+                verifyFont = { true },
+            )
+            fail("Expected traversal customBgSlidePlacements to fail")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
     }
 
     @Test

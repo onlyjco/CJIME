@@ -2842,7 +2842,7 @@ internal fun ZonePackageExportDialog(
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                     ) {
                         Text(
-                            text = "提示：当前背景包含$skippedDesc。为控制分享包体积，超过 16 MB 的动图和轮播列表不会打入压缩包；16 MB 以内的动图背景可正常导出。",
+                            text = "提示：当前背景包含$skippedDesc。为控制分享包体积，超过 16 MB 的动图背景（含轮播图）不会打入压缩包；16 MB 以内的动图背景可正常导出。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),

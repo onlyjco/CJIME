@@ -166,6 +166,8 @@ data class SkinPackageAppearance(
     val customBgPlacement: String? = null,
     val customBgVeilLight: Float? = null,
     val customBgVeilDark: Float? = null,
+    val customBgSlideFiles: List<String>? = null,
+    val customBgSlidePlacements: Map<String, String>? = null,
 ) {
     val hasBottomLiftSettings: Boolean
         get() = bottomPosition != null || bottomAdjustmentDp != null ||
@@ -208,6 +210,14 @@ data class SkinPackageAppearance(
         customBgPlacement?.let { put("customBgPlacement", it) }
         customBgVeilLight?.let { put("customBgVeilLight", it.toDouble()) }
         customBgVeilDark?.let { put("customBgVeilDark", it.toDouble()) }
+        customBgSlideFiles?.let { slides ->
+            put("customBgSlideFiles", org.json.JSONArray().apply { slides.forEach(::put) })
+        }
+        customBgSlidePlacements?.takeIf { it.isNotEmpty() }?.let { placements ->
+            put("customBgSlidePlacements", JSONObject().apply {
+                placements.forEach { (k, v) -> put(k, v) }
+            })
+        }
     }
 
     companion object {
@@ -253,6 +263,27 @@ data class SkinPackageAppearance(
                 customBgPlacement = optStr("customBgPlacement"),
                 customBgVeilLight = optFloat("customBgVeilLight"),
                 customBgVeilDark = optFloat("customBgVeilDark"),
+                customBgSlideFiles = if (obj.has("customBgSlideFiles")) {
+                    val arr = obj.optJSONArray("customBgSlideFiles")
+                    if (arr != null) {
+                        buildList {
+                            for (i in 0 until arr.length()) {
+                                val name = arr.optString(i).trim()
+                                if (name.isNotEmpty()) add(name)
+                            }
+                        }.distinct().take(BackgroundMotionPreferences.MAX_SLIDES)
+                    } else null
+                } else null,
+                customBgSlidePlacements = obj.optJSONObject("customBgSlidePlacements")?.let { pObj ->
+                    buildMap {
+                        val keys = pObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next().trim()
+                            val v = pObj.optString(k).trim()
+                            if (k.isNotEmpty() && v.isNotEmpty()) put(k, v)
+                        }
+                    }.takeIf { it.isNotEmpty() }
+                },
             )
         }
 
@@ -279,6 +310,26 @@ data class SkinPackageAppearance(
             if (requireCompleteCustomBg && darkSeparate && rawDarkBgFile != null && darkBgFile == null) {
                 throw IllegalArgumentException("当前深色动态背景超过皮肤包 16 MB 上限，无法完整备份，已中止操作")
             }
+            val packedSlides = if (mainBgFile != null) {
+                com.kingzcheung.xime.ui.theme.CustomImageTheme.slideEntries(context).mapNotNull { (file, placement) ->
+                    val oversizedAnimated = file.length() > StudioSkinPackageManager.MAX_PACKAGE_ANIMATED_BG_BYTES &&
+                        StudioSkinImageManager.detectAnimatedFile(file) != null
+                    if (oversizedAnimated) {
+                        if (requireCompleteCustomBg) {
+                            throw IllegalArgumentException("当前动态轮播背景超过皮肤包 16 MB 上限，无法完整备份，已中止操作")
+                        }
+                        null
+                    } else {
+                        file to placement
+                    }
+                }
+            } else {
+                null
+            }
+            val slideFileNames = packedSlides?.map { it.first.name }
+            val slidePlacementsMap = packedSlides?.mapNotNull { (file, placement) ->
+                placement?.takeIf { it.isNotBlank() }?.let { file.name to it }
+            }?.toMap()?.takeIf { it.isNotEmpty() }
             val effectiveThemeId = if (isCustomBgActive && mainBgFile == null) {
                 com.kingzcheung.xime.ui.theme.CustomImageTheme.baseFor(context, currentThemeId)
             } else currentThemeId
@@ -318,6 +369,8 @@ data class SkinPackageAppearance(
                 customBgPlacement = if (mainBgFile != null) com.kingzcheung.xime.ui.theme.CustomImageTheme.placement(context).encode() else null,
                 customBgVeilLight = if (mainBgFile != null) com.kingzcheung.xime.ui.theme.CustomImageTheme.veil(context, false) else null,
                 customBgVeilDark = if (mainBgFile != null) com.kingzcheung.xime.ui.theme.CustomImageTheme.veil(context, true) else null,
+                customBgSlideFiles = slideFileNames,
+                customBgSlidePlacements = slidePlacementsMap,
             )
         }
     }
@@ -675,7 +728,16 @@ object StudioSkinPackageManager {
                     }
                 }
             }
-            skippedSlides = com.kingzcheung.xime.ui.theme.CustomImageTheme.activeSlideCount(context)
+            com.kingzcheung.xime.ui.theme.CustomImageTheme.slideEntries(context).forEach { (slideFile, _) ->
+                if (slideFile.length() > MAX_PACKAGE_ANIMATED_BG_BYTES &&
+                    StudioSkinImageManager.detectAnimatedFile(slideFile) != null
+                ) {
+                    skippedGif = true
+                    skippedSlides++
+                } else {
+                    imgs.add(slideFile)
+                }
+            }
         }
         val fonts = referencedFontNames(style).mapNotNull { StudioFontManager.resolveFile(context, it) }
         val activeSoundPack = runCatching { CustomKeySoundManager.activePack(context) }.getOrNull()
@@ -843,9 +905,23 @@ object StudioSkinPackageManager {
             val mappedDark = appearance.customBgDarkFile?.let { rawName ->
                 resolveSkinFile(rawName)?.let(::registerSkinAsset) ?: rawName
             }
+            val slideRenameMap = linkedMapOf<String, String>()
+            val mappedSlides = appearance.customBgSlideFiles?.map { rawName ->
+                val archived = resolveSkinFile(rawName)?.let(::registerSkinAsset) ?: rawName
+                slideRenameMap[rawName] = archived
+                archived
+            }
+            val mappedSlidePlacements = appearance.customBgSlidePlacements?.let { rawMap ->
+                rawMap.entries.mapNotNull { (rawName, placement) ->
+                    val mappedKey = slideRenameMap[rawName] ?: return@mapNotNull null
+                    mappedKey to placement
+                }.toMap().takeIf { it.isNotEmpty() }
+            }
             effectiveAppearance = appearance.copy(
                 customBgLightFile = mappedLight,
                 customBgDarkFile = mappedDark,
+                customBgSlideFiles = mappedSlides,
+                customBgSlidePlacements = mappedSlidePlacements,
             )
         }
 
@@ -1201,6 +1277,12 @@ object StudioSkinPackageManager {
             }
             appearance.customBgDarkFile?.let { bg ->
                 require(sanitizeLeafName(bg) != null) { "appearance.json 包含非法深色背景图引用：$bg" }
+            }
+            appearance.customBgSlideFiles?.forEach { bg ->
+                require(sanitizeLeafName(bg) != null) { "appearance.json 包含非法轮播背景图引用：$bg" }
+            }
+            appearance.customBgSlidePlacements?.keys?.forEach { bg ->
+                require(sanitizeLeafName(bg) != null) { "appearance.json 包含非法轮播摆放引用：$bg" }
             }
         }
 
@@ -1618,8 +1700,15 @@ object StudioSkinPackageManager {
                     }
                     val mainBgFile = resolveVerifiedBg(app.customBgLightFile)
                     val darkBgFile = resolveVerifiedBg(app.customBgDarkFile)
+                    val slideEntries = app.customBgSlideFiles?.mapNotNull { raw ->
+                        val file = resolveVerifiedBg(raw) ?: return@mapNotNull null
+                        file to app.customBgSlidePlacements?.get(raw)
+                    }
                     if (mainBgFile != null) {
-                        customBgRollback = com.kingzcheung.xime.ui.theme.CustomImageTheme.captureRollbackSnapshot(context)
+                        customBgRollback = com.kingzcheung.xime.ui.theme.CustomImageTheme.captureRollbackSnapshot(
+                            context = context,
+                            includeSlides = slideEntries != null,
+                        )
                         com.kingzcheung.xime.ui.theme.CustomImageTheme.restoreFromPackage(
                             context = context,
                             mainImageFile = mainBgFile,
@@ -1629,6 +1718,7 @@ object StudioSkinPackageManager {
                             veilLight = app.customBgVeilLight,
                             veilDark = app.customBgVeilDark,
                             baseThemeId = app.customBgBaseThemeId,
+                            slideEntries = slideEntries,
                         )
                     }
                     app.themeId?.let { id ->
@@ -2375,7 +2465,7 @@ object StudioSkinPackageManager {
                 com.kingzcheung.xime.ui.theme.CustomImageTheme.darkImageSource(context) != null ||
                 prevThemeId == com.kingzcheung.xime.ui.theme.CustomImageTheme.ID
             val bgRollback = if (hasCustomBg) {
-                com.kingzcheung.xime.ui.theme.CustomImageTheme.captureRollbackSnapshot(context)
+                com.kingzcheung.xime.ui.theme.CustomImageTheme.captureRollbackSnapshot(context, includeSlides = true)
             } else {
                 null
             }
