@@ -6,8 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.magnifier
 import androidx.compose.foundation.verticalScroll
@@ -234,45 +232,56 @@ internal fun PreeditEditorContent(
         val maxY = (result.size.height - 1).coerceAtLeast(0).toFloat()
         return Offset(raw.x, raw.y.coerceIn(0f, maxY))
     }
-    fun displayOffsetToRaw(offset: Int): Int =
-        if (code === rawCode) display.rawOffset(offset)
-        else display.rawOffset(offset - code.take(offset.coerceIn(0, code.length)).count { it == '\u200B' })
+    val currentDisplay by rememberUpdatedState(display)
+    val currentCode by rememberUpdatedState(code)
+    val currentRawCode by rememberUpdatedState(rawCode)
+    val currentLayout by rememberUpdatedState(layout)
+    fun displayOffsetToRaw(offset: Int): Int {
+        val c = currentCode
+        val r = currentRawCode
+        val d = currentDisplay
+        return if (c === r) d.rawOffset(offset)
+        else d.rawOffset(offset - c.take(offset.coerceIn(0, c.length)).count { it == '\u200B' })
+    }
     val editPointerModifier = Modifier
         .onGloballyPositioned { touchCoordinates = it }
-        .pointerInput(code) {
-            // 挂在整高外层容器上，消除留白死区；点在关闭按钮区域交由按钮本身处理。
+        .pointerInput(Unit) {
+            // 统一单手势循环处理点按与拖动（禁掉子 Text 自带的滚动手势抢事件），避免水平拖动时被 horizontalScroll 吃掉导致光标拖不动。
             val slop = PreeditTapSlop.toPx()
-            detectTapGestures { point ->
-                if (isPointInClose(point)) return@detectTapGestures
-                layout?.let {
-                    currentCaret(displayOffsetToRaw(snapPreeditTap(it, mapPointToText(point, it), slop, ::isShownPreeditSeparator)))
-                }
-            }
-        }
-        .pointerInput(code) {
-            var draggingClose = false
-            detectDragGestures(
-                onDragStart = { start ->
-                    draggingClose = isPointInClose(start)
-                    if (!draggingClose) {
-                        layout?.let { magnifierPosition = mapPointToText(start, it) }
+            val dragSlop = viewConfiguration.touchSlop * 0.5f
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (isPointInClose(down.position)) return@awaitEachGesture
+                val pointerId = down.id
+                val startPos = down.position
+                var dragged = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) {
+                            if (!dragged) {
+                                currentLayout?.let {
+                                    currentCaret(displayOffsetToRaw(snapPreeditTap(it, mapPointToText(change.position, it), slop, ::isShownPreeditSeparator)))
+                                }
+                            }
+                            change.consume()
+                            break
+                        }
+                        if (!dragged && (change.position - startPos).getDistance() >= dragSlop) {
+                            dragged = true
+                        }
+                        if (dragged) {
+                            change.consume()
+                            currentLayout?.let { result ->
+                                val textPoint = mapPointToText(change.position, result)
+                                magnifierPosition = textPoint
+                                currentCaret(displayOffsetToRaw(result.getOffsetForPosition(textPoint)))
+                            }
+                        }
                     }
-                },
-                onDragEnd = {
-                    draggingClose = false
+                } finally {
                     magnifierPosition = Offset.Unspecified
-                },
-                onDragCancel = {
-                    draggingClose = false
-                    magnifierPosition = Offset.Unspecified
-                },
-            ) { change, _ ->
-                if (draggingClose) return@detectDragGestures
-                change.consume()
-                layout?.let {
-                    val textPoint = mapPointToText(change.position, it)
-                    magnifierPosition = textPoint
-                    currentCaret(displayOffsetToRaw(it.getOffsetForPosition(textPoint)))
                 }
             }
         }
@@ -293,9 +302,9 @@ internal fun PreeditEditorContent(
     val textScrollModifier = if (isMultiLine) {
         Modifier.padding(vertical = 4.dp)
             .heightIn(max = with(density) { viewportPx.toDp() })
-            .verticalScroll(verticalScroll, enabled = verticalScroll.maxValue > 0)
+            .verticalScroll(verticalScroll, enabled = false)
     } else {
-        Modifier.horizontalScroll(scroll)
+        Modifier.horizontalScroll(scroll, enabled = false)
             .padding(vertical = if (!externalSurface && floatingColor != null) 4.dp else 0.dp)
     }
     Row(outerModifier, verticalAlignment = Alignment.CenterVertically) {

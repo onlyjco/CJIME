@@ -1902,8 +1902,6 @@ internal fun DockedPreeditBandOverlay(
 ) {
     val band = LocalDockedPreeditBand.current ?: return
     val model = band.model.value
-    var overlayOrigin by remember { mutableStateOf(IntOffset.Zero) }
-    var overlaySize by remember { mutableStateOf(IntSize.Zero) }
     val bubbleBounds = remember { mutableStateOf<IntRect?>(null) }
     val dockedOffsetXInCard = remember { mutableStateOf(0f) }
     val context = LocalContext.current
@@ -1956,11 +1954,11 @@ internal fun DockedPreeditBandOverlay(
     val gapPx = with(scaledDensity) { if (model.docked) 0 else 2.dp.roundToPx() }
     val offsetXPx = with(baseDensity) { if (model.docked) 0 else floatingOffsetState.value.x.dp.roundToPx() }
     val offsetYPx = with(baseDensity) { if (model.docked) 0 else floatingOffsetState.value.y.dp.roundToPx() }
-    val rootWidthPx = overlaySize.width.takeIf { it > 0 } ?: hostView.rootView.width.takeIf { it > 0 } ?: (configuration.screenWidthDp * baseDensity.density).roundToInt()
+    val rootWidthPx = hostView.rootView.width.takeIf { it > 0 } ?: (configuration.screenWidthDp * baseDensity.density).roundToInt()
     val rootHeightPx = hostView.rootView.height.takeIf { it > 0 } ?: (configuration.screenHeightDp * baseDensity.density).roundToInt()
-    val fullLeft = if (model.barWidthPx > 0) model.barLeftPx else overlayOrigin.x
-    val fullWidth = if (model.barWidthPx > 0) model.barWidthPx else rootWidthPx
-    val fullTop = if (model.barWidthPx > 0) model.barTopPx else (overlayOrigin.y + overlaySize.height)
+    val fullLeft = model.barLeftPx
+    val fullWidth = model.barWidthPx
+    val fullTop = model.barTopPx
     val maxWidthPx = if (model.docked) fullWidth else (rootWidthPx - 2 * marginPx).coerceAtLeast(1)
     val maxWidthDp = with(scaledDensity) { maxWidthPx.toDp() }
     val dragModifier = if (!model.docked && !floatingLocked && model.floatingEditor == null) {
@@ -2034,12 +2032,7 @@ internal fun DockedPreeditBandOverlay(
         LocalSentenceSelection provides model.sentenceSelectionState,
     ) {
         androidx.compose.ui.layout.Layout(
-            modifier = modifier.onGloballyPositioned {
-                val p = it.positionInWindow()
-                val nextOrigin = IntOffset(p.x.roundToInt(), p.y.roundToInt())
-                if (overlayOrigin != nextOrigin) overlayOrigin = nextOrigin
-                if (overlaySize != it.size) overlaySize = it.size
-            },
+            modifier = modifier,
             content = {
                 PreeditLabel(
                     text = model.text,
@@ -2064,59 +2057,64 @@ internal fun DockedPreeditBandOverlay(
             val child = measurables.firstOrNull()
             if (child == null) return@Layout layout(constraints.maxWidth, constraints.maxHeight) {}
             val placeable = child.measure(androidx.compose.ui.unit.Constraints(maxWidth = maxWidthPx))
-            val winOffset = if (rotated) {
-                val baseLocalX = when (dockedAlign) {
-                    com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER -> fullWidth / 2f
-                    com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT ->
-                        (fullWidth - (if (model.docked) 0f else marginPx.toFloat()) - placeable.width / 2f).coerceAtLeast(placeable.width / 2f)
-                    else -> placeable.width / 2f
-                }
-                val baseLocalY = -(placeable.height / 2f + if (model.docked) 0f else gapPx.toFloat())
-                val (cx, cy) = rotatePoint(
-                    baseLocalX + if (model.docked) 0f else offsetXPx.toFloat(),
-                    baseLocalY + if (model.docked) 0f else offsetYPx.toFloat(),
-                    0f, 0f, rotation,
-                )
-                IntOffset((fullLeft + cx - placeable.width / 2f).roundToInt(), (fullTop + cy - placeable.height / 2f).roundToInt())
-            } else {
-                computePreeditPlacement(
-                    docked = model.docked,
-                    dockedAlign = dockedAlign,
-                    fullLeft = fullLeft,
-                    fullTop = fullTop,
-                    fullWidth = fullWidth,
-                    windowWidth = rootWidthPx,
-                    windowHeight = rootHeightPx,
-                    contentW = placeable.width,
-                    contentH = placeable.height,
-                    margin = marginPx,
-                    gap = gapPx,
-                    offsetXPx = offsetXPx,
-                    offsetYPx = offsetYPx,
-                )
-            }
-            if (model.docked) {
-                val relX = (winOffset.x - fullLeft).toFloat()
-                if (dockedOffsetXInCard.value != relX) dockedOffsetXInCard.value = relX
-            }
-            val bounds = IntRect(winOffset, IntSize(placeable.width, placeable.height))
-            if (bubbleBounds.value != bounds) bubbleBounds.value = bounds
-            val topF = winOffset.y.toFloat()
-            if (band.bubbleTopInWindow.value != topF) band.bubbleTopInWindow.value = topF
-            val touchRect = if (rotated) {
-                val cos = kotlin.math.abs(kotlin.math.cos(Math.toRadians(rotation.toDouble()))).toFloat()
-                val sin = kotlin.math.abs(kotlin.math.sin(Math.toRadians(rotation.toDouble()))).toFloat()
-                val rw = kotlin.math.ceil(placeable.width * cos + placeable.height * sin).toInt()
-                val rh = kotlin.math.ceil(placeable.width * sin + placeable.height * cos).toInt()
-                val cx = winOffset.x + placeable.width / 2
-                val cy = winOffset.y + placeable.height / 2
-                android.graphics.Rect(cx - rw / 2, cy - rh / 2, cx + rw / 2, cy + rh / 2)
-            } else {
-                android.graphics.Rect(winOffset.x, winOffset.y, winOffset.x + placeable.width, winOffset.y + placeable.height)
-            }
-            band.updateTouchBounds(touchRect)
             layout(constraints.maxWidth, constraints.maxHeight) {
-                placeable.placeWithLayer(winOffset.x - overlayOrigin.x, winOffset.y - overlayOrigin.y) {
+                // 直接读取 PlacementScope.coordinates 的实时窗口原点，避免首次打字因 overlayOrigin 尚未回调而在左上角闪一帧。
+                val liveCoords = coordinates?.takeIf { it.isAttached } ?: return@layout
+                val originPos = liveCoords.positionInWindow()
+                val liveOrigin = IntOffset(originPos.x.roundToInt(), originPos.y.roundToInt())
+                val liveRootW = liveCoords.size.width.takeIf { it > 0 } ?: rootWidthPx
+                val winOffset = if (rotated) {
+                    val baseLocalX = when (dockedAlign) {
+                        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER -> fullWidth / 2f
+                        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT ->
+                            (fullWidth - (if (model.docked) 0f else marginPx.toFloat()) - placeable.width / 2f).coerceAtLeast(placeable.width / 2f)
+                        else -> placeable.width / 2f
+                    }
+                    val baseLocalY = -(placeable.height / 2f + if (model.docked) 0f else gapPx.toFloat())
+                    val (cx, cy) = rotatePoint(
+                        baseLocalX + if (model.docked) 0f else offsetXPx.toFloat(),
+                        baseLocalY + if (model.docked) 0f else offsetYPx.toFloat(),
+                        0f, 0f, rotation,
+                    )
+                    IntOffset((fullLeft + cx - placeable.width / 2f).roundToInt(), (fullTop + cy - placeable.height / 2f).roundToInt())
+                } else {
+                    computePreeditPlacement(
+                        docked = model.docked,
+                        dockedAlign = dockedAlign,
+                        fullLeft = fullLeft,
+                        fullTop = fullTop,
+                        fullWidth = fullWidth,
+                        windowWidth = liveRootW,
+                        windowHeight = rootHeightPx,
+                        contentW = placeable.width,
+                        contentH = placeable.height,
+                        margin = marginPx,
+                        gap = gapPx,
+                        offsetXPx = offsetXPx,
+                        offsetYPx = offsetYPx,
+                    )
+                }
+                if (model.docked) {
+                    val relX = (winOffset.x - fullLeft).toFloat()
+                    if (dockedOffsetXInCard.value != relX) dockedOffsetXInCard.value = relX
+                }
+                val bounds = IntRect(winOffset, IntSize(placeable.width, placeable.height))
+                if (bubbleBounds.value != bounds) bubbleBounds.value = bounds
+                val topF = winOffset.y.toFloat()
+                if (band.bubbleTopInWindow.value != topF) band.bubbleTopInWindow.value = topF
+                val touchRect = if (rotated) {
+                    val cos = kotlin.math.abs(kotlin.math.cos(Math.toRadians(rotation.toDouble()))).toFloat()
+                    val sin = kotlin.math.abs(kotlin.math.sin(Math.toRadians(rotation.toDouble()))).toFloat()
+                    val rw = kotlin.math.ceil(placeable.width * cos + placeable.height * sin).toInt()
+                    val rh = kotlin.math.ceil(placeable.width * sin + placeable.height * cos).toInt()
+                    val cx = winOffset.x + placeable.width / 2
+                    val cy = winOffset.y + placeable.height / 2
+                    android.graphics.Rect(cx - rw / 2, cy - rh / 2, cx + rw / 2, cy + rh / 2)
+                } else {
+                    android.graphics.Rect(winOffset.x, winOffset.y, winOffset.x + placeable.width, winOffset.y + placeable.height)
+                }
+                band.updateTouchBounds(touchRect)
+                placeable.placeWithLayer(winOffset.x - liveOrigin.x, winOffset.y - liveOrigin.y) {
                     if (rotated) rotationZ = rotation
                 }
             }
