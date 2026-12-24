@@ -76,6 +76,9 @@ class SpeechRecognitionManager(
 
     @Volatile private var backend: AsrBackend? = null
     @Volatile private var backendConfiguration: String? = null
+    private fun isUsingLocalModel(): Boolean =
+        SettingsPreferences.isSttUseLocal(context) || shouldPreferLocalBecauseOffline()
+
     private fun shouldPreferLocalBecauseOffline(): Boolean =
         backendFactory == null &&
             !SettingsPreferences.isSttUseLocal(context) &&
@@ -204,14 +207,14 @@ class SpeechRecognitionManager(
                     // 已有加载进行中（如设置开启触发的预加载），等待其完成
                     loadingCancelled = false
                     loadPending = true
-                    setModelLoading(true)
+                    if (isUsingLocalModel()) setModelLoading(true)
                     return
                 }
                 loadingInProgress = true
                 loadingCancelled = false
                 loadPending = true
             }
-            setModelLoading(true)
+            if (isUsingLocalModel()) setModelLoading(true)
             // 模型按需加载约 2 秒：期间保留预启动的麦克风，加载完由录音线程接着读缓冲，开头不丢。
             mainHandler.removeCallbacks(preStartTimeoutRunnable)
             Thread {
@@ -787,7 +790,7 @@ class SpeechRecognitionManager(
                 attempted = true
                 backendOperationStartedAt = System.nanoTime()
                 // The later failure line replaces the backend's toast/notice, so it must carry the backend's reason.
-                setModelLoading(true)
+                if (isUsingLocalModel()) setModelLoading(true)
                 try {
                     check(currentBackend.start(language)) { callbacks.reportedError ?: "启动语音引擎失败" }
                 } finally {
@@ -808,7 +811,7 @@ class SpeechRecognitionManager(
                                 val prefix = callbacks.parts
                                 if (cancelRequested || released) break
                                 callbacks = SegmentCallbacks(prefix, chunk.language).also { it.bind() }
-                                setModelLoading(true)
+                                if (isUsingLocalModel()) setModelLoading(true)
                                 try {
                                     check(currentBackend.start(chunk.language)) {
                                         callbacks.reportedError ?: "无法切换到${chunk.language.displayName}语音，请检查该语言模型"

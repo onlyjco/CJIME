@@ -246,9 +246,11 @@ internal fun SpatialHomeKeyboardCanvas(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Surface(
                 modifier = Modifier
+                    .weight(1f, fill = false)
                     .height(32.dp)
                     .clickable { onOpenZone(SettingsZone.PREEDIT) },
                 shape = RoundedCornerShape(8.dp),
@@ -272,6 +274,8 @@ internal fun SpatialHomeKeyboardCanvas(
                         ),
                         color = colors.preeditText,
                         maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     ZoneMiniHintBadge("编码")
                 }
@@ -294,10 +298,12 @@ internal fun SpatialHomeKeyboardCanvas(
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
-                        text = "点击键盘对应部位进入设置",
+                        text = "点对应部位设置",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }

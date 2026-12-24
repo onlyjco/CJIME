@@ -58,6 +58,8 @@ class CorrectionMarksTest {
     fun `input box error ranges mark typed letters in place without changing text`() {
         // Swap: "mign tian" with "mign=ming tian" -> "gn" at indices 2..3
         assertEquals(listOf(2..3), CorrectionMarks.inputBoxErrorRanges("mign tian", "mign=ming tian"))
+        // Swap on second syllable with separator: "xi'haun" with "xi haun=huan" -> "au" at indices 4..5
+        assertEquals(listOf(4..5), CorrectionMarks.inputBoxErrorRanges("xi'haun", "xi haun=huan"))
         // Replace with committed prefix + apostrophe: "今天 zhing'guo" -> 'i' at index 5
         assertEquals(listOf(5..5), CorrectionMarks.inputBoxErrorRanges("今天 zhing'guo", "zhing=zhong guo"))
         // Extra letter: "chxeng" -> 'x' at index 2

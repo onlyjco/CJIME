@@ -6437,12 +6437,20 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     /** 同步校验候选栏最近剪贴板预览：有效则保持/回填，过期或已消费则清除。 */
-    internal fun syncRecentClipboardPreview(readMissed: Boolean = false) {
+    internal fun syncRecentClipboardPreview(
+        readMissed: Boolean = false,
+        allowDuringActiveCommand: Boolean = false,
+    ) {
         if (!::clipboardManager.isInitialized) return
         runCatching {
             if (readMissed) clipboardManager.readMissedCopy()
             val cur = candidateState.value
-            if (!canShowClipboardSuggestions(cur.isComposing, cur.pendingEnglishText, inputCommands.hasPendingCommands)) return
+            val inputPending = if (allowDuringActiveCommand) {
+                inputCommands.hasQueuedCommands
+            } else {
+                inputCommands.hasPendingCommands
+            }
+            if (!canShowClipboardSuggestions(cur.isComposing, cur.pendingEnglishText, inputPending)) return
             val hasNonClipboardCandidates = !cur.isShowingRecentClipboard &&
                 (cur.candidates.isNotEmpty() || cur.associationCandidates.isNotEmpty() || cur.favoriteMatches.isNotEmpty())
             if (hasNonClipboardCandidates) return

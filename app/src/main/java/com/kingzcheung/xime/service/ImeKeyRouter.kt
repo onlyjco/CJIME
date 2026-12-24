@@ -2987,12 +2987,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     val toRestore = previousAssociations.takeIf { candState.isComposing || candState.inputText.isNotEmpty() }
                     clearInputStateForKeys(preserveClipboard = keepClipboardBar)
                     if (toRestore != null) withEditor { restorePreviousAssociations(toRestore) }
-                    else if (!hadClipboard || keepClipboardBar) withEditor { service.syncRecentClipboardPreview() }
+                    else if (!hadClipboard || keepClipboardBar) withEditor {
+                        service.syncRecentClipboardPreview(allowDuringActiveCommand = true)
+                    }
                     needsUIUpdate = true
                 }
                 "clear_candidates_and_associations" -> {
                     // 显式清空候选与联想：不恢复旧联想，绝不改动宿主正文。
-                    clearInputStateForKeys()
+                    val keepClipboardBar = com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(service)
+                    clearInputStateForKeys(preserveClipboard = keepClipboardBar)
                     needsUIUpdate = true
                 }
                 "clear_all", "clear_composition_undoable" -> {
@@ -3008,8 +3011,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_BEFORE_CURSOR_ONLY_KEY, true)
                     // 「退格直接删字」同时管滑动清空（原「滑动清空时跳过联想」11-08 并入）。
                     val skipAssociation = SettingsPreferences.isDeleteSkipsAssociation(service)
+                    val keepClipboardBar = com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(service)
                     val scope = if (key == "clear_composition_undoable") ClearAllScope.COMPOSITION
-                        else ClearAllScope.of(hasInputState(candState, includeAssociation = !skipAssociation), wholeField)
+                        else ClearAllScope.of(
+                            hasInputState(
+                                candState,
+                                includeAssociation = !skipAssociation,
+                                includeClipboard = !keepClipboardBar,
+                            ),
+                            wholeField,
+                        )
                     service.lastClearedComposition = null
                     service.rimeEngine.discardClearUndo()
                     val savedPartials = service.t9PartialSegments.toList()
@@ -3047,7 +3058,6 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         val toRestore = previousAssociations.takeIf {
                             pendingEnglish.isEmpty() && (candState.isComposing || candState.inputText.isNotEmpty())
                         }
-                        val keepClipboardBar = com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(service)
                         val hadClipboard = candState.isShowingRecentClipboard
                         clearInputStateForKeys(preserveClipboard = keepClipboardBar)
                         if (clearedPlainText.isNotEmpty() && !service.isSecretEditor()) {
@@ -3066,11 +3076,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             service.lastClearedTextAnchor = null
                         }
                         if (toRestore != null) withEditor { restorePreviousAssociations(toRestore) }
-                        else if (!hadClipboard || keepClipboardBar) withEditor { service.syncRecentClipboardPreview() }
+                        else if (!hadClipboard || keepClipboardBar) withEditor {
+                            service.syncRecentClipboardPreview(allowDuringActiveCommand = true)
+                        }
                     } else {
                         // 直接上屏的英文已经在输入框里，跟着下面整框一起删、一起撤回，这里不单独回删。
                         // 输入框本来是空的（只有拼音）时，撤回照原来一样放回拼音。
-                        val keepClipboardBar = com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(service)
                         val hadClipboard = candState.isShowingRecentClipboard
                         service.predictionManager.invalidatePendingPredictions()
                         val composedText = if (scope.composition && candState.pendingEnglishText.isEmpty()) candState.inputText else ""
@@ -3127,7 +3138,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             }
                         }
                         rejected?.let(::unlearnRejectedCommit)
-                        if (!hadClipboard || keepClipboardBar) withEditor { service.syncRecentClipboardPreview() }
+                        if (!hadClipboard || keepClipboardBar) withEditor {
+                            service.syncRecentClipboardPreview(allowDuringActiveCommand = true)
+                        }
                     }
                     if (savedComposition) {
                         val saved = withEditor {
@@ -4741,7 +4754,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (calculatorWasActive || service.calculatorEngine.isActive()) {
             updateCalculatorCandidates()
             if (calculatorWasActive && !service.calculatorEngine.isActive()) {
-                withEditor { service.syncRecentClipboardPreview() }
+                withEditor { service.syncRecentClipboardPreview(allowDuringActiveCommand = true) }
             }
         }
 
@@ -4955,7 +4968,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     if (service.calculatorEngine.isActive()) updateCalculatorCandidates()
                     else if (result.candidates.isEmpty() && result.inputText.isEmpty() && result.preeditText.isEmpty() &&
                         associationsToRestore == null) {
-                        service.syncRecentClipboardPreview()
+                        service.syncRecentClipboardPreview(allowDuringActiveCommand = true)
                     }
                 }
             }
@@ -5453,7 +5466,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 或 T9 partial 累积。
      * 不能用 RIME getInput()——tryLocked 锁竞争时静默返回空，会误判空闲态。
      */
-    private fun hasInputState(candState: CandidateState, includeAssociation: Boolean = true): Boolean =
+    private fun hasInputState(
+        candState: CandidateState,
+        includeAssociation: Boolean = true,
+        includeClipboard: Boolean = true,
+    ): Boolean =
         candState.isComposing ||
             candState.inputText.isNotEmpty() ||
             candState.preeditText.isNotEmpty() ||
@@ -5461,7 +5478,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             service.t9PartialSegments.isNotEmpty() ||
             service.rimeEngine.compositionActiveForDeletion() != false ||
             (includeAssociation && candState.associationCandidates.isNotEmpty() && !candState.isDeletionRecovery && !candState.isDigitPhraseList) ||
-            candState.isShowingRecentClipboard ||
+            (includeClipboard && candState.isShowingRecentClipboard) ||
             (includeAssociation && service.predictionManager.hasPendingPrediction)
 
     /** Ends the composition in the input FIFO, T9's own digit state included (see [com.kingzcheung.xime.rime.RimeEngine.endQueuedComposition]). */

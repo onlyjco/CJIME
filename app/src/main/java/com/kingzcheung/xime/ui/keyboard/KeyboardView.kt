@@ -4428,6 +4428,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.KeyboardTopFloatingNoti
                 clippingEnabled = false,
             ),
         ) {
+            PreeditWindowAlpha(hidden = false)
             content()
         }
     }
