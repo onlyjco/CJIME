@@ -6936,7 +6936,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         val prefix = snapshot[3]
         val groups = com.kingzcheung.xime.settings.InputEncodingResolver
             .mergedSpecFor(uiState.value.inputProfile.layout, schema).groups
-        val display = com.kingzcheung.xime.rime.PinyinEditDisplay(raw, snapshot[4].removePrefix(prefix).trim(), groups = groups)
+        val reading = com.kingzcheung.xime.rime.doublePinyinEditReading(
+            schema, raw, snapshot[4].removePrefix(prefix).trim(), groups
+        )
+        val display = com.kingzcheung.xime.rime.PinyinEditDisplay(raw, reading, groups = groups)
         val frame = com.kingzcheung.xime.rime.PinyinEditSession(sessionId, schema, input,
             input.take(confirmed), prefix, display.text, display.displayOffset(caret - confirmed), false)
         return showInlineEditCaretAt(frame, prelocatedSpanStart)

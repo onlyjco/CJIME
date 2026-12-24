@@ -134,7 +134,11 @@ internal fun PreeditEditorContent(
         val encoding = if (session.isT9) null else com.kingzcheung.xime.settings.InputEncodingResolver.resolve(session.schemaId)
         val isMerged14 = encoding?.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
         val groups = encoding?.mergedSpec?.groups.orEmpty()
-        PinyinEditDisplay(session.text, preedit.removePrefix(session.protectedText).trim(), session.isT9,
+        val reading = if (session.isT9) preedit.removePrefix(session.protectedText).trim()
+            else com.kingzcheung.xime.rime.doublePinyinEditReading(
+                session.schemaId, session.text, preedit.removePrefix(session.protectedText).trim(), groups
+            )
+        PinyinEditDisplay(session.text, reading, session.isT9,
             includeAutomaticBoundaries = true, isMerged14 = isMerged14, groups = groups)
     }
     val code = display.text.ifEmpty { " " }

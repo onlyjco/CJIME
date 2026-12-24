@@ -300,6 +300,7 @@ internal class PinyinEditDisplay(
             trustReading || input.indices.all { idx ->
                 val prevReading = reading.getOrNull(idx - 1)
                 input[idx] == reading[idx] ||
+                    (input[idx] == 'v' && reading[idx] == 'u' && prevReading != null && prevReading in "jqxy") ||
                     (isT9 && input[idx] in '2'..'9' && input[idx] == digit(reading[idx])) ||
                     (groups.isNotEmpty() && mergedKeyCharMatchesReading(
                         rawKey = input[idx],

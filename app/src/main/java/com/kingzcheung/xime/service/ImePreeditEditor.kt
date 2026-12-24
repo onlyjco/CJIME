@@ -65,7 +65,7 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                 val groups = encoding.mergedSpec.groups
                 val shownReading = snapshot.getOrNull(4).orEmpty().removePrefix(prefix).trim()
                 val editReading = if (t9) t9EditReading(state.currentSchemaId, input, shownReading)
-                    else doublePinyinEditReading(state.currentSchemaId, normalized, shownReading, groups)
+                    else com.kingzcheung.xime.rime.doublePinyinEditReading(state.currentSchemaId, normalized, shownReading, groups)
                 val display = PinyinEditDisplay(normalized, editReading, t9,
                     isMerged14 = isMerged14, groups = groups)
                 val text = display.text
@@ -333,7 +333,9 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                 // 避免删改后光标跳到分词符左侧或与输入框展示串失配。
                 val shownAfterPrefix = result.preeditText.removePrefix(session.protectedText).trim()
                 val editRaw = PinyinEditBuffer.normalized(strippedEngineBody, preservesCase(session.schemaId))
-                val editReading = doublePinyinEditReading(session.schemaId, editRaw, shownAfterPrefix, activeMergedGroups.toList())
+                val editReading = com.kingzcheung.xime.rime.doublePinyinEditReading(
+                    session.schemaId, editRaw, shownAfterPrefix, activeMergedGroups.toList()
+                )
                 val display = PinyinEditDisplay(
                     raw = editRaw,
                     preedit = editReading,
@@ -399,15 +401,6 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
     }
 
     private fun t9Digit(c: Char): Char = com.kingzcheung.xime.rime.t9KeyOf(c)
-
-    private fun doublePinyinEditReading(schemaId: String, raw: String, reading: String, groups: List<String>): String {
-        if (groups.isNotEmpty() || isExternalSchema(schemaId) ||
-            com.kingzcheung.xime.settings.InputProfiles.describe(schemaId).scheme !=
-            com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN) return reading
-        return com.kingzcheung.xime.rime.doublePinyinEditKeys(
-            raw, reading, com.kingzcheung.xime.settings.DoublePinyinSchemes.find(schemaId)
-        ) ?: reading
-    }
 
     /**
      * 编辑条里九键编码的显示：九键全拼就是引擎的读音（一个字母一个键）；九键双拼的读音是全拼、一个字两个键，

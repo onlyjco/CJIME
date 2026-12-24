@@ -114,6 +114,22 @@ class DoublePinyinCaretMapTest {
         assertEquals("wo'xl", doublePinyinEditKeys("wo'xl", "wo xiang", flypy))
         assertNull(doublePinyinEditKeys("woxl", "ni hao", flypy))
         assertNull(doublePinyinEditKeys("woxl", "wo xiang", null))
+        // Typo pseudo-syllables rewritten by Flypy preedit_format preserve separators in edit mode.
+        assertEquals("wo'bq", doublePinyinEditKeys("wobq", "wo biu", flypy))
+        assertEquals("wo'wk", doublePinyinEditKeys("wowk", "wo wing", flypy))
+        assertEquals("wo'jv", doublePinyinEditKeys("wojv", "wo ju", flypy))
+        assertEquals("wo'qv", doublePinyinEditKeys("woqv", "wo qu", flypy))
+        assertEquals("wo'vq", doublePinyinEditKeys("wovq", "wo zhiu", flypy))
+        assertEquals("wo'ct", doublePinyinEditKeys("woct", "wo cuie", flypy))
+        assertEquals("wo'uq", doublePinyinEditKeys("wouq", "wo shiu", flypy))
+        assertEquals("wo'iu", doublePinyinEditKeys("woiu", "wo chu", flypy))
+        assertEquals("wo'px", doublePinyinEditKeys("wopx", "wo pia", flypy))
+        assertEquals("wo'fq", doublePinyinEditKeys("wofq", "wo fiu", flypy))
+        assertEquals("wo'rl", doublePinyinEditKeys("worl", "wo ruang", flypy))
+        assertEquals("wo'ak", doublePinyinEditKeys("woak", "wo aing", flypy))
+        assertEquals("wo'bq", PinyinEditDisplay("wobq", doublePinyinEditKeys("wobq", "wo biu", flypy)!!).text)
+        // Full-pinyin j/q/x/y + v shown as u also keeps separators.
+        assertEquals("ni'qv", PinyinEditDisplay("niqv", "ni qu").text)
         // Non-ASCII scheme key (e.g. Microsoft `;`) safely falls back when raw lacks `;`.
         val ms = DoublePinyinScheme.BUILTINS.firstOrNull { it.id == "double_pinyin_mspy" }
         if (ms != null) {

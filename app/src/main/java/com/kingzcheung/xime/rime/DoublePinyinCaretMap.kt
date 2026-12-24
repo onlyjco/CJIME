@@ -142,7 +142,8 @@ internal fun t9KeyOf(c: Char): Char = when (c) {
  * 26 键双拼（及非九键、非合并键双拼）：开启「双拼编码显示全拼」时，引擎回显的读音是全拼（如 "wo xiang"），
  * 与底层双拼原码（"woxl"）字符数不同，直接交给 [PinyinEditDisplay] 会判定失配并丢掉所有 `'` 分词符。
  * 这里仿照 [t9DoublePinyinEditKeys] 把读音映回带 `'` 的双拼键串（"wo'xl"），与 [raw] 逐字一一对应。
- * 光标后原样回显的键照抄；单独声母（含 zh/ch/sh）取首键；任一 token 对不上时返回 null 安全回退。
+ * 除标准音节外，也支持 `preedit_format` 对打错的两键组合做盲替换生成的伪音节（如小鹤 `bq -> biu`、
+ * `wk -> wing`、`vq -> zhiu`、`ct -> cuie`、`qv -> qu`）以及光标后原样回显的键；对不上时返回 null。
  */
 internal fun doublePinyinEditKeys(raw: String, reading: String, scheme: DoublePinyinScheme?): String? {
     if (scheme == null) return null
@@ -152,21 +153,54 @@ internal fun doublePinyinEditKeys(raw: String, reading: String, scheme: DoublePi
     var used = 0
     for (token in reading.lowercase().replace('ü', 'v').split(' ', '\u00A0', '\'').filter { it.isNotEmpty() }) {
         if (used >= keys.length) return null
-        val mapped = scheme.code(token)?.let { if (used + it.length > keys.length) it.take(keys.length - used) else it }
-            ?: scheme.initials[token]?.toString()
-        val code = when {
-            mapped != null && used + mapped.length <= keys.length &&
-                mapped.indices.all { mapped[it].equals(keys[used + it], ignoreCase = true) } -> mapped
-            used + token.length <= keys.length &&
-                token.indices.all { token[it].equals(keys[used + it], ignoreCase = true) } ->
-                keys.substring(used, used + token.length)
-            else -> return null
-        }
+        val code = matchDoublePinyinToken(token, keys, used, scheme) ?: return null
         if (out.isNotEmpty()) out.append('\'')
         out.append(code)
         used += code.length
     }
     return if (used == keys.length) out.toString() else null
+}
+
+private fun matchDoublePinyinToken(token: String, keys: String, used: Int, scheme: DoublePinyinScheme): String? {
+    fun matchesAt(candidate: String): Boolean =
+        used + candidate.length <= keys.length &&
+            candidate.indices.all { candidate[it].equals(keys[used + it], ignoreCase = true) }
+
+    val mapped = scheme.code(token)?.let { if (used + it.length > keys.length) it.take(keys.length - used) else it }
+        ?: scheme.initials[token]?.toString()
+    if (mapped != null && matchesAt(mapped)) return mapped
+
+    if (used + 2 <= keys.length) {
+        val rawFirst = keys[used].lowercaseChar()
+        val rawSecond = keys[used + 1].lowercaseChar()
+        val special = DoublePinyinScheme.SPECIAL_INITIALS.firstOrNull { token.startsWith(it) }
+        val initialKey = if (special != null) scheme.initials[special]
+            else token.firstOrNull()?.takeIf { it in 'a'..'z' }?.let { scheme.plainInitials[it] ?: it }
+        val rest = if (special != null) token.substring(special.length) else token.drop(1)
+        if (initialKey != null && rawFirst == initialKey && rest.isNotEmpty()) {
+            val finalMatches = scheme.finals[rest] == rawSecond ||
+                (rest == "uie" && scheme.finals["ve"] == rawSecond) ||
+                (rest == "u" && rawSecond == 'v' && special == null && token[0] in "jqxy") ||
+                (rest.length == 1 && rest[0] == rawSecond)
+            if (finalMatches) return keys.substring(used, used + 2)
+        }
+    }
+
+    return if (matchesAt(token)) keys.substring(used, used + token.length) else null
+}
+
+/** 供编辑态打开、刷新、气泡展示与行内光标恢复共用的双拼读音归一化入口。 */
+internal fun doublePinyinEditReading(
+    schemaId: String,
+    raw: String,
+    reading: String,
+    groups: List<String>,
+): String {
+    val profile = com.kingzcheung.xime.settings.InputProfiles.describe(schemaId)
+    if (groups.isNotEmpty() || profile.scheme != com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN) {
+        return reading
+    }
+    return doublePinyinEditKeys(raw, reading, com.kingzcheung.xime.settings.DoublePinyinSchemes.find(schemaId)) ?: reading
 }
 
 /**
