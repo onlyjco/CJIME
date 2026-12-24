@@ -32,6 +32,7 @@ internal fun solveElasticRow(
     otherSum: Float,
     minElastic: Float,
     elasticScale: Float = 1f,
+    nominalElastic: Float = (total - otherSum).coerceAtLeast(minElastic.coerceIn(0.5f, total)),
 ): ElasticRowSolution {
     val safeMin = minElastic.coerceIn(0.5f, total)
     val baseElastic: Float
@@ -43,7 +44,14 @@ internal fun solveElasticRow(
         baseElastic = safeMin
         otherScale = (total - safeMin).coerceAtLeast(0.05f) / otherSum
     }
-    return ElasticRowSolution(elastic = baseElastic * elasticScale, otherScale = otherScale)
+    // 未显式调节弹性键（elasticScale == 1f）时完全保持自动吸收；
+    // 用户显式拖动弹性键滑杆时按默认标尺格宽缩放，避免被其余键挤到 minElastic 后缩放手感跟着缩水。
+    val elastic = if (kotlin.math.abs(elasticScale - 1f) <= 0.005f) {
+        baseElastic
+    } else {
+        (nominalElastic.coerceAtLeast(safeMin) * elasticScale).coerceAtLeast(0.5f)
+    }
+    return ElasticRowSolution(elastic = elastic, otherScale = otherScale)
 }
 
 internal data class NineGridBottomWeights(
@@ -63,9 +71,17 @@ internal fun resolveNineGridBottomRowWeights(
     languageBase: Float = NineGridFrame.BOTTOM_LANGUAGE,
     total: Float = NineGridFrame.MAIN,
 ): NineGridBottomWeights {
+    val defaultOther = (if (showNumber) modeBase else 0f) + (if (showLanguage) languageBase else 0f)
+    val nominalSpace = (total - defaultOther).coerceAtLeast(1f)
     val rawNumber = if (showNumber) modeBase * numberScale else 0f
     val rawLanguage = if (showLanguage) languageBase * languageScale else 0f
-    val sol = solveElasticRow(total = total, otherSum = rawNumber + rawLanguage, minElastic = 1f, elasticScale = spaceScale)
+    val sol = solveElasticRow(
+        total = total,
+        otherSum = rawNumber + rawLanguage,
+        minElastic = 1f,
+        elasticScale = spaceScale,
+        nominalElastic = nominalSpace,
+    )
     return NineGridBottomWeights(
         number = rawNumber * sol.otherScale,
         language = rawLanguage * sol.otherScale,

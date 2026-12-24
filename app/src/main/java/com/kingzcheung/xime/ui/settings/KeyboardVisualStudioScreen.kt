@@ -7692,12 +7692,66 @@ private fun PerKeyGeometryPanel(
 
     if (allowWidth) {
         val inputPrefsNow = remember(context) { KeyboardInputPreferences.read(context) }
-        val ruler = remember(keyId, customStyle.geometryScope, inputPrefsNow.numberKeyboardSwapSpaceDot) {
-            resolveStudioWidthRuler(keyId, customStyle.geometryScope, inputPrefsNow.numberKeyboardSwapSpaceDot)
+        val ruler = remember(keyId, customStyle, inputPrefsNow) {
+            resolveStudioWidthRuler(
+                keyId = keyId,
+                scope = customStyle.geometryScope,
+                numberKeyboardSwapSpaceDot = inputPrefsNow.numberKeyboardSwapSpaceDot,
+                customStyle = customStyle,
+                inputSettings = inputPrefsNow,
+            )
         }
         if (ruler != null) {
+            val isElasticSpace = keyId == "space" &&
+                customStyle.geometryScope != KeyCustomStyleConfig.SCOPE_NUMBER &&
+                customStyle.geometryScope != KeyCustomStyleConfig.SCOPE_SYMBOL
+            val actualAutoSpace = remember(isElasticSpace, customStyle, inputPrefsNow) {
+                if (!isElasticSpace) null
+                else when (customStyle.geometryScope) {
+                    KeyCustomStyleConfig.SCOPE_T9, KeyCustomStyleConfig.SCOPE_STROKE -> {
+                        val symbolHidden = customStyle.isKeyHidden("symbol")
+                        val showBottomNumber = !customStyle.isKeyHidden("number") &&
+                            (!symbolHidden || inputPrefsNow.nineGridExtendSideRailWhenSymbolHidden)
+                        com.kingzcheung.xime.ui.keyboard.resolveNineGridBottomRowWeights(
+                            showNumber = showBottomNumber,
+                            showLanguage = !customStyle.isKeyHidden("language"),
+                            numberScale = customStyle.widthScaleFor("number"),
+                            languageScale = customStyle.widthScaleFor("language"),
+                            spaceScale = 1f,
+                        ).space
+                    }
+                    else -> com.kingzcheung.xime.ui.keyboard.resolveQwertyBottomRowWeights(
+                        bottom = QwertyBottomRowWeights.Standard,
+                        symbolVisible = !customStyle.isKeyHidden("symbol"),
+                        numberVisible = !customStyle.isKeyHidden("number"),
+                        commaVisible = inputPrefsNow.qwertyCommaKey && !customStyle.isKeyHidden("comma"),
+                        periodVisible = inputPrefsNow.qwertyPeriodKey && !customStyle.isKeyHidden("period"),
+                        languageVisible = !customStyle.isKeyHidden("language"),
+                        symbolScale = customStyle.widthScaleFor("symbol"),
+                        numberScale = customStyle.widthScaleFor("number"),
+                        commaScale = customStyle.widthScaleFor("comma"),
+                        periodScale = customStyle.widthScaleFor("period"),
+                        languageScale = customStyle.widthScaleFor("language"),
+                        enterScale = customStyle.widthScaleFor("enter"),
+                        spaceScale = 1f,
+                    ).space
+                }
+            }
             val unitWidth = ruler.toUnitWidth(widthScale)
-            val isDefault = geo?.widthScale == null || kotlin.math.abs(unitWidth - ruler.baseUnitWidth) < 0.005f
+            val isDefault = geo?.widthScale == null || kotlin.math.abs(widthScale - 1f) < 0.005f
+            val shownWidth = if (isDefault && actualAutoSpace != null) actualAutoSpace else unitWidth
+            val sliderValue = shownWidth.coerceIn(ruler.minUnitWidth, ruler.maxUnitWidth)
+            val widthValueLabel = when {
+                isDefault && actualAutoSpace != null && kotlin.math.abs(actualAutoSpace - ruler.baseUnitWidth) >= 0.005f ->
+                    "${"%.2f".format(actualAutoSpace)}（自动）"
+                isDefault -> "${"%.2f".format(shownWidth)}（默认）"
+                else -> "%.2f".format(shownWidth)
+            }
+            val widthSubtitle = if (isElasticSpace) {
+                "默认 ${"%.2f".format(ruler.baseUnitWidth)}，未单独调整时自动吸收同排键宽增减"
+            } else {
+                "当前键默认 ${"%.2f".format(ruler.baseUnitWidth)}，优先由弹性键吸收增减"
+            }
             val anchorMod = listOf("宽窄比例（同排其他键自动让宽）", "单键宽窄与内缩圆角").fold(Modifier.fillMaxWidth()) { acc, key ->
                 acc.settingsSearchAnchor(key, bleed = 6.dp, bleedVertical = 4.dp)
             }
@@ -7709,7 +7763,7 @@ private fun PerKeyGeometryPanel(
                     Column(Modifier.weight(1f)) {
                         Text("宽窄比例（${ruler.unitDescription}）", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "当前键默认 ${"%.2f".format(ruler.baseUnitWidth)}，优先由弹性键吸收增减",
+                            widthSubtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -7721,14 +7775,14 @@ private fun PerKeyGeometryPanel(
                             }
                         }
                         Text(
-                            if (isDefault) "${"%.2f".format(unitWidth)}（默认）" else "%.2f".format(unitWidth),
+                            widthValueLabel,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
                 Slider(
-                    value = unitWidth,
+                    value = sliderValue,
                     onValueChange = { u ->
                         KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(widthScale = ruler.toWidthScale(u)) })
                     },
@@ -7744,7 +7798,7 @@ private fun PerKeyGeometryPanel(
                                     val tickH = 7.dp.toPx()
                                     val topY = size.height + 2.dp.toPx()
                                     ruler.presets.forEach { preset ->
-                                        if (!ruler.isAtPreset(unitWidth, preset)) {
+                                        if (!ruler.isAtPreset(shownWidth, preset)) {
                                             val rawFrac = ((ruler.snappedUnitWidth(preset) - ruler.minUnitWidth) / span).coerceIn(0f, 1f)
                                             val frac = if (rtl) 1f - rawFrac else rawFrac
                                             drawRoundRect(
@@ -7769,7 +7823,7 @@ private fun PerKeyGeometryPanel(
                 if (ruler.presets.isNotEmpty()) {
                     ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
                         ruler.presets.forEach { preset ->
-                            val selected = ruler.isAtPreset(unitWidth, preset)
+                            val selected = ruler.isAtPreset(shownWidth, preset)
                             SettingsChoiceChip(
                                 selected = selected,
                                 onClick = {

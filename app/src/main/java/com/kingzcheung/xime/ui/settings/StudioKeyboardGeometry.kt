@@ -17,6 +17,7 @@ import com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights
 import com.kingzcheung.xime.ui.keyboard.candidateBarHeightDp
 import com.kingzcheung.xime.ui.keyboard.candidateBarScale
 import com.kingzcheung.xime.ui.keyboard.keyboardGridMetrics
+import com.kingzcheung.xime.ui.keyboard.nominalQwertySpaceWeight
 import com.kingzcheung.xime.ui.keyboard.numberKeyboardWeights
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.resolveNineGridBottomRowWeights
@@ -194,6 +195,8 @@ internal fun resolveStudioWidthRuler(
     keyId: String,
     scope: String?,
     numberKeyboardSwapSpaceDot: Boolean = false,
+    customStyle: KeyCustomStyleConfig? = null,
+    inputSettings: KeyboardInputPreferences? = null,
 ): StudioWidthRuler? {
     val isNineGrid = scope in setOf(
         KeyCustomStyleConfig.SCOPE_NUMBER,
@@ -203,6 +206,17 @@ internal fun resolveStudioWidthRuler(
     )
     if (isNineGrid) {
         val digitUnit = NineGridFrame.MAIN / 3f
+        val nineGridDefaultSpace = if (scope == KeyCustomStyleConfig.SCOPE_T9 || scope == KeyCustomStyleConfig.SCOPE_STROKE) {
+            val symbolHidden = customStyle?.isKeyHidden("symbol") == true
+            val showBottomNumber = customStyle?.isKeyHidden("number") != true &&
+                (!symbolHidden || inputSettings?.nineGridExtendSideRailWhenSymbolHidden == true)
+            val showLanguage = customStyle?.isKeyHidden("language") != true
+            val other = (if (showBottomNumber) NineGridFrame.BOTTOM_MODE else 0f) +
+                (if (showLanguage) NineGridFrame.BOTTOM_LANGUAGE else 0f)
+            (NineGridFrame.MAIN - other).coerceAtLeast(1f)
+        } else {
+            NineGridFrame.BOTTOM_SPACE
+        }
         val base = when {
             scope == KeyCustomStyleConfig.SCOPE_SYMBOL && keyId == "_symbol_category" -> 3f
             scope == KeyCustomStyleConfig.SCOPE_SYMBOL && keyId in setOf("delete", "space", "symbol_lock", "back", "number", "enter") ->
@@ -211,40 +225,52 @@ internal fun resolveStudioWidthRuler(
                 if (numberKeyboardSwapSpaceDot) digitUnit else NineGridFrame.ACTION
             scope == KeyCustomStyleConfig.SCOPE_NUMBER && (keyId == "0" || keyId == "period" || (keyId.length == 1 && keyId[0] in '1'..'9')) ->
                 digitUnit
-            keyId == "space" -> NineGridFrame.BOTTOM_SPACE
+            keyId == "space" -> nineGridDefaultSpace
             keyId in setOf("side_number", "side_t9", "side_stroke", "delete", "at", "symbol", "number", "back", "enter", "language", "reset") ->
                 NineGridFrame.SIDE
             else -> return null
         }
         val minU = base * KeyCustomStyleConfig.MIN_WIDTH_SCALE
         val maxU = base * KeyCustomStyleConfig.MAX_WIDTH_SCALE
-        val candidates = buildList {
-            add(WidthRulerPreset("侧栏", NineGridFrame.SIDE))
-            add(WidthRulerPreset("数字格", digitUnit))
-            add(WidthRulerPreset("空格", NineGridFrame.BOTTOM_SPACE))
-            if (scope == KeyCustomStyleConfig.SCOPE_SYMBOL) {
-                add(WidthRulerPreset("分类栏", 3f))
-            }
-        }.filter { it.unitWidth in (minU - 0.005f)..(maxU + 0.005f) }
+        val candidates = if (keyId == "space" && (scope == KeyCustomStyleConfig.SCOPE_T9 || scope == KeyCustomStyleConfig.SCOPE_STROKE)) {
+            listOf(WidthRulerPreset("默认", base))
+        } else {
+            buildList {
+                add(WidthRulerPreset("侧栏", NineGridFrame.SIDE))
+                add(WidthRulerPreset("数字格", digitUnit))
+                add(WidthRulerPreset("空格", NineGridFrame.BOTTOM_SPACE))
+                if (scope == KeyCustomStyleConfig.SCOPE_SYMBOL) {
+                    add(WidthRulerPreset("分类栏", 3f))
+                }
+            }.filter { it.unitWidth in (minU - 0.005f)..(maxU + 0.005f) }
+        }
         return StudioWidthRuler(base, minU, maxU, candidates, "1.00 = 侧栏宽（1/6）")
     }
 
     if (scope !in setOf(null, KeyCustomStyleConfig.SCOPE_FOURTEEN, KeyCustomStyleConfig.SCOPE_CUSTOM)) return null
     val bottom = QwertyBottomRowWeights.Standard
+    val nominalSpace = nominalQwertySpaceWeight(
+        bottom = bottom,
+        symbolVisible = customStyle?.isKeyHidden("symbol") != true,
+        numberVisible = customStyle?.isKeyHidden("number") != true,
+        commaVisible = (inputSettings?.qwertyCommaKey ?: true) && customStyle?.isKeyHidden("comma") != true,
+        periodVisible = (inputSettings?.qwertyPeriodKey ?: true) && customStyle?.isKeyHidden("period") != true,
+        languageVisible = customStyle?.isKeyHidden("language") != true,
+    )
     val base = when {
         keyId == "shift" || keyId == "delete" -> 1.5f
         keyId == "symbol" || keyId == "number" -> bottom.mode
         keyId == "comma" || keyId == "period" -> bottom.punctuation
         keyId == "language" -> bottom.language
         keyId == "enter" -> bottom.enter
-        keyId == "space" -> bottom.space
+        keyId == "space" -> nominalSpace
         keyId.length == 1 && keyId[0].isLetter() -> 1.0f
         else -> return null
     }
     val minU = base * KeyCustomStyleConfig.MIN_WIDTH_SCALE
     val maxU = base * KeyCustomStyleConfig.MAX_WIDTH_SCALE
     val candidates = when (keyId) {
-        "space" -> listOf(WidthRulerPreset("默认", bottom.space))
+        "space" -> listOf(WidthRulerPreset("默认", nominalSpace))
         // enter 自身即 1.70，省略相距仅 0.03 的「侧栏 1.67」刻度以免两条细线粘连。
         "enter" -> listOf(
             WidthRulerPreset("字母", 1.0f),

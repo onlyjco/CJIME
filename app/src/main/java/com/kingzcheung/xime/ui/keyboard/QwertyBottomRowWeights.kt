@@ -23,11 +23,33 @@ internal data class ResolvedQwertyBottomWeights(
 )
 
 /**
+ * 当前可见底排键均为默认宽窄时，空格对应的真实默认权重（如 26/14 键全键可见为 2.90，而非未扣双标点的 3.90）。
+ */
+internal fun nominalQwertySpaceWeight(
+    bottom: QwertyBottomRowWeights,
+    symbolVisible: Boolean,
+    numberVisible: Boolean,
+    commaVisible: Boolean,
+    periodVisible: Boolean,
+    languageVisible: Boolean,
+    minSpaceWeight: Float = 1f,
+): Float {
+    val defaultOtherSum =
+        (if (symbolVisible) bottom.mode else 0f) +
+            (if (numberVisible) bottom.mode else 0f) +
+            (if (commaVisible) bottom.punctuation else 0f) +
+            (if (periodVisible) bottom.punctuation else 0f) +
+            (if (languageVisible) bottom.language else 0f) +
+            bottom.enter
+    return (bottom.total - defaultOtherSum).coerceAtLeast(minSpaceWeight)
+}
+
+/**
  * 统一解析 26 键 / 14 键 / 自定义布局底排实际权重（基准总权重守恒为 [bottom].total = 10.0）：
  * - 非空格键按各自 widthScale 保持绝对占比，不因同排某个键加宽而互相挤窄，也能与上排 Shift/字母对齐；
  * - 隐藏键腾出的份额以及非空格键增减的差值，全部优先由空格吸收（不低于 [minSpaceWeight]）；
  * - 仅当空格已压到 [minSpaceWeight] 仍放不下时，才对非空格键等比缩减，保证总和仍为 [bottom].total；
- * - 用户显式调整空格自身倍率（[spaceScale] != 1f）时，在其余键解算后再乘 [spaceScale]。
+ * - 用户显式调整空格自身倍率（[spaceScale] != 1f）时，按 [nominalQwertySpaceWeight] * [spaceScale] 解算。
  */
 internal fun resolveQwertyBottomRowWeights(
     bottom: QwertyBottomRowWeights,
@@ -45,6 +67,15 @@ internal fun resolveQwertyBottomRowWeights(
     spaceScale: Float = 1f,
     minSpaceWeight: Float = 1f,
 ): ResolvedQwertyBottomWeights {
+    val nominalSpace = nominalQwertySpaceWeight(
+        bottom = bottom,
+        symbolVisible = symbolVisible,
+        numberVisible = numberVisible,
+        commaVisible = commaVisible,
+        periodVisible = periodVisible,
+        languageVisible = languageVisible,
+        minSpaceWeight = minSpaceWeight,
+    )
     val rawSymbol = if (symbolVisible) bottom.mode * symbolScale else 0f
     val rawNumber = if (numberVisible) bottom.mode * numberScale else 0f
     val rawComma = if (commaVisible) bottom.punctuation * commaScale else 0f
@@ -53,7 +84,13 @@ internal fun resolveQwertyBottomRowWeights(
     val rawEnter = bottom.enter * enterScale
 
     val otherSum = rawSymbol + rawNumber + rawComma + rawPeriod + rawLanguage + rawEnter
-    val sol = solveElasticRow(total = bottom.total, otherSum = otherSum, minElastic = minSpaceWeight, elasticScale = spaceScale)
+    val sol = solveElasticRow(
+        total = bottom.total,
+        otherSum = otherSum,
+        minElastic = minSpaceWeight,
+        elasticScale = spaceScale,
+        nominalElastic = nominalSpace,
+    )
 
     return ResolvedQwertyBottomWeights(
         symbol = rawSymbol * sol.otherScale,

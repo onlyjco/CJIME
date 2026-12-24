@@ -119,7 +119,7 @@ class LetterKeyboardFrameTest {
         assertEquals(1f, overflow.space, 0.0001f)
         assertEquals(10f, overflow.symbol + overflow.number + overflow.comma + overflow.space + overflow.period + overflow.language + overflow.enter, 0.0001f)
 
-        // 手动调节空格倍率：在解算后的空格基础上乘 spaceScale。
+        // 手动调节空格倍率：在解算后的默认空格基准上乘 spaceScale。
         val scaledSpace = resolveQwertyBottomRowWeights(
             bottom = bottom,
             symbolVisible = true,
@@ -136,6 +136,24 @@ class LetterKeyboardFrameTest {
             spaceScale = 1.2f,
         )
         assertEquals(2.9f * 1.2f, scaledSpace.space, 0.0001f)
+
+        // 其余键把空格挤到下限 1.0f 后，若用户显式调空格倍率，应按默认空格基准 2.9f 缩放而非锁死在 1.0f。
+        val squeezedThenScaled = resolveQwertyBottomRowWeights(
+            bottom = bottom,
+            symbolVisible = true,
+            numberVisible = true,
+            commaVisible = true,
+            periodVisible = true,
+            languageVisible = true,
+            symbolScale = 2f,
+            numberScale = 2f,
+            commaScale = 2f,
+            periodScale = 2f,
+            languageScale = 2f,
+            enterScale = 2f,
+            spaceScale = 1.2f,
+        )
+        assertEquals(2.9f * 1.2f, squeezedThenScaled.space, 0.0001f)
     }
 
     @Test fun nineGridNumberAndSymbolBottomRowsAbsorbIntoElasticSlots() {

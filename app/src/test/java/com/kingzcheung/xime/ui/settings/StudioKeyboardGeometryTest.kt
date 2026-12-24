@@ -293,6 +293,24 @@ class StudioKeyboardGeometryTest {
         assertNull(resolveStudioWidthRuler("qw", scope = KeyCustomStyleConfig.SCOPE_FOURTEEN))
         assertNull(resolveStudioWidthRuler("numrow_1", scope = null))
 
+        // 空格标尺基准须对齐实际可见底排解算值（全键可见为 2.90，非未扣双标点的 3.90）。
+        val spaceAll = resolveStudioWidthRuler("space", scope = null)!!
+        assertEquals(2.9f, spaceAll.baseUnitWidth, 0.001f)
+        val noCommaStyle = KeyCustomStyleConfig(enabled = true, hiddenKeys = setOf("comma"))
+        val spaceNoComma = resolveStudioWidthRuler("space", scope = null, customStyle = noCommaStyle)!!
+        assertEquals(3.9f, spaceNoComma.baseUnitWidth, 0.001f)
+        val noPunctStyle = KeyCustomStyleConfig(enabled = true, hiddenKeys = setOf("comma", "period"))
+        val spaceNoPunct = resolveStudioWidthRuler("space", scope = null, customStyle = noPunctStyle)!!
+        assertEquals(4.9f, spaceNoPunct.baseUnitWidth, 0.001f)
+        val t9Space = resolveStudioWidthRuler("space", scope = KeyCustomStyleConfig.SCOPE_T9)!!
+        assertEquals(2f, t9Space.baseUnitWidth, 0.001f)
+        val t9SpaceNoNum = resolveStudioWidthRuler(
+            "space",
+            scope = KeyCustomStyleConfig.SCOPE_T9,
+            customStyle = KeyCustomStyleConfig(enabled = true, geometryScope = KeyCustomStyleConfig.SCOPE_T9).withKeyHidden("number", true),
+        )!!
+        assertEquals(3f, t9SpaceNoNum.baseUnitWidth, 0.001f)
+
         // 验证 isAtPreset 精确匹配 0.01 量化档位，避免点击后不亮或邻档误亮
         val enterModePreset = entRuler.presets.first { it.label == "!@#" }
         assertTrue(entRuler.isAtPreset(entRuler.toUnitWidth(0.71f), enterModePreset))
