@@ -184,6 +184,17 @@ private val NoSentenceSelection: androidx.compose.runtime.State<com.kingzcheung.
 internal val LocalSentenceSelection =
     androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<com.kingzcheung.xime.service.SentenceEditSession?>> { NoSentenceSelection }
 
+/** 展开页音节选择 / 局部修改态在编码区绘制选定框所需的轻量状态（只让读 `.value` 的编码区重绘）。 */
+internal data class PreeditSyllableHighlight(
+    val sentenceOwner: com.kingzcheung.xime.service.SentenceEditSession? = null,
+    val syllableTokenIndex: Int? = null,
+    val sentenceSubToken: Pair<Int, Boolean>? = null,
+)
+private val NoPreeditSyllableHighlight: androidx.compose.runtime.State<PreeditSyllableHighlight?> =
+    androidx.compose.runtime.mutableStateOf(null)
+internal val LocalPreeditSyllableHighlight =
+    androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<PreeditSyllableHighlight?>> { NoPreeditSyllableHighlight }
+
 /** Highlight the replacement in the first sentence while its local editor is open. */
 internal data class SentenceCandidateHighlight(val sentence: String, val start: Int, val end: Int)
 internal val LocalSentenceCandidateHighlight = androidx.compose.runtime.staticCompositionLocalOf<SentenceCandidateHighlight?> { null }
@@ -671,6 +682,7 @@ fun CandidateBar(
                 correctedText = corrected,
                 correctionFullScheme = LocalCorrectionFullScheme.current,
                 sentenceSelectionState = LocalSentenceSelection.current,
+                syllableHighlightState = LocalPreeditSyllableHighlight.current,
                 candidateBarScale = LocalCandidateBarScale.current,
                 barLeftPx = barOrigin.x.roundToInt(),
                 barTopPx = barOrigin.y.roundToInt(),
@@ -739,7 +751,13 @@ fun CandidateBar(
                 .padding(horizontal = 4.dp).testTag("preedit-line"), contentAlignment = topLineAlign) {
                 if (showPreedit) {
                     var lineLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-                    val lineSelRange = sentenceSelectionRange(lineShownText, LocalSentenceSelection.current.value)
+                    val lineSelHighlight = LocalPreeditSyllableHighlight.current.value
+                    val lineSelRange = preeditSelectionRange(
+                        text = lineShownText,
+                        owner = LocalSentenceSelection.current.value ?: lineSelHighlight?.sentenceOwner,
+                        syllableTokenIndex = lineSelHighlight?.syllableTokenIndex,
+                        sentenceSubToken = lineSelHighlight?.sentenceSubToken,
+                    )
                     val lineSelFill = candidateSentenceSelectionFill(protectedVisuals.accentColor, protectedVisuals.isDarkTheme)
                     Text(
                         if (corrected.isNotEmpty()) applyUnderlineRanges(
@@ -1751,6 +1769,7 @@ internal class DockedPreeditBandModel(
     val correctedText: String,
     val correctionFullScheme: com.kingzcheung.xime.settings.DoublePinyinScheme?,
     val sentenceSelectionState: androidx.compose.runtime.State<com.kingzcheung.xime.service.SentenceEditSession?>,
+    val syllableHighlightState: androidx.compose.runtime.State<PreeditSyllableHighlight?> = NoPreeditSyllableHighlight,
     val candidateBarScale: Float,
     val barLeftPx: Int,
     val barTopPx: Int,
@@ -2045,6 +2064,7 @@ internal fun DockedPreeditBandOverlay(
         LocalCandidateBarScale provides model.candidateBarScale,
         LocalCorrectionFullScheme provides model.correctionFullScheme,
         LocalSentenceSelection provides model.sentenceSelectionState,
+        LocalPreeditSyllableHighlight provides model.syllableHighlightState,
     ) {
         androidx.compose.ui.layout.Layout(
             modifier = modifier,
@@ -3381,7 +3401,13 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
         } else {
             applyUnderlineRanges(AnnotatedString(cleanDisplayText), underlineRanges)
         }
-        val selectionRange = sentenceSelectionRange(cleanDisplayText, LocalSentenceSelection.current.value)
+        val selHighlight = LocalPreeditSyllableHighlight.current.value
+        val selectionRange = preeditSelectionRange(
+            text = cleanDisplayText,
+            owner = LocalSentenceSelection.current.value ?: selHighlight?.sentenceOwner,
+            syllableTokenIndex = selHighlight?.syllableTokenIndex,
+            sentenceSubToken = selHighlight?.sentenceSubToken,
+        )
         val selectionFill = candidateSentenceSelectionFill(visuals.accentColor, visuals.isDarkTheme)
         var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
         val drawSelectionAndCaret = Modifier
@@ -4156,6 +4182,41 @@ internal fun applyUnderlineRanges(base: AnnotatedString, ranges: List<IntRange>)
             }
         }
     }
+}
+
+internal fun preeditSelectionRange(
+    text: String,
+    owner: com.kingzcheung.xime.service.SentenceEditSession?,
+    syllableTokenIndex: Int? = null,
+    sentenceSubToken: Pair<Int, Boolean>? = null,
+): IntRange? {
+    fun tokenizeSpan(startOffset: Int, endExclusive: Int): List<IntRange> {
+        val tokens = ArrayList<IntRange>()
+        var i = startOffset.coerceIn(0, text.length)
+        val limit = endExclusive.coerceIn(i, text.length)
+        while (i < limit) {
+            while (i < limit && (text[i] == '\'' || text[i].isWhitespace() || text[i] == '\u200B')) i++
+            val s = i
+            while (i < limit && text[i] != '\'' && !text[i].isWhitespace() && text[i] != '\u200B') i++
+            if (i > s) tokens.add(s until i)
+        }
+        return tokens
+    }
+    if (owner != null) {
+        val phraseRange = sentenceSelectionRange(text, owner) ?: return null
+        if (sentenceSubToken != null) {
+            val (subCount, subSelected) = sentenceSubToken
+            val subTokens = tokenizeSpan(phraseRange.first, phraseRange.last + 1)
+            val targetIdx = if (subSelected) (subCount - 1).coerceAtLeast(0) else subCount.coerceAtLeast(0)
+            if (targetIdx in subTokens.indices) return subTokens.first().first..subTokens[targetIdx].last
+        }
+        return phraseRange
+    }
+    if (syllableTokenIndex != null && syllableTokenIndex >= 0) {
+        val tokens = tokenizeSpan(0, text.length)
+        return tokens.getOrNull(syllableTokenIndex)?.let { tokens.first().first..it.last }
+    }
+    return null
 }
 
 internal fun sentenceSelectionRange(

@@ -2256,6 +2256,9 @@ settings-fold:语言键切换方式	=
 释义	Meanings
 拼音显示	Pinyin
 显示纠错标记	Show correction marks
+仅控制纠错候选旁的改正读音（改动字母标红），不影响编码行内标红	Only controls corrected readings beside candidates (changed letters in red); does not affect red highlights in the input line
+仅展开候选时显示	Expanded candidates only
+编码显示位置	Code display position
 编码显示	Code display
 显示在输入框	In the text field
 显示在候选栏	In candidate bar
@@ -3481,7 +3484,7 @@ Tab S8+ 九键仅关此项，候选可见中位数为 {0} ms。原配置为 45.8
 没打错的 {0} 条少见词句里，{1} 条的第一个候选被改掉。	Of {0} correctly typed rare words and sentences, {1} had their first candidate changed.
 实测：按到旁边一个键，{0}。{1}	Measured: one neighboring key hit, {0}. {1}
 {0}，开着{1}，关掉 {2}、{3}	{0}: on {1}, off {2}, {3}
-不抢第一	Never first
+仅兜底	Fallback only
 很保守	Very conservative
 保守	Conservative
 积极	Aggressive

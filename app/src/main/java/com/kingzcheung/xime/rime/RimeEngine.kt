@@ -1132,14 +1132,18 @@ class RimeEngine {
     /** The editor changes composition only: snapshot it in the same lock, never consume a commit. */
     internal fun editPinyinAndReadState(apply: () -> Boolean): RimeProcessResult? = locked {
         if (!apply()) return@locked null
-        val snapshot = nativePinyinEditSnapshot()
-        val candidates = nativeGetCandidatesWithComments().orEmpty().map { pair ->
-            RimeCandidate(pair.getOrElse(0) { "" }, pair.getOrElse(1) { "" })
-        }.toTypedArray()
+        // Use nativeGetComposition() (never consumes commit) so learned & correction marks survive syllable selection/undo/caret moves.
+        val composition = nativeGetComposition()
+        val candidates = composition.candidates
         RimeProcessResult(
-            processed = true, committedText = "", inputText = snapshot.getOrNull(0).orEmpty(),
-            preeditText = displayPreedit(snapshot.getOrNull(0).orEmpty(), snapshot.getOrNull(4).orEmpty(), candidates), candidates = candidates,
-            isAsciiMode = nativeIsAsciiMode(), hasNextPage = nativeHasNextPage(), hasPrevPage = nativeHasPrevPage(),
+            processed = true,
+            committedText = "",
+            inputText = composition.input,
+            preeditText = displayPreedit(composition.input, composition.preedit, candidates),
+            candidates = candidates,
+            isAsciiMode = composition.isAsciiMode,
+            hasNextPage = composition.hasNextPage,
+            hasPrevPage = composition.hasPrevPage,
             engineRevision = candidateRevision.get(),
         )
     }

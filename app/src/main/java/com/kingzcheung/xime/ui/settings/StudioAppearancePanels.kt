@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -1743,6 +1744,7 @@ internal data class ResolvedPreeditPreviewStyle(
     val bgImageCrop: com.kingzcheung.xime.settings.StudioImageCropTransform?,
     val bgImageAlpha: Float,
     val inheritKeyboardBgImage: Boolean,
+    val inheritKeyboardBg: Boolean,
 ) {
     val shape: Shape
         get() = if (isFloating) RoundedCornerShape(cornerRadiusDp) else RectangleShape
@@ -1778,8 +1780,14 @@ internal fun resolvePreeditPreviewStyle(
     val candTextColor = p.candidateTextArgb?.let(::Color) ?: neutralUiPalette.candidateText
     val candSelectedTextColor = p.candidateSelectedTextArgb?.let(::Color) ?: neutralUiPalette.selectedText
 
+    val candBarHasOverride = p.candidateBarBgArgb != null
+    val kbBgHasOverride = p.keyboardBgArgb != null
+    val schemeSurfaceColor = com.kingzcheung.xime.ui.theme.resolveKeyboardPalette(scheme.id, isDark).surface
     val defaultBgColor = when {
         isFloating -> if (isDark) Color(0xFF2D2F31) else Color(0xFFFAFAFA)
+        candBarHasOverride -> candBgColor
+        kbBgHasOverride -> kbBgColor
+        scheme.keyboardBackground != null -> schemeSurfaceColor
         candBgColor.alpha > 0.01f -> candBgColor
         else -> kbBgColor
     }
@@ -1790,6 +1798,7 @@ internal fun resolvePreeditPreviewStyle(
         ?: if (isInlineLine) defaultTextColor.copy(alpha = 0.75f) else defaultTextColor
 
     val bgImageFile = if (isInlineLine) null else cfg.bgImageFileFor(isDark)
+    val inheritKeyboardBg = isDocked && bgImageFile == null && cfg.bgArgbFor(isDark) == null && !candBarHasOverride
     return ResolvedPreeditPreviewStyle(
         preeditStyle = preeditStyle,
         isFloating = isFloating,
@@ -1815,7 +1824,8 @@ internal fun resolvePreeditPreviewStyle(
         bgImageFile = bgImageFile,
         bgImageCrop = if (isInlineLine) null else cfg.bgImageCropFor(isDark),
         bgImageAlpha = (cfg.bgImageAlpha ?: 1f).coerceIn(0.1f, 1f),
-        inheritKeyboardBgImage = isDocked && bgImageFile == null && cfg.bgArgbFor(isDark) == null,
+        inheritKeyboardBgImage = inheritKeyboardBg,
+        inheritKeyboardBg = inheritKeyboardBg,
     )
 }
 
@@ -1863,27 +1873,42 @@ internal fun PreeditLivePreviewCard(
     )
     val preeditCustomImg = rememberStudioSkinImage(style.bgImageFile)
     val preeditCustomAnimated = com.kingzcheung.xime.ui.keyboard.rememberStudioAnimatedSkin(preeditCustomImg)
-    val inheritedBgFile = remember(style.inheritKeyboardBgImage, isDark) {
-        if (style.inheritKeyboardBgImage) {
-            com.kingzcheung.xime.ui.theme.CustomImageTheme.activeDisplayFile(context, isDark)
-        } else null
+    val customBgFile = remember(context, isDark) {
+        com.kingzcheung.xime.ui.theme.CustomImageTheme.activeDisplayFile(context, isDark)
     }
-    val previewImg = preeditCustomImg ?: rememberUnifiedBgFileBitmap(inheritedBgFile)
+    val customBgImg = rememberUnifiedBgFileBitmap(customBgFile)
+    val customBgVeil = remember(context, isDark) {
+        com.kingzcheung.xime.ui.theme.CustomImageTheme.activeDisplayVeil(context, isDark)
+    }
+    val previewImg = preeditCustomImg ?: if (style.inheritKeyboardBgImage) customBgImg else null
     val previewFont = com.kingzcheung.xime.ui.keyboard.rememberStudioPreeditFontFamily(style.fontFile)
     val candFont = AppFonts.candidateFontFamily
     val typo = customStyle.activeTypography()
 
     val candBarUsesSchemeBg = customStyle.paletteFor(isDark).let { p ->
-        p.candidateBarBgArgb == null && p.keyboardBgArgb == null && scheme.keyboardBackground != null
+        p.candidateBarBgArgb == null && p.keyboardBgArgb == null && customBgImg == null && scheme.keyboardBackground != null
     }
-    val candRowBgModifier = if (candBarUsesSchemeBg) {
-        Modifier.keyboardBackground(
+    val candBarUsesCustomImg = customStyle.paletteFor(isDark).candidateBarBgArgb == null && customBgImg != null
+    val candRowBgModifier = when {
+        candBarUsesSchemeBg -> Modifier.keyboardBackground(
             scheme.keyboardBackground,
             isDark,
-            style.candBgColor,
+            style.defaultBgColor,
             frostedGlass = FrostedGlassConfig(enabled = false),
         )
-    } else Modifier.background(style.candBgColor)
+        candBarUsesCustomImg -> Modifier.background(style.kbBgColor)
+        else -> Modifier.background(style.candBgColor)
+    }
+    val dockedBgAlpha = (customStyle.dockedPreedit.bgAlpha ?: 1f).coerceIn(0f, 1f)
+    val dockedBgModifier = when {
+        style.inheritKeyboardBg && preeditCustomImg == null && candBarUsesSchemeBg -> Modifier
+        style.inheritKeyboardBg && preeditCustomImg == null && candBarUsesCustomImg -> Modifier.background(style.kbBgColor)
+        else -> Modifier.background(style.bgColor)
+    }
+    val dockedUsesSchemeBgLayer = style.inheritKeyboardBg && preeditCustomImg == null && candBarUsesSchemeBg
+    val inlineLineHeight = 12.dp
+    val inlineCandHeight = 32.dp
+    val inlineFontSp = minOf((inlineLineHeight.value * 0.8f), 11f * style.textScale).sp
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -1892,46 +1917,68 @@ internal fun PreeditLivePreviewCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         if (style.isInlineLine) {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(candRowBgModifier)
-                    .padding(horizontal = 12.dp, vertical = if (compact) 5.dp else 7.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                    .height(44.dp)
+                    .then(candRowBgModifier),
             ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = when (style.align) {
-                        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER -> Alignment.Center
-                        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT -> Alignment.CenterEnd
-                        else -> Alignment.CenterStart
-                    },
-                ) {
-                    Text(
-                        text = samplePreeditText,
-                        color = style.textColor,
-                        fontSize = (11f * style.textScale).sp,
-                        fontFamily = candFont,
-                        maxLines = 1,
+                if (candBarUsesCustomImg && customBgImg != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = customBgImg,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
                     )
+                    if (customBgVeil > 0.001f) {
+                        Box(Modifier.matchParentSize().background((if (isDark) Color.Black else Color.White).copy(alpha = customBgVeil)))
+                    }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    sampleCandidates.forEachIndexed { idx, cand ->
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(inlineLineHeight)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = when (style.align) {
+                            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER -> Alignment.BottomCenter
+                            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT -> Alignment.BottomEnd
+                            else -> Alignment.BottomStart
+                        },
+                    ) {
                         Text(
-                            text = cand,
-                            color = if (idx == 0) style.candSelectedTextColor else style.candTextColor,
-                            fontSize = 14.sp,
+                            text = samplePreeditText,
+                            color = style.textColor,
+                            fontSize = inlineFontSp,
+                            lineHeight = inlineFontSp,
                             fontFamily = candFont,
-                            fontWeight = typo.candidateWeightOr(
-                                if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
-                                isSelected = idx == 0,
-                            ),
                             maxLines = 1,
+                            style = androidx.compose.ui.text.TextStyle(
+                                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(inlineCandHeight)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        sampleCandidates.forEachIndexed { idx, cand ->
+                            Text(
+                                text = cand,
+                                color = if (idx == 0) style.candSelectedTextColor else style.candTextColor,
+                                fontSize = 14.sp,
+                                fontFamily = candFont,
+                                fontWeight = typo.candidateWeightOr(
+                                    if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                    isSelected = idx == 0,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -1941,8 +1988,8 @@ internal fun PreeditLivePreviewCard(
                     .fillMaxWidth()
                     .padding(
                         top = if (compact) 8.dp else 14.dp,
-                        start = 12.dp,
-                        end = 12.dp,
+                        start = if (style.isFloating) 12.dp else 0.dp,
+                        end = if (style.isFloating) 12.dp else 0.dp,
                         bottom = 0.dp,
                     ),
                 horizontalAlignment = style.horizontalAlignment,
@@ -1951,7 +1998,7 @@ internal fun PreeditLivePreviewCard(
                     modifier = Modifier
                         .heightIn(min = style.heightDp)
                         .clip(style.shape)
-                        .background(style.bgColor)
+                        .then(dockedBgModifier)
                         .preeditPreviewBorder(
                             borderWidth = style.borderWidthDp,
                             borderColor = style.borderColor,
@@ -1960,8 +2007,21 @@ internal fun PreeditLivePreviewCard(
                         ),
                     contentAlignment = Alignment.CenterStart,
                 ) {
+                    if (dockedUsesSchemeBgLayer) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .graphicsLayer { alpha = dockedBgAlpha }
+                                .keyboardBackground(
+                                    scheme.keyboardBackground,
+                                    isDark,
+                                    style.defaultBgColor,
+                                    frostedGlass = FrostedGlassConfig(enabled = false),
+                                ),
+                        )
+                    }
                     if (previewImg != null) {
-                        val imgAlpha = style.bgImageAlpha
+                        val imgAlpha = if (preeditCustomImg != null) style.bgImageAlpha else (customStyle.dockedPreedit.bgAlpha ?: 1f).coerceIn(0f, 1f)
                         if (preeditCustomImg != null && (preeditCustomAnimated != null || style.bgImageCrop != null)) {
                             val cropTransform = style.bgImageCrop ?: com.kingzcheung.xime.settings.StudioImageCropTransform.DEFAULT
                             androidx.compose.foundation.Canvas(modifier = Modifier.matchParentSize()) {
@@ -1992,6 +2052,9 @@ internal fun PreeditLivePreviewCard(
                                 alpha = imgAlpha,
                                 modifier = Modifier.matchParentSize(),
                             )
+                            if (preeditCustomImg == null && customBgVeil > 0.001f) {
+                                Box(Modifier.matchParentSize().background((if (isDark) Color.Black else Color.White).copy(alpha = customBgVeil)))
+                            }
                         }
                     }
                     Text(
@@ -2004,28 +2067,44 @@ internal fun PreeditLivePreviewCard(
                         maxLines = 1,
                     )
                 }
-                if (style.isFloating) Spacer(Modifier.height(6.dp))
-                Row(
+                if (style.isFloating) Spacer(Modifier.height(4.dp))
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (compact) 32.dp else 34.dp)
-                        .then(candRowBgModifier)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        .height(44.dp)
+                        .then(candRowBgModifier),
                 ) {
-                    sampleCandidates.forEachIndexed { idx, cand ->
-                        Text(
-                            text = cand,
-                            color = if (idx == 0) style.candSelectedTextColor else style.candTextColor,
-                            fontSize = 14.sp,
-                            fontFamily = candFont,
-                            fontWeight = typo.candidateWeightOr(
-                                if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
-                                isSelected = idx == 0,
-                            ),
-                            maxLines = 1,
+                    if (candBarUsesCustomImg && customBgImg != null) {
+                        androidx.compose.foundation.Image(
+                            bitmap = customBgImg,
+                            contentDescription = null,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.matchParentSize(),
                         )
+                        if (customBgVeil > 0.001f) {
+                            Box(Modifier.matchParentSize().background((if (isDark) Color.Black else Color.White).copy(alpha = customBgVeil)))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        sampleCandidates.forEachIndexed { idx, cand ->
+                            Text(
+                                text = cand,
+                                color = if (idx == 0) style.candSelectedTextColor else style.candTextColor,
+                                fontSize = 14.sp,
+                                fontFamily = candFont,
+                                fontWeight = typo.candidateWeightOr(
+                                    if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                    isSelected = idx == 0,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

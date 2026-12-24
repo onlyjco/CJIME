@@ -54,6 +54,7 @@ data class KeyboardCallbacks(
     val onSentenceCandidates: ((com.kingzcheung.xime.service.SentenceEditSession, String, List<com.kingzcheung.xime.rime.PinyinSyllableOption>, String, (com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidates) -> Unit) -> Unit)? = null,
     val onApplySentenceEdit: ((com.kingzcheung.xime.service.SentenceEditSession, List<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>, Boolean, (Boolean) -> Unit) -> Unit)? = null,
     val onSentencePreview: ((com.kingzcheung.xime.service.SentenceEditSession, String, List<IntRange>) -> Unit)? = null,
+    val onSentenceHighlightSubToken: ((com.kingzcheung.xime.service.SentenceEditSession, Pair<Int, Boolean>?) -> Unit)? = null,
     val onSentenceDragPreview: ((com.kingzcheung.xime.service.SentenceEditSession?) -> Unit)? = null,
     val onEndSentencePreview: ((com.kingzcheung.xime.service.SentenceEditSession, Boolean) -> Unit)? = null,
     val onPrepareEmptySentenceClear: ((com.kingzcheung.xime.service.SentenceEditSession, (Boolean) -> Unit) -> Unit)? = null,
@@ -107,6 +108,7 @@ data class KeyboardCallbacks(
     /** Takes back the last chosen syllable; the second lambda runs when nothing was taken back. */
     val onUndoPinyinSyllable: ((com.kingzcheung.xime.rime.PinyinSyllableChoices, () -> Unit,
         (com.kingzcheung.xime.rime.PinyinSyllableChoices?) -> Unit) -> Unit)? = null,
+    val onInputBoxSyllableHighlightChanged: ((Int?) -> Unit)? = null,
     val onAssociationSelect: ((Int) -> Unit)? = null,
     val onFavoriteMatchSelect: ((com.kingzcheung.xime.clipboard.FavoriteTriggerMatch) -> Unit)? = null,
     val canForgetAssociation: ((String) -> Boolean)? = null,

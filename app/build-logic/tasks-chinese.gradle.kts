@@ -529,57 +529,6 @@ val prepareChineseDictionaries by tasks.registering {
                 local code_pattern = config:get_string( ns .. '/code_pattern' ) or '[a-zA-Z;]'
             """.trimIndent().replace("\n", "\n    "))
             .replace(dictInitCall, "if env.if_schema_lookup then dict_table = dict_init( fuma, env.search, env.search_limit, env.code_projection, env.cyime_merged_groups ) end")
-        // CyIME（选项 A）：候选栏「辅」键在保留首字命中优先的同时，也放行整句（sentence）并追加尾字命中候选。
-        val auxTailList = "    local long_word_cands = {}"
-        val auxSkipSentence = "        if cand.type == 'sentence' then goto skip end\n"
-        val auxMatchBlock = "        " + """
-            else
-                if -- 用辅码匹配第一个字
-                (env.if_reverse_lookup and reverse_lookup( env.code_projection, env.db_table, env.wildcard, text, fuma )) or
-                    (env.if_schema_lookup and dict_match( dict_table, text )) then
-                    handle_long_cand( if_single_char_first, cand, long_word_cands )
-                else
-                    table.insert( other_cand, cand )
-                end
-            end
-        """.trimIndent().replace("\n", "\n        ")
-        val auxYieldBlock = "    for _, cand in ipairs( long_word_cands ) do yield( cand ) end"
-        check(
-            searchSrc.split(auxTailList).size == 2 &&
-                searchSrc.split(auxSkipSentence).size == 2 &&
-                searchSrc.split(auxMatchBlock).size == 2 &&
-                searchSrc.split(auxYieldBlock).size == 2
-        ) {
-            "Upstream search.lua tail-match anchor changed"
-        }
-        searchSrc = searchSrc
-            .replace(auxTailList, "    local long_word_cands = {}\n    local tail_word_cands = {}")
-            .replace(auxSkipSentence, "")
-            .replace(auxMatchBlock, "        " + """
-                else
-                    local char_count = utf8.len( cand_text )
-                    local last_char = nil
-                    if char_count and char_count > 1 then
-                        local last_pos = utf8.offset( cand_text, char_count )
-                        if last_pos then last_char = cand_text:sub( last_pos ) end
-                    end
-                    if -- 用辅码匹配第一个字
-                    (env.if_reverse_lookup and reverse_lookup( env.code_projection, env.db_table, env.wildcard, text, fuma )) or
-                        (env.if_schema_lookup and dict_match( dict_table, text )) then
-                        handle_long_cand( if_single_char_first, cand, long_word_cands )
-                    elseif last_char and last_char ~= text and
-                        ((env.if_reverse_lookup and reverse_lookup( env.code_projection, env.db_table, env.wildcard, last_char, fuma )) or
-                            (env.if_schema_lookup and dict_match( dict_table, last_char ))) then
-                        table.insert( tail_word_cands, cand )
-                    else
-                        table.insert( other_cand, cand )
-                    end
-                end
-            """.trimIndent().replace("\n", "\n        "))
-            .replace(
-                auxYieldBlock,
-                "    for _, cand in ipairs( long_word_cands ) do yield( cand ) end\n    for _, cand in ipairs( tail_word_cands ) do yield( cand ) end"
-            )
         searchLua.writeText(searchSrc)
         // Re-index the pinned English word sources; never lowercase the displayed text.
         // Exact whole-word digits only: no abbreviation/completion collisions with Chinese.

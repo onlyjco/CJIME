@@ -17,7 +17,7 @@ object TypoStrength {
      */
     enum class Lead(val id: String, val title: String, val bias: Double) {
         /** 照打出来的字母读得通时，纠正的从不排第一（评论要的）；读不通时纠正的本来就是唯一的读法，仍排第一。 */
-        NEVER("never", "不抢第一", 99.0),
+        NEVER("never", "仅兜底", 99.0),
         CAREFUL_MORE("careful_more", "很保守", 4.6),
         CAREFUL("careful", "保守", 2.3),
         /** 11-30 起 1.5（原 0.0）：打对的排第一优先（用户 11-29）。6457 句打对的日常句子里纠错句抢第一 20 → 6，

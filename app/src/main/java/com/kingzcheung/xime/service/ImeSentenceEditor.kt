@@ -200,6 +200,9 @@ private fun mapKeySliceToDisplayRange(text: String, keyStart: Int, keyEnd: Int):
     return if (startIdx >= 0 && endExclusive > startIdx) startIdx until endExclusive else null
 }
 
+internal fun displaySelectionForPreview(owner: SentenceEditSession, text: String): IntRange? =
+    owner.displaySelection(text)
+
 /** Map sentence characters to the currently displayed spelling, supporting both pure Chinese and mixed Chinese+English (full & double pinyin). */
 internal fun SentenceEditSession.displaySelection(text: String): IntRange? {
     if (text.isEmpty() || start < 0 || end <= start || end >= snapshot.boundaries.size) return null
@@ -322,6 +325,7 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
     private var lastReplacementOwner: SentenceEditSession? = null
     private var lastReplacementCode: String = ""
     private var lastReplacementFlags: List<Boolean> = emptyList()
+    private var lastHighlightSubToken: Pair<Int, Boolean>? = null
     private var dragConnection: android.view.inputmethod.InputConnection? = null
     private var dragText: String? = null
     private var dragCaret = 0
@@ -423,11 +427,32 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
     }
 
     /** Only replace our own composing span; never touch surrounding host text. */
-    fun preview(owner: SentenceEditSession, code: String, replacementUnderlines: List<IntRange> = emptyList()) {
+    fun preview(
+        owner: SentenceEditSession,
+        code: String,
+        replacementUnderlines: List<IntRange> = emptyList(),
+        highlightSubToken: Pair<Int, Boolean>? = null,
+    ) {
         lastReplacementOwner = owner
         lastReplacementCode = code
         lastReplacementFlags = if (code.isEmpty() || replacementUnderlines.isEmpty()) List(code.length) { false }
             else List(code.length) { i -> replacementUnderlines.any { i in it } }
+        renderPreview(owner, code, replacementUnderlines, highlightSubToken)
+    }
+
+    /** Update sub-syllable prefix highlight in the host input box without touching stored replacement flags. */
+    fun updateSubHighlight(owner: SentenceEditSession, subToken: Pair<Int, Boolean>?) {
+        if (previewOwner !== owner || lastReplacementOwner !== owner || lastReplacementCode != owner.originalCode) return
+        if (lastHighlightSubToken == subToken) return
+        renderPreview(owner, owner.originalCode, emptyList(), highlightSubToken = subToken)
+    }
+
+    private fun renderPreview(
+        owner: SentenceEditSession,
+        code: String,
+        replacementUnderlines: List<IntRange>,
+        highlightSubToken: Pair<Int, Boolean>?,
+    ) {
         if (!current(owner) || service.uiState.value.inputTarget.isInternal ||
             TerminalEditor.inputTextLocation(service) != com.kingzcheung.xime.settings.SettingsPreferences.INPUT_TEXT_INPUT_BOX) return
         val ic = service.currentInputConnection ?: return
@@ -442,6 +467,7 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
             previewOwner = owner; previewConnection = ic; previewBase = base; previewWritten = base
             previewBaseUnderlines = service.candidateState.value.glideUnderlineRanges
             previewCaret = service.inlinePinyinCaret()
+            lastHighlightSubToken = null
         }
         if (previewConnection !== ic || service.inlinePinyinText() != previewWritten ||
             service.inlinePinyinCaret() != previewCaret || runCatching { !ic.getSelectedText(0).isNullOrEmpty() }.getOrDefault(true)) return
@@ -487,8 +513,14 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
             replacementUnderlines = replacementUnderlines,
             rightDelta = rightDelta,
         )
-        val styled = if (code.isNotEmpty()) sentenceCodeHighlight(text, start, start + shownCode.length, underlines)
+        val subHighlight = if (code == owner.originalCode && highlightSubToken != null) {
+            com.kingzcheung.xime.ui.keyboard.preeditSelectionRange(text, owner, sentenceSubToken = highlightSubToken)
+        } else null
+        val hlFrom = subHighlight?.first ?: start
+        val hlTo = subHighlight?.let { it.last + 1 } ?: (start + shownCode.length)
+        val styled = if (code.isNotEmpty()) sentenceCodeHighlight(text, hlFrom, hlTo, underlines)
             else if (text.isNotEmpty()) sentenceCodeHighlight(text, 0, 0, underlines) else text
+        lastHighlightSubToken = if (code == owner.originalCode) highlightSubToken else null
         val spanStart = service.resolveInlineCompositionSpanStart(previewWritten)
         var written = false
         var placed = false
@@ -548,7 +580,7 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
             service.sessionController.refreshInputBoxComposition(forceCaretEnd = true)
         }
         if (previewOwner === owner) {
-            previewOwner = null; previewConnection = null; previewBase = null; previewBaseUnderlines = emptyList(); previewWritten = null; previewCaret = 0
+            previewOwner = null; previewConnection = null; previewBase = null; previewBaseUnderlines = emptyList(); previewWritten = null; previewCaret = 0; lastHighlightSubToken = null
         }
         if (lastReplacementOwner === owner) {
             lastReplacementOwner = null; lastReplacementCode = ""; lastReplacementFlags = emptyList()

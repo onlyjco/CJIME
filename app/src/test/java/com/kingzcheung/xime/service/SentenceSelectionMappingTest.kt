@@ -1,6 +1,13 @@
 package com.kingzcheung.xime.service
 
+import com.kingzcheung.xime.rime.PinyinSyllableChoices
+import com.kingzcheung.xime.rime.PinyinSyllableOption
 import com.kingzcheung.xime.rime.RimeEngine
+import com.kingzcheung.xime.rime.pinyinSyllableHighlightToken
+import com.kingzcheung.xime.ui.keyboard.preeditSelectionRange
+import com.kingzcheung.xime.ui.keyboard.sentencePreviewPreedit
+import com.kingzcheung.xime.ui.keyboard.stabilizeOptionOrder
+import com.kingzcheung.xime.ui.keyboard.stabilizeSyllableOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -64,5 +71,57 @@ class SentenceSelectionMappingTest {
         assertEquals("im", "wo'yong im".substring(apos.displaySelection("wo'yong im")!!))
         val aposFirst = session("woysim", "我用I'm", listOf(0, 2, 4, 5, 5, 6), 2, 3)
         assertEquals("i", "wo'yong im".substring(aposFirst.displaySelection("wo'yong im")!!))
+    }
+
+    @Test fun preeditSelectionRangeMapsSyllableAndSentenceSubTokens() {
+        // 展开页普通音节选择（方案 A：前缀累积）：忽略分隔符与 \u200B 折行符，从第 1 个音节连续框选到目标音节。
+        val text = "mi'\u200Btian'\u200Bqu"
+        assertEquals("mi", text.substring(preeditSelectionRange(text, null, syllableTokenIndex = 0)!!))
+        assertEquals("mi'\u200Btian", text.substring(preeditSelectionRange(text, null, syllableTokenIndex = 1)!!))
+        assertEquals("mi'\u200Btian'\u200Bqu", text.substring(preeditSelectionRange(text, null, syllableTokenIndex = 2)!!))
+        assertNull(preeditSelectionRange(text, null, syllableTokenIndex = 3))
+
+        // 局部修改：未选子音节时框 phraseRange 内第 0 个音节；继续往后选时前缀连续累积；无子音节时高亮整段。
+        val owner = session("womgtqqu", "我明天去", listOf(0, 2, 4, 6, 8), 1, 3)
+        val shown = "wo'ming'tian'qu"
+        assertEquals("ming'tian", shown.substring(preeditSelectionRange(shown, owner, sentenceSubToken = null)!!))
+        assertEquals("ming", shown.substring(preeditSelectionRange(shown, owner, sentenceSubToken = 0 to false)!!))
+        assertEquals("ming'tian", shown.substring(preeditSelectionRange(shown, owner, sentenceSubToken = 1 to false)!!))
+        assertEquals("ming'tian", shown.substring(preeditSelectionRange(shown, owner, sentenceSubToken = 2 to true)!!))
+
+        // 候选栏模式局部修改保留整句与分隔符；改码时仅替换选定区间。
+        assertEquals("wo'ming'tian'qu", sentencePreviewPreedit(owner, shown, "mgtq", unchanged = true))
+        assertEquals("wo'xm'qu", sentencePreviewPreedit(owner, shown, "xm", unchanged = false))
+    }
+
+    @Test fun stabilizeOptionOrderFreezesSameSlotAndUpdatesOnSlotChange() {
+        val a = PinyinSyllableOption(1, "qu", 4, 6, selected = false)
+        val b = PinyinSyllableOption(2, "qv", 4, 6, selected = false)
+        val c = PinyinSyllableOption(3, "chu", 4, 6, selected = false)
+        val reordered = listOf(c.copy(selected = true), a, b)
+        val stabilized = stabilizeOptionOrder(listOf(a, b, c), reordered)
+        assertEquals(listOf("qu", "qv", "chu"), stabilized.map { it.pinyin })
+        assertEquals(listOf(false, false, true), stabilized.map { it.selected })
+
+        val nextSlot = listOf(PinyinSyllableOption(9, "de", 6, 8, selected = false))
+        assertEquals(nextSlot, stabilizeOptionOrder(listOf(a, b, c), nextSlot))
+
+        val prevChoices = PinyinSyllableChoices(1, "rime_ice", 10, "tianqu", 0, "", listOf(a, b, c), chosen = 2)
+        val nextChoices = prevChoices.copy(engineRevision = 11, options = reordered, chosen = 3)
+        val out = stabilizeSyllableOrder(prevChoices, nextChoices)!!
+        assertEquals(listOf("qu", "qv", "chu"), out.options.map { it.pinyin })
+        assertEquals(2, out.selectedIndex)
+    }
+
+    @Test fun pinyinSyllableHighlightTokenFollowsPrefixSelection() {
+        val opt = PinyinSyllableOption(1, "mi", 0, 2, selected = false)
+        val selOpt = opt.copy(selected = true)
+        assertNull(pinyinSyllableHighlightToken(null))
+        assertNull(pinyinSyllableHighlightToken(PinyinSyllableChoices(1, "rime_ice", 1, "m", 0, "", emptyList(), letterGroup = "mn")))
+        assertNull(pinyinSyllableHighlightToken(PinyinSyllableChoices(1, "rime_ice", 1, "mi", 0, "", emptyList())))
+        assertNull(pinyinSyllableHighlightToken(PinyinSyllableChoices(1, "rime_ice", 1, "mitian", 0, "", listOf(opt), chosen = 0)))
+        assertEquals(0, pinyinSyllableHighlightToken(PinyinSyllableChoices(1, "rime_ice", 1, "mitian", 0, "", listOf(opt), chosen = 1)))
+        assertEquals(1, pinyinSyllableHighlightToken(PinyinSyllableChoices(1, "rime_ice", 1, "mitianqu", 0, "", listOf(opt), chosen = 2)))
+        assertEquals(1, pinyinSyllableHighlightToken(PinyinSyllableChoices(1, "rime_ice", 1, "mitian", 0, "", listOf(selOpt), chosen = 2)))
     }
 }

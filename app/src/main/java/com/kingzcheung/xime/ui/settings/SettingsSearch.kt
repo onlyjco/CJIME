@@ -148,7 +148,6 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
     val backup = "$system › 备份与配置包"
     val about = "$system › 关于 CJ输入法"
     val preeditDisplay = SettingsRoutes.zone(SettingsZone.PREEDIT.key, "display")
-    val preeditFunction = SettingsRoutes.zone(SettingsZone.PREEDIT.key, "function")
     val candidatePage = SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "display")
     val candidateSmart = SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "smart")
     val candidateToolbar = SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "toolbar")
@@ -392,8 +391,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("强调元音与改位字母", layouts, keysCustom, "元音 AEIOU 改位字母 强调 高亮 颜色", anchor = "强调元音 A E I O U"),
         SettingsSearchEntry("按键字号", theme, themeFont, "字号 字体 文字大小 按键文字 字体大小 上下偏移 字母位置 主字位置 垂直偏移"),
         SettingsSearchEntry("编码显示区", look, preeditDisplay, "编码 预编辑 拼音 气泡 浮条 编码显示 编码外观", anchor = null),
-        SettingsSearchEntry("显示编码预览", preeditPath, preeditFunction, "编码预览 隐藏编码 关闭编码 拼音预览 编码开关 显示拼音编辑栏 顶部 拼音浮条"),
-        SettingsSearchEntry("展开候选时显示编码", preeditPath, preeditFunction, "展开候选 编码 拼音 显示编码 预编辑"),
+        SettingsSearchEntry("显示编码预览", preeditPath, preeditDisplay, "编码预览 隐藏编码 关闭编码 拼音预览 编码开关 显示拼音编辑栏 顶部 拼音浮条"),
+        SettingsSearchEntry("展开候选时显示编码", preeditPath, preeditDisplay, "展开候选 仅展开候选时显示 编码 拼音 显示编码 预编辑"),
         SettingsSearchEntry("锁定悬浮编码位置", preeditPath, preeditDisplay, "锁定编码 悬浮编码 防误拖 编码位置 固定编码 拖动编码", section = "编码显示"),
         SettingsSearchEntry("编码外观样式与字重", preeditPath, preeditDisplay, "编码外观 编码字号 编码字重 编码背景图 编码对齐 靠左 居中 靠右", anchor = "编码字重", section = "编码显示"),
         SettingsSearchEntry("候选栏与工具栏", look, candidatePage, "候选栏 候选词 工具栏 联想 纠错 图标 排列", anchor = null),
@@ -431,7 +430,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("去掉 0 键，回车加高", ninePath, nine, "九键 0键 零键 数字0 去掉0 大回车 回车加高 合并 下一项 上一项 回车键 确定键"),
         SettingsSearchEntry("笔画去掉 0 键，回车加高", layouts, keysStroke, "笔画 0键 零键 数字0 去掉0 大回车 回车加高 合并 回车键 确定键"),
         SettingsSearchEntry("笔画编码显示成 一丨丿丶乛", layouts, keysStroke, "笔画 编码 输入串 hspnz 字母 横竖撇点折 一丨丿丶乛 笔画显示 部首 乛 乙"),
-        SettingsSearchEntry("显示纠错标记", preeditPath, preeditFunction, "纠错 拼音 标注 红字 隐藏"),
+        SettingsSearchEntry("显示纠错标记", candidates, candidatePage, "纠错 拼音 标注 红字 隐藏"),
         SettingsSearchEntry("编码显示", preeditPath, preeditDisplay, "预编辑 输入框 候选栏 编码位置 拼音显示 拼音框 拼音浮框 拼音气泡"),
         SettingsSearchEntry("双拼编码显示全拼", "$languages › 双拼方案", SettingsRoutes.DoublePinyin, "编码 显示 双拼键 原始按键 按键 字母 全拼 拼音 ul pb 小鹤 九键", section = "通用"),
         SettingsSearchEntry("拼音位置", preeditPath, preeditDisplay, "拼音放在键盘内 候选上方 候选栏左侧 气泡 浮在上方 一行小字 微信 候选栏内部 拼音 编辑 遮挡 底栏 抢戏"),

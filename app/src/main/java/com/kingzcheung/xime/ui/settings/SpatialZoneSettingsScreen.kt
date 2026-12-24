@@ -248,39 +248,42 @@ internal fun SpatialHomeKeyboardCanvas(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .height(32.dp)
-                    .clickable { onOpenZone(SettingsZone.PREEDIT) },
-                shape = RoundedCornerShape(8.dp),
-                color = colors.preeditBg,
-                border = homeZoneBorder,
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Surface(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clickable { onOpenZone(SettingsZone.PREEDIT) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.preeditBg,
+                    border = homeZoneBorder,
                 ) {
-                    Text(
-                        text = when {
-                            !inputSettings.showPreeditPreview -> "编码隐藏"
-                            inputSettings.inputTextLocation == SettingsPreferences.INPUT_TEXT_INPUT_BOX -> "ming'tian（输入框）"
-                            else -> "ming'tian"
-                        },
-                        style = homeSampleTextStyle.copy(
-                            fontFamily = candFont,
-                            fontWeight = typo.preeditWeightOr(FontWeight.Medium),
-                        ),
-                        color = colors.preeditText,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    ZoneMiniHintBadge("编码")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = when {
+                                !inputSettings.showPreeditPreview -> "编码隐藏"
+                                inputSettings.inputTextLocation == SettingsPreferences.INPUT_TEXT_INPUT_BOX -> "ming'tian（输入框）"
+                                else -> "ming'tian"
+                            },
+                            style = homeSampleTextStyle.copy(
+                                fontFamily = candFont,
+                                fontWeight = typo.preeditWeightOr(FontWeight.Medium),
+                            ),
+                            color = colors.preeditText,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        ZoneMiniHintBadge("编码")
+                    }
                 }
             }
-            Spacer(Modifier.weight(1f))
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
@@ -585,7 +588,7 @@ internal fun SpatialZoneSettingsScreen(
 
     val zoneTabs = remember(zone) {
         when (zone) {
-            SettingsZone.PREEDIT -> listOf("display" to "显示", "function" to "功能")
+            SettingsZone.PREEDIT -> listOf("display" to "显示")
             SettingsZone.CANDIDATE -> listOf("display" to "候选显示", "smart" to "联想与纠错", "toolbar" to "工具栏")
             SettingsZone.KEYBOARD -> listOf(
                 "skin" to "外观",
@@ -992,48 +995,16 @@ private fun PreeditZoneBody(
     customStyle: KeyCustomStyleConfig,
     onEditDarkChange: (Boolean) -> Unit = {},
 ) {
-    if (tabKey == "display") {
-        if (!inputSettings.showPreeditPreview) {
-            StudioPanelCard(title = "编码显示与外观", scope = "编码预览当前处于关闭状态") {
-                SettingsJumpText(
-                    text = "当前已关闭「显示编码预览」，开启后即可在这里调整编码显示位置、形态与外观样式。",
-                    jumps = listOf("显示编码预览"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(onClick = { SettingsPreferences.setShowPreeditPreview(context, true) }) {
-                    Text("开启编码预览")
-                }
-            }
-        } else {
-            StudioPanelCard(title = "编码位置与形态", scope = "控制编码显示在候选栏或输入框、形态切换及悬浮位置锁定", searchKeys = listOf("拼音显示")) {
-                PreeditDisplayLocationPanel(
-                    context = context,
-                    tick = tick,
-                    inputSettings = inputSettings,
-                )
-            }
-            if (inputSettings.inputTextLocation == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR) {
-                StudioPanelCard(title = "编码外观样式", scope = "随当前所选形态联动，自定义对齐、尺寸、字体、配色与背景图") {
-                    PreeditAppearancePanel(context, inputSettings, scheme, isDark, customStyle, onEditDarkChange)
-                }
-            }
-        }
-    } else {
-        val showCorrectionMarks = remember(tick) { SettingsPreferences.showCorrectionMarks(context) }
-        StudioPanelCard(title = "编码预览开关", scope = "控制打字与展开候选时的编码展示策略") {
-            PreeditPreviewTogglePanel(
-                context = context,
-                inputSettings = inputSettings,
-            )
-        }
-        StudioPanelCard(title = "拼音纠错与双拼编码", scope = "编码纠错提示与双拼原始编码展示") {
-            DoublePinyinRawPreeditToggle(compactStudioRow = true)
-            StudioSwitchRow(
-                title = "显示纠错标记",
-                subtitle = "在纠错候选旁显示改正后的拼音读音",
-                checked = showCorrectionMarks,
-            ) { SettingsPreferences.setShowCorrectionMarks(context, it) }
+    StudioPanelCard(title = "编码位置与形态", scope = "控制编码是否显示、显示位置、形态切换及悬浮位置锁定", searchKeys = listOf("拼音显示")) {
+        PreeditDisplayLocationPanel(
+            context = context,
+            tick = tick,
+            inputSettings = inputSettings,
+        )
+    }
+    if (inputSettings.showPreeditPreview && inputSettings.inputTextLocation == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR) {
+        StudioPanelCard(title = "编码外观样式", scope = "随当前所选形态联动，自定义对齐、尺寸、字体、配色与背景图") {
+            PreeditAppearancePanel(context, inputSettings, scheme, isDark, customStyle, onEditDarkChange)
         }
     }
 }

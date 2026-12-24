@@ -3,6 +3,7 @@ package com.kingzcheung.xime.ui.keyboard
 import com.kingzcheung.xime.ui.theme.KeyShapes
 import com.kingzcheung.xime.ui.theme.keyDividerColor
 import com.kingzcheung.xime.ui.theme.keyDividerFrame
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -798,6 +799,7 @@ private fun T9LeftRailColumn(
                         // 读音整列共用同一个字号（按最宽标准音节缩放），超长异常项单独在本格缩宽，不拖垮整列。
                         fontSize = if (option != null) pinyinFontSize else candidateFontSize.sp,
                         isSelected = isSelected,
+                        usePillHighlight = false,
                         approximate = option?.near == true,
                         fitWidth = option != null,
                         modifier = Modifier.fillMaxWidth().height(metrics.rowHeightDp.dp)
@@ -1498,19 +1500,14 @@ internal fun T9CandidateItem(
         contentAlignment = Alignment.Center
     ) {
         val shown = if (preserveWidth) text else punctuationKeyLabel(text)
-        val available = maxWidth - if (isSelected && usePillHighlight) 12.dp else 6.dp
+        val available = maxWidth - 6.dp
         val modifierWithMeaning = if (approximate) Modifier.semantics { contentDescription = "相近读音 $text" } else Modifier
-        if (isSelected && usePillHighlight) {
-            Box(
-                modifier = modifierWithMeaning
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(accentColor.copy(alpha = 0.2f))
-                    .padding(horizontal = 3.dp, vertical = 1.dp)
-            ) {
-                FittedRailText(shown, accentColor, fontSize, FontWeight.Medium, approximate,
-                    if (fitWidth) available else null)
-            }
-        } else {
+        val isLockedStyle = isSelected && usePillHighlight
+        val lockedFill = if (isLockedStyle) candidateHighlightFill(accentColor, backgroundColor.luminance() < 0.5f) else Color.Transparent
+        Box(
+            modifier = if (isLockedStyle) Modifier.fillMaxSize().background(lockedFill) else Modifier,
+            contentAlignment = Alignment.Center,
+        ) {
             val labelColor = when {
                 isSelected -> accentColor
                 approximate -> approximateRailColor(textColor)

@@ -116,11 +116,14 @@ public:
     // @param rime_consumed_digits 方案 A：RIME 候选 end 换算的应消费数字位数，
     //                             -1 表示无法确定（fallback 到现有消费算法）
     // @param is_t9_user_word 候选是否为 T9 用户词：是则 unassigned 全量消费
+    // @param is_double_pinyin 是否为双拼九键（candidate_pinyin 已转为两键双拼码，
+    //                         跳过针对全拼的 AlignFuzzyReadingToTyped 变体替换）
     bool HandleRightCommit(Context& ctx,
                            const std::optional<std::string>& candidate_pinyin,
                            int candidate_text_length = 0,
                            int rime_consumed_digits = -1,
-                           bool is_t9_user_word = false);
+                           bool is_t9_user_word = false,
+                           bool is_double_pinyin = false);
 
     // ── 策略共享公共服务 ──
     // 三个 Strategy 类通过 Context 与协调器交互所需的下层辅助。

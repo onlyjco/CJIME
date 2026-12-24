@@ -2076,6 +2076,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     // The typed choice follows. When no corrected sentence crosses `slip_margin`, keep the best single-slip
     // non-fuzzy corrected sentence as runner-up if the word model prefers it by > 3.0 ln (~20x) over `chosen`.
     an<Sentence> slip_runner_up;
+    bool slip_runner_up_confident = false;
     if (slip_margin > 0 && q.enable_correction && std::isfinite(chosen_score) && !corrected(chosen)) {
       auto slips_of = [&](const an<Sentence>& sentence) {
         const string marks = sentence->correction_marks();
@@ -2094,7 +2095,8 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       struct Eligible { double value; std::ptrdiff_t slips; an<Sentence> sentence; };
       vector<Eligible> eligible;
       constexpr double kSlipRunnerUpMinGain = 3.0;
-      double best_alt_score = chosen_score + kSlipRunnerUpMinGain;
+      const double top_score = (near_choice && near_score > chosen_score) ? near_score : chosen_score;
+      double best_alt_score = top_score + kSlipRunnerUpMinGain;
       an<Sentence> kept_fix;
       double kept_score = -std::numeric_limits<double>::infinity();
       for (const auto& sentence : *sentences) {
@@ -2107,6 +2109,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         if (sc == 1 && sentence->text() != chosen->text() && raw_score > best_alt_score) {
           best_alt_score = raw_score;
           slip_runner_up = sentence;
+          slip_runner_up_confident = true;
         }
       }
       if (!slip_runner_up && kept_fix && kept_fix->text() != chosen->text()) {
@@ -2141,12 +2144,20 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     if (near_choice && near_score > chosen_score) {
       sentences->clear();
       sentences->push_back(near_choice);
+      const bool promote_slip = slip_runner_up && slip_runner_up_confident &&
+          slip_runner_up->text() != chosen->text() &&
+          slip_runner_up->text() != near_choice->text() &&
+          (!typed_led || slip_runner_up->text() != typed_led->text()) &&
+          (!near_led || slip_runner_up->text() != near_led->text());
+      if (promote_slip) sentences->push_back(slip_runner_up);
       if (typed_led) sentences->push_back(typed_led);
       if (near_led) sentences->push_back(near_led);
       sentences->push_back(chosen);
-      if (fuzzy_choice && fuzzy_choice->text() != chosen->text() && fuzzy_choice->text() != near_choice->text())
+      if (fuzzy_choice && fuzzy_choice->text() != chosen->text() && fuzzy_choice->text() != near_choice->text() &&
+          (!promote_slip || fuzzy_choice->text() != slip_runner_up->text()))
         sentences->push_back(fuzzy_choice);
-      if (slip_runner_up && slip_runner_up->text() != chosen->text() && slip_runner_up->text() != near_choice->text() &&
+      if (slip_runner_up && !promote_slip && slip_runner_up->text() != chosen->text() &&
+          slip_runner_up->text() != near_choice->text() &&
           (!fuzzy_choice || slip_runner_up->text() != fuzzy_choice->text()))
         sentences->push_back(slip_runner_up);
       return;

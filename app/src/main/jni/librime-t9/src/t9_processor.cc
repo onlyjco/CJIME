@@ -569,8 +569,15 @@ bool T9Processor::SelectCandidate(const std::string& candidate_pinyin,
           input_buffer_.selections.size(),
           is_first_select ? 1 : 0);
 
+    // 双拼九键：QueryRimeConsumedDigits / CaptureFromReading 仍使用原始全拼注释，
+    // 仅传给 right_commit_handler_ 的读音映射为与 selections/unassigned 对齐的双拼两键码，
+    // 避免全拼数字映射（如 jiu=548）与双拼键位（如 jq=57）错位导致半提交吞键。
+    const std::string handler_pinyin = double_pinyin_
+        ? AlignCandidateReadingToDoublePinyin(candidate_pinyin)
+        : candidate_pinyin;
     bool full_commit = right_commit_handler_.HandleRightCommit(
-        ctx, candidate_pinyin, candidate_text_length, rime_consumed, is_t9_user);
+        ctx, handler_pinyin, candidate_text_length, rime_consumed, is_t9_user,
+        double_pinyin_);
 
     // 必须先把 handler 消费结果回写 input_buffer_（consumed/unassigned 更新）。
     ApplyHandlerContext(ctx);
@@ -996,6 +1003,95 @@ const std::vector<std::string>& T9Processor::DoublePinyinCodes(const std::string
         }
     }
     return double_pinyin_codes_.emplace(syllable, std::move(codes)).first->second;
+}
+
+// 双拼九键：将 Rime 返回的全拼候选注释（如 "jiu jian"）按当前方案拼写规则映射到
+// 与 input_buffer_.selections / unassigned 对齐的双拼两键编码（如 "jq jm"）。
+std::string T9Processor::AlignCandidateReadingToDoublePinyin(
+    const std::string& candidate_pinyin) const {
+    const auto syllables = ParseSyllables(candidate_pinyin);
+    if (syllables.empty()) return candidate_pinyin;
+    const auto& pmap = T9PinyinMap::Instance();
+    const auto& sels = input_buffer_.selections;
+    const std::string unassigned = input_buffer_.unassigned();
+    size_t pos = 0;
+    std::string out;
+    for (size_t i = 0; i < syllables.size(); ++i) {
+        if (!out.empty()) out += ' ';
+        const std::string normalized = NormalizePinyinComment(syllables[i]);
+        const auto& codes = DoublePinyinCodes(normalized);
+        std::vector<std::string> alpha_codes;
+        for (const auto& code : codes) {
+            if (code.size() == 2 &&
+                code[0] >= 'a' && code[0] <= 'z' &&
+                code[1] >= 'a' && code[1] <= 'z') {
+                alpha_codes.push_back(code);
+            }
+        }
+        if (alpha_codes.empty()) {
+            out += syllables[i];
+            continue;
+        }
+        std::string chosen;
+        if (i < sels.size()) {
+            const std::string& sel = sels[i].pinyin;
+            const auto sel_digits = pmap.PinyinToDigitCode(sel);
+            for (const auto& code : alpha_codes) {
+                if (code == sel) { chosen = code; break; }
+            }
+            if (chosen.empty() && sel.size() == 1) {
+                for (const auto& code : alpha_codes) {
+                    if (code[0] == sel[0]) { chosen = code; break; }
+                }
+            }
+            if (chosen.empty() && sel_digits.has_value()) {
+                for (const auto& code : alpha_codes) {
+                    const auto digits = pmap.PinyinToDigitCode(code);
+                    if (digits.has_value() && *digits == *sel_digits) {
+                        chosen = code;
+                        break;
+                    }
+                }
+                if (chosen.empty() && sel_digits->size() == 1) {
+                    for (const auto& code : alpha_codes) {
+                        const auto digits = pmap.PinyinToDigitCode(code);
+                        if (digits.has_value() && (*digits)[0] == (*sel_digits)[0]) {
+                            chosen = code;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (chosen.empty()) chosen = alpha_codes.front();
+        } else {
+            int matched_len = 0;
+            if (pos < unassigned.size()) {
+                for (const auto& code : alpha_codes) {
+                    const auto digits = pmap.PinyinToDigitCode(code);
+                    if (digits.has_value() && pos + 2 <= unassigned.size() &&
+                        unassigned.compare(pos, 2, *digits) == 0) {
+                        chosen = code;
+                        matched_len = 2;
+                        break;
+                    }
+                }
+                if (chosen.empty()) {
+                    for (const auto& code : alpha_codes) {
+                        const auto digits = pmap.PinyinToDigitCode(code);
+                        if (digits.has_value() && (*digits)[0] == unassigned[pos]) {
+                            chosen = code;
+                            matched_len = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (chosen.empty()) chosen = alpha_codes.front();
+            pos += matched_len;
+        }
+        out += chosen;
+    }
+    return out;
 }
 
 // 双拼九键：读音每个字占两个键位，分词键前单个键的字（4' 出好）只占一个，最后一个字可以只打了第一个键；

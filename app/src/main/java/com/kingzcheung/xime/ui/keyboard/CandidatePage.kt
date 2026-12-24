@@ -542,6 +542,9 @@ private fun CandidatePageContent(
                                     isPinyin = true,
                                     uniformFontSize = uniformPinyinSize,
                                 )
+                                if (railItems.isNotEmpty()) {
+                                    androidx.compose.material3.HorizontalDivider(color = railKeyFg.copy(alpha = 0.14f), thickness = 0.5.dp)
+                                }
                             }
                             railItems.forEachIndexed { index, item ->
                                 CandidateRailSymbolKey(
@@ -572,20 +575,25 @@ private fun CandidatePageContent(
                             LazyColumn(modifier = Modifier.fillMaxSize()) {
                                 if (lockedChip != null) {
                                     item(key = "locked-pinyin-back") {
-                                        CandidateRailSymbolKey(
-                                            text = lockedChip,
-                                            onClick = { callbacks.onRailPinyinUndo?.invoke() },
-                                            onPress = { callbacks.onKeyPressDown?.invoke(lockedChip) },
-                                            keyBg = keyBg,
-                                            textColor = railKeyFg,
-                                            modifier = Modifier.height(itemHeightDp),
-                                            isFirst = true,
-                                            isLast = railItems.isEmpty(),
-                                            isSelected = true,
-                                            accentColor = state.railAccentColor,
-                                            isPinyin = true,
-                                            uniformFontSize = uniformPinyinSize,
-                                        )
+                                        Column {
+                                            CandidateRailSymbolKey(
+                                                text = lockedChip,
+                                                onClick = { callbacks.onRailPinyinUndo?.invoke() },
+                                                onPress = { callbacks.onKeyPressDown?.invoke(lockedChip) },
+                                                keyBg = keyBg,
+                                                textColor = railKeyFg,
+                                                modifier = Modifier.height(itemHeightDp),
+                                                isFirst = true,
+                                                isLast = railItems.isEmpty(),
+                                                isSelected = true,
+                                                accentColor = state.railAccentColor,
+                                                isPinyin = true,
+                                                uniformFontSize = uniformPinyinSize,
+                                            )
+                                            if (railItems.isNotEmpty()) {
+                                                androidx.compose.material3.HorizontalDivider(color = railKeyFg.copy(alpha = 0.14f), thickness = 0.5.dp)
+                                            }
+                                        }
                                     }
                                 }
                                 itemsIndexed(railItems) { index, item ->
@@ -1114,30 +1122,24 @@ private fun CandidateRailSymbolKey(
             ),
         contentAlignment = Alignment.Center
     ) {
-        // 读音整列共用统一字号（按最宽项计算）；相近读音下划线、浅色。
-        BoxWithConstraints(contentAlignment = Alignment.Center) {
+        // 读音整列共用统一字号（按最宽项计算）；锁定返回项与普通选中项统一铺满整格宽，避免包字小胶囊随音节长短忽宽忽窄。
+        val isLockedStyle = isSelected && usePillHighlight
+        val cellFill = if (isLockedStyle) candidateHighlightFill(pillColor, keyBg.luminance() < 0.5f) else Color.Transparent
+        BoxWithConstraints(
+            modifier = if (isLockedStyle) Modifier.fillMaxSize().background(cellFill) else Modifier,
+            contentAlignment = Alignment.Center,
+        ) {
             val meaning = if (approximate) Modifier.semantics { contentDescription = "相近读音 $text" } else Modifier
             val railWidth = maxWidth
             val targetSize = uniformFontSize ?: if (isPinyin) 13.sp else 16.sp
-            val fitCap = if (isPinyin) railWidth - (if (isSelected && usePillHighlight) 12.dp else 6.dp) else null
-            if (isSelected && usePillHighlight) {
-                Box(
-                    modifier = meaning
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(candidateHighlightFill(pillColor, keyBg.luminance() < 0.5f))
-                        .padding(horizontal = 3.dp, vertical = 1.dp)
-                ) {
-                    FittedRailText(text, pillColor, targetSize, FontWeight.Medium, approximate, fitCap)
-                }
-            } else {
-                val labelColor = when {
-                    isSelected -> pillColor
-                    approximate -> approximateRailColor(textColor)
-                    else -> textColor
-                }
-                FittedRailText(text, labelColor,
-                    targetSize, if (isSelected) FontWeight.Medium else FontWeight.Normal, approximate, fitCap, meaning)
+            val fitCap = if (isPinyin) railWidth - 6.dp else null
+            val labelColor = when {
+                isSelected -> pillColor
+                approximate -> approximateRailColor(textColor)
+                else -> textColor
             }
+            FittedRailText(text, labelColor,
+                targetSize, if (isSelected) FontWeight.Medium else FontWeight.Normal, approximate, fitCap, meaning)
         }
     }
 }
@@ -1242,12 +1244,17 @@ private fun SizedExpandedLeftRail(state: CandidatePageState, callbacks: Candidat
             LazyColumn(Modifier.fillMaxSize().testTag("expanded-pinyin-options")) {
                 if (lockedChip != null) {
                     item(key = "locked-pinyin-back") {
-                        T9CandidateItem(text = lockedChip, onClick = {
-                            callbacks.onRailPinyinUndo?.invoke()
-                        }, onPress = { callbacks.onKeyPressDown?.invoke(lockedChip) }, textColor = railKeyFg,
-                            backgroundColor = keyBg, accentColor = state.railAccentColor,
-                            fontSize = pinyinFont, isSelected = true, preserveWidth = true, fitWidth = true,
-                            modifier = Modifier.fillMaxWidth().height(rowHeight))
+                        Column {
+                            T9CandidateItem(text = lockedChip, onClick = {
+                                callbacks.onRailPinyinUndo?.invoke()
+                            }, onPress = { callbacks.onKeyPressDown?.invoke(lockedChip) }, textColor = railKeyFg,
+                                backgroundColor = keyBg, accentColor = state.railAccentColor,
+                                fontSize = pinyinFont, isSelected = true, preserveWidth = true, fitWidth = true,
+                                modifier = Modifier.fillMaxWidth().height(rowHeight))
+                            if (items.isNotEmpty()) {
+                                androidx.compose.material3.HorizontalDivider(color = railKeyFg.copy(alpha = 0.14f), thickness = 0.5.dp)
+                            }
+                        }
                     }
                 }
                 itemsIndexed(items) { index, item ->

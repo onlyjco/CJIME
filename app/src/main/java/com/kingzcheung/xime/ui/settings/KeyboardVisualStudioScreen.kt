@@ -186,35 +186,6 @@ private enum class KeyFunctionTarget(val title: String) {
     T9_GRID("九键数字键"),
 }
 
-@Composable
-internal fun PreeditPreviewTogglePanel(
-    context: Context,
-    inputSettings: KeyboardInputPreferences,
-) {
-    StudioSwitchRow(
-        title = "显示编码预览",
-        subtitle = "打字时显示拼音或编码",
-        checked = inputSettings.showPreeditPreview,
-    ) { SettingsPreferences.setShowPreeditPreview(context, it) }
-
-    if (!inputSettings.showPreeditPreview) {
-        StudioSwitchRow(
-            title = "展开候选时显示编码",
-            subtitle = "平时隐藏编码，展开更多候选时在左上角显示编码并支持点按修改读音",
-            checked = inputSettings.showPreeditOnExpandedCandidates,
-        ) { SettingsPreferences.setShowPreeditOnExpandedCandidates(context, it) }
-        Text(
-            text = if (inputSettings.showPreeditOnExpandedCandidates) {
-                "打字时输入框与候选栏均隐藏编码，展开更多候选时显示编码。"
-            } else {
-                "已关闭编码预览，打字时输入框与候选栏均仅显示候选词。"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PreeditDisplayLocationPanel(
@@ -222,24 +193,65 @@ internal fun PreeditDisplayLocationPanel(
     tick: Int,
     inputSettings: KeyboardInputPreferences,
 ) {
+    val showPreview = inputSettings.showPreeditPreview
+    val showOnExpanded = inputSettings.showPreeditOnExpandedCandidates
     val location = inputSettings.inputTextLocation
     val style = inputSettings.preeditStyle
 
-    Text("拼音显示位置", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("编码显示", bleed = 6.dp, bleedVertical = 4.dp))
+    Text(
+        "编码显示位置",
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier
+            .settingsSearchAnchor("编码显示", bleed = 6.dp, bleedVertical = 4.dp)
+            .settingsSearchAnchor("显示编码预览", bleed = 6.dp, bleedVertical = 4.dp),
+    )
     ScrollableRowWithHint {
         SettingsChoiceChip(
-            selected = location == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR,
-            onClick = { SettingsPreferences.setInputTextLocation(context, SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR) },
+            selected = showPreview && location == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR,
+            onClick = {
+                SettingsPreferences.setShowPreeditPreview(context, true)
+                SettingsPreferences.setInputTextLocation(context, SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR)
+            },
             label = { Text("显示在候选栏", maxLines = 1) },
         )
         SettingsChoiceChip(
-            selected = location == SettingsPreferences.INPUT_TEXT_INPUT_BOX,
-            onClick = { SettingsPreferences.setInputTextLocation(context, SettingsPreferences.INPUT_TEXT_INPUT_BOX) },
+            selected = showPreview && location == SettingsPreferences.INPUT_TEXT_INPUT_BOX,
+            onClick = {
+                SettingsPreferences.setShowPreeditPreview(context, true)
+                SettingsPreferences.setInputTextLocation(context, SettingsPreferences.INPUT_TEXT_INPUT_BOX)
+            },
             label = { Text("显示在输入框", maxLines = 1) },
+        )
+        SettingsChoiceChip(
+            selected = !showPreview && showOnExpanded,
+            onClick = {
+                SettingsPreferences.setShowPreeditPreview(context, false)
+                SettingsPreferences.setShowPreeditOnExpandedCandidates(context, true)
+            },
+            label = { Text("仅展开候选时显示", maxLines = 1) },
+            modifier = Modifier.settingsSearchAnchor("展开候选时显示编码", bleed = 4.dp, bleedVertical = 2.dp),
+        )
+        SettingsChoiceChip(
+            selected = !showPreview && !showOnExpanded,
+            onClick = {
+                SettingsPreferences.setShowPreeditPreview(context, false)
+                SettingsPreferences.setShowPreeditOnExpandedCandidates(context, false)
+            },
+            label = { Text("关闭", maxLines = 1) },
         )
     }
 
-    if (location == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR) {
+    if (!showPreview) {
+        Text(
+            text = if (showOnExpanded) {
+                "打字时输入框与候选栏均隐藏编码，展开更多候选时在左上角显示编码并支持点按修改读音。"
+            } else {
+                "已关闭编码预览，打字时输入框与候选栏均仅显示候选词。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else if (location == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR) {
         Text("编码显示形态", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("拼音位置", bleed = 6.dp, bleedVertical = 4.dp))
         ScrollableRowWithHint {
             listOf(
@@ -339,6 +351,7 @@ internal fun CandidateSettingsPanel(
     val commentMode = remember(tick) { SettingsPreferences.candidateCommentMode(context) }
     val commentContent = remember(tick) { SettingsPreferences.candidateCommentContent(context) }
     val diffHighlight = remember(tick) { SettingsPreferences.showCandidateDiffHighlight(context) }
+    val showCorrectionMarks = remember(tick) { SettingsPreferences.showCorrectionMarks(context) }
     val pressPrefs = remember(context) { SettingsPreferences.getPrefsPublic(context) }
     var pressHighlight by remember(tick) {
         mutableStateOf(pressPrefs.getBoolean(SettingsPreferences.KEY_CANDIDATE_PRESS_HIGHLIGHT, false))
@@ -415,6 +428,13 @@ internal fun CandidateSettingsPanel(
     }
     StudioSwitchRow("候选差异字高亮", "长句替代候选与首选仅差 1 到 2 字时高亮标出差异字，方便快速扫读", diffHighlight) {
         SettingsPreferences.setShowCandidateDiffHighlight(context, it)
+    }
+    StudioSwitchRow(
+        "显示纠错标记",
+        "仅控制纠错候选旁的改正读音（改动字母标红），不影响编码行内标红",
+        showCorrectionMarks,
+    ) {
+        SettingsPreferences.setShowCorrectionMarks(context, it)
     }
     StudioSwitchRow("候选栏按钮按压高亮", "按下候选栏按钮时显示高亮", pressHighlight) {
         pressHighlight = it

@@ -1894,5 +1894,96 @@ TEST(T9RightCommitHandlerTest, FuzzyReadingInUnassignedDigitsConsumesWholeSyllab
     EXPECT_TRUE(ctx.input_buffer.is_empty());
 }
 
+TEST(T9RightCommitHandlerTest, DoublePinyinApostrophe_RimeConsumedFullCommit_5756) {
+    // 自然码九键 5756（jq jm）：左栏选 jiu（jq, 2）后，unassigned="56"，
+    // 右选「九键」时 kApostrophe 必须优先使用 rime_consumed_digits=4 完成全量消费。
+    std::vector<SyllableOption> sels{SyllableOption("jq", 2)};
+    auto ctx = MakeContext({
+        .digits = "5756",
+        .selections = sels,
+        .consumed_count = 2,
+        .state = T9StateMachine::State::kSelection,
+        .selected_option = sels[0],
+        .selection_candidate_digits = std::optional<std::string>("57"),
+        .confirmed_pinyin = "",
+        .selection_history = sels
+    });
+    T9RightCommitHandler handler;
+    bool result = handler.HandleRightCommit(ctx, std::optional<std::string>("jq jm"), 2,
+                                            /*rime_consumed_digits=*/4,
+                                            /*is_t9_user_word=*/false,
+                                            /*is_double_pinyin=*/true);
+    EXPECT_TRUE(result);
+    EXPECT_TRUE(ctx.input_buffer.is_empty());
+    EXPECT_TRUE(ctx.state_machine.is_idle());
+}
+
+TEST(T9RightCommitHandlerTest, DoublePinyinApostrophe_FallbackAlignFullCommit_5756) {
+    // rime_consumed_digits=-1 时，双拼读音 "jq jm" 仍应通过两键数字码（57, 56）完整对齐。
+    std::vector<SyllableOption> sels{SyllableOption("jq", 2)};
+    auto ctx = MakeContext({
+        .digits = "5756",
+        .selections = sels,
+        .consumed_count = 2,
+        .state = T9StateMachine::State::kSelection,
+        .selected_option = sels[0],
+        .selection_candidate_digits = std::optional<std::string>("57"),
+        .confirmed_pinyin = "",
+        .selection_history = sels
+    });
+    T9RightCommitHandler handler;
+    bool result = handler.HandleRightCommit(ctx, std::optional<std::string>("jq jm"), 2,
+                                            /*rime_consumed_digits=*/-1,
+                                            /*is_t9_user_word=*/false,
+                                            /*is_double_pinyin=*/true);
+    EXPECT_TRUE(result);
+    EXPECT_TRUE(ctx.input_buffer.is_empty());
+}
+
+TEST(T9RightCommitHandlerTest, DoublePinyinApostrophe_PartialCommitKeepsTrailingDigits_57568) {
+    // 自然码九键 57568：左栏选 jiu（jq, 2），右选「九键」（消费 4 位）后应只剩 "8"。
+    std::vector<SyllableOption> sels{SyllableOption("jq", 2)};
+    auto ctx = MakeContext({
+        .digits = "57568",
+        .selections = sels,
+        .consumed_count = 2,
+        .state = T9StateMachine::State::kSelection,
+        .selected_option = sels[0],
+        .selection_candidate_digits = std::optional<std::string>("57"),
+        .confirmed_pinyin = "",
+        .selection_history = sels
+    });
+    T9RightCommitHandler handler;
+    bool result = handler.HandleRightCommit(ctx, std::optional<std::string>("jq jm"), 2,
+                                            /*rime_consumed_digits=*/4,
+                                            /*is_t9_user_word=*/false,
+                                            /*is_double_pinyin=*/true);
+    EXPECT_FALSE(result);
+    EXPECT_EQ(ctx.input_buffer.digit_sequence, "8");
+    EXPECT_EQ(ctx.input_buffer.unassigned(), "8");
+}
+
+TEST(T9RightCommitHandlerTest, DoublePinyinLetterBufferFullCommit_5756) {
+    // 双拼九键左栏连续选满 jiu（jq）+ jian（jm）后右选「九键」。
+    std::vector<SyllableOption> sels{SyllableOption("jq", 2), SyllableOption("jm", 2)};
+    auto ctx = MakeContext({
+        .digits = "5756",
+        .selections = sels,
+        .consumed_count = 4,
+        .state = T9StateMachine::State::kSelection,
+        .selected_option = sels[1],
+        .selection_candidate_digits = std::optional<std::string>("56"),
+        .confirmed_pinyin = "jq",
+        .selection_history = sels
+    });
+    T9RightCommitHandler handler;
+    bool result = handler.HandleRightCommit(ctx, std::optional<std::string>("jq jm"), 2,
+                                            /*rime_consumed_digits=*/4,
+                                            /*is_t9_user_word=*/false,
+                                            /*is_double_pinyin=*/true);
+    EXPECT_TRUE(result);
+    EXPECT_TRUE(ctx.input_buffer.is_empty());
+}
+
 }  // namespace
 }  // namespace rime

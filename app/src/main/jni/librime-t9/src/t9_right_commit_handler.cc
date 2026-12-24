@@ -240,6 +240,19 @@ T9RightCommitHandler::ComputeRightCommitConsumption(
             const auto& syllables = alignment.syllables;
             int sel_count = static_cast<int>(buf.selections.size());
 
+            // 方案 A：有 RIME 候选精确匹配范围时优先按 RIME 消费位数扣减（与 kDigitSegment 一致）。
+            // rime_consumed_digits 在 T9Processor::SelectCandidate 中已叠加 buf.consumed_count。
+            if (rime_consumed_digits >= 0 && !is_t9_user_word) {
+                int consumed_after = std::min(
+                    std::max(rime_consumed_digits - buf.consumed_count, 0),
+                    static_cast<int>(unassigned.size()));
+                RCLOG(">>   apostrophe: rimeConsumed=%d (consumed=%d) -> %d from unassigned, remaining='%s'",
+                      rime_consumed_digits, buf.consumed_count, consumed_after,
+                      Drop(unassigned, consumed_after).c_str());
+                return {Take(unassigned, consumed_after),
+                        Drop(unassigned, consumed_after)};
+            }
+
             if (static_cast<int>(syllables.size()) > sel_count) {
                 // 多音节候选词：剩余音节匹配到 unassigned。
                 // S4-统一：直接使用 alignment 阶段2 的结果（unassigned_consumed 始终计算），
@@ -447,15 +460,20 @@ bool T9RightCommitHandler::HandleRightCommit(
     const std::optional<std::string>& candidate_reading,
     int candidate_text_length,
     int rime_consumed_digits,
-    bool is_t9_user_word) {
+    bool is_t9_user_word,
+    bool is_double_pinyin) {
 
     T9_SCOPED_TIMER_TAG("T9RightCommit", "HandleRightCommit");
     if (ctx.input_buffer.is_empty()) return true;
 
     // 模糊音候选（选 ying 出「音效 yin xiao」）按用户实际打的拼法算消费，
     // 否则读音少一个字母，后面的音节留在输入里，上屏后多出一个字。
-    const std::optional<std::string> candidate_pinyin = AlignFuzzyReadingToTyped(
-        candidate_reading, ctx.input_buffer.selections, ctx.input_buffer.unassigned());
+    // 双拼九键的候选已在 T9Processor 中经方案拼写规则（含模糊音派生）转为两键双拼码，
+    // 不可再套用全拼模糊音替换。
+    const std::optional<std::string> candidate_pinyin = is_double_pinyin
+        ? candidate_reading
+        : AlignFuzzyReadingToTyped(
+              candidate_reading, ctx.input_buffer.selections, ctx.input_buffer.unassigned());
     if (candidate_pinyin != candidate_reading) {
         RCLOG(">> HandleRightCommit: fuzzy reading '%s' -> typed '%s'",
               candidate_reading->c_str(), candidate_pinyin->c_str());

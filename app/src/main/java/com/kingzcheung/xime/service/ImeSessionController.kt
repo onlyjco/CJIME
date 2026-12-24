@@ -466,6 +466,9 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         val glideRanges = syncGlideUnderlineRanges(inputText, displayText, published.isComposing)
         engineInput = inputText
         val latestBeforeWrite = service.candidateState.value
+        if (!published.isComposing || displayText.isEmpty()) {
+            inputBoxSyllableToken = null
+        }
         val nextAssociations = if ((isAsciiMode || !service.isChineseMode) && pendingEnglish.isEmpty() &&
             !EmailSuffixes.isSuggestionList(latestBeforeWrite.associationCandidates)
         ) {
@@ -585,12 +588,25 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     internal fun syncGlideUnderlineRanges(rawInput: String, displayText: String, isComposing: Boolean): List<IntRange> =
         glideTracker.sync(rawInput, displayText, isComposing)
 
-    /** 仅滑行片段在输入框组合编码下显示横线；并附带当前高亮候选的纠错原地标红（做法 A，不改变字符与长度）。 */
+    /** 宿主输入框模式下当前展开页音节选择的连续前缀高亮 token 索引（null = 无高亮）。 */
+    @Volatile
+    internal var inputBoxSyllableToken: Int? = null
+        private set
+
+    internal fun updateInputBoxSyllableToken(token: Int?, refresh: Boolean = true) {
+        if (inputBoxSyllableToken == token) return
+        inputBoxSyllableToken = token
+        if (refresh && !service.compositionEditHost.isInSentenceEdit) {
+            refreshInputBoxComposition()
+        }
+    }
+
+    /** 仅滑行片段在输入框组合编码下显示横线；并附带当前高亮候选的纠错原地标红（统一常开）及选音节前缀蓝底框选。 */
     internal fun styledInputBoxComposing(text: String): CharSequence =
         styledInputBoxComposing(text, glideTracker.currentRanges())
 
     private fun currentCorrectionErrorRanges(text: String): List<IntRange> {
-        if (text.isEmpty() || !SettingsPreferences.showCorrectionMarks(service)) return emptyList()
+        if (text.isEmpty()) return emptyList()
         val cs = service.candidateState.value
         if (!cs.isComposing || service.uiState.value.isAsciiMode || cs.correctedCandidates.isEmpty()) return emptyList()
         val highlighted = cs.candidates.getOrNull(cs.candidateFocus?.index ?: 0) ?: cs.candidates.firstOrNull() ?: return emptyList()
@@ -603,7 +619,16 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     private fun styledInputBoxComposing(text: String, ranges: List<IntRange>): CharSequence {
         if (text.isEmpty()) return text
         val errorRanges = currentCorrectionErrorRanges(text)
-        return sentenceCodeHighlight(text, 0, 0, ranges, errorRanges)
+        val highlight = inputBoxSyllableToken?.let { token ->
+            com.kingzcheung.xime.ui.keyboard.preeditSelectionRange(text, null, syllableTokenIndex = token)
+        }
+        return sentenceCodeHighlight(
+            text = text,
+            from = highlight?.first ?: 0,
+            to = highlight?.let { it.last + 1 } ?: 0,
+            underlineRanges = ranges,
+            errorRanges = errorRanges,
+        )
     }
 
     /**

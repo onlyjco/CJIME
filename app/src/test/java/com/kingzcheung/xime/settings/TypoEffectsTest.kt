@@ -73,7 +73,7 @@ class TypoEffectsTest {
     }
 
     @Test fun aSettingThatWasNotMeasuredShowsNothing() {
-        // 样表里「不抢第一」只有按到旁边的键：这一档下面那句有数，合起来的几行缺别的错法，整块不显示。
+        // 样表里「仅兜底」只有按到旁边的键：这一档下面那句有数，合起来的几行缺别的错法，整块不显示。
         assertNotNull(TypoEffects.leadText(table.fullPinyin, TypoStrength.Lead.NEVER, all))
         assertTrue(TypoEffects.summary(table.fullPinyin, true, TypoStrength.Lead.NEVER, all).isEmpty())
         assertTrue(TypoEffects.summary(table.fullPinyin, true, TypoStrength.Lead.CAREFUL, emptySet()).isEmpty())

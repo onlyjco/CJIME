@@ -142,7 +142,8 @@ internal fun rememberImeKeyboardCallbacks(
             onOpenSentenceEdit = sentenceEditor::open,
             onSentenceCandidates = sentenceEditor::candidates,
             onApplySentenceEdit = sentenceEditor::apply,
-            onSentencePreview = sentenceEditor::preview,
+            onSentencePreview = { owner, code, underlines -> sentenceEditor.preview(owner, code, underlines) },
+            onSentenceHighlightSubToken = sentenceEditor::updateSubHighlight,
             onSentenceDragPreview = sentenceEditor::dragPreview,
             onEndSentencePreview = sentenceEditor::endPreview,
             onPrepareEmptySentenceClear = sentenceEditor::prepareEmptyClear,
@@ -150,6 +151,7 @@ internal fun rememberImeKeyboardCallbacks(
             onRequestPinyinSyllables = syllableSelector::request,
             onSelectPinyinSyllable = syllableSelector::select,
             onUndoPinyinSyllable = syllableSelector::undo,
+            onInputBoxSyllableHighlightChanged = { token -> service.sessionController.updateInputBoxSyllableToken(token) },
             onJapaneseKanaAction = kana@{ action ->
                 if (service.inputReadiness.ticket() == null) {
                     service.noteInputDropped("key_not_ready")

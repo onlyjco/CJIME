@@ -252,6 +252,7 @@ private:
     std::shared_ptr<Projection> double_pinyin_algebra_;
     mutable std::unordered_map<std::string, std::vector<std::string>> double_pinyin_codes_;
     const std::vector<std::string>& DoublePinyinCodes(const std::string& syllable) const;
+    std::string AlignCandidateReadingToDoublePinyin(const std::string& candidate_pinyin) const;
     bool MatchesDoublePinyinConstraints(int first_pos, int covered, const std::string& comment) const;
     bool KeepsLetterConstraint(int pos, char letter) const;
     std::string original_digit_sequence_;

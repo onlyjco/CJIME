@@ -2983,14 +2983,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     // 只清输入态（预编辑/候选/联想/partial 累积/计算器/左栏），不动已上屏文本。
                     // 清理逻辑见 clearInputStateForKeys()（与 clear_all 输入态分支共用）。
                     val keepClipboardBar = com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(service)
-                    val hadClipboard = candState.isShowingRecentClipboard
                     val toRestore = previousAssociations.takeIf { candState.isComposing || candState.inputText.isNotEmpty() }
                     clearInputStateForKeys(preserveClipboard = keepClipboardBar)
                     if (toRestore != null) withEditor { restorePreviousAssociations(toRestore) }
-                    else if (!hadClipboard || keepClipboardBar) withEditor {
+                    else if (keepClipboardBar) withEditor {
                         service.syncRecentClipboardPreview(allowDuringActiveCommand = true)
                     }
-                    needsUIUpdate = true
                 }
                 "clear_candidates_and_associations" -> {
                     // 显式清空候选与联想：不恢复旧联想，绝不改动宿主正文。
@@ -3058,7 +3056,6 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         val toRestore = previousAssociations.takeIf {
                             pendingEnglish.isEmpty() && (candState.isComposing || candState.inputText.isNotEmpty())
                         }
-                        val hadClipboard = candState.isShowingRecentClipboard
                         clearInputStateForKeys(preserveClipboard = keepClipboardBar)
                         if (clearedPlainText.isNotEmpty() && !service.isSecretEditor()) {
                             service.lastClearedText = clearedPlainText
@@ -3076,13 +3073,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             service.lastClearedTextAnchor = null
                         }
                         if (toRestore != null) withEditor { restorePreviousAssociations(toRestore) }
-                        else if (!hadClipboard || keepClipboardBar) withEditor {
+                        else if (keepClipboardBar) withEditor {
                             service.syncRecentClipboardPreview(allowDuringActiveCommand = true)
                         }
                     } else {
                         // 直接上屏的英文已经在输入框里，跟着下面整框一起删、一起撤回，这里不单独回删。
                         // 输入框本来是空的（只有拼音）时，撤回照原来一样放回拼音。
-                        val hadClipboard = candState.isShowingRecentClipboard
                         service.predictionManager.invalidatePendingPredictions()
                         val composedText = if (scope.composition && candState.pendingEnglishText.isEmpty()) candState.inputText else ""
                         if (scope.composition) clearInputStateForKeys(preserveClipboard = keepClipboardBar)
@@ -3138,7 +3134,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             }
                         }
                         rejected?.let(::unlearnRejectedCommit)
-                        if (!hadClipboard || keepClipboardBar) withEditor {
+                        if (keepClipboardBar) withEditor {
                             service.syncRecentClipboardPreview(allowDuringActiveCommand = true)
                         }
                     }
@@ -3159,7 +3155,6 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             service.lastClearedTextAnchor = null
                         } else service.rimeEngine.discardClearUndo()
                     }
-                    needsUIUpdate = true
                 }
                 "undo_clear" -> {
                     // 下滑撤回 = 撤销最近一次删除事务（连删优先于清空），仅空闲态有效；

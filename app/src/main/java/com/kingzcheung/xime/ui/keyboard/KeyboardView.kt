@@ -187,6 +187,23 @@ internal fun sentenceShownCode(
 }
 
 /**
+ * 候选栏模式（贴边一体 / 悬浮 / 极简小行）下局部修改的展示编码：
+ * 与宿主输入框预览（ImeSentenceEditor.preview）对齐——未改码时保留整句带 `'` 分隔符的原读音，
+ * 改码时仅替换选定区间，确保分隔符不丢且 `displaySelection` 能对齐绘制连续选定框。
+ */
+internal fun sentencePreviewPreedit(
+    owner: com.kingzcheung.xime.service.SentenceEditSession,
+    basePreedit: String,
+    replacementDisplay: String,
+    unchanged: Boolean,
+): String {
+    if (basePreedit.isEmpty()) return replacementDisplay
+    val range = com.kingzcheung.xime.service.displaySelectionForPreview(owner, basePreedit) ?: return replacementDisplay
+    return if (unchanged) basePreedit
+    else basePreedit.substring(0, range.first) + replacementDisplay + basePreedit.substring(range.last + 1)
+}
+
+/**
  * 拖选改局部时按下的键接到编码后面的样子；不是编码键时为 null。
  * 统一委托给 [InputEncodingCapability.sentenceEditKey]，兼容内置 14 键、自建合并键（we → W）、17/18 键与 26 键。
  */
@@ -209,6 +226,40 @@ internal fun remainingSentenceSyllables(
 ): List<com.kingzcheung.xime.rime.PinyinSyllableOption> = selected
     .filter { it.start >= consumed }
     .map { it.copy(start = it.start - consumed, end = it.end - consumed) }
+
+/** Keep left-rail syllable row positions stable while switching selection on the same (input, start) slot. */
+internal fun stabilizeOptionOrder(
+    previous: List<com.kingzcheung.xime.rime.PinyinSyllableOption>,
+    next: List<com.kingzcheung.xime.rime.PinyinSyllableOption>,
+): List<com.kingzcheung.xime.rime.PinyinSyllableOption> {
+    if (previous.isEmpty() || next.isEmpty()) return next
+    if (previous.first().start != next.first().start) return next
+    val nextByKey = LinkedHashMap<Triple<Int, Int, Int>, com.kingzcheung.xime.rime.PinyinSyllableOption>(next.size)
+    for (item in next) nextByKey[Triple(item.syllableId, item.start, item.end)] = item
+    val ordered = ArrayList<com.kingzcheung.xime.rime.PinyinSyllableOption>(next.size)
+    for (old in previous) {
+        val key = Triple(old.syllableId, old.start, old.end)
+        nextByKey.remove(key)?.let(ordered::add)
+    }
+    ordered.addAll(nextByKey.values)
+    return ordered
+}
+
+internal fun stabilizeSyllableOrder(
+    previous: com.kingzcheung.xime.rime.PinyinSyllableChoices?,
+    next: com.kingzcheung.xime.rime.PinyinSyllableChoices?,
+): com.kingzcheung.xime.rime.PinyinSyllableChoices? {
+    if (previous == null || next == null) return next
+    if (previous.letterGroup != null || next.letterGroup != null) return next
+    if (previous.inputSessionId != next.inputSessionId ||
+        previous.schemaId != next.schemaId ||
+        previous.inputText != next.inputText ||
+        previous.protectedLength != next.protectedLength ||
+        previous.protectedText != next.protectedText
+    ) return next
+    val stabilized = stabilizeOptionOrder(previous.options, next.options)
+    return if (stabilized == next.options) next else next.copy(options = stabilized)
+}
 
 @Composable
 fun KeyboardView(
@@ -614,6 +665,7 @@ fun KeyboardView(
                         if (candidatePageExpanded) {
                             viewModel.setCandidatePageExpanded(false)
                         } else if (cs.candidates.isNotEmpty() || cs.associationCandidates.isNotEmpty()) {
+                            callbacks.onExitPreeditEditor?.invoke()
                             viewModel.setCandidatePageExpanded(true)
                             if (cs.candidates.isNotEmpty()) callbacks.onRequestExpandedCandidates?.invoke()
                         }
@@ -1200,6 +1252,7 @@ fun KeyboardView(
         }
         // 拖选范围只给拼音条读：把 State 本身交下去，拖动每换一个字只重绘拼音条，不重绘整块键盘（1.15.100 放大镜卡）。
         val sentenceDragOwnerState = remember { mutableStateOf<com.kingzcheung.xime.service.SentenceEditSession?>(null) }
+        val preeditSyllableHighlightState = remember { mutableStateOf<PreeditSyllableHighlight?>(null) }
         var sentenceDragOwner by sentenceDragOwnerState
         var sentenceDragRange by remember { mutableStateOf<Pair<Int, Int>?>(null) }
         var sentenceDragRequest by remember { mutableIntStateOf(0) }
@@ -1278,7 +1331,7 @@ fun KeyboardView(
                     sentenceWords = result.words
                     sentenceWordsCode = code
                     sentenceWordsSelection = selected
-                    sentenceOptions = result.options
+                    sentenceOptions = if (sentenceChoicesCode == code) stabilizeOptionOrder(sentenceOptions, result.options) else result.options
                     if (code != owner.originalCode || selected.isNotEmpty()) {
                         val preferred = result.words.firstOrNull { it.code == code } ?: result.words.firstOrNull()
                         sentenceWord = preferred?.text.orEmpty()
@@ -2494,17 +2547,25 @@ fun KeyboardView(
                     if (sentenceCandidates.isEmpty()) {
                         CandidateBarState.Idle
                     } else {
+                        val confirmedRawCode = sentenceConfirmed.joinToString("") { it.code }
+                        val replacementShown = sentenceShownCode(
+                            owner,
+                            sentenceCode,
+                            confirmedRawCode,
+                            state.inputProfile,
+                            state.isAsciiMode,
+                            keyboardContext,
+                        )
+                        val baseShownPreedit = cs.shownPreedit(state.inputProfile)
                         CandidateBarState.ChineseCandidates(
                             candidates = sentenceCandidates,
                             comments = emptyList(),
                             inputText = sentenceCode,
-                            preeditText = sentenceShownCode(
-                                owner,
-                                sentenceCode,
-                                sentenceConfirmed.joinToString("") { it.code },
-                                state.inputProfile,
-                                state.isAsciiMode,
-                                keyboardContext,
+                            preeditText = sentencePreviewPreedit(
+                                owner = owner,
+                                basePreedit = baseShownPreedit,
+                                replacementDisplay = replacementShown,
+                                unchanged = sentenceConfirmed.isEmpty() && sentenceCode == owner.originalCode,
                             ),
                             hasMore = sentenceWordIndices.isNotEmpty(),
                         )
@@ -2636,6 +2697,7 @@ fun KeyboardView(
                 LocalEnglishCorrectionDiffs provides if (holdEnglishUpdate) barHoldCache.previousEnglishDiffs else englishCorrectionDiffs,
                 LocalPreeditLineCorrections provides allCorrectionMarks,
                 LocalSentenceSelection provides sentenceDragOwnerState,
+                LocalPreeditSyllableHighlight provides preeditSyllableHighlightState,
                 LocalSentenceCandidateHighlight provides (sentenceEdit?.let { owner ->
                     val replacement = sentenceReplacement(owner)
                     SentenceCandidateHighlight(owner.sentence(replacement), owner.start, owner.start + replacement.length)
@@ -2995,6 +3057,7 @@ fun KeyboardView(
                     onEditQuickActions = startInlineEditing,
                     onShowMoreCandidates = {
                         toolbarFeedback()
+                        exitPreeditEditor()
                         candidatePageOpening++
                         viewModel.setCandidatePageExpanded(true)
                         // 拉取跨页全量候选（展开页数据源，含首次展开）
@@ -3078,7 +3141,7 @@ fun KeyboardView(
                     else callbacks.onRequestPinyinSyllables?.invoke(syllableRevision) { choices ->
                         if (request == syllableRequest && candidateState.value.engineRevision == syllableRevision &&
                             (choices != null || !candidateState.value.isComposing)) {
-                            syllableChoices = choices
+                            syllableChoices = stabilizeSyllableOrder(syllableChoices, choices)
                         }
                     }
                     try { kotlinx.coroutines.awaitCancellation() }
@@ -3153,6 +3216,45 @@ fun KeyboardView(
                         (cs.candidates.size - visibleBarCandidates.size) > 16 ||
                         (visibleAssociations.size - barAssociationCount) > 16
                 }
+                val hideExpandedPreedit = !inputPreferences.showPreeditPreview &&
+                    !inputPreferences.showPreeditOnExpandedCandidates
+                val computedSyllableHighlight = when {
+                    sentenceEdit != null -> PreeditSyllableHighlight(
+                        sentenceOwner = sentenceEdit!!.takeIf { sentenceConfirmed.isEmpty() && sentenceCode == it.originalCode },
+                        sentenceSubToken = if (sentenceConfirmed.isEmpty() && sentenceCode == sentenceEdit!!.originalCode &&
+                            sentenceOptions.isNotEmpty() && sentenceWordsCode == sentenceCode && sentenceSelected.isNotEmpty()
+                        ) {
+                            sentenceSelected.size to true
+                        } else null,
+                    )
+                    hideExpandedPreedit -> null
+                    isT9Layout && t9Controller.selectionHistory.isNotEmpty() ->
+                        PreeditSyllableHighlight(
+                            syllableTokenIndex = t9Controller.selectionHistory.size - 1,
+                        )
+                    isT9Layout -> null
+                    else -> com.kingzcheung.xime.rime.pinyinSyllableHighlightToken(syllableChoices)?.let {
+                        PreeditSyllableHighlight(syllableTokenIndex = it)
+                    }
+                }
+                SideEffect {
+                    if (preeditSyllableHighlightState.value != computedSyllableHighlight) {
+                        preeditSyllableHighlightState.value = computedSyllableHighlight
+                    }
+                    val owner = sentenceEdit
+                    if (owner != null) {
+                        callbacks.onInputBoxSyllableHighlightChanged?.invoke(null)
+                        callbacks.onSentenceHighlightSubToken?.invoke(owner, computedSyllableHighlight?.sentenceSubToken)
+                    } else {
+                        callbacks.onInputBoxSyllableHighlightChanged?.invoke(computedSyllableHighlight?.syllableTokenIndex)
+                    }
+                }
+                DisposableEffect(Unit) {
+                    onDispose {
+                        preeditSyllableHighlightState.value = null
+                        callbacks.onInputBoxSyllableHighlightChanged?.invoke(null)
+                    }
+                }
                 CandidatePage(
                     state = CandidatePageState(
                         candidates = sentenceEdit?.let {
@@ -3182,7 +3284,11 @@ fun KeyboardView(
                         choosingMergedLetter = syllableChoices?.letterGroup != null,
                         railSelectedPinyinIndex = if (sentenceEdit != null) sentenceOptions.indexOfFirst { it.selected } else railSelectedPinyinIndex,
                         railLockedPinyin = if (sentenceEdit != null) sentenceSelected.lastOrNull()?.pinyin
-                            else if (!isT9Layout) syllableChoices?.lastChosenPinyin else null,
+                            else if (!hideExpandedPreedit) null
+                            else if (!isT9Layout) syllableChoices?.lastChosenPinyin
+                            else t9Controller.selectedOption?.pinyin?.takeIf {
+                                t9Controller.leftPanelState == T9InputController.LeftPanelState.SELECTION
+                            },
                         railAccentColor = visuals.accentColor,
                         enterKeyText = if (sentenceEdit?.let { owner ->
                                 sentenceConfirmed.isEmpty() &&
@@ -3290,7 +3396,7 @@ fun KeyboardView(
                                             updated.inputSessionId == state.inputSessionId &&
                                             updated.schemaId == state.currentSchemaId &&
                                             updated.inputText == candidateState.value.inputText) {
-                                            syllableChoices = updated
+                                            syllableChoices = stabilizeSyllableOrder(syllableChoices, updated)
                                         }
                                     }
                                     if (index == snapshot.selectedIndex && snapshot.chosen > 0 && undo != null) {
@@ -3309,7 +3415,11 @@ fun KeyboardView(
                                     sentenceSelected = sentenceSelected.dropLast(1)
                                     refreshSentenceWords(owner)
                                 }
-                            } else if (!isT9Layout) {
+                            } else if (isT9Layout) {
+                                if (t9Controller.leftPanelState == T9InputController.LeftPanelState.SELECTION) {
+                                    t9Controller.onDeleted {}
+                                }
+                            } else {
                                 val snapshot = syllableChoices
                                 val undo = callbacks.onUndoPinyinSyllable
                                 if (snapshot != null && snapshot.chosen > 0 && undo != null &&
@@ -3319,7 +3429,7 @@ fun KeyboardView(
                                             updated.inputSessionId == state.inputSessionId &&
                                             updated.schemaId == state.currentSchemaId &&
                                             updated.inputText == candidateState.value.inputText) {
-                                            syllableChoices = updated
+                                            syllableChoices = stabilizeSyllableOrder(syllableChoices, updated)
                                         }
                                     }
                                     if (snapshot.selectedIndex >= 0 && snapshot.chosen >= 2) {
@@ -3377,7 +3487,7 @@ fun KeyboardView(
                                             updated.inputSessionId == state.inputSessionId &&
                                             updated.schemaId == state.currentSchemaId &&
                                             updated.inputText == candidateState.value.inputText) {
-                                            syllableChoices = updated
+                                            syllableChoices = stabilizeSyllableOrder(syllableChoices, updated)
                                         }
                                     }
                                 } else {

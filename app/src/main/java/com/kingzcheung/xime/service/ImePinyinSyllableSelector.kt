@@ -50,9 +50,13 @@ internal class ImePinyinSyllableSelector(private val service: XimeInputMethodSer
             withContext(Dispatchers.Main) {
                 if (!isCurrent()) return@withContext
                 if (result != null) {
+                    service.sessionController.updateInputBoxSyllableToken(
+                        com.kingzcheung.xime.rime.pinyinSyllableHighlightToken(next),
+                        refresh = false,
+                    )
                     service.sessionController.updateUIWithResult(
                         result,
-                        updateInputBoxComposition = result.inputText != snapshot.inputText,
+                        updateInputBoxComposition = true,
                     )
                 }
                 if (next != null) reply(next)
@@ -82,7 +86,11 @@ internal class ImePinyinSyllableSelector(private val service: XimeInputMethodSer
                     notConsumed()
                     return@withContext
                 }
-                service.sessionController.updateUIWithResult(result, updateInputBoxComposition = false)
+                service.sessionController.updateInputBoxSyllableToken(
+                    com.kingzcheung.xime.rime.pinyinSyllableHighlightToken(next),
+                    refresh = false,
+                )
+                service.sessionController.updateUIWithResult(result, updateInputBoxComposition = true)
                 if (next != null) reply(next)
             }
         }

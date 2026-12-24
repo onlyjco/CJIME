@@ -38,6 +38,12 @@ data class PinyinSyllableChoices(
             protectedLength == confirmedLength && protectedText == confirmedText
 }
 
+/** Prefix-cumulative syllable token index to highlight in preedit/input box (option A), only after a syllable is selected. */
+internal fun pinyinSyllableHighlightToken(choices: PinyinSyllableChoices?): Int? =
+    choices?.takeIf { it.options.isNotEmpty() && it.letterGroup == null && it.chosen > 0 }?.let { sc ->
+        (sc.chosen - 1).coerceAtLeast(0)
+    }
+
 /** Reject malformed native records instead of exposing a non-actionable reading. */
 internal fun parsePinyinSyllableOptions(records: Array<String>, input: String,
     protectedLength: Int): List<PinyinSyllableOption> = records.mapNotNull { record ->

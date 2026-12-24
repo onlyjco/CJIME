@@ -259,9 +259,7 @@ fun ClipboardSearchBar(
         }
     }
     val errorRanges = remember(inlinePreedit, cs.isComposing, isAsciiMode, cs.correctedCandidates, cs.candidates, cs.candidateFocus, currentSchemaId, liveRime, liveEnglish) {
-        if (inlinePreedit.isEmpty() || liveRime != null || liveEnglish != null || !cs.isComposing || isAsciiMode || cs.correctedCandidates.isEmpty() ||
-            !com.kingzcheung.xime.settings.SettingsPreferences.showCorrectionMarks(context)
-        ) {
+        if (inlinePreedit.isEmpty() || liveRime != null || liveEnglish != null || !cs.isComposing || isAsciiMode || cs.correctedCandidates.isEmpty()) {
             emptyList()
         } else {
             val highlighted = cs.candidates.getOrNull(cs.candidateFocus?.index ?: 0) ?: cs.candidates.firstOrNull()
