@@ -36,6 +36,7 @@
 #include <t9_pinyin_map.h>
 #include <t9_sentence_scorer.h>
 #include "tap_spatial.h"
+#include "proc_profile.h"
 
 namespace cyime {
 namespace {
@@ -324,6 +325,7 @@ class PolicyTranslation : public Translation {
         merged_corrections_(merged_corrections),
         common_english_only_(common_english_only), hide_all_english_(hide_all_english),
         reading_chosen_(reading_chosen), auto_aux_(auto_aux) {
+    rime::proc_profile::ScopedTimer _policy_timer(rime::proc_profile::kPolicy);
     // Bound the work independently of dictionary size. This is native candidate
     // identity-preserving ordering, not a separate UI list with stale indices.
     for (size_t i = 0; i < 64 && !source_->exhausted(); ++i) {
@@ -1513,21 +1515,21 @@ class CandidatePolicy : public Filter {
       completion_leads = [this](const an<Candidate>& word, const an<Candidate>& first) {
         return Likely(word->text(), first->text(), kCompletionMargin, pause_letters_ ? pause_sentence_start_ : false);
       };
-    rime::tap_spatial::TapSpatialTable spatial_table;
-    rime::tap_spatial::NeighborMap spatial_neighbors;
+    const rime::tap_spatial::TapSpatialTable* spatial_table = nullptr;
+    const rime::tap_spatial::NeighborMap* spatial_neighbors = nullptr;
     Prism* spatial_prism = nullptr;
     if (!numeric && whole && engine_ && engine_->context()) {
       const auto raw_spatial = engine_->context()->get_property("_cyime_tap_spatial");
       const auto raw_neighbors = engine_->context()->get_property("cyime_neighbors");
       if (!raw_spatial.empty() && !raw_neighbors.empty()) {
-        auto parsed = rime::tap_spatial::TapSpatialTable::Parse(raw_spatial);
+        const auto& parsed = rime::tap_spatial::TapSpatialTable::ParseCached(raw_spatial);
         if (parsed.MatchesFullInput(input)) {
-          auto nb = rime::tap_spatial::ParseNeighborMap(raw_neighbors);
+          const auto& nb = rime::tap_spatial::ParseNeighborMapCached(raw_neighbors);
           if (!nb.empty()) {
             spatial_prism = SpatialPrism();
             if (spatial_prism) {
-              spatial_table = std::move(parsed);
-              spatial_neighbors = std::move(nb);
+              spatial_table = &parsed;
+              spatial_neighbors = &nb;
             }
           }
         }
@@ -1545,8 +1547,8 @@ class CandidatePolicy : public Filter {
                                   correction_lead_bias_, pause_kinds, pause_likely, letters ? letters->dict() : nullptr,
                                   merged_corrections_, omission_memory ? omission_memory->dict() : nullptr,
                                   completion_leads, mixed_table_ && whole,
-                                  spatial_prism ? &spatial_table : nullptr,
-                                  spatial_prism ? &spatial_neighbors : nullptr,
+                                  spatial_prism ? spatial_table : nullptr,
+                                  spatial_prism ? spatial_neighbors : nullptr,
                                   spatial_prism, spatial_delimiters_, seg_start,
                                   common_english_only, hide_all_english, reading_chosen, auto_aux);
   }

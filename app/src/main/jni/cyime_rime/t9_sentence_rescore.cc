@@ -1,4 +1,5 @@
 #include "t9_sentence_rescore.h"
+#include "proc_profile.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1016,9 +1017,9 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     thread_local uint64_t personal_gen = 0;
     thread_local std::unordered_map<string, uint32_t> personal_counts;
     PersonalZhWordFreq::Instance().SyncSnapshot(ngram, personal_gen, personal_counts);
-    // 26-key real-time tap spatial evidence (Phase 1, stateless): parsed once per query only when active.
-    tap_spatial::TapSpatialTable spatial_table;
-    tap_spatial::NeighborMap spatial_neighbors;
+    // 26-key real-time tap spatial evidence (Phase 1, stateless): thread-local cached parse when active.
+    const tap_spatial::TapSpatialTable* spatial_table = nullptr;
+    const tap_spatial::NeighborMap* spatial_neighbors = nullptr;
     Prism* spatial_prism = nullptr;
     string spatial_delimiters;
     if (!initials && q.enable_correction && q.translator && q.translator->scheme_translator() &&
@@ -1030,12 +1031,12 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         raw_neighbors = g_tap_neighbor_encoded;
       }
       if (!raw_spatial.empty() && !raw_neighbors.empty()) {
-        auto parsed = tap_spatial::TapSpatialTable::Parse(raw_spatial);
+        const auto& parsed = tap_spatial::TapSpatialTable::ParseCached(raw_spatial);
         if (parsed.MatchesSegment(q.start, q.input)) {
-          auto nb = tap_spatial::ParseNeighborMap(raw_neighbors);
+          const auto& nb = tap_spatial::ParseNeighborMapCached(raw_neighbors);
           if (!nb.empty()) {
-            spatial_table = std::move(parsed);
-            spatial_neighbors = std::move(nb);
+            spatial_table = &parsed;
+            spatial_neighbors = &nb;
             spatial_prism = q.translator->dict()->prism().get();
             spatial_delimiters = q.translator->delimiters();
           }
@@ -1043,9 +1044,9 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       }
     }
     auto spatial_cost = [&](Sentence& sentence) -> std::optional<double> {
-      if (!spatial_prism || spatial_table.empty()) return std::nullopt;
+      if (!spatial_prism || !spatial_table || spatial_table->empty() || !spatial_neighbors) return std::nullopt;
       return tap_spatial::ResolveSpatialCost(
-          sentence, spatial_table, spatial_delimiters, spatial_prism, spatial_neighbors);
+          sentence, *spatial_table, spatial_delimiters, spatial_prism, *spatial_neighbors);
     };
     auto word_id = [&](const string& word) {
       auto found = ids.find(word);
@@ -1477,7 +1478,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         if (sc == min_slips) min_items.push_back({value, value, sentence});
         else extra_items.push_back({value, value, sentence});
       }
-      if (min_slips == 1 && spatial_prism && !spatial_table.empty() && min_items.size() >= 2) {
+      if (min_slips == 1 && spatial_prism && spatial_table && !spatial_table->empty() && min_items.size() >= 2) {
         std::stable_sort(min_items.begin(), min_items.end(),
                          [](const ScoredCorr& a, const ScoredCorr& b) { return a.base_score > b.base_score; });
         vector<double> prefix_costs;
@@ -2030,7 +2031,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         std::stable_sort(eligible.begin(), eligible.end(),
                          [](const Eligible& a, const Eligible& b) { return a.value > b.value; });
         an<Sentence> fixed = eligible.front().sentence;
-        if (eligible.front().slips == 1 && spatial_prism && !spatial_table.empty()) {
+        if (eligible.front().slips == 1 && spatial_prism && spatial_table && !spatial_table->empty()) {
           vector<Eligible> single_slip;
           for (const auto& item : eligible) {
             if (item.slips == 1) single_slip.push_back(item);
@@ -2070,7 +2071,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         std::stable_sort(eligible.begin(), eligible.end(),
                          [](const Eligible& a, const Eligible& b) { return a.value > b.value; });
         an<Sentence> tail = eligible.front().sentence;
-        if (eligible.front().slips == 1 && spatial_prism && !spatial_table.empty()) {
+        if (eligible.front().slips == 1 && spatial_prism && spatial_table && !spatial_table->empty()) {
           vector<Eligible> single_slip;
           for (const auto& item : eligible) {
             if (item.slips == 1) single_slip.push_back(item);
@@ -2138,7 +2139,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         std::stable_sort(eligible.begin(), eligible.end(),
                          [](const Eligible& a, const Eligible& b) { return a.value > b.value; });
         an<Sentence> fixed = eligible.front().sentence;
-        if (eligible.front().slips == 1 && spatial_prism && !spatial_table.empty()) {
+        if (eligible.front().slips == 1 && spatial_prism && spatial_table && !spatial_table->empty()) {
           vector<Eligible> single_slip;
           for (const auto& item : eligible) {
             if (item.slips == 1) single_slip.push_back(item);
@@ -2255,6 +2256,27 @@ void T9PreferMergedTailWord(const T9ScriptQuery& q, const T9NgramModel* ngram, d
   first->set_quality(sentence->quality());
   sentences->push_front(first);
 }
+
+namespace proc_profile {
+
+namespace {
+std::atomic<bool> g_enabled{false};
+thread_local uint64_t t_slots[kCount] = {};
+}  // namespace
+
+bool Enabled() { return g_enabled.load(std::memory_order_relaxed); }
+void SetEnabled(bool enabled) { g_enabled.store(enabled, std::memory_order_relaxed); }
+void Reset() {
+  for (int i = 0; i < kCount; ++i) t_slots[i] = 0;
+}
+void Add(Slot slot, uint64_t micros) {
+  if (slot >= 0 && slot < kCount) t_slots[slot] += micros;
+}
+void Snapshot(uint64_t out[kCount]) {
+  for (int i = 0; i < kCount; ++i) out[i] = t_slots[i];
+}
+
+}  // namespace proc_profile
 
 void T9SetPersonalWordFreqDir(const string& dir) {
   PersonalZhWordFreq::Instance().SetDir(dir);

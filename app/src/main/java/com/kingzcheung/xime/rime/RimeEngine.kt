@@ -1710,7 +1710,16 @@ class RimeEngine {
     private external fun nativeIsMaintaining(): Boolean
     private external fun nativePrefetchFile(path: String): Long
     private external fun nativeResidentFraction(path: String, stride: Int): Float
+    fun setProcProfileEnabled(enabled: Boolean) {
+        if (isInitialized) nativeSetProcProfileEnabled(enabled)
+    }
+
+    /** 仅在调用方刚完成 processQueuedKeyAndGetResult 的同一后台线程上无锁读取。 */
+    fun getLastProcBreakdown(): LongArray? = if (isInitialized) nativeGetLastProcBreakdown() else null
+
     private external fun nativeReleaseT9ModelPages()
+    private external fun nativeSetProcProfileEnabled(enabled: Boolean)
+    private external fun nativeGetLastProcBreakdown(): LongArray?
     private external fun nativeClearT9ModelCache()
     private external fun nativeGetCurrentSchema(): String?
     private external fun nativeProcessKey(keycode: Int, mask: Int): Boolean

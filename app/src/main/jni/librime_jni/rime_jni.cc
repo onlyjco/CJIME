@@ -30,6 +30,7 @@
 #include "t9_suppression.h"
 #include "t9_sentence_scorer.h"
 #include "t9_ngram_model.h"
+#include "proc_profile.h"
 #include <jni.h>
 namespace rime {
 // cyime_rime/t9_cylm_sentence.h (in rime-static; that header needs cylm.h, not on this target's include path).
@@ -290,6 +291,7 @@ public:
             readCurrentState(result);
             return result;
         }
+        rime::proc_profile::Reset();
         result.processed = rime->process_key(session_id_, keycode, mask);
         readCurrentState(result);
         return result;
@@ -350,6 +352,7 @@ public:
     }
 
     void readCurrentState(ProcessResult& result) {
+        rime::proc_profile::ScopedTimer _rd_timer(rime::proc_profile::kReadState);
         RIME_STRUCT(RimeCommit, commit);
         if (rime->get_commit(session_id_, &commit)) {
             result.committedText = commit.text ? commit.text : "";
@@ -387,7 +390,10 @@ public:
                     comment ? comment : ""
                 ));
             }
-            result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            {
+                rime::proc_profile::ScopedTimer _lr_timer(rime::proc_profile::kLearned);
+                result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            }
             fillCorrectionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates,
                                 &result.corrections, &result.compactCorrections);
             if (!continuationPrefix.empty() && !result.corrections.empty()) {
@@ -1937,7 +1943,10 @@ public:
                     comment ? comment : ""
                 ));
             }
-            result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            {
+                rime::proc_profile::ScopedTimer _lr_timer(rime::proc_profile::kLearned);
+                result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            }
             fillCorrectionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates,
                                 &result.corrections, &result.compactCorrections);
             if (!continuationPrefix.empty() && !result.corrections.empty()) {
@@ -3416,6 +3425,33 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeReleaseT9ModelPages(
     (void)env;
     (void)thiz;
     T9NgramModel::ReleaseResidentPages();
+}
+
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetProcProfileEnabled(
+    JNIEnv* env,
+    jobject thiz,
+    jboolean enabled
+) {
+    (void)env;
+    (void)thiz;
+    rime::proc_profile::SetEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetLastProcBreakdown(
+    JNIEnv* env,
+    jobject thiz
+) {
+    (void)thiz;
+    uint64_t slots[rime::proc_profile::kCount] = {};
+    rime::proc_profile::Snapshot(slots);
+    jlongArray arr = env->NewLongArray(rime::proc_profile::kCount);
+    if (!arr) return nullptr;
+    jlong values[rime::proc_profile::kCount];
+    for (int i = 0; i < rime::proc_profile::kCount; ++i) values[i] = static_cast<jlong>(slots[i]);
+    env->SetLongArrayRegion(arr, 0, rime::proc_profile::kCount, values);
+    return arr;
 }
 
 // 词组模型在运行期间安装、替换或删除时清掉进程内路径与句柄缓存，下次按键立即重新打开 t9_ngram.lm。

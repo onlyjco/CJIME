@@ -63,6 +63,19 @@ inline NeighborMap ParseNeighborMap(const std::string& encoded) {
   return result;
 }
 
+// Reuses the last parsed NeighborMap on the calling thread (zero copy/parse while unchanged).
+inline const NeighborMap& ParseNeighborMapCached(const std::string& encoded) {
+  thread_local bool initialized = false;
+  thread_local std::string last_encoded;
+  thread_local NeighborMap last_parsed;
+  if (!initialized || last_encoded != encoded) {
+    last_encoded = encoded;
+    last_parsed = ParseNeighborMap(encoded);
+    initialized = true;
+  }
+  return last_parsed;
+}
+
 struct TapSpatialTable {
   std::string raw_input;
   // abs_pos -> (neighbor_char -> cost in [0.00, 1.00])
@@ -152,6 +165,19 @@ struct TapSpatialTable {
       table.raw_input = std::move(raw);
     }
     return table;
+  }
+
+  // Reuses the last parsed TapSpatialTable on the calling thread (zero copy/parse while unchanged).
+  static const TapSpatialTable& ParseCached(const std::string& encoded) {
+    thread_local bool initialized = false;
+    thread_local std::string last_encoded;
+    thread_local TapSpatialTable last_parsed;
+    if (!initialized || last_encoded != encoded) {
+      last_encoded = encoded;
+      last_parsed = Parse(encoded);
+      initialized = true;
+    }
+    return last_parsed;
   }
 };
 

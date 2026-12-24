@@ -41,6 +41,7 @@ internal object KeyLatencyProbe {
         var leftCtxHit = -1
         var optsNanos = -1L
         var procOnlyNanos = -1L
+        var procBreakdown: LongArray? = null
         // 后台阶段在输入线程上的 CPU 时间和缺页：墙钟远大于 CPU、且有主缺页，说明在等内存换页而不是在算。
         var cpuStart = 0L
         var faultStart = LongArray(2)
@@ -71,6 +72,7 @@ internal object KeyLatencyProbe {
         if (on == enabled && target === window) return
         detach()
         enabled = on
+        runCatching { com.kingzcheung.xime.rime.RimeEngine.getInstance().setProcProfileEnabled(on) }
         if (!on || target == null) return
         val thread = handlerThread ?: HandlerThread("latency-probe").also { it.start(); handlerThread = it }
         runCatching {
@@ -170,7 +172,13 @@ internal object KeyLatencyProbe {
 
     fun recordProcOnly(nanos: Long) {
         if (!enabled) return
-        synchronized(lock) { probes.lastOrNull { it.phase == STARTED || it.phase == POSTED }?.procOnlyNanos = nanos }
+        val breakdown = runCatching { com.kingzcheung.xime.rime.RimeEngine.getInstance().getLastProcBreakdown() }.getOrNull()
+        synchronized(lock) {
+            probes.lastOrNull { it.phase == STARTED || it.phase == POSTED }?.let {
+                it.procOnlyNanos = nanos
+                it.procBreakdown = breakdown
+            }
+        }
     }
 
     /** 后台把结果投给主线程；同一按键多次投递取最后一次。 */
@@ -229,6 +237,10 @@ internal object KeyLatencyProbe {
                 t[7] = vsync
                 fun us(nanos: Long) = nanos / 1_000
                 val frameStart = maxOf(t[7], t[4])
+                val pb = probe.procBreakdown
+                val pbText = if (pb != null && pb.size >= 8) {
+                    "p_bg=${pb[0]} p_p0=${pb[1]} p_pg=${pb[2]} p_po=${pb[3]} p_rs=${pb[4]} p_pl=${pb[5]} p_rd=${pb[6]} p_lr=${pb[7]} "
+                } else ""
                 lines += "layout=${probe.layout} len=${probe.length} inflight=${probe.inflight} " +
                     "trigger=${if (probe.touchUp) "up" else "down"} at=${probe.touchEvent / 1_000_000} " +
                     "hold=${us(probe.touchEvent - probe.touchDown)} dispatch=${us(probe.touchReceived - probe.touchEvent)} " +
@@ -238,7 +250,7 @@ internal object KeyLatencyProbe {
                     "assoc=${if (probe.assocWeNanos < 0) -1 else us(probe.assocWeNanos)} " +
                     "lctx=${if (probe.leftCtxWeNanos < 0) -1 else us(probe.leftCtxWeNanos)} lctxhit=${probe.leftCtxHit} " +
                     "opts=${if (probe.optsNanos < 0) -1 else us(probe.optsNanos)} " +
-                    "proc=${if (probe.procOnlyNanos < 0) -1 else us(probe.procOnlyNanos)} qown=${probe.queueOwner} " +
+                    "proc=${if (probe.procOnlyNanos < 0) -1 else us(probe.procOnlyNanos)} ${pbText}qown=${probe.queueOwner} " +
                     "minflt=${probe.minorFaults} majflt=${probe.majorFaults} " +
                     "handoff=${us(t[3] - t[2])} apply=${us(t[4] - t[3])} " +
                     "vsyncwait=${us(frameStart - t[4])} recompose=${us(t[5] - frameStart)} " +
