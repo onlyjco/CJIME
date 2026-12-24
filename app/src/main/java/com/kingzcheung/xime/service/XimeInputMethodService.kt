@@ -1049,8 +1049,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     /** 悬浮卡片外四角角标把手（亮着时）：露在卡片外的部分也要能按到。 */
     private var floatingCornerHandleBounds: List<android.graphics.Rect> = emptyList()
     private var fixedCardBounds: android.graphics.Rect? = null
-    /** 固定模式下为上边沿超界贴纸在容器顶部预留的透明高度（dp），不计入宿主避让与触摸区域。 */
+    /** 固定模式下为上边沿超界贴纸及主窗口顶部透明编码带预留的顶部高度（dp），不计入宿主避让与默认触摸区域。 */
     private var activeStickerOverhangDp: Int = 0
+    /** 主窗口内绘制编码区 / 编辑条的状态与触摸区，消除 Popup 冷开动画及 1↔2 行缩放弹跳。 */
+    private val dockedPreeditOverlayHost = com.kingzcheung.xime.ui.keyboard.DockedPreeditBandState().also {
+        it.onTouchBoundsChanged = {
+            if (::keyboardContainer.isInitialized) keyboardContainer.requestLayout()
+        }
+    }
     /** 屏幕键盘时输入框在屏幕上的范围：弹键盘时向输入框要一次，不常驻监听。窄固定键盘据此判断有没有盖住输入框。 */
     private var softEditorBoundsOnScreen: HardwareCursorAnchor? = null
     private var keyboardGlassCard: android.graphics.Rect? = null
@@ -3198,11 +3204,63 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val rawStickerOverhangDp = if (state.showKeyboardResize || state.isCompact || state.voiceCollapsed || handwritingExpanded || settingsPreviewEditor) 0
                     else liveCustomStyle.requiredStickerTopOverhangDp()
                 val dockedStickerOverhangDp = if (state.isFloatingMode) 0 else rawStickerOverhangDp
+                val preeditLand = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                var preeditFloatingOffsetYDp by remember(preeditLand) {
+                    mutableFloatStateOf(
+                        com.kingzcheung.xime.settings.SettingsPreferences.preeditFloatingOffset(
+                            this@XimeInputMethodService, preeditLand,
+                        ).second,
+                    )
+                }
+                androidx.compose.runtime.DisposableEffect(preeditLand) {
+                    val prefs = com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(this@XimeInputMethodService)
+                    val yKey = if (preeditLand) com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_OFFSET_Y_LANDSCAPE
+                        else com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_OFFSET_Y_PORTRAIT
+                    val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                        if (key == null || key == yKey) {
+                            preeditFloatingOffsetYDp = com.kingzcheung.xime.settings.SettingsPreferences.preeditFloatingOffset(
+                                this@XimeInputMethodService, preeditLand,
+                            ).second
+                        }
+                    }
+                    prefs.registerOnSharedPreferenceChangeListener(listener)
+                    onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+                }
+                val liveCandidateTextSizeSp = com.kingzcheung.xime.ui.keyboard.rememberCandidateTextSize().toFloat()
+                val preeditTopBandDp = if (state.isFloatingMode || state.showKeyboardResize || state.isCompact ||
+                    state.voiceCollapsed || handwritingExpanded || settingsPreviewEditor
+                ) 0 else {
+                    val barScale = com.kingzcheung.xime.ui.keyboard.candidateBarScale(
+                        (state.fixedWidthDp.takeIf { it > 0 } ?: inputWindowWidthDp).toFloat(),
+                        state.keyboardHeightDp.toFloat(),
+                    )
+                    val customPreeditStyle = if (keyboardPrefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE) {
+                        liveCustomStyle.activeFloatingPreedit()
+                    } else {
+                        liveCustomStyle.activeDockedPreedit()
+                    }
+                    val extraDragTopDp = if (keyboardPrefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE) {
+                        dockedPreeditOverlayHost.dragExtraTopDp.intValue
+                    } else 0
+                    com.kingzcheung.xime.ui.keyboard.requiredPreeditTopBandDp(
+                        showCodeInCandidateBar = keyboardPrefs.showCodeInCandidateBar,
+                        showExpandedCandidatePreedit = keyboardPrefs.showExpandedCandidatePreedit,
+                        preeditStyle = keyboardPrefs.preeditStyle,
+                        candidateTextSizeSp = liveCandidateTextSizeSp,
+                        customStyle = customPreeditStyle,
+                        customTypoScale = liveCustomStyle.activeTypography().preeditTextScale,
+                        floatingOffsetYDp = preeditFloatingOffsetYDp,
+                        candidateBarScale = barScale,
+                        extraDragTopDp = extraDragTopDp,
+                    )
+                }
+                val maxTopBandDp = (effectiveScreenH - contentHeight - contentBottomPaddingDp - activeBottomDp).coerceAtLeast(0)
+                val dockedTopBandDp = maxOf(dockedStickerOverhangDp, preeditTopBandDp).coerceAtMost(maxTopBandDp)
                 if (clipboardExpansion != null) {
                     val actualHostCardHeightDp = if (state.isFloatingMode || state.showKeyboardResize || state.isCompact || handwritingExpanded) {
                         clipboardExpansion.settledOrExpandedHeight.toFloat()
                     } else {
-                        (maxHeight.value - dockedStickerOverhangDp - contentBottomPaddingDp - activeBottomDp - overlayPanelExtra - floatingDragBarHeight)
+                        (maxHeight.value - dockedTopBandDp - contentBottomPaddingDp - activeBottomDp - overlayPanelExtra - floatingDragBarHeight)
                             .coerceAtLeast(clipboardExpansion.collapsedHeight.toFloat())
                     }
                     clipboardExpansion.measuredHostHeightDp = actualHostCardHeightDp
@@ -3262,10 +3320,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     ) {
                         // Sync FrameLayout height with Compose content height
                         val totalDp = if (handwritingExpanded || state.showKeyboardResize || state.isCompact || state.voiceCollapsed || state.isFloatingMode || activeFloatingVoicePad) effectiveScreenH
-                            else dockedStickerOverhangDp + contentHeight + contentBottomPaddingDp + activeBottomDp
+                            else dockedTopBandDp + contentHeight + contentBottomPaddingDp + activeBottomDp
                         SideEffect {
-                            if (activeStickerOverhangDp != dockedStickerOverhangDp) {
-                                activeStickerOverhangDp = dockedStickerOverhangDp
+                            if (activeStickerOverhangDp != dockedTopBandDp) {
+                                activeStickerOverhangDp = dockedTopBandDp
                                 if (::keyboardContainer.isInitialized) keyboardContainer.requestLayout()
                             }
                             val editingPreview = settingsPreviewPanel == KeyboardPanelLaunch.Panel.RESIZE && state.showKeyboardResize
@@ -3689,7 +3747,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             } else {
                                 Modifier
                                     .fillMaxWidth()
-                                    .height((dockedStickerOverhangDp + floatingCardContentHeight + contentBottomPaddingDp + overlayPanelExtra).dp)
+                                    .height((dockedTopBandDp + floatingCardContentHeight + contentBottomPaddingDp + overlayPanelExtra).dp)
                                     .align(androidx.compose.ui.Alignment.BottomCenter)
                                     .then(if (state.isFloatingMode) Modifier else Modifier.offset(y = (-activeBottomDp).dp))
                             }
@@ -3962,7 +4020,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                            }
                             } else null
                             androidx.compose.runtime.CompositionLocalProvider(
-                                com.kingzcheung.xime.ui.keyboard.LocalSplitKeyboardGap provides splitKeyboardGap) {
+                                com.kingzcheung.xime.ui.keyboard.LocalSplitKeyboardGap provides splitKeyboardGap,
+                                com.kingzcheung.xime.ui.keyboard.LocalDockedPreeditBand provides (if (settingsPreviewEditor) null else dockedPreeditOverlayHost)) {
                             val sampleLayout = if (settingsPreviewEditor) remember(settingsExample, kbState.currentSchemaId, kbState.inputProfile) {
                                 settingsExample.sampleLayout(kbState.inputProfile, kbState.currentSchemaId)
                             } else null
@@ -3970,7 +4029,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                 previewLetterLayout = sampleLayout != null,
                                 inSettingsPreview = settingsPreviewEditor,
                                 windowShown = backgroundMotionWindowShown.value,
-                                topOverhangDp = rawStickerOverhangDp,
+                                topOverhangDp = if (state.isFloatingMode) rawStickerOverhangDp else dockedTopBandDp,
                                 sharedBottomLiftSliderState = sharedBottomLiftSliderState,
                                 systemBottomInsetDp = if (!state.isFloatingMode && !activeFloatingVoicePad && !handwritingExpanded) activeBottomDp else 0,
                                 hardwareKeyboardConnected = hasHardwareKeyboard,
@@ -4209,11 +4268,40 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 按偏好高度预设首帧真实几何，之后仍由 SideEffect 统一维护。
                 val density = resources.displayMetrics.density
                 val activeBottomDp = keyboardBottomSpaceDp(state)
-                val initialOverhangDp = if (settingsPreviewEditor) 0
-                    else com.kingzcheung.xime.settings.KeyCustomStyleStore.load(this).requiredStickerTopOverhangDp()
-                activeStickerOverhangDp = initialOverhangDp
+                val initialStyle = if (settingsPreviewEditor) null
+                    else com.kingzcheung.xime.settings.KeyCustomStyleStore.load(this)
+                val initialStickerOverhangDp = initialStyle?.requiredStickerTopOverhangDp() ?: 0
                 val displayHeight = resolveKeyboardSize(resources.configuration.screenWidthDp,
                     resources.configuration.screenHeightDp, state.keyboardBottomPaddingDp + activeBottomDp, state).height
+                val initialPreeditBandDp = if (settingsPreviewEditor || state.isFloatingMode || state.showKeyboardResize || state.isCompact || state.voiceCollapsed || initialStyle == null) 0 else {
+                    val showPreview = SettingsPreferences.showPreeditPreview(this)
+                    val inCandidateBar = showPreview && TerminalEditor.inputTextLocation(showPreview) {
+                        SettingsPreferences.getInputTextLocation(this)
+                    } == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR
+                    val expandedPreedit = !showPreview && SettingsPreferences.showPreeditOnExpandedCandidates(this)
+                    val pStyle = SettingsPreferences.preeditStyle(this)
+                    val isLand = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                    val offsetY = SettingsPreferences.preeditFloatingOffset(this, isLand).second
+                    val barScale = com.kingzcheung.xime.ui.keyboard.candidateBarScale(
+                        (state.fixedWidthDp.takeIf { it > 0 } ?: resources.configuration.screenWidthDp).toFloat(),
+                        state.keyboardHeightDp.toFloat(),
+                    )
+                    val customPreeditStyle = if (pStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE) initialStyle.activeFloatingPreedit()
+                        else initialStyle.activeDockedPreedit()
+                    com.kingzcheung.xime.ui.keyboard.requiredPreeditTopBandDp(
+                        showCodeInCandidateBar = inCandidateBar,
+                        showExpandedCandidatePreedit = expandedPreedit,
+                        preeditStyle = pStyle,
+                        candidateTextSizeSp = SettingsPreferences.getCandidateTextSize(this).toFloat(),
+                        customStyle = customPreeditStyle,
+                        customTypoScale = initialStyle.activeTypography().preeditTextScale,
+                        floatingOffsetYDp = offsetY,
+                        candidateBarScale = barScale,
+                    )
+                }
+                val initialMaxBandDp = (resources.configuration.screenHeightDp - displayHeight - state.keyboardBottomPaddingDp - activeBottomDp).coerceAtLeast(0)
+                val initialOverhangDp = maxOf(initialStickerOverhangDp, initialPreeditBandDp).coerceAtMost(initialMaxBandDp)
+                activeStickerOverhangDp = initialOverhangDp
                 view.updateLayoutParams<android.widget.FrameLayout.LayoutParams> {
                     height = ((initialOverhangDp + displayHeight + state.keyboardBottomPaddingDp + activeBottomDp) * density).toInt()
                 }
@@ -4459,6 +4547,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (!uiState.value.isFloatingMode) floatingDragging = false
         floatingCardBounds = null
         fixedCardBounds = null
+        dockedPreeditOverlayHost.clear()
         clearHardwareSurfaceBounds()
         currentResolvedKeyboardSize = null
         currentFloatingCardHeightDp = 0
@@ -7758,8 +7847,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     touchableRegion.op(it.left.roundToInt(), it.top.roundToInt(),
                         it.right.roundToInt(), it.bottom.roundToInt(), android.graphics.Region.Op.DIFFERENCE)
                 }
-                // 锁定按钮和亮着的四角把手各自收触摸，中间的空白仍交给底下的应用。
+                // 锁定按钮、亮着的四角把手以及主窗口编码条各自收触摸，中间的空白仍交给底下的应用。
                 floatingCornerHandleBounds.forEach { touchableRegion.op(it, android.graphics.Region.Op.UNION) }
+                dockedPreeditOverlayHost.touchBounds?.let { touchableRegion.op(it, android.graphics.Region.Op.UNION) }
             }
         } else {
             // 非浮动模式：窗口全屏，容器物理高度 = Compose 内容总高（含底部留白），
@@ -7797,7 +7887,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // Transparent side gutters and top sticker overhang band must not swallow touches to the host app.
                 val splitHole = card?.let { splitKeyboardGap.hole(it.bottom.toFloat()) }
                 val containerBottom = loc[1] + keyboardContainer.height
-                if (overhangPx > 0 || (card != null && (card.width() < keyboardContainer.width || splitHole != null))) {
+                val preeditTouch = dockedPreeditOverlayHost.touchBounds
+                if (overhangPx > 0 || preeditTouch != null || (card != null && (card.width() < keyboardContainer.width || splitHole != null))) {
                     // 透明和触摸范围不改变固定键盘的避让高度。宿主底部操作栏也必须
                     // 避让整张卡片（包含工具栏/候选栏），不能仅依赖编辑框的自动平移。
                     outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
@@ -7811,7 +7902,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             wholeWidth,
                         )
                     }
-                    // 「填满留空处」或满宽卡片时整宽收触摸；否则按卡片左右收触摸；顶部统一从 keyboardTopPx 开始，超界贴纸带完全穿透。
+                    // 「填满留空处」或满宽卡片时整宽收触摸；否则按卡片左右收触摸；顶部统一从 keyboardTopPx 开始，超界贴纸带与编码带空白完全穿透。
                     if (wholeWidth) {
                         outInsets.touchableRegion.set(loc[0], keyboardTopPx, loc[0] + keyboardContainer.width, touchBottom)
                     } else {
@@ -7822,6 +7913,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         outInsets.touchableRegion.op(it.left.roundToInt(), it.top.roundToInt(),
                             it.right.roundToInt(), it.bottom.roundToInt(), android.graphics.Region.Op.DIFFERENCE)
                     }
+                    preeditTouch?.let { outInsets.touchableRegion.op(it, android.graphics.Region.Op.UNION) }
                 } else {
                     outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
                 }

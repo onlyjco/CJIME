@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.magnifier
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -107,7 +108,7 @@ internal class PreeditTapPoint {
     }
 }
 
-/** 由外层 [PreeditLabel] 传给内嵌编辑态的几何与字形样式，保证进入/退出编辑不跳字号、行高、底色或模糊边距。 */
+/** 由外层 [PreeditLabel] 传给内嵌编辑态的几何、字形与纠错状态，保证进入/退出编辑不跳尺寸并保持标红。 */
 data class PreeditEditorHostStyle(
     val fontSize: TextUnit,
     val lineHeight: TextUnit,
@@ -116,10 +117,13 @@ data class PreeditEditorHostStyle(
     val maxLines: Int,
     val closeButtonSize: Dp,
     val closeIconSize: Dp,
+    val correctedText: String = "",
+    val correctionFullScheme: com.kingzcheung.xime.settings.DoublePinyinScheme? = null,
+    val barScale: Float = 1f,
 )
 
 /**
- * 拼音编辑条内容本体：浮在应用上时直接放进拼音气泡同一个 Popup 里切换，不拆窗、不重建模糊、无展开动画、无涟漪闪白；
+ * 拼音编辑条内容本体：浮在应用上时直接放进 IME 顶带或气泡容器内切换，不拆窗、不闪白、无展开动画、无涟漪；
  * 当 [externalSurface] 为 true 时由外层 [PreeditLabel] 统一承载底色、边框、圆角与留白，实现点开/关闭零视觉跳变。
  */
 @Composable
@@ -142,6 +146,9 @@ internal fun PreeditEditorContent(
     externalSurface: Boolean = false,
     closeButtonSize: Dp = 32.dp,
     closeIconSize: Dp = 24.dp,
+    correctedText: String = "",
+    correctionFullScheme: com.kingzcheung.xime.settings.DoublePinyinScheme? = null,
+    barScale: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     if (LocalOnBackPressedDispatcherOwner.current != null) BackHandler(onBack = onClose)
@@ -207,6 +214,13 @@ internal fun PreeditEditorContent(
     var touchCoordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     var textCoordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     var closeCoordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var magnifierPosition by remember(code) { mutableStateOf(Offset.Unspecified) }
+    val safeBarScale = barScale.coerceAtLeast(0.5f)
+    val annotatedCode = remember(code, correctedText, correctionFullScheme) {
+        if (correctedText.isEmpty()) AnnotatedString(code)
+        // 编辑态显示的是双拼原码（doublePinyinEditReading 已还原），开启「双拼编码显示全拼」时须按原码对齐。
+        else preeditErrorAnnotatedString(code, correctedText, correctionFullScheme, doublePinyinRawKeys = correctionFullScheme != null)
+    }
     fun isPointInClose(point: Offset): Boolean {
         val outer = touchCoordinates?.takeIf { it.isAttached } ?: return false
         val close = closeCoordinates?.takeIf { it.isAttached } ?: return false
@@ -238,14 +252,27 @@ internal fun PreeditEditorContent(
         .pointerInput(code) {
             var draggingClose = false
             detectDragGestures(
-                onDragStart = { start -> draggingClose = isPointInClose(start) },
-                onDragEnd = { draggingClose = false },
-                onDragCancel = { draggingClose = false },
+                onDragStart = { start ->
+                    draggingClose = isPointInClose(start)
+                    if (!draggingClose) {
+                        layout?.let { magnifierPosition = mapPointToText(start, it) }
+                    }
+                },
+                onDragEnd = {
+                    draggingClose = false
+                    magnifierPosition = Offset.Unspecified
+                },
+                onDragCancel = {
+                    draggingClose = false
+                    magnifierPosition = Offset.Unspecified
+                },
             ) { change, _ ->
                 if (draggingClose) return@detectDragGestures
                 change.consume()
                 layout?.let {
-                    currentCaret(displayOffsetToRaw(it.getOffsetForPosition(mapPointToText(change.position, it))))
+                    val textPoint = mapPointToText(change.position, it)
+                    magnifierPosition = textPoint
+                    currentCaret(displayOffsetToRaw(it.getOffsetForPosition(textPoint)))
                 }
             }
         }
@@ -281,11 +308,18 @@ internal fun PreeditEditorContent(
             }
             Box(textBoxModifier.testTag("preedit-editor-surface"),
                 contentAlignment = Alignment.CenterStart) {
-                Text(code, color = codeColor, fontSize = textSize, lineHeight = lineHeight,
+                Text(annotatedCode, color = codeColor, fontSize = textSize, lineHeight = lineHeight,
                     maxLines = if (isMultiLine) Int.MAX_VALUE else 1, softWrap = isMultiLine, style = textStyle,
                     onTextLayout = { layout = it }, modifier = (if (externalSurface) Modifier else Modifier.fillMaxWidth())
                         .then(textScrollModifier)
                         .onGloballyPositioned { textCoordinates = it }
+                        .magnifier(
+                            sourceCenter = { magnifierPosition },
+                            magnifierCenter = {
+                                if (magnifierPosition == Offset.Unspecified) Offset.Unspecified
+                                else Offset(magnifierPosition.x, magnifierPosition.y - 38.dp.toPx() / safeBarScale)
+                            },
+                        )
                         .testTag("preedit-editor-code")
                         .semantics {
                             editableText = AnnotatedString(session.text)

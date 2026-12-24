@@ -2388,13 +2388,6 @@ fun KeyboardView(
             }
 
             val editFrame = preeditFrame.takeIf { preeditEditorAllowed && preeditEditSession != null }
-            val drawPreeditEditor: (@Composable () -> Unit)? = if (editFrame == null) null else ({
-                PreeditEditorBar(editFrame, visuals.neutralInputBgColor, visuals.candidateTextColor, visuals.candidateAccentColor,
-                    onClose = { exitPreeditEditor() },
-                    onCaret = { editPreedit(caret = it) },
-                    onReplace = { editPreedit(text = it) },
-                    preedit = candidateState.value.preeditText, inline = true)
-            })
             val drawFloatingPreeditEditor: (@Composable (PreeditEditorHostStyle) -> Unit)? =
                 if (editFrame == null) null else ({ hostStyle ->
                     PreeditEditorContent(editFrame, visuals.neutralInputBgColor, hostStyle.textColor, visuals.candidateAccentColor,
@@ -2408,7 +2401,10 @@ fun KeyboardView(
                         maxLines = hostStyle.maxLines,
                         externalSurface = true,
                         closeButtonSize = hostStyle.closeButtonSize,
-                        closeIconSize = hostStyle.closeIconSize)
+                        closeIconSize = hostStyle.closeIconSize,
+                        correctedText = hostStyle.correctedText,
+                        correctionFullScheme = hostStyle.correctionFullScheme,
+                        barScale = hostStyle.barScale)
                 })
 
             // 候选栏与展开页共用：展开页从同一版本中实际显示的候选之后接着排。
@@ -3019,7 +3015,6 @@ fun KeyboardView(
                 ),
                 inlineSuggestions = if (barPage is KeyboardPage.Overlay) emptyList<Any>() else inlineSuggestions,
                 showPreeditPreview = preeditEditSession == null,
-                inlinePreeditEditor = drawPreeditEditor,
                 floatingPreeditEditor = drawFloatingPreeditEditor,
                 onEditPreedit = if (liveGlide == null && englishGlide == null && glideCandidatePreview.value.isEmpty() && !state.isAsciiMode && !isHandwritingPage &&
                     !state.isRadicalLookupMode &&
@@ -3921,6 +3916,8 @@ fun KeyboardView(
             onHideKeyboard = callbacks.onHideKeyboard,
             modifier = Modifier.matchParentSize(),
         )
+
+        DockedPreeditBandOverlay(modifier = Modifier.matchParentSize().zIndex(25f))
 
         // 长按候选忘掉学习记录：键盘视图内确认覆盖层（同窗口不夺焦点，
         // 避免焦点型弹窗导致 IME 被系统收起）；确认后按来源分发——

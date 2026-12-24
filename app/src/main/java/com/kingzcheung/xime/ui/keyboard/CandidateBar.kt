@@ -345,8 +345,7 @@ fun CandidateBar(
     onEditPreedit: ((Int?) -> Unit)? = null,
     showPreeditPreview: Boolean = true,
     showNumberLabels: Boolean = false,
-    inlinePreeditEditor: (@Composable () -> Unit)? = null,
-    /** 浮在应用上的拼音编辑条：复用拼音气泡同一个 Popup、模糊窗口与外层样式，不拆窗、不闪白、不跳尺寸。 */
+    /** 浮在应用上的拼音编辑条：复用拼音气泡同一外壳、模糊窗口与样式，不拆窗、不闪白、不跳尺寸。 */
     floatingPreeditEditor: (@Composable (PreeditEditorHostStyle) -> Unit)? = null,
     commentsAreGlosses: Boolean = false,
     glidePreviewText: String = "",
@@ -650,33 +649,66 @@ fun CandidateBar(
             (previewPrefs.usesPreeditOnTopLine(candidatePageExpanded) && !topLineMode)
         val floatingEditorActive = floatingPreeditEditor != null
         val preeditBubbleShown = (showPreedit && !topLineMode) || floatingEditorActive
-        PreeditBubbleHost(preeditBubbleShown) { hidden ->
-            val preeditBubbleSurface = visuals.preeditBackgroundColor
-                .takeUnless { it == Color.Unspecified || it.alpha == 0f } ?: themeSurface
-            val dockedSkin = LocalDockedPreeditSkin.current
-            val dockedSurfaceFallback = dockedSkin.candidateBarBgColor.takeIf { it.alpha > 0.01f }
-                ?: dockedSkin.keyboardBgColor.takeUnless { it == Color.Unspecified }
-                ?: themeSurface
-            PreeditPreview(
+        val preeditBubbleSurface = visuals.preeditBackgroundColor
+            .takeUnless { it == Color.Unspecified || it.alpha == 0f } ?: themeSurface
+        val dockedSkin = LocalDockedPreeditSkin.current
+        val dockedSurfaceFallback = dockedSkin.candidateBarBgColor.takeIf { it.alpha > 0.01f }
+            ?: dockedSkin.keyboardBgColor.takeUnless { it == Color.Unspecified }
+            ?: themeSurface
+        val preeditBand = LocalDockedPreeditBand.current
+        if (preeditBand != null) {
+            val bandModel = if (!preeditBubbleShown) null else DockedPreeditBandModel(
                 text = preeditText,
                 visuals = protectedVisuals,
                 onEdit = onEditPreedit,
                 bubbleColor = floatingPreeditColor(preeditBubbleSurface, visuals.preeditBackgroundColor),
-                hidden = hidden,
                 underlineRanges = activeGlideRanges,
                 floatingEditor = if (floatingEditorActive) floatingPreeditEditor else null,
-                onBubbleTopInWindow = { top -> preeditBubbleTopInWindow = top },
                 docked = dockedPreeditMode,
                 dockedSurfaceFallback = dockedSurfaceFallback,
-                correctedText = if (dockedPreeditMode) corrected else "",
+                correctedText = corrected,
+                correctionFullScheme = LocalCorrectionFullScheme.current,
+                sentenceSelectionState = LocalSentenceSelection.current,
+                candidateBarScale = LocalCandidateBarScale.current,
                 barLeftPx = barOrigin.x.roundToInt(),
                 barTopPx = barOrigin.y.roundToInt(),
                 barWidthPx = barWidthPx,
                 stripBoost = stripBoost,
             )
+            SideEffect {
+                preeditBand.model.value = bandModel
+                if (bandModel == null) preeditBand.updateTouchBounds(null)
+            }
+            DisposableEffect(preeditBand) {
+                onDispose { preeditBand.clear() }
+            }
+            DisposableEffect(Unit) {
+                onDispose { preeditBubbleTopInWindow = null }
+            }
+        } else {
+            PreeditBubbleHost(preeditBubbleShown) { hidden ->
+                PreeditPreview(
+                    text = preeditText,
+                    visuals = protectedVisuals,
+                    onEdit = onEditPreedit,
+                    bubbleColor = floatingPreeditColor(preeditBubbleSurface, visuals.preeditBackgroundColor),
+                    hidden = hidden,
+                    underlineRanges = activeGlideRanges,
+                    floatingEditor = if (floatingEditorActive) floatingPreeditEditor else null,
+                    onBubbleTopInWindow = { top -> preeditBubbleTopInWindow = top },
+                    docked = dockedPreeditMode,
+                    dockedSurfaceFallback = dockedSurfaceFallback,
+                    correctedText = corrected,
+                    barLeftPx = barOrigin.x.roundToInt(),
+                    barTopPx = barOrigin.y.roundToInt(),
+                    barWidthPx = barWidthPx,
+                    stripBoost = stripBoost,
+                )
+            }
         }
         val avoidTopInWindow = when {
-            preeditBubbleShown -> preeditBubbleTopInWindow ?: barTopInWindow?.minus(with(LocalDensity.current) { 46.dp.toPx() })
+            preeditBubbleShown -> (preeditBand?.bubbleTopInWindow?.value ?: preeditBubbleTopInWindow)
+                ?: barTopInWindow?.minus(with(LocalDensity.current) { 46.dp.toPx() })
             showPreedit && topLineMode -> barTopInWindow
             else -> null
         }
@@ -1671,12 +1703,13 @@ internal fun preeditErrorAnnotatedString(
     displayText: String,
     marks: String,
     fullScheme: com.kingzcheung.xime.settings.DoublePinyinScheme? = null,
+    doublePinyinRawKeys: Boolean = false,
 ): AnnotatedString {
     val ranges = com.kingzcheung.xime.rime.CorrectionMarks.inputBoxErrorRanges(
         displayText = displayText,
         marks = marks,
         doublePinyinScheme = fullScheme,
-        doublePinyinRawKeys = false,
+        doublePinyinRawKeys = doublePinyinRawKeys,
     )
     if (ranges.isEmpty()) return AnnotatedString(displayText)
     return androidx.compose.ui.text.buildAnnotatedString {
@@ -1686,6 +1719,428 @@ internal fun preeditErrorAnnotatedString(
             val start = range.first.coerceIn(0, displayText.length)
             val end = (range.last + 1).coerceIn(start, displayText.length)
             if (end > start) addStyle(style, start, end)
+        }
+    }
+}
+
+/** 宿主 IME 窗口内绘制编码区 / 编辑条的状态容器，避免独立 Popup 窗口冷开动画与多行缩放弹跳。 */
+internal class DockedPreeditBandModel(
+    val text: String,
+    val visuals: CandidateBarVisuals,
+    val onEdit: ((Int?) -> Unit)?,
+    val bubbleColor: Color,
+    val underlineRanges: List<IntRange>,
+    val floatingEditor: (@Composable (PreeditEditorHostStyle) -> Unit)?,
+    val docked: Boolean,
+    val dockedSurfaceFallback: Color,
+    val correctedText: String,
+    val correctionFullScheme: com.kingzcheung.xime.settings.DoublePinyinScheme?,
+    val sentenceSelectionState: androidx.compose.runtime.State<com.kingzcheung.xime.service.SentenceEditSession?>,
+    val candidateBarScale: Float,
+    val barLeftPx: Int,
+    val barTopPx: Int,
+    val barWidthPx: Int,
+    val stripBoost: Float,
+)
+
+internal class DockedPreeditBandState {
+    val model = mutableStateOf<DockedPreeditBandModel?>(null)
+    val bubbleTopInWindow = mutableStateOf<Float?>(null)
+    val dragExtraTopDp = mutableIntStateOf(0)
+    @Volatile var touchBounds: android.graphics.Rect? = null
+        private set
+    var onTouchBoundsChanged: (() -> Unit)? = null
+
+    fun updateTouchBounds(rect: android.graphics.Rect?) {
+        val prev = touchBounds
+        if (prev == rect) return
+        touchBounds = rect?.let { android.graphics.Rect(it) }
+        onTouchBoundsChanged?.invoke()
+    }
+
+    fun clear() {
+        model.value = null
+        bubbleTopInWindow.value = null
+        if (dragExtraTopDp.intValue != 0) dragExtraTopDp.intValue = 0
+        updateTouchBounds(null)
+    }
+}
+
+internal val LocalDockedPreeditBand = androidx.compose.runtime.compositionLocalOf<DockedPreeditBandState?> { null }
+
+/** 计算固定停靠键盘在主窗口顶部需要预留的透明编码带高度（dp），保持 1↔3 行与编辑态切换不改窗口高度。 */
+internal fun requiredPreeditTopBandDp(
+    showCodeInCandidateBar: Boolean,
+    showExpandedCandidatePreedit: Boolean,
+    preeditStyle: String,
+    candidateTextSizeSp: Float,
+    customStyle: com.kingzcheung.xime.settings.StudioPreeditStyleConfig,
+    customTypoScale: Float?,
+    floatingOffsetYDp: Float,
+    candidateBarScale: Float,
+    extraDragTopDp: Int = 0,
+): Int {
+    if (!showCodeInCandidateBar && !showExpandedCandidatePreedit) return 0
+    val scale = customStyle.textScale ?: customTypoScale ?: 1f
+    val barScale = candidateBarScale.coerceAtLeast(1f)
+    val base = if (preeditStyle == com.kingzcheung.xime.settings.SettingsPreferences.PREEDIT_STYLE_BUBBLE) {
+        val fontSp = 18f * candidateSizeFactor(candidateTextSizeSp.roundToInt()) * scale
+        kotlin.math.ceil((fontSp * 1.35f * PREEDIT_BUBBLE_MAX_LINES + 24f) * barScale).toInt().coerceAtLeast(96)
+    } else {
+        val lineH = maxOf(customStyle.heightDp ?: 28f, 14f * scale * 1.35f + 12f)
+        kotlin.math.ceil(lineH * barScale).toInt().coerceAtLeast(44)
+    }
+    val offsetExtra = if (preeditStyle == com.kingzcheung.xime.settings.SettingsPreferences.PREEDIT_STYLE_BUBBLE) {
+        maxOf((-floatingOffsetYDp).coerceAtLeast(0f).let { kotlin.math.ceil(it).toInt() }, extraDragTopDp.coerceAtLeast(0))
+    } else 0
+    return base + offsetExtra
+}
+
+private fun resolvePreeditBgColor(
+    customPreedit: com.kingzcheung.xime.settings.StudioPreeditStyleConfig,
+    studioDark: Boolean,
+    docked: Boolean,
+    dockedSurfaceFallback: Color,
+    bubbleColor: Color,
+    glass: com.kingzcheung.xime.settings.FrostedGlassConfig,
+): Color {
+    val customArgb = customPreedit.bgArgbFor(studioDark)
+    val base = when {
+        customArgb != null -> Color(customArgb)
+        docked -> if (glass.enabled) dockedSurfaceFallback.copy(alpha = glass.backgroundOpacity.coerceIn(0.25f, 1f))
+            else dockedSurfaceFallback
+        else -> bubbleColor
+    }
+    val explicitAlpha = customPreedit.bgAlpha
+    return when {
+        explicitAlpha != null -> base.copy(alpha = explicitAlpha.coerceIn(0f, 1f))
+        !docked && customArgb != null && ((customArgb ushr 24) and 0xFF) == 0xFF -> base.copy(alpha = bubbleColor.alpha)
+        else -> base
+    }
+}
+
+private fun computePreeditPlacement(
+    docked: Boolean,
+    dockedAlign: String,
+    fullLeft: Int,
+    fullTop: Int,
+    fullWidth: Int,
+    windowWidth: Int,
+    windowHeight: Int,
+    contentW: Int,
+    contentH: Int,
+    margin: Int,
+    gap: Int,
+    offsetXPx: Int,
+    offsetYPx: Int,
+): IntOffset {
+    val fullRight = fullLeft + fullWidth
+    val rawX = if (docked) {
+        when (dockedAlign) {
+            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER -> fullLeft + (fullWidth - contentW) / 2
+            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT -> fullRight - contentW
+            else -> fullLeft
+        }
+    } else {
+        when (dockedAlign) {
+            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER -> fullLeft + (fullWidth - contentW) / 2 + offsetXPx
+            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT -> fullRight - margin - contentW + offsetXPx
+            else -> fullLeft + offsetXPx
+        }
+    }
+    val rawY = if (docked) fullTop - contentH else fullTop - contentH - gap + offsetYPx
+    val minX = if (docked) fullLeft else margin
+    val maxX = if (docked) (fullRight - contentW).coerceAtLeast(minX) else (windowWidth - contentW - margin).coerceAtLeast(margin)
+    return IntOffset(
+        rawX.coerceIn(minX, maxX),
+        rawY.coerceIn(0, (windowHeight - contentH).coerceAtLeast(0)),
+    )
+}
+
+@Composable
+private fun rememberFloatingPreeditOffsetState(
+    context: android.content.Context,
+    isLandscape: Boolean,
+): Pair<Boolean, androidx.compose.runtime.MutableState<Offset>> {
+    var floatingLocked by remember(context) {
+        mutableStateOf(com.kingzcheung.xime.settings.SettingsPreferences.preeditFloatingLocked(context))
+    }
+    val floatingOffsetState = remember(context, isLandscape) {
+        val (x, y) = com.kingzcheung.xime.settings.SettingsPreferences.preeditFloatingOffset(context, isLandscape)
+        mutableStateOf(Offset(x, y))
+    }
+    DisposableEffect(context, isLandscape) {
+        val prefs = com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context)
+        val xKey = if (isLandscape) com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_OFFSET_X_LANDSCAPE
+            else com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_OFFSET_X_PORTRAIT
+        val yKey = if (isLandscape) com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_OFFSET_Y_LANDSCAPE
+            else com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_OFFSET_Y_PORTRAIT
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            when (key) {
+                null, com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_LOCKED ->
+                    floatingLocked = com.kingzcheung.xime.settings.SettingsPreferences.preeditFloatingLocked(context)
+                xKey, yKey -> {
+                    val (x, y) = com.kingzcheung.xime.settings.SettingsPreferences.preeditFloatingOffset(context, isLandscape)
+                    floatingOffsetState.value = Offset(x, y)
+                }
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return floatingLocked to floatingOffsetState
+}
+
+/**
+ * IME 主窗口内的编码条/编辑条覆盖层：
+ * - 贴边一体、悬浮编码区、极简小行编辑条都在同一窗口顶部透明带内完成排版与触摸上报（onComputeInsets），
+ *   1↔2↔3 行伸缩与点开/关闭编辑零新窗口、零弹跳、零系统入场动画，且放大镜不会被小弹窗裁切。
+ */
+@Composable
+internal fun DockedPreeditBandOverlay(
+    modifier: Modifier = Modifier,
+) {
+    val band = LocalDockedPreeditBand.current ?: return
+    val model = band.model.value
+    var overlayOrigin by remember { mutableStateOf(IntOffset.Zero) }
+    var overlaySize by remember { mutableStateOf(IntSize.Zero) }
+    val bubbleBounds = remember { mutableStateOf<IntRect?>(null) }
+    val dockedOffsetXInCard = remember { mutableStateOf(0f) }
+    val context = LocalContext.current
+    val baseDensity = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val (floatingLocked, floatingOffsetState) = rememberFloatingPreeditOffsetState(context, isLandscape)
+    var isDraggingFloating by remember { mutableStateOf(false) }
+    val hostView = LocalView.current
+
+    if (model == null || model.barWidthPx <= 0) {
+        SideEffect {
+            if (bubbleBounds.value != null) bubbleBounds.value = null
+            if (band.bubbleTopInWindow.value != null) band.bubbleTopInWindow.value = null
+            if (band.dragExtraTopDp.intValue != 0) band.dragExtraTopDp.intValue = 0
+            band.updateTouchBounds(null)
+        }
+        return
+    }
+
+    val studioStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val studioDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val customPreedit = if (model.docked) studioStyle.activeDockedPreedit() else studioStyle.activeFloatingPreedit()
+    val glass = LocalKeyboardInputPreferences.current.frostedGlass.normalized()
+    val dockedSkin = LocalDockedPreeditSkin.current
+    val resolvedBgColor = remember(customPreedit, studioDark, model.docked, model.dockedSurfaceFallback, model.bubbleColor, glass) {
+        resolvePreeditBgColor(customPreedit, studioDark, model.docked, model.dockedSurfaceFallback, model.bubbleColor, glass)
+    }
+    val hasCustomDockedBg = model.docked && (customPreedit.bgArgbFor(studioDark) != null || customPreedit.bgImageFileFor(studioDark) != null)
+    val effectiveCornerDp = if (model.docked) 0.dp else (customPreedit.cornerRadiusDp ?: 8f).dp
+    val customBgImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(customPreedit.bgImageFileFor(studioDark))
+    val needsBlurBehind = floatingPreeditBlurBehind(glass) && customBgImage == null &&
+        (if (model.docked && !hasCustomDockedBg) dockedSkin.frostedGlass.enabled else resolvedBgColor.alpha < 0.98f)
+    val scaledDensity = remember(baseDensity, model.candidateBarScale) {
+        androidx.compose.ui.unit.Density(baseDensity.density * model.candidateBarScale, baseDensity.fontScale)
+    }
+    if (needsBlurBehind) {
+        val insetPx = if (model.docked) 0 else with(scaledDensity) { 4.dp.roundToPx() }
+        PreeditBubbleBlur(
+            bubbleBounds.value?.let { IntRect(it.left, it.top + insetPx, it.right, it.bottom - insetPx) },
+            glass.blurRadiusDp,
+            with(scaledDensity) { effectiveCornerDp.toPx() },
+            hidden = false,
+        )
+    }
+    val rotation = LocalFloatingKeyboardRotation.current
+    val rotated = isFloatingRotated(rotation)
+    val dockedAlign = customPreedit.normalizedAlign()
+    val marginPx = with(scaledDensity) { if (model.docked) 0 else 4.dp.roundToPx() }
+    val gapPx = with(scaledDensity) { if (model.docked) 0 else 2.dp.roundToPx() }
+    val offsetXPx = with(baseDensity) { if (model.docked) 0 else floatingOffsetState.value.x.dp.roundToPx() }
+    val offsetYPx = with(baseDensity) { if (model.docked) 0 else floatingOffsetState.value.y.dp.roundToPx() }
+    val rootWidthPx = overlaySize.width.takeIf { it > 0 } ?: hostView.rootView.width.takeIf { it > 0 } ?: (configuration.screenWidthDp * baseDensity.density).roundToInt()
+    val rootHeightPx = hostView.rootView.height.takeIf { it > 0 } ?: (configuration.screenHeightDp * baseDensity.density).roundToInt()
+    val fullLeft = if (model.barWidthPx > 0) model.barLeftPx else overlayOrigin.x
+    val fullWidth = if (model.barWidthPx > 0) model.barWidthPx else rootWidthPx
+    val fullTop = if (model.barWidthPx > 0) model.barTopPx else (overlayOrigin.y + overlaySize.height)
+    val maxWidthPx = if (model.docked) fullWidth else (rootWidthPx - 2 * marginPx).coerceAtLeast(1)
+    val maxWidthDp = with(scaledDensity) { maxWidthPx.toDp() }
+    val dragModifier = if (!model.docked && !floatingLocked && model.floatingEditor == null) {
+        Modifier.pointerInput(isLandscape, baseDensity, floatingLocked) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val pointerId = down.id
+                val startPos = down.position
+                val slop = viewConfiguration.touchSlop
+                var releasedEarly = false
+                var movedTooEarly = false
+                val endedBeforeHold = withTimeoutOrNull(1000L) {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) {
+                            releasedEarly = true
+                            break
+                        }
+                        if ((change.position - startPos).getDistance() > slop) {
+                            movedTooEarly = true
+                            break
+                        }
+                    }
+                    true
+                }
+                if (endedBeforeHold == null && !releasedEarly && !movedTooEarly) {
+                    isDraggingFloating = true
+                    triggerFloatingPreeditDragHaptic(context, hostView)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            val delta = change.positionChange()
+                            if (delta != Offset.Zero) {
+                                change.consume()
+                                val dxDp = delta.x / baseDensity.density
+                                val dyDp = delta.y / baseDensity.density
+                                val maxMoveX = configuration.screenWidthDp.toFloat()
+                                val maxMoveY = configuration.screenHeightDp.toFloat()
+                                val next = Offset(
+                                    (floatingOffsetState.value.x + dxDp).coerceIn(-maxMoveX, maxMoveX),
+                                    (floatingOffsetState.value.y + dyDp).coerceIn(-maxMoveY, maxMoveY * 0.5f),
+                                )
+                                floatingOffsetState.value = next
+                                band.dragExtraTopDp.intValue = kotlin.math.ceil((-next.y).coerceAtLeast(0f)).toInt()
+                            }
+                        }
+                    } finally {
+                        isDraggingFloating = false
+                        val cur = floatingOffsetState.value
+                        band.dragExtraTopDp.intValue = 0
+                        com.kingzcheung.xime.settings.SettingsPreferences.setPreeditFloatingOffset(context, cur.x, cur.y, isLandscape)
+                    }
+                }
+            }
+        }
+    } else Modifier
+    val dragHighlight = if (isDraggingFloating && model.floatingEditor == null) {
+        Modifier.border(1.5.dp, model.visuals.accentColor, RoundedCornerShape(effectiveCornerDp))
+    } else Modifier
+
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalDensity provides scaledDensity,
+        LocalCandidateBarScale provides model.candidateBarScale,
+        LocalCorrectionFullScheme provides model.correctionFullScheme,
+        LocalSentenceSelection provides model.sentenceSelectionState,
+    ) {
+        androidx.compose.ui.layout.Layout(
+            modifier = modifier.onGloballyPositioned {
+                val p = it.positionInWindow()
+                val nextOrigin = IntOffset(p.x.roundToInt(), p.y.roundToInt())
+                if (overlayOrigin != nextOrigin) overlayOrigin = nextOrigin
+                if (overlaySize != it.size) overlaySize = it.size
+            },
+            content = {
+                PreeditLabel(
+                    text = model.text,
+                    visuals = model.visuals,
+                    onEdit = model.onEdit.takeUnless { isDraggingFloating || model.floatingEditor != null },
+                    modifier = Modifier.widthIn(max = maxWidthDp).then(dragModifier),
+                    solidBackground = resolvedBgColor,
+                    maxLines = if (model.docked) 1 else PREEDIT_BUBBLE_MAX_LINES,
+                    underlineRanges = model.underlineRanges,
+                    customStyle = customPreedit,
+                    docked = model.docked,
+                    correctedText = model.correctedText,
+                    dockedCardWidthPx = fullWidth.toFloat(),
+                    dockedOffsetXInCardPx = dockedOffsetXInCard.value,
+                    dockedStripBoost = if (model.docked) model.stripBoost else 0f,
+                    outerVerticalPadding = if (model.docked) 0.dp else 4.dp,
+                    surfaceOverlayModifier = dragHighlight,
+                    editor = model.floatingEditor,
+                )
+            },
+        ) { measurables, constraints ->
+            val child = measurables.firstOrNull()
+            if (child == null) return@Layout layout(constraints.maxWidth, constraints.maxHeight) {}
+            val placeable = child.measure(androidx.compose.ui.unit.Constraints(maxWidth = maxWidthPx))
+            val winOffset = if (rotated) {
+                val baseLocalX = when (dockedAlign) {
+                    com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER -> fullWidth / 2f
+                    com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT ->
+                        (fullWidth - (if (model.docked) 0f else marginPx.toFloat()) - placeable.width / 2f).coerceAtLeast(placeable.width / 2f)
+                    else -> placeable.width / 2f
+                }
+                val baseLocalY = -(placeable.height / 2f + if (model.docked) 0f else gapPx.toFloat())
+                val (cx, cy) = rotatePoint(
+                    baseLocalX + if (model.docked) 0f else offsetXPx.toFloat(),
+                    baseLocalY + if (model.docked) 0f else offsetYPx.toFloat(),
+                    0f, 0f, rotation,
+                )
+                IntOffset((fullLeft + cx - placeable.width / 2f).roundToInt(), (fullTop + cy - placeable.height / 2f).roundToInt())
+            } else {
+                computePreeditPlacement(
+                    docked = model.docked,
+                    dockedAlign = dockedAlign,
+                    fullLeft = fullLeft,
+                    fullTop = fullTop,
+                    fullWidth = fullWidth,
+                    windowWidth = rootWidthPx,
+                    windowHeight = rootHeightPx,
+                    contentW = placeable.width,
+                    contentH = placeable.height,
+                    margin = marginPx,
+                    gap = gapPx,
+                    offsetXPx = offsetXPx,
+                    offsetYPx = offsetYPx,
+                )
+            }
+            if (model.docked) {
+                val relX = (winOffset.x - fullLeft).toFloat()
+                if (dockedOffsetXInCard.value != relX) dockedOffsetXInCard.value = relX
+            }
+            val bounds = IntRect(winOffset, IntSize(placeable.width, placeable.height))
+            if (bubbleBounds.value != bounds) bubbleBounds.value = bounds
+            val topF = winOffset.y.toFloat()
+            if (band.bubbleTopInWindow.value != topF) band.bubbleTopInWindow.value = topF
+            val touchRect = if (rotated) {
+                val cos = kotlin.math.abs(kotlin.math.cos(Math.toRadians(rotation.toDouble()))).toFloat()
+                val sin = kotlin.math.abs(kotlin.math.sin(Math.toRadians(rotation.toDouble()))).toFloat()
+                val rw = kotlin.math.ceil(placeable.width * cos + placeable.height * sin).toInt()
+                val rh = kotlin.math.ceil(placeable.width * sin + placeable.height * cos).toInt()
+                val cx = winOffset.x + placeable.width / 2
+                val cy = winOffset.y + placeable.height / 2
+                android.graphics.Rect(cx - rw / 2, cy - rh / 2, cx + rw / 2, cy + rh / 2)
+            } else {
+                android.graphics.Rect(winOffset.x, winOffset.y, winOffset.x + placeable.width, winOffset.y + placeable.height)
+            }
+            band.updateTouchBounds(touchRect)
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                placeable.placeWithLayer(winOffset.x - overlayOrigin.x, winOffset.y - overlayOrigin.y) {
+                    if (rotated) rotationZ = rotation
+                }
+            }
+        }
+    }
+}
+
+private fun triggerFloatingPreeditDragHaptic(context: android.content.Context, view: android.view.View?) {
+    if (!isKeyboardHapticAllowed(context)) return
+    if (view != null && view.performKeyboardHaptic(android.view.HapticFeedbackConstants.LONG_PRESS)) return
+    runCatching {
+        val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            (context.getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+        }
+        if (vibrator != null && vibrator.hasVibrator()) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                vibrator.vibrate(android.os.VibrationEffect.createOneShot(35L, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(35L)
+            }
         }
     }
 }
@@ -2227,49 +2682,11 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     val customPreedit = if (docked) studioStyle.activeDockedPreedit() else studioStyle.activeFloatingPreedit()
     val glass = LocalKeyboardInputPreferences.current.frostedGlass.normalized()
     val resolvedBgColor = remember(customPreedit, studioDark, docked, dockedSurfaceFallback, bubbleColor, glass) {
-        val customArgb = customPreedit.bgArgbFor(studioDark)
-        val base = when {
-            customArgb != null -> Color(customArgb)
-            docked -> {
-                if (glass.enabled) dockedSurfaceFallback.copy(alpha = glass.backgroundOpacity.coerceIn(0.25f, 1f))
-                else dockedSurfaceFallback
-            }
-            else -> bubbleColor
-        }
-        val explicitAlpha = customPreedit.bgAlpha
-        when {
-            explicitAlpha != null -> base.copy(alpha = explicitAlpha.coerceIn(0f, 1f))
-            !docked && customArgb != null && ((customArgb ushr 24) and 0xFF) == 0xFF -> base.copy(alpha = bubbleColor.alpha)
-            else -> base
-        }
+        resolvePreeditBgColor(customPreedit, studioDark, docked, dockedSurfaceFallback, bubbleColor, glass)
     }
     // 悬浮模式的位置偏移与锁定状态（独立监听，拖动不触发整盘重组；旋转分支同样消费对齐与偏移）。
-    var floatingLocked by remember(context) {
-        mutableStateOf(com.kingzcheung.xime.settings.SettingsPreferences.preeditFloatingLocked(context))
-    }
-    var floatingOffsetDp by remember(context, isLandscape) {
-        val (x, y) = com.kingzcheung.xime.settings.SettingsPreferences.preeditFloatingOffset(context, isLandscape)
-        mutableStateOf(Offset(x, y))
-    }
-    DisposableEffect(context, isLandscape) {
-        val prefs = com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context)
-        val xKey = if (isLandscape) com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_OFFSET_X_LANDSCAPE
-            else com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_OFFSET_X_PORTRAIT
-        val yKey = if (isLandscape) com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_OFFSET_Y_LANDSCAPE
-            else com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_OFFSET_Y_PORTRAIT
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            when (key) {
-                null, com.kingzcheung.xime.settings.SettingsPreferences.KEY_PREEDIT_FLOATING_LOCKED ->
-                    floatingLocked = com.kingzcheung.xime.settings.SettingsPreferences.preeditFloatingLocked(context)
-                xKey, yKey -> {
-                    val (x, y) = com.kingzcheung.xime.settings.SettingsPreferences.preeditFloatingOffset(context, isLandscape)
-                    floatingOffsetDp = Offset(x, y)
-                }
-            }
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
+    val (floatingLocked, floatingOffsetState) = rememberFloatingPreeditOffsetState(context, isLandscape)
+    var floatingOffsetDp by floatingOffsetState
 
     val dockedAlign = customPreedit.normalizedAlign()
     val liveOffsetX = if (docked) 0f else floatingOffsetDp.x
@@ -2323,70 +2740,32 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
                 val width = minOf(windowSize.width, rootWidthPx() ?: windowSize.width)
                 val fullLeft = if (barWidthPx > 0) barLeftPx else anchorBounds.left
                 val fullWidth = if (barWidthPx > 0) barWidthPx else anchorBounds.width
-                val fullRight = fullLeft + fullWidth
                 val fullTop = if (docked && barWidthPx > 0) barTopPx else anchorBounds.top
                 val contentW = if (popupContentSize.width > 0) popupContentSize.width else measuredContentWidthPx
                 lastAnchorWidthPx.value = fullWidth
-                val rawX = if (docked) {
-                    when (dockedAlign) {
-                        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER ->
-                            fullLeft + (fullWidth - contentW) / 2
-                        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT ->
-                            fullRight - contentW
-                        else -> fullLeft
-                    }
-                } else {
-                    when (dockedAlign) {
-                        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER ->
-                            fullLeft + (fullWidth - contentW) / 2 + offsetXPx
-                        com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_RIGHT ->
-                            fullRight - margin - contentW + offsetXPx
-                        else -> anchorBounds.left + offsetXPx
-                    }
-                }
-                val rawY = if (docked) {
-                    fullTop - popupContentSize.height
-                } else {
-                    anchorBounds.top - popupContentSize.height - gap + offsetYPx
-                }
-                val minX = if (docked) fullLeft else margin
-                val maxX = if (docked) {
-                    (fullRight - contentW).coerceAtLeast(minX)
-                } else {
-                    (width - contentW - margin).coerceAtLeast(margin)
-                }
-                val clampedX = rawX.coerceIn(minX, maxX)
-                val clampedY = rawY.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
+                val offset = computePreeditPlacement(
+                    docked = docked,
+                    dockedAlign = dockedAlign,
+                    fullLeft = fullLeft,
+                    fullTop = fullTop,
+                    fullWidth = fullWidth,
+                    windowWidth = width,
+                    windowHeight = windowSize.height,
+                    contentW = contentW,
+                    contentH = popupContentSize.height,
+                    margin = margin,
+                    gap = gap,
+                    offsetXPx = offsetXPx,
+                    offsetYPx = offsetYPx,
+                )
                 if (docked) {
-                    val relX = (clampedX - fullLeft).toFloat()
+                    val relX = (offset.x - fullLeft).toFloat()
                     if (dockedOffsetXInCard.value != relX) dockedOffsetXInCard.value = relX
                 }
-                return IntOffset(clampedX, clampedY).also { offset ->
-                    val bounds = IntRect(offset, IntSize(contentW, popupContentSize.height))
-                    if (bubbleBounds.value != bounds) bubbleBounds.value = bounds
-                    currentOnBubbleTop(offset.y.toFloat())
-                }
-            }
-        }
-    }
-
-    fun triggerFloatingPreeditDragHaptic(context: android.content.Context, view: android.view.View?) {
-        if (!isKeyboardHapticAllowed(context)) return
-        if (view != null && view.performKeyboardHaptic(android.view.HapticFeedbackConstants.LONG_PRESS)) return
-        runCatching {
-            val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                (context.getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-            }
-            if (vibrator != null && vibrator.hasVibrator()) {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                    vibrator.vibrate(android.os.VibrationEffect.createOneShot(35L, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator.vibrate(35L)
-                }
+                val bounds = IntRect(offset, IntSize(contentW, popupContentSize.height))
+                if (bubbleBounds.value != bounds) bubbleBounds.value = bounds
+                currentOnBubbleTop(offset.y.toFloat())
+                return offset
             }
         }
     }
@@ -2948,6 +3327,9 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals, onEdit: ((
                     maxLines = maxLines,
                     closeButtonSize = 24.dp,
                     closeIconSize = 16.dp,
+                    correctedText = correctedText,
+                    correctionFullScheme = LocalCorrectionFullScheme.current,
+                    barScale = LocalCandidateBarScale.current,
                 ),
             )
         } else {
