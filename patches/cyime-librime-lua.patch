@@ -1,0 +1,21 @@
+diff --git a/src/lua_gears.cc b/src/lua_gears.cc
+index b5a6bf5..78fc148 100644
+--- a/src/lua_gears.cc
++++ b/src/lua_gears.cc
+@@ -25,11 +25,12 @@ bool LuaTranslation::Next() {
+ }
+ 
+ LuaTranslation::~LuaTranslation() {
++  // CyIME: rime_ice creates/destroys ~10-19 LuaTranslations per key; running gc_step(32) on
++  // every destructor and full LUA_GCCOLLECT every 256 destructions stalled typing every ~13 keys.
++  // Amortize to ~1 incremental step per keystroke and remove the periodic stop-the-world collect.
+   static std::atomic<unsigned int> counter {0};
+-  int c = counter.fetch_add(1, std::memory_order_relaxed);
+-  if (c % 256 == 0) {
+-    lua_->gc();
+-  } else {
++  const unsigned int c = counter.fetch_add(1, std::memory_order_relaxed);
++  if (c % 16 == 0) {
+     lua_->gc_step(32);
+   }
+ }
