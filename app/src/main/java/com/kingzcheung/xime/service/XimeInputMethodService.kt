@@ -1310,6 +1310,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 uiState.value = uiState.value.copy(rejectedCommitText = text)
             }
         },
+        onInterrupted = { endVoiceSession() },
     )
 
     internal fun retryUncommittedVoiceFinal() {
@@ -4633,17 +4634,33 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         }
     }
 
+    /** 服务层唯一语音启动前门禁：统一校验开关、输入框限制与麦克风权限并触发授权引导（E-08）。 */
+    internal fun ensureVoiceInputReady(showBlockedToast: Boolean = false): Boolean {
+        if (!uiState.value.isSttEnabled) {
+            android.widget.Toast.makeText(this, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
+            return false
+        }
+        if (editorInputPolicy.field.blocksVoice) {
+            if (showBlockedToast) {
+                android.widget.Toast.makeText(this, "当前输入框不支持语音输入", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return false
+        }
+        if (!com.kingzcheung.xime.util.PermissionHelper.hasRecordAudioPermission(this)) {
+            android.widget.Toast.makeText(this, "需要麦克风权限才能使用语音输入", android.widget.Toast.LENGTH_SHORT).show()
+            com.kingzcheung.xime.util.PermissionHelper.requestRecordAudioPermission(this)
+            return false
+        }
+        return true
+    }
+
     /** 浮条上的麦克风：只切换语音会话，不展开屏幕键盘。 */
     private fun toggleHardwareMicrophoneInPlace() {
         cancelRightAltVoiceHold(stopActiveVoice = false)
         if (uiState.value.isVoiceMode) {
             endVoiceSession()
             microphoneRestoreCompact = false
-        } else if (!uiState.value.isSttEnabled) {
-            android.widget.Toast.makeText(this, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
-        } else if (editorInputPolicy.field.blocksVoice) {
-            android.widget.Toast.makeText(this, "当前输入框不支持语音输入", android.widget.Toast.LENGTH_SHORT).show()
-        } else {
+        } else if (ensureVoiceInputReady(showBlockedToast = true)) {
             microphoneRestoreCompact = true
             keyboardCallbacks?.onVoiceStickyToggle?.invoke()
         }
@@ -4767,14 +4784,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     rightAltVoiceJob = serviceScope.launch {
                         kotlinx.coroutines.delay(RIGHT_ALT_VOICE_HOLD_MS)
                         if (rightAltPressed && !rightAltComboUsed && !uiState.value.isVoiceMode && !hardwareGamePassthrough) {
-                            if (!uiState.value.isSttEnabled) {
-                                android.widget.Toast.makeText(this@XimeInputMethodService, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
-                            } else if (editorInputPolicy.field.blocksVoice) {
-                                android.widget.Toast.makeText(this@XimeInputMethodService, "当前输入框不支持语音输入", android.widget.Toast.LENGTH_SHORT).show()
-                            } else {
+                            if (ensureVoiceInputReady(showBlockedToast = true)) {
                                 runAfterCommittingFirstCandidate {
                                     if (rightAltPressed && !rightAltComboUsed && !uiState.value.isVoiceMode &&
-                                        !hardwareGamePassthrough && !editorInputPolicy.field.blocksVoice
+                                        !hardwareGamePassthrough && !editorInputPolicy.field.blocksVoice &&
+                                        com.kingzcheung.xime.util.PermissionHelper.hasRecordAudioPermission(this@XimeInputMethodService)
                                     ) {
                                         rightAltVoiceStarted = true
                                         microphoneRestoreCompact = true

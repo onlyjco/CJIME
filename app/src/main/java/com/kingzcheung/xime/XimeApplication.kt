@@ -134,6 +134,10 @@ class XimeApplication : Application(), ImageLoaderFactory {
             // 字幕是插件：用过字幕的老用户升级时自动装上；每次启动按插件状态放出或收起字幕的入口。
             com.kingzcheung.xime.ui.caption.CaptionPlugin.migrateOnce(this@XimeApplication)
         }
+        // 进程被杀前若处于语音静音/压低媒体音量状态，启动时立即在后台恢复（E-10）。
+        applicationScope.launch {
+            com.kingzcheung.xime.speech.VoiceAudioFocus.restorePendingMediaVolume(this@XimeApplication)
+        }
         // 轻量版不带语音引擎（1.16）：下过语音模型的老用户升级后马上补下引擎。
         applicationScope.launch {
             runCatching { com.kingzcheung.xime.speech.SpeechEnginePack.migrateOnce(this@XimeApplication) }

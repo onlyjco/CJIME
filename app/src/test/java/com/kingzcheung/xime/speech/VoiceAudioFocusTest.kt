@@ -248,4 +248,53 @@ class VoiceAudioFocusTest {
         shadowOf(Looper.getMainLooper()).idleFor(VoiceAudioFocus.IGNORED_FOCUS_CHECK_MS, TimeUnit.MILLISECONDS)
         verify(audio, never()).adjustStreamVolume(any(), any(), any())
     }
+
+    @Test fun focusLossAndTransientLossNotifyWhileCanDuckAndStaleCallbacksDoNot() {
+        SettingsPreferences.setSttOtherAudio(app, VoiceOtherAudio.PAUSE)
+        focusAnswers(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        var lostCount = 0
+        val focus = VoiceAudioFocus(context, onFocusLost = { lostCount++ })
+        val owner = Any()
+        focus.acquire(owner)
+        val captor = argumentCaptor<AudioFocusRequest>()
+        verify(audio).requestAudioFocus(captor.capture())
+        val listener = captor.firstValue.javaClass
+            .getMethod("getOnAudioFocusChangeListener")
+            .invoke(captor.firstValue) as AudioManager.OnAudioFocusChangeListener
+
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, lostCount)
+
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, lostCount)
+
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, lostCount)
+
+        focus.release(owner)
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, lostCount)
+    }
+
+    @Test fun restorePendingMediaVolumeRunsStandaloneForStartupRecovery() {
+        SettingsPreferences.setSttMusicMutedByVoice(app, true)
+        SettingsPreferences.setSttMusicVolumeBeforeVoice(app, 7)
+        VoiceAudioFocus.restorePendingMediaVolume(context, audio)
+        verify(audio).adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        verify(audio).setStreamVolume(AudioManager.STREAM_MUSIC, 7, 0)
+        assertFalse(SettingsPreferences.isSttMusicMutedByVoice(app))
+        assertEquals(-1, SettingsPreferences.getSttMusicVolumeBeforeVoice(app))
+    }
+
+    @Test fun zeroPcmDetectorResetsOnNonZeroAndTriggersAtThreshold() {
+        val detector = ZeroPcmDetector(thresholdSamples = 4800L)
+        assertFalse(detector.recordChunk(peak = 0, sampleCount = 3200))
+        assertFalse(detector.recordChunk(peak = 1, sampleCount = 1600))
+        assertFalse(detector.recordChunk(peak = 0, sampleCount = 3200))
+        assertTrue(detector.recordChunk(peak = 0, sampleCount = 1600))
+    }
 }

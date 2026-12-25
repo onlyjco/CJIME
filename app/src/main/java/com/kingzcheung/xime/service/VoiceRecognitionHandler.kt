@@ -68,6 +68,8 @@ class VoiceRecognitionHandler(
     private val onBeforeHostVoiceWrite: (InputConnection, String) -> Pair<String, String>? = { _, _ -> null },
     /** 最终识别结果被宿主拒写或因不可读跳过时回调，供宿主展示可重试兜底条而不静默丢稿。 */
     private val onUncommittedFinalText: (String) -> Unit = {},
+    /** 通话/焦点丢失/系统静音等外部打断停麦时回调，供宿主收尾语音会话（E-08/E-10）。 */
+    private val onInterrupted: (() -> Unit)? = null,
 ) {
     companion object {
         private const val TAG = "VoiceRecognition"
@@ -104,6 +106,13 @@ class VoiceRecognitionHandler(
             }
         }
         speechRecognitionManager.finishDeadlineExtendedCallback = { budgetMs -> extendFinishTimeout(budgetMs) }
+        speechRecognitionManager.interruptCallback = { reason ->
+            if (getState().isVoiceMode) {
+                showVoiceNotice(reason)
+                if (onInterrupted != null) onInterrupted.invoke()
+                else finishRecognition()
+            }
+        }
 
         speechRecognitionManager.setCallbacks(
             onResult = { text ->

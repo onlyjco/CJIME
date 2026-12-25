@@ -3,7 +3,9 @@ package com.kingzcheung.xime.speech
 import android.Manifest
 import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -14,12 +16,14 @@ import android.util.Log
 import androidx.annotation.RequiresPermission
 import com.kingzcheung.xime.model.ModelCategory
 import com.kingzcheung.xime.model.ModelManager
+import com.kingzcheung.xime.platform.AndroidPlatform
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.util.FileLogger
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -72,6 +76,8 @@ class SpeechRecognitionManager(
         private const val RELEASE_TAIL_MS = 120L
         /** 尾音期间改用 20 ms 小片读取，避免 100 ms 阻塞读过冲拖长停录时间。 */
         private const val TAIL_READ_SHORTS = SAMPLE_RATE / 50
+        /** 连续 3 秒采集到绝对零幅 PCM 视为隐私静音或撤权，立即停麦避免空烧在线 ASR（E-08）。 */
+        internal const val ZERO_PCM_MUTE_SAMPLES = SAMPLE_RATE * 3L
     }
 
     @Volatile private var backend: AsrBackend? = null
@@ -97,8 +103,14 @@ class SpeechRecognitionManager(
         }
     }
     @Volatile private var recordingThread: RecordingThread? = null
-    // 屏蔽外放音：开麦时压低或暂停别的应用的声音，关麦恢复（本地和在线语音都从这里的录音线程取音）
-    private val audioFocus by lazy { VoiceAudioFocus(context) }
+    // 屏蔽外放音：开麦时压低或暂停别的应用的声音，关麦恢复；焦点丢失时及时停麦（E-10）
+    private val audioFocus by lazy {
+        VoiceAudioFocus(
+            context = context,
+            mainHandler = mainHandler,
+            onFocusLost = { handleExternalInterruption("音频焦点被占用，已停止录音") },
+        )
+    }
     @Volatile private var released = false
     @Volatile private var recognitionLanguage = InputLanguage.CHINESE
 
@@ -153,6 +165,8 @@ class SpeechRecognitionManager(
     private var modelLoadingSeq = 0L
     /** 在线或插件后端进入本地补识别时通知外层刷新收尾超时预算。 */
     @Volatile var finishDeadlineExtendedCallback: ((Long) -> Unit)? = null
+    /** 通话/音频焦点丢失/麦克风静音或持续全零 PCM 时触发，供上层退出语音态并提示（E-08/E-10）。 */
+    @Volatile var interruptCallback: ((String) -> Unit)? = null
     private var amplitudeCallback: ((Float) -> Unit)? = null
     private var spectrumCallback: ((FloatArray) -> Unit)? = null
 
@@ -688,6 +702,9 @@ class SpeechRecognitionManager(
         @Volatile private var backendOperationStartedAt = 0L
         @Volatile private var fallbackOperationTimeoutMs = 0L
         private val shutdownWatched = AtomicBoolean()
+        private val interruptedBySystem = AtomicBoolean()
+
+        fun markInterrupted(): Boolean = interruptedBySystem.compareAndSet(false, true)
 
         fun extendBackendDeadline(timeoutMs: Long) {
             backendOperationStartedAt = System.nanoTime()
@@ -866,6 +883,11 @@ class SpeechRecognitionManager(
         override fun run() {
             var deliveryStarted = false
             var bluetoothRouted = false
+            val audioManager = runCatching {
+                context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            }.getOrNull()
+            var recordingCallback: AudioManager.AudioRecordingCallback? = null
+            var modeChangedListener: AudioManager.OnModeChangedListener? = null
             try {
                 val audioRecord = microphone.acquire {
                     val headset = if (bluetoothMicWanted()) bluetoothMic.begin() else null
@@ -880,9 +902,41 @@ class SpeechRecognitionManager(
                 }
                 if (!started) error("麦克风没能开始录音：可能被其他应用占用，或没有录音权限")
                 FileLogger.i(TAG, "Microphone ready session=$session elapsedMs=${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestedAt)}")
+                val draining = drainBytes >= 0
+                if (!draining && audioManager != null) {
+                    val micSessionId = runCatching { audioRecord.audioSessionId }.getOrDefault(0)
+                    if (AndroidPlatform.audioRecordingCallback && micSessionId != 0) {
+                        val cb = object : AudioManager.AudioRecordingCallback() {
+                            override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+                                if (stopRequested || cancelRequested) return
+                                val mine = configs.firstOrNull { it.clientAudioSessionId == micSessionId } ?: return
+                                if (mine.isClientSilenced) {
+                                    FileLogger.w(TAG, "mic silenced by system, stopping recording")
+                                    handleExternalInterruption("麦克风被系统静音或被其他应用占用，已停止录音")
+                                }
+                            }
+                        }
+                        if (runCatching { audioManager.registerAudioRecordingCallback(cb, mainHandler) }.isSuccess) {
+                            recordingCallback = cb
+                        }
+                    }
+                    if (AndroidPlatform.callAudioRoute) {
+                        val listener = AudioManager.OnModeChangedListener { mode ->
+                            if (!stopRequested && !cancelRequested &&
+                                (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION)
+                            ) {
+                                FileLogger.w(TAG, "audio mode switched to $mode during recording, stopping")
+                                handleExternalInterruption("检测到通话，已停止录音")
+                            }
+                        }
+                        val mainExecutor = Executor { command -> mainHandler.post(command) }
+                        if (runCatching { audioManager.addOnModeChangedListener(mainExecutor, listener) }.isSuccess) {
+                            modeChangedListener = listener
+                        }
+                    }
+                }
                 deliveryThread = Thread(::deliverAudio, "AsrAudioDelivery").also { it.start() }
                 deliveryStarted = true
-                val draining = drainBytes >= 0
                 if (!draining) mainHandler.post {
                     if (!released && !stopRequested && recordingThread === this) setState(RecognitionState.LISTENING)
                 }
@@ -891,6 +945,7 @@ class SpeechRecognitionManager(
                 val buffer = ShortArray((SAMPLE_RATE * BUFFER_SIZE_SECONDS).toInt())
                 val byteBuffer = ByteArray(buffer.size * 2)
                 var speechDetected = false
+                val zeroPcmDetector = ZeroPcmDetector(ZERO_PCM_MUTE_SAMPLES)
                 // 语音前缓冲：保存检测到语音前的若干块，检测到后一起送入 ASR，
                 // 避免"你/觉"等弱开头的语音块因音量低于阈值被当作静音丢弃
                 val preSpeechBuffer = ArrayDeque<CapturedAudio>()
@@ -917,6 +972,11 @@ class SpeechRecognitionManager(
                             byteBuffer[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
                             val abs = if (s < 0) -s else s
                             if (abs > peak) peak = abs
+                        }
+                        if (!draining && !stopRequested && !cancelRequested && zeroPcmDetector.recordChunk(peak, nread)) {
+                            FileLogger.w(TAG, "consecutive zero PCM reached threshold, stopping recording")
+                            handleExternalInterruption("连续未收到麦克风声音，已停止录音")
+                            break
                         }
                         // 归一化振幅（0~1）与按需频段频谱：仅存在可见频谱消费者时才做频谱分析，工具栏纯音量模式零频谱开销。
                         val normalized = (peak / 32768f).coerceIn(0f, 1f)
@@ -962,6 +1022,18 @@ class SpeechRecognitionManager(
                 cancelRequested = true
             } finally {
                 stopRequested = true
+                if (audioManager != null) {
+                    recordingCallback?.let { cb ->
+                        if (AndroidPlatform.audioRecordingCallback) {
+                            runCatching { audioManager.unregisterAudioRecordingCallback(cb) }
+                        }
+                    }
+                    modeChangedListener?.let { listener ->
+                        if (AndroidPlatform.callAudioRoute) {
+                            runCatching { audioManager.removeOnModeChangedListener(listener) }
+                        }
+                    }
+                }
                 microphone.close()
                 if (bluetoothRouted) bluetoothMic.end()
                 audioFocus.release(otherAudioOwner)
@@ -1033,6 +1105,47 @@ class SpeechRecognitionManager(
             onStateChange = { state -> postForSession(token) { if (acceptsCallback()) setState(state) } },
             onError = { error -> postForSession(token) { if (acceptsCallback()) errorCallback?.invoke(error, true) } },
         )
+    }
+
+    /** 外部打断（通话/音频焦点丢失/系统静音/持续全零 PCM）：立即释放麦并交由上层收尾（E-08/E-10）。 */
+    internal fun handleExternalInterruption(reason: String) {
+        if (released) return
+        val active = recordingThread
+        val activeLoad = active == null && loadPending
+        if (active != null && !active.stopRequested) {
+            if (!active.markInterrupted()) return
+            active.forceStopAudio()
+        } else if (activeLoad) {
+            loadingCancelled = true
+            releasePreStart()
+        } else {
+            return
+        }
+        mainHandler.post {
+            if (released) return@post
+            val cb = interruptCallback
+            if (cb != null) {
+                cb(reason)
+            } else {
+                errorCallback?.invoke(reason, true)
+                setState(RecognitionState.ERROR)
+            }
+        }
+    }
+}
+
+/** 连续全零 PCM 检测器：仅在峰值恒为 0 累计达阈值时报警，避免正常安静环境误杀（E-08）。 */
+internal class ZeroPcmDetector(private val thresholdSamples: Long) {
+    private var consecutiveZeroSamples = 0L
+
+    fun recordChunk(peak: Int, sampleCount: Int): Boolean {
+        if (sampleCount <= 0) return false
+        if (peak > 0) {
+            consecutiveZeroSamples = 0L
+            return false
+        }
+        consecutiveZeroSamples += sampleCount
+        return consecutiveZeroSamples >= thresholdSamples
     }
 }
 

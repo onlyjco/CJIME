@@ -40,6 +40,7 @@ enum class VoiceOtherAudio(val id: String, val label: String) {
 internal class VoiceAudioFocus(
     private val context: Context,
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
+    private val onFocusLost: (() -> Unit)? = null,
 ) {
     companion object {
         private const val TAG = "VoiceAudioFocus"
@@ -52,6 +53,28 @@ internal class VoiceAudioFocus(
         private const val DUCK_SETTLE_MS = 600L
         /** 拿到焦点后等这么久还在放，算播放器不理焦点。播放器淡出、停下一般在 300 ms 内。 */
         internal const val IGNORED_FOCUS_CHECK_MS = 800L
+
+        /** 恢复上次进程在静音/压低媒体音量后意外退出遗留的音量状态，可在应用启动 IO 线程调用（E-10）。 */
+        internal fun restorePendingMediaVolume(
+            context: Context,
+            audioManager: AudioManager? = runCatching {
+                context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            }.getOrNull(),
+        ) {
+            try {
+                if (SettingsPreferences.isSttMusicMutedByVoice(context)) {
+                    audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+                    SettingsPreferences.setSttMusicMutedByVoice(context, false)
+                }
+                val before = SettingsPreferences.getSttMusicVolumeBeforeVoice(context)
+                if (before >= 0) {
+                    audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, before, 0)
+                    SettingsPreferences.setSttMusicVolumeBeforeVoice(context, -1)
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Restoring media volume failed", error)
+            }
+        }
     }
 
     private val lock = Any()
@@ -70,19 +93,7 @@ internal class VoiceAudioFocus(
 
     init {
         // 上次动了媒体音量后进程没走到恢复：先把声音还回去。
-        try {
-            if (SettingsPreferences.isSttMusicMutedByVoice(context)) {
-                unmuteMusic()
-                SettingsPreferences.setSttMusicMutedByVoice(context, false)
-            }
-            val before = SettingsPreferences.getSttMusicVolumeBeforeVoice(context)
-            if (before >= 0) {
-                audio?.setStreamVolume(AudioManager.STREAM_MUSIC, before, 0)
-                SettingsPreferences.setSttMusicVolumeBeforeVoice(context, -1)
-            }
-        } catch (error: Exception) {
-            Log.w(TAG, "Restoring media volume failed", error)
-        }
+        restorePendingMediaVolume(context, audio)
     }
 
     fun acquire(owner: Any) { synchronized(lock) {
@@ -101,13 +112,28 @@ internal class VoiceAudioFocus(
                 lowerMusic(manager)
                 return
             }
+            val requestRef = java.util.concurrent.atomic.AtomicReference<AudioFocusRequest?>(null)
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
                 .setAudioAttributes(AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANT)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build())
-                .setOnAudioFocusChangeListener { }
+                .setOnAudioFocusChangeListener { focusChange ->
+                    if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+                        focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                    ) {
+                        val lostActive = synchronized(lock) {
+                            val current = requestRef.get()
+                            current != null && focusRequest === current
+                        }
+                        if (lostActive) {
+                            FileLogger.w(TAG, "pause: audio focus lost ($focusChange), stopping voice")
+                            mainHandler.post { onFocusLost?.invoke() }
+                        }
+                    }
+                }
                 .build()
+            requestRef.set(request)
             if (manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                 focusRequest = request
                 FileLogger.w(TAG, "pause: focus granted")
