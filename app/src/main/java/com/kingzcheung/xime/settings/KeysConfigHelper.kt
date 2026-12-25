@@ -1075,12 +1075,14 @@ object KeysConfigHelper {
     private val _configVersion = MutableStateFlow(0)
     val configVersion: StateFlow<Int> = _configVersion.asStateFlow()
     
-    private var mergedConfigCache: XimeConfig? = null
-    private var mergedConfigVersion = 0
+    private val mergedConfigLock = Any()
+    @Volatile private var mergedConfigCache: XimeConfig? = null
+    @Volatile private var mergedConfigVersion = 0
     
-    // The same two YAML documents are read by many section parsers. Share their
-    // immutable syntax trees only within one load; every reload sees fresh text.
-    // Thread-local scope avoids retaining user configuration or mixing concurrent loads.
+    // The same two YAML documents are read by many section parsers. Share both
+    // file text reads and immutable syntax trees only within one load; every
+    // reload sees fresh text. Thread-local scope avoids retaining user config.
+    private val loadFileTexts = ThreadLocal<MutableMap<String, String?>>()
     private val loadYamlNodes = ThreadLocal<MutableMap<String, YamlNode>>()
     private fun keyboardYamlNode(text: String): YamlNode {
         val nodes = loadYamlNodes.get()
@@ -1089,10 +1091,13 @@ object KeysConfigHelper {
     }
 
     fun loadConfig(context: Context): KeysConfig {
+        val previousTexts = loadFileTexts.get()
         val previousNodes = loadYamlNodes.get()
+        loadFileTexts.set(mutableMapOf())
         loadYamlNodes.set(mutableMapOf())
         try { loadXimeConfig(context) }
         finally {
+            if (previousTexts == null) loadFileTexts.remove() else loadFileTexts.set(previousTexts)
             if (previousNodes == null) loadYamlNodes.remove() else loadYamlNodes.set(previousNodes)
         }
         config = config.copy(
@@ -2030,18 +2035,26 @@ object KeysConfigHelper {
 
     private fun loadMergedConfig(context: Context): XimeConfig {
         val currentVersion = _configVersion.value
-        if (mergedConfigCache != null && mergedConfigVersion == currentVersion) {
-            return mergedConfigCache!!
+        val cached = mergedConfigCache
+        if (cached != null && mergedConfigVersion == currentVersion) {
+            return cached
         }
-        val default = parseConfig(readAssetText(context, XIME_CONFIG_FILE))
-        val custom = readUserDataText(context, XIME_CUSTOM_CONFIG_FILE)
-            ?.let { parseConfig(it) }
-            ?: readAssetText(context, XIME_CUSTOM_CONFIG_FILE)
+        return synchronized(mergedConfigLock) {
+            val freshVersion = _configVersion.value
+            val rechecked = mergedConfigCache
+            if (rechecked != null && mergedConfigVersion == freshVersion) {
+                return@synchronized rechecked
+            }
+            val default = parseConfig(readAssetText(context, XIME_CONFIG_FILE))
+            val custom = readUserDataText(context, XIME_CUSTOM_CONFIG_FILE)
                 ?.let { parseConfig(it) }
-        val config = mergeConfig(default, custom)
-        mergedConfigCache = config
-        mergedConfigVersion = currentVersion
-        return config
+                ?: readAssetText(context, XIME_CUSTOM_CONFIG_FILE)
+                    ?.let { parseConfig(it) }
+            mergeConfig(default, custom).also {
+                mergedConfigCache = it
+                mergedConfigVersion = freshVersion
+            }
+        }
     }
 
     private fun parseConfig(content: String?): XimeConfig? {
@@ -2151,29 +2164,34 @@ object KeysConfigHelper {
     }
 
     private fun readAssetText(context: Context, fileName: String): String? {
-        return try {
-            val inputStream = context.assets.open(fileName)
-            val reader = BufferedReader(InputStreamReader(inputStream))
-            val content = reader.readText()
-            reader.close()
-            inputStream.close()
-            content
+        val cache = loadFileTexts.get()
+        val key = "asset:$fileName"
+        if (cache != null && cache.containsKey(key)) return cache[key]
+        val content = try {
+            context.assets.open(fileName).use { input ->
+                BufferedReader(InputStreamReader(input)).use { it.readText() }
+            }
         } catch (e: Exception) {
             null
         }
+        cache?.put(key, content)
+        return content
     }
 
     /** 从用户数据目录 (context.filesDir/rime/) 读取文件。 */
     private fun readUserDataText(context: Context, fileName: String): String? {
+        val cache = loadFileTexts.get()
+        val key = "user:$fileName"
+        if (cache != null && cache.containsKey(key)) return cache[key]
         val file = File(context.filesDir, "rime/$fileName")
-        if (!file.exists()) return null
-        return try {
-            val text = file.readText().trimStart('\uFEFF')
-            text
+        val content = if (!file.exists()) null else try {
+            file.readText().trimStart('\uFEFF')
         } catch (e: Exception) {
             Log.w(TAG, "readUserDataText: failed", e)
             null
         }
+        cache?.put(key, content)
+        return content
     }
 
     /** 读取自定义配置文本：优先用户数据目录（浏览器导入），回退 assets 内置。 */

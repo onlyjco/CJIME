@@ -38,6 +38,7 @@ string g_tap_neighbor_encoded;
 
 constexpr size_t kMaxPersonalZhWords = 4000;
 constexpr uint32_t kMaxPersonalZhCount = 100;
+constexpr uint64_t kPersonalZhDecayInterval = 2000;
 constexpr double kPersonalZhBonusScale = 0.65;
 constexpr double kPersonalZhBonusCap = 2.0;
 
@@ -103,6 +104,8 @@ class PersonalZhWordFreq {
     dir_ = dir;
     loaded_ = false;
     counts_.clear();
+    total_commits_ = 0;
+    last_decay_commit_ = 0;
     generation_.fetch_add(1, std::memory_order_release);
   }
 
@@ -181,6 +184,15 @@ class PersonalZhWordFreq {
     string line;
     while (std::getline(in, line)) {
       while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+      if (line.empty()) continue;
+      if (line[0] == '#') {
+        if (line.rfind("# total_commits=", 0) == 0) {
+          total_commits_ = static_cast<uint64_t>(std::strtoull(line.c_str() + 16, nullptr, 10));
+        } else if (line.rfind("# last_decay=", 0) == 0) {
+          last_decay_commit_ = static_cast<uint64_t>(std::strtoull(line.c_str() + 13, nullptr, 10));
+        }
+        continue;
+      }
       const size_t tab = line.find('\t');
       if (tab == string::npos || tab == 0) continue;
       const string word = line.substr(0, tab);
@@ -207,6 +219,8 @@ class PersonalZhWordFreq {
     const string tmp = path + ".tmp";
     std::ofstream out(tmp, std::ios::trunc);
     if (!out.is_open()) return;
+    out << "# total_commits=" << total_commits_ << '\n';
+    out << "# last_decay=" << last_decay_commit_ << '\n';
     for (const auto& kv : counts_) {
       if (kv.second > 0) out << kv.first << '\t' << kv.second << '\n';
     }
@@ -278,6 +292,7 @@ class PersonalZhWordFreq {
     has_pending_.store(false, std::memory_order_release);
     bool changed = false;
     for (const string& text : batch) {
+      ++total_commits_;
       size_t run_start = string::npos;
       size_t run_han = 0;
       const size_t total_pure_han = CountHanCharsIfPureHan(text);
@@ -306,10 +321,27 @@ class PersonalZhWordFreq {
         changed = true;
       }
     }
+    if (MaybeDecayLocked()) {
+      changed = true;
+    }
     if (changed) {
       generation_.fetch_add(1, std::memory_order_release);
       SaveLocked();
     }
+  }
+
+  bool MaybeDecayLocked() {
+    if (total_commits_ < last_decay_commit_ + kPersonalZhDecayInterval) return false;
+    last_decay_commit_ = total_commits_;
+    for (auto it = counts_.begin(); it != counts_.end();) {
+      it->second /= 2;
+      if (it->second == 0) {
+        it = counts_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    return true;
   }
 
   std::mutex mu_;
@@ -317,6 +349,8 @@ class PersonalZhWordFreq {
   std::atomic<bool> loaded_{false};
   std::atomic<bool> has_pending_{false};
   std::atomic<uint64_t> generation_{1};
+  uint64_t total_commits_ = 0;
+  uint64_t last_decay_commit_ = 0;
   vector<string> pending_;
   std::unordered_map<string, uint32_t> counts_;
 };
@@ -1382,7 +1416,8 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
           uint32_t eff = word.commit_count > 0 ? static_cast<uint32_t>(word.commit_count) : 0;
           const auto found = personal_counts.find(word.text);
           if (found != personal_counts.end() && found->second > eff) eff = found->second;
-          if (eff == 0) {
+          // 至少有效提交 2 次才开始减免近音惩罚，避免单次误选永久抹平近音防误触门槛（E-26）。
+          if (eff < 2) {
             penalty += base_penalty;
           } else {
             penalty += std::max(0.0, base_penalty - 1.5 * std::log1p(static_cast<double>(eff)));

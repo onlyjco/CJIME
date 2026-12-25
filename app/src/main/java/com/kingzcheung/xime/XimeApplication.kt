@@ -149,15 +149,20 @@ class XimeApplication : Application(), ImageLoaderFactory {
         
         ExtensionManager.initialize(this)
 
-        // 从 xime.yaml 加载配色方案
-        KeyboardThemes.initFromConfig(this)
-
-        // 从 xime.yaml 的 style 读取默认主题和显示模式
-        // color_scheme 可指定 dynamic（Material You 动态配色，仅 Android 12+，
-        // 低版本 getThemeById 自动回退到内置配色）
-        SettingsPreferences.defaultKeyboardTheme = KeysConfigHelper.loadDefaultThemeId(this)
-        SettingsPreferences.defaultDarkMode = KeysConfigHelper.loadDefaultDarkMode(this)
-        SettingsPreferences.applyForkThemeDefaults(this)
+        // 从 xime.yaml 加载配色方案与默认主题（放后台 IO 解码 63KB YAML，再回主线程刷新主题缓存，E-03）。
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        applicationScope.launch {
+            runCatching {
+                val defaultTheme = KeysConfigHelper.loadDefaultThemeId(this@XimeApplication)
+                val defaultDark = KeysConfigHelper.loadDefaultDarkMode(this@XimeApplication)
+                SettingsPreferences.defaultKeyboardTheme = defaultTheme
+                SettingsPreferences.defaultDarkMode = defaultDark
+                SettingsPreferences.applyForkThemeDefaults(this@XimeApplication)
+                mainHandler.post {
+                    KeyboardThemes.initFromConfig(this@XimeApplication)
+                }
+            }.onFailure { FileLogger.w(TAG, "Async theme config load failed", it) }
+        }
 
         // 初始化模型运行时（内存管理 + 生命周期）
         ModelRuntime.attach(this)

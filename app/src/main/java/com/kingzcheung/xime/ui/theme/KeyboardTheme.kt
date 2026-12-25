@@ -2,6 +2,8 @@ package com.kingzcheung.xime.ui.theme
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -311,17 +313,40 @@ object KeyboardThemes {
      * 避免每次冷启动在主线程重复解码（图片主题没有 primary_color 时）。
      * 取色失败返回默认薰衣草紫。
      */
+    private const val DEFAULT_SEED_COLOR = 0xFF8F73E2
+    private val seedDecodeLock = Any()
+    private val seedDecodeInFlight = HashSet<String>()
+
     private fun extractImageSeedColor(context: Context, entry: ColorSchemeEntry): Long {
         val src = entry.keyboardBackground?.takeIf { it.type == "image" }?.src
-        if (src.isNullOrBlank()) return 0xFF8F73E2
+        if (src.isNullOrBlank()) return DEFAULT_SEED_COLOR
         val cacheKey = themeSeedCacheKey(context, src)
-        val cached = context.getSharedPreferences("theme_seed_cache", Context.MODE_PRIVATE)
-            .getLong(cacheKey, 0L)
+        val prefs = context.getSharedPreferences("theme_seed_cache", Context.MODE_PRIVATE)
+        val cached = prefs.getLong(cacheKey, 0L)
         if (cached != 0L) return cached
+        // 主线程不解码图片种子色：先回退默认色，后台解码写缓存后再回主线程刷新主题（E-03）。
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            val appContext = context.applicationContext
+            val shouldStart = synchronized(seedDecodeLock) { seedDecodeInFlight.add(cacheKey) }
+            if (shouldStart) {
+                Thread({
+                    try {
+                        val result = doExtractImageSeedColor(appContext, src)
+                        if (result != DEFAULT_SEED_COLOR) {
+                            appContext.getSharedPreferences("theme_seed_cache", Context.MODE_PRIVATE)
+                                .edit().putLong(cacheKey, result).apply()
+                            Handler(Looper.getMainLooper()).post { reload(appContext) }
+                        }
+                    } finally {
+                        synchronized(seedDecodeLock) { seedDecodeInFlight.remove(cacheKey) }
+                    }
+                }, "ThemeSeedDecode").start()
+            }
+            return DEFAULT_SEED_COLOR
+        }
         val result = doExtractImageSeedColor(context, src)
-        if (result != 0xFF8F73E2) {
-            context.getSharedPreferences("theme_seed_cache", Context.MODE_PRIVATE)
-                .edit().putLong(cacheKey, result).apply()
+        if (result != DEFAULT_SEED_COLOR) {
+            prefs.edit().putLong(cacheKey, result).apply()
         }
         return result
     }
