@@ -40,6 +40,17 @@ class FlypyReadingTest {
         assertEquals(null, t9DoublePinyinKeys("857266", "shuang pin", flypy))
         assertEquals(null, t9DoublePinyinKeys("8'572", "shuang pin", flypy))
         assertEquals(null, t9DoublePinyinKeys("", "shuang pin", flypy))
+
+        // 零声母双写音节、左栏已锁字母与未锁数字混合输入、多音节末尾单键边界。
+        assertEquals("aa ah er", t9DoublePinyinKeys("222437", "a ang er", flypy))
+        assertEquals("ul pb", t9DoublePinyinKeys("ul72", "shuang pin", flypy))
+        assertEquals("ul pb z", t9DoublePinyinKeys("85729", "shuang pin zi", flypy))
+
+        // 微软双拼：普通音节正常映射；带 ';' 键的 ing/uai 韵母在纯数字输入时安全返回 null 回退全拼显示，显式带 ';' 时精确匹配。
+        val microsoft = com.kingzcheung.xime.settings.DoublePinyinScheme.MICROSOFT
+        assertEquals("ud pn", t9DoublePinyinKeys("8376", "shuang pin", microsoft))
+        assertEquals(null, t9DoublePinyinKeys("94", "ying", microsoft))
+        assertEquals("y;", t9DoublePinyinKeys("y;", "ying", microsoft))
     }
 
     @Test fun merged14DoublePinyinKeepsCompletedFullPinyinOnPendingInitial() {

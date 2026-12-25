@@ -311,6 +311,60 @@ internal fun SentenceEditSession.displaySelection(text: String): IntRange? {
     return null
 }
 
+internal fun preeditSelectionRange(
+    text: String,
+    owner: SentenceEditSession?,
+    syllableTokenIndex: Int? = null,
+    sentenceSubToken: Pair<Int, Boolean>? = null,
+): IntRange? {
+    fun tokenizeSpan(startOffset: Int, endExclusive: Int): List<IntRange> {
+        val tokens = ArrayList<IntRange>()
+        var i = startOffset.coerceIn(0, text.length)
+        val limit = endExclusive.coerceIn(i, text.length)
+        while (i < limit) {
+            while (i < limit && (text[i] == '\'' || text[i].isWhitespace() || text[i] == '\u200B')) i++
+            val s = i
+            while (i < limit && text[i] != '\'' && !text[i].isWhitespace() && text[i] != '\u200B') i++
+            if (i > s) tokens.add(s until i)
+        }
+        return tokens
+    }
+    if (owner != null) {
+        val phraseRange = sentenceSelectionRange(text, owner) ?: return null
+        if (sentenceSubToken != null) {
+            val (subCount, subSelected) = sentenceSubToken
+            val subTokens = tokenizeSpan(phraseRange.first, phraseRange.last + 1)
+            val targetIdx = if (subSelected) (subCount - 1).coerceAtLeast(0) else subCount.coerceAtLeast(0)
+            if (targetIdx in subTokens.indices) return subTokens.first().first..subTokens[targetIdx].last
+        }
+        return phraseRange
+    }
+    if (syllableTokenIndex != null && syllableTokenIndex >= 0) {
+        val tokens = tokenizeSpan(0, text.length)
+        return tokens.getOrNull(syllableTokenIndex)?.let { tokens.first().first..it.last }
+    }
+    return null
+}
+
+internal fun sentenceSelectionRange(
+    text: String,
+    owner: SentenceEditSession?,
+): IntRange? {
+    val plain = text.replace("\u200B", "")
+    val range = owner?.displaySelection(plain) ?: return null
+    fun displayOffset(offset: Int): Int {
+        var plainCount = 0
+        for (index in text.indices) {
+            if (plainCount == offset) return index
+            if (text[index] != '\u200B') plainCount++
+        }
+        return text.length
+    }
+    val start = displayOffset(range.first)
+    val end = displayOffset(range.last + 1)
+    return if (end > start) start until end else null
+}
+
 internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
     private var previewOwner: SentenceEditSession? = null
     private var previewConnection: android.view.inputmethod.InputConnection? = null
@@ -510,7 +564,7 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
             rightDelta = rightDelta,
         )
         val subHighlight = if (code == owner.originalCode && highlightSubToken != null) {
-            com.kingzcheung.xime.ui.keyboard.preeditSelectionRange(text, owner, sentenceSubToken = highlightSubToken)
+            preeditSelectionRange(text, owner, sentenceSubToken = highlightSubToken)
         } else null
         val hlFrom = subHighlight?.first ?: start
         val hlTo = subHighlight?.let { it.last + 1 } ?: (start + shownCode.length)

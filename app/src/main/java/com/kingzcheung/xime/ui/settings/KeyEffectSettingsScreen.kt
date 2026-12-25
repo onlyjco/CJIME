@@ -75,21 +75,6 @@ internal fun KeyEffectPreviewStrip(
     }
 }
 
-@Composable
-private fun KeyVisualEffectToggle(title: String, description: String, enabled: Boolean, onChange: (Boolean) -> Unit,
-    costItem: com.kingzcheung.xime.settings.PerformanceCosts.Item) {
-    Row(Modifier.settingsSearchAnchor(title, bleed = 16.dp).fillMaxWidth().heightIn(min = 48.dp)
-        .toggleable(value = enabled, role = Role.Switch, onValueChange = onChange),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            PerformanceCostNote(costItem)
-        }
-        Switch(checked = enabled, onCheckedChange = null)
-    }
-}
-
 /** 键缝动效的细调项：样式、六根滑条、七个分项开关。改了立即生效，下面的预览行可以直接点着看。 */
 @Composable
 internal fun KeyGapLightDetailSettings(

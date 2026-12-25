@@ -1503,7 +1503,7 @@ internal fun T9CandidateItem(
         val available = maxWidth - 6.dp
         val modifierWithMeaning = if (approximate) Modifier.semantics { contentDescription = "相近读音 $text" } else Modifier
         val isLockedStyle = isSelected && usePillHighlight
-        val isDarkBg = if (backgroundColor.alpha < 0.5f) textColor.luminance() > 0.5f else backgroundColor.luminance() < 0.5f
+        val isDarkBg = isDarkKeyBackground(backgroundColor, textColor)
         val lockedFill = if (isLockedStyle) candidateHighlightFill(accentColor, isDarkBg) else Color.Transparent
         Box(
             modifier = if (isLockedStyle) Modifier.fillMaxSize().background(lockedFill) else Modifier,

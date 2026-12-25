@@ -184,9 +184,6 @@ fun AboutContent(
 ) {
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
-    var verboseLoggingEnabled by remember {
-        mutableStateOf(SettingsPreferences.isVerboseLoggingEnabled(context))
-    }
     var showSponsorDialog by remember { mutableStateOf(false) }
     var isSupporter by remember { mutableStateOf(SponsorSupportPreferences.isSupporter(context)) }
     
@@ -461,27 +458,6 @@ private fun SettingsItem(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurface
-        )
     }
 }
 

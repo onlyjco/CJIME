@@ -929,12 +929,6 @@ internal object SettingsSearchFocus {
 
     internal fun isLive(r: Request) = request === r && nowMs() - r.at < SEARCH_EXPIRE_MS
 
-    /** 请求里最精确的那一项（rank 0）已经出现在页面上。 */
-    internal fun primaryShown(r: Request) = r.keys.firstOrNull()?.let { it in shown } == true
-
-    /** 请求里最精确的那一项（rank 0）已完成布局放置并挂入窗口。 */
-    internal fun primaryPlaced(r: Request) = r.keys.firstOrNull()?.let(::isPlaced) == true
-
     /** 请求里有一项已经出现在页面上。 */
     internal fun anyShown(r: Request) = r.keys.any { it in shown }
 

@@ -1,6 +1,6 @@
 package com.kingzcheung.xime.ui.keyboard
 
-import com.kingzcheung.xime.service.displaySelection
+import com.kingzcheung.xime.service.preeditSelectionRange
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -4079,6 +4079,14 @@ private const val CANDIDATE_SLIDE_MS = 120
  * 并把选中底色挪到手指指着的候选上（与平时选中候选同一样式，任何时候只亮一个）；换候选时底色滑过去（120ms）。
  * 只在绘制时读取拖动状态，不让候选栏重组。
  */
+/**
+ * 判定按键或侧栏单元格是否属于深色底：不透明或高不透明度（alpha >= 0.5f）直接按背景亮度判断；
+ * 透明键帽或低不透明度玻璃键帽（alpha < 0.5f，如 Color.Transparent 的 luminance 恒为 0）改由文字亮度反推，
+ * 避免浅色透明皮肤误套深色高亮底框。
+ */
+internal fun isDarkKeyBackground(keyBackground: Color, textColor: Color): Boolean =
+    if (keyBackground.alpha < 0.5f) textColor.luminance() > 0.5f else keyBackground.luminance() < 0.5f
+
 /** 候选栏选中底框色：浅色用强调色 20%，深色提亮为灰白色半透明以对齐浅色模式的明暗层次，并避开黑光晕触发阈值。 */
 internal fun candidateHighlightFill(accent: Color, isDarkTheme: Boolean): Color =
     if (isDarkTheme) androidx.compose.ui.graphics.lerp(accent, Color.White, 0.45f).copy(alpha = 0.28f)
@@ -4191,60 +4199,6 @@ internal fun applyUnderlineRanges(base: AnnotatedString, ranges: List<IntRange>)
             }
         }
     }
-}
-
-internal fun preeditSelectionRange(
-    text: String,
-    owner: com.kingzcheung.xime.service.SentenceEditSession?,
-    syllableTokenIndex: Int? = null,
-    sentenceSubToken: Pair<Int, Boolean>? = null,
-): IntRange? {
-    fun tokenizeSpan(startOffset: Int, endExclusive: Int): List<IntRange> {
-        val tokens = ArrayList<IntRange>()
-        var i = startOffset.coerceIn(0, text.length)
-        val limit = endExclusive.coerceIn(i, text.length)
-        while (i < limit) {
-            while (i < limit && (text[i] == '\'' || text[i].isWhitespace() || text[i] == '\u200B')) i++
-            val s = i
-            while (i < limit && text[i] != '\'' && !text[i].isWhitespace() && text[i] != '\u200B') i++
-            if (i > s) tokens.add(s until i)
-        }
-        return tokens
-    }
-    if (owner != null) {
-        val phraseRange = sentenceSelectionRange(text, owner) ?: return null
-        if (sentenceSubToken != null) {
-            val (subCount, subSelected) = sentenceSubToken
-            val subTokens = tokenizeSpan(phraseRange.first, phraseRange.last + 1)
-            val targetIdx = if (subSelected) (subCount - 1).coerceAtLeast(0) else subCount.coerceAtLeast(0)
-            if (targetIdx in subTokens.indices) return subTokens.first().first..subTokens[targetIdx].last
-        }
-        return phraseRange
-    }
-    if (syllableTokenIndex != null && syllableTokenIndex >= 0) {
-        val tokens = tokenizeSpan(0, text.length)
-        return tokens.getOrNull(syllableTokenIndex)?.let { tokens.first().first..it.last }
-    }
-    return null
-}
-
-internal fun sentenceSelectionRange(
-    text: String,
-    owner: com.kingzcheung.xime.service.SentenceEditSession?,
-): IntRange? {
-    val plain = text.replace("\u200B", "")
-    val range = owner?.displaySelection(plain) ?: return null
-    fun displayOffset(offset: Int): Int {
-        var plainCount = 0
-        for (index in text.indices) {
-            if (plainCount == offset) return index
-            if (text[index] != '\u200B') plainCount++
-        }
-        return text.length
-    }
-    val start = displayOffset(range.first)
-    val end = displayOffset(range.last + 1)
-    return if (end > start) start until end else null
 }
 
 /** 用 TextLayoutResult 在文字背后绘制局部修改选区底色，不切分 AnnotatedString 的 SpanStyle，彻底消除选区边界与尾音节的字距抖动。 */

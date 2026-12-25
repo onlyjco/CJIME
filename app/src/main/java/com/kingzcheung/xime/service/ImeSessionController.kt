@@ -53,6 +53,45 @@ internal fun pauseInputLetters(input: String, merged14: Boolean, allowSeparator:
 private val SETTING_SWITCHES = setOf("traditionalization", "emoji")
 
 /**
+ * 影响 [ImeSessionController.applyCandidateOptions] 与 [ImeSessionController.syncDirectAuxTable] 的全部偏好键：
+ * 任一键变更均须调用 [ImeSessionController.markCandidateOptionsDirty] 使会话选项缓存失效。
+ */
+internal val CANDIDATE_OPTION_PREF_KEYS: Set<String> = setOf(
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CANDIDATE_EMOJI_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DATETIME_CANDIDATES_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.SYMBOL_NAMES_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.GREEK_LETTERS_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CYLM_LONG_ALTERNATIVE_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.RARE_CHARACTERS_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.JAPANESE_KANJI_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.KOREAN_HANJA_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CANTONESE_CHARACTERS_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.MIXED_INPUT_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_ENGLISH_CANDIDATES_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_DIRECT_AUX_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.FULL_PINYIN_DIRECT_AUX_KEY,
+    com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY,
+    com.kingzcheung.xime.settings.CustomAuxCodeManager.PREF_KEY,
+    "neighbor_correction",
+    com.kingzcheung.xime.settings.SpellingPatches.Typo.TRANSPOSITION.key,
+    com.kingzcheung.xime.settings.SpellingPatches.Typo.EXTRA.key,
+    com.kingzcheung.xime.settings.SpellingPatches.Typo.OMISSION.key,
+)
+
+internal interface CandidateOptionsBackend {
+    val isInitialized: Boolean
+    fun currentSessionGeneration(): Long
+    fun getCurrentSchema(): String
+    var learnAsSimplified: Boolean
+    fun getOption(name: String): Boolean
+    fun setOption(name: String, value: Boolean)
+    fun getUserConfigBool(key: String): Boolean
+    fun setUserConfigBool(key: String, value: Boolean)
+    fun syncDirectAuxTable(): Boolean
+}
+
+/**
  * 输入会话组合/UI 更新与方案开关。
  *
  * 承载 Rime composition 到候选栏状态的映射（applyComposition/updateUIWithResult）、
@@ -623,7 +662,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         if (text.isEmpty()) return text
         val errorRanges = currentCorrectionErrorRanges(text)
         val highlight = inputBoxSyllableToken?.let { token ->
-            com.kingzcheung.xime.ui.keyboard.preeditSelectionRange(text, null, syllableTokenIndex = token)
+            preeditSelectionRange(text, null, syllableTokenIndex = token)
         }
         return sentenceCodeHighlight(
             text = text,
@@ -978,6 +1017,24 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     private val candidateOptionsVersion = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var appliedCandidateOptionsKey: AppliedCandidateOptionsKey? = null
 
+    private val defaultCandidateOptionsBackend = object : CandidateOptionsBackend {
+        override val isInitialized: Boolean get() = RimeEngine.isInitialized()
+        override fun currentSessionGeneration(): Long = service.rimeEngine.currentSessionGeneration()
+        override fun getCurrentSchema(): String = service.rimeEngine.getCurrentSchema()
+        override var learnAsSimplified: Boolean
+            get() = service.rimeEngine.learnAsSimplified
+            set(value) { service.rimeEngine.learnAsSimplified = value }
+        override fun getOption(name: String): Boolean = service.rimeEngine.getOption(name)
+        override fun setOption(name: String, value: Boolean) {
+            service.rimeEngine.setOption(name, value)
+        }
+        override fun getUserConfigBool(key: String): Boolean = service.rimeEngine.getUserConfigBool(key)
+        override fun setUserConfigBool(key: String, value: Boolean) {
+            service.rimeEngine.setUserConfigBool(key, value)
+        }
+        override fun syncDirectAuxTable(): Boolean = this@ImeSessionController.syncDirectAuxTable()
+    }
+
     internal fun markCandidateOptionsDirty() {
         candidateOptionsVersion.incrementAndGet()
         appliedCandidateOptionsKey = null
@@ -986,11 +1043,17 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     internal fun applyCandidateOptions(
         scheme: InputScheme = service.uiState.value.inputProfile.scheme,
         persist: Boolean = false,
+    ): Boolean = applyCandidateOptions(scheme, persist, defaultCandidateOptionsBackend)
+
+    internal fun applyCandidateOptions(
+        scheme: InputScheme,
+        persist: Boolean,
+        backend: CandidateOptionsBackend,
     ): Boolean {
-        if (!RimeEngine.isInitialized()) return false
+        if (!backend.isInitialized) return false
         val version = candidateOptionsVersion.get()
-        val sessionGen = service.rimeEngine.currentSessionGeneration()
-        val currentSchemaId = service.rimeEngine.getCurrentSchema()
+        val sessionGen = backend.currentSessionGeneration()
+        val currentSchemaId = backend.getCurrentSchema()
         val cached = appliedCandidateOptionsKey
         if (!persist && cached != null &&
             cached.version == version &&
@@ -1001,7 +1064,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         val prefs = SettingsPreferences.getPrefsPublic(service)
         val traditional = prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false)
         // 繁体输出时学词、减学习按简体对词条（#698）。仅对词库是简体、靠 traditionalization 显示繁体的中文方案生效。
-        service.rimeEngine.learnAsSimplified = traditional &&
+        backend.learnAsSimplified = traditional &&
             service.uiState.value.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
             scheme in setOf(
                 InputScheme.PINYIN, InputScheme.DOUBLE_PINYIN, InputScheme.WUBI, InputScheme.WUBI_PINYIN, InputScheme.STROKE,
@@ -1051,15 +1114,15 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         }
         var changed = false
         for ((name, value) in options) {
-            if (service.rimeEngine.getOption(name) != value) {
-                service.rimeEngine.setOption(name, value)
+            if (backend.getOption(name) != value) {
+                backend.setOption(name, value)
                 changed = true
             }
-            if (persist && name in SETTING_SWITCHES && service.rimeEngine.getUserConfigBool("var/option/$name") != value) {
-                service.rimeEngine.setUserConfigBool("var/option/$name", value)
+            if (persist && name in SETTING_SWITCHES && backend.getUserConfigBool("var/option/$name") != value) {
+                backend.setUserConfigBool("var/option/$name", value)
             }
         }
-        if (syncDirectAuxTable()) changed = true
+        if (backend.syncDirectAuxTable()) changed = true
         appliedCandidateOptionsKey = AppliedCandidateOptionsKey(version, sessionGen, scheme, currentSchemaId)
         return changed
     }

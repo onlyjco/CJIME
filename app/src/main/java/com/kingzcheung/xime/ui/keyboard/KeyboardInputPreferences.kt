@@ -403,12 +403,6 @@ data class KeyboardInputPreferences(
         showsPreeditInCandidateBar(candidatePageExpanded) && preeditStyle == SettingsPreferences.PREEDIT_STYLE_LINE
     internal fun usesPreeditDocked(candidatePageExpanded: Boolean = false): Boolean =
         showsPreeditInCandidateBar(candidatePageExpanded) && preeditStyle == SettingsPreferences.PREEDIT_STYLE_DOCKED
-    /** 候选栏内极简小行：编码藏在 44dp 候选栏顶部的一行极简小字内。 */
-    internal val preeditInsideKeyboard: Boolean get() = showCodeInCandidateBar && preeditStyle == SettingsPreferences.PREEDIT_STYLE_LINE
-    /** 候选栏内极简小行。 */
-    internal val preeditOnTopLine: Boolean get() = showCodeInCandidateBar && preeditStyle == SettingsPreferences.PREEDIT_STYLE_LINE
-    /** 贴边一体（候选上方）：无圆角紧贴候选栏上沿、宽度随编码长度自适应伸缩并默认继承键盘皮肤。 */
-    internal val preeditDocked: Boolean get() = showCodeInCandidateBar && preeditStyle == SettingsPreferences.PREEDIT_STYLE_DOCKED
     /** 删除键实际生效的上方动作（兼容内存构造旧版 reverseDeleteSwipe = true）。 */
     val effectiveDeleteSwipeTop: DeleteSwipeAction
         get() = if (reverseDeleteSwipe && deleteSwipeTop == DeleteSwipeAction.CLEAR && deleteSwipeBottom == DeleteSwipeAction.UNDO)
