@@ -64,4 +64,25 @@ class LetterSwipeBindingsTest {
         assertEquals("paste", prefs.chineseSwipesFor("custom")["qw.down"])
         assertEquals("undo", prefs.chineseSwipesFor("k14")["er.up"])
     }
+
+    @Test fun deleteAndForwardDeleteActionsAreBoundAndMapped() {
+        val actions = com.kingzcheung.xime.settings.LetterSwipeBindings.actions
+        assertEquals("删除（退格）", actions["delete"])
+        assertEquals("向后删除", actions["forward_delete"])
+        val parsed = com.kingzcheung.xime.settings.LetterSwipeBindings.parse(
+            setOf("a.left\tdelete", "s.right\tforward_delete")
+        )
+        assertEquals("delete", parsed["a.left"])
+        assertEquals("forward_delete", parsed["s.right"])
+        assertNotNull(ShortcutActionIcons.keyActionIcon("delete"))
+        assertNotNull(ShortcutActionIcons.keyActionIcon("forward_delete"))
+        assertEquals(
+            com.kingzcheung.xime.service.KeyFeedbackType.DELETE,
+            com.kingzcheung.xime.service.KeyFeedbackType.fromKey("forward_delete"),
+        )
+        assertEquals(
+            android.view.KeyEvent.KEYCODE_FORWARD_DEL,
+            com.kingzcheung.xime.service.TerminalEditor.keyForEditingAction("forward_delete"),
+        )
+    }
 }

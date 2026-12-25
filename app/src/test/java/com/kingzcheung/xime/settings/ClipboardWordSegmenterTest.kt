@@ -80,4 +80,36 @@ class ClipboardWordSegmenterTest {
         assertEquals("\n", chunks[lines[0].last()])
         assertEquals("第二行内容", lines[1].joinToString("") { chunks[it] })
     }
+
+    @Test fun keepsChineseAddressesAndShortPhrasesIntact() {
+        val simpleAddr = "北京市朝阳区建国路88号"
+        assertEquals(listOf(simpleAddr), ClipboardWordSegmenter.split(simpleAddr))
+
+        val longAddr = "广东省深圳市南山区科技园高新南一道9号A座1203室"
+        assertEquals(listOf(longAddr), ClipboardWordSegmenter.split(longAddr))
+
+        val inlineAddr = "请送到广东省深圳市南山区科技园高新南一道9号A座1203室谢谢"
+        val inlineChunks = ClipboardWordSegmenter.split(inlineAddr)
+        assertEquals(inlineAddr, inlineChunks.joinToString(""))
+        assertTrue("inlineChunks=$inlineChunks", inlineChunks.contains(longAddr))
+
+        val withPhone = "电话13800138000北京市朝阳区建国路88号"
+        val phoneChunks = ClipboardWordSegmenter.split(withPhone)
+        assertEquals(withPhone, phoneChunks.joinToString(""))
+        assertTrue("phoneChunks=$phoneChunks", phoneChunks.contains("13800138000"))
+        assertTrue("phoneChunks=$phoneChunks", phoneChunks.contains(simpleAddr))
+
+        val shortPhrase = "今天天气真好我们出去玩"
+        assertEquals(listOf(shortPhrase), ClipboardWordSegmenter.split(shortPhrase))
+
+        val multiClause = "今天天气不错，我们下午三点去公园散步，顺便买点水果"
+        val clauseChunks = ClipboardWordSegmenter.split(multiClause)
+        assertEquals(listOf("今天天气不错", "，", "我们下午三点去公园散步", "，", "顺便买点水果"), clauseChunks)
+
+        // 超过 12 字的无标点长句回退系统 BreakIterator（Android ICU 会进一步分词；桌面 JVM 无中文词典时仅验证无损还原）。
+        val longSentence = "这是一段明显超过十二个汉字而且没有标点符号的连续中文正文用来验证回退分词仍然无损"
+        val longChunks = ClipboardWordSegmenter.split(longSentence)
+        assertEquals(longSentence, longChunks.joinToString(""))
+        assertTrue(longChunks.isNotEmpty())
+    }
 }

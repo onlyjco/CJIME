@@ -56,4 +56,24 @@ class SymbolGridGeometryTest {
         assertTrue("Max scale fills cell cleanly", fillIcon >= minOf(normal.rowHeightDp, 44f) * 0.70f)
         assertTrue("Max icon stays within safe emoji advance bounds", fillIcon <= minOf(normal.rowHeightDp, 44f) * 0.76f)
     }
+
+    @Test fun symbolCategorySurfaceUsesGradientAverageInsteadOfPureBlackFallback() {
+        val gradient = com.kingzcheung.xime.settings.BackgroundConfig(
+            type = "gradient",
+            angle = 135,
+            colors = listOf(0xEBF1F6L, 0xF5EFF2L, 0xE6F2F2L),
+            colorsDark = listOf(0x1F2229L, 0x2B2628L, 0x1B2626L),
+        )
+        val resolved = resolveSymbolCategorySurface(
+            backgroundColor = androidx.compose.ui.graphics.Color.Black,
+            themeBackground = gradient,
+            isDark = true,
+        )
+        assertTrue("Resolved dark gradient surface should not be pure black", resolved.red > 0.1f && resolved.green > 0.1f && resolved.blue > 0.1f)
+        // Non-gradient pure black theme stays pure black as designed.
+        assertEquals(
+            androidx.compose.ui.graphics.Color.Black,
+            resolveSymbolCategorySurface(androidx.compose.ui.graphics.Color.Black, themeBackground = null, isDark = true),
+        )
+    }
 }

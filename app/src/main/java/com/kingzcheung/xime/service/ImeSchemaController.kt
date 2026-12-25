@@ -680,6 +680,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         }
         when (action) {
             "undo", "redo" -> editCursor { service.sendUndoShortcut(it, redo = action == "redo") }
+            "forward_delete" -> editCursor { TerminalEditor.sendKeys(it, KeyEvent.KEYCODE_FORWARD_DEL) }
             // Ctrl+回车：发送（见 EnterKeyAction.ctrlEnter）。
             "send" -> editCursor { service.keyRouter.performIdleEnter(it, ctrl = true) }
             // 语音松手自动发送：严格单次触发，禁用 500ms 延迟补发回车，防止慢清框宿主重复发送。

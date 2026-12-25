@@ -75,6 +75,7 @@ internal object TerminalEditor {
         "home", "doc_start", "line_start", "select_line_start", "select_paragraph_start" -> KeyEvent.KEYCODE_MOVE_HOME
         // select_end 是退出选择模式，不是“选到末尾”。
         "end", "doc_end", "line_end", "select_line_end", "select_paragraph_end" -> KeyEvent.KEYCODE_MOVE_END
+        "forward_delete" -> KeyEvent.KEYCODE_FORWARD_DEL
         else -> null
     }
 }

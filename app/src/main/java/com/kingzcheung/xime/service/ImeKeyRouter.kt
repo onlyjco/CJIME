@@ -3311,12 +3311,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     }
                     withEditor {
                         service.sessionController.resetGlideTracking()
-                        service.candidateState.value = service.candidateState.value.copy(
+                        val curState = service.candidateState.value
+                        val keepClipboard = curState.isShowingRecentClipboard && !candState.isComposing && engineInput.isEmpty()
+                        service.candidateState.value = curState.copy(
                             inputText = "",
                             preeditText = "",
                             pendingEnglishText = "",
-                            candidates = emptyList(),
-                            candidateComments = emptyList(),
+                            candidates = if (keepClipboard) curState.candidates else emptyList(),
+                            candidateComments = if (keepClipboard) curState.candidateComments else emptyList(),
                             associationCandidates = emptyList(),
                             englishCompletionUpdating = false,
                             englishAutoCorrectionWord = null,

@@ -675,6 +675,7 @@ fun KeyboardView(
                         callbacks.onDismissPreeditEditor?.invoke()
                         callbacks.onKeyPress("clear_candidates_and_associations", false)
                     }
+                    action == "delete" -> callbacks.onKeyPress("delete", false)
                     else -> callbacks.onToolbarEditingAction?.invoke(action)
                 }
             },

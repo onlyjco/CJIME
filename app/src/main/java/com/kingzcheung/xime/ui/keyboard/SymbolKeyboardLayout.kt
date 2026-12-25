@@ -77,6 +77,27 @@ import kotlinx.coroutines.launch
 private const val KEY_SYMBOL_TAB_ORDER = "symbol_category_tab_order"
 private const val KEY_SYMBOL_TAB_HIDDEN = "symbol_category_tab_hidden"
 
+internal fun resolveSymbolCategorySurface(
+    backgroundColor: Color,
+    themeBackground: com.kingzcheung.xime.settings.BackgroundConfig?,
+    isDark: Boolean,
+): Color {
+    val isPureBlackFallback = backgroundColor.alpha > 0.99f &&
+        backgroundColor.red < 0.01f && backgroundColor.green < 0.01f && backgroundColor.blue < 0.01f
+    if (isPureBlackFallback && themeBackground?.type == "gradient") {
+        val hexes = if (isDark) themeBackground.colorsDark ?: themeBackground.colors else themeBackground.colors
+        if (!hexes.isNullOrEmpty()) {
+            val colors = hexes.map { Color(0xFF000000 or it) }
+            return Color(
+                red = colors.map { it.red }.average().toFloat(),
+                green = colors.map { it.green }.average().toFloat(),
+                blue = colors.map { it.blue }.average().toFloat(),
+            )
+        }
+    }
+    return backgroundColor
+}
+
 internal fun resolveSymbolCategories(
     base: List<SymbolCategory>,
     order: List<String>,
@@ -481,7 +502,11 @@ fun SymbolKeyboardLayout(
                 val glass = LocalKeyboardInputPreferences.current.frostedGlass
                 val customStyle = symbolScopedCustomStyle
                 val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
-                val categoryBase = lerp(backgroundColor, textColor, 0.05f)
+                val dockedSkin = LocalDockedPreeditSkin.current
+                val effectiveSurfaceBg = remember(backgroundColor, dockedSkin.themeBackground, dockedSkin.isDark) {
+                    resolveSymbolCategorySurface(backgroundColor, dockedSkin.themeBackground, dockedSkin.isDark)
+                }
+                val categoryBase = lerp(effectiveSurfaceBg, textColor, 0.05f)
                 val categorySkin = customStyle.resolveSkinColors("_symbol_category", customStyleDark, categoryBase, textColor, isFunctionKey = true)
                 val categoryHasCustomBg = categorySkin != null && customStyle.hasExplicitBgOverride("_symbol_category", customStyleDark, isFunctionKey = true)
                 val categoryColor = if (categoryHasCustomBg) categorySkin.first else frostedKeyColor(categoryBase, textColor, glass,

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.LruCache
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Assignment
+import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.AlignHorizontalLeft
 import androidx.compose.material.icons.outlined.AlignHorizontalRight
@@ -11,6 +12,7 @@ import androidx.compose.material.icons.outlined.ClearAll
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FirstPage
 import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.LastPage
@@ -55,6 +57,8 @@ internal object ShortcutActionIcons {
         "hide_keyboard" -> Icons.Outlined.KeyboardHide
         "expand_candidates" -> Icons.Outlined.UnfoldMore
         "clear_candidates" -> Icons.Outlined.ClearAll
+        "delete" -> Icons.AutoMirrored.Outlined.Backspace
+        "forward_delete" -> Icons.Outlined.DeleteOutline
         else -> null
     }
 

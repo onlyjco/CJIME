@@ -14,6 +14,7 @@ internal object LetterSwipeBindings {
         "doc_start" to "文首", "doc_end" to "文尾",
         "select_paragraph_start" to "选到段首", "select_paragraph_end" to "选到段尾",
         "hide_keyboard" to "收起键盘", "expand_candidates" to "展开候选", "clear_candidates" to "清空候选",
+        "delete" to "删除（退格）", "forward_delete" to "向后删除",
     )
 
     /** Z X C V 预设：上方角标那个方向分别撤销、剪切、复制、粘贴。 */
