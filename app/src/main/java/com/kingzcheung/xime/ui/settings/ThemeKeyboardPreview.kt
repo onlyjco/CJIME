@@ -57,10 +57,6 @@ import com.kingzcheung.xime.ui.theme.keyDividerColor
 import com.kingzcheung.xime.ui.theme.keyDividerFrame
 import com.kingzcheung.xime.ui.theme.keyboardBackground
 
-private val QWERTY_ROW0 = listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P")
-private val QWERTY_ROW1 = listOf("A", "S", "D", "F", "G", "H", "J", "K", "L")
-private val QWERTY_ROW2 = listOf("Z", "X", "C", "V", "B", "N", "M")
-
 /** 玻璃预览后面的“宿主页面”：浅色时的浅底、深色时的深底。 */
 internal fun glassPreviewHost(isDark: Boolean): Color = if (isDark) Color(0xFF121214) else Color(0xFFF4F4F6)
 

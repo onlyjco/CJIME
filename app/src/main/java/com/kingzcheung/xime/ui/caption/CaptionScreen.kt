@@ -91,11 +91,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val LightBackground = Color(0xFFF5F5F0)
-private val LightText = Color(0xFF111111)
-private val DarkBackground = Color(0xFF121212)
-private val DarkText = Color(0xFFEDEDED)
-
 internal fun speakerColor(index: Int) = Color(CaptionController.COLORS[index.coerceIn(0, CaptionController.COLORS.size - 1)])
 
 @Composable

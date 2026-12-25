@@ -75,7 +75,7 @@ internal fun DoublePinyinAuxCodeSetting(
     onConfigureExternalSchema: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val appContext = remember(context) { context.applicationContext }
+    val appContext = context.applicationContext
     var selectedId by remember(context) { mutableStateOf(SpellingPatches.selectedAuxCode(context)?.id) }
     var customEntries by remember(context) { mutableStateOf(CustomAuxCodeManager.list(context)) }
     var externalAuxTick by remember { mutableIntStateOf(0) }
