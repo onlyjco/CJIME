@@ -226,7 +226,7 @@ class StudioKeyboardGeometryTest {
             wideKeys = false,
             seamless = false,
         )
-        val hiddenSymbolStyle = KeyCustomStyleConfig(enabled = true, hiddenKeys = setOf("symbol"))
+        val hiddenSymbolStyle = KeyCustomStyleConfig(enabled = true, hiddenKeys = setOf("t9:symbol"))
 
         val extended = buildStudioKeyboardOutlineCells(
             form = KeyboardFormChip.T9,
@@ -408,7 +408,7 @@ class StudioKeyboardGeometryTest {
         // 九键：隐藏符号/数字键 + 合并 0 到回车
         val t9Cells = buildStudioKeyboardOutlineCells(
             form = KeyboardFormChip.T9,
-            customStyle = KeyCustomStyleConfig(enabled = true, hiddenKeys = setOf("symbol", "number")),
+            customStyle = KeyCustomStyleConfig(enabled = true, hiddenKeys = setOf("t9:symbol", "t9:number")),
             inputSettings = KeyboardInputPreferences(t9MergeZeroIntoEnter = true),
             bodyMetrics = metrics,
         )
@@ -545,5 +545,89 @@ class StudioKeyboardGeometryTest {
         assertTrue("T9 vertical gap (${t9.gapYDp}) should exceed Qwerty (${qwerty.gapYDp})", t9.gapYDp > qwerty.gapYDp)
         assertEquals(6f, t9.gapXDp, 0.01f)
         assertEquals(6f, t9.gapYDp, 0.01f)
+    }
+
+    @Test
+    fun previewGeometryScopeIsolatesFourteenKeyAndT9HiddenKeysAndRowWeights() {
+        assertEquals(KeyCustomStyleConfig.SCOPE_FOURTEEN, previewGeometryScopeForForm(KeyboardFormChip.FOURTEEN))
+        assertEquals(KeyCustomStyleConfig.SCOPE_CUSTOM, previewGeometryScopeForForm(KeyboardFormChip.CUSTOM))
+        assertEquals(KeyCustomStyleConfig.SCOPE_T9, previewGeometryScopeForForm(KeyboardFormChip.T9))
+        assertEquals(KeyCustomStyleConfig.SCOPE_STROKE, previewGeometryScopeForForm(KeyboardFormChip.STROKE))
+        assertNull(previewGeometryScopeForForm(KeyboardFormChip.QWERTY))
+        assertEquals(
+            KeyCustomStyleConfig.sectionScope("luan17"),
+            previewGeometryScopeForForm(KeyboardFormChip.QWERTY, extraSection = "luan17"),
+        )
+
+        // 26 键粉色皮肤不得串入 14 键预览作用域；14 键自身双字分色仅在 14 键作用域下读取。
+        val pink = androidx.compose.ui.graphics.Color(0xFFFF4081)
+        val cyan = androidx.compose.ui.graphics.Color(0xFF00BCD4)
+        val defaultBg = androidx.compose.ui.graphics.Color(0xFF333333)
+        val defaultFg = androidx.compose.ui.graphics.Color.White
+        val mixed = KeyCustomStyleConfig.EMPTY
+            .withSkin("q", isDark = true) { it.copy(bgColorArgb = pink.toArgb()) }
+            .withSkin("e", isDark = true) { it.copy(bgColorArgb = pink.toArgb()) }
+            .withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN)
+            .withSkin("r", isDark = true) { it.copy(textColorArgb = cyan.toArgb()) }
+            .withGeometryScope(null)
+
+        val unscopedQw = mixed.resolveSkinColors("qw", isDark = true, baseBg = defaultBg, baseText = defaultFg)
+        assertEquals("未加作用域时会误串读 26 键 q 的粉色底色", pink, unscopedQw?.first)
+        val scopedFourteen = mixed.withGeometryScope(previewGeometryScopeForForm(KeyboardFormChip.FOURTEEN))
+        assertNull("14 键作用域下未配置的 qw 不应串读 26 键粉色", scopedFourteen.resolveSkinColors("qw", true, defaultBg, defaultFg))
+        val mergedEr = scopedFourteen.resolveMergedLetterColors("er", isDark = true)
+        assertNull(mergedEr?.first)
+        assertEquals(cyan, mergedEr?.second)
+
+        // 轮廓预览同样按作用域读取 T9 隐藏键，且 26 键 Shift/Delete 与 LetterKeyboardFrame 一致为 1.5f。
+        val metrics = resolveStudioKeyBodyMetrics(393f, 280f, false, false)
+        val t9HiddenSymbol = KeyCustomStyleConfig.EMPTY
+            .withGeometryScope(KeyCustomStyleConfig.SCOPE_T9)
+            .withKeyHidden("symbol", true)
+            .withGeometryScope(null)
+        val t9Cells = buildStudioKeyboardOutlineCells(KeyboardFormChip.T9, t9HiddenSymbol, KeyboardInputPreferences(), metrics)
+        assertTrue("T9 作用域隐藏符号键后轮廓预览不应再显示 symbol", t9Cells.none { it.keyId == "symbol" })
+
+        val qwertyCells = buildStudioKeyboardOutlineCells(KeyboardFormChip.QWERTY, KeyCustomStyleConfig.EMPTY, KeyboardInputPreferences(), metrics)
+        assertEquals(0.15f, qwertyCells.first { it.keyId == "shift" }.widthFraction, 0.001f)
+        assertEquals(0.15f, qwertyCells.first { it.keyId == "delete" }.widthFraction, 0.001f)
+    }
+
+    @Test
+    fun deletePreviewLabelMatchesRealKeyIconOffRules() {
+        val noIconDefault = KeyCustomStyleConfig.EMPTY.withDeleteStyle(showIcon = false)
+        assertNull("无 inputSettings 时不强行兜底「清空」", resolveDeletePreviewLabel(noIconDefault))
+        assertNull(
+            "隐藏功能键提示字时应留空",
+            resolveDeletePreviewLabel(noIconDefault, KeyboardInputPreferences(hideFunctionKeyHints = true)),
+        )
+        assertEquals(
+            "清空",
+            resolveDeletePreviewLabel(noIconDefault, KeyboardInputPreferences(hideFunctionKeyHints = false)),
+        )
+        assertNull(
+            "显式输入空格表示留空",
+            resolveDeletePreviewLabel(
+                KeyCustomStyleConfig.EMPTY.withDeleteStyle(label = " ", showIcon = false),
+                KeyboardInputPreferences(hideFunctionKeyHints = false),
+            ),
+        )
+        assertEquals(
+            "删",
+            resolveDeletePreviewLabel(
+                KeyCustomStyleConfig.EMPTY.withDeleteStyle(label = "删", showIcon = false),
+                KeyboardInputPreferences(hideFunctionKeyHints = true),
+            ),
+        )
+        assertNull(
+            "删除键上滑改为无动作时不应显示「清空」",
+            resolveDeletePreviewLabel(
+                noIconDefault,
+                KeyboardInputPreferences(
+                    hideFunctionKeyHints = false,
+                    deleteSwipeTop = com.kingzcheung.xime.ui.keyboard.DeleteSwipeAction.NONE,
+                ),
+            ),
+        )
     }
 }

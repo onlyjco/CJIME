@@ -38,11 +38,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material.icons.twotone.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -101,12 +103,16 @@ import com.kingzcheung.xime.settings.SkinImportOptions
 import com.kingzcheung.xime.settings.SkinImportPreview
 import com.kingzcheung.xime.settings.StudioSkinImageManager
 import com.kingzcheung.xime.settings.StudioSkinPackageManager
+import com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig
+import com.kingzcheung.xime.settings.LocalKeyCustomStyleDark
 import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
 import com.kingzcheung.xime.settings.rememberStudioSkinImage
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.CursorGestureMode
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.NUMBER_ROW_HEIGHT_WEIGHT
+import com.kingzcheung.xime.ui.keyboard.ShiftKeyIcons
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
 import com.kingzcheung.xime.ui.keyboard.SpaceHoldAction
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
@@ -117,6 +123,7 @@ import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import com.kingzcheung.xime.ui.theme.LocalMaterialPalette
 import com.kingzcheung.xime.ui.theme.MaterialPalette
 import com.kingzcheung.xime.ui.theme.VisualStyle
+import com.kingzcheung.xime.ui.theme.keyCapShape
 import com.kingzcheung.xime.ui.theme.keyDividerColor
 import com.kingzcheung.xime.ui.theme.keyDividerFrame
 import com.kingzcheung.xime.ui.theme.visualEnvironment
@@ -2241,6 +2248,8 @@ private fun ZoneLocalPreviewStrip(
                             unifiedOverlayAlpha = previewUnifiedAlpha,
                             rowModifier = Modifier.fillMaxWidth().height(26.dp),
                             keySurfaceModifier = { Modifier },
+                            isSeamless = remember(tick) { SettingsPreferences.getKeyShape(context).isSeamless },
+                            extraSection = remember(tick) { detectActiveExtraSection(context) },
                         )
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -2272,6 +2281,53 @@ private fun ZoneLocalPreviewStrip(
 }
 
 @Composable
+private fun PreviewLetterLabel(
+    label: String,
+    resolvedText: Color,
+    mergedLetterColors: Pair<Color?, Color?>?,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    keyWeight: FontWeight,
+    keyFont: androidx.compose.ui.text.font.FontFamily?,
+    colorFontMonochrome: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (colorFontMonochrome && mergedLetterColors != null && label.length == 2) {
+        Row(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label[0].toString(),
+                color = mergedLetterColors.first ?: resolvedText,
+                fontSize = fontSize,
+                fontWeight = keyWeight,
+                fontFamily = keyFont,
+                maxLines = 1,
+            )
+            Text(
+                label[1].toString(),
+                color = mergedLetterColors.second ?: resolvedText,
+                fontSize = fontSize,
+                fontWeight = keyWeight,
+                fontFamily = keyFont,
+                maxLines = 1,
+            )
+        }
+    } else {
+        Text(
+            label,
+            color = resolvedText,
+            fontSize = fontSize,
+            fontWeight = keyWeight,
+            fontFamily = keyFont,
+            maxLines = 1,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
 private fun PreviewKeyRowsForForm(
     form: KeyboardFormChip,
     colors: CanvasPalette,
@@ -2289,10 +2345,20 @@ private fun PreviewKeyRowsForForm(
     tick: Int = 0,
 ) {
     val context = LocalContext.current
+    val extraSection = remember(context, tick, form) {
+        if (form == KeyboardFormChip.QWERTY) detectActiveExtraSection(context) else null
+    }
+    val scopedStyle = remember(customStyle, form, extraSection) {
+        customStyle.withGeometryScope(previewGeometryScopeForForm(form, extraSection))
+    }
+    val effectiveSkinDark = scopedStyle.effectiveSkinDark(isDark)
     val overlayHost = remember { com.kingzcheung.xime.ui.keyboard.UnifiedKeyOverlayHost() }
     val effectiveCorner = if (keyShape.isSeamless) 0.dp else keyCorner
     val effectiveGap = if (keyShape.isSeamless) 0.dp else 3.dp
     val dividerColor = keyDividerColor(colors.keyText)
+    fun cornerFor(keyId: String?): androidx.compose.ui.unit.Dp =
+        if (keyShape.isSeamless) 0.dp else scopedStyle.resolveCornerRadius(keyId, keyCorner).coerceAtMost(14.dp)
+    val keyColorFontMonochrome = !AppFonts.keyFontIsColor || scopedStyle.activeTypography().overrideColorFont
     val showNumberRow = (form == KeyboardFormChip.QWERTY || form == KeyboardFormChip.FOURTEEN || form == KeyboardFormChip.CUSTOM) && inputSettings.numberRow
     val numberRowKeys = remember(showNumberRow, inputSettings) {
         if (showNumberRow) inputSettings.numberRowKeys().ifEmpty { listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0") }
@@ -2313,19 +2379,18 @@ private fun PreviewKeyRowsForForm(
             com.kingzcheung.xime.settings.LetterSwipeBindings.load(context, english = false)
         } else emptyMap()
     }
-    val row2PreviewLayout = remember(form, customStyle, inputSettings.evenMergedKeys) {
+    val row2PreviewLayout = remember(form, scopedStyle, inputSettings.evenMergedKeys) {
         when {
             form == KeyboardFormChip.FOURTEEN -> {
                 val keys = listOf("AS", "DF", "GH", "JK", "L")
-                val row2Style = customStyle.withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN)
                 val spans = keys.map { k ->
                     (com.kingzcheung.xime.ui.keyboard.letterKeySpan(k, true, inputSettings.evenMergedKeys) *
-                        row2Style.widthScaleFor(k.lowercase())).coerceAtLeast(0.45f)
+                        scopedStyle.widthScaleFor(k.lowercase())).coerceAtLeast(0.45f)
                 }
                 resolveRow2PreviewLayout(
                     keys = keys,
                     rawSpans = spans,
-                    customStyle = customStyle,
+                    customStyle = scopedStyle,
                     scope = KeyCustomStyleConfig.SCOPE_FOURTEEN,
                     fallbackToGlobal = false,
                     defaultExtendLastKeyToEdge = com.kingzcheung.xime.ui.keyboard.fourteenHomeRowLastKeyToEdge(
@@ -2335,30 +2400,28 @@ private fun PreviewKeyRowsForForm(
             }
             is26PreviewRows -> {
                 val ids = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
-                val scope = if (form == KeyboardFormChip.CUSTOM) KeyCustomStyleConfig.SCOPE_CUSTOM else null
-                val row2Style = customStyle.withGeometryScope(scope)
-                val spans = ids.map { row2Style.widthScaleFor(it).coerceAtLeast(0.45f) }
+                val spans = ids.map { scopedStyle.widthScaleFor(it).coerceAtLeast(0.45f) }
                 val fallbackGlobal = com.kingzcheung.xime.ui.keyboard.isStandardNineKeyRow1(
                     row1 = ids,
-                    customWidths = ids.associateWith { row2Style.widthScaleFor(it) },
+                    customWidths = ids.associateWith { scopedStyle.widthScaleFor(it) },
                 )
                 resolveRow2PreviewLayout(
                     keys = ids,
                     rawSpans = spans,
-                    customStyle = customStyle,
-                    scope = scope,
+                    customStyle = scopedStyle,
+                    scope = scopedStyle.geometryScope,
                     fallbackToGlobal = fallbackGlobal,
                 )
             }
             else -> null
         }
     }
-    val upAlign = when (customStyle.upCornerAlign) {
+    val upAlign = when (scopedStyle.upCornerAlign) {
         KeyCustomStyleConfig.CORNER_ALIGN_START -> Alignment.TopStart
         KeyCustomStyleConfig.CORNER_ALIGN_CENTER -> Alignment.TopCenter
         else -> Alignment.TopEnd
     }
-    val downAlign = when (customStyle.downCornerAlign) {
+    val downAlign = when (scopedStyle.downCornerAlign) {
         KeyCustomStyleConfig.CORNER_ALIGN_END -> Alignment.BottomEnd
         KeyCustomStyleConfig.CORNER_ALIGN_CENTER -> Alignment.BottomCenter
         else -> Alignment.BottomStart
@@ -2387,16 +2450,25 @@ private fun PreviewKeyRowsForForm(
     }
     val rowUnitDp = if (showQwertyCorners) 31.dp else 26.dp
     val totalRows = rows.size + 1
-    // 锁死固定总高度：3 排主按键 + 1 排底栏（有数字行时叠加紧凑数字排）；无框/分割框行距归零时由每排 weight 平分，绝不抽动。
+    // 锁死固定总高度：3 排主按键 + 1 排底栏（有数字行时叠加紧凑数字排）；无框/分割框行距归零时由每排 weight 按行高权重分配，绝不抽动。
     val fixedPreviewHeight = rowUnitDp * totalRows + 3.dp * (totalRows - 1) +
         if (showNumberRow) 21.dp + 3.dp else 0.dp
-    fun keySurfaceModifier(): Modifier = when {
+    val rowHeightKeys = listOf(
+        KeyCustomStyleConfig.ROW_0,
+        KeyCustomStyleConfig.ROW_1,
+        KeyCustomStyleConfig.ROW_2,
+    )
+    fun keySurfaceModifier(corner: androidx.compose.ui.unit.Dp): Modifier = when {
         keyShape.isBorderless -> Modifier
         keyShape.hasDividerFrame -> Modifier.keyDividerFrame(dividerColor)
-        else -> Modifier.visualMaterial(visualStyle, effectiveCorner)
+        else -> Modifier.visualMaterial(visualStyle, corner)
     }
 
-    CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides overlayHost) {
+    CompositionLocalProvider(
+        LocalUnifiedKeyOverlayHost provides overlayHost,
+        LocalKeyCustomStyleConfig provides scopedStyle,
+        LocalKeyCustomStyleDark provides effectiveSkinDark,
+    ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2406,33 +2478,41 @@ private fun PreviewKeyRowsForForm(
         verticalArrangement = Arrangement.spacedBy(effectiveGap),
     ) {
         if (showNumberRow) {
+            val numRowWeight = scopedStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_NUM, NUMBER_ROW_HEIGHT_WEIGHT).coerceAtLeast(0.4f)
             Row(
-                modifier = Modifier.fillMaxWidth().weight(0.72f),
+                modifier = Modifier.fillMaxWidth().weight(numRowWeight),
                 horizontalArrangement = Arrangement.spacedBy(effectiveGap),
             ) {
                 numberRowKeys.forEachIndexed { idx, raw ->
                     val styleId = KeyCustomStyleConfig.numberRowKeyId(idx, raw)
-                    val perKeySkin = customStyle.resolveSkinColors(styleId, isDark, colors.keyBg, colors.keyText)
-                    val perKeyImg = rememberStudioSkinImage(customStyle.resolveKeyImageFile(styleId, isDark), studioKeyImageBucket(styleId))
-                    val perKeyImgAlpha = customStyle.resolveKeyImageAlpha(styleId, isDark)
-                    val resolvedBg = perKeySkin?.first ?: if (customStyle.isTransparentKeysActive) Color.Transparent else colors.keyBg
+                    val perKeySkin = scopedStyle.resolveSkinColors(styleId, isDark, colors.keyBg, colors.keyText)
+                    val perKeyCrop = scopedStyle.resolveKeyImageCrop(styleId, isDark)
+                    val perKeyImg = rememberStudioSkinImage(
+                        scopedStyle.resolveKeyImageFile(styleId, isDark),
+                        studioKeyImageBucket(styleId),
+                        crop = perKeyCrop,
+                        targetAspect = StudioSkinImageManager.defaultKeySkinAspect(styleId),
+                    )
+                    val perKeyImgAlpha = scopedStyle.resolveKeyImageAlpha(styleId, isDark)
+                    val resolvedBg = perKeySkin?.first ?: if (scopedStyle.isTransparentKeysActive) Color.Transparent else colors.keyBg
                     val resolvedText = perKeySkin?.second ?: colors.keyText
+                    val keyRadius = cornerFor(styleId)
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(effectiveCorner))
+                            .clip(keyCapShape(keyRadius))
                             .background(resolvedBg)
                             .drawKeyCapSkinImage(
-                                unifiedOverlayImage = customStyle.previewUnifiedOverlayForKey(isDark, styleId, unifiedOverlayImg),
+                                unifiedOverlayImage = scopedStyle.previewUnifiedOverlayForKey(isDark, styleId, unifiedOverlayImg),
                                 unifiedOverlayAlpha = unifiedOverlayAlpha,
                                 singleKeyImage = perKeyImg,
                                 singleKeyAlpha = perKeyImgAlpha,
-                                singleKeyBgOverlay = customStyle.resolveUnifiedLayeredSingleKeyBg(styleId, isDark, colors.keyBg),
-                                unifiedOverlayCrop = customStyle.resolveUnifiedKeyOverlayCrop(isDark, styleId),
-                                singleKeyCrop = customStyle.resolveKeyImageCrop(styleId, isDark),
+                                singleKeyBgOverlay = scopedStyle.resolveUnifiedLayeredSingleKeyBg(styleId, isDark, colors.keyBg),
+                                unifiedOverlayCrop = scopedStyle.resolveUnifiedKeyOverlayCrop(isDark, styleId),
+                                singleKeyCrop = perKeyCrop,
                             )
-                            .then(keySurfaceModifier()),
+                            .then(keySurfaceModifier(keyRadius)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -2451,70 +2531,96 @@ private fun PreviewKeyRowsForForm(
             val isRow2WithGap = (is26PreviewRows && rowIdx == 1 && row.size == 9) ||
                 (form == KeyboardFormChip.FOURTEEN && rowIdx == 1 && row.size == 5)
             val isAlphabeticRow3 = (is26PreviewRows || form == KeyboardFormChip.FOURTEEN) && rowIdx == 2
-            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {
+            val rowWeight = scopedStyle.rowHeightWeight(rowHeightKeys.getOrElse(rowIdx) { KeyCustomStyleConfig.ROW_0 }, 1f).coerceAtLeast(0.4f)
+            Row(modifier = Modifier.fillMaxWidth().weight(rowWeight), horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {
                 if (isRow2WithGap && row2PreviewLayout != null && row2PreviewLayout.leftSpacerWeight > 0f) {
                     Spacer(Modifier.weight(row2PreviewLayout.leftSpacerWeight))
                 }
                 if (isAlphabeticRow3) {
-                    val shiftW = if (form == KeyboardFormChip.FOURTEEN) 1.3f else 1.4f
-                    val shiftSkin = customStyle.resolveSkinColors("shift", isDark, colors.specialBg, colors.specialText, isFunctionKey = true)
-                    val shiftImg = rememberStudioSkinImage(customStyle.resolveKeyImageFile("shift", isDark), studioKeyImageBucket("shift"))
-                    val shiftImgAlpha = customStyle.resolveKeyImageAlpha("shift", isDark)
+                    val shiftSkin = scopedStyle.resolveSkinColors("shift", isDark, colors.specialBg, colors.specialText, isFunctionKey = true)
+                    val shiftCrop = scopedStyle.resolveKeyImageCrop("shift", isDark)
+                    val shiftImg = rememberStudioSkinImage(
+                        scopedStyle.resolveKeyImageFile("shift", isDark),
+                        studioKeyImageBucket("shift"),
+                        crop = shiftCrop,
+                        targetAspect = StudioSkinImageManager.defaultKeySkinAspect("shift"),
+                    )
+                    val shiftImgAlpha = scopedStyle.resolveKeyImageAlpha("shift", isDark)
+                    val shiftRadius = cornerFor("shift")
                     Box(
                         modifier = Modifier
-                            .weight(shiftW * customStyle.widthScaleFor("shift"))
+                            .weight(1.5f * scopedStyle.widthScaleFor("shift"))
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(effectiveCorner))
-                            .background(shiftSkin?.first ?: if (customStyle.isTransparentKeysActive) Color.Transparent else colors.specialBg)
+                            .clip(keyCapShape(shiftRadius))
+                            .background(shiftSkin?.first ?: if (scopedStyle.isTransparentKeysActive) Color.Transparent else colors.specialBg)
                             .drawKeyCapSkinImage(
-                                unifiedOverlayImage = customStyle.previewUnifiedOverlayForKey(isDark, "shift", unifiedOverlayImg),
+                                unifiedOverlayImage = scopedStyle.previewUnifiedOverlayForKey(isDark, "shift", unifiedOverlayImg),
                                 unifiedOverlayAlpha = unifiedOverlayAlpha,
                                 singleKeyImage = shiftImg,
                                 singleKeyAlpha = shiftImgAlpha,
-                                singleKeyBgOverlay = customStyle.resolveUnifiedLayeredSingleKeyBg("shift", isDark, colors.specialBg),
-                                unifiedOverlayCrop = customStyle.resolveUnifiedKeyOverlayCrop(isDark, "shift"),
-                                singleKeyCrop = customStyle.resolveKeyImageCrop("shift", isDark),
+                                singleKeyBgOverlay = scopedStyle.resolveUnifiedLayeredSingleKeyBg("shift", isDark, colors.specialBg),
+                                unifiedOverlayCrop = scopedStyle.resolveUnifiedKeyOverlayCrop(isDark, "shift"),
+                                singleKeyCrop = shiftCrop,
                             )
-                            .then(keySurfaceModifier()),
+                            .then(keySurfaceModifier(shiftRadius)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("⇧", color = shiftSkin?.second ?: colors.specialText, fontSize = 11.sp, fontWeight = keyWeight, fontFamily = keyFont, maxLines = 1)
+                        Icon(
+                            imageVector = ShiftKeyIcons.Off,
+                            contentDescription = "Shift",
+                            tint = shiftSkin?.second ?: colors.specialText,
+                            modifier = Modifier.size(14.dp),
+                        )
                     }
                 }
                 row.forEachIndexed { colIdx, ch ->
-                    val keyId = if (is26PreviewRows || form == KeyboardFormChip.FOURTEEN) ch.lowercase() else null
-                    val perKeySkin = keyId?.let { customStyle.resolveSkinColors(it, isDark, colors.keyBg, colors.keyText) }
-                    val perKeyImg = keyId?.let { rememberStudioSkinImage(customStyle.resolveKeyImageFile(it, isDark), studioKeyImageBucket(it)) }
-                    val perKeyImgAlpha = keyId?.let { customStyle.resolveKeyImageAlpha(it, isDark) } ?: 1f
-                    val resolvedBg = perKeySkin?.first ?: if (customStyle.isTransparentKeysActive) Color.Transparent else colors.keyBg
+                    val keyId = when {
+                        is26PreviewRows || form == KeyboardFormChip.FOURTEEN -> ch.lowercase()
+                        form == KeyboardFormChip.T9 -> "${rowIdx * 3 + colIdx + 1}"
+                        else -> null
+                    }
+                    val perKeySkin = keyId?.let { scopedStyle.resolveSkinColors(it, isDark, colors.keyBg, colors.keyText) }
+                    val mergedLetterColors = keyId?.let { scopedStyle.resolveMergedLetterColors(it, isDark) }
+                    val perKeyCrop = keyId?.let { scopedStyle.resolveKeyImageCrop(it, isDark) }
+                    val perKeyImg = keyId?.let {
+                        rememberStudioSkinImage(
+                            scopedStyle.resolveKeyImageFile(it, isDark),
+                            studioKeyImageBucket(it),
+                            crop = perKeyCrop,
+                            targetAspect = StudioSkinImageManager.defaultKeySkinAspect(it),
+                        )
+                    }
+                    val perKeyImgAlpha = keyId?.let { scopedStyle.resolveKeyImageAlpha(it, isDark) } ?: 1f
+                    val resolvedBg = perKeySkin?.first ?: if (scopedStyle.isTransparentKeysActive) Color.Transparent else colors.keyBg
                     val resolvedText = perKeySkin?.second ?: colors.keyText
                     val finalColWeight = when {
                         isRow2WithGap && row2PreviewLayout != null -> row2PreviewLayout.keyWeights[colIdx]
                         form == KeyboardFormChip.FOURTEEN && rowIdx == 2 ->
                             com.kingzcheung.xime.ui.keyboard.letterKeySpan(ch, true, inputSettings.evenMergedKeys) *
-                                (keyId?.let { customStyle.widthScaleFor(it) } ?: 1f)
-                        else -> keyId?.let { customStyle.widthScaleFor(it) } ?: 1f
+                                (keyId?.let { scopedStyle.widthScaleFor(it) } ?: 1f)
+                        else -> keyId?.let { scopedStyle.widthScaleFor(it) } ?: 1f
                     }
-                    val studioSubColor = customStyle.paletteFor(isDark).keySubTextArgb?.let {
+                    val studioSubColor = scopedStyle.paletteFor(isDark).keySubTextArgb?.let {
                         val c = Color(it)
                         c.copy(alpha = (c.alpha * inputSettings.cornerHintOpacity).coerceIn(0f, 1f))
                     }
+                    val keyRadius = cornerFor(keyId)
                     Box(
                         modifier = Modifier
                             .weight(finalColWeight)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(effectiveCorner))
+                            .clip(keyCapShape(keyRadius))
                             .background(resolvedBg)
                             .drawKeyCapSkinImage(
-                                unifiedOverlayImage = customStyle.previewUnifiedOverlayForKey(isDark, keyId, unifiedOverlayImg),
+                                unifiedOverlayImage = scopedStyle.previewUnifiedOverlayForKey(isDark, keyId, unifiedOverlayImg),
                                 unifiedOverlayAlpha = unifiedOverlayAlpha,
                                 singleKeyImage = perKeyImg,
                                 singleKeyAlpha = perKeyImgAlpha,
-                                singleKeyBgOverlay = keyId?.let { customStyle.resolveUnifiedLayeredSingleKeyBg(it, isDark, colors.keyBg) },
-                                unifiedOverlayCrop = customStyle.resolveUnifiedKeyOverlayCrop(isDark, keyId),
-                                singleKeyCrop = keyId?.let { customStyle.resolveKeyImageCrop(it, isDark) },
+                                singleKeyBgOverlay = keyId?.let { scopedStyle.resolveUnifiedLayeredSingleKeyBg(it, isDark, colors.keyBg) },
+                                unifiedOverlayCrop = scopedStyle.resolveUnifiedKeyOverlayCrop(isDark, keyId),
+                                singleKeyCrop = perKeyCrop,
                             )
-                            .then(keySurfaceModifier()),
+                            .then(keySurfaceModifier(keyRadius)),
                         contentAlignment = Alignment.Center,
                     ) {
                         val label = if (is26PreviewRows && !inputSettings.uppercaseKeyLabels) ch.lowercase() else ch
@@ -2550,13 +2656,14 @@ private fun PreviewKeyRowsForForm(
                                         }
                                     }
                                 }
-                                Text(
-                                    label,
-                                    color = resolvedText,
+                                PreviewLetterLabel(
+                                    label = label,
+                                    resolvedText = resolvedText,
+                                    mergedLetterColors = mergedLetterColors,
                                     fontSize = (10.5f * keyTextScale).coerceIn(8.5f, 13.5f).sp,
-                                    fontWeight = keyWeight,
-                                    fontFamily = keyFont,
-                                    maxLines = 1,
+                                    keyWeight = keyWeight,
+                                    keyFont = keyFont,
+                                    colorFontMonochrome = keyColorFontMonochrome,
                                     modifier = Modifier.align(Alignment.Center),
                                 )
                                 if (hintsDown && (downIcon != null || downText.isNotEmpty())) {
@@ -2570,53 +2677,58 @@ private fun PreviewKeyRowsForForm(
                                 }
                             }
                         } else {
-                            Text(
-                                label,
-                                color = resolvedText,
+                            PreviewLetterLabel(
+                                label = label,
+                                resolvedText = resolvedText,
+                                mergedLetterColors = mergedLetterColors,
                                 fontSize = (11.5f * keyTextScale).coerceIn(9f, 15f).sp,
-                                fontWeight = keyWeight,
-                                fontFamily = keyFont,
-                                maxLines = 1,
+                                keyWeight = keyWeight,
+                                keyFont = keyFont,
+                                colorFontMonochrome = keyColorFontMonochrome,
                             )
                         }
                     }
                 }
                 if (isAlphabeticRow3) {
-                    val delW = if (form == KeyboardFormChip.FOURTEEN) 1.3f else 1.4f
-                    val delSkin = customStyle.resolveSkinColors("delete", isDark, colors.specialBg, colors.specialText, isFunctionKey = true)
-                    val delImg = rememberStudioSkinImage(customStyle.resolveKeyImageFile("delete", isDark), studioKeyImageBucket("delete"))
-                    val delImgAlpha = customStyle.resolveKeyImageAlpha("delete", isDark)
+                    val delSkin = scopedStyle.resolveSkinColors("delete", isDark, colors.specialBg, colors.specialText, isFunctionKey = true)
+                    val delCrop = scopedStyle.resolveKeyImageCrop("delete", isDark)
+                    val delImg = rememberStudioSkinImage(
+                        scopedStyle.resolveKeyImageFile("delete", isDark),
+                        studioKeyImageBucket("delete"),
+                        crop = delCrop,
+                        targetAspect = StudioSkinImageManager.defaultKeySkinAspect("delete"),
+                    )
+                    val delImgAlpha = scopedStyle.resolveKeyImageAlpha("delete", isDark)
                     val delFg = delSkin?.second ?: colors.specialText
+                    val delRadius = cornerFor("delete")
                     Box(
                         modifier = Modifier
-                            .weight(delW * customStyle.widthScaleFor("delete"))
+                            .weight(1.5f * scopedStyle.widthScaleFor("delete"))
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(effectiveCorner))
-                            .background(delSkin?.first ?: if (customStyle.isTransparentKeysActive) Color.Transparent else colors.specialBg)
+                            .clip(keyCapShape(delRadius))
+                            .background(delSkin?.first ?: if (scopedStyle.isTransparentKeysActive) Color.Transparent else colors.specialBg)
                             .drawKeyCapSkinImage(
-                                unifiedOverlayImage = customStyle.previewUnifiedOverlayForKey(isDark, "delete", unifiedOverlayImg),
+                                unifiedOverlayImage = scopedStyle.previewUnifiedOverlayForKey(isDark, "delete", unifiedOverlayImg),
                                 unifiedOverlayAlpha = unifiedOverlayAlpha,
                                 singleKeyImage = delImg,
                                 singleKeyAlpha = delImgAlpha,
-                                singleKeyBgOverlay = customStyle.resolveUnifiedLayeredSingleKeyBg("delete", isDark, colors.specialBg),
-                                unifiedOverlayCrop = customStyle.resolveUnifiedKeyOverlayCrop(isDark, "delete"),
-                                singleKeyCrop = customStyle.resolveKeyImageCrop("delete", isDark),
+                                singleKeyBgOverlay = scopedStyle.resolveUnifiedLayeredSingleKeyBg("delete", isDark, colors.specialBg),
+                                unifiedOverlayCrop = scopedStyle.resolveUnifiedKeyOverlayCrop(isDark, "delete"),
+                                singleKeyCrop = delCrop,
                             )
-                            .then(keySurfaceModifier()),
+                            .then(keySurfaceModifier(delRadius)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (customStyle.showDeleteIcon) {
-                            Text(
-                                "⌫",
-                                color = delFg,
-                                fontSize = 11.sp,
-                                fontWeight = keyWeight,
-                                fontFamily = keyFont,
-                                maxLines = 1,
+                        if (scopedStyle.showDeleteIcon) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Backspace,
+                                contentDescription = "删除",
+                                tint = delFg,
+                                modifier = Modifier.size(13.dp),
                             )
                         } else {
-                            val delLabel = customStyle.customDeleteLabel?.takeIf { it.isNotEmpty() } ?: "清空"
-                            if (delLabel.isNotBlank()) {
+                            val delLabel = resolveDeletePreviewLabel(scopedStyle, inputSettings)
+                            if (delLabel != null) {
                                 Text(
                                     delLabel,
                                     color = delFg,
@@ -2635,12 +2747,13 @@ private fun PreviewKeyRowsForForm(
             }
         }
 
+        val bottomRowWeight = scopedStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_BOTTOM, 1f).coerceAtLeast(0.4f)
         PreviewRealBottomRow(
             context = context,
             form = form,
             colors = colors,
             inputSettings = inputSettings,
-            customStyle = customStyle,
+            customStyle = scopedStyle,
             isDark = isDark,
             effectiveCorner = effectiveCorner,
             effectiveGap = effectiveGap,
@@ -2648,8 +2761,10 @@ private fun PreviewKeyRowsForForm(
             keyFont = keyFont,
             unifiedOverlayImg = unifiedOverlayImg,
             unifiedOverlayAlpha = unifiedOverlayAlpha,
-            rowModifier = Modifier.fillMaxWidth().weight(1f),
-            keySurfaceModifier = ::keySurfaceModifier,
+            rowModifier = Modifier.fillMaxWidth().weight(bottomRowWeight),
+            keySurfaceModifier = { corner -> keySurfaceModifier(corner) },
+            isSeamless = keyShape.isSeamless,
+            extraSection = extraSection,
         )
     }
     }
@@ -2679,32 +2794,39 @@ private fun PreviewRealBottomRow(
     unifiedOverlayImg: androidx.compose.ui.graphics.ImageBitmap?,
     unifiedOverlayAlpha: Float,
     rowModifier: Modifier,
-    keySurfaceModifier: () -> Modifier,
+    keySurfaceModifier: (androidx.compose.ui.unit.Dp) -> Modifier,
+    isSeamless: Boolean = false,
+    extraSection: String? = null,
 ) {
+    val scopedStyle = remember(customStyle, form, extraSection) {
+        customStyle.withGeometryScope(previewGeometryScopeForForm(form, extraSection))
+    }
+    val effectiveSkinDark = scopedStyle.effectiveSkinDark(isDark)
     val isNineGridForm = form == KeyboardFormChip.T9 || form == KeyboardFormChip.STROKE
     val bottom = com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights.Standard
-    val symbolRawHidden = customStyle.isKeyHidden("symbol")
+    val symbolRawHidden = scopedStyle.isKeyHidden("symbol")
     // 九键/笔画主键盘底排没有逗号和句号（都在左侧符号栏）；隐藏符号键且关闭左栏延伸时 123 移入左栏。
     val symbolVisible = !isNineGridForm && !symbolRawHidden
-    val numberVisible = !customStyle.isKeyHidden("number") &&
+    val numberVisible = !scopedStyle.isKeyHidden("number") &&
         (!isNineGridForm || !symbolRawHidden || inputSettings.nineGridExtendSideRailWhenSymbolHidden)
-    val commaVisible = !isNineGridForm && inputSettings.qwertyCommaKey && !customStyle.isKeyHidden("comma")
-    val periodVisible = !isNineGridForm && inputSettings.qwertyPeriodKey && !customStyle.isKeyHidden("period")
-    val languageVisible = !customStyle.isKeyHidden("language")
+    val commaVisible = !isNineGridForm && inputSettings.qwertyCommaKey && !scopedStyle.isKeyHidden("comma")
+    val periodVisible = !isNineGridForm && inputSettings.qwertyPeriodKey && !scopedStyle.isKeyHidden("period")
+    val languageVisible = !scopedStyle.isKeyHidden("language")
 
-    val spaceLabel = customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() }
-        ?: if (customStyle.showSpaceIcon) "␣" else " "
+    val spaceCustomLabel = scopedStyle.customSpaceLabel?.takeIf { it.isNotEmpty() }
+    val showSpaceBarIcon = spaceCustomLabel == null && scopedStyle.showSpaceIcon
+    val spaceLabel = spaceCustomLabel?.takeIf { it.isNotBlank() }.orEmpty()
     val spaceFg = colors.keyText
     val items = if (isNineGridForm) {
         val nineW = com.kingzcheung.xime.ui.keyboard.resolveNineGridBottomRowWeights(
             showNumber = numberVisible,
             showLanguage = languageVisible,
-            numberScale = customStyle.widthScaleFor("number"),
-            languageScale = customStyle.widthScaleFor("language"),
-            spaceScale = customStyle.widthScaleFor("space"),
+            numberScale = scopedStyle.widthScaleFor("number"),
+            languageScale = scopedStyle.widthScaleFor("language"),
+            spaceScale = scopedStyle.widthScaleFor("space"),
         )
         buildList {
-            if (numberVisible) add(PreviewBottomKeyItem("number", customStyle.resolvedNumberLabel(), nineW.number, colors.specialBg, colors.specialText, true))
+            if (numberVisible) add(PreviewBottomKeyItem("number", scopedStyle.resolvedNumberLabel(), nineW.number, colors.specialBg, colors.specialText, true))
             if (languageVisible && inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", nineW.language, colors.specialBg, colors.specialText, true))
             add(PreviewBottomKeyItem("space", spaceLabel, nineW.space, colors.keyBg, spaceFg, false))
             if (languageVisible && !inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", nineW.language, colors.specialBg, colors.specialText, true))
@@ -2717,17 +2839,17 @@ private fun PreviewRealBottomRow(
             commaVisible = commaVisible,
             periodVisible = periodVisible,
             languageVisible = languageVisible,
-            symbolScale = customStyle.widthScaleFor("symbol"),
-            numberScale = customStyle.widthScaleFor("number"),
-            commaScale = customStyle.widthScaleFor("comma"),
-            periodScale = customStyle.widthScaleFor("period"),
-            languageScale = customStyle.widthScaleFor("language"),
-            enterScale = customStyle.widthScaleFor("enter"),
-            spaceScale = customStyle.widthScaleFor("space"),
+            symbolScale = scopedStyle.widthScaleFor("symbol"),
+            numberScale = scopedStyle.widthScaleFor("number"),
+            commaScale = scopedStyle.widthScaleFor("comma"),
+            periodScale = scopedStyle.widthScaleFor("period"),
+            languageScale = scopedStyle.widthScaleFor("language"),
+            enterScale = scopedStyle.widthScaleFor("enter"),
+            spaceScale = scopedStyle.widthScaleFor("space"),
         )
         buildList {
-            if (symbolVisible) add(PreviewBottomKeyItem("symbol", customStyle.resolvedSymbolLabel(), resolved.symbol, colors.specialBg, colors.specialText, true))
-            if (numberVisible) add(PreviewBottomKeyItem("number", customStyle.resolvedNumberLabel(), resolved.number, colors.specialBg, colors.specialText, true))
+            if (symbolVisible) add(PreviewBottomKeyItem("symbol", scopedStyle.resolvedSymbolLabel(), resolved.symbol, colors.specialBg, colors.specialText, true))
+            if (numberVisible) add(PreviewBottomKeyItem("number", scopedStyle.resolvedNumberLabel(), resolved.number, colors.specialBg, colors.specialText, true))
             if (languageVisible && inputSettings.languageKeyOnLeft) add(PreviewBottomKeyItem("language", "🌐", resolved.language, colors.specialBg, colors.specialText, true))
             if (commaVisible) add(PreviewBottomKeyItem("comma", "，", resolved.comma, colors.keyBg, colors.keyText, false))
             add(PreviewBottomKeyItem("space", spaceLabel, resolved.space, colors.keyBg, spaceFg, false))
@@ -2737,29 +2859,40 @@ private fun PreviewRealBottomRow(
         }
     }
 
+    CompositionLocalProvider(
+        LocalKeyCustomStyleConfig provides scopedStyle,
+        LocalKeyCustomStyleDark provides effectiveSkinDark,
+    ) {
     Row(modifier = rowModifier, horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {
         items.forEach { item ->
-            val resolvedSkin = customStyle.resolveSkinColors(item.id, isDark, item.bg, item.fg, isFunctionKey = item.isFunction)
-            val singleImg = rememberStudioSkinImage(customStyle.resolveKeyImageFile(item.id, isDark), studioKeyImageBucket(item.id))
-            val singleImgAlpha = customStyle.resolveKeyImageAlpha(item.id, isDark)
-            val effectiveBg = resolvedSkin?.first ?: if (customStyle.isTransparentKeysActive) Color.Transparent else item.bg
+            val resolvedSkin = scopedStyle.resolveSkinColors(item.id, isDark, item.bg, item.fg, isFunctionKey = item.isFunction)
+            val singleCrop = scopedStyle.resolveKeyImageCrop(item.id, isDark)
+            val singleImg = rememberStudioSkinImage(
+                scopedStyle.resolveKeyImageFile(item.id, isDark),
+                studioKeyImageBucket(item.id),
+                crop = singleCrop,
+                targetAspect = StudioSkinImageManager.defaultKeySkinAspect(item.id),
+            )
+            val singleImgAlpha = scopedStyle.resolveKeyImageAlpha(item.id, isDark)
+            val effectiveBg = resolvedSkin?.first ?: if (scopedStyle.isTransparentKeysActive) Color.Transparent else item.bg
             val effectiveFg = resolvedSkin?.second ?: item.fg
+            val itemCorner = if (isSeamless) 0.dp else scopedStyle.resolveCornerRadius(item.id, effectiveCorner).coerceAtMost(14.dp)
             Box(
                 modifier = Modifier
                     .weight(item.weight.coerceAtLeast(0.05f))
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(effectiveCorner))
+                    .clip(keyCapShape(itemCorner))
                     .background(effectiveBg)
                     .drawKeyCapSkinImage(
-                        unifiedOverlayImage = customStyle.previewUnifiedOverlayForKey(isDark, item.id, unifiedOverlayImg),
+                        unifiedOverlayImage = scopedStyle.previewUnifiedOverlayForKey(isDark, item.id, unifiedOverlayImg),
                         unifiedOverlayAlpha = unifiedOverlayAlpha,
                         singleKeyImage = singleImg,
                         singleKeyAlpha = singleImgAlpha,
-                        singleKeyBgOverlay = customStyle.resolveUnifiedLayeredSingleKeyBg(item.id, isDark, item.bg),
-                        unifiedOverlayCrop = customStyle.resolveUnifiedKeyOverlayCrop(isDark, item.id),
-                        singleKeyCrop = customStyle.resolveKeyImageCrop(item.id, isDark),
+                        singleKeyBgOverlay = scopedStyle.resolveUnifiedLayeredSingleKeyBg(item.id, isDark, item.bg),
+                        unifiedOverlayCrop = scopedStyle.resolveUnifiedKeyOverlayCrop(isDark, item.id),
+                        singleKeyCrop = singleCrop,
                     )
-                    .then(keySurfaceModifier()),
+                    .then(keySurfaceModifier(itemCorner)),
                 contentAlignment = Alignment.Center,
             ) {
                 when {
@@ -2769,7 +2902,13 @@ private fun PreviewRealBottomRow(
                         tint = effectiveFg,
                         modifier = Modifier.size(14.dp),
                     )
-                    else -> Text(
+                    item.id == "space" && showSpaceBarIcon -> Icon(
+                        imageVector = Icons.Default.SpaceBar,
+                        contentDescription = "空格",
+                        tint = effectiveFg,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    item.label.isNotEmpty() -> Text(
                         item.label,
                         color = effectiveFg,
                         fontSize = 10.5.sp,
@@ -2781,6 +2920,7 @@ private fun PreviewRealBottomRow(
                 }
             }
         }
+    }
     }
 }
 

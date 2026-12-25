@@ -11,6 +11,8 @@ import com.kingzcheung.xime.ui.keyboard.drawKeyCapSkinImage
 import com.kingzcheung.xime.ui.keyboard.registerUnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.rememberUnifiedKeyOverlayImage
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig
+import com.kingzcheung.xime.settings.LocalKeyCustomStyleDark
 import com.kingzcheung.xime.ui.theme.keyboardBackground
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -1576,7 +1578,7 @@ internal fun QwertyStudioTab(
             inputSettings = inputSettings,
         )
     }
-    StudioBrushKeyboardHost(qwertyUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKey(id, paint) }) {
+    StudioBrushKeyboardHost(qwertyUnifiedHost, customStyle, isDark, skinBrush, soundBrush, { id, paint -> applyBrushKey(id, paint) }) {
     Column(
         modifier = Modifier.registerUnifiedKeyOverlayHost(qwertyUnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -2654,7 +2656,7 @@ internal fun T9StudioTab(
     }
     val t9RowH = 54
     val t9Gap = 4
-    StudioBrushKeyboardHost(t9UnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyT9(id, paint) }) {
+    StudioBrushKeyboardHost(t9UnifiedHost, t9CustomStyle, isDark, skinBrush, soundBrush, { id, paint -> applyBrushKeyT9(id, paint) }) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -3257,7 +3259,7 @@ internal fun FourteenStudioTab(
             inputSettings = inputSettings,
         )
     }
-    StudioBrushKeyboardHost(k14UnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKey14(id, paint) }) {
+    StudioBrushKeyboardHost(k14UnifiedHost, customStyle, isDark, skinBrush, soundBrush, { id, paint -> applyBrushKey14(id, paint) }) {
     Column(
         modifier = Modifier.registerUnifiedKeyOverlayHost(k14UnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -3783,7 +3785,7 @@ internal fun SectionLayoutStudioTab(
     ) {
         skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
         soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
-        StudioBrushKeyboardHost(secUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeySec(id, paint) }) {
+        StudioBrushKeyboardHost(secUnifiedHost, customStyle, isDark, skinBrush, soundBrush, { id, paint -> applyBrushKeySec(id, paint) }) {
         Column(
             modifier = Modifier.registerUnifiedKeyOverlayHost(secUnifiedHost),
             verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -4293,7 +4295,7 @@ internal fun CustomLayoutStudioTab(
             inputSettings = inputSettings,
         )
     }
-    StudioBrushKeyboardHost(customUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyCustom(id, paint) }) {
+    StudioBrushKeyboardHost(customUnifiedHost, customStyle, isDark, skinBrush, soundBrush, { id, paint -> applyBrushKeyCustom(id, paint) }) {
     Column(
         modifier = Modifier.registerUnifiedKeyOverlayHost(customUnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -5154,7 +5156,7 @@ internal fun NumberKeyboardStudioSection(
     val numWeights = com.kingzcheung.xime.ui.keyboard.numberKeyboardWeights()
     val swapSpaceDot = inputSettings.numberKeyboardSwapSpaceDot
     val numberUnifiedHost = remember { UnifiedKeyOverlayHost() }
-    StudioBrushKeyboardHost(numberUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyNumber(id, paint) }) {
+    StudioBrushKeyboardHost(numberUnifiedHost, customStyle, isDark, skinBrush, soundBrush, { id, paint -> applyBrushKeyNumber(id, paint) }) {
     Column(
         modifier = Modifier.fillMaxWidth().registerUnifiedKeyOverlayHost(numberUnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -5449,7 +5451,7 @@ internal fun SymbolKeyboardStudioSection(
     )
 
     val symbolUnifiedHost = remember { UnifiedKeyOverlayHost() }
-    StudioBrushKeyboardHost(symbolUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeySymbol(id, paint) }) {
+    StudioBrushKeyboardHost(symbolUnifiedHost, customStyle, isDark, skinBrush, soundBrush, { id, paint -> applyBrushKeySymbol(id, paint) }) {
     val gap = 4.dp
     // 用同一套 6 等列公式 colW = (maxWidth - 5 * gap) / 6 精确计算四行宽度，消除嵌套间距导致的竖缝错位。
     BoxWithConstraints(
@@ -5739,7 +5741,7 @@ internal fun StrokeKeyboardStudioSection(
     }
     val strokeRowH = 54
     val strokeGap = 4
-    StudioBrushKeyboardHost(strokeUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyStroke(id, paint) }) {
+    StudioBrushKeyboardHost(strokeUnifiedHost, customStyle, isDark, skinBrush, soundBrush, { id, paint -> applyBrushKeyStroke(id, paint) }) {
     Row(
         Modifier.fillMaxWidth().registerUnifiedKeyOverlayHost(strokeUnifiedHost),
         horizontalArrangement = Arrangement.spacedBy(strokeGap.dp),
@@ -8065,6 +8067,8 @@ private fun BrushDragSelectBox(
 @Composable
 private fun StudioBrushKeyboardHost(
     unifiedHost: UnifiedKeyOverlayHost,
+    customStyle: KeyCustomStyleConfig,
+    isDark: Boolean,
     skinBrush: KeySkinBrush?,
     soundBrush: KeySoundBrush?,
     onApplyKey: (keyId: String, paint: Boolean) -> Unit,
@@ -8078,7 +8082,11 @@ private fun StudioBrushKeyboardHost(
             else -> emptySet()
         }
     }
-    CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides unifiedHost) {
+    CompositionLocalProvider(
+        LocalUnifiedKeyOverlayHost provides unifiedHost,
+        LocalKeyCustomStyleConfig provides customStyle,
+        LocalKeyCustomStyleDark provides customStyle.effectiveSkinDark(isDark),
+    ) {
         BrushDragSelectBox(
             active = active,
             paintedKeys = paintedKeys,

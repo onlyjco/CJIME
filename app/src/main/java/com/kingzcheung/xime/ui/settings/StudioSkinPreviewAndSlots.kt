@@ -27,6 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Save
@@ -68,6 +71,8 @@ import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.ui.theme.keyboardBackground
 import com.kingzcheung.xime.settings.KeyCustomStyleConfig
+import com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig
+import com.kingzcheung.xime.settings.LocalKeyCustomStyleDark
 import com.kingzcheung.xime.settings.SavedSkinSlot
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.SkinExportStats
@@ -75,12 +80,16 @@ import com.kingzcheung.xime.settings.SkinImportOptions
 import com.kingzcheung.xime.settings.SkinImportPreview
 import com.kingzcheung.xime.settings.StudioSkinPackageManager
 import com.kingzcheung.xime.ui.keyboard.LocalUnifiedKeyOverlayHost
+import com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights
+import com.kingzcheung.xime.ui.keyboard.ShiftKeyIcons
 import com.kingzcheung.xime.ui.keyboard.UnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.drawKeyCapSkinImage
 import com.kingzcheung.xime.ui.keyboard.drawStudioSticker
 import com.kingzcheung.xime.ui.keyboard.registerUnifiedKeyOverlayHost
+import com.kingzcheung.xime.ui.keyboard.resolveQwertyBottomRowWeights
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
+import com.kingzcheung.xime.ui.theme.keyCapShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -206,6 +215,7 @@ internal fun SkinPackageVisualPreviewCard(
                         defaultFg: Color,
                         isFn: Boolean,
                         modifier: Modifier,
+                        icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
                     ) {
                         val baseBg = if (transparentKeys) Color.Transparent else defaultBg
                         val resolved = preview.style.resolveSkinColors(keyId, previewDark, baseBg, defaultFg, isFunctionKey = isFn)
@@ -230,6 +240,7 @@ internal fun SkinPackageVisualPreviewCard(
                             singleKeyBgOverlay = layeredBg,
                             corner = preview.style.resolveCornerRadius(keyId, keyCorner),
                             modifier = modifier,
+                            icon = icon,
                         )
                     }
 
@@ -249,11 +260,16 @@ internal fun SkinPackageVisualPreviewCard(
                         Text("配色", color = candTextColor.copy(alpha = 0.72f), fontSize = 11.sp, maxLines = 1)
                     }
 
-                    // 3 排字母 + 底排功能键（共享同一套整图覆盖按键皮肤坐标系）
-                    CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides overlayHost) {
+                    // 3 排字母 + 底排功能键（共享同一套整图覆盖按键皮肤坐标系与叠加层顺序）
+                    CompositionLocalProvider(
+                        LocalUnifiedKeyOverlayHost provides overlayHost,
+                        LocalKeyCustomStyleConfig provides preview.style,
+                        LocalKeyCustomStyleDark provides effectiveDark,
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(116.dp)
                                 .registerUnifiedKeyOverlayHost(overlayHost),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -262,62 +278,103 @@ internal fun SkinPackageVisualPreviewCard(
                                 listOf("A", "S", "D", "F", "G", "H", "J", "K", "L"),
                                 listOf("Z", "X", "C", "V", "B", "N", "M"),
                             )
-                            val row2LeftGap = preview.style.effectiveRow2LeftGapMode()
-                            val row2RightGap = preview.style.effectiveRow2RightGapMode()
+                            val rowWeightKeys = listOf(
+                                KeyCustomStyleConfig.ROW_0,
+                                KeyCustomStyleConfig.ROW_1,
+                                KeyCustomStyleConfig.ROW_2,
+                            )
+                            val row2Ids = rows[1].map { it.lowercase() }
+                            val row2Spans = row2Ids.map { preview.style.widthScaleFor(it).coerceAtLeast(0.45f) }
+                            val row2Layout = resolveRow2PreviewLayout(
+                                keys = row2Ids,
+                                rawSpans = row2Spans,
+                                customStyle = preview.style,
+                                scope = null,
+                                fallbackToGlobal = true,
+                            )
                             rows.forEachIndexed { rIdx, row ->
+                                val rowW = preview.style.rowHeightWeight(rowWeightKeys[rIdx], 1f).coerceAtLeast(0.4f)
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().height(26.dp),
+                                    modifier = Modifier.fillMaxWidth().weight(rowW),
                                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
-                                    if (rIdx == 1 && row2LeftGap == KeyCustomStyleConfig.ROW2_GAP_KEEP) Spacer(Modifier.weight(0.5f))
+                                    if (rIdx == 1 && row2Layout.leftSpacerWeight > 0f) Spacer(Modifier.weight(row2Layout.leftSpacerWeight))
                                     if (rIdx == 2) {
-                                        PreviewKey("shift", "⇧", specialBgColor, specialTextColor, true, Modifier.weight(1.5f).fillMaxHeight())
+                                        PreviewKey(
+                                            keyId = "shift",
+                                            label = "",
+                                            defaultBg = specialBgColor,
+                                            defaultFg = specialTextColor,
+                                            isFn = true,
+                                            modifier = Modifier.weight(1.5f * preview.style.widthScaleFor("shift")).fillMaxHeight(),
+                                            icon = ShiftKeyIcons.Off,
+                                        )
                                     }
                                     row.forEachIndexed { cIdx, ch ->
-                                        val w = when {
-                                            rIdx == 1 && cIdx == 0 && row2LeftGap == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> 1.5f
-                                            rIdx == 1 && cIdx == row.lastIndex && row2RightGap == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> 1.5f
-                                            else -> 1f
-                                        }
-                                        PreviewKey(ch.lowercase(), ch, keyBgColor, keyTextColor, false, Modifier.weight(w).fillMaxHeight())
+                                        val keyId = ch.lowercase()
+                                        val w = if (rIdx == 1) row2Layout.keyWeights[cIdx] else preview.style.widthScaleFor(keyId)
+                                        PreviewKey(keyId, ch, keyBgColor, keyTextColor, false, Modifier.weight(w.coerceAtLeast(0.45f)).fillMaxHeight())
                                     }
-                                    if (rIdx == 1 && row2RightGap == KeyCustomStyleConfig.ROW2_GAP_KEEP) Spacer(Modifier.weight(0.5f))
+                                    if (rIdx == 1 && row2Layout.rightSpacerWeight > 0f) Spacer(Modifier.weight(row2Layout.rightSpacerWeight))
                                     if (rIdx == 2) {
-                                        val delLabel = when {
-                                            preview.style.showDeleteIcon -> "⌫"
-                                            else -> preview.style.customDeleteLabel?.takeIf { it.isNotEmpty() } ?: "清空"
-                                        }
+                                        val delLabel = if (preview.style.showDeleteIcon) "" else resolveDeletePreviewLabel(preview.style).orEmpty()
                                         PreviewKey(
                                             keyId = "delete",
                                             label = delLabel,
                                             defaultBg = specialBgColor,
                                             defaultFg = specialTextColor,
                                             isFn = true,
-                                            modifier = Modifier.weight(1.5f).fillMaxHeight(),
+                                            modifier = Modifier.weight(1.5f * preview.style.widthScaleFor("delete")).fillMaxHeight(),
+                                            icon = if (preview.style.showDeleteIcon) Icons.AutoMirrored.Filled.Backspace else null,
                                         )
                                     }
                                 }
                             }
 
-                            // 底排功能键与空格预览
+                            // 底排功能键与空格预览（同步隐藏键、宽度比例与图标开关）
+                            val bottomRowW = preview.style.rowHeightWeight(KeyCustomStyleConfig.ROW_BOTTOM, 1f).coerceAtLeast(0.4f)
+                            val symbolVisible = !preview.style.isKeyHidden("symbol")
+                            val numberVisible = !preview.style.isKeyHidden("number")
+                            val commaVisible = !preview.style.isKeyHidden("comma")
+                            val periodVisible = !preview.style.isKeyHidden("period")
+                            val languageVisible = !preview.style.isKeyHidden("language")
+                            val resolvedBottom = resolveQwertyBottomRowWeights(
+                                bottom = QwertyBottomRowWeights.Standard,
+                                symbolVisible = symbolVisible,
+                                numberVisible = numberVisible,
+                                commaVisible = commaVisible,
+                                periodVisible = periodVisible,
+                                languageVisible = languageVisible,
+                                symbolScale = preview.style.widthScaleFor("symbol"),
+                                numberScale = preview.style.widthScaleFor("number"),
+                                commaScale = preview.style.widthScaleFor("comma"),
+                                periodScale = preview.style.widthScaleFor("period"),
+                                languageScale = preview.style.widthScaleFor("language"),
+                                enterScale = preview.style.widthScaleFor("enter"),
+                                spaceScale = preview.style.widthScaleFor("space"),
+                            )
                             Row(
-                                modifier = Modifier.fillMaxWidth().height(26.dp),
+                                modifier = Modifier.fillMaxWidth().weight(bottomRowW),
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
-                                val spaceLabel = preview.style.customSpaceLabel?.takeIf { it.isNotEmpty() }
-                                    ?: if (preview.style.showSpaceIcon) "␣" else "空格"
-                                PreviewKey("symbol", preview.style.resolvedSymbolLabel(), specialBgColor, specialTextColor, true, Modifier.weight(1.3f).fillMaxHeight())
-                                PreviewKey("number", preview.style.resolvedNumberLabel(), specialBgColor, specialTextColor, true, Modifier.weight(1.2f).fillMaxHeight())
+                                val spaceCustomLabel = preview.style.customSpaceLabel?.takeIf { it.isNotEmpty() }
+                                val spaceIcon = if (spaceCustomLabel == null && preview.style.showSpaceIcon) Icons.Default.SpaceBar else null
+                                val spaceLabel = spaceCustomLabel?.takeIf { it.isNotBlank() }.orEmpty()
+                                if (symbolVisible) PreviewKey("symbol", preview.style.resolvedSymbolLabel(), specialBgColor, specialTextColor, true, Modifier.weight(resolvedBottom.symbol.coerceAtLeast(0.05f)).fillMaxHeight())
+                                if (numberVisible) PreviewKey("number", preview.style.resolvedNumberLabel(), specialBgColor, specialTextColor, true, Modifier.weight(resolvedBottom.number.coerceAtLeast(0.05f)).fillMaxHeight())
+                                if (commaVisible) PreviewKey("comma", "，", keyBgColor, keyTextColor, false, Modifier.weight(resolvedBottom.comma.coerceAtLeast(0.05f)).fillMaxHeight())
                                 PreviewKey(
                                     keyId = "space",
                                     label = spaceLabel,
                                     defaultBg = keyBgColor,
                                     defaultFg = keyTextColor,
                                     isFn = false,
-                                    modifier = Modifier.weight(4.5f).fillMaxHeight(),
+                                    modifier = Modifier.weight(resolvedBottom.space.coerceAtLeast(0.05f)).fillMaxHeight(),
+                                    icon = spaceIcon,
                                 )
-                                PreviewKey("comma", "，", specialBgColor, specialTextColor, true, Modifier.weight(1.1f).fillMaxHeight())
-                                PreviewKey("enter", "↵", enterBgColor, Color.White, true, Modifier.weight(1.9f).fillMaxHeight())
+                                if (periodVisible) PreviewKey("period", "。", keyBgColor, keyTextColor, false, Modifier.weight(resolvedBottom.period.coerceAtLeast(0.05f)).fillMaxHeight())
+                                if (languageVisible) PreviewKey("language", "", specialBgColor, specialTextColor, true, Modifier.weight(resolvedBottom.language.coerceAtLeast(0.05f)).fillMaxHeight(), icon = Icons.Default.Language)
+                                PreviewKey("enter", "↵", enterBgColor, specialTextColor, true, Modifier.weight(resolvedBottom.enter.coerceAtLeast(0.05f)).fillMaxHeight())
                             }
                         }
                     }
@@ -353,10 +410,11 @@ private fun MiniPreviewKey(
     singleKeyBgOverlay: Color? = null,
     corner: androidx.compose.ui.unit.Dp,
     modifier: Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
     Box(
         modifier = modifier
-            .clip(com.kingzcheung.xime.ui.theme.keyCapShape(corner))
+            .clip(keyCapShape(corner))
             .background(bg)
             .drawKeyCapSkinImage(
                 unifiedOverlayImage = unifiedOverlayImg,
@@ -369,7 +427,11 @@ private fun MiniPreviewKey(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = fg, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (icon != null) {
+            Icon(imageVector = icon, contentDescription = null, tint = fg, modifier = Modifier.size(13.dp))
+        } else if (label.isNotEmpty()) {
+            Text(label, color = fg, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

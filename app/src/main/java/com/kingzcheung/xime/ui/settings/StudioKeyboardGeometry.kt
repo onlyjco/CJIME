@@ -591,6 +591,34 @@ internal fun resolveRow2PreviewLayout(
     return Row2PreviewLayout(leftSpacer, weights, rightSpacer)
 }
 
+/**
+ * 返回预览形态对应的单键皮肤/几何作用域（与 KeyboardLayout / T9KeyboardLayout / StrokeKeyboardLayout 一致）。
+ */
+internal fun previewGeometryScopeForForm(
+    form: KeyboardFormChip,
+    extraSection: String? = null,
+): String? = when (form) {
+    KeyboardFormChip.FOURTEEN -> KeyCustomStyleConfig.SCOPE_FOURTEEN
+    KeyboardFormChip.CUSTOM -> KeyCustomStyleConfig.SCOPE_CUSTOM
+    KeyboardFormChip.T9 -> KeyCustomStyleConfig.SCOPE_T9
+    KeyboardFormChip.STROKE -> KeyCustomStyleConfig.SCOPE_STROKE
+    else -> extraSection?.takeIf { it.isNotBlank() }?.let(KeyCustomStyleConfig::sectionScope)
+}
+
+/**
+ * 对齐 SwipeableIconKeyButton 关闭删除图标时的显示规则：
+ * 优先自定义文字（纯空格表示留空），其次上滑动作提示（受 hideFunctionKeyHints 控制）。
+ */
+internal fun resolveDeletePreviewLabel(
+    customStyle: KeyCustomStyleConfig,
+    inputSettings: KeyboardInputPreferences? = null,
+): String? {
+    val customLabel = customStyle.customDeleteLabel?.takeIf { it.isNotEmpty() }
+    if (customLabel != null) return customLabel.takeIf { it.isNotBlank() }
+    if (inputSettings == null || inputSettings.hideFunctionKeyHints) return null
+    return inputSettings.effectiveDeleteSwipeTop.keyCapHint?.takeIf { it.isNotBlank() }
+}
+
 internal fun buildStudioKeyboardOutlineCells(
     form: KeyboardFormChip,
     customStyle: KeyCustomStyleConfig,
@@ -600,18 +628,19 @@ internal fun buildStudioKeyboardOutlineCells(
     t9MergeZeroIntoEnter: Boolean = inputSettings.t9MergeZeroIntoEnter,
     strokeMergeZeroIntoEnter: Boolean = inputSettings.strokeMergeZeroIntoEnter,
 ): List<StudioOutlineCell> {
+    val scopedStyle = customStyle.withGeometryScope(previewGeometryScopeForForm(form))
     val cells = mutableListOf<StudioOutlineCell>()
-    val r0W = customStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_0, 1f).coerceAtLeast(0.4f)
-    val r1W = customStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_1, 1f).coerceAtLeast(0.4f)
-    val r2W = customStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_2, 1f).coerceAtLeast(0.4f)
-    val r3W = customStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_BOTTOM, 1f).coerceAtLeast(0.4f)
+    val r0W = scopedStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_0, 1f).coerceAtLeast(0.4f)
+    val r1W = scopedStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_1, 1f).coerceAtLeast(0.4f)
+    val r2W = scopedStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_2, 1f).coerceAtLeast(0.4f)
+    val r3W = scopedStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_BOTTOM, 1f).coerceAtLeast(0.4f)
 
     if (form == KeyboardFormChip.T9 || form == KeyboardFormChip.STROKE) {
         val isT9 = form == KeyboardFormChip.T9
         val mergeZero = if (isT9) t9MergeZeroIntoEnter else strokeMergeZeroIntoEnter
-        val symbolHidden = customStyle.isKeyHidden("symbol")
-        val numberHidden = customStyle.isKeyHidden("number")
-        val languageHidden = customStyle.isKeyHidden("language")
+        val symbolHidden = scopedStyle.isKeyHidden("symbol")
+        val numberHidden = scopedStyle.isKeyHidden("number")
+        val languageHidden = scopedStyle.isKeyHidden("language")
         val plan = resolveNineGridPreviewPlan(
             mergeZeroIntoEnter = mergeZero,
             symbolHidden = symbolHidden,
@@ -647,7 +676,7 @@ internal fun buildStudioKeyboardOutlineCells(
         if (plan.showSymbolKey) {
             cells += StudioOutlineCell(
                 keyId = "symbol",
-                label = "!@#",
+                label = scopedStyle.resolvedSymbolLabel(),
                 xFraction = 0f,
                 yFraction = rowTops[3],
                 widthFraction = sideWFrac,
@@ -657,7 +686,7 @@ internal fun buildStudioKeyboardOutlineCells(
         } else if (plan.showLeftNumberKey) {
             cells += StudioOutlineCell(
                 keyId = "number",
-                label = customStyle.resolvedNumberLabel(),
+                label = scopedStyle.resolvedNumberLabel(),
                 xFraction = 0f,
                 yFraction = rowTops[3],
                 widthFraction = sideWFrac,
@@ -696,15 +725,15 @@ internal fun buildStudioKeyboardOutlineCells(
         val nineBottomW = resolveNineGridBottomRowWeights(
             showNumber = plan.showBottomNumberKey,
             showLanguage = !languageHidden,
-            numberScale = customStyle.widthScaleFor("number"),
-            languageScale = customStyle.widthScaleFor("language"),
-            spaceScale = customStyle.widthScaleFor("space"),
+            numberScale = scopedStyle.widthScaleFor("number"),
+            languageScale = scopedStyle.widthScaleFor("language"),
+            spaceScale = scopedStyle.widthScaleFor("space"),
             modeBase = plan.bottomModeWeight,
             languageBase = plan.bottomLanguageWeight,
             total = plan.bottomModeWeight + plan.bottomSpaceWeight + plan.bottomLanguageWeight,
         )
         val bottomItems = buildList {
-            if (plan.showBottomNumberKey) add(OutlineRowItem("number", customStyle.resolvedNumberLabel(), nineBottomW.number, isSpecial = true))
+            if (plan.showBottomNumberKey) add(OutlineRowItem("number", scopedStyle.resolvedNumberLabel(), nineBottomW.number, isSpecial = true))
             add(OutlineRowItem("space", "空格", nineBottomW.space))
             if (!languageHidden) add(OutlineRowItem("language", "🌐", nineBottomW.language, isSpecial = true))
         }
@@ -751,7 +780,7 @@ internal fun buildStudioKeyboardOutlineCells(
 
     val rows = mutableListOf<Pair<Float, List<OutlineRowItem>>>()
     if (includeNumRow) {
-        val numRowW = customStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_NUM, NUMBER_ROW_HEIGHT_WEIGHT).coerceAtLeast(0.4f)
+        val numRowW = scopedStyle.rowHeightWeight(KeyCustomStyleConfig.ROW_NUM, NUMBER_ROW_HEIGHT_WEIGHT).coerceAtLeast(0.4f)
         rows += numRowW to numRowKeys.mapIndexed { idx, raw ->
             OutlineRowItem(KeyCustomStyleConfig.numberRowKeyId(idx, raw), raw, 1f)
         }
@@ -759,17 +788,16 @@ internal fun buildStudioKeyboardOutlineCells(
     if (isFourteen) {
         val evenMerged = inputSettings.evenMergedKeys
         rows += r0W to listOf("QW", "ER", "TY", "UI", "OP").map { k ->
-            OutlineRowItem(k.lowercase(), k, letterKeySpan(k, true, evenMerged) * customStyle.widthScaleFor(k.lowercase()))
+            OutlineRowItem(k.lowercase(), k, letterKeySpan(k, true, evenMerged) * scopedStyle.widthScaleFor(k.lowercase()))
         }
         val row2Keys = listOf("AS", "DF", "GH", "JK", "L")
-        val row2Style = customStyle.withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN)
         val row2Spans = row2Keys.map { k ->
-            (letterKeySpan(k, true, evenMerged) * row2Style.widthScaleFor(k.lowercase())).coerceAtLeast(0.45f)
+            (letterKeySpan(k, true, evenMerged) * scopedStyle.widthScaleFor(k.lowercase())).coerceAtLeast(0.45f)
         }
         val row2Layout = resolveRow2PreviewLayout(
             keys = row2Keys,
             rawSpans = row2Spans,
-            customStyle = customStyle,
+            customStyle = scopedStyle,
             scope = KeyCustomStyleConfig.SCOPE_FOURTEEN,
             fallbackToGlobal = false,
             defaultExtendLastKeyToEdge = fourteenHomeRowLastKeyToEdge(true, row2Keys, evenMerged),
@@ -782,30 +810,29 @@ internal fun buildStudioKeyboardOutlineCells(
             if (row2Layout.rightSpacerWeight > 0f) add(OutlineRowItem("_gap_r", "", row2Layout.rightSpacerWeight, isSpacer = true))
         }
         rows += r2W to buildList {
-            add(OutlineRowItem("shift", "⇧", 1.5f * customStyle.widthScaleFor("shift"), isSpecial = true))
+            add(OutlineRowItem("shift", "⇧", 1.5f * scopedStyle.widthScaleFor("shift"), isSpecial = true))
             listOf("ZX", "CV", "BN", "M").forEach { k ->
-                add(OutlineRowItem(k.lowercase(), k, letterKeySpan(k, true, evenMerged) * customStyle.widthScaleFor(k.lowercase())))
+                add(OutlineRowItem(k.lowercase(), k, letterKeySpan(k, true, evenMerged) * scopedStyle.widthScaleFor(k.lowercase())))
             }
-            add(OutlineRowItem("delete", "⌫", 1.5f * customStyle.widthScaleFor("delete"), isSpecial = true))
+            add(OutlineRowItem("delete", "⌫", 1.5f * scopedStyle.widthScaleFor("delete"), isSpecial = true))
         }
     } else {
         rows += r0W to listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P").map { k ->
             val id = k.lowercase()
-            OutlineRowItem(id, if (inputSettings.uppercaseKeyLabels) k else id, customStyle.widthScaleFor(id))
+            OutlineRowItem(id, if (inputSettings.uppercaseKeyLabels) k else id, scopedStyle.widthScaleFor(id))
         }
         val row2Letters = listOf("A", "S", "D", "F", "G", "H", "J", "K", "L")
         val row2Ids = row2Letters.map { it.lowercase() }
-        val row2Scope = if (form == KeyboardFormChip.CUSTOM) KeyCustomStyleConfig.SCOPE_CUSTOM else null
-        val row2Style = customStyle.withGeometryScope(row2Scope)
-        val row2Spans = row2Ids.map { row2Style.widthScaleFor(it).coerceAtLeast(0.45f) }
+        val row2Scope = scopedStyle.geometryScope
+        val row2Spans = row2Ids.map { scopedStyle.widthScaleFor(it).coerceAtLeast(0.45f) }
         val fallbackGlobal = isStandardNineKeyRow1(
             row1 = row2Ids,
-            customWidths = row2Ids.associateWith { row2Style.widthScaleFor(it) },
+            customWidths = row2Ids.associateWith { scopedStyle.widthScaleFor(it) },
         )
         val row2Layout = resolveRow2PreviewLayout(
             keys = row2Ids,
             rawSpans = row2Spans,
-            customStyle = customStyle,
+            customStyle = scopedStyle,
             scope = row2Scope,
             fallbackToGlobal = fallbackGlobal,
         )
@@ -818,24 +845,24 @@ internal fun buildStudioKeyboardOutlineCells(
             if (row2Layout.rightSpacerWeight > 0f) add(OutlineRowItem("_gap_r", "", row2Layout.rightSpacerWeight, isSpacer = true))
         }
         rows += r2W to buildList {
-            add(OutlineRowItem("shift", "⇧", 1.4f * customStyle.widthScaleFor("shift"), isSpecial = true))
+            add(OutlineRowItem("shift", "⇧", 1.5f * scopedStyle.widthScaleFor("shift"), isSpecial = true))
             listOf("Z", "X", "C", "V", "B", "N", "M").forEach { k ->
                 val id = k.lowercase()
-                add(OutlineRowItem(id, if (inputSettings.uppercaseKeyLabels) k else id, customStyle.widthScaleFor(id)))
+                add(OutlineRowItem(id, if (inputSettings.uppercaseKeyLabels) k else id, scopedStyle.widthScaleFor(id)))
             }
-            add(OutlineRowItem("delete", "⌫", 1.4f * customStyle.widthScaleFor("delete"), isSpecial = true))
+            add(OutlineRowItem("delete", "⌫", 1.5f * scopedStyle.widthScaleFor("delete"), isSpecial = true))
         }
     }
 
     val bottom = resolveStudioBottomRowWeights(
         bodyMetrics = bodyMetrics,
         bottomWeights = QwertyBottomRowWeights.Standard,
-        customStyle = customStyle,
+        customStyle = scopedStyle,
         inputSettings = inputSettings,
     )
     rows += r3W to buildList {
-        if (bottom.symbolVisible) add(OutlineRowItem("symbol", customStyle.resolvedSymbolLabel(), bottom.symbol, isSpecial = true))
-        if (bottom.numberVisible) add(OutlineRowItem("number", customStyle.resolvedNumberLabel(), bottom.number, isSpecial = true))
+        if (bottom.symbolVisible) add(OutlineRowItem("symbol", scopedStyle.resolvedSymbolLabel(), bottom.symbol, isSpecial = true))
+        if (bottom.numberVisible) add(OutlineRowItem("number", scopedStyle.resolvedNumberLabel(), bottom.number, isSpecial = true))
         if (bottom.languageVisible && inputSettings.languageKeyOnLeft) {
             add(OutlineRowItem("language", "🌐", bottom.language, isSpecial = true))
         }
