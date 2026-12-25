@@ -529,9 +529,19 @@ internal fun ExtensionItem(
 
                         Spacer(modifier = Modifier.weight(1f))
                         Switch(checked = isEnabled && !contactsUnauthorized, enabled = hostCompatible, colors = settingsSwitchColors(), onCheckedChange = { on ->
-                            contactsGate(on) {
-                                isEnabled = on
-                                viewModel.setPluginEnabled(extension.id, on)
+                            if (on && extension.trustLevel != TrustLevel.TRUSTED) {
+                                trustConfirmAction = {
+                                    contactsGate(true) {
+                                        isEnabled = true
+                                        viewModel.setPluginEnabled(extension.id, true)
+                                    }
+                                }
+                                showTrustConfirm = true
+                            } else {
+                                contactsGate(on) {
+                                    isEnabled = on
+                                    viewModel.setPluginEnabled(extension.id, on)
+                                }
                             }
                         })
                     }

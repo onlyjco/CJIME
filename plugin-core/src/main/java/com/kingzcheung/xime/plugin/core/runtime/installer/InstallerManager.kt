@@ -409,8 +409,12 @@ class InstallerManager(
     ): InstallResult {
         val pluginId = pluginConfig.id
         val existingPlugin = xmlManager.getPluginById(pluginId)
-        if (source == PluginSource.REMOTE && existingPlugin != null && existingPlugin.source != source) {
-            return InstallResult.Failure("同名插件已从其他来源安装，请在插件管理中查看")
+        val blockedCrossSource = existingPlugin != null && existingPlugin.source != source && (
+            source == PluginSource.REMOTE ||
+                (source == PluginSource.FILE && existingPlugin.source in setOf(PluginSource.ASSET, PluginSource.REMOTE))
+            )
+        if (blockedCrossSource) {
+            return InstallResult.Failure("同名插件已从其他来源安装，请先卸载原插件后再导入")
         }
 
         // Lua 插件无版本号概念：只有首次安装或强制覆盖才重新解压
@@ -444,7 +448,8 @@ class InstallerManager(
                 versionName = pluginConfig.version,
                 path = entryFile.absolutePath,
                 type = pluginConfig.type,
-                enabled = existingPlugin?.enabled ?: (source != PluginSource.REMOTE),
+                // 仅内置/系统插件首次安装默认启用；本地文件与远程市场插件均需用户确认后再启用（S-01）。
+                enabled = existingPlugin?.enabled ?: (source == PluginSource.ASSET || source == PluginSource.SYSTEM),
                 installTime = existingPlugin?.installTime ?: System.currentTimeMillis(),
                 source = source,
                 minHostVersion = pluginConfig.minHostVersion,
@@ -458,7 +463,7 @@ class InstallerManager(
                 capabilities = pluginConfig.capabilities
             )
 
-            if (source == PluginSource.REMOTE && existingPlugin == null) {
+            if ((source == PluginSource.REMOTE || source == PluginSource.FILE) && existingPlugin == null) {
                 com.kingzcheung.xime.plugin.core.config.PluginEnablementStore.setEnabled(context, pluginId, false)
             }
             if (existingPlugin != null) {
@@ -491,8 +496,11 @@ class InstallerManager(
         }
     }
 
-    suspend fun installPluginFromUri(uri: Uri): InstallResult = withContext(Dispatchers.IO) {
-        if (uri.scheme == "file") {
+    suspend fun installPluginFromUri(uri: Uri, allowFileUri: Boolean = true): InstallResult = withContext(Dispatchers.IO) {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            if (!allowFileUri) {
+                return@withContext InstallResult.Failure("出于安全考虑，拒绝从外部应用导入 file:// 路径")
+            }
             val file = File(uri.path ?: return@withContext InstallResult.Failure("无法解析文件路径"))
             installPlugin(file, forceOverwrite = true, source = PluginSource.FILE)
         } else {

@@ -6,12 +6,13 @@ on:
       - 'v*.*'
       - 'V*.*'
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout code
@@ -68,14 +69,19 @@ jobs:
             cmake-${{ runner.os }}-
 
       - name: Setup signing keystore
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          SIGNING_KEY_LINE=$(printf '%s' "${{ secrets.SIGNING_KEY }}" | tr -d '\r\n')
-          cat > app/keystore.properties <<EOF
-          keyBase64=${SIGNING_KEY_LINE}
-          storePassword=${{ secrets.KEY_STORE_PASSWORD }}
-          keyAlias=${{ secrets.ALIAS }}
-          keyPassword=${{ secrets.KEY_PASSWORD }}
-          EOF
+          SIGNING_KEY_LINE=$(printf '%s' "$SIGNING_KEY" | tr -d '\r\n')
+          {
+            printf 'keyBase64=%s\n' "$SIGNING_KEY_LINE"
+            printf 'storePassword=%s\n' "$KEY_STORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$ALIAS"
+            printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+          } > app/keystore.properties
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -97,6 +103,10 @@ jobs:
             echo "$OUT" | grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true'
             echo "Verified: $apk"
           done
+
+      - name: Clean up signing secrets
+        if: always()
+        run: rm -f app/keystore.properties app/build/release-keystore.jks
 
       - name: Get version from tag
         id: get_version
@@ -173,7 +183,6 @@ jobs:
               if content:
                   body = content
           print(json.dumps({
-              "access_token": os.environ["GITEE_TOKEN"],
               "tag_name": tag,
               "name": f"CJIME {tag}",
               "body": body,
@@ -183,8 +192,10 @@ jobs:
           PY
           )
 
+          AUTH_HEADER="Authorization: Bearer ${GITEE_TOKEN}"
           RESP=$(mktemp)
           HTTP_CODE=$(curl "${CURL_OPTS[@]}" -sS -o "$RESP" -w "%{http_code}" -X POST "${API_BASE}/releases" \
+            -H "$AUTH_HEADER" \
             -H "Content-Type: application/json;charset=UTF-8" \
             -d "$PAYLOAD")
           if [ "$HTTP_CODE" = "201" ] || [ "$HTTP_CODE" = "200" ]; then
@@ -195,7 +206,8 @@ jobs:
             echo ""
             echo "Checking existing tag ${TAG}..."
             HTTP_CODE=$(curl "${CURL_OPTS[@]}" -sS -o "$RESP" -w "%{http_code}" \
-              "${API_BASE}/releases/tags/${TAG}?access_token=${GITEE_TOKEN}")
+              -H "$AUTH_HEADER" \
+              "${API_BASE}/releases/tags/${TAG}")
             if [ "$HTTP_CODE" != "200" ]; then
               echo "::warning::Failed to create or fetch Gitee release ${TAG} (HTTP $HTTP_CODE)."
               cat "$RESP"
@@ -211,7 +223,7 @@ jobs:
           fi
           echo "Syncing assets to Gitee release id=${RELEASE_ID} (${TAG})..."
 
-          EXISTING=$(curl "${CURL_OPTS[@]}" -sS "${API_BASE}/releases/${RELEASE_ID}/attach_files?access_token=${GITEE_TOKEN}")
+          EXISTING=$(curl "${CURL_OPTS[@]}" -sS -H "$AUTH_HEADER" "${API_BASE}/releases/${RELEASE_ID}/attach_files")
           upload_asset() {
             local file_path="$1"
             local file_name
@@ -220,14 +232,15 @@ jobs:
             old_ids=$(echo "$EXISTING" | jq -r --arg name "$file_name" 'if type == "array" then .[] | select(.name == $name) | .id else empty end')
             for old_id in $old_ids; do
               curl "${CURL_OPTS[@]}" -sS -o /dev/null -X DELETE \
-                "${API_BASE}/releases/${RELEASE_ID}/attach_files/${old_id}?access_token=${GITEE_TOKEN}" || true
+                -H "$AUTH_HEADER" \
+                "${API_BASE}/releases/${RELEASE_ID}/attach_files/${old_id}" || true
             done
             local up_resp
             up_resp=$(mktemp)
             local up_code
             up_code=$(curl "${CURL_UPLOAD_OPTS[@]}" -sS -o "$up_resp" -w "%{http_code}" -X POST \
+              -H "$AUTH_HEADER" \
               "${API_BASE}/releases/${RELEASE_ID}/attach_files" \
-              -F "access_token=${GITEE_TOKEN}" \
               -F "file=@${file_path}")
             if [ "$up_code" != "201" ] && [ "$up_code" != "200" ]; then
               echo "::warning::Failed uploading ${file_name} to Gitee (HTTP ${up_code})."

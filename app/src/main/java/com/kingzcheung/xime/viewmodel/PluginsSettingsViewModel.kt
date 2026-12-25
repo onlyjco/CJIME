@@ -52,9 +52,16 @@ class PluginsSettingsViewModel(application: Application) : AndroidViewModel(appl
             }
             when (val result = ImportManager.import(context, uri)) {
                 is ImportManager.ImportResult.Plugin -> {
-                    PluginManager.loadEnabledPlugins()
+                    val info = result.pluginInfo
+                    if (info?.enabled == true) {
+                        PluginManager.loadEnabledPlugins()
+                    }
                     refreshPlugins()
-                    _importMessage.value = "插件「${result.pluginInfo?.name ?: ""}」安装成功"
+                    _importMessage.value = if (info?.enabled == true) {
+                        "插件「${info.name}」已更新"
+                    } else {
+                        "插件「${info?.name ?: ""}」已导入（默认未启用，确认来源可信后再开启）"
+                    }
                 }
                 is ImportManager.ImportResult.Failed -> {
                     _importMessage.value = "安装失败：${result.reason}"

@@ -46,13 +46,35 @@ object ImportManager {
         name.endsWith(".xipk", ignoreCase = true)
 
     /** 从 URI 导入（文件选择器、分享等）。按文件名自动路由；方案、词库装好后自动应用（#340），不用再点「应用方案更改」。 */
-    suspend fun import(context: Context, uri: Uri): ImportResult = route(context, uri).also { result ->
-        if (result is ImportResult.Content && result.success && result.installedDirect)
-            com.kingzcheung.xime.rime.SchemaChangeApplier.request(context)
+    suspend fun import(context: Context, uri: Uri, allowFileUri: Boolean = true): ImportResult =
+        route(context, uri, allowFileUri).also { result ->
+            if (result is ImportResult.Content && result.success && result.installedDirect)
+                com.kingzcheung.xime.rime.SchemaChangeApplier.request(context)
+        }
+
+    internal fun queryDisplayName(context: Context, uri: Uri, allowFileUri: Boolean = true): String? {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            if (!allowFileUri) return null
+            return uri.path?.let { java.io.File(it).name }
+        }
+        return try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null
+            )?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
+        } ?: uri.lastPathSegment
     }
 
-    private suspend fun route(context: Context, uri: Uri): ImportResult = withContext(Dispatchers.IO) {
-        val displayName = queryDisplayName(context, uri)
+    private suspend fun route(context: Context, uri: Uri, allowFileUri: Boolean): ImportResult = withContext(Dispatchers.IO) {
+        if (uri.scheme.equals("file", ignoreCase = true) && !allowFileUri) {
+            return@withContext ImportResult.Failed("出于安全考虑，拒绝从外部应用导入 file:// 路径")
+        }
+        val displayName = queryDisplayName(context, uri, allowFileUri)
             ?: return@withContext ImportResult.Failed("无法识别文件名")
         val name = SchemaManager.sanitizeDisplayName(displayName)
         if (listOf(".rar", ".7z", ".tar").any { name.endsWith(it, ignoreCase = true) }) {
@@ -63,10 +85,12 @@ object ImportManager {
         }
 
         if (isPluginFile(name)) {
-            when (val r = PluginManager.installerManager.installPluginFromUri(uri)) {
+            when (val r = PluginManager.installerManager.installPluginFromUri(uri, allowFileUri = allowFileUri)) {
                 is InstallerManager.InstallResult.Success -> {
-                    // 覆盖安装：正在运行的旧版立刻换成新版
-                    PluginManager.reloadIfRunning(r.pluginInfo.id)
+                    // 覆盖安装且原插件已启用时立刻热重载；首次导入默认未启用，不自动执行（S-01）。
+                    if (r.pluginInfo.enabled) {
+                        PluginManager.reloadIfRunning(r.pluginInfo.id)
+                    }
                     ImportResult.Plugin(r.pluginInfo)
                 }
                 is InstallerManager.InstallResult.Failure -> ImportResult.Failed(r.reason)
@@ -75,8 +99,8 @@ object ImportManager {
             if (name.isBlank() || name == "." || name == ".." || '/' in name || '\\' in name)
                 return@withContext ImportResult.Failed("文件名不能包含目录")
             val stream = try {
-                when (uri.scheme) {
-                    "file" -> java.io.FileInputStream(requireNotNull(uri.path))
+                when {
+                    uri.scheme.equals("file", ignoreCase = true) -> java.io.FileInputStream(requireNotNull(uri.path))
                     else -> context.contentResolver.openInputStream(uri)
                 }
             } catch (e: Exception) {
@@ -124,19 +148,4 @@ object ImportManager {
     /** 压缩包名去掉扩展名，作为方案包的显示名。 */
     internal fun archiveTitle(name: String): String =
         Regex("""\.(zip|tar\.gz|tgz)$""", RegexOption.IGNORE_CASE).replace(name, "").ifBlank { name }
-
-    private fun queryDisplayName(context: Context, uri: Uri): String? {
-        if (uri.scheme == "file") return uri.path?.let { java.io.File(it).name }
-        return try {
-            context.contentResolver.query(
-                uri,
-                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                null, null, null
-            )?.use { c ->
-                if (c.moveToFirst()) c.getString(0) else null
-            }
-        } catch (_: Exception) {
-            null
-        } ?: uri.lastPathSegment
-    }
 }

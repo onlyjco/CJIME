@@ -2,6 +2,7 @@ package com.kingzcheung.xime
 
 import android.content.Intent
 import android.Manifest
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -14,11 +15,18 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,8 +59,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private data class PendingSharedImport(
+    val uri: android.net.Uri,
+    val mime: String?,
+    val displayName: String,
+    val kind: String,
+    val isImage: Boolean,
+    val isPlugin: Boolean,
+)
+
 class MainActivity : ComponentActivity() {
     private var settingsNavigationRequest by mutableStateOf<SettingsNavigationRequest?>(null)
+    private var pendingSharedImports by mutableStateOf<List<PendingSharedImport>>(emptyList())
+    private var importedThemeFileName by mutableStateOf<String?>(null)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -70,6 +89,8 @@ class MainActivity : ComponentActivity() {
     
     companion object {
         private const val TAG = "MainActivity"
+        private const val MAX_SHARED_IMAGE_BYTES = 16L * 1024L * 1024L
+        private const val MAX_SHARED_IMAGE_DIMENSION = 8192
         /** A real permission dialog takes the user longer than this to answer. */
         private const val NO_DIALOG_MS = 500L
 
@@ -279,6 +300,80 @@ class MainActivity : ComponentActivity() {
 
                     // 装的不是作者签名的包就提示（每次打开设置一次）。
                     com.kingzcheung.xime.security.InstallIntegrityWarning()
+
+                    val queuedImports = pendingSharedImports
+                    if (queuedImports.isNotEmpty()) {
+                        val hasPlugin = queuedImports.any { it.isPlugin }
+                        AlertDialog(
+                            onDismissRequest = { pendingSharedImports = emptyList() },
+                            title = { Text("确认导入外部文件") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "来自其他应用的分享文件（共 ${queuedImports.size} 项），请确认来源可信后再导入：",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    queuedImports.take(6).forEach { item ->
+                                        Text(
+                                            "- [${item.kind}] ${item.displayName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    if (queuedImports.size > 6) {
+                                        Text(
+                                            "等共 ${queuedImports.size} 个文件",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    if (hasPlugin) {
+                                        Text(
+                                            "提示：外部插件包 (.xipk) 不能覆盖官方插件，且首次导入默认保持未启用，需在「插件管理」中确认后才会运行。",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(onClick = {
+                                    val toImport = pendingSharedImports
+                                    pendingSharedImports = emptyList()
+                                    toImport.forEach { item ->
+                                        if (item.isImage) importThemeImage(item.uri, item.mime.orEmpty())
+                                        else importSchema(item.uri)
+                                    }
+                                }) { Text("确认导入") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { pendingSharedImports = emptyList() }) { Text("取消") }
+                            },
+                        )
+                    }
+
+                    val importedBg = importedThemeFileName
+                    if (importedBg != null) {
+                        AlertDialog(
+                            onDismissRequest = { importedThemeFileName = null },
+                            title = { Text("背景图已导入") },
+                            text = {
+                                Text("已保存至 rime/themes/$importedBg。需要配置模板时可点击下方按钮复制（不会自动覆盖剪贴板）。")
+                            },
+                            confirmButton = {
+                                Button(onClick = {
+                                    copyThemeConfigTemplate(importedBg)
+                                    importedThemeFileName = null
+                                    com.kingzcheung.xime.ui.i18n.UiToast.makeText(
+                                        this@MainActivity,
+                                        "配置模板已复制到剪贴板",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }) { Text("复制配置模板") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { importedThemeFileName = null }) { Text("关闭") }
+                            },
+                        )
+                    }
                 }
             }
         }}
@@ -286,32 +381,52 @@ class MainActivity : ComponentActivity() {
     
     private fun handleSharedIntent(intent: Intent?) {
         if (intent == null) return
-        when (intent.action) {
+        val rawEntries: List<Pair<android.net.Uri, String?>> = when (intent.action) {
             Intent.ACTION_SEND -> {
-                val uri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
-                val mime = intent.type
-                if (uri != null) {
-                    if (mime?.startsWith("image/") == true) {
-                        importThemeImage(uri, mime)
-                    } else {
-                        importSchema(uri)
-                    }
-                }
+                @Suppress("DEPRECATION")
+                val uri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM) ?: return
+                listOf(uri to intent.type)
             }
             Intent.ACTION_SEND_MULTIPLE -> {
-                val uris = intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)
-                if (uris != null) {
-                    for (uri in uris) {
-                        importSchema(uri)
-                    }
-                }
+                @Suppress("DEPRECATION")
+                val uris = intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM) ?: return
+                uris.map { it to intent.type }
             }
+            else -> return
+        }
+        val accepted = mutableListOf<PendingSharedImport>()
+        var rejectedFileUri = false
+        for ((uri, mime) in rawEntries) {
+            if (uri.scheme.equals("file", ignoreCase = true)) {
+                rejectedFileUri = true
+                continue
+            }
+            val displayName = ImportManager.queryDisplayName(this, uri, allowFileUri = false)
+                ?.takeIf { it.isNotBlank() } ?: "未命名文件"
+            val isImage = mime?.startsWith("image/") == true
+            val isPlugin = !isImage && ImportManager.isPluginFile(displayName)
+            val kind = when {
+                isImage -> "背景图"
+                isPlugin -> "插件包 (.xipk)"
+                else -> "方案/词库"
+            }
+            accepted += PendingSharedImport(uri, mime, displayName, kind, isImage, isPlugin)
+        }
+        if (rejectedFileUri) {
+            com.kingzcheung.xime.ui.i18n.UiToast.makeText(
+                this@MainActivity,
+                "出于安全考虑，已拒绝外部应用的 file:// 文件路径",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+        if (accepted.isNotEmpty()) {
+            pendingSharedImports = accepted
         }
     }
     
     private fun importSchema(uri: android.net.Uri) {
         prewarmScope.launch {
-            when (val result = ImportManager.import(this@MainActivity, uri)) {
+            when (val result = ImportManager.import(this@MainActivity, uri, allowFileUri = false)) {
                 is ImportManager.ImportResult.Content -> {
                     launch(Dispatchers.Main) {
                         // 同名文件确认在「已安装的方案」页；装好的方案由 ImportManager 自动应用（#340）。
@@ -321,13 +436,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 is ImportManager.ImportResult.Plugin -> {
-                    com.kingzcheung.xime.plugin.core.runtime.PluginManager.loadEnabledPlugins()
+                    val info = result.pluginInfo
+                    if (info?.enabled == true) {
+                        com.kingzcheung.xime.plugin.core.runtime.PluginManager.loadEnabledPlugins()
+                    }
                     launch(Dispatchers.Main) {
-                        com.kingzcheung.xime.ui.i18n.UiToast.makeText(
-                            this@MainActivity,
-                            "插件「${result.pluginInfo?.name}」安装成功",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        val msg = if (info?.enabled == true) {
+                            "插件「${info.name}」已更新"
+                        } else {
+                            "插件「${info?.name.orEmpty()}」已导入（默认未启用，请在插件管理中确认后启用）"
+                        }
+                        com.kingzcheung.xime.ui.i18n.UiToast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                     }
                 }
                 is ImportManager.ImportResult.Failed -> {
@@ -344,8 +463,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 分享图片到 Xime：保存到 rime/themes/ 并提示用户如何引用。 */
+    /** 分享图片到 CJ输入法：校验体积与像素尺寸后保存到 rime/themes/，不自动覆盖剪贴板。 */
     private fun importThemeImage(uri: android.net.Uri, mimeType: String) {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            com.kingzcheung.xime.ui.i18n.UiToast.makeText(this@MainActivity, "出于安全考虑，拒绝导入 file:// 图片路径", Toast.LENGTH_LONG).show()
+            return
+        }
         prewarmScope.launch {
             val result = withContext(Dispatchers.IO) {
                 val themesDir = File(SchemaManager.getRimeDir(this@MainActivity), "themes")
@@ -356,27 +479,49 @@ class MainActivity : ComponentActivity() {
                     else -> "jpg"
                 }
                 val name = "custom_${System.currentTimeMillis()}.$ext"
+                val tmp = File(themesDir, ".$name.tmp")
                 val target = File(themesDir, name)
                 try {
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        target.outputStream().use { output -> input.copyTo(output) }
+                    val input = contentResolver.openInputStream(uri) ?: return@withContext null
+                    input.use { stream ->
+                        tmp.outputStream().use { output ->
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val read = stream.read(buf)
+                                if (read < 0) break
+                                total += read
+                                if (total > MAX_SHARED_IMAGE_BYTES) {
+                                    throw IllegalArgumentException("图片超过 16 MB 限制")
+                                }
+                                output.write(buf, 0, read)
+                            }
+                            if (total == 0L) throw IllegalArgumentException("图片文件为空")
+                        }
+                    }
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(tmp.absolutePath, opts)
+                    if (opts.outWidth !in 1..MAX_SHARED_IMAGE_DIMENSION ||
+                        opts.outHeight !in 1..MAX_SHARED_IMAGE_DIMENSION
+                    ) {
+                        throw IllegalArgumentException("图片尺寸无效或过大")
+                    }
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
                     }
                     name
                 } catch (e: Exception) {
+                    tmp.delete()
                     Log.w(TAG, "importThemeImage failed", e)
                     null
                 }
             }
             launch(Dispatchers.Main) {
                 if (result == null) {
-                    com.kingzcheung.xime.ui.i18n.UiToast.makeText(this@MainActivity, "背景图导入失败", Toast.LENGTH_LONG).show()
+                    com.kingzcheung.xime.ui.i18n.UiToast.makeText(this@MainActivity, "背景图导入失败（支持 16 MB 以内且尺寸不超过 8192 的图片）", Toast.LENGTH_LONG).show()
                 } else {
-                    copyThemeConfigTemplate(result)
-                    com.kingzcheung.xime.ui.i18n.UiToast.makeText(
-                        this@MainActivity,
-                        "背景图已导入 rime/themes/$result，配置模板已复制到剪贴板",
-                        Toast.LENGTH_LONG,
-                    ).show()
+                    importedThemeFileName = result
                 }
             }
         }

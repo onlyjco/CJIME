@@ -6,6 +6,29 @@ import org.gradle.api.tasks.PathSensitivity
 // 不再从源码自行编译（自行编译需 30-60 分钟且依赖网络/NDK 稳定性）。
 val onnxVersion = "1.28.0"
 val onnxAarUrl = "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/${onnxVersion}/onnxruntime-android-${onnxVersion}.aar"
+val onnxAarExpectedBytes = 45634470L
+val onnxAarExpectedSha256 = "f351a0638696f54b35184290dbc001d66daae17281ad0b548d2c70347d53b8a9"
+val onnxExpectedSoPins = mapOf(
+    "armeabi-v7a" to (20388560L to "19e4ab7b9c374d9a3900a6382b2e4978267b8d4b874596c64c8bf49bb7560b47"),
+    "arm64-v8a" to (28637280L to "f826d8efb03adf0a84f10e7ba408f9d4cd11b0a2ccd8d08aeb0f7451fb50cacc"),
+    "x86" to (34557568L to "f089a53f1a02f26cb85fc52626c6a652b04d4a9abe319af64ad8623f2c00739e"),
+    "x86_64" to (34640104L to "8a31feb45126d981ffac430bd10bc66cfa1036e0864a9fbd80a94121f3085800"),
+)
+
+fun verifyFilePin(file: File, expectedBytes: Long, expectedSha256: String): Boolean {
+    if (!file.isFile || file.length() != expectedBytes) return false
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered().use { input ->
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            digest.update(buf, 0, read)
+        }
+    }
+    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+    return actual.equals(expectedSha256, ignoreCase = true)
+}
 
 // GitHub 加速镜像（按顺序尝试；不可用时请替换/删除）
 val ghMirrors = listOf(
@@ -106,24 +129,36 @@ val downloadOnnx by tasks.registering {
     doLast {
         val abis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 
-        // 已全部就绪且版本一致才跳过，防止旧版本 CI 缓存混入新版构建
-        val allSoPresent = abis.all {
-            file("${jniLibsDir.absolutePath}/$it/libonnxruntime.so").exists() &&
-            file("${cppDir.absolutePath}/lib/$it/libonnxruntime.so").exists()
+        // 已全部就绪且版本、体积与 SHA-256 均一致才跳过，防止旧版本或被篡改的 CI 缓存混入正式包（S-04）。
+        val allSoValid = abis.all { abi ->
+            val (expectedBytes, expectedSha) = onnxExpectedSoPins.getValue(abi)
+            verifyFilePin(file("${jniLibsDir.absolutePath}/$abi/libonnxruntime.so"), expectedBytes, expectedSha) &&
+                verifyFilePin(file("${cppDir.absolutePath}/lib/$abi/libonnxruntime.so"), expectedBytes, expectedSha)
         }
         val headersPresent = file("$cppDir/include/onnxruntime_c_api.h").exists()
         val versionMatches = versionMarker.isFile && versionMarker.readText().trim() == onnxVersion
-        if (allSoPresent && headersPresent && versionMatches) {
-            println("ONNX Runtime v${onnxVersion} (official AAR) already deployed for all ABIs, skipping")
+        if (allSoValid && headersPresent && versionMatches) {
+            println("ONNX Runtime v${onnxVersion} (official AAR) already deployed & SHA-256 verified for all ABIs, skipping")
             return@doLast
         }
+        if (versionMatches && headersPresent && !allSoValid) {
+            println("ONNX Runtime cache failed SHA-256/size verification; re-downloading official AAR")
+        }
 
-        // 1. 下载官方 AAR（含 4 ABI 的 libonnxruntime.so，内置 CPU + NNAPI EP）
+        // 1. 下载官方 AAR（含 4 ABI 的 libonnxruntime.so，内置 CPU + NNAPI EP），校验体积与 SHA-256。
         val aar = File(buildDir, "onnxruntime-android-${onnxVersion}.aar")
+        if (aar.exists() && !verifyFilePin(aar, onnxAarExpectedBytes, onnxAarExpectedSha256)) {
+            aar.delete()
+        }
         if (!downloadWithMirrors(listOf(onnxAarUrl), aar, buildDir, "onnxruntime-android AAR")) {
             throw GradleException("Failed to download ONNX Runtime Android AAR: $onnxAarUrl")
         }
-        println("AAR downloaded: ${aar.length()} bytes")
+        if (!verifyFilePin(aar, onnxAarExpectedBytes, onnxAarExpectedSha256)) {
+            val badLen = aar.length()
+            aar.delete()
+            throw GradleException("ONNX Runtime AAR failed integrity check (size=$badLen, expected=$onnxAarExpectedBytes, sha256=$onnxAarExpectedSha256)")
+        }
+        println("AAR downloaded & SHA-256 verified: ${aar.length()} bytes")
 
         // 2. 解压 AAR（zip），提取 jni/<abi>/libonnxruntime.so
         val aarDir = File(buildDir, "onnxruntime-aar")
@@ -139,12 +174,16 @@ val downloadOnnx by tasks.registering {
         for (abi in abis) {
             val src = File(aarDir, "jni/$abi/libonnxruntime.so")
             if (!src.exists()) throw GradleException("AAR missing jni/$abi/libonnxruntime.so")
+            val (expectedBytes, expectedSha) = onnxExpectedSoPins.getValue(abi)
+            if (!verifyFilePin(src, expectedBytes, expectedSha)) {
+                throw GradleException("Extracted libonnxruntime.so [$abi] failed SHA-256/size check")
+            }
             val abiLib = File(cppDir, "lib/$abi")
             val abiJni = File(jniLibsDir, abi)
             abiLib.mkdirs(); abiJni.mkdirs()
             src.copyTo(File(abiLib, "libonnxruntime.so"), overwrite = true)
             src.copyTo(File(abiJni, "libonnxruntime.so"), overwrite = true)
-            println("Deployed libonnxruntime.so [$abi] (${src.length()} bytes)")
+            println("Deployed & verified libonnxruntime.so [$abi] (${src.length()} bytes)")
         }
 
         // 3. 头文件直接取 AAR 自带的 headers/（与 .so 同一版本）。
