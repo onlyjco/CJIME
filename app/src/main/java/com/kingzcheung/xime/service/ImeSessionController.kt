@@ -623,7 +623,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         if (text.isEmpty()) return text
         val errorRanges = currentCorrectionErrorRanges(text)
         val highlight = inputBoxSyllableToken?.let { token ->
-            com.kingzcheung.xime.ui.keyboard.preeditSelectionRange(text, null, syllableTokenIndex = token)
+            preeditSelectionRange(text, null, syllableTokenIndex = token)
         }
         return sentenceCodeHighlight(
             text = text,

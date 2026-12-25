@@ -4,7 +4,6 @@ import com.kingzcheung.xime.rime.PinyinSyllableChoices
 import com.kingzcheung.xime.rime.PinyinSyllableOption
 import com.kingzcheung.xime.rime.RimeEngine
 import com.kingzcheung.xime.rime.pinyinSyllableHighlightToken
-import com.kingzcheung.xime.ui.keyboard.preeditSelectionRange
 import com.kingzcheung.xime.ui.keyboard.sentencePreviewPreedit
 import com.kingzcheung.xime.ui.keyboard.stabilizeOptionOrder
 import com.kingzcheung.xime.ui.keyboard.stabilizeSyllableOrder
