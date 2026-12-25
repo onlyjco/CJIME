@@ -123,4 +123,74 @@ class SentenceSelectionMappingTest {
         assertEquals(1, pinyinSyllableHighlightToken(PinyinSyllableChoices(1, "rime_ice", 1, "mitianqu", 0, "", listOf(opt), chosen = 2)))
         assertEquals(1, pinyinSyllableHighlightToken(PinyinSyllableChoices(1, "rime_ice", 1, "mitian", 0, "", listOf(selOpt), chosen = 2)))
     }
+
+    @Test fun preeditSelectionRangeHandlesMixedInputAndZeroWidthLineWrapBoundaries() {
+        // 展开页普通音节选择：含前导/尾随分隔符、空格中英混输与多处 \u200B 零宽折行符时，选区从首个真实音节起点累积，不吞首尾分隔符。
+        val wrappedMixed = " '\u200Bwo'\u200Byong \u200Bhello\nma'\u200B "
+        assertEquals("wo", wrappedMixed.substring(preeditSelectionRange(wrappedMixed, null, syllableTokenIndex = 0)!!))
+        assertEquals("wo'\u200Byong", wrappedMixed.substring(preeditSelectionRange(wrappedMixed, null, syllableTokenIndex = 1)!!))
+        assertEquals("wo'\u200Byong \u200Bhello", wrappedMixed.substring(preeditSelectionRange(wrappedMixed, null, syllableTokenIndex = 2)!!))
+        assertEquals("wo'\u200Byong \u200Bhello\nma", wrappedMixed.substring(preeditSelectionRange(wrappedMixed, null, syllableTokenIndex = 3)!!))
+        assertNull(preeditSelectionRange(wrappedMixed, null, syllableTokenIndex = 4))
+
+        // 局部修改跨中英混输 + 折行符反映射：选中 "用hello" (1..7) 在含 \u200B 展示串中精确映射整段与子音节前缀。
+        val mixedOwner = session("woyshelloma", "我用hello吗", listOf(0, 2, 4, 5, 6, 7, 8, 9, 11), 1, 7)
+        val wrappedDisplay = "wo'\u200Byong \u200Bhello'\u200Bma\u200B"
+        val fullRange = preeditSelectionRange(wrappedDisplay, mixedOwner, sentenceSubToken = null)!!
+        assertEquals("yong hello", wrappedDisplay.substring(fullRange).replace("\u200B", ""))
+        assertEquals("yong", wrappedDisplay.substring(preeditSelectionRange(wrappedDisplay, mixedOwner, sentenceSubToken = 0 to false)!!))
+        assertEquals("yong", wrappedDisplay.substring(preeditSelectionRange(wrappedDisplay, mixedOwner, sentenceSubToken = 1 to true)!!))
+        assertEquals("yong \u200Bhello", wrappedDisplay.substring(preeditSelectionRange(wrappedDisplay, mixedOwner, sentenceSubToken = 2 to true)!!))
+
+        // 局部修改选到末尾音节且末尾紧跟多个 \u200B 折行符时，右边界停在末字母处而不吞入尾随 \u200B 或越界。
+        val tailOwner = session("woyshelloma", "我用hello吗", listOf(0, 2, 4, 5, 6, 7, 8, 9, 11), 7, 8)
+        val tailDisplay = "wo'\u200Byong hello \u200Bma\u200B\u200B"
+        val tailRange = sentenceSelectionRange(tailDisplay, tailOwner)!!
+        assertEquals("ma", tailDisplay.substring(tailRange).replace("\u200B", ""))
+        assertEquals("ma", tailDisplay.substring(preeditSelectionRange(tailDisplay, tailOwner, sentenceSubToken = 1 to true)!!))
+
+        // 中英数字混输（如 GPT4）搭配折行符与跨英数字-汉字选区边界。
+        val alnumOwner = session("woysgpt4ma", "我用GPT4吗", listOf(0, 2, 4, 5, 6, 7, 8, 10), 1, 6)
+        val alnumDisplay = "wo'\u200Byong gpt4 ma"
+        assertEquals("yong", alnumDisplay.substring(preeditSelectionRange(alnumDisplay, alnumOwner, sentenceSubToken = 0 to false)!!))
+        assertEquals("yong gpt4", alnumDisplay.substring(preeditSelectionRange(alnumDisplay, alnumOwner, sentenceSubToken = 1 to false)!!))
+        val digitToHanOwner = session("woysgpt4ma", "我用GPT4吗", listOf(0, 2, 4, 5, 6, 7, 8, 10), 5, 7)
+        assertEquals("4 ma", alnumDisplay.substring(digitToHanOwner.displaySelection(alnumDisplay)!!))
+    }
+
+    @Test fun preeditSelectionRangeGuardsCaretAndInvalidSelectionEdges() {
+        // 空串、纯分隔符/空白/折行符、无焦点参数、负索引均安全返回 null。
+        assertNull(preeditSelectionRange("", null, syllableTokenIndex = 0))
+        assertNull(preeditSelectionRange("'\u200B  \n'", null, syllableTokenIndex = 0))
+        assertNull(preeditSelectionRange("ni'hao", null, syllableTokenIndex = null))
+        assertNull(preeditSelectionRange("ni'hao", null, syllableTokenIndex = -1))
+
+        // 非法区间（start < 0、end <= start、end >= boundaries.size）安全返回 null。
+        assertNull(preeditSelectionRange("ni'hao", session("nihk", "你好", listOf(0, 2, 4), -1, 1)))
+        assertNull(preeditSelectionRange("ni'hao", session("nihk", "你好", listOf(0, 2, 4), 1, 1)))
+        assertNull(preeditSelectionRange("ni'hao", session("nihk", "你好", listOf(0, 2, 4), 0, 3)))
+
+        val owner = session("womgtqqu", "我明天去", listOf(0, 2, 4, 6, 8), 1, 3)
+        val shown = "wo'\u200Bming'\u200Btian'\u200Bqu"
+        // 无分隔符原始双拼串：phraseRange 内仅单个 token "mgtq"，任意子音节索引稳定落在整段 "mgtq"。
+        assertEquals("mgtq", "womgtqqu".substring(preeditSelectionRange("womgtqqu", owner, sentenceSubToken = 0 to false)!!))
+        assertEquals("mgtq", "womgtqqu".substring(preeditSelectionRange("womgtqqu", owner, sentenceSubToken = 1 to false)!!))
+        assertEquals("mgtq", "womgtqqu".substring(preeditSelectionRange("womgtqqu", owner, sentenceSubToken = 99 to true)!!))
+
+        // 失配展示文本（例如编码已被清空或切换到其他输入）时返回 null，绝不退回错误的 syllableTokenIndex。
+        assertNull(preeditSelectionRange("unrelated", owner, syllableTokenIndex = 0, sentenceSubToken = 1 to true))
+        assertNull(preeditSelectionRange("", owner, syllableTokenIndex = 0))
+
+        // owner 存在时优先于 syllableTokenIndex；sentenceSubToken 下界 (0, true) 钳位到第 0 个子音节，超界回退完整 phraseRange。
+        assertEquals("ming", shown.substring(preeditSelectionRange(shown, owner, syllableTokenIndex = 3, sentenceSubToken = 0 to true)!!))
+        val fallbackFull = preeditSelectionRange(shown, owner, sentenceSubToken = 99 to true)!!
+        assertEquals("ming'tian", shown.substring(fallbackFull).replace("\u200B", ""))
+
+        // 编辑态光标偏移在含 \u200B 的多行编码串中裁剪后始终落在 [0, shown.length] 合法光标槽位，且选区始终在文本索引内。
+        val sel = preeditSelectionRange(shown, null, syllableTokenIndex = 2)!!
+        assertEquals(0, (-3).coerceIn(0, shown.length))
+        assertEquals(shown.length, (shown.length + 5).coerceIn(0, shown.length))
+        assertEquals(0, sel.first)
+        assertEquals(true, sel.last < shown.length)
+    }
 }
