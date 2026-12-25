@@ -596,7 +596,7 @@ WS 连接失败	WS connection failed
 正在加载输入法引擎...	Loading input engine...
 初始化失败	Initialization failed
 非官方安装包	Unofficial installer
-这个 CJIME 不是作者签名发布的，可能被人改过。输入法能看到你打的每个字，请卸载后从官方下载页重新安装。	This CJIME wasn't signed and released by the author and may have been modified. A keyboard can see everything you type, so please uninstall it and reinstall from the official download page.
+这个 CJ输入法 不是作者签名发布的，可能被人改过。输入法能看到你打的每个字，请卸载后从官方下载页重新安装。	This CJIME wasn't signed and released by the author and may have been modified. A keyboard can see everything you type, so please uninstall it and reinstall from the official download page.
 去下载	Download
 知道了	Got it
 语音会话尚未启动	Voice session not started
@@ -697,7 +697,7 @@ candidate_transform(T9) 连续失败 {0} 次，禁用当前实例的变换；重
 逗号	=
 句号	=
 问号	=
-CJIME 不是官方安装包，可能被人改过，请从官方下载页重装	This CJIME isn't an official build and may have been modified. Please reinstall from the official download page
+CJ输入法 不是官方安装包，可能被人改过，请从官方下载页重装	This CJIME isn't an official build and may have been modified. Please reinstall from the official download page
 正在加载键盘配置...	Loading keyboard settings...
 正在准备词库，首次使用需要稍候...	Preparing the dictionary; the first time takes a moment...
 输入会话未就绪	Input session not ready
@@ -727,7 +727,7 @@ Clipboard sync plugin {0} 未声明同步协议，拒绝启动	=
 组合	Combined
 无法保存设置	Can't save the setting
 备份文件过大	Backup file is too large
-所选文件不是 CJIME 备份	The selected file isn't a CJIME backup
+所选文件不是 CJ输入法 备份	The selected file isn't a CJIME backup
 写入设置失败	Failed to write settings
 无法创建恢复目录	Can't create the restore folder
 无法清理旧词库文件: {0}	Can't clean up old dictionary files: {0}
@@ -1078,7 +1078,7 @@ AI 模型	AI models
 仅配置文件	Config files only
 完整备份	Full backup
 分享文件	Share file
-CJIME配置-{0}.zip	=
+CJ输入法配置-{0}.zip	=
 词库超过 25 万条，请拆分后导入	Dictionary has more than 250,000 entries; please split it before importing
 词库词条结构损坏	Dictionary entry structure is damaged
 词库没有可用词条	Dictionary has no usable entries
@@ -1167,7 +1167,7 @@ zhuan 也出“装”，zhuang 也出“专”	zhuan also gives “装”, zhuan
 文件校验失败(sha256 不匹配)，文件可能不完整	File check failed (sha256 mismatch); the file may be incomplete
 压缩包不存在，请先下载	Archive doesn't exist; download it first
 {0}(已被 {1} 使用)	{0} (used by {1})
-CJIME 内置目录(远程索引暂不可用)	CJIME built-in catalog (remote index unavailable)
+CJ输入法 内置目录(远程索引暂不可用)	CJIME built-in catalog (remote index unavailable)
 当前语音后端尚未声明{0}支持，请使用本地多语言模型	The current voice backend doesn't declare {0} support yet; please use the local multilingual model
 所选{0}语音模型尚未完整下载，请在模型管理中下载	The selected {0} voice model isn't fully downloaded; download it in model management
 当前方案未标注语言，请在「已安装的方案」里给它选语言	The current scheme has no language set; choose its language in “Installed schemes”
@@ -1386,7 +1386,7 @@ CJIME字幕	=
 下载 SenseVoice（228 MB）	Download SenseVoice (228 MB)
 打电话、微信视频时也想看字幕？开启后通话中会自动在屏幕底部显示	Want captions during phone and WeChat video calls too? Once on, they appear at the bottom of the screen during calls
 去开启通话字幕	Turn on call captions
-以后要用，可以在系统设置 → 无障碍里打开“CJIME 通话字幕”	To use it later, turn on “CJIME call captions” in System settings → Accessibility
+以后要用，可以在系统设置 → 无障碍里打开“CJ输入法 通话字幕”	To use it later, turn on “CJIME call captions” in System settings → Accessibility
 还没有声纹模型，暂时分不出是谁在说	No voiceprint model yet, so speakers can't be told apart
 下载声纹模型（27 MB）	Download the voiceprint model (27 MB)
 已开始新的一段，刚才的字幕已保存	Started a new section; the previous captions are saved
@@ -1449,7 +1449,6 @@ M月d日 HH:mm	=
 自己写（可以用手写键盘）	Type your own (handwriting keyboard works too)
 紧急求助	Emergency help
 拨打120	Call 120
-Xime(CJIME 基于它开发)	Xime (CJIME is built on it)
 关于	About
 基于CyIME制作，由onlyjco维护。拼音、九键、双拼、五笔、仓颉、注音、英文都能打；词库、手写、语音和实时字幕都在手机上运行，不联网也能全部使用。以 GNU GPLv3 开源，许可见下方。	Based on CyIME, maintained by onlyjco. Type pinyin, 9-key, Shuangpin, Wubi, Cangjie, Zhuyin and English; dictionaries, handwriting, voice and live captions all run on the phone and work fully offline. Open source under GNU GPLv3; licenses below.
 版本 {0} ({1})	Version {0} ({1})
@@ -1471,7 +1470,7 @@ CJIME 源代码	CJIME source code
 设备型号	Device model
 CJIME隐私策略	CJIME privacy policy
 数据收集	Data collection
-CJIME 默认使用本地输入与识别。主动启用在线语音或其他联网服务时，相应音频或文本会发送给您选择的服务商。手写贡献和贡献滑行轨迹须同意 CC0 1.0 才能向魔搭上传。手写包含题目、笔迹、时间、识别结果（如有）、机型、版本及随机编号。滑行只在「贡献滑行轨迹」页开启贡献时发送题目、布局、轨迹及随机编号，平时打字不记录。贡献样本可公开使用。在「贡献词库」页分享或上传时，只有列表里勾选的词、拼音和次数，用于改进 CJIME 词库。平时手写和打字的原文不会上传。	CJIME uses on-device input and recognition by default. When you turn on online voice or other network services, the related audio or text is sent to the provider you choose. Handwriting and glide-path contributions require agreeing to CC0 1.0 before uploading to ModelScope. Handwriting includes prompts, strokes, timing, recognition results (if any), device model, version and a random ID. Glide data is only sent when contribution is turned on in “Contribute glide paths”, with prompts, layout, paths and a random ID; everyday typing isn't recorded. Contributed samples may be used publicly. When sharing or uploading from “Contribute dictionary”, only the ticked words, pinyin and counts in the list are sent, to improve CJIME's dictionary. What you normally handwrite and type is never uploaded.
+CJ输入法 默认使用本地输入与识别。主动启用在线语音或其他联网服务时，相应音频或文本会发送给您选择的服务商。手写贡献和贡献滑行轨迹须同意 CC0 1.0 才能向魔搭上传。手写包含题目、笔迹、时间、识别结果（如有）、机型、版本及随机编号。滑行只在「贡献滑行轨迹」页开启贡献时发送题目、布局、轨迹及随机编号，平时打字不记录。贡献样本可公开使用。在「贡献词库」页分享或上传时，只有列表里勾选的词、拼音和次数，用于改进 CJ输入法 词库。平时手写和打字的原文不会上传。	CJIME uses on-device input and recognition by default. When you turn on online voice or other network services, the related audio or text is sent to the provider you choose. Handwriting and glide-path contributions require agreeing to CC0 1.0 before uploading to ModelScope. Handwriting includes prompts, strokes, timing, recognition results (if any), device model, version and a random ID. Glide data is only sent when contribution is turned on in “Contribute glide paths”, with prompts, layout, paths and a random ID; everyday typing isn't recorded. Contributed samples may be used publicly. When sharing or uploading from “Contribute dictionary”, only the ticked words, pinyin and counts in the list are sent, to improve CJIME's dictionary. What you normally handwrite and type is never uploaded.
 本地存储	Local storage
 CJIME 默认在本地存储设置、词库和剪贴板历史。主动启用剪贴板同步插件时，剪贴板内容会按插件配置传输；备份只导出到您选择的本地文件。您可以随时清除本地数据。	CJIME stores settings, dictionaries and clipboard history locally by default. When you turn on a clipboard sync plugin, clipboard content is transferred as that plugin is configured; backups are only exported to local files you choose. You can clear local data at any time.
 网络权限	Network permission
@@ -1483,19 +1482,18 @@ CJIME 默认在本地存储设置、词库和剪贴板历史。主动启用剪�
 开源	Open source
 CJIME是开源软件，源代码公开可审计。您可以在 GitHub 上查看完整源代码。	CJIME is open-source software; its source code is public and auditable. You can view the full source code on GitHub.
 更新日期：2026年9月23日	Last updated: September 23, 2026
-CJIME(由 onlyjco 维护开发)	CJIME (maintained and developed by onlyjco)
-CyIME(CJIME 基于它开发)	CyIME (CJIME is based on it)
+CJ输入法(由 onlyjco 维护开发)	CJIME (maintained and developed by onlyjco)
+CyIME(CJ输入法 基于它开发)	CyIME (CJIME is based on it)
 检查更新	Check for updates
-请允许 CJIME 安装应用，回来后再点一次「检查更新」	Please allow CJIME to install apps, then come back and tap “Check for updates” again
+请允许 CJ输入法 安装应用，回来后再点一次「检查更新」	Please allow CJIME to install apps, then come back and tap “Check for updates” again
 自动检查更新	Check for updates automatically
 用移动数据下载？	Download on mobile data?
 现在用的是移动数据，{0} {1} 安装包约 {2}。	You're on mobile data; the {0} {1} installer is about {2}.
 等 Wi-Fi	Wait for Wi-Fi
-CJIME {0} 可以更新	CJIME {0} is available
+CJ输入法 {0} 可以更新	CJIME {0} is available
 现在是 {0}，点这里到「关于」下载安装	You have {0}. Tap here to download and install it from “About”
 不再提示这一版	Don't remind me about this version
 完整版	Full
-轻量版	Light
 现在是 {0}，点一下查最新正式版	You have {0}. Tap to check for the latest release
 正在检查…	Checking…
 还没有正式版	No release yet
@@ -1529,7 +1527,7 @@ CJIME {0} 可以更新	CJIME {0} is available
 包含剪贴板历史	Include clipboard history
 没固定的剪贴板记录也备份	Also back up unpinned clipboard records
 操作	Actions
-CJIME备份-{0}.zip	=
+CJ输入法备份-{0}.zip	=
 导出备份	Export backup
 备份已导出	Backup exported
 (含个人词库与学习数据)	 (with personal dictionary and learning data)
@@ -1555,7 +1553,7 @@ CJIME备份-{0}.zip	=
 搜狗、QQ 输入法导出的「词 拼音」文本一般可以直接导入。	“word pinyin” text exported from Sogou or QQ input usually imports directly.
 你好 ni hao\nnihao 你好\n'shang'hai 上海\n计算机\tji suan ji\t100\nTeam Spirit	=
 Rime 词典(.dict.yaml)	Rime dictionary (.dict.yaml)
-CJIME 自己的格式，拼音按字用空格隔开：	CJIME's own format, with pinyin separated by spaces per character:
+CJ输入法 自己的格式，拼音按字用空格隔开：	CJIME's own format, with pinyin separated by spaces per character:
 {"format": "cyime.dictionary.v1", "name": "我的词库",\n "language": "zh", "scheme": "pinyin",\n	=
  "language": "zh", "scheme": "pinyin",\n "entries": [{"word": "你好", "code": "ni hao"}]}	=
  "entries": [{"word": "你好", "code": "ni hao"}]}	=
@@ -1971,7 +1969,6 @@ Ctrl + .：切换中英文标点(英文模式固定半角)。\nCtrl + 回车：�
 「智能联想」关着，没有联想词	“Smart prediction” is off, so there are no predictions
 自动避开输入区域	Avoid the input area automatically
 靠边停靠	Dock to edges
-底部候选	Bottom candidates
 游戏	Games
 游戏直通	Game pass-through
 按应用直通	Per-app pass-through
@@ -2147,8 +2144,8 @@ Ctrl(左下角 !@# 键)	Ctrl (the !@# key at bottom left)
 调整尺寸	Resize
 编辑排列	Edit order
 显示键盘	Show keyboard
-选择 CJIME	Select CJIME
-启用 CJIME	Enable CJIME
+选择 CJ输入法	Select CJIME
+启用 CJ输入法	Enable CJIME
 打「加号」「问号」「括号」这类符号名时，在词后面多出对应的符号(+、？、（）)，词本身的位置不变。	When you type symbol names like “加号” “问号” “括号”, the matching symbol (+, ？, （）) is added after the word, without moving the word itself.
 加号	=
 打 xita、pi、alpha 这类字母名时，第 3 个候选给出希腊字母(θ、π、α)，前两个词不变。	When you type letter names like xita, pi, alpha, the 3rd candidate gives the Greek letter (θ, π, α); the first two words stay.
@@ -2575,7 +2572,7 @@ CPU 未测	CPU not tested
 入口：键盘工具栏 › {0}	Entry: keyboard toolbar › {0}
 入口：键盘菜单 › {0}	Entry: keyboard menu › {0}
 入口：键盘菜单 › 排列，把「{0}」拖进工具栏或菜单	Entry: keyboard menu › Order; drag “{0}” into the toolbar or menu
-需要 CJIME {0} 或更高版本	Needs CJIME {0} or later
+需要 CJ输入法 {0} 或更高版本	Needs CJIME {0} or later
 装好后键盘菜单里有「字幕」，设置在这个插件的那一页。不用联网。	Once installed, “Captions” is in the keyboard menu, with settings on this plugin's page. No internet needed.
 装好后日语出现在键盘的语言切换里。	Once installed, Japanese appears in the keyboard's language switching.
 要下载日语词库和转换引擎（约 {0}）。	Downloads the Japanese dictionary and conversion engine (about {0}).
@@ -2799,7 +2796,7 @@ CommentDisplayCard - 显示注释	=
 主题与外观	Theme & appearance
 其他设置	Other settings
 配置选择	Setup choices
-关于 CJIME	About CJIME
+关于 CJ输入法	About CJIME
 数字键盘左栏符号	Number pad left column symbols
 拖到候选选词的距离	Distance to drag onto candidates
 滑动触发距离	Swipe trigger distance
@@ -3111,7 +3108,7 @@ CPU 实测 	CPU benchmark
 设置向导	Setup wizard
 按顺序完成下面三项，即可开始输入。	Complete the three steps below in order to start typing.
 待启用	To enable
-在系统输入法列表中打开 CJIME，返回后会自动检查。	Turn on CJIME in the system keyboard list; it's checked automatically when you come back.
+在系统输入法列表中打开 CJ输入法，返回后会自动检查。	Turn on CJIME in the system keyboard list; it's checked automatically when you come back.
 去系统设置启用	Enable in system settings
 准备输入方案	Prepare input schemes
 准备中	Preparing
@@ -3121,17 +3118,17 @@ CPU 实测 	CPU benchmark
 重试准备	Retry preparation
 用全拼、双拼还是五笔，26 键、14 键还是九键，完成后下一页会问你。	Full pinyin, Shuangpin or Wubi, QWERTY, 14-key or 9-key: the next page asks once this is done.
 选择其他方案(可选)	Choose other schemes (optional)
-切换到 CJIME	Switch to CJIME
+切换到 CJ输入法	Switch to CJIME
 已切换	Switched
 待切换	To switch
-启用并准备完成后，在输入法选择器中选中 CJIME。	Once enabled and prepared, choose CJIME in the keyboard picker.
-去系统设置选择 CJIME	Choose CJIME in system settings
+启用并准备完成后，在输入法选择器中选中 CJ输入法。	Once enabled and prepared, choose CJIME in the keyboard picker.
+去系统设置选择 CJ输入法	Choose CJIME in system settings
 仍用输入法选择框	Use the keyboard picker anyway
 ✓ 设置成功，可以开始输入了	✓ All set; you can start typing
 开始使用	Get started
 完成三项后即可开始使用	Start once all three steps are done
-vivo / iQOO(OriginOS)的输入法选择框可能是空的。请点下面按钮打开系统输入法设置，在「默认输入法」(或「当前输入法」)里选 CJIME；如果打开的页面里没有，就进	On vivo / iQOO (OriginOS) the keyboard picker may be empty. Tap the button below to open the system keyboard settings and choose CJIME under “Default keyboard” (or “Current keyboard”); if it's not on that page, go to
-在「默认输入法」(或「当前输入法」)里选 CJIME；如果打开的页面里没有，就进「设置 → 系统管理(或更多设置)→ 语言与输入法 → 默认输入法」，也可以在设置顶部搜索「默认输入法」。	choose CJIME under “Default keyboard” (or “Current keyboard”); if it's not on that page, go to “Settings → System management (or More settings) → Languages & input → Default keyboard”, or search “Default keyboard” at the top of settings.
+vivo / iQOO(OriginOS)的输入法选择框可能是空的。请点下面按钮打开系统输入法设置，在「默认输入法」(或「当前输入法」)里选 CJ输入法；如果打开的页面里没有，就进	On vivo / iQOO (OriginOS) the keyboard picker may be empty. Tap the button below to open the system keyboard settings and choose CJIME under “Default keyboard” (or “Current keyboard”); if it's not on that page, go to
+在「默认输入法」(或「当前输入法」)里选 CJ输入法；如果打开的页面里没有，就进「设置 → 系统管理(或更多设置)→ 语言与输入法 → 默认输入法」，也可以在设置顶部搜索「默认输入法」。	choose CJIME under “Default keyboard” (or “Current keyboard”); if it's not on that page, go to “Settings → System management (or More settings) → Languages & input → Default keyboard”, or search “Default keyboard” at the top of settings.
 「设置 → 系统管理(或更多设置)→ 语言与输入法 → 默认输入法」，也可以在设置顶部搜索「默认输入法」。	“Settings → System management (or More settings) → Languages & input → Default keyboard”, or search “Default keyboard” at the top of settings.
 加一格	Add a slot
 第 {0} 格	Slot {0}
@@ -3294,7 +3291,7 @@ API 密钥	API key
 下载更新失败：{0}	Update download failed: {0}
 从 {0} 下载失败：{1}	Download from {0} failed: {1}
 下载的安装包打不开，请重新下载	The downloaded installer can't be opened; please download again
-下载的文件不是 CJIME 安装包	The downloaded file isn't a CJIME installer
+下载的文件不是 CJ输入法 安装包	The downloaded file isn't a CJIME installer
 下载的安装包不比现在装的新，不用更新	The downloaded installer isn't newer than the installed one; no update needed
 安装包的签名和现在装的不一样，不能覆盖安装	The installer's signature differs from the installed app, so it can't install over it
 找不到系统安装程序	System installer not found
@@ -3317,7 +3314,7 @@ GitHub 暂时限制了查询次数，过一会儿再试	GitHub is temporarily li
 ，跳过 {0} 行（单字或没有拼音）	, {0} lines skipped (single characters or no pinyin)
 已导入「{0}」{1} 个词{2}，点「应用更改」后生效	Imported “{0}” with {1} words{2}; tap “Apply changes” to use it
 已导入「{0}」{1} 个词{2}，其中 {3} 个笔画编码的词只给笔画输入用，点「应用更改」后生效	Imported “{0}” with {1} words{2}; {3} of them have stroke codes and are for stroke input only. Tap “Apply changes” to use it
-CJIME 日志 - {0}	CJIME log - {0}
+CJ输入法 日志 - {0}	CJIME log - {0}
 分享失败: {0}	Sharing failed: {0}
 已安装，立即生效	Installed; takes effect immediately
 模型下载完成	Model downloaded
@@ -3398,7 +3395,7 @@ sha256 校验不通过，文件可能不完整，请重新下载	sha256 check fa
 按键耗时	Key latency
 慢键耗时 (P95)	Slow-key latency (P95)
 {0}，{1} +{2}。实际耗时随词库内容变化。	{0}, {1} +{2}. Actual latency varies with dictionary content.
-CJIME 词库	CJIME dictionary
+CJ输入法 词库	CJIME dictionary
 手机版、电脑版都能直接导入	Imports directly on both the phone and PC versions
 每行 词、拼音、次数，Tab 隔开，UTF-8	One word, pinyin and count per line, tab-separated, UTF-8
 Rime 词典	Rime dictionary
@@ -3412,7 +3409,7 @@ QQ 输入法 › 词库 › 导入	QQ input › Dictionary › Import
 百度手机版	Baidu (mobile)
 百度输入法手机版 › 词库 › 导入	Baidu input for mobile › Dictionary › Import
 Gboard › 词典 › 个人词典 › 导入	Gboard › Dictionary › Personal dictionary › Import
-\# CJIME 导出的词库\n---\nname: cyime_export\nversion: "1"\nsort: by_weight\n...\n	=
+\# CJ输入法 导出的词库\n---\nname: cyime_export\nversion: "1"\nsort: by_weight\n...\n	=
 词库文件不见了，请重新导入	The dictionary file is missing; import it again
 微软拼音词库超过 32 MB，请拆分后导入	The Microsoft Pinyin dictionary is larger than 32 MB; split it before importing
 {0}{1}\nschema:\n  schema_id: {2}\n  name: 双拼停顿纠错索引\n  version: '1'\ntranslator:\n  dictionary: rime_ice\n  prism: {3}\n  enable_user_dict: false\n  enable_correction: true\n	=
@@ -3862,7 +3859,7 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 正在编辑「{0}」这一套。	Editing the “{0}” set.
 每写一笔就识别，不用等停顿	Recognize after every stroke without waiting for a pause
 每次停顿时再认一遍	Re-check at every pause
-每次的字幕自动存到“下载/CJIME字幕”	Save each session's captions to “Download/CJIME字幕”
+每次的字幕自动存到“下载/CJ输入法字幕”	Save each session's captions to “Download/CJ输入法字幕”
 每行「词⇥拼音⇥权重」。	One “word⇥pinyin⇥weight” per line.
 每行一个词，词和拼音用空格、Tab 或逗号隔开。各输入法导出的文本一般可以直接导入。	One word per line, word and Pinyin separated by a space, tab or comma. Text exported from other keyboards usually works as is.
 每行一条：错词 空格 正词。	One per line: wrong word, space, correct word.
@@ -3990,3 +3987,37 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 控制编码是否显示、显示位置、形态切换及悬浮位置锁定	Controls whether the code is shown, its position, style, and floating lock
 打字时输入框与候选栏均隐藏编码，展开更多候选时显示编码并支持点按修改读音。	Hides the code in both the text field and candidate bar while typing; shows it when expanding more candidates so you can tap to edit syllables.
 已关闭编码预览，打字时输入框与候选栏均仅显示候选词。	Code preview is off; only candidates are shown in the text field and candidate bar while typing.
+语音引擎	Speech engine
+离线语音输入和字幕识别用的底层引擎（sherpa-onnx），下载离线语音模型时按需配齐。	Underlying engine (sherpa-onnx) for offline voice input and live captions; downloaded automatically when needed with offline voice models.
+手写生僻字	Rare handwriting templates
+手写时识别常用字表之外生僻字所需的笔顺模板，下载手写模型时按需配齐。	Stroke templates for recognizing rare characters beyond the common character set; downloaded automatically when needed with the handwriting model.
+西班牙语键盘的单词补全，约 4 万个常用词。不打重音也能补全：cancion -> canción、ano -> año。	Word completion for the Spanish keyboard, about 40,000 common words. Works without accents: cancion -> canción, ano -> año.
+越南语键盘的音节补全，约 6 千个常用音节。不打声调也能补全：nguoi -> người、duoc -> được。	Syllable completion for the Vietnamese keyboard, about 6,000 common syllables. Works without tone marks: nguoi -> người, duoc -> được.
+整句模型(完整，198 MB)	Sentence model (full, 198 MB)
+九键、14 键、26 键、双拼通用：完整词组模型配 6 层树注意力重排（详情页另可选 8 层增强版），长句首选显著提升。	Shared across 9-key, 14-key, 26-key and Shuangpin: full phrase model with 6-layer tree-attention reranking (8-layer enhanced variant available on the details page) for much better long-sentence top picks.
+整句模型(精简，49 MB)	Sentence model (compact, 49 MB)
+不到旧精简版一半体积，配 6 层树注意力重排，准确率反超旧 200 MB 版。几档选一。CJ输入法 自行训练。	Less than half the size of the previous compact build, with 6-layer tree-attention reranking and higher accuracy than the old 200 MB model. Pick one tier. Trained by CJIME.
+整句模型(小，24 MB)	Sentence model (small, 24 MB)
+强烈推荐：仅 24 MB，含词组模型与 4 层树注意力重排，逐键一样快，长句比旧 200 MB 版更准。几档选一。CJ输入法 自行训练。	Recommended: only 24 MB with phrase model and 4-layer tree-attention reranking; just as fast per key and more accurate on long sentences than the old 200 MB model. Pick one tier. Trained by CJIME.
+X-ASR 中英整句定稿	X-ASR Chinese-English full-sentence finalization
+推荐中文用户下载：离线自带标点，说完自动整句定稿，准确率接近在线豆包。	Recommended for Chinese voice input: offline automatic punctuation and whole-sentence finalization with accuracy close to cloud ASR.
+FireRedASR2 方言增强	FireRedASR2 dialect enhanced
+支持普通话、英文及 20 多种中文方言，停顿后出字；约 740 MB，建议大内存设备按需下载。	Supports Mandarin, English and over 20 Chinese dialects, outputting text after pauses; about 740 MB, recommended for high-memory devices.
+展开候选时显示编码	Show code when candidates are expanded
+编码外观样式	Code appearance & style
+随当前所选形态联动，自定义对齐、尺寸、字体、配色与背景图	Follows the selected code style; customize alignment, size, font, colors and background image
+编码外观样式与字重	Code appearance & font weight
+显示编码预览	Show code preview
+编码显示区	Code display bar
+候选显示	Candidate display
+候选栏排布与显示	Candidate bar layout & display
+候选栏与工具栏	Candidate bar & toolbar
+主键盘按键区	Main keyboard keys
+底部留白与快捷栏	Bottom space & quick bar
+通用与系统	General & system
+备份与配置包	Backups & config packs
+无痕与词频学习	Incognito & word learning
+英文词库	English vocabulary
+功能亮点	Feature highlights
+赞助支持	Support & sponsor
+打字月报	Monthly typing report
