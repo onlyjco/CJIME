@@ -4079,6 +4079,14 @@ private const val CANDIDATE_SLIDE_MS = 120
  * 并把选中底色挪到手指指着的候选上（与平时选中候选同一样式，任何时候只亮一个）；换候选时底色滑过去（120ms）。
  * 只在绘制时读取拖动状态，不让候选栏重组。
  */
+/**
+ * 判定按键或侧栏单元格是否属于深色底：不透明或高不透明度（alpha >= 0.5f）直接按背景亮度判断；
+ * 透明键帽或低不透明度玻璃键帽（alpha < 0.5f，如 Color.Transparent 的 luminance 恒为 0）改由文字亮度反推，
+ * 避免浅色透明皮肤误套深色高亮底框。
+ */
+internal fun isDarkKeyBackground(keyBackground: Color, textColor: Color): Boolean =
+    if (keyBackground.alpha < 0.5f) textColor.luminance() > 0.5f else keyBackground.luminance() < 0.5f
+
 /** 候选栏选中底框色：浅色用强调色 20%，深色提亮为灰白色半透明以对齐浅色模式的明暗层次，并避开黑光晕触发阈值。 */
 internal fun candidateHighlightFill(accent: Color, isDarkTheme: Boolean): Color =
     if (isDarkTheme) androidx.compose.ui.graphics.lerp(accent, Color.White, 0.45f).copy(alpha = 0.28f)

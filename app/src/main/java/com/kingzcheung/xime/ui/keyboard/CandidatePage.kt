@@ -1124,7 +1124,7 @@ private fun CandidateRailSymbolKey(
     ) {
         // 读音整列共用统一字号（按最宽项计算）；锁定返回项与普通选中项统一铺满整格宽，避免包字小胶囊随音节长短忽宽忽窄。
         val isLockedStyle = isSelected && usePillHighlight
-        val isDarkBg = if (keyBg.alpha < 0.5f) textColor.luminance() > 0.5f else keyBg.luminance() < 0.5f
+        val isDarkBg = isDarkKeyBackground(keyBg, textColor)
         val cellFill = if (isLockedStyle) candidateHighlightFill(pillColor, isDarkBg) else Color.Transparent
         BoxWithConstraints(
             modifier = if (isLockedStyle) Modifier.fillMaxSize().background(cellFill) else Modifier,
