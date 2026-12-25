@@ -420,6 +420,77 @@ class StudioKeyboardGeometryTest {
     }
 
     @Test
+    fun outlineCellsRespectFourteenAndCustomRow2GapScopes() {
+        val metrics = resolveStudioKeyBodyMetrics(
+            screenWidthDp = 390f,
+            totalHeightDp = 280f,
+            wideKeys = false,
+            seamless = false,
+        )
+        // 14 键默认：忽略全局 26 键 stretch，左侧保留 0.5 格（0.05），严格对齐时末尾 L 贴右边缘
+        val globalStretch = KeyCustomStyleConfig(
+            enabled = true,
+            row2LeftGapMode = KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW,
+            row2RightGapMode = KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW,
+        )
+        val fourteenStrict = buildStudioKeyboardOutlineCells(
+            form = KeyboardFormChip.FOURTEEN,
+            customStyle = globalStretch,
+            inputSettings = KeyboardInputPreferences(evenMergedKeys = false),
+            bodyMetrics = metrics,
+        )
+        val asStrict = fourteenStrict.first { it.keyId == "as" }
+        val lStrict = fourteenStrict.first { it.keyId == "l" }
+        assertEquals(0.05f, asStrict.xFraction, 0.001f)
+        assertEquals(0.20f, asStrict.widthFraction, 0.001f)
+        assertEquals(1.0f, lStrict.xFraction + lStrict.widthFraction, 0.001f)
+        assertEquals(0.15f, lStrict.widthFraction, 0.001f)
+
+        // 14 键开启均匀排布且无覆写时两侧对称留白；作用域覆写为左整排后 AS 从 0 起始
+        val fourteenEven = buildStudioKeyboardOutlineCells(
+            form = KeyboardFormChip.FOURTEEN,
+            customStyle = KeyCustomStyleConfig(enabled = false),
+            inputSettings = KeyboardInputPreferences(evenMergedKeys = true),
+            bodyMetrics = metrics,
+        )
+        val asEven = fourteenEven.first { it.keyId == "as" }
+        val lEven = fourteenEven.first { it.keyId == "l" }
+        assertEquals(0.05f, asEven.xFraction, 0.001f)
+        assertEquals(0.95f, lEven.xFraction + lEven.widthFraction, 0.001f)
+
+        val fourteenScoped = KeyCustomStyleConfig(
+            enabled = true,
+            scopedRow2Gaps = mapOf(
+                KeyCustomStyleConfig.SCOPE_FOURTEEN to com.kingzcheung.xime.settings.Row2GapOverride(
+                    left = KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW,
+                ),
+            ),
+        )
+        val asScoped = buildStudioKeyboardOutlineCells(
+            form = KeyboardFormChip.FOURTEEN,
+            customStyle = fourteenScoped,
+            inputSettings = KeyboardInputPreferences(evenMergedKeys = true),
+            bodyMetrics = metrics,
+        ).first { it.keyId == "as" }
+        assertEquals(0f, asScoped.xFraction, 0.001f)
+
+        // 自定义 26 键修改了中排单键宽度时，不再回退全局留白模式（对齐实盘 isStandardNineKeyRow1）
+        val customModified = globalStretch.copy(
+            geometry = mapOf(
+                "${KeyCustomStyleConfig.SCOPE_CUSTOM}:g" to com.kingzcheung.xime.settings.KeyGeometryOverride(widthScale = 1.1f),
+            ),
+        )
+        val customCells = buildStudioKeyboardOutlineCells(
+            form = KeyboardFormChip.CUSTOM,
+            customStyle = customModified,
+            inputSettings = KeyboardInputPreferences(),
+            bodyMetrics = metrics,
+        )
+        assertEquals(0.05f, customCells.first { it.keyId == "a" }.xFraction, 0.001f)
+        assertEquals(0.95f, customCells.first { it.keyId == "l" }.let { it.xFraction + it.widthFraction }, 0.001f)
+    }
+
+    @Test
     fun previewCandidateDefaultsMatchRealKeyboardNeutralPalette() {
         val blueScheme = com.kingzcheung.xime.ui.theme.KeyboardColorScheme(
             id = "test_blue",

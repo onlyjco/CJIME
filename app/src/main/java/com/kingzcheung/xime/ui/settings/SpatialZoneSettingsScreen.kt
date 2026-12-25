@@ -2313,8 +2313,46 @@ private fun PreviewKeyRowsForForm(
             com.kingzcheung.xime.settings.LetterSwipeBindings.load(context, english = false)
         } else emptyMap()
     }
-    val row2LeftGap = customStyle.effectiveRow2LeftGapMode()
-    val row2RightGap = customStyle.effectiveRow2RightGapMode()
+    val row2PreviewLayout = remember(form, customStyle, inputSettings.evenMergedKeys) {
+        when {
+            form == KeyboardFormChip.FOURTEEN -> {
+                val keys = listOf("AS", "DF", "GH", "JK", "L")
+                val row2Style = customStyle.withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN)
+                val spans = keys.map { k ->
+                    (com.kingzcheung.xime.ui.keyboard.letterKeySpan(k, true, inputSettings.evenMergedKeys) *
+                        row2Style.widthScaleFor(k.lowercase())).coerceAtLeast(0.45f)
+                }
+                resolveRow2PreviewLayout(
+                    keys = keys,
+                    rawSpans = spans,
+                    customStyle = customStyle,
+                    scope = KeyCustomStyleConfig.SCOPE_FOURTEEN,
+                    fallbackToGlobal = false,
+                    defaultExtendLastKeyToEdge = com.kingzcheung.xime.ui.keyboard.fourteenHomeRowLastKeyToEdge(
+                        true, keys, inputSettings.evenMergedKeys,
+                    ),
+                )
+            }
+            is26PreviewRows -> {
+                val ids = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
+                val scope = if (form == KeyboardFormChip.CUSTOM) KeyCustomStyleConfig.SCOPE_CUSTOM else null
+                val row2Style = customStyle.withGeometryScope(scope)
+                val spans = ids.map { row2Style.widthScaleFor(it).coerceAtLeast(0.45f) }
+                val fallbackGlobal = com.kingzcheung.xime.ui.keyboard.isStandardNineKeyRow1(
+                    row1 = ids,
+                    customWidths = ids.associateWith { row2Style.widthScaleFor(it) },
+                )
+                resolveRow2PreviewLayout(
+                    keys = ids,
+                    rawSpans = spans,
+                    customStyle = customStyle,
+                    scope = scope,
+                    fallbackToGlobal = fallbackGlobal,
+                )
+            }
+            else -> null
+        }
+    }
     val upAlign = when (customStyle.upCornerAlign) {
         KeyCustomStyleConfig.CORNER_ALIGN_START -> Alignment.TopStart
         KeyCustomStyleConfig.CORNER_ALIGN_CENTER -> Alignment.TopCenter
@@ -2410,11 +2448,12 @@ private fun PreviewKeyRowsForForm(
             }
         }
         rows.forEachIndexed { rowIdx, row ->
-            val isQwertyRow2 = is26PreviewRows && rowIdx == 1 && row.size == 9
+            val isRow2WithGap = (is26PreviewRows && rowIdx == 1 && row.size == 9) ||
+                (form == KeyboardFormChip.FOURTEEN && rowIdx == 1 && row.size == 5)
             val isAlphabeticRow3 = (is26PreviewRows || form == KeyboardFormChip.FOURTEEN) && rowIdx == 2
             Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(effectiveGap)) {
-                if (isQwertyRow2 && row2LeftGap == KeyCustomStyleConfig.ROW2_GAP_KEEP) {
-                    Spacer(Modifier.weight(0.5f))
+                if (isRow2WithGap && row2PreviewLayout != null && row2PreviewLayout.leftSpacerWeight > 0f) {
+                    Spacer(Modifier.weight(row2PreviewLayout.leftSpacerWeight))
                 }
                 if (isAlphabeticRow3) {
                     val shiftW = if (form == KeyboardFormChip.FOURTEEN) 1.3f else 1.4f
@@ -2449,19 +2488,20 @@ private fun PreviewKeyRowsForForm(
                     val perKeyImgAlpha = keyId?.let { customStyle.resolveKeyImageAlpha(it, isDark) } ?: 1f
                     val resolvedBg = perKeySkin?.first ?: if (customStyle.isTransparentKeysActive) Color.Transparent else colors.keyBg
                     val resolvedText = perKeySkin?.second ?: colors.keyText
-                    val baseColWeight = when {
-                        isQwertyRow2 && colIdx == 0 && row2LeftGap == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> 1.5f
-                        isQwertyRow2 && colIdx == row.lastIndex && row2RightGap == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> 1.5f
-                        else -> 1f
+                    val finalColWeight = when {
+                        isRow2WithGap && row2PreviewLayout != null -> row2PreviewLayout.keyWeights[colIdx]
+                        form == KeyboardFormChip.FOURTEEN && rowIdx == 2 ->
+                            com.kingzcheung.xime.ui.keyboard.letterKeySpan(ch, true, inputSettings.evenMergedKeys) *
+                                (keyId?.let { customStyle.widthScaleFor(it) } ?: 1f)
+                        else -> keyId?.let { customStyle.widthScaleFor(it) } ?: 1f
                     }
-                    val keyWeightScale = keyId?.let { customStyle.widthScaleFor(it) } ?: 1f
                     val studioSubColor = customStyle.paletteFor(isDark).keySubTextArgb?.let {
                         val c = Color(it)
                         c.copy(alpha = (c.alpha * inputSettings.cornerHintOpacity).coerceIn(0f, 1f))
                     }
                     Box(
                         modifier = Modifier
-                            .weight(baseColWeight * keyWeightScale)
+                            .weight(finalColWeight)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(effectiveCorner))
                             .background(resolvedBg)
@@ -2589,8 +2629,8 @@ private fun PreviewKeyRowsForForm(
                         }
                     }
                 }
-                if (isQwertyRow2 && row2RightGap == KeyCustomStyleConfig.ROW2_GAP_KEEP) {
-                    Spacer(Modifier.weight(0.5f))
+                if (isRow2WithGap && row2PreviewLayout != null && row2PreviewLayout.rightSpacerWeight > 0f) {
+                    Spacer(Modifier.weight(row2PreviewLayout.rightSpacerWeight))
                 }
             }
         }

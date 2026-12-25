@@ -16,12 +16,16 @@ import com.kingzcheung.xime.ui.keyboard.NineGridFrame
 import com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights
 import com.kingzcheung.xime.ui.keyboard.candidateBarHeightDp
 import com.kingzcheung.xime.ui.keyboard.candidateBarScale
+import com.kingzcheung.xime.ui.keyboard.fourteenHomeRowLastKeyToEdge
+import com.kingzcheung.xime.ui.keyboard.isStandardNineKeyRow1
 import com.kingzcheung.xime.ui.keyboard.keyboardGridMetrics
+import com.kingzcheung.xime.ui.keyboard.letterKeySpan
 import com.kingzcheung.xime.ui.keyboard.nominalQwertySpaceWeight
 import com.kingzcheung.xime.ui.keyboard.numberKeyboardWeights
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.resolveNineGridBottomRowWeights
 import com.kingzcheung.xime.ui.keyboard.resolveQwertyBottomRowWeights
+import com.kingzcheung.xime.ui.keyboard.resolveRow2GapLayout
 import com.kingzcheung.xime.ui.theme.KeyShapes
 import kotlin.math.roundToInt
 
@@ -546,6 +550,47 @@ private data class OutlineRowItem(
     val isSpacer: Boolean = false,
 )
 
+internal data class Row2PreviewLayout(
+    val leftSpacerWeight: Float,
+    val keyWeights: List<Float>,
+    val rightSpacerWeight: Float,
+)
+
+/**
+ * 统一计算预览中第二排左右留白与按键权重（对齐实盘 KeyboardLayout 的作用域、回退规则与 14 键默认 L 贴边逻辑）。
+ */
+internal fun resolveRow2PreviewLayout(
+    keys: List<String>,
+    rawSpans: List<Float>,
+    customStyle: KeyCustomStyleConfig,
+    scope: String?,
+    fallbackToGlobal: Boolean,
+    defaultExtendLastKeyToEdge: Boolean = false,
+    rawInsetWeight: Float = 0.5f,
+): Row2PreviewLayout {
+    val row2Style = customStyle.withGeometryScope(scope)
+    val gap = resolveRow2GapLayout(
+        leftMode = row2Style.effectiveRow2LeftGapMode(fallbackToGlobal),
+        rightMode = row2Style.effectiveRow2RightGapMode(fallbackToGlobal),
+        rawStartInsetDp = rawInsetWeight,
+        rawEndInsetDp = rawInsetWeight,
+        defaultExtendLastKeyToEdge = defaultExtendLastKeyToEdge,
+    )
+    val leftSpacer = if (gap.startInsetDp > 0f && !gap.extendFirstKeyToEdge) gap.startInsetDp else 0f
+    val rightSpacer = if (gap.endInsetDp > 0f && !gap.extendLastKeyToEdge) gap.endInsetDp else 0f
+    val innerTotal = (10f - leftSpacer - rightSpacer -
+        (if (gap.extendFirstKeyToEdge) gap.startInsetDp else 0f) -
+        (if (gap.extendLastKeyToEdge) gap.endInsetDp else 0f)).coerceAtLeast(1f)
+    val rawSum = rawSpans.sum().coerceAtLeast(0.01f)
+    val weights = keys.indices.map { idx ->
+        val inner = rawSpans[idx] / rawSum * innerTotal
+        inner +
+            (if (idx == 0 && gap.extendFirstKeyToEdge) gap.startInsetDp else 0f) +
+            (if (idx == keys.lastIndex && gap.extendLastKeyToEdge) gap.endInsetDp else 0f)
+    }
+    return Row2PreviewLayout(leftSpacer, weights, rightSpacer)
+}
+
 internal fun buildStudioKeyboardOutlineCells(
     form: KeyboardFormChip,
     customStyle: KeyCustomStyleConfig,
@@ -712,18 +757,36 @@ internal fun buildStudioKeyboardOutlineCells(
         }
     }
     if (isFourteen) {
+        val evenMerged = inputSettings.evenMergedKeys
         rows += r0W to listOf("QW", "ER", "TY", "UI", "OP").map { k ->
-            OutlineRowItem(k.lowercase(), k, customStyle.widthScaleFor(k.lowercase()))
+            OutlineRowItem(k.lowercase(), k, letterKeySpan(k, true, evenMerged) * customStyle.widthScaleFor(k.lowercase()))
         }
-        rows += r1W to listOf("AS", "DF", "GH", "JK", "L").map { k ->
-            OutlineRowItem(k.lowercase(), k, customStyle.widthScaleFor(k.lowercase()))
+        val row2Keys = listOf("AS", "DF", "GH", "JK", "L")
+        val row2Style = customStyle.withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN)
+        val row2Spans = row2Keys.map { k ->
+            (letterKeySpan(k, true, evenMerged) * row2Style.widthScaleFor(k.lowercase())).coerceAtLeast(0.45f)
+        }
+        val row2Layout = resolveRow2PreviewLayout(
+            keys = row2Keys,
+            rawSpans = row2Spans,
+            customStyle = customStyle,
+            scope = KeyCustomStyleConfig.SCOPE_FOURTEEN,
+            fallbackToGlobal = false,
+            defaultExtendLastKeyToEdge = fourteenHomeRowLastKeyToEdge(true, row2Keys, evenMerged),
+        )
+        rows += r1W to buildList {
+            if (row2Layout.leftSpacerWeight > 0f) add(OutlineRowItem("_gap_l", "", row2Layout.leftSpacerWeight, isSpacer = true))
+            row2Keys.forEachIndexed { idx, k ->
+                add(OutlineRowItem(k.lowercase(), k, row2Layout.keyWeights[idx]))
+            }
+            if (row2Layout.rightSpacerWeight > 0f) add(OutlineRowItem("_gap_r", "", row2Layout.rightSpacerWeight, isSpacer = true))
         }
         rows += r2W to buildList {
-            add(OutlineRowItem("shift", "⇧", 1.3f * customStyle.widthScaleFor("shift"), isSpecial = true))
+            add(OutlineRowItem("shift", "⇧", 1.5f * customStyle.widthScaleFor("shift"), isSpecial = true))
             listOf("ZX", "CV", "BN", "M").forEach { k ->
-                add(OutlineRowItem(k.lowercase(), k, customStyle.widthScaleFor(k.lowercase())))
+                add(OutlineRowItem(k.lowercase(), k, letterKeySpan(k, true, evenMerged) * customStyle.widthScaleFor(k.lowercase())))
             }
-            add(OutlineRowItem("delete", "⌫", 1.3f * customStyle.widthScaleFor("delete"), isSpecial = true))
+            add(OutlineRowItem("delete", "⌫", 1.5f * customStyle.widthScaleFor("delete"), isSpecial = true))
         }
     } else {
         rows += r0W to listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P").map { k ->
@@ -731,24 +794,28 @@ internal fun buildStudioKeyboardOutlineCells(
             OutlineRowItem(id, if (inputSettings.uppercaseKeyLabels) k else id, customStyle.widthScaleFor(id))
         }
         val row2Letters = listOf("A", "S", "D", "F", "G", "H", "J", "K", "L")
-        val row2LeftGap = customStyle.effectiveRow2LeftGapMode()
-        val row2RightGap = customStyle.effectiveRow2RightGapMode()
+        val row2Ids = row2Letters.map { it.lowercase() }
+        val row2Scope = if (form == KeyboardFormChip.CUSTOM) KeyCustomStyleConfig.SCOPE_CUSTOM else null
+        val row2Style = customStyle.withGeometryScope(row2Scope)
+        val row2Spans = row2Ids.map { row2Style.widthScaleFor(it).coerceAtLeast(0.45f) }
+        val fallbackGlobal = isStandardNineKeyRow1(
+            row1 = row2Ids,
+            customWidths = row2Ids.associateWith { row2Style.widthScaleFor(it) },
+        )
+        val row2Layout = resolveRow2PreviewLayout(
+            keys = row2Ids,
+            rawSpans = row2Spans,
+            customStyle = customStyle,
+            scope = row2Scope,
+            fallbackToGlobal = fallbackGlobal,
+        )
         rows += r1W to buildList {
-            if (row2LeftGap == KeyCustomStyleConfig.ROW2_GAP_KEEP) {
-                add(OutlineRowItem("_gap_l", "", 0.5f, isSpacer = true))
-            }
+            if (row2Layout.leftSpacerWeight > 0f) add(OutlineRowItem("_gap_l", "", row2Layout.leftSpacerWeight, isSpacer = true))
             row2Letters.forEachIndexed { idx, k ->
-                val id = k.lowercase()
-                val baseW = when {
-                    idx == 0 && row2LeftGap == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> 1.5f
-                    idx == row2Letters.lastIndex && row2RightGap == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> 1.5f
-                    else -> 1f
-                }
-                add(OutlineRowItem(id, if (inputSettings.uppercaseKeyLabels) k else id, baseW * customStyle.widthScaleFor(id)))
+                val id = row2Ids[idx]
+                add(OutlineRowItem(id, if (inputSettings.uppercaseKeyLabels) k else id, row2Layout.keyWeights[idx]))
             }
-            if (row2RightGap == KeyCustomStyleConfig.ROW2_GAP_KEEP) {
-                add(OutlineRowItem("_gap_r", "", 0.5f, isSpacer = true))
-            }
+            if (row2Layout.rightSpacerWeight > 0f) add(OutlineRowItem("_gap_r", "", row2Layout.rightSpacerWeight, isSpacer = true))
         }
         rows += r2W to buildList {
             add(OutlineRowItem("shift", "⇧", 1.4f * customStyle.widthScaleFor("shift"), isSpecial = true))
