@@ -18,6 +18,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 import org.robolectric.annotation.Config
 
 /**
@@ -78,18 +83,29 @@ class AuditSecurityRegressionTest {
         val searchIc = FakeEditableConnection(context, "")
         var state = InputUIState(inputSessionId = 42L, isVoiceMode = true, voiceSticky = true)
 
+        val mockManager = mock<SpeechRecognitionManager>()
+        val resultCaptor = argumentCaptor<(String) -> Unit>()
         val handler = VoiceRecognitionHandler(
             context = context,
             onStateChanged = { state = it },
             getState = { state },
             getInputConnection = { searchIc },
-            managerFactory = { SpeechRecognitionManager(it) },
+            managerFactory = { mockManager },
         )
         handler.initialize()
+        verify(mockManager).setCallbacks(
+            onResult = resultCaptor.capture(),
+            onPartialResult = anyOrNull(),
+            onStateChange = any(),
+            onError = any(),
+            onAmplitude = anyOrNull(),
+            onSpectrum = anyOrNull(),
+        )
         handler.startRecognition()
 
-        // 模拟在剪贴板搜索框里听写写入内容，然后触发撤销
-        searchIc.commitText("搜索词", 1)
+        // 模拟在剪贴板搜索框里通过真实语音回调写入内容，然后触发撤销
+        resultCaptor.firstValue.invoke("搜索词")
+        assertEquals("搜索词", searchIc.text.toString())
         handler.undoLastDictation()
 
         assertEquals("", searchIc.text.toString())
@@ -105,24 +121,36 @@ class AuditSecurityRegressionTest {
         val hostIc = FakeEditableConnection(context, prefix)
         var state = InputUIState(inputSessionId = 100L, isVoiceMode = true, voiceSticky = true)
 
+        val mockManager = mock<SpeechRecognitionManager>()
+        val resultCaptor = argumentCaptor<(String) -> Unit>()
         val handler = VoiceRecognitionHandler(
             context = context,
             onStateChanged = { state = it },
             getState = { state },
             getInputConnection = { hostIc },
-            managerFactory = { SpeechRecognitionManager(it) },
+            managerFactory = { mockManager },
         )
         handler.initialize()
+        verify(mockManager).setCallbacks(
+            onResult = resultCaptor.capture(),
+            onPartialResult = anyOrNull(),
+            onStateChange = any(),
+            onError = any(),
+            onAmplitude = anyOrNull(),
+            onSpectrum = anyOrNull(),
+        )
         handler.startRecognition()
 
-        // 写入含代理对 Emoji 的听写正文，校验整段精确撤回且保留 1100 字前文
-        hostIc.commitText("你好😊世界", 1)
+        // 通过真实语音回调写入含代理对 Emoji 的正文，校验整段精确撤回且保留 1100 字前文
+        resultCaptor.firstValue.invoke("你好😊世界")
+        assertEquals(prefix + "你好😊世界", hostIc.text.toString())
         handler.undoLastDictation()
         assertEquals(prefix, hostIc.text.toString())
 
         // 切换会话编号后再次撤销不得删除任何宿主字符
         handler.startRecognition()
-        hostIc.commitText("旧会话内容", 1)
+        resultCaptor.firstValue.invoke("旧会话内容")
+        assertEquals(prefix + "旧会话内容", hostIc.text.toString())
         state = state.copy(inputSessionId = 101L)
         val callsBefore = hostIc.deleteCalls
         handler.undoLastDictation()
