@@ -3838,11 +3838,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 var lctxHit: Boolean? = null
                                 val leftCtx = withEditor {
                                     if (service.isSecretEditor()) null
-                                    else runCatching {
-                                        val read = service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString()
+                                    else {
+                                        val read = readLeftContextForFirstKey(service, 16)
                                         if (lctxT0 != 0L) lctxHit = TrackedInputConnection.consumeLastBeforeCursorHit()
                                         read
-                                    }.getOrNull()
+                                    }
                                 }
                                 if (lctxT0 != 0L) KeyLatencyProbe.recordLeftCtx(System.nanoTime() - lctxT0, lctxHit)
                                 service.rimeEngine.setLeftContext(leftCtx)

@@ -57,7 +57,7 @@ object BackupManager {
     /** 随「剪贴板与常用语」保存的设置文件（常用语与收藏图片索引）。 */
     internal val CLIPBOARD_PREFS = listOf("clipboard_favorites")
 
-    /** 含敏感配置（如在线语音 API 密钥）的设置文件：仅在本地勾选「包含个人词库与学习数据」时打包，云端上传自动剔除。 */
+    /** 仅用于兼容旧备份包导入时归入「个人数据」分类：导出时已不再打包在线语音 API 密钥（与云端及系统备份保持一致）。 */
     internal val PERSONAL_PREFS = listOf("online_speech_api")
 
     /** 不含敏感密钥的个人习惯偏好（最近使用的表情、颜文字、符号与手写个人题库进度）：随「包含个人词库与学习数据」在本地与云端均同步。 */
@@ -778,7 +778,7 @@ object BackupManager {
                 "备份内容总大小超过 ${MAX_UNCOMPRESSED_TOTAL_BYTES / (1024 * 1024)} MB 上限，请取消勾选部分大体积项后重试"
             }
         }
-        val allowSensitive = options.includePersonal && includeSensitivePrefs
+        // includeSensitivePrefs 参数仅保留调用签名兼容，在线语音 API 密钥统一留在本机、不再写入备份包。
         val boundedOut = BoundedCountingOutputStream(output, MAX_ARCHIVE_BYTES)
         ZipOutputStream(boundedOut).use { zos ->
             fun put(name: String, bytes: ByteArray) {
@@ -799,7 +799,7 @@ object BackupManager {
                 META_PREFIX + "settings.json",
                 stripDeviceState(
                     settings,
-                    preserveBuiltinOnlineStt = allowSensitive,
+                    preserveBuiltinOnlineStt = false,
                     includePersonalKeys = options.includePersonal,
                 ).toByteArray(Charsets.UTF_8),
             )
@@ -815,12 +815,6 @@ object BackupManager {
             }
             if (options.includePersonal) {
                 PERSONAL_HISTORY_PREFS.forEach { name ->
-                    val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
-                    if (prefs.all.isNotEmpty()) put(META_PREFIX + "prefs/$name.json", prefsToJson(prefs).toByteArray(Charsets.UTF_8))
-                }
-            }
-            if (allowSensitive) {
-                PERSONAL_PREFS.forEach { name ->
                     val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
                     if (prefs.all.isNotEmpty()) put(META_PREFIX + "prefs/$name.json", prefsToJson(prefs).toByteArray(Charsets.UTF_8))
                 }
@@ -1218,6 +1212,8 @@ object BackupManager {
             .onFailure { Log.w(TAG, "reload t9 glide memory failed", it) }
         runCatching { com.kingzcheung.xime.keyboard.PersonalTapCalibration.reload(context.filesDir) }
             .onFailure { Log.w(TAG, "reload personal tap calibration failed", it) }
+        runCatching { com.kingzcheung.xime.service.EnglishAutoCorrect.notifyRejectedPrefsReloaded() }
+            .onFailure { Log.w(TAG, "notify english auto-correct reload failed", it) }
         // 刷新视觉工坊贴图/字体缓存、槽位摘要缓存、基础主题与按键配置，确保恢复后立即生效。
         runCatching { StudioSkinImageManager.clearMemoryCache() }
             .onFailure { Log.w(TAG, "clear studio skin cache failed", it) }

@@ -133,8 +133,25 @@ local function read_all(path)
     return raw
 end
 
-local function load_words()
-    if cache_fresh(cache) then return cache.words end
+local function write_atomic(path, write_fn)
+    local tmp = path .. "." .. tostring(math.floor(os.clock() * 1000000)) .. ".tmp"
+    local f = io.open(tmp, "w")
+    if not f then return false end
+    local ok = write_fn(f)
+    local closed = f:close()
+    if not ok or not closed then
+        os.remove(tmp)
+        return false
+    end
+    if not os.rename(tmp, path) then
+        os.remove(tmp)
+        return false
+    end
+    return true
+end
+
+local function load_words(force)
+    if not force and cache_fresh(cache) then return cache.words end
     local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
     if not dir then return {} end
     -- 全量内容对比缓存：文件上限 2000 词（~16KB），原地改大小写（如 gemini -> Gemini）字节数和末尾不变时也能可靠重载。
@@ -160,8 +177,8 @@ end
 local demoted_cache = { key = nil, words = {}, checked_at = -1, rev = nil }
 
 -- Lowercase words the user pushed back; re-read on _cyime_en_mem_rev bump or every 2s.
-local function load_demoted()
-    if cache_fresh(demoted_cache) then return demoted_cache.words end
+local function load_demoted(force)
+    if not force and cache_fresh(demoted_cache) then return demoted_cache.words end
     local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
     if not dir then return {} end
     local raw = read_all(dir .. DEMOTED_FILE)
@@ -184,7 +201,7 @@ end
 -- A pushed-back word picked again comes back: it leaves the file.
 local function undemote(word)
     local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
-    if not dir or not load_demoted()[word:lower()] then return end
+    if not dir or not load_demoted(true)[word:lower()] then return end
     local f = io.open(dir .. DEMOTED_FILE, "r")
     if not f then return end
     local kept = {}
@@ -193,16 +210,16 @@ local function undemote(word)
         if w and w:lower() ~= word:lower() then kept[#kept + 1] = w end
     end
     f:close()
-    local tmp = dir .. DEMOTED_FILE .. ".tmp"
-    local out = io.open(tmp, "w")
-    if not out then return end
-    for _, w in ipairs(kept) do out:write(w, "\n") end
-    out:close()
-    if not os.rename(tmp, dir .. DEMOTED_FILE) then
-        os.remove(dir .. DEMOTED_FILE)
-        os.rename(tmp, dir .. DEMOTED_FILE)
+    local written = write_atomic(dir .. DEMOTED_FILE, function(out)
+        for _, w in ipairs(kept) do
+            if not out:write(w, "\n") then return false end
+        end
+        return true
+    end)
+    if written then
+        demoted_cache.key = nil
+        demoted_cache.checked_at = -1
     end
-    demoted_cache.checked_at = -1
 end
 
 -- Typed capitals, or an English first candidate, mean English is wanted: the word may lead. Otherwise the first
@@ -216,14 +233,17 @@ end
 local function remember(word)
     local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
     if not dir then return end
-    local words = load_words()
+    local words = load_words(true)
     if words[#words] == word then return end
     if #words < MAX_WORDS * 2 then
         local f = io.open(dir .. FILE, "a")
         if f then
-            f:write(word, "\n")
-            f:close()
-            cache.checked_at = -1
+            local ok = f:write(word, "\n")
+            local closed = f:close()
+            if ok and closed then
+                cache.key = nil
+                cache.checked_at = -1
+            end
         end
         return
     end
@@ -235,19 +255,20 @@ local function remember(word)
             kept[#kept + 1] = w
         end
     end
-    local tmp = dir .. FILE .. "." .. tostring(math.floor(os.clock() * 1000000)) .. ".tmp"
-    local f = io.open(tmp, "w")
-    if not f then return end
-    for i = #kept, 1, -1 do f:write(kept[i], "\n") end
-    f:close()
-    if not os.rename(tmp, dir .. FILE) then
-        os.remove(tmp)
+    local written = write_atomic(dir .. FILE, function(f)
+        for i = #kept, 1, -1 do
+            if not f:write(kept[i], "\n") then return false end
+        end
+        return true
+    end)
+    if written then
+        cache.key = nil
+        cache.checked_at = -1
     end
-    cache.checked_at = -1
 end
 
-local function load_freq()
-    if cache_fresh(freq_cache) then return freq_cache.counts end
+local function load_freq(force)
+    if not force and cache_fresh(freq_cache) then return freq_cache.counts end
     local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
     if not dir then return freq_cache.counts end
     local raw = read_all(dir .. FREQ_FILE)
@@ -276,7 +297,7 @@ local function bump_freq(word)
     if not dir then return end
     local lw = word:lower()
     if not lw:match("^%a+%d*$") then return end
-    local counts = load_freq()
+    local counts = load_freq(true)
     local next_count = math.min(999, (counts[lw] or 0) + 1)
     local order = {}
     for _, k in ipairs(freq_cache.order) do
@@ -288,18 +309,16 @@ local function bump_freq(word)
         for i = #order - MAX_WORDS + 1, #order do trimmed[#trimmed + 1] = order[i] end
         order = trimmed
     end
-    local tmp = dir .. FREQ_FILE .. "." .. tostring(math.floor(os.clock() * 1000000)) .. ".tmp"
-    local f = io.open(tmp, "w")
-    if not f then return end
-    for _, k in ipairs(order) do
-        local c = (k == lw) and next_count or counts[k]
-        if c and c > 0 then f:write(k, "\t", c, "\n") end
-    end
-    f:close()
-    if not os.rename(tmp, dir .. FREQ_FILE) then
-        os.remove(tmp)
-        return
-    end
+    local written = write_atomic(dir .. FREQ_FILE, function(f)
+        for _, k in ipairs(order) do
+            local c = (k == lw) and next_count or counts[k]
+            if c and c > 0 then
+                if not f:write(k, "\t", c, "\n") then return false end
+            end
+        end
+        return true
+    end)
+    if not written then return end
     counts[lw] = next_count
     freq_cache.order = order
     freq_cache.key = nil

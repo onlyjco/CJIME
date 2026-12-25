@@ -150,4 +150,16 @@ class EditorTextMemoryTest {
         // 新输入框还没回执过上屏位置。
         assertNull(memory.textBefore(1))
     }
+
+    @Test fun `learnIfEpoch discards stale warmup after edit or selection change`() {
+        val memory = EditorTextMemory().apply { started(4, 4, enabled = true) }
+        val epoch = memory.currentEditEpoch()
+        memory.committed("x", 1, accepted = true)
+        assertEquals(false, memory.learnIfEpoch("abcd", 64, epoch))
+        assertNull(memory.textBefore(4))
+
+        val freshEpoch = memory.currentEditEpoch()
+        assertEquals(true, memory.learnIfEpoch("abcd", 64, freshEpoch))
+        assertEquals("abcd", memory.textBefore(4))
+    }
 }

@@ -743,7 +743,7 @@ internal fun OnlineSpeechApiSection(
                     }
                 }, modifier = Modifier.testTag("speech-api-test")) { Text("检测连接") }
             }
-            Text(if (volcengine) "新版填 API Key。旧版在接口配置里填写 App ID 和 Access Token。" else "密钥保存在本机。检测连接会向所选服务发送一秒测试静音。",
+            Text(if (volcengine) "新版填 API Key。旧版在接口配置里填写 App ID 和 Access Token。" else "密钥仅保存在本机、不进入备份。检测连接会向所选服务发送一秒测试静音。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         // 装了语音插件才出现：上面的内置接口和每个插件各一行，点哪行用哪一路；插件的接口在它自己的插件页里填。

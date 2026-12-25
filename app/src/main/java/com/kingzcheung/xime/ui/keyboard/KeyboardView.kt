@@ -1941,8 +1941,9 @@ fun KeyboardView(
         val builtinTraditionalApplies = !state.isAsciiMode && !state.isHandwritingMode &&
             state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
             state.inputProfile.scheme in setOf(com.kingzcheung.xime.settings.InputScheme.PINYIN,
-                com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN, com.kingzcheung.xime.settings.InputScheme.CANGJIE,
-                com.kingzcheung.xime.settings.InputScheme.ZHUYIN)
+                com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN, com.kingzcheung.xime.settings.InputScheme.WUBI,
+                com.kingzcheung.xime.settings.InputScheme.WUBI_PINYIN, com.kingzcheung.xime.settings.InputScheme.STROKE,
+                com.kingzcheung.xime.settings.InputScheme.CANGJIE, com.kingzcheung.xime.settings.InputScheme.ZHUYIN)
         val externalTraditionalSwitch = if (!state.isAsciiMode && !state.isHandwritingMode && !builtinTraditionalApplies) {
             findExternalTraditionalSwitch(state.schemaSwitches)
         } else null

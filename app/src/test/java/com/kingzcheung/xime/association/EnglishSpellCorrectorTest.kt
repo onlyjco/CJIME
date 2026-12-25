@@ -455,4 +455,33 @@ class EnglishSpellCorrectorTest {
         assertFalse(tomState.hasActiveEnglishAutoCorrection)
         assertEquals(listOf("tom", "tomorrow", "tomato"), tomState.englishDisplayAssociations())
     }
+
+    @Test
+    fun reloadRevisionPreventsStaleTrackerFromOverwritingRestoredPairs() {
+        val persistedMap = LinkedHashMap<com.kingzcheung.xime.service.AutoCorrectRejectPair, com.kingzcheung.xime.service.RejectPairRecord>()
+        val memoryStore = object : com.kingzcheung.xime.service.RejectPairStore {
+            override fun load() = LinkedHashMap(persistedMap)
+            override fun save(records: Map<com.kingzcheung.xime.service.AutoCorrectRejectPair, com.kingzcheung.xime.service.RejectPairRecord>) {
+                persistedMap.clear()
+                persistedMap.putAll(records)
+            }
+        }
+        val tracker = EnglishAutoCorrectTracker(memoryStore)
+        val theFix = EnglishSpellCorrector.isConfidentAutoCorrection("teh", EnglishSpellCorrector.correct(trie, "teh"))!!
+        tracker.noteRejected("teh", "the", sessionToken = "s1", allowPersist = true)
+
+        // Simulate backup restore overwriting the backing store externally.
+        val restoredPair = com.kingzcheung.xime.service.AutoCorrectRejectPair("adn", "and")
+        persistedMap.clear()
+        persistedMap[restoredPair] = com.kingzcheung.xime.service.RejectPairRecord(2, "restored", permanent = true)
+        com.kingzcheung.xime.service.EnglishAutoCorrect.notifyRejectedPrefsReloaded()
+
+        tracker.resetForSession()
+        assertNotNull(tracker.canAutoCorrect("teh", theFix, isEligibleContext = true))
+        val andFix = SpellCorrectionCandidate("and", "and", 0.5f, 8.0f, 100)
+        assertNull(tracker.canAutoCorrect("adn", andFix, isEligibleContext = true))
+        // Subsequent write must keep the restored entry instead of clobbering it with stale memory.
+        tracker.noteRejected("teh", "the", sessionToken = "s2", allowPersist = true)
+        assertTrue(persistedMap.containsKey(restoredPair))
+    }
 }

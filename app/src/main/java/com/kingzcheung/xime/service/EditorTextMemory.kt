@@ -26,6 +26,10 @@ internal class EditorTextMemory(private val capacity: Int = CAPACITY) {
     private var echoesCommits = false
     /** 密码框、终端：不记任何文字。 */
     private var disabled = false
+    /** 任意编辑/光标变动后自增，用于丢弃异步预热返回时的过期结果。 */
+    @Volatile private var editEpoch = 0L
+
+    fun currentEditEpoch(): Long = editEpoch
 
     /** 光标前 [length] 个字符；不确定时 null。 */
     @Synchronized fun textBefore(length: Int): String? {
@@ -50,8 +54,16 @@ internal class EditorTextMemory(private val capacity: Int = CAPACITY) {
         reachesStart = before.length < requested && before.length <= capacity
     }
 
+    /** 异步预热读回后仅在期间未发生任何编辑或光标移动时写入副本。 */
+    @Synchronized fun learnIfEpoch(before: CharSequence?, requested: Int, expectedEpoch: Long): Boolean {
+        if (editEpoch != expectedEpoch) return false
+        learn(before, requested)
+        return true
+    }
+
     /** commitText 已交给宿主。 */
     @Synchronized fun committed(inserted: CharSequence?, newCursorPosition: Int, accepted: Boolean) {
+        editEpoch++
         val replacedComposition = composing
         composing = false
         if (!accepted || inserted == null || newCursorPosition != 1 || replacedComposition) { edited(); return }
@@ -69,6 +81,7 @@ internal class EditorTextMemory(private val capacity: Int = CAPACITY) {
 
     /** setComposingText 已交给宿主：写了编码就不再记；清空不存在的组合区什么都没改。 */
     @Synchronized fun composingSet(composingText: CharSequence?, accepted: Boolean) {
+        editEpoch++
         if (!accepted) { edited(); return }
         if (!composingText.isNullOrEmpty()) { composing = true; edited(); return }
         if (composing) { composing = false; edited() }
@@ -76,17 +89,20 @@ internal class EditorTextMemory(private val capacity: Int = CAPACITY) {
 
     /** finishComposingText：组合区里的编码变成正文，位置不再可知；没有组合区时什么都没改。 */
     @Synchronized fun composingFinished() {
+        editEpoch++
         if (composing) { composing = false; edited() }
     }
 
     /** setComposingRegion：把已有文字标成组合区。 */
     @Synchronized fun composingRegion(start: Int, end: Int) {
+        editEpoch++
         composing = start != end
         edited()
     }
 
     /** 不是 commitText(…, 1) 的任何编辑：丢掉文字，光标位置也不再猜，等宿主下一次报来。 */
     @Synchronized fun edited() {
+        editEpoch++
         text = null
         reachesStart = false
         carets.clear()
@@ -95,6 +111,7 @@ internal class EditorTextMemory(private val capacity: Int = CAPACITY) {
 
     /** onUpdateSelection。 */
     @Synchronized fun selectionReported(selStart: Int, selEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
+        editEpoch++
         val hasComposition = candidatesStart >= 0 && candidatesEnd != candidatesStart
         if (hasComposition) composing = true
         val collapsed = !hasComposition && selStart >= 0 && selStart == selEnd

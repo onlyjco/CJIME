@@ -921,14 +921,19 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             name = "full_shape", states = listOf("半角", "全角"), currentIndex = if (fullPunctuation) 1 else 0)
     }
 
+    /** 在当前引擎命令队列内直接读取并同步菜单栏方案开关状态（不二次入队，避免非主线程调用崩溃或插队）。 */
+    internal suspend fun syncSchemaSwitchesInCommand() {
+        val schemaId = service.rimeEngine.getCurrentSchema()
+        val switches = loadSchemaSwitches(schemaId)
+        withContext(Dispatchers.Main) {
+            service.uiState.value = service.uiState.value.copy(schemaSwitches = switches)
+        }
+    }
+
     /** 在引擎线程队列里刷新菜单栏方案开关状态（与按键串行，避免插队）。 */
     internal fun refreshSchemaSwitches() {
         service.keyRouter.postRimeJob(kind = "switches") {
-            val schemaId = service.rimeEngine.getCurrentSchema()
-            val switches = loadSchemaSwitches(schemaId)
-            withContext(Dispatchers.Main) {
-                service.uiState.value = service.uiState.value.copy(schemaSwitches = switches)
-            }
+            syncSchemaSwitchesInCommand()
         }
     }
 
@@ -945,14 +950,46 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             SettingsPreferences.setPunctuationFullWidth(service, full)
             applyPunctuationWidth(asciiMode = false)
             service.updateUI()
-            refreshSchemaSwitches()
+            syncSchemaSwitchesInCommand()
         }
     }
 
-    /** 菜单栏方案开关点击：切换引擎选项并刷新状态。 */
+    /** 菜单栏方案开关点击：全局代理开关统一写偏好由监听入队同步，其余外部开关在引擎命令队列内串行切换。 */
     internal fun toggleSchemaSwitch(sw: com.kingzcheung.xime.viewmodel.SchemaSwitchUiState) {
         if (sw.name == "full_shape" || sw.name == "ascii_punct") { togglePunctuationWidth(); return }
-        service.serviceScope.launch(service.keyProcessingDispatcher) {
+        val prefs = SettingsPreferences.getPrefsPublic(service)
+        val currentScheme = service.uiState.value.inputProfile.scheme
+        when (sw.name) {
+            "traditionalization" -> {
+                prefs.edit().putBoolean(
+                    KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY,
+                    !prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false),
+                ).apply()
+                return
+            }
+            "emoji" -> {
+                prefs.edit().putBoolean(
+                    KeyboardInputPreferences.CANDIDATE_EMOJI_KEY,
+                    !prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, false),
+                ).apply()
+                return
+            }
+            "simplification" -> if (currentScheme == InputScheme.CANGJIE) {
+                prefs.edit().putBoolean(
+                    KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY,
+                    !prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false),
+                ).apply()
+                return
+            }
+            "zhuyin_simplified" -> if (currentScheme == InputScheme.ZHUYIN) {
+                prefs.edit().putBoolean(
+                    KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY,
+                    !prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false),
+                ).apply()
+                return
+            }
+        }
+        service.keyRouter.postRimeJob(kind = "toggle-switch") {
             if (sw.name == "ascii_mode") {
                 service.schemaController.switchInputMethod()
             } else if (sw.name.isNotEmpty()) {
@@ -962,14 +999,15 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 persistSchemaOption(sw.name, newValue)
                 service.updateUI()
             } else if (sw.options.isNotEmpty()) {
-                val nextIndex = (sw.currentIndex + 1) % sw.options.size
+                val liveIndex = sw.options.indexOfFirst { service.rimeEngine.getOption(it) }.let { if (it < 0) sw.currentIndex else it }
+                val nextIndex = (liveIndex + 1) % sw.options.size
                 sw.options.forEachIndexed { i, opt ->
                     service.rimeEngine.setOption(opt, i == nextIndex)
                     persistSchemaOption(opt, i == nextIndex)
                 }
                 service.updateUI()
             }
-            refreshSchemaSwitches()
+            syncSchemaSwitchesInCommand()
         }
     }
 
@@ -1065,7 +1103,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         val traditional = prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false)
         // 繁体输出时学词、减学习按简体对词条（#698）。仅对词库是简体、靠 traditionalization 显示繁体的中文方案生效。
         backend.learnAsSimplified = traditional &&
-            service.uiState.value.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+            InputLanguage.forSchema(currentSchemaId) == InputLanguage.CHINESE &&
             scheme in setOf(
                 InputScheme.PINYIN, InputScheme.DOUBLE_PINYIN, InputScheme.WUBI, InputScheme.WUBI_PINYIN, InputScheme.STROKE,
             )
@@ -1087,7 +1125,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             add("cyime_symbol_names" to prefs.getBoolean(KeyboardInputPreferences.SYMBOL_NAMES_KEY, true))
             add("cyime_greek_letters" to prefs.getBoolean(KeyboardInputPreferences.GREEK_LETTERS_KEY, false))
             val cylmAlternative = prefs.getBoolean(KeyboardInputPreferences.CYLM_LONG_ALTERNATIVE_KEY, false)
-            if (persist || cylmAlternative) add("cyime_cylm_alternative" to cylmAlternative)
+            add("cyime_cylm_alternative" to cylmAlternative)
             add("cyime_rare_chars" to prefs.getBoolean(KeyboardInputPreferences.RARE_CHARACTERS_KEY, false))
             // 日文汉字、韩文汉字、粤语字（11-20 从生僻字分出来），同一个 lua 按各自的选项查各自的表。
             add("cyime_japanese_kanji" to KeyboardInputPreferences.splitFromRare(prefs, KeyboardInputPreferences.JAPANESE_KANJI_KEY))
@@ -1236,7 +1274,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             if (isPunctuationWidthSwitch(def)) continue
             // 简繁、表情也不从 user.yaml 恢复：权威来源是设置页的开关，由下面的 applyCandidateOptions 写回。
             if (def.name in SETTING_SWITCHES || def.name == "simplification" && scheme == InputScheme.CANGJIE) continue
-            if (def.name == "zh_tw" && scheme == InputScheme.ZHUYIN) continue
+            if ((def.name == "zh_tw" || def.name == "zhuyin_simplified") && scheme == InputScheme.ZHUYIN) continue
             if (def.name.isNotEmpty()) {
                 // 导入的方案用户没切过（user.yaml 里没有这一项）就按方案写的默认值（reset），不能一律当成关：
                 // 导入的声笔 sbxm 写 pro_char reset: 1（单字），原来被改成 0（词组）（GitHub #105）。

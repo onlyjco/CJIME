@@ -262,5 +262,15 @@ class CandidateOptionsCacheTest {
         )
         assertTrue(listenerBlock.contains("in CANDIDATE_OPTION_PREF_KEYS ->"))
         assertTrue(listenerBlock.contains("sessionController.markCandidateOptionsDirty()"))
+        assertTrue(listenerBlock.contains("sessionController.syncSchemaSwitchesInCommand()"))
+    }
+
+    @Test fun cylmAlternativeFalseIsSentWithoutPersist() {
+        val backend = FakeCandidateOptionsBackend()
+        backend.options["cyime_cylm_alternative"] = true
+        prefs.edit().putBoolean(KeyboardInputPreferences.CYLM_LONG_ALTERNATIVE_KEY, false).commit()
+        controller.markCandidateOptionsDirty()
+        assertTrue(controller.applyCandidateOptions(InputScheme.PINYIN, persist = false, backend = backend))
+        assertEquals(false, backend.options["cyime_cylm_alternative"])
     }
 }

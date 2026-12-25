@@ -1584,8 +1584,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 in CANDIDATE_OPTION_PREF_KEYS -> {
                     com.kingzcheung.xime.rime.AuxCodeComments.prepare(this@XimeInputMethodService)
                     sessionController.markCandidateOptionsDirty()
+                    val refreshSwitches = key == com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY ||
+                        key == com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CANDIDATE_EMOJI_KEY
                     inputCommands.submit {
-                        if (sessionController.applyCandidateOptions(persist = true)) withContext(Dispatchers.Main) { updateUI() }
+                        val changed = sessionController.applyCandidateOptions(persist = true)
+                        if (refreshSwitches) sessionController.syncSchemaSwitchesInCommand()
+                        if (changed) withContext(Dispatchers.Main) { updateUI() }
                     }
                 }
                 SettingsPreferences.KEY_SHOW_CANDIDATE_COMMENTS,
@@ -5656,6 +5660,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     private val trackedConnectionLock = Any()
     private var trackedConnection: TrackedInputConnection? = null
+    internal fun currentTrackedConnection(): TrackedInputConnection? = synchronized(trackedConnectionLock) { trackedConnection }
 
     /**
      * 宿主连接包一层 [TrackedInputConnection]：光标前文字已知时不再同步等宿主（宿主忙时每次 100 多毫秒）。

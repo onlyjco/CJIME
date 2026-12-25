@@ -17,6 +17,14 @@ internal object EnglishAutoCorrect {
     const val SPELL_CORRECTION_PREF_KEY = "english_spell_correction"
     const val AUTO_CORRECT_PREF_KEY = "english_auto_correct"
     const val REJECTED_PAIRS_PREF_KEY = "english_auto_correct_rejected_pairs"
+    private val rejectedReloadRevision = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** 通知所有英文自动纠错追踪器从 SharedPreferences 重新读取拒绝词对（如备份恢复后防止旧内存覆写）。 */
+    fun notifyRejectedPrefsReloaded() {
+        rejectedReloadRevision.incrementAndGet()
+    }
+
+    internal fun currentRejectedReloadRevision(): Long = rejectedReloadRevision.get()
 
     private const val DELIMITER_PUNCTUATION = ",.?!:;"
     private const val STANDALONE_I_BEFORE_OPENERS = "\"“([{"
@@ -230,6 +238,7 @@ internal class EnglishAutoCorrectTracker(
 
     private val sessionRejected = LinkedHashSet<AutoCorrectRejectPair>()
     private var persistedLoaded = false
+    private var observedReloadRevision = -1L
     private val persisted = LinkedHashMap<AutoCorrectRejectPair, RejectPairRecord>()
 
     private var activeUndoneOriginal: String? = null
@@ -240,8 +249,23 @@ internal class EnglishAutoCorrectTracker(
     private var activeUndonePersistedChanged: Boolean = false
 
     private fun ensurePersistedLoaded() {
-        if (persistedLoaded) return
+        val rev = EnglishAutoCorrect.currentRejectedReloadRevision()
+        if (persistedLoaded && observedReloadRevision == rev) return
+        reloadPersistedInternal(rev)
+    }
+
+    /** 立即从存储重载持久化拒绝词对，丢弃基于旧内存快照的撤销回滚记录。 */
+    @Synchronized
+    fun reloadPersisted() {
+        reloadPersistedInternal(EnglishAutoCorrect.currentRejectedReloadRevision())
+    }
+
+    private fun reloadPersistedInternal(rev: Long) {
         persistedLoaded = true
+        observedReloadRevision = rev
+        persisted.clear()
+        activeUndonePrevPersisted = null
+        activeUndonePersistedChanged = false
         val activeStore = store ?: return
         runCatching { persisted.putAll(activeStore.load()) }
     }

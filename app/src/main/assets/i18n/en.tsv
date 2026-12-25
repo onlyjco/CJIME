@@ -3172,7 +3172,7 @@ API 密钥	API key
 可用	Works
 检测连接	Test connection
 新版填 API Key。旧版在接口配置里填写 App ID 和 Access Token。	New version: enter an API Key. Old version: enter App ID and Access Token in the API settings.
-密钥保存在本机。检测连接会向所选服务发送一秒测试静音。	Keys are stored on this device. Testing the connection sends one second of silence to the chosen service.
+密钥仅保存在本机、不进入备份。检测连接会向所选服务发送一秒测试静音。	Keys are stored on this device only and are excluded from backups. Testing the connection sends one second of silence to the chosen service.
 优先使用在线语音	Prefer online voice
 说话时压低或暂停正在放的音乐、视频	Lower or pause music and videos while you speak
 清理{0}	Clear {0}

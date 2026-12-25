@@ -560,4 +560,16 @@ class BackupManagerTest {
         val randomBytes = "plain text".toByteArray(Charsets.UTF_8)
         assertEquals("所选文件不是 CJ输入法 备份", BackupManager.unrecognizedBackupMessage(randomBytes))
     }
+
+    @Test
+    fun `local backup strips builtin online speech plugin id while legacy online_speech_api stays categorized as personal`() {
+        val settingsJson = """{"${SettingsPreferences.KEY_STT_ONLINE_PLUGIN_ID}":{"t":"s","v":"${com.kingzcheung.xime.speech.OnlineSpeechApi.BUILTIN_ID}"},"dark_mode":{"t":"b","v":true}}"""
+        val stripped = org.json.JSONObject(BackupManager.stripDeviceState(settingsJson, preserveBuiltinOnlineStt = false))
+        org.junit.Assert.assertFalse(stripped.has(SettingsPreferences.KEY_STT_ONLINE_PLUGIN_ID))
+        assertEquals(true, stripped.getJSONObject("dark_mode").getBoolean("v"))
+        assertEquals(
+            BackupManager.BackupCategory.PERSONAL,
+            BackupManager.categoryOfArchiveEntry(BackupManager.META_PREFIX + "prefs/online_speech_api.json"),
+        )
+    }
 }

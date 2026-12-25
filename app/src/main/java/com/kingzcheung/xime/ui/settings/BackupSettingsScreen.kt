@@ -375,7 +375,7 @@ fun BackupSettingsContent(
                     SettingsToggleItem(
                         icon = Icons.TwoTone.Person,
                         title = "包含个人词库与学习数据",
-                        subtitle = "自造词、英文词库/固定词、词频及在线语音配置$personalSizeText（恢复时会覆盖本机已有学习记录；含接口密钥，请妥善保管）",
+                        subtitle = "自造词、英文词库/固定词与词频$personalSizeText（恢复时会覆盖本机已有学习记录；不含在线语音接口密钥）",
                         checked = includePersonal,
                         onCheckedChange = { includePersonal = it; BackupChoices.setIncludePersonal(context, it) }
                     )

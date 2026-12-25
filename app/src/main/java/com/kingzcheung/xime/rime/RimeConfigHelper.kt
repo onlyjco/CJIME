@@ -135,6 +135,9 @@ object RimeConfigHelper {
             val fastPathMiss = coldStartFastPathMissReason(context)
             if (fastPathMiss == null) {
                 val rimePath = File(context.filesDir, "rime").absolutePath
+                com.kingzcheung.xime.settings.JapanesePack.exportLibraryPath(context)
+                runCatching { com.kingzcheung.xime.settings.DoublePinyinSchemes.load(context) }
+                    .onFailure { FileLogger.w(TAG, "fastPath load custom double pinyin failed: ${it.message}") }
                 RimeEngine.getInstance().initialize(rimePath, rimePath)
                 if (deploymentUsable(context)) {
                     preparedInProcess = true

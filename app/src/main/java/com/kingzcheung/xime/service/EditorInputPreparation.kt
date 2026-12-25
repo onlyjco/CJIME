@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.service
 
+import com.kingzcheung.xime.platform.AndroidPlatform
 import com.kingzcheung.xime.rime.RimeEngine
 import com.kingzcheung.xime.settings.EnglishSchemes
 import com.kingzcheung.xime.settings.InputModes
@@ -13,6 +14,9 @@ import com.kingzcheung.xime.ui.keyboard.isHandwritingSchema
 import com.kingzcheung.xime.util.FileLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
 /** Keep focus callbacks responsive and serialize dictionary work with subsequent typing. */
 internal class EditorInputPreparation(private val service: XimeInputMethodService) {
@@ -103,9 +107,9 @@ internal class EditorInputPreparation(private val service: XimeInputMethodServic
                 service.keyboardViewModel.synchronizeInputSession(service.uiState.value.inputSessionId,
                     service.uiState.value.t9ResetSignal, ascii, target)
                 policy.completePreparation(ascii, target)
-                // 趁键盘刚弹出预热光标前文字缓存，避免首键同步跨进程等待宿主。
+                // 趁键盘刚弹出预热光标前文字缓存：API 30+ 优先零 IPC 直读 EditorInfo 预填，低版本或未预填则异步预热避免阻塞主线程。
                 if (!ascii && !service.isSecretEditor() && !service.uiState.value.inputTarget.isInternal && !TerminalEditor.active) {
-                    runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0) }
+                    scheduleBeforeCursorWarmup(service, service.uiState.value.inputSessionId)
                 }
                 if (refreshName) service.sessionController.updateSchemaName()
                 else service.sessionController.refreshSchemaSwitches()
@@ -136,3 +140,67 @@ internal class EditorInputPreparation(private val service: XimeInputMethodServic
 
 /** onStartInput 时算好的两个参数，键盘真弹出来（onStartInputView）时交给 [EditorInputPreparation.schedule]。 */
 internal data class PendingEditorPreparation(val restarting: Boolean, val numberEditor: Boolean)
+
+private data class WarmupTask(
+    val tracked: TrackedInputConnection,
+    val future: Future<*>,
+)
+
+private val editorWarmupExecutor = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "editor-warmup").apply { isDaemon = true }
+}
+
+@Volatile private var activeWarmup: WarmupTask? = null
+
+private fun scheduleBeforeCursorWarmup(
+    service: XimeInputMethodService,
+    sessionId: Long,
+) {
+    val tracked = service.currentTrackedConnection() ?: return
+    if (tracked.memory.textBefore(EditorTextMemory.CAPACITY) != null) return
+    val epoch = tracked.memory.currentEditEpoch()
+    if (AndroidPlatform.initialSurroundingText) {
+        val initial = runCatching {
+            service.currentInputEditorInfo?.getInitialTextBeforeCursor(EditorTextMemory.CAPACITY, 0)
+        }.getOrNull()
+        if (initial != null) {
+            tracked.memory.learnIfEpoch(initial, EditorTextMemory.CAPACITY, epoch)
+            return
+        }
+    }
+    val existing = activeWarmup
+    if (existing != null && existing.tracked === tracked && !existing.future.isDone) return
+    val ticket = service.inputReadiness.ticket() ?: return
+    val future = editorWarmupExecutor.submit {
+        runCatching {
+            if (service.inputReadiness.ticket() != ticket) return@submit
+            if (service.uiState.value.inputSessionId != sessionId) return@submit
+            if (service.currentTrackedConnection() !== tracked) return@submit
+            if (tracked.memory.currentEditEpoch() != epoch) return@submit
+            val read = tracked.base.getTextBeforeCursor(EditorTextMemory.CAPACITY, 0)
+            if (service.inputReadiness.ticket() != ticket) return@submit
+            if (service.uiState.value.inputSessionId != sessionId) return@submit
+            if (service.currentTrackedConnection() !== tracked) return@submit
+            tracked.memory.learnIfEpoch(read, EditorTextMemory.CAPACITY, epoch)
+        }
+    }
+    activeWarmup = WarmupTask(tracked, future)
+}
+
+/** 首键读取光标前文字：先查内存副本；若异步预热仍在途中最多等 35 ms，超时自动熔断返回 null 避免卡住输入队列。 */
+internal fun readLeftContextForFirstKey(
+    service: XimeInputMethodService,
+    length: Int,
+    timeoutMs: Long = 35L,
+): String? {
+    val tracked = service.currentTrackedConnection()
+    if (tracked != null) {
+        tracked.memory.textBefore(length)?.let { return it }
+        val warmup = activeWarmup
+        if (warmup != null && warmup.tracked === tracked && !warmup.future.isDone) {
+            runCatching { warmup.future.get(timeoutMs, TimeUnit.MILLISECONDS) }
+            return tracked.memory.textBefore(length)
+        }
+    }
+    return runCatching { service.currentInputConnection?.getTextBeforeCursor(length, 0)?.toString() }.getOrNull()
+}

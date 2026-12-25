@@ -757,16 +757,21 @@ object ExternalSchemaConfigManager {
         model: ExternalSchemaConfigModel,
         switchResets: Map<Int, Int>,
     ) {
+        if (!RimeEngine.isInitialized()) return
         if (resolveTargetSchemaId(SettingsPreferences.getCurrentSchema(context)) != model.schemaId) return
         val engine = RimeEngine.getInstance()
         model.switches.forEach { sw ->
             val target = switchResets[sw.index] ?: return@forEach
             if (sw.isMultiOption) {
                 sw.options.forEachIndexed { idx, opt ->
-                    engine.setOption(opt, idx == target)
+                    val enabled = idx == target
+                    engine.setOption(opt, enabled)
+                    if (opt != "ascii_mode") engine.setUserConfigBool("var/option/$opt", enabled)
                 }
             } else if (sw.name != null) {
-                engine.setOption(sw.name, target == 1)
+                val enabled = target == 1
+                engine.setOption(sw.name, enabled)
+                if (sw.name != "ascii_mode") engine.setUserConfigBool("var/option/${sw.name}", enabled)
             }
         }
     }
