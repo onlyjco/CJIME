@@ -206,8 +206,14 @@ fun SettingsItem(
         }
         if (status != null) {
             Spacer(Modifier.width(12.dp))
-            Text(status, style = MaterialTheme.typography.labelMedium, color = statusTone.color(),
-                maxLines = 1, modifier = Modifier.testTag("settings-status:$searchKey"))
+            Text(
+                status,
+                style = MaterialTheme.typography.labelMedium,
+                color = statusTone.color(),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("settings-status:$searchKey"),
+            )
         }
         if (showArrow) {
             Icon(
@@ -758,7 +764,7 @@ fun CodeDisplayCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(26.dp)
+                                .heightIn(min = 26.dp)
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(MaterialTheme.colorScheme.surface)
                                 .border(
@@ -802,7 +808,7 @@ fun CodeDisplayCard(
                                     Text(
                                         "shu ru fa",
                                         fontSize = 10.sp,
-                                        lineHeight = 1.sp,
+                                        lineHeight = 13.sp,
                                         color = onSurface.copy(alpha = 0.6f)
                                     )
                                 }
@@ -1248,7 +1254,7 @@ fun CandidateTextSizeCard(
                     Text(
                         "shu ru fa",
                         fontSize = 10.sp,
-                        lineHeight = 1.sp,
+                        lineHeight = 13.sp,
                         color = onSurface.copy(alpha = 0.6f)
                     )
                 }

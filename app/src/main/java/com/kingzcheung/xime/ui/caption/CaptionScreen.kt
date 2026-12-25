@@ -437,7 +437,7 @@ private fun SlimRail(controller: CaptionController, onSave: () -> Unit, onExit: 
 /** The status line itself; [language] null hides the language button (one language offered). */
 @Composable
 internal fun StatusRow(language: String?, dotColor: Color, text: String, onPickLanguage: () -> Unit, ribbon: @Composable (Dp) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         // 听哪种语言：放在状态这一行最前面，一眼看得到、一点就换；字幕区和按钮都不挤。
         if (language != null) {
             CaptionButton("$language ▾", height = 40.dp, fontSize = 17.sp, onClick = onPickLanguage)

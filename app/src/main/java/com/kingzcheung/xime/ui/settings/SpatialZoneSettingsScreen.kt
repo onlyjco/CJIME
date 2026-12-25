@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -261,7 +262,7 @@ internal fun SpatialHomeKeyboardCanvas(
             ) {
                 Surface(
                     modifier = Modifier
-                        .height(32.dp)
+                        .heightIn(min = 32.dp)
                         .clickable { onOpenZone(SettingsZone.PREEDIT) },
                     shape = RoundedCornerShape(8.dp),
                     color = colors.preeditBg,
@@ -319,10 +320,16 @@ internal fun SpatialHomeKeyboardCanvas(
             }
         }
 
-        // 整块键盘画布容器
+        // 整块键盘画布容器（微缩键盘预览局部锁 1.0f，与实际键盘窗口一致，E-36）
         val homePalette = customStyle.paletteFor(isDark)
         val homeUsesSchemeBg = homePalette.keyboardBgArgb == null && previewBgImg == null && scheme.keyboardBackground != null
         val homeCandTransparent = homePalette.candidateBarBgArgb == null && (previewBgImg != null || homeUsesSchemeBg)
+        CompositionLocalProvider(
+            LocalDensity provides androidx.compose.ui.unit.Density(
+                density = LocalDensity.current.density,
+                fontScale = 1.0f,
+            ),
+        ) {
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = colors.kbBg,
@@ -401,7 +408,7 @@ internal fun SpatialHomeKeyboardCanvas(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(32.dp)
+                            .heightIn(min = 32.dp)
                             .clickable { onOpenZone(SettingsZone.CANDIDATE) },
                         shape = RoundedCornerShape(8.dp),
                         color = homeCandSurfaceBg,
@@ -489,7 +496,7 @@ internal fun SpatialHomeKeyboardCanvas(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(32.dp)
+                            .heightIn(min = 32.dp)
                             .clickable { onOpenZone(SettingsZone.BOTTOM_LIFT) },
                         shape = RoundedCornerShape(8.dp),
                         color = colors.bottomBg,
@@ -519,13 +526,14 @@ internal fun SpatialHomeKeyboardCanvas(
                 }
             }
         }
+        }
     }
 }
 
 @Composable
 private fun ZoneMiniHintBadge(label: String) {
     Surface(
-        modifier = Modifier.height(20.dp),
+        modifier = Modifier.heightIn(min = 20.dp),
         shape = RoundedCornerShape(6.dp),
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
         border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),

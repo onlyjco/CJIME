@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -93,7 +95,9 @@ private fun CallLines(controller: CaptionController, floating: Boolean, onSpeake
             controller.speakers.none { it.id == line.speakerId && it.ignored }
     }.takeLast(8)
     val list = rememberLazyListState()
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val lineHeight = (CALL_FONT * 1.3f)
+    val lineHeightDp = lineHeight * fontScale
     if (lines.isEmpty()) {
         Text(if (floating) "字幕在后台继续，说的话会显示在这里" else "通话字幕已开启，对方说的话会显示在这里",
             color = Color.White.copy(alpha = .8f), fontSize = 20.sp)
@@ -101,7 +105,7 @@ private fun CallLines(controller: CaptionController, floating: Boolean, onSpeake
     }
     val newest = lines.last()
     LaunchedEffect(lines.size, newest.id, newest.reveal.shown) { list.animateScrollToItem(lines.lastIndex, Int.MAX_VALUE / 2) }
-    LazyColumn(state = list, modifier = Modifier.fillMaxWidth().height((lineHeight * CALL_LINES + 8).dp),
+    LazyColumn(state = list, modifier = Modifier.fillMaxWidth().height((lineHeightDp * CALL_LINES + 8f).dp),
         verticalArrangement = Arrangement.spacedBy(4.dp), userScrollEnabled = false) {
         items(lines.size, key = { lines[it].id }) { index ->
             val line = lines[index]
@@ -119,9 +123,10 @@ private fun CallLines(controller: CaptionController, floating: Boolean, onSpeake
  */
 @Composable
 internal fun CallLine(line: SegmentUi, mark: Color?, lineHeight: Float, modifier: Modifier = Modifier, onMarkTap: () -> Unit = {}) {
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         if (mark != null) {
-            Box(Modifier.size(28.dp, lineHeight.dp).clickable(onClick = onMarkTap), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(28.dp, (lineHeight * fontScale).dp).clickable(onClick = onMarkTap), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(12.dp).clip(CircleShape).background(mark))
             }
             Spacer(Modifier.width(4.dp))

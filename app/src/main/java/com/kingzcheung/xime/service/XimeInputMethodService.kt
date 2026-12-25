@@ -3289,7 +3289,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 )
                 var gifBackdropCovered by remember { mutableStateOf(false) }
                 val gifCoverReporter = remember { { covered: Boolean -> if (gifBackdropCovered != covered) gifBackdropCovered = covered } }
-                XimeTheme(darkTheme = isDarkTheme, themeId = state.themeId) {
+                XimeTheme(darkTheme = isDarkTheme, themeId = state.themeId, lockFontScale = true) {
                     androidx.compose.runtime.CompositionLocalProvider(
                         com.kingzcheung.xime.ui.theme.LocalGifBackdropCoverReporter provides gifCoverReporter,
                     ) {

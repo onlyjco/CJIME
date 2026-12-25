@@ -203,6 +203,9 @@ private val SettingsLightColorScheme: ColorScheme = lightColorScheme(
 fun XimeTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     themeId: String? = null,
+    /** 设置页与字幕页随系统字号放大（先封顶 1.35f）；键盘窗口传 lockFontScale = true 保持 1.0f（E-36）。 */
+    maxFontScale: Float = 1.35f,
+    lockFontScale: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -233,7 +236,7 @@ fun XimeTheme(
         LocalKeyboardPalette provides resolveKeyboardPalette(effectiveThemeId, darkTheme),
         LocalDensity provides Density(
             density = LocalDensity.current.density,
-            fontScale = 1.0f
+            fontScale = if (lockFontScale) 1.0f else LocalDensity.current.fontScale.coerceAtMost(maxFontScale),
         )
     ) {
         MaterialTheme(
