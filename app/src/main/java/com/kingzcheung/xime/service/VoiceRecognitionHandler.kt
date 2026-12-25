@@ -921,9 +921,13 @@ class VoiceRecognitionHandler(
             }
             VoiceWriteOutcome.REJECTED, VoiceWriteOutcome.SKIPPED -> {
                 // 本次写入被宿主拒绝、所有权丢失或因选区/不可读/移走光标跳过：立即撤销旧回执，绝不误发非语音正文。
+                // 若此前已成功 commitText 且本次仅因非可编辑宿主（如 Moonlight 串流/终端）无法回读尾文而返回 SKIPPED，
+                // 不再误弹「输入框未接受文字」，防止用户点重试导致重复上屏。
                 lastWriteOutcome = outcome
                 localReceipt = null
-                if (fullText.isNotBlank() && !toolbarText.isCaretDetached) {
+                val alreadyAcceptedUnreadable = outcome == VoiceWriteOutcome.SKIPPED &&
+                    toolbarText.wasSkippedDueToUnreadableTail
+                if (!alreadyAcceptedUnreadable && fullText.isNotBlank() && !toolbarText.isCaretDetached) {
                     lastUncommittedFinalText = fullText
                     if (isFinal) onUncommittedFinalText(fullText)
                 }

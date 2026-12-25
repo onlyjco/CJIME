@@ -1404,4 +1404,32 @@ class VoiceRecognitionHandlerFinishTest {
         assertEquals(VoiceWriteOutcome.LOCAL_ACCEPTED, stream.update(mockInputConnection, "很"))
         assertEquals("今天很天气", editor.toString())
     }
+
+    @Test
+    fun `不可读宿主流式写入已接受后定稿回读为 null 时不误判拒写`() {
+        val prevTerminal = TerminalEditor.active
+        try {
+            TerminalEditor.active = true
+            whenever(mockInputConnection.getExtractedText(any(), anyInt())).thenReturn(null)
+            whenever(mockInputConnection.getSelectedText(anyInt())).thenReturn(null)
+            whenever(mockInputConnection.getTextBeforeCursor(anyInt(), anyInt())).thenReturn(null)
+            whenever(mockInputConnection.commitText(any(), anyInt())).thenReturn(true)
+            whenever(mockInputConnection.finishComposingText()).thenReturn(true)
+
+            val stream = StreamingVoiceText()
+            assertEquals(VoiceWriteOutcome.LOCAL_ACCEPTED, stream.update(mockInputConnection, "你好世界"))
+            assertEquals(VoiceWriteOutcome.SKIPPED, stream.update(mockInputConnection, "你好世界"))
+            assertTrue(stream.wasSkippedDueToUnreadableTail)
+            verify(mockInputConnection, times(1)).commitText("你好世界", 1)
+
+            // 模拟终端型宿主返回空串而非 null
+            val streamEmpty = StreamingVoiceText()
+            whenever(mockInputConnection.getTextBeforeCursor(anyInt(), anyInt())).thenReturn("")
+            assertEquals(VoiceWriteOutcome.LOCAL_ACCEPTED, streamEmpty.update(mockInputConnection, "串流测试"))
+            assertEquals(VoiceWriteOutcome.SKIPPED, streamEmpty.update(mockInputConnection, "串流测试"))
+            assertTrue(streamEmpty.wasSkippedDueToUnreadableTail)
+        } finally {
+            TerminalEditor.active = prevTerminal
+        }
+    }
 }
