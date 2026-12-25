@@ -69,7 +69,10 @@ object WindowsDevices {
     private var listener: NsdManager.DiscoveryListener? = null
     private var resolver: Job? = null
     private var pairing: Job? = null
-    private var persisted: List<WindowsPeer>? = null
+    private val initLock = Any()
+    @Volatile private var peersLoaded = false
+    @Volatile private var callbacksRegistered = false
+    @Volatile private var persisted: List<WindowsPeer>? = null
     private var activeFailures = 0
     private var settingsUsers = 0
     /** 键盘正在显示。收起后不在后台找电脑、查连接。 */
@@ -82,23 +85,67 @@ object WindowsDevices {
     private val isPairing get() = pairing?.isActive == true || confirmation.value != null
     private val prefs get() = context.getSharedPreferences("windows_device_pairing", Context.MODE_PRIVATE)
 
+    /** 同步初始化入口：供调用后立即读取 [saved] 的路径使用（如短信转发）；TLS/NSD 仍由 [DeviceHost] 在 IO 线程启动。 */
     fun initialize(value: Context) {
-        if (::context.isInitialized) return
-        context = value.applicationContext
+        prepareContext(value)
+        loadSavedPeersIfNeeded()
+        registerSystemCallbacksOnce()
+    }
+
+    /** 冷启动异步初始化入口：主线程仅记录 Context 并注册监听，Keystore 解密配对凭据仅在存在已保存记录时于 IO 线程执行（E-02）。 */
+    fun initializeAsync(value: Context) {
+        prepareContext(value)
+        registerSystemCallbacksOnce()
+        if (!peersLoaded) {
+            scope.launch(Dispatchers.IO) {
+                loadSavedPeersIfNeeded()
+            }
+        }
+    }
+
+    private fun prepareContext(value: Context) {
+        synchronized(initLock) {
+            if (!::context.isInitialized) {
+                context = value.applicationContext
+            }
+        }
         DeviceHost.initialize(context)
-        try {
-            val list = prefs.getString("peers", null)?.let { stored ->
-                val array = JSONArray(requireNotNull(SecureValueCipher.decrypt(stored)))
-                (0 until array.length()).map { peerFrom(array.getJSONObject(it)) }
-            } ?: prefs.getString("peer", null)?.let { legacy ->
-                // Single-computer pairing from before multi-device support.
-                listOf(peerFrom(JSONObject(requireNotNull(SecureValueCipher.decrypt(legacy)))))
-            } ?: emptyList()
-            _saved.value = list.distinctBy { it.id }.take(MAX_SAVED)
-            _paired.value = _saved.value.firstOrNull()
-            persisted = _saved.value
-            if (_saved.value.isNotEmpty()) _status.value = "已配对 ${savedNames()}，同网自动重连"
-        } catch (_: Exception) { _status.value = "配对凭据无法读取，请重新配对；原记录已保留" }
+    }
+
+    private fun loadSavedPeersIfNeeded() {
+        synchronized(initLock) {
+            if (peersLoaded) return
+            val hasPeers = prefs.contains("peers") || prefs.contains("peer")
+            if (!hasPeers) {
+                peersLoaded = true
+                persisted = emptyList()
+                return
+            }
+            try {
+                val list = prefs.getString("peers", null)?.let { stored ->
+                    val array = JSONArray(requireNotNull(SecureValueCipher.decrypt(stored)))
+                    (0 until array.length()).map { peerFrom(array.getJSONObject(it)) }
+                } ?: prefs.getString("peer", null)?.let { legacy ->
+                    // Single-computer pairing from before multi-device support.
+                    listOf(peerFrom(JSONObject(requireNotNull(SecureValueCipher.decrypt(legacy)))))
+                } ?: emptyList()
+                _saved.value = list.distinctBy { it.id }.take(MAX_SAVED)
+                _paired.value = _saved.value.firstOrNull()
+                persisted = _saved.value
+                if (_saved.value.isNotEmpty()) _status.value = "已配对 ${savedNames()}，同网自动重连"
+            } catch (_: Exception) {
+                _status.value = "配对凭据无法读取，请重新配对；原记录已保留"
+            } finally {
+                peersLoaded = true
+            }
+        }
+    }
+
+    private fun registerSystemCallbacksOnce() {
+        synchronized(initLock) {
+            if (callbacksRegistered) return
+            callbacksRegistered = true
+        }
         // 只记一个“该报到了”，不连网：等键盘弹出时再连。
         runCatching {
             ContextCompat.registerReceiver(context, object : BroadcastReceiver() {

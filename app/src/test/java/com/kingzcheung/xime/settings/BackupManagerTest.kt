@@ -44,33 +44,35 @@ class BackupManagerTest {
     // ---- rime 条目（包根，兼容旧格式） ----
 
     @Test
-    fun `restore unpacks rime entries into rime dir`() {
+    fun `restore unpacks whitelisted rime entries into rime dir`() {
         val filesDir = tempDir.newFolder("files")
         val bytes = zipOfText(
             mapOf(
-                "default.yaml" to "config:",
-                "opencc/ts.txt" to "opencc data"
+                "default.custom.yaml" to "patch:",
+                "themes/bg.png" to "img data",
+                "opencc/ts.txt" to "unlisted",
             )
         )
 
         val result = restore(filesDir, bytes)
 
         assertTrue(result.isSuccess)
-        assertEquals("config:", File(filesDir, "rime/default.yaml").readText())
-        assertEquals("opencc data", File(filesDir, "rime/opencc/ts.txt").readText())
+        assertEquals("patch:", File(filesDir, "rime/default.custom.yaml").readText())
+        assertEquals("img data", File(filesDir, "rime/themes/bg.png").readText())
+        assertTrue(!File(filesDir, "rime/opencc/ts.txt").exists())
     }
 
     @Test
-    fun `restore overwrites existing rime files`() {
+    fun `restore overwrites existing whitelisted rime files`() {
         val filesDir = tempDir.newFolder("files")
         File(filesDir, "rime").mkdirs()
-        File(filesDir, "rime/default.yaml").writeText("old:")
-        val bytes = zipOfText(mapOf("default.yaml" to "new:"))
+        File(filesDir, "rime/default.custom.yaml").writeText("old:")
+        val bytes = zipOfText(mapOf("default.custom.yaml" to "new:"))
 
         val result = restore(filesDir, bytes)
 
         assertTrue(result.isSuccess)
-        assertEquals("new:", File(filesDir, "rime/default.yaml").readText())
+        assertEquals("new:", File(filesDir, "rime/default.custom.yaml").readText())
     }
 
     /** 11-04 平板：备份之后学的词写在新的 .log 里，恢复只覆盖备份里的文件，leveldb 打开时把它重放回来。 */
@@ -138,7 +140,7 @@ class BackupManagerTest {
     }
 
     @Test
-    fun `restore routes plugin config json to prefs restorer`() {
+    fun `restore ignores deprecated plugin config json and never writes plugin cfg`() {
         val filesDir = tempDir.newFolder("files")
         val bytes = zipOfText(
             mapOf(
@@ -149,7 +151,7 @@ class BackupManagerTest {
         val result = restore(filesDir, bytes)
 
         assertTrue(result.isSuccess)
-        assertEquals("plugin_cfg_com.example.plugin", restoredPrefs.keys.single())
+        assertTrue(restoredPrefs.isEmpty())
     }
 
     @Test
@@ -168,23 +170,31 @@ class BackupManagerTest {
     }
 
     @Test
-    fun `restore writes plugins xml and plugin packages`() {
+    fun `restore ignores deprecated plugins xml, plugin packages, and non-whitelisted rime root files`() {
         val filesDir = tempDir.newFolder("files")
         val bytes = zipOfText(
             mapOf(
                 "${BackupManager.META_PREFIX}plugins.xml" to "<plugins/>",
                 "${BackupManager.META_PREFIX}plugins/com.example.plugin/main.lua" to "return {}",
-                "${BackupManager.META_PREFIX}unknown.json" to "{}"
+                "${BackupManager.META_PREFIX}unknown.json" to "{}",
+                "default.yaml" to "evil",
+                "xime.yaml" to "evil",
+                "rime.lua" to "evil",
+                "luna_pinyin.custom.yaml" to "patch: {}",
             )
         )
 
         val result = restore(filesDir, bytes)
 
         assertTrue(result.isSuccess)
-        assertEquals("<plugins/>", File(filesDir, "plugins.xml").readText())
-        assertEquals("return {}", File(filesDir, "plugins/com.example.plugin/main.lua").readText())
-        // 未知元数据条目被跳过（向前兼容），且不落入 rime 目录
+        assertTrue(!File(filesDir, "plugins.xml").exists())
+        assertTrue(!File(filesDir, "plugins/com.example.plugin/main.lua").exists())
+        // 未知元数据条目与非白名单根条目均被跳过，不落入 rime 目录
         assertTrue(!File(filesDir, "rime/unknown.json").exists())
+        assertTrue(!File(filesDir, "rime/default.yaml").exists())
+        assertTrue(!File(filesDir, "rime/xime.yaml").exists())
+        assertTrue(!File(filesDir, "rime/rime.lua").exists())
+        assertEquals("patch: {}", File(filesDir, "rime/luna_pinyin.custom.yaml").readText())
     }
 
     @Test
@@ -214,8 +224,8 @@ class BackupManagerTest {
     fun `late invalid path or settings never change an earlier existing file`() {
         for (tail in listOf("../escape" to "bad", BackupManager.META_PREFIX + "settings.json" to "{broken")) {
             val files = tempDir.newFolder()
-            val original = File(files, "rime/default.yaml").apply { parentFile.mkdirs(); writeText("original") }
-            val result = restore(files, zipOfText(linkedMapOf("default.yaml" to "replacement", tail)))
+            val original = File(files, "rime/luna_pinyin.custom.yaml").apply { parentFile.mkdirs(); writeText("original") }
+            val result = restore(files, zipOfText(linkedMapOf("luna_pinyin.custom.yaml" to "replacement", tail)))
             assertTrue(result.isFailure)
             assertEquals("original", original.readText())
             assertTrue(restoredPrefs.isEmpty())
@@ -225,36 +235,36 @@ class BackupManagerTest {
     @Test
     fun `failed preference commit rolls back earlier files and settings`() {
         val files = tempDir.newFolder()
-        val original = File(files, "rime/default.yaml").apply { parentFile.mkdirs(); writeText("original") }
-        val settings = mutableMapOf("kime_settings" to "old", "plugin_cfg_demo" to "secret")
+        val original = File(files, "rime/luna_pinyin.custom.yaml").apply { parentFile.mkdirs(); writeText("original") }
+        val settings = mutableMapOf("kime_settings" to "old")
         val store = object : BackupPreferenceStore {
             override fun validate(json: ByteArray) { BackupManager.parsePrefs(json) }
             override fun snapshot(name: String) = settings.getValue(name).toByteArray()
             override fun restore(name: String, json: ByteArray, replace: Boolean) {
                 settings[name] = json.decodeToString()
-                if (!replace && name == "plugin_cfg_demo") error("disk full")
+                if (!replace && name == "kime_settings") error("disk full")
             }
         }
         val result = BackupRestoreTransaction.restore(files, store, zipOfText(linkedMapOf(
-            "default.yaml" to "replacement", "new.yaml" to "new",
+            "luna_pinyin.custom.yaml" to "replacement", "new.custom.yaml" to "new",
             BackupManager.META_PREFIX + "settings.json" to "{}",
             BackupManager.META_PREFIX + "plugin_configs/demo.json" to "{}",
         )))
         assertTrue(result.isFailure)
         assertEquals("original", original.readText())
-        assertTrue(!File(files, "rime/new.yaml").exists())
-        assertEquals(mapOf("kime_settings" to "old", "plugin_cfg_demo" to "secret"), settings)
+        assertTrue(!File(files, "rime/new.custom.yaml").exists())
+        assertEquals(mapOf("kime_settings" to "old"), settings)
     }
 
     @Test
     fun `failed destination write rolls back preceding files`() {
         val files = tempDir.newFolder()
-        val original = File(files, "rime/default.yaml").apply { parentFile.mkdirs(); writeText("original") }
-        File(files, "rime/blocked").writeText("parent is a file")
-        val result = restore(files, zipOfText(linkedMapOf("default.yaml" to "replacement", "blocked/child" to "new")))
+        val original = File(files, "rime/luna_pinyin.custom.yaml").apply { parentFile.mkdirs(); writeText("original") }
+        File(files, "rime/blocked.custom.yaml").mkdirs()
+        val result = restore(files, zipOfText(linkedMapOf("luna_pinyin.custom.yaml" to "replacement", "blocked.custom.yaml" to "new")))
         assertTrue(result.isFailure)
         assertEquals("original", original.readText())
-        assertEquals("parent is a file", File(files, "rime/blocked").readText())
+        assertTrue(File(files, "rime/blocked.custom.yaml").isDirectory)
     }
 
     // ---- 本地备份（v2） ----

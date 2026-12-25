@@ -97,27 +97,39 @@ object DeviceHost {
     /** Clipboard sync is on: keep listening for pushes even when this device is not offering pairing. */
     private var receiving = false
     private val lock = Any()
+    @Volatile private var userToggledEnabled = false
     private val prefs get() = context.getSharedPreferences("device_host", Context.MODE_PRIVATE)
 
     fun initialize(value: Context) {
-        if (::context.isInitialized) return
-        context = value.applicationContext
-        _devices.value = runCatching { loadDevices() }.getOrDefault(emptyList())
-        _enabled.value = prefs.getBoolean("enabled", false)
-        if (_enabled.value) start()
+        synchronized(this) {
+            if (::context.isInitialized) return
+            context = value.applicationContext
+        }
+        // Keystore 解密、TLS 密钥生成、端口绑定与 NSD 注册全部放到 IO 线程，避免阻塞冷启动主线程（E-02）。
+        scope.launch {
+            val enabled = prefs.getBoolean("enabled", false)
+            val loaded = runCatching { loadDevices() }.getOrDefault(emptyList())
+            val shouldStart = synchronized(lock) {
+                if (_devices.value.isEmpty() && loaded.isNotEmpty()) _devices.value = loaded
+                if (!userToggledEnabled) _enabled.value = enabled
+                _enabled.value || receiving
+            }
+            if (shouldStart) refresh()
+        }
     }
 
     fun setEnabled(on: Boolean) {
+        synchronized(lock) { userToggledEnabled = true }
         prefs.edit().putBoolean("enabled", on).apply()
         _enabled.value = on
-        refresh()
+        scope.launch { refresh() }
     }
 
     /** Clipboard sync started or stopped. */
     fun setReceiving(on: Boolean) {
         if (!::context.isInitialized) return
         receiving = on
-        refresh()
+        scope.launch { refresh() }
     }
 
     @Synchronized

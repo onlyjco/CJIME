@@ -19,13 +19,22 @@ internal object RemoteModelVersions {
     private const val MIN_INTERVAL_MS = 10 * 60 * 1000L
     @Volatile private var lastFetch = 0L
 
-    /** [remote] 里 [builtin] 没有的版本放到最前面（目录里越靠前越新）；不认识的模型、没写全校验值的版本不要。 */
+    private val NATIVE_ENGINE_IDS = setOf(
+        BuiltinModelCatalog.SPEECH_ENGINE,
+        BuiltinModelCatalog.JAPANESE_ENGINE,
+    )
+
+    private fun containsNativeLibrary(version: ModelVersion): Boolean =
+        version.files.any { it.name.endsWith(".so", ignoreCase = true) }
+
+    /** [remote] 里 [builtin] 没有的版本放到最前面（目录里越靠前越新）；不认识的模型、没写全校验值或含原生 .so 库的远端版本不要（S-03）。 */
     fun merge(builtin: List<ModelInfo>, remote: List<ModelInfo>): List<ModelInfo> {
         val byId = remote.groupBy { it.id }
         return builtin.map { model ->
+            if (model.id in NATIVE_ENGINE_IDS) return@map model
             val known = model.versions.mapTo(HashSet()) { it.version }
             val extra = byId[model.id].orEmpty().flatMap { it.versions }
-                .filter { it.version.isNotBlank() && it.version !in known && pinned(it) }
+                .filter { it.version.isNotBlank() && it.version !in known && pinned(it) && !containsNativeLibrary(it) }
                 .distinctBy { it.version }
             if (extra.isEmpty()) model else model.copy(versions = extra + model.versions)
         }

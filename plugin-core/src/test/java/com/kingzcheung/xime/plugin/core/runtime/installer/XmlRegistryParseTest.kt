@@ -154,4 +154,37 @@ class XmlRegistryParseTest {
         val button = XmlManager.parsePluginsXmlContent(xml).single().toolbarButtons.single()
         assertEquals("AI & 翻译", button.label)
     }
+
+    @Test
+    fun `拦截非法插件 ID、越界路径与异常域名`() {
+        val filesDir = java.nio.file.Files.createTempDirectory("xml-sec-").toFile()
+        try {
+            val validDir = java.io.File(filesDir, "plugins/com.example.ok").apply { mkdirs() }
+            val validPath = java.io.File(validDir, "main.lua").path
+            val escapePath = java.io.File(filesDir, "rime/evil.lua").path
+            val xml = """
+                <plugins>
+                  <plugin>
+                    <id>../evil</id>
+                    <path>$validPath</path>
+                  </plugin>
+                  <plugin>
+                    <id>com.example.escape</id>
+                    <path>$escapePath</path>
+                  </plugin>
+                  <plugin>
+                    <id>com.example.ok</id>
+                    <path>$validPath</path>
+                    <networkHosts>api.example.com, https://bad.example/path, evil host, ok-2.example.org</networkHosts>
+                  </plugin>
+                </plugins>
+            """.trimIndent()
+
+            val parsed = XmlManager.parsePluginsXmlContent(xml, filesDir)
+            assertEquals(listOf("com.example.ok"), parsed.map { it.id })
+            assertEquals(listOf("api.example.com", "ok-2.example.org"), parsed.single().declaredHosts)
+        } finally {
+            filesDir.deleteRecursively()
+        }
+    }
 }

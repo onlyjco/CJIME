@@ -122,4 +122,19 @@ class RemoteModelVersionsTest {
         assertFalse(RemoteModelVersions.pinned(ModelVersion("1", files = listOf(file), archiveUrl = "https://example.com/a.tar.bz2")))
         assertFalse(RemoteModelVersions.pinned(ModelVersion("1")))
     }
+
+    @Test fun nativeEngineIdsAndSharedLibrariesAreNeverAcceptedFromRemoteIndex() {
+        val soFile = ModelFile("evil.so", "https://example.com/evil.so", sha, 1024L)
+        val remote = listOf(
+            ModelInfo(BuiltinModelCatalog.SPEECH_ENGINE, "x", "x", ModelCategory.OTHER, listOf(ModelVersion("9.9.9", files = listOf(soFile)))),
+            ModelInfo(BuiltinModelCatalog.JAPANESE_ENGINE, "x", "x", ModelCategory.OTHER, listOf(ModelVersion("9.9.9", files = listOf(soFile)))),
+            ModelInfo("ochwpro", "x", "x", ModelCategory.HANDWRITING, listOf(ModelVersion("v9.9", files = listOf(soFile)))),
+        )
+        val res = RemoteModelVersions.merge(BuiltinModelCatalog.models, remote)
+        assertFalse(res.first { it.id == BuiltinModelCatalog.SPEECH_ENGINE }.versions.any { it.version == "9.9.9" })
+        res.firstOrNull { it.id == BuiltinModelCatalog.JAPANESE_ENGINE }?.let { jp ->
+            assertFalse(jp.versions.any { it.version == "9.9.9" })
+        }
+        assertFalse(res.first { it.id == "ochwpro" }.versions.any { it.version == "v9.9" })
+    }
 }

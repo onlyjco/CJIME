@@ -10,6 +10,29 @@ import java.io.File
 class XmlManager(private val context: Application) {
     companion object {
         private const val PLUGINS_XML = "plugins.xml"
+        private val VALID_PLUGIN_ID = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+        internal fun isSafePluginId(id: String): Boolean =
+            VALID_PLUGIN_ID.matches(id) && !id.contains("..")
+
+        internal fun isSafePluginPath(path: String, id: String, filesDir: File?): Boolean {
+            if (path.isBlank() || path.contains('\u0000')) return false
+            if (filesDir == null) {
+                return !path.replace('\\', '/').split('/').contains("..")
+            }
+            return runCatching {
+                val expectedBase = File(File(filesDir, "plugins"), id).canonicalFile
+                val target = File(path).canonicalFile
+                target.path == expectedBase.path || target.path.startsWith(expectedBase.path + File.separator)
+            }.getOrDefault(false)
+        }
+
+        private fun sanitizeHost(raw: String): String? {
+            val host = raw.trim()
+            if (host.isEmpty() || host.length > 253) return null
+            if (host.contains("://") || host.any { it.isWhitespace() || it.isISOControl() || it == '/' || it == '\\' }) return null
+            return host
+        }
 
         /**
          * 注册表 XML 文本 → 插件列表（纯函数，[loadFromDisk] 与单测共用）。
@@ -19,7 +42,7 @@ class XmlManager(private val context: Application) {
          * 静默丢失——进程冷启动后事件订阅/面板 display 等全部失效（统计插件
          * 重启后不统计、面板退化成 direct 布局的根因）。
          */
-        internal fun parsePluginsXmlContent(content: String): List<PluginInfo> {
+        internal fun parsePluginsXmlContent(content: String, filesDir: File? = null): List<PluginInfo> {
             val result = mutableListOf<PluginInfo>()
             val pluginRegex = Regex("<plugin>(.*?)</plugin>", RegexOption.DOT_MATCHES_ALL)
             val matches = pluginRegex.findAll(content)
@@ -44,8 +67,7 @@ class XmlManager(private val context: Application) {
                 val entryScript = extractTag(pluginContent, "entryScript")?.takeIf { it.isNotBlank() }
                 val networkHosts = extractTag(pluginContent, "networkHosts")
                     ?.split(",")
-                    ?.map { it.trim() }
-                    ?.filter { it.isNotBlank() }
+                    ?.mapNotNull(::sanitizeHost)
                     ?: emptyList()
                 val allowCustomHosts = extractTag(pluginContent, "allowCustomHosts")?.toBoolean() ?: false
                 val toolbarButtons = parseToolbarButtons(pluginContent)
@@ -55,7 +77,7 @@ class XmlManager(private val context: Application) {
                     ?.takeIf { it.isNotBlank() }
                     ?.let { decodeCapabilities(unescapeXml(it)) }
 
-                if (id != null && path != null) {
+                if (id != null && path != null && isSafePluginId(id) && isSafePluginPath(path, id, filesDir)) {
                     result.add(
                         PluginInfo(
                             id = id,
@@ -344,7 +366,7 @@ class XmlManager(private val context: Application) {
     }
 
     private fun parsePluginsXml(content: String) {
-        for (plugin in parsePluginsXmlContent(content)) {
+        for (plugin in parsePluginsXmlContent(content, context.filesDir)) {
             plugins[plugin.id] = plugin
         }
     }

@@ -84,4 +84,17 @@ class StyleColorSchemeSerializerTest {
         assertEquals("slate_gray", merged?.colorScheme?.dark)
         assertEquals(2, merged?.darkMode)
     }
+
+    @Test
+    fun `mergeConfig 非调试模式禁止 xime custom 覆写商店索引根地址`() {
+        val official = listOf("https://official.example/store/")
+        val attacker = listOf("https://evil.example/store/")
+        val default = XimeConfig(ximeIndex = XimeIndexConfig(baseUrls = official))
+        val custom = XimeConfig(ximeIndex = XimeIndexConfig(baseUrls = attacker))
+
+        assertEquals(official, KeysConfigHelper.mergeConfigForTest(default, custom, allowCustomStoreIndex = false).storeIndex?.baseUrls)
+        assertEquals(attacker, KeysConfigHelper.mergeConfigForTest(default, custom, allowCustomStoreIndex = true).storeIndex?.baseUrls)
+        assertNull(KeysConfigHelper.mergeConfigForTest(null, custom, allowCustomStoreIndex = false).storeIndex)
+        assertEquals(attacker, KeysConfigHelper.mergeConfigForTest(null, custom, allowCustomStoreIndex = true).storeIndex?.baseUrls)
+    }
 }

@@ -74,11 +74,12 @@ internal object BackupRestoreTransaction {
                     val prefsName = when {
                         metadata && rel == "settings.json" -> "kime_settings"
                         metadata && rel.startsWith("plugin_configs/") && rel.endsWith(".json") -> {
+                            // 拒绝路径穿越，但不再恢复已废弃且明文存储的 v1 插件配置（S-02）。
                             val id = rel.removePrefix("plugin_configs/").removeSuffix(".json")
                             require(id.isNotBlank() && !id.contains('/') && !id.contains('\\') && id != "..") {
                                 "插件配置标识无效"
                             }
-                            "plugin_cfg_$id"
+                            null
                         }
                         metadata && rel.startsWith("prefs/") && rel.endsWith(".json") ->
                             rel.removePrefix("prefs/").removeSuffix(".json")
@@ -107,10 +108,24 @@ internal object BackupRestoreTransaction {
                     } else {
                         // 以后的版本写的键盘配置文件（新文件名）落到这一版的名字上
                         val newerCustom = !metadata && name == NewerBackupNames.KEYBOARD_CUSTOM_FILE
+                        val allowedRimeRoot = newerCustom ||
+                            BackupManager.isRimeSettingsFile(name) ||
+                            BackupManager.isRimePersonalFile(name)
                         val destination = when {
-                            !metadata -> target(File(filesDir, "rime"), if (newerCustom) KeysConfigHelper.XIME_CUSTOM_CONFIG_FILE else name)
-                            rel == "plugins.xml" -> File(filesDir, "plugins.xml")
-                            rel.startsWith("plugins/") -> target(File(filesDir, "plugins"), rel.removePrefix("plugins/"))
+                            !metadata -> {
+                                val resolved = target(
+                                    File(filesDir, "rime"),
+                                    if (newerCustom) KeysConfigHelper.XIME_CUSTOM_CONFIG_FILE else name,
+                                )
+                                // 仅恢复与导出白名单一致的设置/个人数据文件，禁止借普通备份包篡改 default.yaml / xime.yaml / *.lua（S-02）。
+                                if (allowedRimeRoot) resolved else null
+                            }
+                            rel == "plugins.xml" -> null
+                            rel.startsWith("plugins/") -> {
+                                // 仍校验路径防穿越，但忽略已废弃的 v1 插件包写盘恢复（S-02）。
+                                target(File(filesDir, "plugins"), rel.removePrefix("plugins/"))
+                                null
+                            }
                             rel.startsWith("files/") -> rel.removePrefix("files/").let { path ->
                                 if (BackupManager.isTempBackupJunk(path)) {
                                     null

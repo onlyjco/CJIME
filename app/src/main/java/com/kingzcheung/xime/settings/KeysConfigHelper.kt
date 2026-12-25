@@ -2054,11 +2054,18 @@ object KeysConfigHelper {
         }
     }
 
-    private fun mergeConfig(default: XimeConfig?, custom: XimeConfig?): XimeConfig {
+    private fun mergeConfig(
+        default: XimeConfig?,
+        custom: XimeConfig?,
+        allowCustomStoreIndex: Boolean = com.kingzcheung.xime.BuildConfig.DEBUG,
+    ): XimeConfig {
         if (custom == null) return default ?: XimeConfig()
-        if (default == null) return custom
+        if (default == null) {
+            return if (allowCustomStoreIndex) custom else custom.copy(ximeIndex = null, newerIndex = null)
+        }
         return XimeConfig(
-            ximeIndex = custom.storeIndex ?: default.storeIndex,
+            // 非调试构建禁止 xime.custom.yaml 覆写商店索引根地址，防止劫持插件与模型目录（S-03）。
+            ximeIndex = if (allowCustomStoreIndex) (custom.storeIndex ?: default.storeIndex) else default.storeIndex,
             // 合并而非替换：custom 覆盖同名字题，其余保留内置主题，
             // 这样用户只需在 xime.custom.yaml 中添加自定义背景主题而不会丢失内置主题。
             colorSchemes = mergeColorSchemes(default.colorSchemes, custom.colorSchemes),
@@ -2066,6 +2073,13 @@ object KeysConfigHelper {
             metadata = custom.metadata ?: default.metadata,
         )
     }
+
+    /** 仅供单元测试验证商店索引合并与 Release 门控。 */
+    internal fun mergeConfigForTest(
+        default: XimeConfig?,
+        custom: XimeConfig?,
+        allowCustomStoreIndex: Boolean,
+    ): XimeConfig = mergeConfig(default, custom, allowCustomStoreIndex)
 
     /** style 字段级深合并：custom 只覆盖显式配置的字段。 */
     private fun mergeStyle(default: StyleConfig?, custom: StyleConfig?): StyleConfig? {

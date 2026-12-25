@@ -1,17 +1,22 @@
 package com.kingzcheung.xime.ui.caption
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,6 +51,7 @@ class CallCaptionService : AccessibilityService(), LifecycleOwner, SavedStateReg
     private var inCall = false
     private var dismissedThisCall = false
     private var modeListener: Any? = null
+    private var screenReceiver: BroadcastReceiver? = null
     private var lastLevelLog = 0L
     private var lastStartAt = 0L
     private var route by mutableStateOf(CallRoute.Earpiece)
@@ -64,9 +70,17 @@ class CallCaptionService : AccessibilityService(), LifecycleOwner, SavedStateReg
     private val poll = object : Runnable {
         override fun run() {
             onAudioMode(audio.mode)
-            if (inCall) followRoute()
-            logLevel()
-            main.postDelayed(this, 1500)
+            if (inCall) {
+                followRoute()
+                logLevel()
+                main.postDelayed(this, 1500)
+                return
+            }
+            // API 31+ 待机完全依赖 OnModeChangedListener，不在非通话期常驻轮询（E-01）。
+            if (AndroidPlatform.callAudioRoute) return
+            // API < 31 仅在亮屏时低频轮询兜底，熄屏后停止唤醒等待 ACTION_SCREEN_ON。
+            val interactive = (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive != false
+            if (interactive) main.postDelayed(this, 1500)
         }
     }
 
@@ -82,9 +96,30 @@ class CallCaptionService : AccessibilityService(), LifecycleOwner, SavedStateReg
             val listener = AudioManager.OnModeChangedListener { mode -> main.post { onAudioMode(mode) } }
             audio.addOnModeChangedListener(Executor { it.run() }, listener)
             modeListener = listener
+            onAudioMode(audio.mode)
+        } else {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, intent: Intent) {
+                    when (intent.action) {
+                        Intent.ACTION_SCREEN_OFF -> if (!inCall) main.removeCallbacks(poll)
+                        Intent.ACTION_SCREEN_ON -> {
+                            main.removeCallbacks(poll)
+                            main.post(poll)
+                        }
+                    }
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            runCatching {
+                ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+                screenReceiver = receiver
+            }
+            // Mode callbacks are not delivered by every OEM prior to API 31; poll only while interactive or in a call.
+            main.post(poll)
         }
-        // Mode callbacks are not delivered by every OEM; a slow poll keeps entry automatic everywhere.
-        main.post(poll)
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
         CaptionFloat.service = this
         FileLogger.i(TAG, "connected sdk=${AndroidPlatform.sdk}")
@@ -106,7 +141,14 @@ class CallCaptionService : AccessibilityService(), LifecycleOwner, SavedStateReg
                 removeFloatOverlay()
             }
             dismissedThisCall = false; startCaptions()
+            main.removeCallbacks(poll)
+            main.postDelayed(poll, 1500)
         } else {
+            if (AndroidPlatform.callAudioRoute) {
+                main.removeCallbacks(poll)
+            } else if ((getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == false) {
+                main.removeCallbacks(poll)
+            }
             stopCaptions()
             floatController?.let { f ->
                 addFloatOverlay(f)
@@ -265,6 +307,10 @@ class CallCaptionService : AccessibilityService(), LifecycleOwner, SavedStateReg
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         main.removeCallbacksAndMessages(null)
         if (AndroidPlatform.callAudioRoute) (modeListener as? AudioManager.OnModeChangedListener)?.let { audio.removeOnModeChangedListener(it) }
+        screenReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+            screenReceiver = null
+        }
         stopCaptions()
         // Switched off while floating: the captions stop with the bar.
         if (CaptionFloat.service === this) CaptionFloat.service = null
