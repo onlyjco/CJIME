@@ -39,7 +39,10 @@ import androidx.compose.ui.unit.dp
 
 /** 中文输入：中文输出、拼音纠错、模糊音。 */
 @Composable
-fun ChineseInputSettingsContent(onBack: () -> Unit) {
+fun ChineseInputSettingsContent(
+    onBack: () -> Unit,
+    onOpenDoublePinyin: () -> Unit = {},
+) {
     val context = LocalContext.current
     val list = rememberLazyListState()
     val keyboardPrefs = com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences()
@@ -57,7 +60,18 @@ fun ChineseInputSettingsContent(onBack: () -> Unit) {
             item(key = "chinese-output") { ChineseOutputSection() }
             if (showZhuyinSection) item(key = "zhuyin-layout") { ZhuyinLayoutSection(keyboardPrefs) }
             item(key = "chinese-mixed") { ChineseMixedEnglishSection() }
-            item(key = "aux-code") { SettingsSection(title = "辅助码") { DoublePinyinAuxCodeSetting(keyboardPrefs) } }
+            item(key = "aux-code") {
+                SettingsSection(title = "辅助码") {
+                    SettingsItem(
+                        icon = Icons.TwoTone.Functions,
+                        title = "双拼与全拼辅助码",
+                        subtitle = "统一在「双拼方案」管理内置/自定义辅助码与外部方案辅助码",
+                        onClick = onOpenDoublePinyin,
+                        showArrow = true,
+                        searchKey = "双拼与全拼辅助码入口",
+                    )
+                }
+            }
             item(key = "neighbor-correction") { NeighborCorrectionSection() }
             item(key = "fuzzy-pinyin") { FuzzyPinyinSection() }
         }

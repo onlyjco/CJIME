@@ -5843,15 +5843,27 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
     }
 
-    /** 键盘顶上「撤销」：把刚才删掉的候选放回（用户词库、英文记忆、固定位置），再重出候选。 */
+    /** 键盘顶上「撤销」：把刚才删掉的候选放回（用户词库、英文记忆、侧表词频、固定位置），再重出候选。 */
     internal fun undoForgetCandidate() {
         val undo = forgetUndo.take() ?: return
         postRimeJob {
             val restored = service.rimeEngine.undoForget(undo)
-            if (restored && undo.undoKind == com.kingzcheung.xime.rime.RimeEngine.ForgetUndoKind.ENGLISH_DEMOTE) {
+            val isEnglishKind = undo.undoKind == com.kingzcheung.xime.rime.RimeEngine.ForgetUndoKind.ENGLISH_DEMOTE ||
+                undo.undoKind == com.kingzcheung.xime.rime.RimeEngine.ForgetUndoKind.ENGLISH_MEMORY ||
+                undo.undoKind == com.kingzcheung.xime.rime.RimeEngine.ForgetUndoKind.ENGLISH_ASSOCIATION
+            if (restored && isEnglishKind) {
                 englishCompletionCache.clear()
             }
             FileLogger.i(XimeInputMethodService.TAG, "ForgetCandidate undo: len=${undo.text.length} kind=${undo.undoKind} restored=$restored")
+            val refreshAssoc = if (restored && undo.undoKind == com.kingzcheung.xime.rime.RimeEngine.ForgetUndoKind.ENGLISH_ASSOCIATION) {
+                withEditor {
+                    val current = service.candidateState.value
+                    if (!undo.englishPrefix.isNullOrEmpty() && current.pendingEnglishText == undo.englishPrefix) current else null
+                }
+            } else null
+            if (refreshAssoc != null) {
+                requestEnglishCompletions(refreshAssoc)
+            }
             withEditor {
                 refreshAfterForget(service.uiState.value.currentSchemaId)
                 val message = if (restored) "已放回「${undo.text}」" else "输入已经变了，没能放回「${undo.text}」"
@@ -6097,11 +6109,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
     }
 
-    /** 英文直输候选栏长按遗忘英文词（个人记忆词直接移除，内置词降权不再推荐，并解除该词自动纠错屏蔽）：删除后立即刷新候选。 */
+    /** 英文直输候选栏长按遗忘英文词（个人记忆词直接移除，内置词降权不再推荐，并解除该词自动纠错屏蔽）：纳入 3 秒撤销条（E-23）。 */
     internal fun deleteEnglishAssociation(text: String) {
         postRimeJob {
             val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
-            val wasRejected = englishAutoCorrectTracker.clearRejected(text)
+            val sideSnapshot = service.rimeEngine.captureSideFiles(
+                rimeDir,
+                com.kingzcheung.xime.rime.ENGLISH_FORGET_SIDE_FILES,
+            )
+            val restoreRejected = englishAutoCorrectTracker.clearRejectedUndoable(text)
+            val wasRejected = restoreRejected != null
             val forgotten = com.kingzcheung.xime.settings.EnglishWordMemory.forget(rimeDir, text)
             val isBuiltin = com.kingzcheung.xime.association.AssociationService.isBuiltinEnglishWord(text)
             val demoted = if (isBuiltin) {
@@ -6113,6 +6130,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             if (pendingEnglishAutoCorrection?.second?.word?.equals(text, ignoreCase = true) == true) {
                 pendingEnglishAutoCorrection = null
             }
+            val prefixSnapshot = service.candidateState.value.pendingEnglishText
             val refreshTarget = withEditor {
                 val current = service.candidateState.value
                 val nextAuto = current.englishAutoCorrectionWord?.takeUnless { it.equals(text, ignoreCase = true) }
@@ -6128,7 +6146,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             if (refreshTarget != null) {
                 requestEnglishCompletions(refreshTarget)
             }
-            showForgetResult(text, 3)
+            val assocUndo = com.kingzcheung.xime.rime.RimeEngine.ForgetSnapshot(
+                text = text,
+                schemaId = service.uiState.value.currentSchemaId,
+                input = "",
+                userDict = forgetUndo.snapshotFile,
+                englishFiles = sideSnapshot,
+                pinnedPlace = null,
+                undoKind = com.kingzcheung.xime.rime.RimeEngine.ForgetUndoKind.ENGLISH_ASSOCIATION,
+                englishPrefix = prefixSnapshot,
+                onUndoRestored = restoreRejected,
+            )
+            withEditor { forgetUndo.offer(assocUndo, forgetMessage(text, 3)) }
         }
     }
 
@@ -6141,10 +6170,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
     }
 
-    /** A remembered hand-typed English word (lua/cyime_en_memory.lua) has no Rime record: forget it from its file. */
+    /** A remembered hand-typed English word (lua/cyime_en_memory.lua) has no Rime record: forget it from its file with undo snapshot (E-23). */
     private suspend fun forgetEnglishWord(text: String): Boolean {
-        if (!supportsEnglishMemoryRecallSchema(service.uiState.value.currentSchemaId)) return false
+        val schemaId = service.uiState.value.currentSchemaId
+        if (!supportsEnglishMemoryRecallSchema(schemaId)) return false
         val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
+        val sideSnapshot = service.rimeEngine.captureSideFiles(
+            rimeDir,
+            com.kingzcheung.xime.rime.ENGLISH_FORGET_SIDE_FILES,
+        )
+        val pinBefore = service.rimeEngine.candidatePinInfo(text)?.takeIf { it.pinned }?.pinnedPlace
+        val inputBefore = service.rimeEngine.readQueuedComposition()?.input.orEmpty()
         // 精确大小写匹配：忘掉内置小写 gemini 时不误删个人记忆里的大写 Gemini。
         if (!com.kingzcheung.xime.settings.EnglishWordMemory.forget(rimeDir, text, exactCase = true)) return false
         englishCompletionCache.clear()
@@ -6153,9 +6189,22 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 强制重算当前未确认合成，使候选栏立即刷新（避免 setInput 同串复用旧段缓存）。
         service.rimeEngine.refreshComposition()
         // 词库里也有这个词（回车打过的 appointment）：忘掉记录后它还在候选里，直接按词库英文词降权。
-        if (service.rimeEngine.getCandidates().any { it == text } && demoteEnglishWord(text)) return true
-        withEditor { service.updateUI() }
-        showForgetResult(text, 3)
+        val stillInCandidates = service.rimeEngine.getCandidates().any { it == text }
+        val demotedToo = if (stillInCandidates) demoteEnglishWord(text, showToast = false) else false
+        val undoSnapshot = com.kingzcheung.xime.rime.RimeEngine.ForgetSnapshot(
+            text = text,
+            schemaId = schemaId,
+            input = inputBefore,
+            userDict = forgetUndo.snapshotFile,
+            englishFiles = sideSnapshot,
+            pinnedPlace = pinBefore,
+            undoKind = com.kingzcheung.xime.rime.RimeEngine.ForgetUndoKind.ENGLISH_MEMORY,
+        )
+        val message = forgetMessage(text, if (demotedToo) 4 else 3)
+        withEditor {
+            service.updateUI()
+            forgetUndo.offer(undoSnapshot, message)
+        }
         return true
     }
 

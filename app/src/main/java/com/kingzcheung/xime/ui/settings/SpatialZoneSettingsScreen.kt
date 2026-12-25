@@ -1223,20 +1223,20 @@ private fun KeyboardZoneBody(
         }
         "skin" -> {
             val defaultSkinSub = when (subTabKey) {
-                "theme" -> 1
+                "color" -> 1
                 "image" -> 2
                 "font" -> 3
-                "color" -> 0
+                "theme" -> 0
                 else -> 0
             }
             var skinSub by rememberSaveable(subTabKey) { mutableIntStateOf(defaultSkinSub) }
             ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
-                listOf(0 to "自由调色", 1 to "主题材质", 2 to "贴图配置", 3 to "字体显示").forEach { (idx, label) ->
+                listOf(0 to "主题材质", 1 to "自由调色", 2 to "贴图配置", 3 to "字体显示").forEach { (idx, label) ->
                     SettingsChoiceChip(selected = skinSub == idx, onClick = { skinSub = idx; onResetScroll() }, label = label)
                 }
             }
             when (skinSub) {
-                0 -> StudioPanelCard(title = "全自由调色板", scope = "逐区域调节背景、键帽、候选与强调色") {
+                1 -> StudioPanelCard(title = "全自由调色板", scope = "逐区域调节背景、键帽、候选与强调色") {
                     StudioFullColorPalettePanel(context, scheme, isDark, customStyle)
                 }
                 2 -> StudioPanelCard(title = "背景图、键帽贴图与配置包", scope = "支持主题皮肤保存位、可视化预览与自定义布局一键导出/导入", searchKeys = listOf("背景图片")) {

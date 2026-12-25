@@ -151,7 +151,12 @@ fun SettingsScreen(
                 onOpenEnglishInput = { navController.navigate(SettingsRoutes.EnglishInput) },
                 onConfigureExternalSchema = { id -> navController.navigate(SettingsRoutes.externalSchemaConfig(id)) })
         }
-        composable(SettingsRoutes.ChineseInput) { ChineseInputSettingsContent { navController.popBackStack() } }
+        composable(SettingsRoutes.ChineseInput) {
+            ChineseInputSettingsContent(
+                onBack = { navController.popBackStack() },
+                onOpenDoublePinyin = { navController.navigate(SettingsRoutes.DoublePinyin) },
+            )
+        }
         composable(SettingsRoutes.EnglishInput) { EnglishInputSettingsContent { navController.popBackStack() } }
         composable(SettingsRoutes.DoublePinyin) {
             DoublePinyinSettingsContent(

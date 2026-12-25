@@ -346,30 +346,38 @@ internal object VolcengineSpeechApi {
         httpError: (Int, String?) -> String,
         timeoutMs: Long = 25_000L,
         options: RequestOptions = optionsForEndpoint(baseUrl),
+        activeCallRef: java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>? = null,
     ): String {
         val url = endpoint(baseUrl)
         val headers = headers(appId, apiKey, resourceId(model, url), UUID.randomUUID().toString())
-        return if (isFlash(url)) flash(client, url, headers, pcm, httpError, options)
+        return if (isFlash(url)) flash(client, url, headers, pcm, httpError, options, activeCallRef)
         else stream(client, url, headers, pcm, httpError, timeoutMs, options)
     }
 
     private fun flash(client: OkHttpClient, url: String, headers: Map<String, String>, pcm: ByteArray,
-                      httpError: (Int, String?) -> String, options: RequestOptions): String {
+                      httpError: (Int, String?) -> String, options: RequestOptions,
+                      activeCallRef: java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>? = null): String {
         val body = requestJson(options).apply {
             getJSONObject("audio").put("data", Base64.getEncoder().encodeToString(OnlineSpeechApi.wav(pcm)))
                 .put("format", "wav").remove("codec")
         }.toString().toRequestBody("application/json".toMediaType())
         val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }
             .header("X-Api-Sequence", "-1").post(body).build()
-        client.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            val json = runCatching { JSONObject(raw) }.getOrNull()
-            val message = response.header("X-Api-Message")
-            check(response.isSuccessful) { httpError(response.code, message ?: json?.optString("message")?.takeIf { it.isNotBlank() }) }
-            val status = response.header("X-Api-Status-Code")?.toLongOrNull()
-            if (status == CODE_SILENCE) return ""
-            if (status != null && status != CODE_OK) error(errorText(status, message))
-            return resultText(json) ?: error("接口返回的格式看不懂")
+        val call = client.newCall(request)
+        activeCallRef?.set(call)
+        try {
+            call.execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                val message = response.header("X-Api-Message")
+                check(response.isSuccessful) { httpError(response.code, message ?: json?.optString("message")?.takeIf { it.isNotBlank() }) }
+                val status = response.header("X-Api-Status-Code")?.toLongOrNull()
+                if (status == CODE_SILENCE) return ""
+                if (status != null && status != CODE_OK) error(errorText(status, message))
+                return resultText(json) ?: error("接口返回的格式看不懂")
+            }
+        } finally {
+            activeCallRef?.compareAndSet(call, null)
         }
     }
 
@@ -379,6 +387,7 @@ internal object VolcengineSpeechApi {
         var text: String? = null
         var failure: String? = null
         var latest = ""
+        val serverCompleted = java.util.concurrent.atomic.AtomicBoolean(false)
         fun finish(result: String?, error: String?) {
             if (done.count == 0L) return
             text = result; failure = error; done.countDown()
@@ -397,18 +406,19 @@ internal object VolcengineSpeechApi {
                     finish(null, "接口返回的格式看不懂"); webSocket.cancel(); return
                 }
                 if (frame.type == SERVER_ERROR) {
-                    if (frame.code == CODE_SILENCE) finish("", null) else finish(null, frameError(frame))
+                    if (frame.code == CODE_SILENCE) { serverCompleted.set(true); finish("", null) } else finish(null, frameError(frame))
                     webSocket.close(1000, null); return
                 }
                 if (frame.type != FULL_SERVER_RESPONSE) return
                 // 中间结果只在有字时更新，最后一条万一是空的也不丢前面认出的字。
                 resultText(frame.json)?.takeIf { it.isNotEmpty() }?.let { latest = it }
-                if (frame.last) { finish(latest, null); webSocket.close(1000, null) }
+                if (frame.last) { serverCompleted.set(true); finish(latest, null); webSocket.close(1000, null) }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 val tail = latest
-                if (tail.isNotEmpty()) {
+                // 未收到终帧（frame.last）的异常断开按失败上报，交由上层走完整 PCM 本地兜底（E-11）。
+                if (serverCompleted.get() || (code == 1000 && tail.isNotEmpty())) {
                     finish(tail, null)
                 } else {
                     finish(null, "服务器断开了连接" + reason.takeIf { it.isNotBlank() }?.let { "：${shorten(it)}" }.orEmpty())
@@ -417,12 +427,8 @@ internal object VolcengineSpeechApi {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                val tail = latest
-                if (tail.isNotEmpty()) {
-                    finish(tail, null)
-                } else {
-                    finish(null, connectError(response, httpError))
-                }
+                // 断流未收到终帧一律按失败处理，触发完整 PCM 本地兜底；无本地兜底时由上层保留 latestText（E-11）。
+                finish(null, connectError(response, httpError))
             }
         }
         val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
@@ -555,6 +561,7 @@ internal object VolcengineSpeechApi {
             synchronized(lock) { lastSent = true; socket }?.cancel()
         }
 
+        @Volatile private var serverCompleted = false
         private val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 synchronized(lock) {
@@ -571,7 +578,7 @@ internal object VolcengineSpeechApi {
                     end(null, "接口返回的格式看不懂"); webSocket.cancel(); return
                 }
                 if (frame.type == SERVER_ERROR) {
-                    if (frame.code == CODE_SILENCE) end("", null) else end(null, frameError(frame))
+                    if (frame.code == CODE_SILENCE) { serverCompleted = true; end("", null) } else end(null, frameError(frame))
                     webSocket.close(1000, null); return
                 }
                 if (frame.type != FULL_SERVER_RESPONSE) return
@@ -579,13 +586,14 @@ internal object VolcengineSpeechApi {
                 // 使用 mergeLiveFrameText 按 start_time 累计 definite 分句，避免停顿续说时前句被冲掉。
                 val merged = synchronized(definiteUtterances) { mergeLiveFrameText(frame.json, definiteUtterances) }
                 val changed = merged?.takeIf { it.isNotEmpty() && it != latest }?.also { latest = it } != null
-                if (frame.last) { end(latest, null); webSocket.close(1000, null) }
+                if (frame.last) { serverCompleted = true; end(latest, null); webSocket.close(1000, null) }
                 else if (changed) onPartial(latest)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 val tail = latest
-                if (lastSent && tail.isNotEmpty()) {
+                // 未收到终帧且非正常关闭（1000）时按失败上报，触发完整 PCM 本地兜底，不吞后半段（E-11）。
+                if (serverCompleted || (lastSent && code == 1000 && tail.isNotEmpty())) {
                     end(tail, null)
                 } else {
                     end(null, "服务器断开了连接" + reason.takeIf { it.isNotBlank() }?.let { "：${shorten(it)}" }.orEmpty())
@@ -594,12 +602,8 @@ internal object VolcengineSpeechApi {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                val tail = latest
-                if (lastSent && tail.isNotEmpty()) {
-                    end(tail, null)
-                } else {
-                    end(null, connectError(response, httpError))
-                }
+                // 弱网中途断流不误报成功：交由上层优先跑完整 PCM 本地兜底，兜底不可用时再保留 latestText（E-11）。
+                end(null, connectError(response, httpError))
             }
         }
     }

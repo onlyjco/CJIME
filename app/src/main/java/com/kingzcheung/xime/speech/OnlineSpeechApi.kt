@@ -241,18 +241,21 @@ object OnlineSpeechApi {
         pcm: ByteArray,
         language: InputLanguage,
         speechContext: SpeechContextSnapshot? = null,
+        activeCallRef: java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>? = null,
     ): Result<String> = runCatching {
         val config = config(context)
         require(config.apiKey.isNotBlank()) { "未填写密钥" }
         // 请求头只能是英文字符；密钥里混进中文或符号时 OkHttp 会把整个密钥写进报错，这里先拦下。
         require(config.apiKey.all { it in '!'..'~' }) { "密钥里有多余的文字，请重新粘贴密钥" }
         if (config.bodyTemplate.isNotBlank()) {
-            return@runCatching post(config.baseUrl, config, wav(pcm), language)
+            return@runCatching post(config.baseUrl, config, wav(pcm), language, activeCallRef = activeCallRef)
         }
         if (VolcengineSpeechApi.isVolcengine(config.baseUrl)) {
             val opts = volcengineOptions(config, speechContext, anonUid(context))
-            return@runCatching VolcengineSpeechApi.transcribe(client, config.baseUrl, config.appId, config.apiKey,
-                config.model, pcm, ::httpError, options = opts)
+            return@runCatching VolcengineSpeechApi.transcribe(
+                client, config.baseUrl, config.appId, config.apiKey,
+                config.model, pcm, ::httpError, options = opts, activeCallRef = activeCallRef,
+            )
         }
         val url = endpoint(config.baseUrl, config.model)
         val wav = wav(pcm)
@@ -260,10 +263,10 @@ object OnlineSpeechApi {
             buildTranscriptionPrompt(config, speechContext)
         } else null
         try {
-            post(url, config, wav, language, prompt)
+            post(url, config, wav, language, prompt, activeCallRef)
         } catch (e: HttpFailure) {
             if (e.code == 400 && !prompt.isNullOrBlank()) {
-                return@runCatching post(url, config, wav, language, prompt = null)
+                return@runCatching post(url, config, wav, language, prompt = null, activeCallRef = activeCallRef)
             }
             // 不认识的服务商：OpenAI 式地址 404，换成对话接口再试一次；还不行就把两个地址都写出来。
             // 服务商明说是模型名不对（Groq：The model `x` does not exist）时不换接口，直接说模型名。
@@ -271,7 +274,7 @@ object OnlineSpeechApi {
             val fallback = if (e.code == 404 && !isChatAudio(config.baseUrl, config.model)) chatFallback(config.baseUrl) else null
             if (fallback == null) throw e
             try {
-                post(fallback, config, wav, language)
+                post(fallback, config, wav, language, activeCallRef = activeCallRef)
             } catch (second: HttpFailure) {
                 if (second.code != 404) throw second
                 error("接口地址或模型名不对（404）：试过 ${e.url} 和 ${second.url}" + (e.detail?.let { "（$it）" } ?: ""))
@@ -548,7 +551,14 @@ object OnlineSpeechApi {
     }
 
     /** 发一次识别请求，返回文字。HTTP 失败抛 [HttpFailure]。 */
-    private fun post(url: String, config: Config, wav: ByteArray, language: InputLanguage, prompt: String? = null): String {
+    private fun post(
+        url: String,
+        config: Config,
+        wav: ByteArray,
+        language: InputLanguage,
+        prompt: String? = null,
+        activeCallRef: java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>? = null,
+    ): String {
         val chat = url.endsWith("/chat/completions")
         val body = when {
             config.bodyTemplate.isNotBlank() -> {
@@ -580,29 +590,35 @@ object OnlineSpeechApi {
             // 小米 MiMo 文档写的是 api-key 头；两个都带，哪种都认。
             .apply { if (chat) header("api-key", config.apiKey) }
             .post(body).build()
-        client.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            val json = runCatching { JSONObject(text) }.getOrNull()
-            if (!response.isSuccessful) {
-                val detail = serverMessage(json, text)
-                // 404 时写出试的完整地址，一眼看出是地址错了还是模型名错了。
-                val message = if (response.code == 404) "接口地址或模型名不对（404）：$url" + (detail?.let { "（$it）" } ?: "")
-                    else httpError(response.code, detail)
-                throw HttpFailure(response.code, url, message, detail, response.code == 404 && isModelMissing(json))
-            }
-            checkNotNull(json) { "接口返回的格式看不懂" }
-            businessError(json)?.let { error(it) }
-            if (config.bodyTemplate.isNotBlank() && config.textPath.isNotBlank()) {
-                var value: Any? = json
-                for (key in config.textPath.split('.')) value = when (val obj = value) {
-                    is JSONObject -> obj.opt(key)
-                    is JSONArray -> key.toIntOrNull()?.let { obj.opt(it) }
-                    else -> null
+        val call = client.newCall(request)
+        activeCallRef?.set(call)
+        try {
+            call.execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(text) }.getOrNull()
+                if (!response.isSuccessful) {
+                    val detail = serverMessage(json, text)
+                    // 404 时写出试的完整地址，一眼看出是地址错了还是模型名错了。
+                    val message = if (response.code == 404) "接口地址或模型名不对（404）：$url" + (detail?.let { "（$it）" } ?: "")
+                        else httpError(response.code, detail)
+                    throw HttpFailure(response.code, url, message, detail, response.code == 404 && isModelMissing(json))
                 }
-                return value as? String ?: error("响应中找不到指定的文字字段")
+                checkNotNull(json) { "接口返回的格式看不懂" }
+                businessError(json)?.let { error(it) }
+                if (config.bodyTemplate.isNotBlank() && config.textPath.isNotBlank()) {
+                    var value: Any? = json
+                    for (key in config.textPath.split('.')) value = when (val obj = value) {
+                        is JSONObject -> obj.opt(key)
+                        is JSONArray -> key.toIntOrNull()?.let { obj.opt(it) }
+                        else -> null
+                    }
+                    return value as? String ?: error("响应中找不到指定的文字字段")
+                }
+                if (chat) return (chatText(json) ?: error("接口返回的格式看不懂")).trim()
+                return (extractText(json, 0) ?: if (json.optString("status") == "completed") "" else error("接口返回的格式看不懂")).trim()
             }
-            if (chat) return (chatText(json) ?: error("接口返回的格式看不懂")).trim()
-            return (extractText(json, 0) ?: if (json.optString("status") == "completed") "" else error("接口返回的格式看不懂")).trim()
+        } finally {
+            activeCallRef?.compareAndSet(call, null)
         }
     }
 
@@ -702,6 +718,8 @@ class OnlineApiAsrBackend(
     @Volatile private var live: VolcengineSpeechApi.LiveSession? = null
     /** 正在 stop() 里同步等待收尾的流式连接，供重按语音时 abandonFinishing() 立即打断。 */
     @Volatile private var finishingLive: VolcengineSpeechApi.LiveSession? = null
+    /** 正在 stop() 里同步等待返回的批量 HTTP 请求，供取消/重按时立即中断（E-11）。 */
+    private val activeBatchCall = java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>(null)
     @Volatile private var activeContext: OnlineSpeechApi.SpeechContextSnapshot? = null
     private var onState: ((RecognitionState) -> Unit)? = null
     private var onError: ((String) -> Unit)? = null
@@ -749,13 +767,16 @@ class OnlineApiAsrBackend(
         onState?.invoke(RecognitionState.PROCESSING)
         finishingLive = session
         val outcome = try {
-            session?.let { runCatching { it.finish() } } ?: OnlineSpeechApi.transcribe(context, pcm, language, snapshot)
+            session?.let { runCatching { it.finish() } }
+                ?: OnlineSpeechApi.transcribe(context, pcm, language, snapshot, activeCallRef = activeBatchCall)
         } finally {
+            activeBatchCall.set(null)
             if (finishingLive === session) finishingLive = null
         }
         outcome
             .onSuccess { keepsPunctuation = true; onResult?.invoke(it); onState?.invoke(RecognitionState.IDLE) }
             .onFailure { error ->
+                val partialBackup = session?.latestText()?.trim().orEmpty()
                 when (val fallback = runLocalSpeechFallback(pcm, language, localFallback, onStarted = onFallbackStarted)) {
                     is LocalFallbackResult.Recognized -> {
                         keepsPunctuation = fallback.keepsPunctuation
@@ -763,9 +784,14 @@ class OnlineApiAsrBackend(
                         onState?.invoke(RecognitionState.IDLE)
                         onNotice("在线语音没识别出来（${error.message}），这次已改用本地模型")
                     }
-                    LocalFallbackResult.SilentEmpty -> onState?.invoke(RecognitionState.IDLE)
+                    LocalFallbackResult.SilentEmpty -> {
+                        if (partialBackup.isNotEmpty()) {
+                            keepsPunctuation = true
+                            onResult?.invoke(partialBackup)
+                        }
+                        onState?.invoke(RecognitionState.IDLE)
+                    }
                     LocalFallbackResult.Unavailable -> {
-                        val partialBackup = session?.latestText()?.trim().orEmpty()
                         if (partialBackup.isNotEmpty()) {
                             keepsPunctuation = true
                             onResult?.invoke(partialBackup)
@@ -782,11 +808,13 @@ class OnlineApiAsrBackend(
     override fun abandonFinishing() {
         finishingLive?.cancel()
         live?.cancel()
+        activeBatchCall.getAndSet(null)?.cancel()
     }
 
     override fun cancel() {
         live?.cancel()
         live = null
+        activeBatchCall.getAndSet(null)?.cancel()
         audio.reset()
         onState?.invoke(RecognitionState.IDLE)
     }

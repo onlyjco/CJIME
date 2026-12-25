@@ -417,20 +417,40 @@ internal class EnglishAutoCorrectTracker(
     }
 
     @Synchronized
-    fun clearRejected(word: String): Boolean {
+    fun clearRejected(word: String): Boolean = clearRejectedUndoable(word) != null
+
+    /** 移除与 [word] 相关的纠错屏蔽记录；有变动时返回可无损恢复的撤销闭包（E-23）。 */
+    @Synchronized
+    fun clearRejectedUndoable(word: String): (() -> Unit)? {
         val key = word.lowercase().trim()
-        if (key.isEmpty()) return false
+        if (key.isEmpty()) return null
         ensurePersistedLoaded()
+        val prevActiveUndo = activeUndoneOriginal
         if (activeUndoneOriginal == key) {
             clearActiveUndoTracking()
         }
-        val removedSession = sessionRejected.removeAll { it.typed == key || it.corrected == key }
-        val toRemovePersisted = persisted.keys.filter { it.typed == key || it.corrected == key }
-        if (toRemovePersisted.isNotEmpty()) {
-            toRemovePersisted.forEach { persisted.remove(it) }
+        val removedSession = sessionRejected.filter { it.typed == key || it.corrected == key }
+        if (removedSession.isNotEmpty()) {
+            sessionRejected.removeAll(removedSession.toSet())
+        }
+        val removedPersisted = persisted.filterKeys { it.typed == key || it.corrected == key }.toMap()
+        if (removedPersisted.isNotEmpty()) {
+            removedPersisted.keys.forEach { persisted.remove(it) }
             savePersisted()
         }
-        return removedSession || toRemovePersisted.isNotEmpty()
+        if (removedSession.isEmpty() && removedPersisted.isEmpty()) return null
+        return {
+            synchronized(this) {
+                sessionRejected.addAll(removedSession)
+                if (removedPersisted.isNotEmpty()) {
+                    persisted.putAll(removedPersisted)
+                    savePersisted()
+                }
+                if (prevActiveUndo == key && activeUndoneOriginal == null) {
+                    activeUndoneOriginal = key
+                }
+            }
+        }
     }
 
     @Synchronized

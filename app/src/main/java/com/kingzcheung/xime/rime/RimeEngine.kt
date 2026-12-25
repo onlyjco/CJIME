@@ -2077,9 +2077,9 @@ class RimeEngine {
         result
     }
 
-    internal enum class ForgetUndoKind { FULL, ENGLISH_DEMOTE, ZH_DEMOTE }
+    internal enum class ForgetUndoKind { FULL, ENGLISH_DEMOTE, ZH_DEMOTE, ENGLISH_MEMORY, ENGLISH_ASSOCIATION }
 
-    /** 长按删除候选之前留的底，3 秒内撤销时照它放回（用户词库、英文记忆文件、固定位置或降权状态）。 */
+    /** 长按删除候选之前留的底，3 秒内撤销时照它放回（用户词库、英文记忆、侧表词频、固定位置或降权状态）。 */
     internal class ForgetSnapshot(
         val text: String,
         val schemaId: String,
@@ -2088,12 +2088,36 @@ class RimeEngine {
         val englishFiles: Map<String, ByteArray?>,
         val pinnedPlace: Int?,
         val undoKind: ForgetUndoKind = ForgetUndoKind.FULL,
+        val englishPrefix: String? = null,
+        val onUndoRestored: (() -> Unit)? = null,
     ) {
         fun forKind(kind: ForgetUndoKind): ForgetSnapshot =
-            if (undoKind == kind) this else ForgetSnapshot(text, schemaId, input, userDict, englishFiles, pinnedPlace, kind)
+            if (undoKind == kind) this else ForgetSnapshot(text, schemaId, input, userDict, englishFiles, pinnedPlace, kind, englishPrefix, onUndoRestored)
     }
 
     internal class ForgetOutcome(val result: Int, val undo: ForgetSnapshot?)
+
+    internal fun captureSideFiles(dir: java.io.File = java.io.File(userDataDir), names: List<String> = FORGET_SIDE_FILES): Map<String, ByteArray?> =
+        names.associateWith { name ->
+            java.io.File(dir, name).takeIf { it.isFile }?.readBytes()
+        }
+
+    internal fun restoreSideFiles(files: Map<String, ByteArray?>, dir: java.io.File = java.io.File(userDataDir)): Boolean {
+        var allOk = true
+        files.forEach { (name, bytes) ->
+            val file = java.io.File(dir, name)
+            val restored = runCatching {
+                if (bytes == null) !file.exists() || file.delete()
+                else {
+                    file.parentFile?.mkdirs()
+                    file.writeBytes(bytes)
+                    true
+                }
+            }.getOrDefault(false)
+            if (!restored) allOk = false
+        }
+        return allOk
+    }
 
     @androidx.annotation.WorkerThread
     internal fun forgetCandidateUndoable(
@@ -2114,20 +2138,14 @@ class RimeEngine {
             snapshotFile.delete()
             if (!nativeExportUserDictForUndo(snapshotFile.path)) return@runCatching null
             val dir = java.io.File(userDataDir)
-            val english = listOf(
-                com.kingzcheung.xime.settings.EnglishWordMemory.FILE_NAME,
-                com.kingzcheung.xime.settings.EnglishWordMemory.DEMOTED_FILE_NAME,
-                com.kingzcheung.xime.settings.SentenceBlockList.FILE_NAME,
-            ).associateWith { name ->
-                java.io.File(dir, name).takeIf { it.isFile }?.readBytes()
-            }
+            val sideFiles = captureSideFiles(dir, FORGET_SIDE_FILES)
             val pin = nativeCandidatePinInfo(expectedText)?.takeIf { it.getOrNull(0) == 1 }?.getOrElse(1) { 0 }
             ForgetSnapshot(
                 expectedText,
                 nativeGetCurrentSchema().orEmpty(),
                 nativeGetInput().orEmpty(),
                 snapshotFile,
-                english,
+                sideFiles,
                 pin,
             )
         }.getOrNull()
@@ -2160,40 +2178,40 @@ class RimeEngine {
             .takeIf { it.isNotEmpty() }
     }
 
-    private fun restoreEnglishFiles(files: Map<String, ByteArray?>): Boolean {
-        val dir = java.io.File(userDataDir)
-        var englishOk = true
-        files.forEach { (name, bytes) ->
-            val file = java.io.File(dir, name)
-            val restored = runCatching {
-                if (bytes == null) !file.exists() || file.delete()
-                else {
-                    file.writeBytes(bytes)
-                    true
-                }
-            }.getOrDefault(false)
-            if (!restored) englishOk = false
-        }
-        return englishOk
+    private fun restoreEnglishFiles(files: Map<String, ByteArray?>): Boolean = restoreSideFiles(files)
+
+    private fun restorePinAfterRefresh(text: String, pinnedPlace: Int?) {
+        val place = pinnedPlace ?: return
+        restorePinPlace(
+            place = place,
+            pinTop = { nativeSetCandidatePinned(text, true) },
+            pinAt = { target -> nativeSetCandidatePinnedAt(text, target) },
+        )
     }
 
-    /** 撤销刚才的长按删除：还原用户词库、英文记忆文件、固定位置或降权状态，再重出候选。 */
+    /** 撤销刚才的长按删除：先还原词库与侧表并重建菜单，再按 place=0 / >=1 恢复固定位置（E-24）。 */
     @androidx.annotation.WorkerThread
     internal fun undoForget(snapshot: ForgetSnapshot): Boolean = locked {
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked false
+        if (snapshot.undoKind == ForgetUndoKind.ENGLISH_ASSOCIATION) {
+            val restored = restoreEnglishFiles(snapshot.englishFiles)
+            snapshot.onUndoRestored?.invoke()
+            return@locked restored
+        }
         if (nativeGetCurrentSchema().orEmpty() != snapshot.schemaId || nativeGetInput().orEmpty() != snapshot.input) return@locked false
         candidateRevision.incrementAndGet()
         val ok = when (snapshot.undoKind) {
             ForgetUndoKind.FULL -> {
                 if (nativeRestoreUserDict(snapshot.userDict.path) < 0) return@locked false
-                val restored = restoreEnglishFiles(snapshot.englishFiles)
-                snapshot.pinnedPlace?.let { nativeSetCandidatePinnedAt(snapshot.text, it) }
-                restored
+                restoreEnglishFiles(snapshot.englishFiles)
             }
-            ForgetUndoKind.ENGLISH_DEMOTE -> restoreEnglishFiles(snapshot.englishFiles)
+            ForgetUndoKind.ENGLISH_DEMOTE, ForgetUndoKind.ENGLISH_MEMORY -> restoreEnglishFiles(snapshot.englishFiles)
             ForgetUndoKind.ZH_DEMOTE -> nativeUndemoteZhCandidate(snapshot.text)
+            ForgetUndoKind.ENGLISH_ASSOCIATION -> true
         }
+        // 必须先刷新候选菜单，candidate_pins.cc 才能查到 MenuPlace != 0 并恢复固定位（E-24）。
         nativeRefreshComposition()
+        restorePinAfterRefresh(snapshot.text, snapshot.pinnedPlace)
         ok
     }
 
@@ -2438,6 +2456,28 @@ internal const val FORGET_MIXED_DEMOTED = 6
 
 /** 忘掉后能撤销的结果：1 已忘掉仍有候选、3 已忘掉未再看到、4 英文词后移、5 整句不再首选、6 混输隐藏。 */
 internal val UNDOABLE_FORGET_RESULTS = setOf(1, 3, 4, FORGET_SENTENCE_BLOCKED, FORGET_MIXED_DEMOTED)
+
+/** 撤销忘记后恢复固定位置：`place == 0` 走置顶接口，避免传 0 给要求 `place >= 1` 的 `SetPinnedAt`（E-24）。 */
+internal inline fun restorePinPlace(
+    place: Int,
+    pinTop: () -> Boolean,
+    pinAt: (Int) -> Boolean,
+): Boolean = if (place == 0) pinTop() else pinAt(place)
+
+/** 英文侧表（与 `RimeEngine` 伴生对象解耦，避免单测触发 `System.loadLibrary("rime_jni")`）。 */
+internal val ENGLISH_FORGET_SIDE_FILES: List<String> = listOf(
+    com.kingzcheung.xime.settings.EnglishWordMemory.FILE_NAME,
+    com.kingzcheung.xime.settings.EnglishWordMemory.FREQ_FILE_NAME,
+    com.kingzcheung.xime.settings.EnglishWordMemory.DEMOTED_FILE_NAME,
+    com.kingzcheung.xime.settings.EnglishCandidatePins.FILE_NAME,
+)
+
+/** 长按删除候选前需要一并快照的侧表（含英文侧表、整句屏蔽与中文词频/CyLM 学习层）。 */
+internal val FORGET_SIDE_FILES: List<String> = ENGLISH_FORGET_SIDE_FILES + listOf(
+    com.kingzcheung.xime.settings.SentenceBlockList.FILE_NAME,
+    "cyime_zh_word_freq.txt",
+    "cylm_learned.tsv",
+)
 
 /** 繁体输出时将九键学习/退格减学习的词条转回简体对齐底表词库（#698）。 */
 internal inline fun resolveLearnedText(text: String, learnAsSimplified: Boolean, simplify: (String) -> String): String =

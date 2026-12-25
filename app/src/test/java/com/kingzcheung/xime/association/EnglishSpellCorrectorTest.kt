@@ -484,4 +484,32 @@ class EnglishSpellCorrectorTest {
         tracker.noteRejected("teh", "the", sessionToken = "s2", allowPersist = true)
         assertTrue(persistedMap.containsKey(restoredPair))
     }
+
+    @Test
+    fun clearRejectedUndoableRestoresSessionAndPersistedSuppression() {
+        val persistedMap = LinkedHashMap<com.kingzcheung.xime.service.AutoCorrectRejectPair, com.kingzcheung.xime.service.RejectPairRecord>()
+        val memoryStore = object : com.kingzcheung.xime.service.RejectPairStore {
+            override fun load() = LinkedHashMap(persistedMap)
+            override fun save(records: Map<com.kingzcheung.xime.service.AutoCorrectRejectPair, com.kingzcheung.xime.service.RejectPairRecord>) {
+                persistedMap.clear()
+                persistedMap.putAll(records)
+            }
+        }
+        val tracker = EnglishAutoCorrectTracker(memoryStore)
+        val theFix = EnglishSpellCorrector.isConfidentAutoCorrection("teh", EnglishSpellCorrector.correct(trie, "teh"))!!
+        tracker.noteRejected("teh", "the", sessionToken = "s1", allowPersist = true)
+        tracker.noteRejected("teh", "the", sessionToken = "s2", allowPersist = true)
+        assertNull(tracker.canAutoCorrect("teh", theFix, isEligibleContext = true))
+        assertTrue(persistedMap.isNotEmpty())
+
+        val undo = tracker.clearRejectedUndoable("teh")
+        assertNotNull(undo)
+        assertTrue(persistedMap.isEmpty())
+        assertNotNull(tracker.canAutoCorrect("teh", theFix, isEligibleContext = true))
+
+        undo!!.invoke()
+        assertTrue(persistedMap.isNotEmpty())
+        assertNull(tracker.canAutoCorrect("teh", theFix, isEligibleContext = true))
+        assertNull(tracker.clearRejectedUndoable("nonexistent"))
+    }
 }

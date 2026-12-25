@@ -152,6 +152,27 @@ class VolcengineLiveSessionTest {
         assertEquals(listOf("嗯，我周三出发", "我周四出发"), partials.toList())
     }
 
+    @Test fun `弱网未收到终帧就断流时 finish 报失败以便上层跑完整本地兜底，同时保留 latestText`() {
+        val firstPartial = CountDownLatch(1)
+        server.dropAfterReply = true
+        server.replies = { index, _ ->
+            if (index == 0) serverFrame("你好", sequence = 1, last = false) else null
+        }
+        val session = VolcengineSpeechApi.LiveSession(
+            client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel_async", "", "key",
+            "volc.seedasr.sauc.duration", { code, detail -> "HTTP $code $detail" },
+        ) { firstPartial.countDown() }
+        repeat(3) { session.feed(ByteArray(3200)) }
+        assertTrue("应先收到部分结果", firstPartial.await(5, TimeUnit.SECONDS))
+        try {
+            session.finish(5_000)
+            fail("未收到终帧却断流必须按失败上报")
+        } catch (_: IllegalStateException) {
+            // expected: triggers full-PCM local fallback
+        }
+        assertEquals("你好", session.latestText())
+    }
+
     private fun serverFrame(text: String, sequence: Int, last: Boolean = false): ByteArray {
         val payload = api.gzip(JSONObject().put("result", JSONObject().put("text", text)).toString().toByteArray())
         val flags = api.FLAG_SEQUENCE or (if (last) api.FLAG_LAST else 0)
@@ -172,6 +193,7 @@ class VolcengineLiveSessionTest {
         val port = socket.localPort
         /** 第 index 个音频包(从 0 数)收到后回什么；last：这包带结束标记。 */
         @Volatile var replies: (Int, Boolean) -> ByteArray? = { _, _ -> null }
+        @Volatile var dropAfterReply = false
         val headers: MutableMap<String, String> = Collections.synchronizedMap(HashMap())
         @Volatile var requestType = -1
         @Volatile var requestJson: JSONObject? = null
@@ -205,7 +227,13 @@ class VolcengineLiveSessionTest {
                 audio += if (compression == 1 && payload.isNotEmpty()) api.gunzip(payload) else payload
                 lastFlags += last
                 if (last) lastReceived = true
-                replies(index++, last)?.let { writeFrame(output, it) }
+                replies(index++, last)?.let {
+                    writeFrame(output, it)
+                    if (dropAfterReply) {
+                        conn.close()
+                        return
+                    }
+                }
                 if (last) return
             }
         }

@@ -1741,6 +1741,7 @@ private fun FloatingVoiceBarContent(
                                 var holding = false
                                 var outcome = VoiceHoldSwipeOutcome.NONE
                                 var ended = false
+                                var releasedNaturally = false
                                 voicePressed = true
                                 val holdJob: Job? = if (activeAtDown) null else scope.launch {
                                     delay(VOICE_PAD_HOLD_TRIGGER_MS)
@@ -1763,6 +1764,7 @@ private fun FloatingVoiceBarContent(
                                         val dy = change.position.y - downPos.y
                                         if (!change.pressed) {
                                             ended = true
+                                            releasedNaturally = true
                                             holdJob?.cancel()
                                             when {
                                                 activeAtDown -> {
@@ -1825,6 +1827,9 @@ private fun FloatingVoiceBarContent(
                                 } finally {
                                     ended = true
                                     holdJob?.cancel()
+                                    if (holding && !releasedNaturally && !stopPending) {
+                                        currentOnVoiceHoldCancel()
+                                    }
                                     voicePressed = false
                                     voiceHolding = false
                                     holdOutcome = VoiceHoldSwipeOutcome.NONE
@@ -2439,6 +2444,7 @@ private fun FloatingVoiceOrbContent(
                     var deleteSession: DeleteDragSession? = null
                     var lastDeleteSteps = 0
                     var ended = false
+                    var releasedNaturally = false
 
                     val holdJob: Job? = when {
                         lockedAtDown -> {
@@ -2475,6 +2481,7 @@ private fun FloatingVoiceOrbContent(
 
                             if (!change.pressed) {
                                 ended = true
+                                releasedNaturally = true
                                 holdJob?.cancel()
                                 when (mode) {
                                     0 -> {
@@ -2647,6 +2654,9 @@ private fun FloatingVoiceOrbContent(
                         ended = true
                         holdJob?.cancel()
                         deleteSession?.finish()
+                        if (mode == 1 && !releasedNaturally) {
+                            currentOnVoiceHoldCancel()
+                        }
                         voiceHolding = false
                         holdOutcome = VoiceHoldSwipeOutcome.NONE
                         currentOnHoldingVoiceChange(false)
