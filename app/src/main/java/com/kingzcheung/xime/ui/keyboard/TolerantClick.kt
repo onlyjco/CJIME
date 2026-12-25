@@ -19,6 +19,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /**
@@ -57,6 +61,16 @@ fun Modifier.tolerantClick(
 
     indicationModifier
         .onGloballyPositioned { layoutCoords = it }
+        .semantics {
+            if (!currentEnabled) {
+                disabled()
+            } else {
+                onClick { currentOnClick(); true }
+                if (onLongClick != null) {
+                    onLongClick { currentOnLongClick?.invoke(); true }
+                }
+            }
+        }
         .then(
             Modifier.pointerInput(currentEnabled, onLongClick != null, longPressTimeoutMillis, cancelOnConsumed) {
                 if (!currentEnabled) return@pointerInput

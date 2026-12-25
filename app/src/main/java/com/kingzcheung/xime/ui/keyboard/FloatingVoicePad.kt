@@ -91,7 +91,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -1733,6 +1736,11 @@ private fun FloatingVoiceBarContent(
                             },
                             shape = micShape,
                         )
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = if (voiceActiveUi) "结束语音输入" else "开始语音输入"
+                            onClick { currentOnVoiceStickyToggle(); true }
+                        }
                         .pointerInput(cancelRadiusPx, holdSwipeThresholdPx) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -2428,6 +2436,11 @@ private fun FloatingVoiceOrbContent(
                         (p.y + coords.size.height).roundToInt(),
                     ),
                 )
+            }
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = if (isVoiceMode) "结束语音输入" else "开始语音输入"
+                onClick { currentOnVoiceStickyToggle(); true }
             }
             .pointerInput(cancelRadiusPx, holdSwipeThresholdPx, swipeTriggerPx, deleteStepPx) {
                 awaitEachGesture {

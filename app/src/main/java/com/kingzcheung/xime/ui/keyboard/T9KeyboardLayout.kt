@@ -5,7 +5,10 @@ import com.kingzcheung.xime.ui.theme.keyDividerColor
 import com.kingzcheung.xime.ui.theme.keyDividerFrame
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 
 import android.annotation.SuppressLint
@@ -1488,6 +1491,10 @@ internal fun T9CandidateItem(
                     legacyStateColor = backgroundColor.copy(alpha = 0.7f), pressed = true,
                 )
             } else Color.Transparent)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick { currentOnClick(); true }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     isPressed = true
@@ -1736,6 +1743,10 @@ internal fun ResetKey(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick { currentOnClick(); true }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     isPressed = true

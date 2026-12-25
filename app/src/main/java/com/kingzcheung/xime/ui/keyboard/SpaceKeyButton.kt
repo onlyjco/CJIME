@@ -36,7 +36,11 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -252,6 +256,14 @@ fun SpaceKeyButton(
     var spaceCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     BoxWithConstraints(
         modifier.fillMaxSize().testTag("space-key")
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = if (voiceOn) "结束语音输入" else "空格"
+                onClick { currentClick(); true }
+                if (holdAction == SpaceHoldAction.VOICE_TOGGLE) {
+                    onLongClick { onVoiceToggle?.invoke(); true }
+                }
+            }
             .onGloballyPositioned {
                 spaceCoords = it
                 it.positionInRoot().let { p -> spaceOrigin[0] = p.x; spaceOrigin[1] = p.y }

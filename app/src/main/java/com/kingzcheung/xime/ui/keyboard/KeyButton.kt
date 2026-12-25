@@ -36,9 +36,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import com.kingzcheung.xime.settings.ButtonLayout
 import com.kingzcheung.xime.util.CharInfo
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -271,6 +274,13 @@ fun KeyButton(
             modifier = modifier
                 .fillMaxHeight()
                 .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    onClick { currentActions.onTap(); true }
+                    currentActions.onLongPress?.let { longPress ->
+                        onLongClick { longPress(); true }
+                    }
+                }
                 .pointerInput(underlayCovered, ownGestureEnabled) {
                     if (!underlayCovered && ownGestureEnabled) detectExclusiveKeyGestures { currentActions }
                 }
@@ -824,6 +834,13 @@ fun SwipeableKeyButton(
         modifier = modifier
             .fillMaxHeight()
             .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick { currentActions.onTap(); true }
+                currentActions.onLongPress?.let { longPress ->
+                    onLongClick { longPress(); true }
+                }
+            }
             // 留白区放在手势与动效之前：A/L 两侧留白不误触输入，且点按键帽时触摸区与发光/按压动效完全一致。
             .padding(capVisuals.effectiveEdgePadding)
             .onGloballyPositioned { coordinates -> outerCoordinates[0] = coordinates }
@@ -1725,6 +1742,14 @@ fun IconKeyButton(
         modifier = modifier
             .fillMaxHeight()
             .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                if (!contentDescription.isNullOrBlank()) this.contentDescription = contentDescription
+                onClick { currentOnClick(); true }
+                if (hasLongClick) {
+                    onLongClick { currentOnLongClick?.invoke(); true }
+                }
+            }
             .pointerInput(hasLongClick, iconUnderlayCovered) {
                 if (iconUnderlayCovered) return@pointerInput
                 detectTapGestures(
