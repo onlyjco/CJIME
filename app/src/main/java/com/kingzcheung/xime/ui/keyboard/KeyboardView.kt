@@ -2131,7 +2131,17 @@ fun KeyboardView(
         }
         toolbarActionInvoker[0] = { id -> quickAction(id)?.onClick?.invoke() }
         // 无痕只在它自己的位置（工具栏或菜单）显示开启状态，不额外插入图标。
-        val toolbarQuickActions = (if (inlineEditor.active) inlineEditor.toolbar else state.toolbarButtons).mapNotNull(::quickAction)
+        // 悬浮态临时补入底部留白按钮（左最左、右最右，重复项保留工具栏原位）；进入拖拽编辑时始终使用持久化列表，避免误存。
+        val rawToolbarButtons = if (inlineEditor.active) inlineEditor.toolbar else state.toolbarButtons
+        val displayToolbarButtons = if (inlineEditor.active) rawToolbarButtons else mergeBottomLiftToolbarButtons(
+            toolbarButtons = rawToolbarButtons,
+            isFloatingMode = state.isFloatingMode,
+            bottomLiftActionsEnabled = inputPreferences.bottomLiftActions,
+            bottomPaddingDp = state.keyboardBottomPaddingDp,
+            leftAction = inputPreferences.bottomLiftLeftAction,
+            rightAction = inputPreferences.bottomLiftRightAction,
+        )
+        val toolbarQuickActions = displayToolbarButtons.mapNotNull(::quickAction)
         val menuQuickActions = (if (inlineEditor.active) inlineEditor.menu else state.menuButtons).mapNotNull(::quickAction)
         val unusedQuickActions = if (inlineEditor.active) inlineEditor.unused.mapNotNull(::quickAction) else emptyList()
         val startInlineEditing: (() -> Unit)? = callbacks.onUpdateQuickActions?.let { {
@@ -2141,7 +2151,7 @@ fun KeyboardView(
                 hints.showInlineSaveHint = true
             }
             inlineEditor.start(QuickActionLayout(state.toolbarButtons, state.menuButtons),
-                toolbarQuickActions.map { it.item.id }, menuQuickActions.map { it.item.id },
+                state.toolbarButtons.mapNotNull { quickAction(it)?.item?.id }, menuQuickActions.map { it.item.id },
                 (ToolbarButton.CUSTOMIZABLE.map { it.id } + state.toolbarPluginButtons.map { it.id })
                     .distinct().filter { quickAction(it) != null })
         } }

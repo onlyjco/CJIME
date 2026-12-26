@@ -126,6 +126,32 @@ internal fun BottomLiftAction.longPressHint(languageKeyImePicker: Boolean): Stri
     else -> null
 }
 
+/**
+ * 悬浮键盘隐藏了底部留白，当固定态确实显示着留白快捷按钮（已开启且留白高度达标）时，
+ * 将左/右按钮临时补入工具栏最左/最右（跳过工具栏已有项及收起键盘），不改动持久化顺序。
+ */
+internal fun mergeBottomLiftToolbarButtons(
+    toolbarButtons: List<String>,
+    isFloatingMode: Boolean,
+    bottomLiftActionsEnabled: Boolean,
+    bottomPaddingDp: Int,
+    leftAction: BottomLiftAction,
+    rightAction: BottomLiftAction,
+): List<String> {
+    if (!isFloatingMode || !bottomLiftActionsEnabled || bottomPaddingDp < BOTTOM_LIFT_ACTION_BUTTON_MIN_HEIGHT_DP) {
+        return toolbarButtons
+    }
+    val existing = toolbarButtons.toHashSet()
+    val leftId = leftAction.toolbarButton?.id?.takeIf { it !in existing }
+    val rightId = rightAction.toolbarButton?.id?.takeIf { it !in existing && it != leftId }
+    if (leftId == null && rightId == null) return toolbarButtons
+    return buildList(toolbarButtons.size + 2) {
+        if (leftId != null) add(leftId)
+        addAll(toolbarButtons)
+        if (rightId != null) add(rightId)
+    }
+}
+
 private data class ResolvedBottomLiftSlot(
     val icon: ImageVector,
     val contentDescription: String,
