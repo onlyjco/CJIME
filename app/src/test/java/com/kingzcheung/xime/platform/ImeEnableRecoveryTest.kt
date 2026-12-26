@@ -35,4 +35,12 @@ class ImeEnableRecoveryTest {
         assertEquals(MainActivity::class.java.name, intent.component?.className)
         assertEquals(app.packageName, intent.component?.packageName)
     }
+
+    @Test fun nonRestoreIntentIsIgnored() {
+        val activity = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).get()
+        assertEquals(
+            ImeEnableRecovery.RestoreResult.NONE,
+            ImeEnableRecovery.handleRestoreShortcut(activity, android.content.Intent(android.content.Intent.ACTION_MAIN)),
+        )
+    }
 }

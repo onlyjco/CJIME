@@ -84,25 +84,55 @@ internal object ImeEnableRecovery {
         }.onFailure { FileLogger.w(TAG, "publishRestoreShortcut failed: ${it.message}") }
     }
 
-    /** 处理从「找回键盘」快捷方式进入：未启用跳系统输入法设置，已启用直接弹输入法选择器。 */
-    fun handleRestoreShortcut(activity: Activity, intent: Intent?): Boolean {
-        if (intent?.action != ACTION_RESTORE_KEYBOARD) return false
+    internal enum class RestoreResult { NONE, OPENED_SETTINGS, PICKER_PENDING }
+
+    private var pendingPickerActivity: java.lang.ref.WeakReference<Activity>? = null
+
+    /** 处理从「找回键盘」快捷方式进入：未启用跳系统输入法设置（由调用方直接退出避免闪设置页），已启用等窗口获焦后弹出输入法选择器。 */
+    fun handleRestoreShortcut(activity: Activity, intent: Intent?): RestoreResult {
+        if (intent?.action != ACTION_RESTORE_KEYBOARD) return RestoreResult.NONE
+        intent.action = null
         recordAndCheck(activity)
         val enabled = isPackageEnabled(activity) == true
         if (!enabled) {
+            pendingPickerActivity = null
             UiToast.makeText(activity, "请在系统设置中重新勾选 CJ输入法", Toast.LENGTH_LONG).show()
             runCatching {
                 activity.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
             }.onFailure { FileLogger.w(TAG, "open input method settings failed", it) }
-        } else {
-            val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            if (imm != null) {
-                runCatching { imm.showInputMethodPicker() }
-                    .onFailure { FileLogger.w(TAG, "showInputMethodPicker failed", it) }
-            } else {
-                runCatching { activity.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-            }
+            return RestoreResult.OPENED_SETTINGS
         }
-        return true
+        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        if (imm == null) {
+            pendingPickerActivity = null
+            runCatching { activity.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+            return RestoreResult.OPENED_SETTINGS
+        }
+        if (activity.hasWindowFocus()) {
+            pendingPickerActivity = null
+            activity.window?.decorView?.post { showPicker(activity) }
+        } else {
+            pendingPickerActivity = java.lang.ref.WeakReference(activity)
+        }
+        return RestoreResult.PICKER_PENDING
+    }
+
+    /** 窗口获得焦点后再弹系统输入法选择器，避免冷启动 onCreate 期间被 HyperOS/Android 吞掉或闪一下盖掉。 */
+    fun onWindowFocusChanged(activity: Activity, hasFocus: Boolean) {
+        if (!hasFocus) return
+        val pending = pendingPickerActivity?.get() ?: run {
+            pendingPickerActivity = null
+            return
+        }
+        if (pending !== activity) return
+        pendingPickerActivity = null
+        activity.window?.decorView?.post { showPicker(activity) }
+    }
+
+    private fun showPicker(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        runCatching { imm.showInputMethodPicker() }
+            .onFailure { FileLogger.w(TAG, "showInputMethodPicker failed", it) }
     }
 }
