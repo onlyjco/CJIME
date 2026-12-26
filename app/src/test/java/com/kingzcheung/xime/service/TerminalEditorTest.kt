@@ -36,22 +36,23 @@ class TerminalEditorTest {
         verify(ic, never()).getTextBeforeCursor(any(), any())
     }
 
-    @Test fun `select actions in a TYPE_NULL text box work like an ordinary field`() {
-        // #772 抖音直播间评论框这类：声明 TYPE_NULL，但读得出文字。
+    @Test fun `select and cursor actions in a TYPE_NULL text box work like an ordinary field`() {
+        // #772 / #403 抖音直播间评论框这类：声明 TYPE_NULL，但读得出文字。
         val textBox = mock<InputConnection> {
             on { getExtractedText(any(), any()) } doReturn android.view.inputmethod.ExtractedText().also { it.text = "你好" }
         }
-        for (action in listOf("select_all", "select_begin", "select_arrow_left", "select_end", "select_paragraph_start"))
-            assertEquals(action, true, TerminalEditor.selectsLikeTextBox(action, android.text.InputType.TYPE_NULL, textBox))
-        // 别的动作照旧按终端（方向键、粘贴、复制）。
-        for (action in listOf("arrow_left", "paste", "copy", "undo"))
-            assertEquals(action, false, TerminalEditor.selectsLikeTextBox(action, android.text.InputType.TYPE_NULL, textBox))
+        for (action in listOf("select_all", "select_begin", "select_arrow_left", "select_end", "select_paragraph_start", "arrow_left", "arrow_right", "line_start", "line_end"))
+            assertEquals(action, true, TerminalEditor.editsLikeTextBox(action, android.text.InputType.TYPE_NULL, textBox))
+        // 粘贴、复制、撤销照旧按终端。
+        for (action in listOf("paste", "copy", "undo"))
+            assertEquals(action, false, TerminalEditor.editsLikeTextBox(action, android.text.InputType.TYPE_NULL, textBox))
         // 真终端（Termux）读不出文字：全选照旧不做事。
         val terminal = mock<InputConnection>()
-        assertEquals(false, TerminalEditor.selectsLikeTextBox("select_all", android.text.InputType.TYPE_NULL, terminal))
+        assertEquals(false, TerminalEditor.editsLikeTextBox("select_all", android.text.InputType.TYPE_NULL, terminal))
+        assertEquals(false, TerminalEditor.readableTextBox(android.text.InputType.TYPE_NULL, terminal))
         // Termius 那种按包名认的终端（visible password 文本框）：不改。
         val termius = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        assertEquals(false, TerminalEditor.selectsLikeTextBox("select_all", termius, textBox))
+        assertEquals(false, TerminalEditor.editsLikeTextBox("select_all", termius, textBox))
     }
 
     @Test fun `a refused key stops without reporting a step`() {

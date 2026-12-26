@@ -718,4 +718,21 @@ class EditorCursorTest {
         }
         verify(ic, never()).sendKeyEvent(any())
     }
+
+    @Test fun `edge check uses extracted text when adjacent read returns null so #403 never sends arrow keys`() {
+        val atEnd = editor(3, text = "abc")
+        whenever(atEnd.getTextAfterCursor(any(), any())).thenReturn(null)
+        doReturn(false).whenever(atEnd).setSelection(any(), any())
+        val cursor = EditorCursor()
+        cursor.move(atEnd, 1)
+        cursor.movePhysical(atEnd, KeyEvent.KEYCODE_DPAD_RIGHT)
+        verify(atEnd, never()).sendKeyEvent(any())
+
+        val atStart = editor(0, text = "abc")
+        whenever(atStart.getTextBeforeCursor(any(), any())).thenReturn(null)
+        doReturn(false).whenever(atStart).setSelection(any(), any())
+        cursor.move(atStart, -1)
+        cursor.movePhysical(atStart, KeyEvent.KEYCODE_DPAD_LEFT)
+        verify(atStart, never()).sendKeyEvent(any())
+    }
 }
