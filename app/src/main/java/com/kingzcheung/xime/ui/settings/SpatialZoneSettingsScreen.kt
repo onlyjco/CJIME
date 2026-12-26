@@ -1450,7 +1450,7 @@ private fun KeyboardFunctionTabBody(
             val symbolReturn = remember(tick) { SettingsPreferences.isSymbolReturnAfterPickEnabled(context) }
             val activeSpace = inputSettings.effectiveSpaceHold
             val keyboardCursorOn = inputSettings.cursorGesture == CursorGestureMode.KEYBOARD
-            StudioPanelCard(title = "空格与光标手势", scope = "长按空格、键盘横滑光标与空格笔画筛选", searchKeys = listOf("按键与手势", "光标与空格")) {
+            StudioPanelCard(title = "空格与光标手势", scope = "长按空格、横滑空格、键盘横滑光标与空格笔画筛选", searchKeys = listOf("按键与手势", "光标与空格")) {
                 Text("长按空格动作", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("长按空格", bleed = 6.dp, bleedVertical = 4.dp))
                 ScrollableRowWithHint {
                     SpaceHoldAction.entries.forEach { act ->
@@ -1474,6 +1474,14 @@ private fun KeyboardFunctionTabBody(
                     subtitleJumps = listOf("滑行输入", "按键区笔画筛选", "拂动选字母"),
                 ) { enabled ->
                     applyGestureToggle { com.kingzcheung.xime.ui.keyboard.InputGestureConflicts.setKeyboardSwipeCursor(it, enabled) }
+                }
+                StudioSwitchRow(
+                    title = "空格横滑移动光标",
+                    subtitle = "无需长按，在空格键上直接左右滑动移动光标，可与长按说话或连续空格同时使用；与「空格键笔画筛选」同开时，有中文候选优先筛选，无候选时移动光标",
+                    checked = inputSettings.spaceSwipeCursor,
+                    subtitleJumps = listOf("空格键笔画筛选"),
+                ) { enabled ->
+                    KeyboardInputPreferences.update(context) { copy(spaceSwipeCursor = enabled) }
                 }
                 if (activeSpace != SpaceHoldAction.REPEAT) {
                     StudioSliderRow(

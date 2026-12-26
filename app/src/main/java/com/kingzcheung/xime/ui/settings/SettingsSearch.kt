@@ -334,6 +334,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("长按语言键弹出列表", gestures, gesturePage, "语言键 切换语言 长按 时长 语言列表 秒", section = "时长与距离"),
         SettingsSearchEntry("符号键松手打开符号的时限", layouts, keysQwerty, "符号键 !@# Ctrl 控制键 快捷键 复制 粘贴 剪切 撤销 全选 长按 时长 时限 过期 秒", section = "按住此键当 Ctrl 快捷键"),
         SettingsSearchEntry("键盘面板滑动光标", gestures, gesturePage, "光标 移动 滑动 整个键盘 键盘滑动 滑动移动光标 整个键盘滑动移动光标 关闭", section = "光标与空格"),
+        SettingsSearchEntry("空格横滑移动光标", gestures, gesturePage, "空格 横滑 左右滑动 光标 移动 无需长按 不用长按 快速", section = "光标与空格"),
         SettingsSearchEntry("底部留白滑动移动光标", bottomLiftPath, bottomGesturePage, "光标 移动 滑动 底部 留白 抬高 键盘下面 空白 选择 扩选"),
         SettingsSearchEntry("底部留白长按拖选", bottomLiftPath, bottomGesturePage, "底部 留白 长按 1秒 拖选 选中 文字 扩选 震动 振动 光标", section = "底部留白滑动移动光标"),
         SettingsSearchEntry("按键区挡住屏幕边缘手势", gestures, gesturePage, "边缘 侧滑 返回 手势 防误触 误触 丢字 吞字 侧边栏 分屏 荣耀 华为 贴边 a键", section = "屏幕边缘"),

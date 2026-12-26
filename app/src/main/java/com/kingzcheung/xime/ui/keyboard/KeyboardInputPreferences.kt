@@ -364,6 +364,8 @@ data class KeyboardInputPreferences(
     val bottomLiftCursorLongPressSelect: Boolean = true,
     /** 未展开候选时从空格键滑动起笔触发笔画筛选；默认关（仅新用户预设，不覆盖老用户已保存开关）。 */
     val spaceStrokeFilter: Boolean = false,
+    /** 无需长按，直接横滑空格键移动光标（偏跟手阈值）；默认关，与「空格键笔画筛选」同开时有中文候选优先筛选。 */
+    val spaceSwipeCursor: Boolean = false,
     /** 未展开候选时直接在按键区画笔画筛选候选；默认关，与中文/九键滑行、九键拂动互锁，与键盘面板滑动光标按有无候选共存。 */
     val keyboardStrokeFilter: Boolean = false,
     /** 展开候选页后从顶部横向候选栏起笔划笔画筛选；默认开。 */
@@ -525,6 +527,8 @@ data class KeyboardInputPreferences(
         const val BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY = "bottom_lift_cursor_long_press_select"
         /** 空格键笔画筛选，见 [spaceStrokeFilter]。 */
         const val SPACE_STROKE_FILTER_KEY = "space_stroke_filter"
+        /** 空格横滑移动光标，见 [spaceSwipeCursor]。 */
+        const val SPACE_SWIPE_CURSOR_KEY = "space_swipe_cursor"
         /** 按键区笔画筛选，见 [keyboardStrokeFilter]。 */
         const val KEYBOARD_STROKE_FILTER_KEY = "keyboard_stroke_filter"
         /** 展开时顶部候选栏笔画筛选，见 [expandedBarStrokeFilter]。 */
@@ -603,7 +607,7 @@ data class KeyboardInputPreferences(
                 SettingsPreferences.KEY_SWIPE_UP_HINTS_ENABLED, SettingsPreferences.KEY_SWIPE_DOWN_HINTS_ENABLED,
                 *SideSymbolTarget.entries.map { it.prefKey }.toTypedArray(),
                 com.kingzcheung.xime.settings.NumberRowBindings.PREF_KEY,
-                BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, SPACE_STROKE_FILTER_KEY, KEYBOARD_STROKE_FILTER_KEY, EXPANDED_BAR_STROKE_FILTER_KEY, EXPANDED_GRID_STROKE_FILTER_KEY, BOTTOM_LIFT_ACTIONS_KEY, BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY, NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, NUMBER_KEYBOARD_SWAP_SPACE_DOT_KEY, EDGE_GESTURE_EXCLUSION_KEY, SENTENCE_PARTIAL_EDIT_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY,
+                BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, SPACE_STROKE_FILTER_KEY, SPACE_SWIPE_CURSOR_KEY, KEYBOARD_STROKE_FILTER_KEY, EXPANDED_BAR_STROKE_FILTER_KEY, EXPANDED_GRID_STROKE_FILTER_KEY, BOTTOM_LIFT_ACTIONS_KEY, BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY, NUMBER_KEYBOARD_SWAP_SYMBOL_RETURN_KEY, NUMBER_KEYBOARD_SWAP_SPACE_DOT_KEY, EDGE_GESTURE_EXCLUSION_KEY, SENTENCE_PARTIAL_EDIT_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY,
                 "handwriting_pause_seconds", "handwriting_pause_seconds_v2", "handwriting_formula_delimiter") + FrostedGlassPreferences.keys +
                 com.kingzcheung.xime.settings.KeyGapLightPreferences.keys
         }
@@ -805,6 +809,7 @@ data class KeyboardInputPreferences(
                 editor.putBoolean(BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, it)
             }
             ifChanged(before.spaceStrokeFilter, after.spaceStrokeFilter) { editor.putBoolean(SPACE_STROKE_FILTER_KEY, it) }
+            ifChanged(before.spaceSwipeCursor, after.spaceSwipeCursor) { editor.putBoolean(SPACE_SWIPE_CURSOR_KEY, it) }
             ifChanged(before.keyboardStrokeFilter, after.keyboardStrokeFilter) { editor.putBoolean(KEYBOARD_STROKE_FILTER_KEY, it) }
             ifChanged(before.expandedBarStrokeFilter, after.expandedBarStrokeFilter) { editor.putBoolean(EXPANDED_BAR_STROKE_FILTER_KEY, it) }
             ifChanged(before.expandedGridStrokeFilter, after.expandedGridStrokeFilter) { editor.putBoolean(EXPANDED_GRID_STROKE_FILTER_KEY, it) }
@@ -912,6 +917,7 @@ data class KeyboardInputPreferences(
                 bottomLiftCursor = prefs.getBoolean(BOTTOM_LIFT_CURSOR_KEY, false),
                 bottomLiftCursorLongPressSelect = prefs.getBoolean(BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, true),
                 spaceStrokeFilter = prefs.getBoolean(SPACE_STROKE_FILTER_KEY, false),
+                spaceSwipeCursor = prefs.getBoolean(SPACE_SWIPE_CURSOR_KEY, false),
                 keyboardStrokeFilter = prefs.getBoolean(KEYBOARD_STROKE_FILTER_KEY, false),
                 expandedBarStrokeFilter = prefs.getBoolean(EXPANDED_BAR_STROKE_FILTER_KEY, true),
                 expandedGridStrokeFilter = prefs.getBoolean(EXPANDED_GRID_STROKE_FILTER_KEY, false),

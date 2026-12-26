@@ -270,10 +270,11 @@ fun SpaceKeyButton(
                 spaceBounds = it.boundsInRoot()
                 spaceDragBounds = if (dragSpace.card == null) spaceBounds else dragSpace.bounds(it)
             }
-            .pointerInput(holdAction, settings.cursorStepDp, settings.cursorSwipeLines, cursorUnitPx, settings.spaceHoldDelayMs) {
+            .pointerInput(holdAction, settings.spaceSwipeCursor, settings.cursorStepDp, settings.cursorSwipeLines, cursorUnitPx, settings.spaceHoldDelayMs) {
                 val step = settings.cursorStepDp * cursorUnitPx
                 val tapTolerance = maxOf(viewConfiguration.touchSlop, 24.dp.toPx())
                 val tapCancelTolerance = maxOf(tapTolerance * 2f, 48.dp.toPx())
+                val swipeCursorSlop = maxOf(viewConfiguration.touchSlop, 16.dp.toPx())
                 val strokeFallbackSpan = 36.dp.toPx()
                 val verticalStrokeSlop = maxOf(viewConfiguration.touchSlop, 12.dp.toPx())
                 val horizontalStrokeSlop = maxOf(viewConfiguration.touchSlop * 2f, 20.dp.toPx())
@@ -344,7 +345,7 @@ fun SpaceKeyButton(
                     var settled = false
                     var releasedNaturally = false
                     val press = KeyPressOrder.begin {
-                        if (!settled && !endsLock && !guarded && !held && !movedBeforeHold) {
+                        if (!settled && !endsLock && !guarded && !held && !movedBeforeHold && !cursorActive) {
                             settled = true
                             timer.cancel()
                             gapLightTrigger.tap()
@@ -403,6 +404,9 @@ fun SpaceKeyButton(
                             val offsetY = abs(change.position.y - down.position.y)
                             if (offsetX > maxStrokeOffsetX) maxStrokeOffsetX = offsetX
                             if (offsetY > maxStrokeOffsetY) maxStrokeOffsetY = offsetY
+                            val canSwipeCursor = settings.spaceSwipeCursor && !endsLock && !canStroke && !voiceHolding && !drawingStroke
+                            val horizontalCursorSwipe = canSwipeCursor && offsetX > swipeCursorSlop && offsetX >= offsetY * 1.4f
+                            var enteredSwipeCursor = false
                             if (!held && (offsetX > tapCancelTolerance || offsetY > tapCancelTolerance || change.position.y < -size.height.toFloat())) {
                                 cancelledByFarDrag = true
                             }
@@ -414,7 +418,18 @@ fun SpaceKeyButton(
                             } else {
                                 offsetX > tapTolerance || offsetY > tapTolerance
                             }
-                            if (!held && !movedBeforeHold && movedEnough) {
+                            if (!held && !movedBeforeHold && horizontalCursorSwipe) {
+                                movedBeforeHold = true
+                                enteredSwipeCursor = true
+                                timer.cancel()
+                                pressed = false
+                                cursorActive = true
+                                SpaceCursorShift.begin()
+                                CursorLineMetrics.request()
+                                onCursorMode?.invoke(true)
+                                view.performKeyboardHaptic(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                                gapLightTrigger.cursorAt(change.position.x)
+                            } else if (!held && !movedBeforeHold && movedEnough) {
                                 movedBeforeHold = true
                                 timer.cancel()
                                 // 候选栏未展开且存在候选词或组词态时，从空格滑动起笔触发笔画筛选。
@@ -435,7 +450,8 @@ fun SpaceKeyButton(
                             if (cursorActive) {
                                 cursorSteps.stepPx = lineCursorStepPx(view.rootView.width / 2f, settings.cursorSwipeLines,
                                     CursorLineMetrics.charsPerLine, step, cursorUnitPx)
-                                val steps = cursorSteps.move(dx)
+                                val moveDx = if (enteredSwipeCursor) change.position.x - down.position.x else dx
+                                val steps = cursorSteps.move(moveDx)
                                 gapLightTrigger.cursorAt(change.position.x)
                                 if (steps != 0) gapLightTrigger.cursorStep()
                                 if (steps != 0) onMove?.invoke(steps)
@@ -471,7 +487,7 @@ fun SpaceKeyButton(
                                     if (endsLock) {
                                         voiceLock?.locked = false
                                         onVoiceHoldEnd?.invoke()
-                                    } else if (!held && !cancelledByFarDrag && !guarded) {
+                                    } else if (!held && !cursorActive && !cancelledByFarDrag && !guarded) {
                                         // 未进入长按模式时，拇指点空格后向发送/回车方向轻微带偏（未远离取消阈值）仍应正常上屏候选，避免有震动却吞空格。
                                         gapLightTrigger.tap()
                                         if (!(spaceCtrlEnabled && ctrlTargets?.ctrlSpace() == true)) {
