@@ -3795,6 +3795,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     keyboardHeightDp = effectiveKeyboardHeight,
                                     keyboardWidthDp = if (handwritingExpanded) handwritingWidth else protectedSize.width,
                                     keyboardBottomPaddingDp = contentBottomPaddingDp + (activeBottomDp - previewInsetDp),
+                                    savedBottomLiftPaddingDp = state.keyboardBottomPaddingDp,
                                     keyboardOpacity = state.keyboardOpacity,
                                     // 词库部署/加载期间键盘区显示加载页（之前没传进来，加载页从不出现）。
                                     isDeploying = state.isDeploying,

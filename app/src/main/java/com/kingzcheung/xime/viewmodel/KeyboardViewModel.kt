@@ -68,6 +68,8 @@ data class KeyboardUiState(
     val clipboardImagesExpanded: Boolean = false,
     val keyboardHeightDp: Int = 0,
     val keyboardBottomPaddingDp: Int = 0,
+    /** 固定态实际保存的底部留白高度（悬浮模式下 [keyboardBottomPaddingDp] 会被置 0，供悬浮工具栏判断留白按钮是否原本可见）。 */
+    val savedBottomLiftPaddingDp: Int = keyboardBottomPaddingDp,
     val keyboardOpacity: Float = 1f,
     val isDeploying: Boolean = false,
     val deploymentMessage: String = "",

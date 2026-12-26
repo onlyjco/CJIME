@@ -2137,7 +2137,7 @@ fun KeyboardView(
             toolbarButtons = rawToolbarButtons,
             isFloatingMode = state.isFloatingMode,
             bottomLiftActionsEnabled = inputPreferences.bottomLiftActions,
-            bottomPaddingDp = state.keyboardBottomPaddingDp,
+            bottomPaddingDp = state.savedBottomLiftPaddingDp,
             leftAction = inputPreferences.bottomLiftLeftAction,
             rightAction = inputPreferences.bottomLiftRightAction,
         )
