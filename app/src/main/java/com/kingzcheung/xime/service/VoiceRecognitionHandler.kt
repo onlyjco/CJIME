@@ -727,6 +727,11 @@ class VoiceRecognitionHandler(
                     localReceipt = null
                 }
             }
+            if (wasFinishing && cleanText.isEmpty() && lastPartialText.isEmpty() && lastToolbarFinal.isEmpty() &&
+                !text.trimStart().startsWith("错误:") && !text.trimStart().startsWith("错误：")
+            ) {
+                showVoiceNotice("未识别到语音，请重试")
+            }
             if (toolbarText.totalConfirmedText.isNotEmpty()) ownedCommittedPrefix += toolbarText.totalConfirmedText
             toolbarText.reset()
             toolbarSentencePrefix = null
@@ -1059,7 +1064,11 @@ class VoiceRecognitionHandler(
             }
         } else if (ic != null) {
             if (toolbarSession) {
-                updateToolbarText(ic, cleanText)
+                // 终端/串流宿主（如 Termux、Moonlight TYPE_NULL）无可靠回读缓冲且不保证执行退格删改：
+                // 流式 partial 仅在键盘语音栏预览，等定稿/松手时一次 commitText 上屏，避免重复字与误报拒写。
+                if (!TerminalEditor.active) {
+                    updateToolbarText(ic, cleanText)
+                }
             } else if (!TerminalEditor.active) {
                 val liveCaret = cursorOf(ic)
                 val movedAway = composingDetachedByCaret ||

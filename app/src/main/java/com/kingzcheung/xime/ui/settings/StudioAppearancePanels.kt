@@ -74,6 +74,9 @@ internal enum class PaletteColorSlot(
     CANDIDATE_BAR_BG("候选与强调色", "候选栏底色"),
     CANDIDATE_TEXT("候选与强调色", "候选普通词"),
     CANDIDATE_SELECTED("候选与强调色", "候选首选词"),
+    TOOLBAR_ICON("候选与强调色", "工具栏图标色"),
+    CLIPBOARD_CAPSULE_BG("候选与强调色", "剪贴板胶囊底色"),
+    CLIPBOARD_CAPSULE_TEXT("候选与强调色", "剪贴板胶囊文字"),
     ACCENT("候选与强调色", "强调与光标色"),
     KEY_BG("按键与功能键", "普通按键底"),
     KEY_TEXT("按键与功能键", "按键主字色"),
@@ -89,6 +92,9 @@ internal fun StudioPaletteOverride.valueOf(slot: PaletteColorSlot): Int? = when 
     PaletteColorSlot.CANDIDATE_BAR_BG -> candidateBarBgArgb
     PaletteColorSlot.CANDIDATE_TEXT -> candidateTextArgb
     PaletteColorSlot.CANDIDATE_SELECTED -> candidateSelectedTextArgb
+    PaletteColorSlot.TOOLBAR_ICON -> toolbarIconArgb
+    PaletteColorSlot.CLIPBOARD_CAPSULE_BG -> clipboardCapsuleBgArgb
+    PaletteColorSlot.CLIPBOARD_CAPSULE_TEXT -> clipboardCapsuleTextArgb
     PaletteColorSlot.ACCENT -> accentArgb
     PaletteColorSlot.KEY_BG -> keyBgArgb
     PaletteColorSlot.KEY_TEXT -> keyTextArgb
@@ -104,6 +110,9 @@ internal fun StudioPaletteOverride.withSlot(slot: PaletteColorSlot, argb: Int?):
     PaletteColorSlot.CANDIDATE_BAR_BG -> copy(candidateBarBgArgb = argb)
     PaletteColorSlot.CANDIDATE_TEXT -> copy(candidateTextArgb = argb)
     PaletteColorSlot.CANDIDATE_SELECTED -> copy(candidateSelectedTextArgb = argb)
+    PaletteColorSlot.TOOLBAR_ICON -> copy(toolbarIconArgb = argb)
+    PaletteColorSlot.CLIPBOARD_CAPSULE_BG -> copy(clipboardCapsuleBgArgb = argb)
+    PaletteColorSlot.CLIPBOARD_CAPSULE_TEXT -> copy(clipboardCapsuleTextArgb = argb)
     PaletteColorSlot.ACCENT -> copy(accentArgb = argb)
     PaletteColorSlot.KEY_BG -> copy(keyBgArgb = argb)
     PaletteColorSlot.KEY_TEXT -> copy(keyTextArgb = argb)
@@ -121,6 +130,9 @@ internal fun fallbackArgbForSlot(slot: PaletteColorSlot, scheme: KeyboardColorSc
         PaletteColorSlot.CANDIDATE_BAR_BG -> if (isDark) scheme.candidateBarBgDark else scheme.candidateBarBgLight
         PaletteColorSlot.CANDIDATE_TEXT -> neutralUiPalette.candidateText
         PaletteColorSlot.CANDIDATE_SELECTED -> neutralUiPalette.selectedText
+        PaletteColorSlot.TOOLBAR_ICON -> neutralUiPalette.candidateText
+        PaletteColorSlot.CLIPBOARD_CAPSULE_BG -> neutralUiPalette.key
+        PaletteColorSlot.CLIPBOARD_CAPSULE_TEXT -> neutralUiPalette.candidateText
         PaletteColorSlot.ACCENT -> if (isDark) scheme.accentDark else scheme.accentLight
         PaletteColorSlot.KEY_BG -> if (isDark) scheme.keyBgDark else scheme.keyBgLight
         PaletteColorSlot.KEY_TEXT -> if (isDark) scheme.keyTextColorDark else scheme.keyTextColorLight

@@ -517,7 +517,10 @@ fun SpaceKeyButton(
                                     view.performKeyboardHaptic(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                                 }
                                 voiceHolding && voiceCancelArmed -> (onVoiceHoldCancel ?: onVoiceHoldEnd)?.invoke()
-                                releasedTooSoon -> (onVoiceHoldCancel ?: onVoiceHoldEnd)?.invoke()
+                                releasedTooSoon -> {
+                                    android.widget.Toast.makeText(view.context, "按住时间太短，已取消语音", android.widget.Toast.LENGTH_SHORT).show()
+                                    (onVoiceHoldCancel ?: onVoiceHoldEnd)?.invoke()
+                                }
                                 else -> onVoiceHoldEnd?.invoke()
                             }
                         }

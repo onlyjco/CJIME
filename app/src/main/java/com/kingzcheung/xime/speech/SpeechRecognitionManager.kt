@@ -1010,6 +1010,10 @@ class SpeechRecognitionManager(
                             enqueue(chunk)
                         }
                     } else if (nread < 0 || draining) {
+                        if (nread < 0 && !draining && !stopRequested && !cancelRequested) {
+                            FileLogger.w(TAG, "AudioRecord.read failed with code=$nread")
+                            handleExternalInterruption("麦克风读取异常，已停止录音")
+                        }
                         break
                     }
                 }

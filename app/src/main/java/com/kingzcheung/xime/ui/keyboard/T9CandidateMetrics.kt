@@ -28,3 +28,18 @@ internal fun t9CandidateMetrics(widthDp: Float, panelHeightDp: Float,
     val size = candidateSp / SettingsPreferences.DEFAULT_CANDIDATE_TEXT_SIZE
     return T9CandidateMetrics(rowHeight, fit(SYMBOL_RAIL_BASE_SP * size * growth), fit(candidateSp * growth))
 }
+
+/**
+ * 候选读音恰好 3 个时，让左栏 3 格与右侧三排数字键（ABC/DEF、GHI/JKL/MNO、PQRS/TUV/WXYZ）等高居中对齐；
+ * 字号仍沿用 4 槽度量保证稳定，1～2 个或 4 个以上维持原本 4 槽节奏。
+ */
+internal fun t9SideRailRowHeightDp(
+    panelHeightDp: Float,
+    showCandidates: Boolean,
+    itemCount: Int,
+    baseRowHeightDp: Float,
+): Float = if (showCandidates && itemCount == 3) {
+    maxOf(panelHeightDp / 3f, baseRowHeightDp)
+} else {
+    baseRowHeightDp
+}

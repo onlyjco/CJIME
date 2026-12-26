@@ -2824,6 +2824,9 @@ fun KeyboardView(
                     preserveTextColor = visuals.customPalette.candidateTextArgb != null,
                     preserveSelectedTextColor = visuals.customPalette.candidateSelectedTextArgb != null,
                     diffHighlightColor = visuals.accentColor,
+                    toolbarIconColor = visuals.toolbarIconColor,
+                    clipboardCapsuleBgColor = visuals.clipboardCapsuleBgColor,
+                    clipboardCapsuleTextColor = visuals.clipboardCapsuleTextColor,
                 ),
                 callbacks = CandidateBarCallbacks(
                     onToggleAuxCode = callbacks.undo.onToggleAuxCode?.let { toggle ->
@@ -4246,6 +4249,7 @@ private fun resolveKeyboardInputPreferences(
     isVoiceMode: Boolean,
     internalInputActive: Boolean,
     clipboardSearchVisible: Boolean,
+    terminalEditorActive: Boolean = com.kingzcheung.xime.service.TerminalEditor.active,
 ): KeyboardInputPreferences {
     var prefs = if (stored.splitKeyboardEnabled && !splitFitsScreen)
         stored.copy(splitKeyboardEnabled = false) else stored
@@ -4256,6 +4260,13 @@ private fun resolveKeyboardInputPreferences(
     } else if ((isVoiceMode || internalInputActive) &&
         prefs.inputTextLocation == SettingsPreferences.INPUT_TEXT_INPUT_BOX) {
         prefs = prefs.copy(inputTextLocation = SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR)
+    } else if (terminalEditorActive && prefs.inputTextLocation == SettingsPreferences.INPUT_TEXT_INPUT_BOX) {
+        // 用户选的是「显示在输入框里」但在终端/串流宿主被迫兜底到候选栏时，统一采用贴边一体样式；
+        // 原本就选了「候选栏 + 悬浮编码区」的用户保持原样式不变。
+        prefs = prefs.copy(
+            inputTextLocation = SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR,
+            preeditStyle = SettingsPreferences.PREEDIT_STYLE_DOCKED,
+        )
     }
     if (internalInputActive && !clipboardSearchVisible && prefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE) {
         prefs = prefs.copy(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE)
@@ -4281,6 +4292,9 @@ private class KeyboardVisualBundle(
     val candidateTextColor: Color,
     val candidateSelectedTextColor: Color,
     val candidateAccentColor: Color,
+    val toolbarIconColor: Color,
+    val clipboardCapsuleBgColor: Color,
+    val clipboardCapsuleTextColor: Color,
     val neutralInputBgColor: Color,
     val neutralInputTextColor: Color,
     val dividerColor: Color,
@@ -4327,6 +4341,9 @@ private fun rememberKeyboardVisualBundle(
     val candidateTextColor = customPalette.candidateTextArgb?.let(::Color) ?: neutralUiPalette.candidateText
     val candidateSelectedTextColor = customPalette.candidateSelectedTextArgb?.let(::Color) ?: neutralUiPalette.selectedText
     val candidateAccentColor = customPalette.accentArgb?.let(::Color) ?: neutralUiPalette.accent
+    val toolbarIconColor = customPalette.toolbarIconArgb?.let(::Color) ?: Color.Unspecified
+    val clipboardCapsuleBgColor = customPalette.clipboardCapsuleBgArgb?.let(::Color) ?: Color.Unspecified
+    val clipboardCapsuleTextColor = customPalette.clipboardCapsuleTextArgb?.let(::Color) ?: Color.Unspecified
     val neutralInputBgColor = neutralUiPalette.key
     val neutralInputTextColor = neutralUiPalette.text
     val bottomBarBgColor = customPalette.bottomBarBgArgb?.let(::Color)
@@ -4392,6 +4409,9 @@ private fun rememberKeyboardVisualBundle(
         candidateTextColor = candidateTextColor,
         candidateSelectedTextColor = candidateSelectedTextColor,
         candidateAccentColor = candidateAccentColor,
+        toolbarIconColor = toolbarIconColor,
+        clipboardCapsuleBgColor = clipboardCapsuleBgColor,
+        clipboardCapsuleTextColor = clipboardCapsuleTextColor,
         neutralInputBgColor = neutralInputBgColor,
         neutralInputTextColor = neutralInputTextColor,
         dividerColor = dividerColor,

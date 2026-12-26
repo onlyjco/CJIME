@@ -176,6 +176,12 @@ data class CandidateBarVisuals(
     val preserveSelectedTextColor: Boolean = false,
     /** 长句替代候选差异字高亮优先色（默认取主题强调色，同色时自动回落高对比高亮色）。 */
     val diffHighlightColor: Color = Color.Unspecified,
+    /** 工具栏功能图标独立颜色；Unspecified 时跟随 [textColor]（候选普通词色）。 */
+    val toolbarIconColor: Color = Color.Unspecified,
+    /** 剪贴板胶囊底色；Unspecified 时跟随 [preeditBackgroundColor] / surfaceContainer。 */
+    val clipboardCapsuleBgColor: Color = Color.Unspecified,
+    /** 剪贴板胶囊文字色；Unspecified 时跟随 [textColor]，并与胶囊底色做低对比度兜底。 */
+    val clipboardCapsuleTextColor: Color = Color.Unspecified,
 )
 
 private val NoSentenceSelection: androidx.compose.runtime.State<com.kingzcheung.xime.service.SentenceEditSession?> =
@@ -416,7 +422,7 @@ fun CandidateBar(
         protectedVisuals.accentColor,
         0.15f
     )
-    val iconButtonTint = protectedVisuals.textColor
+    val iconButtonTint = protectedVisuals.toolbarIconColor.takeIf { it != Color.Unspecified } ?: protectedVisuals.textColor
     // 候选栏两端的返回、展开按钮平时垫一层淡底，不画边框（用户 10-20）。从中间工具按钮按下时的底推出来，
     // 只取一半左右的浓度，处在候选栏底和中间按钮之间：玻璃时是同一种键帽玻璃（半透明，跟键帽一致），
     // 非玻璃时是同一种白/灰叠色，所以黑白主题也只是比底色稍亮或稍暗一点，不会冒出一块别的颜色。
@@ -614,6 +620,7 @@ fun CandidateBar(
     val candidateRowHeight = if (topLineMode) 44.dp - topLineHeight else 44.dp
     val cardTopCorner = LocalKeyboardCardTopCorner.current
     val toolbarDragSession = LocalFloatingKeyboardDrag.current
+    val floatingLiveShift = LocalFloatingKeyboardLiveShift.current
     val toolbarInlineEditor = LocalInlineQuickActionEditor.current
     var toolbarScrollable by remember { mutableStateOf(false) }
     SideEffect {
@@ -640,7 +647,9 @@ fun CandidateBar(
                     toolbarInlineEditor?.dragging == null && !toolbarScrollable,
             )
             .onGloballyPositioned {
-                barOrigin = it.positionInWindow()
+                // 拖动中悬浮卡片仅在 layout 阶段位移；减去当前 shift 得到静止基准原点，
+                // 供编码框在 layout 阶段叠加实时 shift 逐帧跟随。
+                barOrigin = it.positionInWindow() - (floatingLiveShift?.invoke() ?: Offset.Zero)
                 barTopInWindow = barOrigin.y
                 barWidthPx = it.size.width
                 barDragOrigin = dragSpace.point(it)
@@ -694,6 +703,7 @@ fun CandidateBar(
                 barTopPx = barOrigin.y.roundToInt(),
                 barWidthPx = barWidthPx,
                 stripBoost = stripBoost,
+                liveShiftPx = floatingLiveShift ?: { Offset.Zero },
             )
             SideEffect {
                 preeditBand.model.value = bandModel
@@ -898,12 +908,12 @@ fun CandidateBar(
                     slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true,
                     pressedFill = edgePressedFill) {
                     Icon(Icons.Outlined.HighlightOff, contentDescription = "关闭联想",
-                        tint = protectedVisuals.textColor, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
+                        tint = iconButtonTint, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
                 }
                 // 这 4dp 铺满栏高、自己接点按，免得点在第一个候选左边被这个键放大的触摸范围接走（#274）。
                 Spacer(Modifier.width(4.dp).fillMaxHeight().candidateGapTaps())
             } else if (showCompositionCancel) {
-                KeyboardBackButton({ callbacks.onCancelInput?.invoke() }, edgePressedFill, protectedVisuals.textColor,
+                KeyboardBackButton({ callbacks.onCancelInput?.invoke() }, edgePressedFill, iconButtonTint,
                     label = if (closesAssociation) "关闭联想" else "取消输入",
                     modifier = if (closesAssociation) Modifier.testTag("association-cancel") else Modifier,
                     restingFill = edgeButtonFill, slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true,
@@ -931,7 +941,7 @@ fun CandidateBar(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                                     contentDescription = "返回",
-                                    tint = protectedVisuals.textColor,
+                                    tint = iconButtonTint,
                                     modifier = Modifier.size(24.dp),
                                 )
                             } else {
@@ -1182,7 +1192,7 @@ fun CandidateBar(
                             modifier = Modifier.testTag("toolbar-save").onGloballyPositioned {
                                 editor.saveBounds = it.boundsInRoot()
                             }, slotWidth = toolbarSlot) {
-                            Icon(Icons.Default.Check, contentDescription = "保存排列", tint = protectedVisuals.textColor,
+                            Icon(Icons.Default.Check, contentDescription = "保存排列", tint = iconButtonTint,
                                 modifier = Modifier.size(24.dp))
                         }
                     } else if (page is KeyboardPage.Overlay && page.route is OverlayRoute.Menu &&
@@ -1192,13 +1202,13 @@ fun CandidateBar(
                             modifier = Modifier.testTag("toolbar-edit").onGloballyPositioned {
                                 editor?.editBounds = it.boundsInRoot()
                             }, slotWidth = toolbarSlot) {
-                            Icon(Icons.Default.Edit, contentDescription = "编辑排列", tint = protectedVisuals.textColor,
+                            Icon(Icons.Default.Edit, contentDescription = "编辑排列", tint = iconButtonTint,
                                 modifier = Modifier.size(22.dp))
                         }
                     } else if (callbacks.onHideKeyboard != null) {
                         if (!idleEqualToolbar) Spacer(modifier = Modifier.width(4.dp))
                         HideKeyboardButton(callbacks.onHideKeyboard, iconButtonContainer, isVoiceSticky,
-                            protectedVisuals.textColor, toolbarSlot)
+                            iconButtonTint, toolbarSlot)
                     }
                 }
                 !candidatePageExpanded && (displayAssociation.isNotEmpty() || favoriteMatches.isNotEmpty()) && callbacks.onClearAssociation != null && callbacks.onCancelInput == null &&
@@ -1265,7 +1275,7 @@ fun CandidateBar(
                         slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true,
                         pressedFill = edgePressedFill) {
                         Icon(Icons.Outlined.HighlightOff, contentDescription = "取消联想",
-                            tint = protectedVisuals.textColor, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
+                            tint = iconButtonTint, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
                     }
                 } else {
                     val action = if (candidatePageExpanded) callbacks.onBack else callbacks.onShowMoreCandidates
@@ -1557,8 +1567,15 @@ private fun ClipboardPreviewBar(
         textMeasurer.measure(it.take(80), style = textStyle, maxLines = 1, softWrap = false).size.height
     } ?: 0
     val verticalTextPadding = with(density) { ((44.dp - tallestPreviewPx.toDp()) / 2).coerceIn(0.dp, 7.dp) }
-    val capsuleColor = visuals.preeditBackgroundColor.takeIf { it != Color.Unspecified }
+    val toolbarIconTint = visuals.toolbarIconColor.takeIf { it != Color.Unspecified } ?: visuals.textColor
+    val capsuleColor = visuals.clipboardCapsuleBgColor.takeIf { it != Color.Unspecified }
+        ?: visuals.preeditBackgroundColor.takeIf { it != Color.Unspecified }
         ?: MaterialTheme.colorScheme.surfaceContainer
+    val capsuleTextColor = ensureClipboardCapsuleTextColor(
+        textColor = visuals.clipboardCapsuleTextColor.takeIf { it != Color.Unspecified } ?: visuals.textColor,
+        capsuleBg = capsuleColor,
+    )
+    val capsuleAccentColor = ensureClipboardCapsuleTextColor(visuals.accentColor, capsuleColor)
     val liquidEdge = com.kingzcheung.xime.ui.theme.LiquidGlass.surfacesOn()
     val capsuleModifier = Modifier.heightIn(min = 36.dp)
         .clip(CircleShape)
@@ -1568,7 +1585,7 @@ private fun ClipboardPreviewBar(
             else Modifier.border(1.dp, visuals.accentColor.copy(alpha = 0.45f), CircleShape))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         KeyboardBackButton({ callbacks.onDismissClipboardPreview?.invoke() },
-            iconButtonContainer, visuals.textColor, label = "返回工具栏",
+            iconButtonContainer, toolbarIconTint, label = "返回工具栏",
             slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true)
         BoxWithConstraints(Modifier.weight(1f).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
             val itemGapPx = with(density) { 16.dp.roundToPx() }
@@ -1605,7 +1622,7 @@ private fun ClipboardPreviewBar(
                         overscrollEffect = null,
                     ) {
                         itemsIndexed(extracted, key = { index, preview -> "$index:$preview" }) { index, preview ->
-                            Text(preview, color = if (dualItems) visuals.textColor else visuals.accentColor, fontSize = 15.sp, maxLines = 1,
+                            Text(preview, color = if (dualItems) capsuleTextColor else capsuleAccentColor, fontSize = 15.sp, maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.testTag("clipboard-preview-text:$index")
                                     .clickable { callbacks.onCandidateSelect(index) }
@@ -1627,7 +1644,7 @@ private fun ClipboardPreviewBar(
                         itemsIndexed(originals, key = { index, preview -> "$index:$preview" }) { index, preview ->
                             // 预览可横向滚动全部内容；换行仅在显示时折成空格，粘贴仍使用原文。
                             val candidateIndex = splitAt + index
-                            Text(preview, color = visuals.textColor, fontSize = 15.sp, maxLines = 1,
+                            Text(preview, color = capsuleTextColor, fontSize = 15.sp, maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.testTag("clipboard-preview-text:$candidateIndex")
                                     .clickable { callbacks.onCandidateSelect(candidateIndex) }
@@ -1641,12 +1658,22 @@ private fun ClipboardPreviewBar(
             KeyboardToolbarButton(callbacks.onHideKeyboard, iconButtonContainer,
                 modifier = Modifier.testTag("toolbar-hide"), slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true) {
                 Icon(Icons.Default.KeyboardArrowDown, contentDescription = "收起键盘",
-                    tint = visuals.textColor, modifier = Modifier.size(24.dp * LocalCandidateSizeFactor.current))
+                    tint = toolbarIconTint, modifier = Modifier.size(24.dp * LocalCandidateSizeFactor.current))
             }
         } else {
             Spacer(Modifier.size(edgeSlot ?: 40.dp))
         }
     }
+}
+
+/** 剪贴板胶囊低对比度兜底：防止用户把文字与胶囊底色都设成接近纯白或纯黑时内容不可见。 */
+internal fun ensureClipboardCapsuleTextColor(textColor: Color, capsuleBg: Color): Color {
+    if (capsuleBg == Color.Unspecified || capsuleBg.alpha < 0.05f) return textColor
+    val bgOpaque = capsuleBg.copy(alpha = 1f)
+    if (textContrast(textColor.copy(alpha = 1f), bgOpaque) >= 2.5f) return textColor
+    val dark = Color(0xFF1C1C1E)
+    val light = Color(0xFFF5F5F7)
+    return if (textContrast(dark, bgOpaque) >= textContrast(light, bgOpaque)) dark else light
 }
 
 private val CLIPBOARD_CAPSULE_GAP = 8.dp
@@ -1782,6 +1809,7 @@ internal class DockedPreeditBandModel(
     val barTopPx: Int,
     val barWidthPx: Int,
     val stripBoost: Float,
+    val liveShiftPx: () -> Offset = { Offset.Zero },
 )
 
 internal class DockedPreeditBandState {
@@ -1985,7 +2013,7 @@ internal fun DockedPreeditBandOverlay(
             bubbleBounds.value?.let { IntRect(it.left, it.top + insetPx, it.right, it.bottom - insetPx) },
             glass.blurRadiusDp,
             with(scaledDensity) { effectiveCornerDp.toPx() },
-            hidden = false,
+            hidden = bubbleBounds.value == null,
         )
     }
     val rotation = LocalFloatingKeyboardRotation.current
@@ -2105,6 +2133,9 @@ internal fun DockedPreeditBandOverlay(
                 val originPos = liveCoords.positionInWindow()
                 val liveOrigin = IntOffset(originPos.x.roundToInt(), originPos.y.roundToInt())
                 val liveRootW = liveCoords.size.width.takeIf { it > 0 } ?: rootWidthPx
+                val liveShift = model.liveShiftPx()
+                val liveFullLeft = fullLeft + liveShift.x.roundToInt()
+                val liveFullTop = fullTop + liveShift.y.roundToInt()
                 val winOffset = if (rotated) {
                     val baseLocalX = when (dockedAlign) {
                         com.kingzcheung.xime.settings.StudioPreeditStyleConfig.ALIGN_CENTER -> fullWidth / 2f
@@ -2118,13 +2149,13 @@ internal fun DockedPreeditBandOverlay(
                         baseLocalY + if (model.docked) 0f else offsetYPx.toFloat(),
                         0f, 0f, rotation,
                     )
-                    IntOffset((fullLeft + cx - placeable.width / 2f).roundToInt(), (fullTop + cy - placeable.height / 2f).roundToInt())
+                    IntOffset((liveFullLeft + cx - placeable.width / 2f).roundToInt(), (liveFullTop + cy - placeable.height / 2f).roundToInt())
                 } else {
                     computePreeditPlacement(
                         docked = model.docked,
                         dockedAlign = dockedAlign,
-                        fullLeft = fullLeft,
-                        fullTop = fullTop,
+                        fullLeft = liveFullLeft,
+                        fullTop = liveFullTop,
                         fullWidth = fullWidth,
                         windowWidth = liveRootW,
                         windowHeight = rootHeightPx,
@@ -2137,7 +2168,7 @@ internal fun DockedPreeditBandOverlay(
                     )
                 }
                 if (model.docked) {
-                    val relX = (winOffset.x - fullLeft).toFloat()
+                    val relX = (winOffset.x - liveFullLeft).toFloat()
                     if (dockedOffsetXInCard.value != relX) dockedOffsetXInCard.value = relX
                 }
                 val bounds = IntRect(winOffset, IntSize(placeable.width, placeable.height))
@@ -2771,16 +2802,18 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     val dockedOffsetXInCard = remember { mutableStateOf(0f) }
     var measuredContentWidthPx by remember { mutableIntStateOf(0) }
 
+    val liveShift = LocalFloatingKeyboardLiveShift.current
     val positionProvider = remember(
-        docked, dockedAlign, margin, gap, offsetXPx, offsetYPx, barLeftPx, barTopPx, barWidthPx, measuredContentWidthPx
+        docked, dockedAlign, margin, gap, offsetXPx, offsetYPx, barLeftPx, barTopPx, barWidthPx, measuredContentWidthPx, liveShift
     ) {
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
                 layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                val shift = liveShift?.invoke() ?: Offset.Zero
                 val width = minOf(windowSize.width, rootWidthPx() ?: windowSize.width)
-                val fullLeft = if (barWidthPx > 0) barLeftPx else anchorBounds.left
+                val fullLeft = (if (barWidthPx > 0) barLeftPx else anchorBounds.left) + shift.x.roundToInt()
                 val fullWidth = if (barWidthPx > 0) barWidthPx else anchorBounds.width
-                val fullTop = if (docked && barWidthPx > 0) barTopPx else anchorBounds.top
+                val fullTop = (if (docked && barWidthPx > 0) barTopPx else anchorBounds.top) + shift.y.roundToInt()
                 val contentW = if (popupContentSize.width > 0) popupContentSize.width else measuredContentWidthPx
                 lastAnchorWidthPx.value = fullWidth
                 val offset = computePreeditPlacement(
@@ -3081,7 +3114,9 @@ internal fun PreeditBubbleBlur(region: IntRect?, blurRadiusDp: Float, cornerRadi
         onDispose { blur.dispose() }
     }
     SideEffect {
-        blur.setOpacity(preeditBubbleBlurAlpha(hidden))
+        val showBlur = !hidden && region != null
+        blur.setOpacity(preeditBubbleBlurAlpha(hidden || region == null))
+        blur.setVisible(showBlur)
         blur.configure(true, radiusPx, cornerRadiusPx)
         blur.setRegion(region?.let { android.graphics.Rect(it.left, it.top, it.right, it.bottom) })
     }

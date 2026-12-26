@@ -1432,4 +1432,53 @@ class VoiceRecognitionHandlerFinishTest {
             TerminalEditor.active = prevTerminal
         }
     }
+
+    @Test
+    fun `终端与串流宿主下工具栏语音不发流式 partial 且定稿一次上屏、空定稿给出提示`() {
+        val prevTerminal = TerminalEditor.active
+        try {
+            TerminalEditor.active = true
+            whenever(mockInputConnection.getExtractedText(any(), anyInt())).thenReturn(null)
+            whenever(mockInputConnection.getSelectedText(anyInt())).thenReturn(null)
+            whenever(mockInputConnection.getTextBeforeCursor(anyInt(), anyInt())).thenReturn("")
+            whenever(mockInputConnection.commitText(any(), anyInt())).thenReturn(true)
+            whenever(mockInputConnection.finishComposingText()).thenReturn(true)
+
+            val customHandler = VoiceRecognitionHandler(
+                context = mockContext,
+                onStateChanged = { currentState = it },
+                getState = { currentState },
+                getInputConnection = { mockInputConnection },
+                onVoiceComplete = { voiceCompleteCount++ },
+                managerFactory = { mockManager },
+                mainHandler = mockMainHandler,
+            )
+            customHandler.initialize()
+            val resCap = argumentCaptor<(String) -> Unit>()
+            val parCap = argumentCaptor<(String) -> Unit>()
+            verify(mockManager, times(2)).setCallbacks(resCap.capture(), parCap.capture(), any(), any(), any(), any())
+
+            currentState = currentState.copy(voiceSticky = true, isVoiceMode = true, voiceNotice = null)
+            customHandler.startRecognition()
+            parCap.lastValue.invoke("我看见你")
+            parCap.lastValue.invoke("我看见你打")
+            // partial 期间仅更新界面预览，不得向 Moonlight/终端写入任何可改写正文
+            assertEquals("我看见你打", currentState.voiceRecognizedText)
+            verify(mockInputConnection, never()).commitText(any(), anyInt())
+            verify(mockInputConnection, never()).deleteSurroundingText(anyInt(), anyInt())
+
+            resCap.lastValue.invoke("我看见你打的字了")
+            verify(mockInputConnection, times(1)).commitText("我看见你打的字了", 1)
+            verify(mockInputConnection, never()).deleteSurroundingText(anyInt(), anyInt())
+
+            // 空定稿收尾时必须给用户轻量提示
+            customHandler.startRecognition()
+            currentState = currentState.copy(voiceSticky = true, isVoiceMode = true, voiceNotice = null)
+            customHandler.finishRecognition()
+            resCap.lastValue.invoke("")
+            assertEquals("未识别到语音，请重试", currentState.voiceNotice)
+        } finally {
+            TerminalEditor.active = prevTerminal
+        }
+    }
 }

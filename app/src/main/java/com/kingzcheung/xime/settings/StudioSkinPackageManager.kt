@@ -838,7 +838,7 @@ object StudioSkinPackageManager {
         if (ids.isEmpty()) return emptyList()
         val all = runCatching { CustomKeyboardLayouts.load(context) }.getOrDefault(emptyList())
         return all.filter { it.id in ids }.map { layout ->
-            val symbols = if (CustomLayoutSymbols.editable(layout)) {
+            val symbols = if (CustomLayoutSymbols.hasEditableSymbols(layout)) {
                 runCatching { CustomLayoutSymbols.load(context, layout) }.getOrDefault(emptyMap())
             } else {
                 emptyMap()
@@ -1852,7 +1852,7 @@ object StudioSkinPackageManager {
                     CustomKeyboardLayouts.save(context, freshLayout)
                     existingNames.add(uniqueName)
                     importedNames.add(uniqueName)
-                    if (entry.symbols.isNotEmpty() && CustomLayoutSymbols.editable(freshLayout)) {
+                    if (entry.symbols.isNotEmpty() && CustomLayoutSymbols.hasEditableSymbols(freshLayout)) {
                         CustomLayoutSymbols.save(context, freshLayout, entry.symbols)
                     }
                 }

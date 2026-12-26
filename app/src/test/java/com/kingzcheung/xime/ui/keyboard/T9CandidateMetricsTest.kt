@@ -40,4 +40,11 @@ class T9CandidateMetricsTest {
         assertTrue(metrics.fontSizeSp > 0f)
         assertTrue(metrics.fontSizeSp * 2 * 1.4f <= metrics.rowHeightDp - 4f)
     }
+    @Test fun threeCandidateSyllablesAlignWithThreeDigitRows() {
+        val base = 42f
+        assertEquals(56f, t9SideRailRowHeightDp(168f, showCandidates = true, itemCount = 3, baseRowHeightDp = base), 0.01f)
+        assertEquals(base, t9SideRailRowHeightDp(168f, showCandidates = true, itemCount = 2, baseRowHeightDp = base), 0.01f)
+        assertEquals(base, t9SideRailRowHeightDp(168f, showCandidates = true, itemCount = 4, baseRowHeightDp = base), 0.01f)
+        assertEquals(base, t9SideRailRowHeightDp(168f, showCandidates = false, itemCount = 3, baseRowHeightDp = base), 0.01f)
+    }
 }

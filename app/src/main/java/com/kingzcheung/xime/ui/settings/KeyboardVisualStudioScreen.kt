@@ -557,6 +557,9 @@ internal fun CandidateSettingsPanel(
             PaletteColorSlot.CANDIDATE_BAR_BG,
             PaletteColorSlot.CANDIDATE_SELECTED,
             PaletteColorSlot.CANDIDATE_TEXT,
+            PaletteColorSlot.TOOLBAR_ICON,
+            PaletteColorSlot.CLIPBOARD_CAPSULE_BG,
+            PaletteColorSlot.CLIPBOARD_CAPSULE_TEXT,
             PaletteColorSlot.ACCENT,
         ),
         initialSlot = PaletteColorSlot.CANDIDATE_BAR_BG,
@@ -4148,7 +4151,7 @@ internal fun CustomLayoutStudioTab(
     var symbolValues by remember(activeId, editTab) {
         val layout = draft
         mutableStateOf(
-            if (layout != null && CustomLayoutSymbols.editable(layout)) CustomLayoutSymbols.load(context, layout)
+            if (layout != null && CustomLayoutSymbols.hasEditableSymbols(layout)) CustomLayoutSymbols.load(context, layout)
             else emptyMap()
         )
     }
@@ -4858,7 +4861,7 @@ internal fun CustomLayoutStudioTab(
                             globalDown = inputSettings.swipeDownHints,
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        if (CustomLayoutSymbols.editable(current)) {
+                        if (CustomLayoutSymbols.canEditSymbol(current, sel)) {
                             var upText by remember(sel, symbolValues) { mutableStateOf(symbolValues["up.$sel"].orEmpty()) }
                             var downText by remember(sel, symbolValues) { mutableStateOf(symbolValues["down.$sel"].orEmpty()) }
                             key("custom-symbol-$sel") {
@@ -4880,8 +4883,8 @@ internal fun CustomLayoutStudioTab(
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         }
-                        if (sel.all { it in 'a'..'z' }) {
-                            val dirs = if (sel.length == 2 || current.mergedGroups.isNotEmpty()) {
+                        if (sel.all { it in 'a'..'z' } || (sel == ";" && current.hasSemicolon())) {
+                            val dirs = if (sel.length == 2 || current.mergedGroups.isNotEmpty() || sel == ";") {
                                 listOf("up", "down")
                             } else {
                                 listOf("up", "down", "left", "right")

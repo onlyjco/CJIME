@@ -131,4 +131,51 @@ class CustomLayoutSymbolsTest {
         CustomLayoutSymbols.clear(context, merged)
         assertTrue(stored.keys.none { merged in it })
     }
+
+    @Test fun standaloneSemicolonSupportsCustomSwipesInBothChineseAndEnglishWithoutShiftingPresets() {
+        val dir = temp.root
+        val semiMergedId = "custom_pinyin_" + "9".repeat(32)
+        val semiPlainId = "custom_pinyin_" + "8".repeat(32)
+        File(dir, "custom-keyboard-layouts.json").writeText(
+            """[{"formatVersion":2,"id":"$semiMergedId","name":"合并带分号","rows":"qw,e,r,t,y,u,i,o,p/as,d,f,g,h,j,k,l,;/z,x,c,v,b,n,m"},""" +
+                """{"formatVersion":2,"id":"$semiPlainId","name":"单字母带分号","rows":"q,w,e,r,t,y,u,i,o,p/a,s,d,f,g,h,j,k,l,;/z,x,c,v,b,n,m"}]"""
+        )
+        CustomKeyboardLayouts.load(context)
+        val semiMerged = layout(semiMergedId)
+        val semiPlain = layout(semiPlainId)
+        assertTrue(CustomLayoutSymbols.hasEditableSymbols(semiMerged))
+        assertTrue(CustomLayoutSymbols.hasEditableSymbols(semiPlain))
+        assertTrue(CustomLayoutSymbols.canEditSymbol(semiPlain, ";"))
+        assertFalse(CustomLayoutSymbols.canEditSymbol(semiPlain, "q"))
+        assertFalse(";" in CustomLayoutSymbols.keys(semiMerged))
+
+        // 未配置时分号键维持空角标（英文模式按 LetterLayouts 指定自定义排列验证）。
+        KeysConfigHelper.loadConfig(context)
+        try {
+            use(semiPlainId)
+            LetterLayouts.setForTest(InputLanguage.ENGLISH, semiPlainId)
+            assertNull(KeysConfigHelper.getKeyGesture(";", false)?.swipeUp)
+            assertNull(KeysConfigHelper.getKeyGesture(";", true)?.swipeUp)
+            use(semiMergedId)
+            LetterLayouts.setForTest(InputLanguage.ENGLISH, semiMergedId)
+            assertNull(KeysConfigHelper.getKeyGesture(";", false)?.swipeUp)
+            assertNull(KeysConfigHelper.getKeyGesture(";", true)?.swipeUp)
+
+            // 配置后中英文模式与合并/单字母布局均生效。
+            CustomLayoutSymbols.save(context, semiPlain, mapOf("up.;" to ",", "down.;" to "."))
+            CustomLayoutSymbols.save(context, semiMerged, mapOf("up.;" to ",", "down.;" to "."))
+            use(semiPlainId)
+            LetterLayouts.setForTest(InputLanguage.ENGLISH, semiPlainId)
+            assertEquals(",", KeysConfigHelper.getKeyGesture(";", false)?.swipeUp?.value)
+            assertEquals(".", KeysConfigHelper.getKeyGesture(";", true)?.swipeDown?.value)
+            use(semiMergedId)
+            LetterLayouts.setForTest(InputLanguage.ENGLISH, semiMergedId)
+            assertEquals(",", KeysConfigHelper.getKeyGesture(";", false)?.swipeUp?.value)
+            assertEquals(".", KeysConfigHelper.getKeyGesture(";", true)?.swipeDown?.value)
+            // 字母键预设未被分号打乱。
+            assertEquals("2", up("e").value)
+        } finally {
+            LetterLayouts.setForTest(InputLanguage.ENGLISH, null)
+        }
+    }
 }

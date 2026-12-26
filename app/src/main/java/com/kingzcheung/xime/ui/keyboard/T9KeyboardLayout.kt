@@ -771,6 +771,12 @@ private fun T9LeftRailColumn(
                     railState.scrollToItem(0)
                 }
             }
+            val railRowHeightDp = t9SideRailRowHeightDp(
+                panelHeightDp = maxHeight.value,
+                showCandidates = showCandidates,
+                itemCount = displayItems.size,
+                baseRowHeightDp = metrics.rowHeightDp,
+            )
             LazyColumn(
                 state = railState,
                 modifier = Modifier.fillMaxSize().testTag("t9-pinyin-options")
@@ -805,7 +811,7 @@ private fun T9LeftRailColumn(
                         usePillHighlight = false,
                         approximate = option?.near == true,
                         fitWidth = option != null,
-                        modifier = Modifier.fillMaxWidth().height(metrics.rowHeightDp.dp)
+                        modifier = Modifier.fillMaxWidth().height(railRowHeightDp.dp)
                             .testTag("t9-pinyin-option:$index")
                     )
                 }

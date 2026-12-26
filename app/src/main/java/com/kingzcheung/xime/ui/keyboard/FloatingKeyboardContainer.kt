@@ -135,6 +135,9 @@ internal class FloatingKeyboardDragSession(
 
 internal val LocalFloatingKeyboardDrag = compositionLocalOf<FloatingKeyboardDragSession?> { null }
 
+/** 悬浮键盘拖动/上拉跟手期间的实时像素位移读取器（仅在 layout 阶段读取，避免拖动逐帧重组键盘）。 */
+internal val LocalFloatingKeyboardLiveShift = compositionLocalOf<(() -> Offset)?> { null }
+
 @Composable
 internal fun FloatingKeyboardContainer(
     isFloatingMode: Boolean,
@@ -754,6 +757,7 @@ internal fun FloatingKeyboardContainer(
                         LocalKeyDragSpace provides dragSpace,
                         LocalFloatingKeyCapInset provides capInset,
                         LocalFloatingKeyboardDrag provides toolbarDragSession,
+                        LocalFloatingKeyboardLiveShift provides ::liveShiftPx,
                     ) {
                         // The resize overlay owns input while the card is being measured.
                         if (previewRect != null) keyboardContent()

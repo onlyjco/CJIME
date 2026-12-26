@@ -15,11 +15,35 @@ internal object CustomLayoutSymbols {
     fun rows(layout: CustomKeyboardLayout): List<List<String>> = layout.typingRows()
         .map { row -> row.filter { cell -> cell.isNotEmpty() && cell.all { it in 'a'..'z' } } }
         .filter { it.isNotEmpty() }
-    /** 读顺序，和键盘上 [MergedKeySymbols] 排预设用的是同一串。 */
+    /** 读顺序，和键盘上 [MergedKeySymbols] 排预设用的是同一串（仅字母键，不含分号键以免打乱预设编号）。 */
     fun keys(layout: CustomKeyboardLayout): List<String> = rows(layout).flatten()
-    /** 有合并键才按合并键规则出角标（InputProfile 里就是 MERGED），才在这里改。 */
+    /** 有合并键才按合并键规则出角标（InputProfile 里就是 MERGED），才在这里改字母键角标。 */
     fun editable(layout: CustomKeyboardLayout) = layout.mergedGroups.isNotEmpty()
-    private fun slotIds(layout: CustomKeyboardLayout) = listOf("up", "down").flatMap { direction -> keys(layout).map { "$direction.$it" } }
+    /** 该布局是否包含可在符号页编辑的键（合并键布局的字母键，或任意带独立分号键的自定义布局）。 */
+    fun hasEditableSymbols(layout: CustomKeyboardLayout) = editable(layout) || layout.hasSemicolon()
+    /** 指定键是否允许在自定义布局面板里编辑上下符号。 */
+    fun canEditSymbol(layout: CustomKeyboardLayout, key: String) = editable(layout) || (key == ";" && layout.hasSemicolon())
+    private fun slotKeys(layout: CustomKeyboardLayout): List<String> =
+        (if (editable(layout)) keys(layout) else emptyList()) + listOfNotNull(";".takeIf { layout.hasSemicolon() })
+    private fun slotIds(layout: CustomKeyboardLayout) = listOf("up", "down").flatMap { direction -> slotKeys(layout).map { "$direction.$it" } }
+
+    /** 将自定义布局为独立分号键设置的上下滑符号应用到手势配置；未配置时维持空角标。 */
+    fun applySemicolonSymbols(base: KeyGestureConfig?, overrides: Map<String, String>): KeyGestureConfig? {
+        fun gesture(direction: String): GestureDef? {
+            val value = overrides["$direction.;"] ?: return null
+            return GestureDef(
+                label = value,
+                value = value,
+                display = DisplayMode.BOTH,
+                action = if (value.isEmpty()) com.kingzcheung.xime.keyboard.GestureAction.NONE
+                else com.kingzcheung.xime.keyboard.GestureAction.COMMIT,
+            )
+        }
+        val up = gesture("up")
+        val down = gesture("down")
+        if (up == null && down == null) return base?.copy(swipeUp = null, swipeDown = null)
+        return (base ?: KeyGestureConfig()).copy(swipeUp = up, swipeDown = down)
+    }
 
     fun load(context: Context, layout: CustomKeyboardLayout): Map<String, String> {
         val prefs = SettingsPreferences.getPrefsPublic(context)

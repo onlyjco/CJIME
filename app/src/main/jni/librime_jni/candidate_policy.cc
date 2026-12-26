@@ -505,6 +505,9 @@ class PolicyTranslation : public Translation {
           // Untyped prefix completions (e.g. "Pro 版" / "Pro 版本" on 3-letter "pro", including after a confirmed
           // Chinese segment like "是正常的 pro") must not outrank an exact segment-spanning English word.
           if (phrase && phrase->type() == "completion") { insertion = previous; continue; }
+          // Prefix-only candidates spanning less than the current segment (e.g. "错"/"贙" matching only "co"
+          // of "company") and non-Han entries attached to them (e.g. emoji) must not block an exact English word.
+          if ((*previous)->end() < end_) { insertion = previous; continue; }
           // Explicit user Shift capitalization (e.g. AI, UI, Code, Gemini) outranks Chinese words;
           // lowercase short words (ai -> 爱) continue to yield to full-coverage Chinese.
           if (!phrase || HanCharacters(phrase->text()).empty() ||
@@ -523,6 +526,23 @@ class PolicyTranslation : public Translation {
           insertion = previous;
         }
         std::rotate(insertion, exact, exact + 1);
+      }
+      // Overlong multi-word/hyphenated English acronym expansions (e.g. en_ext's "Closed-Circuit Television"
+      // matched via "Closed-CircuitTelevision" on "closed") should not sit ahead of Chinese candidates or
+      // normal short words when only a prefix is typed. Exact matches and learned entries keep their place.
+      auto overlong_en_completion = [&](const an<Candidate>& c) -> bool {
+        if (!c || c->start() != active_start || c->end() != end_) return false;
+        const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
+        if (!p || p->type() != "completion" || !p->language() || p->entry().commit_count > 0) return false;
+        const auto& name = p->language()->name();
+        if (name != "melt_eng" && name != "cyime_k14_english" && name != "cyime_t9_english") return false;
+        const auto& text = p->text();
+        if (!HanCharacters(text).empty() || text.size() < 16) return false;
+        return text.find(' ') != std::string::npos || text.find('-') != std::string::npos;
+      };
+      if (std::any_of(head_.begin(), head_.end(), overlong_en_completion)) {
+        std::stable_partition(head_.begin(), head_.end(),
+                              [&](const an<Candidate>& c) { return !overlong_en_completion(c); });
       }
     }
     // Unified sentence-level mixed Chinese-English arbitration (cyime_mixed_input.lua):
@@ -770,7 +790,7 @@ class PolicyTranslation : public Translation {
         const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
         if (!p || p->type() != "completion" || !p->language() || p->entry().commit_count > 0) return nullptr;
         const auto& name = p->language()->name();
-        return name == "cyime_cn_en" || name == "en_dicts/cn_en" || name.rfind("en_dicts/cn_en_", 0) == 0 ? p : nullptr;
+        return name == "cyime_cn_en" || name == "en_dicts/cn_en" || DoublePinyinMixedTable(name) ? p : nullptr;
       };
       static const double kPartlyTyped = std::log(0.5);
       auto heavier_chinese = [&](const an<Candidate>& c, double weight) {
@@ -778,7 +798,7 @@ class PolicyTranslation : public Translation {
         const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
         return p && p->language() && p->language()->name() != "cyime_cn_en" &&
                p->language()->name() != "en_dicts/cn_en" &&
-               p->language()->name().rfind("en_dicts/cn_en_", 0) != 0 &&
+               !DoublePinyinMixedTable(p->language()->name()) &&
                !HanCharacters(p->text()).empty() && p->weight() > weight;
       };
       for (size_t i = 0; i < head_.size();) {
@@ -982,7 +1002,8 @@ class PolicyTranslation : public Translation {
       for (size_t i = 2; i < std::min<size_t>(10, head_.size()); ++i) {
         const auto p = As<Phrase>(Candidate::GetGenuineCandidate(head_[i]));
         if (p && p->language() && head_[i]->start() == 0 && head_[i]->end() == end_ && p->type() != "completion" &&
-            (p->language()->name() == "cyime_cn_en" || p->language()->name() == "en_dicts/cn_en"))
+            (p->language()->name() == "cyime_cn_en" || p->language()->name() == "en_dicts/cn_en" ||
+             DoublePinyinMixedTable(p->language()->name())))
           kept.emplace_back(i, head_[i]);
       }
     }

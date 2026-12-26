@@ -1156,7 +1156,7 @@ object KeysConfigHelper {
                 QwertySwipeSymbols.follows(false, it, QwertySwipeSymbols.loadFollows(context, false, it))
             }
             val nextSymbolOverridesK14 = FourteenKeySymbols.load(context)
-            val nextSymbolOverridesCustom = customLayouts.filter(CustomLayoutSymbols::editable)
+            val nextSymbolOverridesCustom = customLayouts.filter(CustomLayoutSymbols::hasEditableSymbols)
                 .associate { it.id to CustomLayoutSymbols.load(context, it) }
             val nextBottomPunctuationZh = QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.ZH)
             val nextBottomPunctuationEn = QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.EN)
@@ -2484,9 +2484,14 @@ object KeysConfigHelper {
         return when (profile.layout.kind) {
             // 单字母键：角标跟着位置走。换了字母排列或用自建布局，同一格还是 26 键那一格的上下角标，符号设置页改的也是这一格。
             LayoutKind.ALPHABETIC -> {
-                // 排列里的分号键本身就是符号，不带角标；它占的那一格给了被挤开的字母（见 positionLetter）。
-                if (custom != null && normalized == ";" && custom.hasSemicolon())
-                    return config[normalized]?.copy(swipeUp = null, swipeDown = null)
+                // 排列里的分号键：默认不带角标，但若用户在自定义布局里为其配置了上下滑符号，中英文模式都按配置生效。
+                // 合并键自建布局切到英文态时 letterLayout 为空，仅针对 ";" 回落检查当前方案对应的自建布局。
+                val semicolonLayout = if (normalized == ";") custom ?: CustomKeyboardLayouts.forSchema(_activeSchemaId) else null
+                if (semicolonLayout != null && semicolonLayout.hasSemicolon())
+                    return CustomLayoutSymbols.applySemicolonSymbols(
+                        config[normalized],
+                        snap.symbolOverridesCustom[semicolonLayout.id].orEmpty(),
+                    )
                 val owner = custom?.positionLetter(normalized) ?: cornerCellOwner(normalized, letters, isAsciiMode) ?: normalized
                 val variant = cornerVariant
                 if (english && snap.englishFollowChineseCorners) {
@@ -2520,6 +2525,14 @@ object KeysConfigHelper {
             // 合并键（14/17/18 键、自建双字母布局）：按键的读顺序用同一张表（MergedKeySymbols），14 键可在设置页改。
             // Shift 或分体把双字母键拆成单字母时，两个字母都沿用原来那个键的角标，符号位置不跟着变。
             LayoutKind.MERGED -> {
+                // 含独立分号键的合并键自定义布局（含英文模式，如图二 14 键英文分号键）：
+                // 若用户为分号键配置了上下滑符号，中英文都直接生效；未配置时维持空角标。
+                if (custom != null && normalized == ";" && custom.hasSemicolon()) {
+                    return CustomLayoutSymbols.applySemicolonSymbols(
+                        config[normalized],
+                        snap.symbolOverridesCustom[custom.id].orEmpty(),
+                    )
+                }
                 if (profile.language != InputLanguage.CHINESE) return config[normalized]
                 val fourteen = profile.layout == InputLayout.MERGED14
                 val keys = if (fourteen) FourteenKeySymbols.keys

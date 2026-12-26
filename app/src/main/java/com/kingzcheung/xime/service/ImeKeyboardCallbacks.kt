@@ -543,7 +543,7 @@ internal fun rememberImeKeyboardCallbacks(
             },
             onVoiceHoldStart = {
                 val state = service.uiState.value
-                if (!state.isVoiceMode && service.ensureVoiceInputReady()) {
+                if (!state.isVoiceMode && service.ensureVoiceInputReady(showBlockedToast = true)) {
                     service.runAfterCommittingFirstCandidate {
                         if (service.uiState.value.isVoiceMode || service.editorInputPolicy.field.blocksVoice ||
                             !com.kingzcheung.xime.util.PermissionHelper.hasRecordAudioPermission(service)

@@ -171,6 +171,9 @@ class KeyCustomStyleStoreTest {
                     candidateTextArgb = 0xFF334155.toInt(),
                     candidateSelectedTextArgb = 0xFF1D4ED8.toInt(),
                     accentArgb = 0xFF3B82F6.toInt(),
+                    toolbarIconArgb = 0xFF475569.toInt(),
+                    clipboardCapsuleBgArgb = 0xFFF1F5F9.toInt(),
+                    clipboardCapsuleTextArgb = 0xFF0F172A.toInt(),
                 )
             }
             .withTypography {
@@ -199,7 +202,15 @@ class KeyCustomStyleStoreTest {
         assertEquals(0xCC111827.toInt(), lp.keyTextArgb)
         assertEquals(0xB31D4ED8.toInt(), lp.functionKeyTextArgb)
         assertEquals(0x994B5563.toInt(), lp.keySubTextArgb)
+        assertEquals(0xFF475569.toInt(), lp.toolbarIconArgb)
+        assertEquals(0xFFF1F5F9.toInt(), lp.clipboardCapsuleBgArgb)
+        assertEquals(0xFF0F172A.toInt(), lp.clipboardCapsuleTextArgb)
         assertTrue(decoded.paletteFor(isDark = true).isEmpty)
+
+        // 剪贴板胶囊低对比度兜底：白字白底自动切深色，高对比度保持原色。
+        val rescuedWhiteOnWhite = com.kingzcheung.xime.ui.keyboard.ensureClipboardCapsuleTextColor(Color.White, Color.White)
+        assertTrue(com.kingzcheung.xime.ui.keyboard.textContrast(rescuedWhiteOnWhite, Color.White) >= 4.5f)
+        assertEquals(Color(0xFF1E40AF), com.kingzcheung.xime.ui.keyboard.ensureClipboardCapsuleTextColor(Color(0xFF1E40AF), Color.White))
 
         val typo = decoded.activeTypography()
         assertEquals(1.15f, typo.keyTextScale!!, 0.01f)

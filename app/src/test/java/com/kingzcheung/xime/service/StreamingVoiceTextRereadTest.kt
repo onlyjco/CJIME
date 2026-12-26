@@ -97,4 +97,11 @@ class StreamingVoiceTextRereadTest {
         )
         assertEquals("你好世界再见朋友", com.kingzcheung.xime.speech.VolcengineSpeechApi.mergeLiveFrameText(frame3, cache))
     }
+
+    @Test fun `revised frozen prefix with dropped punctuation aligns on spoken units without skipping or duplicating`() {
+        val cut = StreamingVoiceText.alignRevisedPrefixCut("我看见你，", "我看见你打的字了")
+        assertEquals("打的字了", "我看见你打的字了".substring(cut))
+        val cutAddedPunct = StreamingVoiceText.alignRevisedPrefixCut("我看见你", "我看见你，打的字了")
+        assertEquals("打的字了", "我看见你，打的字了".substring(cutAddedPunct))
+    }
 }

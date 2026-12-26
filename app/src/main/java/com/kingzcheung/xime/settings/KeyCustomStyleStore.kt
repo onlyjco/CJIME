@@ -52,6 +52,12 @@ data class StudioPaletteOverride(
     val candidateSelectedTextArgb: Int? = null,
     /** 强调色（光标、焦点高亮、选中态）。 */
     val accentArgb: Int? = null,
+    /** 工具栏功能图标独立颜色（null 时跟随候选普通词色）。 */
+    val toolbarIconArgb: Int? = null,
+    /** 剪贴板胶囊底色（null 时跟随默认胶囊底色）。 */
+    val clipboardCapsuleBgArgb: Int? = null,
+    /** 剪贴板胶囊文字色（null 时跟随候选普通词色，并受对比度兜底保护）。 */
+    val clipboardCapsuleTextArgb: Int? = null,
 ) {
     val isEmpty: Boolean
         get() = keyboardBgArgb == null &&
@@ -65,7 +71,10 @@ data class StudioPaletteOverride(
             enterKeyBgArgb == null &&
             candidateTextArgb == null &&
             candidateSelectedTextArgb == null &&
-            accentArgb == null
+            accentArgb == null &&
+            toolbarIconArgb == null &&
+            clipboardCapsuleBgArgb == null &&
+            clipboardCapsuleTextArgb == null
 }
 
 /**
@@ -1792,6 +1801,9 @@ object KeyCustomStyleStore {
             p.candidateTextArgb?.let { out.put("candFg", it) }
             p.candidateSelectedTextArgb?.let { out.put("selFg", it) }
             p.accentArgb?.let { out.put("acc", it) }
+            p.toolbarIconArgb?.let { out.put("tbIcon", it) }
+            p.clipboardCapsuleBgArgb?.let { out.put("clipBg", it) }
+            p.clipboardCapsuleTextArgb?.let { out.put("clipFg", it) }
             return out
         }
         if (!config.lightPalette.isEmpty) root.put("lightPalette", encodePalette(config.lightPalette))
@@ -1973,6 +1985,9 @@ object KeyCustomStyleStore {
                     candidateTextArgb = optArgb("candFg"),
                     candidateSelectedTextArgb = optArgb("selFg"),
                     accentArgb = optArgb("acc"),
+                    toolbarIconArgb = optArgb("tbIcon"),
+                    clipboardCapsuleBgArgb = optArgb("clipBg"),
+                    clipboardCapsuleTextArgb = optArgb("clipFg"),
                 )
             }
             fun decodeTypography(obj: JSONObject?): StudioTypographyConfig {

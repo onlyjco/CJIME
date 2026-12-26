@@ -352,8 +352,31 @@ object CustomKeyboardLayouts {
             cached = emptyList()
             persist(context, cached)
         } else {
-            val array = JSONArray(file.readText())
-            cached = (0 until array.length()).map { i ->
+            val result = parseCustomKeyboardLayouts(file.readText())
+            if (result.skippedCount > 0) {
+                com.kingzcheung.xime.util.FileLogger.w(
+                    "CustomKeyboardLayouts",
+                    "Skipped ${result.skippedCount} invalid or duplicate custom layout entries while keeping ${result.layouts.size} valid ones",
+                )
+            }
+            cached = result.layouts
+        }
+        return cached
+    }
+
+    internal data class ParseResult(val layouts: List<CustomKeyboardLayout>, val skippedCount: Int)
+
+    /**
+     * 逐条解析并校验自定义布局：单条旧记录损坏、重复 id 或字段不兼容时仅跳过该条，
+     * 绝不因一条异常记录抛错导致其余正常布局全部消失（也不在加载时覆写原文件）。
+     */
+    internal fun parseCustomKeyboardLayouts(raw: String): ParseResult {
+        val array = runCatching { JSONArray(raw) }.getOrElse { return ParseResult(emptyList(), 1) }
+        val layouts = ArrayList<CustomKeyboardLayout>(array.length())
+        val seenIds = HashSet<String>()
+        var skipped = 0
+        for (i in 0 until array.length()) {
+            val parsed = runCatching {
                 val o = array.getJSONObject(i)
                 val version = o.optInt("formatVersion", 1)
                 val savedRows = o.getString("rows").split('/').map { it.split(',') }
@@ -372,11 +395,22 @@ object CustomKeyboardLayouts {
                         }
                     }
                 } else emptyMap()
-                CustomKeyboardLayout(o.getString("id"), o.getString("name"),
-                    migratedRows, o.optBoolean("redVowels"), o.optBoolean("redMoved", true), widths)
-            }.also { list -> require(list.all { it.valid() } && list.map { it.id }.distinct().size == list.size) }
+                CustomKeyboardLayout(
+                    o.getString("id"),
+                    o.getString("name"),
+                    migratedRows,
+                    o.optBoolean("redVowels"),
+                    o.optBoolean("redMoved", true),
+                    widths,
+                )
+            }.getOrNull()
+            if (parsed == null || !parsed.valid() || !seenIds.add(parsed.id)) {
+                skipped++
+            } else {
+                layouts.add(parsed)
+            }
         }
-        return cached
+        return ParseResult(layouts, skipped)
     }
     private fun persist(context: Context, layouts: List<CustomKeyboardLayout>) {
         val array = JSONArray()

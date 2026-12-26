@@ -222,13 +222,27 @@ internal class StreamingVoiceText {
          */
         internal fun alignRevisedPrefixCut(frozen: String, text: String): Int {
             if (frozen.length < 2 || text.length <= frozen.length) return 0
-            val probeLen = minOf(frozen.length, text.length)
             val frozenUnits = frozen.filter(::isSpokenUnit)
-            val textHeadUnits = text.substring(0, probeLen).filter(::isSpokenUnit)
-            if (frozenUnits.isEmpty() || textHeadUnits.isEmpty()) return 0
+            if (frozenUnits.isEmpty()) return 0
+            // 按有效字/数字计数在 text 中对齐修订后前缀末尾，避免标点增删导致下标错位丢字或重字。
+            var consumedUnits = 0
+            var cut = 0
+            val textHeadUnits = StringBuilder(frozenUnits.length)
+            while (cut < text.length && consumedUnits < frozenUnits.length) {
+                val ch = text[cut]
+                if (isSpokenUnit(ch)) {
+                    textHeadUnits.append(ch)
+                    consumedUnits++
+                }
+                cut++
+            }
+            if (consumedUnits == 0) return 0
             var shared = 0
             val textCharCounts = HashMap<Char, Int>()
-            for (c in textHeadUnits) textCharCounts[c] = (textCharCounts[c] ?: 0) + 1
+            for (i in 0 until textHeadUnits.length) {
+                val c = textHeadUnits[i]
+                textCharCounts[c] = (textCharCounts[c] ?: 0) + 1
+            }
             for (c in frozenUnits) {
                 val left = textCharCounts[c] ?: 0
                 if (left > 0) {
@@ -238,7 +252,6 @@ internal class StreamingVoiceText {
             }
             // 至少一半有效字仍与旧前缀一致，才认为是旧前缀微调 + 尾部新增。
             if (shared * 2 < frozenUnits.length) return 0
-            var cut = probeLen
             while (cut < text.length && text[cut] in LEADING_PUNCT) cut++
             return if (cut < text.length) cut else 0
         }

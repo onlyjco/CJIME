@@ -788,6 +788,8 @@ class OnlineApiAsrBackend(
                         if (partialBackup.isNotEmpty()) {
                             keepsPunctuation = true
                             onResult?.invoke(partialBackup)
+                        } else {
+                            onNotice("未识别到语音，请重试")
                         }
                         onState?.invoke(RecognitionState.IDLE)
                     }

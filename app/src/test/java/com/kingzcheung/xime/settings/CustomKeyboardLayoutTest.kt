@@ -286,4 +286,21 @@ class CustomKeyboardLayoutTest {
         assertTrue(schema.contains("- derive/^([a-z]+)\$/\\U\$1/"))
         assertTrue(schema.contains("- xlit/ABCDEFGHIJKLMNOPQRSTUVWXYZ/ABCDEDGGUJJlmBOOQEATUCQZTZ/"))
     }
+
+    @Test fun tolerantLoadSkipsCorruptAndDuplicateEntriesWithoutLosingValidLayouts() {
+        val validId = "custom_pinyin_" + "2".repeat(32)
+        val raw = """[
+            {"formatVersion":2,"id":"bad_legacy_id","name":"损坏旧布局","rows":"a,b"},
+            {"formatVersion":2,"id":"$validId","name":"正常布局","rows":"q,w,e,r,t,y,u,i,o,p/a,s,d,f,g,h,j,k,l,_/z,x,c,v,b,n,m"},
+            {"formatVersion":2,"id":"$validId","name":"重复ID布局","rows":"q,w,e,r,t,y,u,i,o,p/a,s,d,f,g,h,j,k,l,_/z,x,c,v,b,n,m"}
+        ]"""
+        val result = CustomKeyboardLayouts.parseCustomKeyboardLayouts(raw)
+        assertEquals(1, result.layouts.size)
+        assertEquals(validId, result.layouts.single().id)
+        assertEquals("正常布局", result.layouts.single().name)
+        assertEquals(2, result.skippedCount)
+
+        // 非法 JSON 文本不抛错，安全返回空列表。
+        assertTrue(CustomKeyboardLayouts.parseCustomKeyboardLayouts("{not-json").layouts.isEmpty())
+    }
 }
