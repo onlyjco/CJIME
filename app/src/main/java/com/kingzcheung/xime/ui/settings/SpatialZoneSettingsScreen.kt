@@ -1133,7 +1133,7 @@ private fun CandidateZoneBody(
                 com.kingzcheung.xime.keyboard.ToolbarButton.CUSTOMIZABLE
                     .filter { it != com.kingzcheung.xime.keyboard.ToolbarButton.CAPTION }
             }
-            StudioPanelCard(title = "顶部工具栏快捷按钮", scope = "点击勾选显示在键盘顶部工具栏的快捷图标") {
+            StudioPanelCard(title = "顶部工具栏快捷按钮", scope = "勾选显示在键盘顶部工具栏；未勾选的仍可在左上角菜单卡片中找到") {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1169,7 +1169,7 @@ private fun CandidateZoneBody(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "键盘展开工具栏后，点击右上角编辑图标可自由拖拽排序",
+                        text = "点键盘左上角 […] 按钮打开菜单，再点右上角编辑图标可自由拖拽排序（工具栏与菜单之间互移）",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),

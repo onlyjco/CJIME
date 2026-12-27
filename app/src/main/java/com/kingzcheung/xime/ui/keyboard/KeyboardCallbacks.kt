@@ -242,6 +242,7 @@ data class KeyboardCallbacks(
     val onHideQuickSendForm: (() -> Unit)? = null,
     val onQuickSendEditItem: ((Long, String, String) -> Unit)? = null,
     val onReviewOcrText: ((String) -> Unit)? = null,
+    val onRetakeOcr: (() -> Unit)? = null,
     val onEditFavoriteTextItem: ((Long, String, String, String) -> Unit)? = null,
     val canEditEnglishWord: ((String) -> Boolean)? = null,
     val onEditEnglishMemoryWord: ((String) -> Unit)? = null,

@@ -853,6 +853,10 @@ internal fun rememberImeKeyboardCallbacks(
                     returnToFavorites = false,
                 )
             },
+            onRetakeOcr = {
+                service.closeQuickSend()
+                service.keyboardViewModel.showOverlay(OverlayRoute.Ocr)
+            },
             onEditFavoriteTextItem = { id, text, code, title ->
                 service.openQuickSend(
                     itemId = id,
@@ -885,9 +889,12 @@ internal fun rememberImeKeyboardCallbacks(
                 android.util.Log.d("QuickSendForm", "onHideQuickSendForm invoked")
                 val current = service.uiState.value
                 val wasEnglishWord = current.quickSendEditingEnglishWord != null
+                val wasOcrReview = current.quickSendDraftKind == QuickSendDraftKind.OCR_REVIEW
                 val returnToFavorites = current.quickSendReturnToFavorites
                 service.closeQuickSend()
-                if (!wasEnglishWord) {
+                if (wasOcrReview) {
+                    com.kingzcheung.xime.ocr.DocumentOcrActivity.finishHost()
+                } else if (!wasEnglishWord) {
                     service.keyboardViewModel.showOverlay(OverlayRoute.Clipboard(0, favorites = returnToFavorites))
                 }
             },

@@ -43,6 +43,7 @@ class DocumentOcrActivity : ComponentActivity() {
     private var editor: EditText? = null
     private var opened = false
     private var galleryReturned = false
+    private var permissionReturned = false
     private fun openGallery() {
         pickingImage = true
         intent.putExtra("pick_image", true)
@@ -60,38 +61,37 @@ class DocumentOcrActivity : ComponentActivity() {
         showKeyboard()
     }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        permissionReturned = true
         if (!allowed) Toast.makeText(this, "未允许相机，可稍后重试", Toast.LENGTH_SHORT).show()
-        if (intent.getBooleanExtra("permission_only", false)) { pending = true; finish() }
-        else showKeyboard()
+        showKeyboard()
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         galleryReturned = savedInstanceState?.getBoolean("gallery_returned", false) ?: false
+        permissionReturned = savedInstanceState?.getBoolean("permission_returned", false) ?: false
         savedInstanceState?.getString("gallery_uri")?.let { OcrGallerySelection.uri.value = android.net.Uri.parse(it) }
-        if (!intent.getBooleanExtra("permission_only", false)) {
-            host = WeakReference(this)
-            // Transparent focus host for settings; it never draws a second scanner page.
-            editor = EditText(this).apply {
-                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                setTextColor(android.graphics.Color.TRANSPARENT)
-                alpha = 0f
-                isSingleLine = true
-                showSoftInputOnFocus = true
-            }
-            setContentView(editor, android.view.ViewGroup.LayoutParams(1, 1))
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        host = WeakReference(this)
+        // Transparent focus host for permission/gallery/settings; it never draws a second scanner page.
+        editor = EditText(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setTextColor(android.graphics.Color.TRANSPARENT)
+            alpha = 0f
+            isSingleLine = true
+            showSoftInputOnFocus = true
         }
+        setContentView(editor, android.view.ViewGroup.LayoutParams(1, 1))
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         if (savedInstanceState == null) {
             if (intent.getBooleanExtra("pick_image", false)) openGallery()
             else if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
                 permission.launch(Manifest.permission.CAMERA)
-            else if (intent.getBooleanExtra("permission_only", false)) { pending = true; finish() }
             else showKeyboard()
         }
     }
     private fun showKeyboard() {
         if (opened) return
-        if (intent.getBooleanExtra("pick_image", false) && !window.decorView.hasWindowFocus()) return
+        val waitsForFocus = intent.getBooleanExtra("pick_image", false) || intent.getBooleanExtra("permission_only", false)
+        if (waitsForFocus && !window.decorView.hasWindowFocus()) return
         val selected = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
         if (!selected.orEmpty().startsWith("$packageName/")) {
             Toast.makeText(this, "请先选择 CJ输入法", Toast.LENGTH_SHORT).show(); finish(); return
@@ -105,12 +105,17 @@ class DocumentOcrActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         val galleryMode = intent.getBooleanExtra("pick_image", false)
-        if (hasFocus && editor != null && (if (galleryMode) galleryReturned else
-            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED))
+        val permissionMode = intent.getBooleanExtra("permission_only", false)
+        if (hasFocus && editor != null && (when {
+            galleryMode -> galleryReturned
+            permissionMode -> permissionReturned || ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            else -> ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        }))
             showKeyboard()
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("gallery_returned", galleryReturned)
+        outState.putBoolean("permission_returned", permissionReturned)
         outState.putString("gallery_uri", OcrGallerySelection.uri.value?.toString())
         super.onSaveInstanceState(outState)
     }

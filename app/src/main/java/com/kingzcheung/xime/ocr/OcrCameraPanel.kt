@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as DrawSize
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -251,7 +252,15 @@ internal fun OcrCameraPanel(
                 }
             } else if (modelReady == true && active) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("允许相机后，在键盘内拍照识字", color = textColor)
-                TextButton(onClick = { DocumentOcrActivity.requestCamera(context) }) { Text("允许相机", color = accent) }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { DocumentOcrActivity.requestCamera(context) },
+                    shape = RoundedCornerShape(20.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = if (accent.luminance() > 0.5f) Color.Black else Color.White,
+                    ),
+                ) { Text("允许相机") }
             }
         }
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)

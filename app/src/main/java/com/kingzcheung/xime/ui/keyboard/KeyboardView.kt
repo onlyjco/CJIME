@@ -2362,8 +2362,7 @@ fun KeyboardView(
                     },
                     onRetake = if (draftKind == com.kingzcheung.xime.service.QuickSendDraftKind.OCR_REVIEW) ({
                         savingGeneration = null
-                        callbacks.onHideQuickSendForm?.invoke()
-                        viewModel.showOverlay(OverlayRoute.Ocr)
+                        callbacks.onRetakeOcr?.invoke()
                     }) else null,
                 )
             }
@@ -4318,7 +4317,9 @@ private fun resolveKeyboardInputPreferences(
             preeditStyle = SettingsPreferences.PREEDIT_STYLE_DOCKED,
         )
     }
-    if (internalInputActive && !clipboardSearchVisible && prefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE) {
+    if (internalInputActive && !clipboardSearchVisible &&
+        (prefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE ||
+            prefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_DOCKED)) {
         prefs = prefs.copy(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE)
     }
     return prefs
@@ -5232,7 +5233,6 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanels(
                             com.kingzcheung.xime.ocr.DocumentOcrActivity.finishHost()
                         },
                         onConfirmed = {
-                            com.kingzcheung.xime.ocr.DocumentOcrActivity.finishHost()
                             callbacks.onReviewOcrText?.invoke(it)
                         },
                         modifier = panelMaterial.fillMaxSize(),

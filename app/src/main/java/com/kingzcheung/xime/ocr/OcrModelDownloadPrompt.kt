@@ -1,10 +1,14 @@
 package com.kingzcheung.xime.ocr
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import com.kingzcheung.xime.ui.i18n.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -13,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
@@ -52,8 +57,16 @@ internal fun OcrModelDownloadPrompt(textColor: Color, accent: Color, modifier: M
             color = textColor, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
         )
         if (downloading == null && missing.isNotEmpty()) {
-            TextButton(onClick = { missing.forEach { ModelManager.downloadModelInBackground(context, it) } }) {
-                Text(if (failed != null) "重试" else "下载", color = accent)
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = { missing.forEach { ModelManager.downloadModelInBackground(context, it) } },
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = if (accent.luminance() > 0.5f) Color.Black else Color.White,
+                ),
+            ) {
+                Text(if (failed != null) "重试" else "下载")
             }
         }
     }
