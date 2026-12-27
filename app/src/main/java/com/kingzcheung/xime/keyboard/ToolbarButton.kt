@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.BlurOn
+import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Explore
@@ -29,6 +30,7 @@ enum class ToolbarButton(
 ) {
     EMOJI("emoji", "表情", Icons.Outlined.EmojiEmotions),
     CLIPBOARD("clipboard", "剪贴板", Icons.AutoMirrored.Outlined.Assignment),
+    OCR("ocr", "拍照识字", Icons.Outlined.DocumentScanner),
     SCHEMA("schema", "输入方式", Icons.Outlined.KeyboardAlt),
     LANGUAGE("language", "切换语言", Icons.Outlined.Language),
     SYMBOL("symbol", "符号", Icons.Outlined.Paid),
@@ -67,7 +69,7 @@ enum class ToolbarButton(
 
         /** 菜单默认入口：只放打字时会临时调整的入口，其余可在菜单内拖拽加入。 */
         // 字幕不在这份清单里：它是「字幕」插件的按钮，插件装上并启用时才放进菜单（CaptionPlugin）。
-        val DEFAULT_MENU = listOf(SETTINGS, FLOAT, LANGUAGE, SOUND, VOICE_PAD, GLASS, DARK_MODE, SKIN, INCOGNITO, FULL_SHAPE)
+        val DEFAULT_MENU = listOf(SETTINGS, FLOAT, OCR, LANGUAGE, SOUND, VOICE_PAD, GLASS, DARK_MODE, SKIN, INCOGNITO, FULL_SHAPE)
         /** 布局手势开关：每个布局只显示适用的一两个。 */
         val LAYOUT_GESTURES = listOf(GLIDE, T9_FLICK, FOURTEEN_SWIPE, FLICK_DISC)
         /** 开关类入口：菜单中显示开/关状态，工具栏中开启时高亮。 */

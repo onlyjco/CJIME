@@ -5563,6 +5563,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         applyWindowBackground()
         requestHardwareCursorUpdates()
         openPendingKeyboardPanel()
+        openPendingOcrPanel()
         // 释义词典与辅助码注释表随设置后台加载/释放；选拼音时不占内存。
         com.kingzcheung.xime.gloss.CandidateGlossary.prepare(this)
         com.kingzcheung.xime.rime.AuxCodeComments.prepare(this)
@@ -6363,6 +6364,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         // 收起动画放完、收起时要清的界面状态重组完，再让界面停下（见 [quietHiddenKeyboard]）。
         mainHandler.removeCallbacks(quietHiddenKeyboard)
         mainHandler.postDelayed(quietHiddenKeyboard, HIDDEN_QUIET_DELAY_MS)
+        com.kingzcheung.xime.ocr.DocumentOcrActivity.finishHiddenHost()
         // 键盘收起时重置展开全键盘状态，下次点输入框稳定回到实体键盘悬浮浮条。
         if (hasHardwareKeyboard && hardwareKeyboardDisplay.screenKeyboardRequested) {
             hardwareKeyboardDisplay = hardwareKeyboardDisplay.collapseToToolbar()
@@ -6514,6 +6516,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
 
+
+    private fun openPendingOcrPanel() {
+        if (settingsPreviewEditor) return
+        if (com.kingzcheung.xime.ocr.DocumentOcrActivity.takePending()) {
+            showScreenKeyboardFromHardware(OverlayRoute.Ocr)
+            keyboardViewModel.showOverlay(OverlayRoute.Ocr)
+        }
+    }
 
     /** 设置页要求打开的键盘调节／排列面板：只在本应用的输入框里打开，与菜单入口走同一条路。 */
     private fun openPendingKeyboardPanel() {

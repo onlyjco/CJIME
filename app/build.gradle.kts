@@ -250,6 +250,13 @@ android {
         listOf(
             "hanzi_rare_och.bin", "hanzi_rare_och.json",
         ).forEach { androidResources.ignoreAssetsPatterns.add(it) }
+    // 拍照识字模型（约 21 MB）与 OpenCV 原生库（arm64 约 8.5 MB）：默认首次拍照识字时按需下载
+    // （模型目录 ocr-ppocr-v5、ocr-engine），仅在 bundleModels=true 打包时内置。
+    if (providers.gradleProperty("bundleModels").orNull != "true") {
+        androidResources.ignoreAssetsPatterns.add("<dir>ppocr-v5")
+        packaging.jniLibs.excludes.add("**/libopencv_java4.so")
+    }
+    androidResources.noCompress.addAll(listOf("ch_PP-OCRv5_det_mobile.onnx", "ch_PP-OCRv5_rec_mobile.onnx"))
     ndkVersion = "29.0.14206865"
 
     // F-Droid 一致性验证：不在 APK 中写入依赖元数据（Dependency metadata 签名块）。
@@ -362,6 +369,11 @@ dependencies {
     implementation("com.google.zxing:core:3.5.4")
     // ONNX runtime for Speech and Handwriting models
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
+    // Document OCR (OpenCV libopencv_java4.so excluded unless bundleModels=true; downloaded on demand).
+    implementation("org.opencv:opencv:4.12.0")
+    implementation("androidx.camera:camera-camera2:1.6.2")
+    implementation("androidx.camera:camera-lifecycle:1.6.2")
+    implementation("androidx.camera:camera-view:1.6.2")
 
     implementation(libs.kotlinx.serialization.json)
 

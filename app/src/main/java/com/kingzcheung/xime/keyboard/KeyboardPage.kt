@@ -42,5 +42,6 @@ sealed interface OverlayRoute {
     data object Emoji : OverlayRoute
     data object Edit : OverlayRoute
     data object SkinPicker : OverlayRoute
+    data object Ocr : OverlayRoute
     data object ToolPanel : OverlayRoute
 }

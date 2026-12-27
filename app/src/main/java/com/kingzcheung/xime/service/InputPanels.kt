@@ -7,6 +7,7 @@ enum class QuickSendDraftKind {
     FAVORITE_ADD,
     FAVORITE_EDIT,
     ENGLISH_WORD,
+    OCR_REVIEW,
 }
 
 /**

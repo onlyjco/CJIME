@@ -357,6 +357,13 @@ object SettingsPreferences {
             "quick_actions_voice_pad_inserted",
             after = com.kingzcheung.xime.keyboard.ToolbarButton.FLOATING.id,
         )
+        insertMenuItemOnce(
+            context,
+            toolbar,
+            com.kingzcheung.xime.keyboard.ToolbarButton.OCR.id,
+            "quick_actions_ocr_inserted",
+            after = com.kingzcheung.xime.keyboard.ToolbarButton.FLOAT.id,
+        )
         val raw = getPrefs(context).getString(KEY_MENU_BUTTONS, null)
         val menu = raw?.split(",")?.filter { it.isNotEmpty() }
             ?: com.kingzcheung.xime.keyboard.QuickActionLayout.defaultMenu(toolbar)

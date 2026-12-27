@@ -1956,6 +1956,7 @@ fun KeyboardView(
                 is ToolbarButtonItem.Builtin -> when (item.button) {
                     ToolbarButton.EMOJI -> ({ viewModel.toggleOverlay(OverlayRoute.Emoji) })
                     ToolbarButton.CLIPBOARD -> ({ viewModel.toggleOverlay(OverlayRoute.Clipboard(0)) })
+                    ToolbarButton.OCR -> ({ viewModel.toggleOverlay(OverlayRoute.Ocr) })
                     ToolbarButton.SCHEMA -> ({ viewModel.toggleOverlay(OverlayRoute.SchemaList) })
                     ToolbarButton.SYMBOL -> ({ viewModel.toggleOverlay(OverlayRoute.Symbol) })
                     ToolbarButton.FLOAT -> ({ callbacks.onKeyboardResize?.invoke() })
@@ -2102,6 +2103,7 @@ fun KeyboardView(
                 ToolbarButton.SKIN -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.SkinPicker
                 ToolbarButton.EMOJI -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji
                 ToolbarButton.CLIPBOARD -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
+                ToolbarButton.OCR -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Ocr
                 ToolbarButton.SYMBOL -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Symbol
                 ToolbarButton.SCHEMA -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.SchemaList
                 ToolbarButton.LANGUAGE -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.SchemaList ||
@@ -2259,6 +2261,7 @@ fun KeyboardView(
                         com.kingzcheung.xime.service.QuickSendDraftKind.FAVORITE_ADD -> "新增常用语"
                         com.kingzcheung.xime.service.QuickSendDraftKind.FAVORITE_EDIT -> "编辑常用语"
                         com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_EDIT -> "编辑剪贴板"
+                        com.kingzcheung.xime.service.QuickSendDraftKind.OCR_REVIEW -> "识别结果"
                         com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_ADD,
                         com.kingzcheung.xime.service.QuickSendDraftKind.ENGLISH_WORD ->
                             if (state.quickSendEditingItemId != null) "编辑剪贴板" else "新增固定"
@@ -2288,6 +2291,8 @@ fun KeyboardView(
                                     add = { _, _ -> ClipboardDraftSaveResult.FAILED },
                                     update = { id, newText, newCode -> favoriteStore.updateTextDraft(id, newText, newCode, phraseTitle) },
                                 )
+                                com.kingzcheung.xime.service.QuickSendDraftKind.OCR_REVIEW ->
+                                    com.kingzcheung.xime.ocr.saveOcrDraft(formContext, text)
                                 com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_ADD,
                                 com.kingzcheung.xime.service.QuickSendDraftKind.CLIPBOARD_EDIT,
                                 com.kingzcheung.xime.service.QuickSendDraftKind.ENGLISH_WORD -> submitClipboardDraft(
@@ -2313,6 +2318,8 @@ fun KeyboardView(
                                 }
                                 if (capturedKind == com.kingzcheung.xime.service.QuickSendDraftKind.FAVORITE_ADD && !capturedReturnToFavorites) {
                                     android.widget.Toast.makeText(formContext, "已添加到常用语", android.widget.Toast.LENGTH_SHORT).show()
+                                } else if (capturedKind == com.kingzcheung.xime.service.QuickSendDraftKind.OCR_REVIEW) {
+                                    android.widget.Toast.makeText(formContext, "已复制到剪贴板", android.widget.Toast.LENGTH_SHORT).show()
                                 }
                                 callbacks.onHideQuickSendForm?.invoke()
                             } else {
@@ -2353,6 +2360,11 @@ fun KeyboardView(
                     onCodeFocusChange = { focused: Boolean ->
                         callbacks.onQuickSendCodeFocusChange?.invoke(focused)
                     },
+                    onRetake = if (draftKind == com.kingzcheung.xime.service.QuickSendDraftKind.OCR_REVIEW) ({
+                        savingGeneration = null
+                        callbacks.onHideQuickSendForm?.invoke()
+                        viewModel.showOverlay(OverlayRoute.Ocr)
+                    }) else null,
                 )
             }
 
@@ -5062,6 +5074,7 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanels(
                                 onExpandImages = callbacks.onExpandClipboardImages,
                                 onCollapseImages = callbacks.onCollapseClipboardImages,
                                 onOpenSearch = callbacks.onClipboardSearchOpen,
+                                onRecognizeDocument = { viewModel.showOverlay(OverlayRoute.Ocr) },
                                 onTranslateText = callbacks.onClipboardTranslate?.takeIf { callbacks.clipboardTranslateAvailable() },
                                 initialFavorites = p.route.favorites,
                                 onHapticFeedback = onHapticFeedback,
@@ -5208,6 +5221,21 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanels(
                         onAction = { actionId -> callbacks.onToolPanelAction?.invoke(actionId) },
                         onItemClick = { item -> callbacks.onToolPanelItemClick?.invoke(item) },
                         modifier = panelMaterial.fillMaxWidth().fillMaxHeight(),
+                    )
+                    is OverlayRoute.Ocr -> com.kingzcheung.xime.ocr.OcrCameraPanel(
+                        active = effectiveOverlayVisible && p.route == OverlayRoute.Ocr,
+                        background = keyboardBgColor,
+                        textColor = keyTextColor,
+                        accent = accentColor,
+                        onClose = {
+                            viewModel.closeOverlay()
+                            com.kingzcheung.xime.ocr.DocumentOcrActivity.finishHost()
+                        },
+                        onConfirmed = {
+                            com.kingzcheung.xime.ocr.DocumentOcrActivity.finishHost()
+                            callbacks.onReviewOcrText?.invoke(it)
+                        },
+                        modifier = panelMaterial.fillMaxSize(),
                     )
                 }
                 else -> {}

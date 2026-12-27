@@ -8,6 +8,10 @@ object BuiltinModelCatalog {
     const val SPEAKER_MODEL_FILE = "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
     /** 语音引擎（sherpa-onnx 原生库）。轻量版不带，和语音模型一起下载（speech/SherpaLibrary.kt、SpeechEnginePack.kt）。 */
     const val SPEECH_ENGINE = "speech-engine"
+    /** 拍照识字模型（PP-OCRv5 mobile），默认首次使用时按需下载。 */
+    const val OCR_MODEL = "ocr-ppocr-v5"
+    /** 拍照识字引擎（OpenCV 原生库），默认首次使用时与识别模型一并按需下载（ocr/OcrEngine.kt）。 */
+    const val OCR_ENGINE = "ocr-engine"
     /** 手写生僻字模板（assets/handwriting 里的文件）。轻量版不带，和手写模型一起下载。 */
     const val HANDWRITING_RARE = "handwriting-rare"
     /** 精简版可导入日语词库与转换引擎（离线 zip 包内置，此处仅作可选在线补下与模型目录路径定义）。 */
@@ -54,6 +58,39 @@ object BuiltinModelCatalog {
                     archiveUrl = RELEASE + "speech-engine-sherpa-onnx-1.13.8-arm64-v8a.tar.bz2", sha256 = "038427c68909fae26c5c2a4ceb080b13e75a6d3c0f688700915530c019761f74",
                     archiveMirrors = listOf(DownloadMirrors.CYIME_MODELSCOPE + "speech-engine-sherpa-onnx-1.13.8-arm64-v8a.tar.bz2"),
                     files = listOf(ModelFile("libsherpa-onnx-jni.so", "", "b4a53d915c19cb6d09b1cdc9a8084be54419b647aab9097ffdfb46f30c3c4dd8", 24169352L)))
+            })),
+        // 拍照识字：PP-OCRv5 mobile 检测和识别模型（PaddlePaddle，RapidAI/RapidOCR v3.9.2 的 ONNX，Apache-2.0，未改动）；
+        // 字符表从识别模型元数据原样取出。国内走魔搭（RapidAI 原仓库、CyIME 仓库），海外走 CyIME Release 转存。
+        ModelInfo(OCR_MODEL, "拍照识别模型", "拍照识字用的中英文识别模型，首次使用时按需下载，下载后可离线使用。", ModelCategory.OTHER,
+            versions = listOf(ModelVersion(version = "v5-mobile", size = "20.5 MB",
+                files = listOf(
+                    ModelFile("ch_PP-OCRv5_det_mobile.onnx", "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx", "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae", 4819576L,
+                        mirrors = listOf(RELEASE + "ocr-ppocr-v5-det-mobile.onnx", DownloadMirrors.CYIME_MODELSCOPE + "ocr-ppocr-v5-det-mobile.onnx")),
+                    ModelFile("ch_PP-OCRv5_rec_mobile.onnx", "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx", "5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5", 16631306L,
+                        mirrors = listOf(RELEASE + "ocr-ppocr-v5-rec-mobile.onnx", DownloadMirrors.CYIME_MODELSCOPE + "ocr-ppocr-v5-rec-mobile.onnx")),
+                    ModelFile("ppocrv5-characters.txt", "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/paddle/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile/ppocrv5_dict.txt", "d1979e9f794c464c0d2e0b70a7fe14dd978e9dc644c0e71f14158cdf8342af1b", 74012L,
+                        mirrors = listOf(RELEASE + "ocr-ppocr-v5-characters.txt", DownloadMirrors.CYIME_MODELSCOPE + "ocr-ppocr-v5-characters.txt")),
+                )))),
+        // 拍照识字引擎：OpenCV 4.12.0 的 libopencv_java4.so，原样取自 Maven 上 org.opencv:opencv:4.12.0 的 AAR（Apache-2.0），
+        // 按当前进程实际 ABI（NativeAbi）选一份按需下载，解压后按 sha256 核对。
+        ModelInfo(OCR_ENGINE, "拍照识别引擎", "拍照识字时处理图片所需的程序库（OpenCV），首次使用时与识别模型一并按需下载。", ModelCategory.OTHER,
+            versions = listOf(when (NativeAbi.current) {
+                "armeabi-v7a" -> ModelVersion(version = "4.12.0", size = "7.4 MB",
+                    archiveUrl = RELEASE + "ocr-engine-opencv-4.12.0-armeabi-v7a.tar.bz2", sha256 = "004ac5715c05070d44c3878cedc4b66cc1c32a783eb338c3bb4fbf7e0e1bd3f2",
+                    archiveMirrors = listOf(DownloadMirrors.CYIME_MODELSCOPE + "ocr-engine-opencv-4.12.0-armeabi-v7a.tar.bz2"),
+                    files = listOf(ModelFile("libopencv_java4.so", "", "933fe7879c07fe603ce5e0f6a04298fa4b07e553c6dc83744a2779161d47e773", 15622192L)))
+                "x86_64" -> ModelVersion(version = "4.12.0", size = "19.7 MB",
+                    archiveUrl = RELEASE + "ocr-engine-opencv-4.12.0-x86_64.tar.bz2", sha256 = "e197526bf6b11fa273f2e2c729b46813cb816c76c436fb89e35093e4cf658e3c",
+                    archiveMirrors = listOf(DownloadMirrors.CYIME_MODELSCOPE + "ocr-engine-opencv-4.12.0-x86_64.tar.bz2"),
+                    files = listOf(ModelFile("libopencv_java4.so", "", "373e5a25a92bf6a683fecf4d9c73adaf478c04efad10171d865dcf78b242709a", 55830920L)))
+                "x86" -> ModelVersion(version = "4.12.0", size = "14.0 MB",
+                    archiveUrl = RELEASE + "ocr-engine-opencv-4.12.0-x86.tar.bz2", sha256 = "2d1699a1f7ea8f56e5f9b8602b2cf8fa0f0929bc3058a26aaf73a41c4248fb3c",
+                    archiveMirrors = listOf(DownloadMirrors.CYIME_MODELSCOPE + "ocr-engine-opencv-4.12.0-x86.tar.bz2"),
+                    files = listOf(ModelFile("libopencv_java4.so", "", "d906a2c418230a79689922000e962a6c1cea95925f430183abf331ab3669bfcc", 41727236L)))
+                else -> ModelVersion(version = "4.12.0", size = "8.5 MB",
+                    archiveUrl = RELEASE + "ocr-engine-opencv-4.12.0-arm64-v8a.tar.bz2", sha256 = "6a9571b82d6f7fae849a230a0db44e009e8681b611791e00ef3d0c2975ac9eb1",
+                    archiveMirrors = listOf(DownloadMirrors.CYIME_MODELSCOPE + "ocr-engine-opencv-4.12.0-arm64-v8a.tar.bz2"),
+                    files = listOf(ModelFile("libopencv_java4.so", "", "144bbc9ad0b0bac4ba58f7d53198aead64379e5314f68200968c703d2c1c14ab", 23465088L)))
             })),
         // 手写生僻字模板、日语手写模板：app/src/main/assets/handwriting 里的原文件（scripts/packs/make_packs.py 打包，
         // 换了文件重跑它并改这里，HandwritingPackCatalogTest 对得上才过）。轻量版不带，完整版、离线包仍在安装包里。

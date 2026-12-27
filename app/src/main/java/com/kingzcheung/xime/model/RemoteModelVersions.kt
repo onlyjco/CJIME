@@ -21,6 +21,7 @@ internal object RemoteModelVersions {
 
     private val NATIVE_ENGINE_IDS = setOf(
         BuiltinModelCatalog.SPEECH_ENGINE,
+        BuiltinModelCatalog.OCR_ENGINE,
         BuiltinModelCatalog.JAPANESE_ENGINE,
     )
 

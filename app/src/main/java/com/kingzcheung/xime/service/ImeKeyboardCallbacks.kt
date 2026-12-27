@@ -846,6 +846,13 @@ internal fun rememberImeKeyboardCallbacks(
                     returnToFavorites = false,
                 )
             },
+            onReviewOcrText = { text ->
+                service.openQuickSend(
+                    text = text,
+                    kind = QuickSendDraftKind.OCR_REVIEW,
+                    returnToFavorites = false,
+                )
+            },
             onEditFavoriteTextItem = { id, text, code, title ->
                 service.openQuickSend(
                     itemId = id,
