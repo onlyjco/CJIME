@@ -172,22 +172,22 @@ CJIME 设备	CJIME device
 等待电脑响应，请核对自己电脑上的连接码	Waiting for the computer. Check the connection code on your computer
 对方已响应；请核对自己电脑上显示的连接码，再在此确认	The computer responded. Check that the code on your computer matches, then confirm here
 电脑未允许连接（{0}），请开启加密连接和附近发现	The computer didn't allow the connection ({0}). Turn on encrypted connections and nearby discovery
-无法连接电脑	Can't connect to the computer
+无法连接设备	Can't connect to the device
 二维码内容过长	QR code content is too long
 CJIME 电脑	CJIME computer
 电脑响应过大	The computer's response is too large
 请先连接电脑	Connect a computer first
 连接已更改	Connection changed
-电脑未确认收到相同文字	The computer didn't confirm receiving the same text
+对方未确认收到相同文字	The peer didn't confirm receiving the same text
 电脑端需要更新，当前版本没有连接状态接口	CJIME on the computer needs an update; this version has no connection status API
-电脑暂时无法连接（{0}）	Can't connect to the computer right now ({0})
-电脑已撤销配对，请重新连接	The computer revoked the pairing. Please reconnect
-电脑已暂停此方向的剪贴板同步	The computer paused clipboard sync in this direction
+对方暂时无法连接（{0}）	Can't connect to the peer right now ({0})
+设备已撤销配对，请重新连接	The device revoked the pairing. Please reconnect
+对方已暂停此方向的剪贴板同步	The peer paused clipboard sync in this direction
 电脑刚复制了新内容，稍后重试	The computer just copied something new; try again shortly
 文字过长，最多同步 64 KiB	Text too long; up to 64 KiB can be synced
 两端剪贴板格式不匹配，请更新 CJIME	Clipboard formats don't match. Please update CJIME
 电脑剪贴板正被占用，稍后重试	The computer's clipboard is busy; try again shortly
-电脑暂时无法同步（{0}）	Can't sync with the computer right now ({0})
+对方暂时无法同步（{0}）	Can't sync with the peer right now ({0})
 通讯录变化监听失败：{0}	Contacts change listener failed: {0}
 通讯录已读入：{0} 人	Contacts loaded: {0} people
 通讯录读取失败：{0}	Couldn't read contacts: {0}

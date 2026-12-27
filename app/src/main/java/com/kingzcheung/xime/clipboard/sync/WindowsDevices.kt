@@ -61,6 +61,7 @@ object WindowsDevices {
     private val _introduceNote = MutableStateFlow<String?>(null)
     val introduceNote = _introduceNote.asStateFlow()
     private val nameDirtyPeers = ConcurrentHashMap.newKeySet<String>()
+    private val forceRegisterPeers = ConcurrentHashMap.newKeySet<String>()
     private val nearbyPairing = WindowsNearbyPairing(scope,
         makeRequest = { proof -> request(UUID.randomUUID().toString(), proof) },
         exchange = { peer, body -> withContext(Dispatchers.IO) { WindowsSecureTransport.request(peer, "/api/pair/nearby", body) } },
@@ -295,7 +296,7 @@ object WindowsDevices {
                             else _lastErrorsState.value + (peer.id to failure)
                         if (failure == null) discoveryFailures = 0
                         _status.value = if (failure == null) "已连接 ${peer.name}" + when {
-                            !transport.sendAllowed && !transport.receiveAllowed -> " | 电脑已暂停同步"
+                            !transport.sendAllowed && !transport.receiveAllowed -> " | 对方已暂停同步"
                             !transport.sendAllowed -> " | 电脑仅允许电脑 -> 手机"
                             !transport.receiveAllowed -> " | 电脑仅允许手机 -> 电脑"
                             else -> " | 电脑允许双向同步"
@@ -445,14 +446,15 @@ object WindowsDevices {
      */
     private suspend fun registerIfNeeded(peer: WindowsPeer, status: JSONObject): Boolean {
         val (port, pin) = DeviceHost.receiver() ?: return false
-        val nameDirty = peer.id in nameDirtyPeers
-        if (!nameDirty && status.optString("push_pin") == pin && status.optInt("push_port") == port) return true
+        val mustRegister = peer.id in nameDirtyPeers || peer.id in forceRegisterPeers
+        if (!mustRegister && status.optString("push_pin") == pin && status.optInt("push_port") == port) return true
         val pending = DeviceHost.grantForWithRollback(peer.id, peer.name) ?: return false
         val body = JSONObject().put("v", 2).put("id", DeviceHost.hostId()).put("client_id", clientId())
             .put("name", DeviceHost.deviceName()).put("port", port).put("fingerprint", pin).put("token", pending.token)
         val ok = transport.register(peer, body)
         if (ok) {
             nameDirtyPeers.remove(peer.id)
+            forceRegisterPeers.remove(peer.id)
         } else {
             DeviceHost.rollbackGrant(pending)
         }
@@ -542,6 +544,7 @@ object WindowsDevices {
     fun retryDiscovery() {
         stop()
         syncDeviceHostReceiving()
+        forceRegisterPeers.addAll(_saved.value.map { it.id })
         _status.value = "正在重新寻找附近电脑…"
         start()
         introduceAllSavedAsync()
@@ -725,6 +728,7 @@ object WindowsDevices {
         _lastSyncEvent.value = null
         _introduceNote.value = null
         nameDirtyPeers.clear()
+        forceRegisterPeers.clear()
         pushStateMap.clear()
         _pushStates.value = emptyMap()
         updatePolling()

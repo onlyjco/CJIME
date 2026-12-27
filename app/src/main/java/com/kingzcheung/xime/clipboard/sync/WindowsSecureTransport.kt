@@ -83,15 +83,15 @@ class WindowsSecureTransport internal constructor(
         sendAllowed = body.optBoolean("receive_enabled", true)
         receiveAllowed = body.optBoolean("send_enabled", true)
     }
-    class SyncPaused : IllegalStateException("电脑已暂停此方向的剪贴板同步")
+    class SyncPaused : IllegalStateException("对方已暂停此方向的剪贴板同步")
     class TransferFailure(val status: Int) : IllegalStateException(when (status) {
-        401 -> "电脑已撤销配对，请重新连接"
-        403 -> "电脑已暂停此方向的剪贴板同步"
-        409 -> "电脑刚复制了新内容，稍后重试"
+        401 -> "设备已撤销配对，请重新连接"
+        403 -> "对方已暂停此方向的剪贴板同步"
+        409 -> "对方刚复制了新内容，稍后重试"
         413 -> "文字过长，最多同步 64 KiB"
         400, 415 -> "两端剪贴板格式不匹配，请更新 CJ输入法"
-        503 -> "电脑剪贴板正被占用，稍后重试"
-        else -> "电脑暂时无法同步（$status）"
+        503 -> "对方剪贴板正被占用，稍后重试"
+        else -> "对方暂时无法同步（$status）"
     })
     override fun onLoad(context: PluginContext) {}
     override fun onUnload() { acceptedHash = null }
@@ -106,7 +106,7 @@ class WindowsSecureTransport internal constructor(
                 override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
                 override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = throw CertificateException("不接受客户端证书")
                 override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-                    if (chain.isEmpty() || ClipboardProfile.sha256Hex(chain[0].encoded) != pin) throw CertificateException("电脑证书已变化，请重新配对")
+                    if (chain.isEmpty() || ClipboardProfile.sha256Hex(chain[0].encoded) != pin) throw CertificateException("设备证书已变化，请重新配对")
                     chain[0].checkValidity()
                 }
             }
@@ -221,7 +221,7 @@ class WindowsSecureTransport internal constructor(
         }
         check(peer() == p) { "连接已更改" }
         if (status != 200) throw TransferFailure(status)
-        check(WindowsPairingProtocol.profile(requireNotNull(response)).hash == profile.hash) { "电脑未确认收到相同文字" }
+        check(WindowsPairingProtocol.profile(requireNotNull(response)).hash == profile.hash) { "对方未确认收到相同文字" }
         acceptedHash = profile.hash
         lastErrors.remove(p.id)
         onSyncEvent(p, false)
@@ -232,9 +232,9 @@ class WindowsSecureTransport internal constructor(
         val (status, body) = withContext(Dispatchers.IO) { exchange(p, "/api/status", null, true, null) }
         check(peer() == p) { "连接已更改" }
         check(status == 200 && body?.optInt("v") == 2) {
-            if (status == 404) "电脑端需要更新，当前版本没有连接状态接口"
-            else if (status == 401) "电脑已撤销配对，请重新连接"
-            else "电脑暂时无法连接（$status）"
+            if (status == 404) "对方需要更新，当前版本没有连接状态接口"
+            else if (status == 401) "设备已撤销配对，请重新连接"
+            else "对方暂时无法连接（$status）"
         }
         permissions(p, body)
         body?.let { statuses[key(p)] = it }
@@ -242,7 +242,7 @@ class WindowsSecureTransport internal constructor(
         null
     } catch (e: CancellationException) { throw e }
     catch (e: Exception) {
-        val msg = e.message ?: "无法连接电脑"
+        val msg = e.message ?: "无法连接设备"
         peer()?.id?.let { lastErrors[it] = msg }
         msg
     }
