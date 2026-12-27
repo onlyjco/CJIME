@@ -4,6 +4,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** 对端反向推送能力诊断状态（避免把「对方未开接收」「注册失败」等全误报成「旧版轮询」）。 */
+enum class PeerPushState {
+    UNKNOWN,
+    BIDIRECTIONAL,
+    PEER_PUSH_OFF,
+    REGISTER_FAILED,
+    PEER_PUSH_FAILED,
+    LEGACY_POLL,
+}
+
 /** 单台设备最近一次成功同步的方向与时间。 */
 data class PeerSyncEvent(
     val peerName: String,
@@ -30,13 +40,13 @@ internal fun formatSyncEventLabel(event: PeerSyncEvent): String =
 
 /**
  * 将「我保存并推送的设备」（[saved]）与「允许连入本机的授权」（[hosted]）按稳定 ID 去重合并，
- * 避免同一台手机或平板在界面上出现两次，并准确标出双向直推 / 仅本机推送 / 仅对方连入 / 旧版轮询。
+ * 避免同一台手机或平板在界面上出现两次，并准确标出双向直推 / 未开接收 / 反向注册失败 / 旧版轮询等真实状态。
  */
 internal fun mergeLanSyncPeerRows(
     saved: List<WindowsPeer>,
     hosted: List<HostedDevice>,
     reachable: Map<String, Boolean>,
-    pushReady: Map<String, Boolean>,
+    pushStates: Map<String, PeerPushState>,
     lastErrors: Map<String, String>,
     syncEvents: Map<String, PeerSyncEvent>,
     syncEnabled: Boolean,
@@ -52,11 +62,14 @@ internal fun mergeLanSyncPeerRows(
         }
         if (pairedHost != null) matchedHostedIds.add(pairedHost.deviceId)
         val online = reachable[peer.id]
-        val pushesBack = pushReady[peer.id]
-        val direction = when {
-            pushesBack == false -> "旧版轮询"
-            pushesBack == true || pairedHost != null -> "双向直推"
-            else -> "本机推送"
+        val pushState = pushStates[peer.id] ?: PeerPushState.UNKNOWN
+        val direction = when (pushState) {
+            PeerPushState.BIDIRECTIONAL -> "双向直推"
+            PeerPushState.PEER_PUSH_OFF -> "对方未开接收"
+            PeerPushState.REGISTER_FAILED -> "反向注册失败"
+            PeerPushState.PEER_PUSH_FAILED -> "对方推送失败"
+            PeerPushState.LEGACY_POLL -> "旧版轮询"
+            PeerPushState.UNKNOWN -> if (pairedHost != null) "双向直推" else "本机推送"
         }
         val event = syncEvents[peer.id]
             ?: pairedHost?.let { syncEvents[it.clientId] ?: syncEvents[it.deviceId] }

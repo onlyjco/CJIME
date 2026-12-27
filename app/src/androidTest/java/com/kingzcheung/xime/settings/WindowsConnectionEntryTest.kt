@@ -112,7 +112,7 @@ class WindowsConnectionEntryTest {
             saved = listOf(home, office, tablet),
             hosted = emptyList(),
             reachable = mapOf("home" to true, "office" to false),
-            pushReady = mapOf("home" to true),
+            pushStates = mapOf("home" to com.kingzcheung.xime.clipboard.sync.PeerPushState.BIDIRECTIONAL),
             lastErrors = emptyMap(),
             syncEvents = emptyMap(),
             syncEnabled = true,

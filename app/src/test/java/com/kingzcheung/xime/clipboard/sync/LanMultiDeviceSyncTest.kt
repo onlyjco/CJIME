@@ -38,7 +38,7 @@ class LanMultiDeviceSyncTest {
             saved = listOf(p1, p2, p3),
             hosted = listOf(h1, hOnly),
             reachable = mapOf("id-1" to true, "id-2" to false, "id-3" to true),
-            pushReady = mapOf("id-1" to true, "id-3" to false),
+            pushStates = mapOf("id-1" to PeerPushState.BIDIRECTIONAL, "id-3" to PeerPushState.PEER_PUSH_OFF),
             lastErrors = mapOf("id-2" to "连接超时"),
             syncEvents = mapOf("id-1" to event1),
             syncEnabled = true,
@@ -54,13 +54,30 @@ class LanMultiDeviceSyncTest {
         assertEquals("连接超时", rows[1].detail)
         assertNull(rows[1].hostedDevice)
 
-        assertEquals("旧版轮询", rows[2].direction)
+        assertEquals("对方未开接收", rows[2].direction)
         assertEquals("仅对方连入", rows[3].direction)
         assertNull(rows[3].savedPeer)
         assertEquals(hOnly, rows[3].hostedDevice)
 
         val paused = mergeLanSyncPeerRows(listOf(p1), emptyList(), mapOf("id-1" to true), emptyMap(), emptyMap(), emptyMap(), false)
         assertEquals("同步已暂停", paused[0].detail)
+
+        val diag = mergeLanSyncPeerRows(
+            saved = listOf(p1, p2, p3),
+            hosted = emptyList(),
+            reachable = mapOf("id-1" to true, "id-2" to true, "id-3" to true),
+            pushStates = mapOf(
+                "id-1" to PeerPushState.REGISTER_FAILED,
+                "id-2" to PeerPushState.PEER_PUSH_FAILED,
+                "id-3" to PeerPushState.LEGACY_POLL,
+            ),
+            lastErrors = emptyMap(),
+            syncEvents = emptyMap(),
+            syncEnabled = true,
+        )
+        assertEquals("反向注册失败", diag[0].direction)
+        assertEquals("对方推送失败", diag[1].direction)
+        assertEquals("旧版轮询", diag[2].direction)
     }
 
     @Test fun introducePairExchangesGrantsAndIntroductionsInBothDirections() = runBlocking {

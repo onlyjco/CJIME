@@ -35,7 +35,7 @@ fun WindowsDevicesPanel() {
     val paired by WindowsDevices.paired.collectAsState()
     val saved by WindowsDevices.saved.collectAsState()
     val reachable by WindowsDevices.reachable.collectAsState()
-    val pushReady by WindowsDevices.pushReadyState.collectAsState()
+    val pushStates by WindowsDevices.pushStates.collectAsState()
     val lastErrors by WindowsDevices.lastErrorsState.collectAsState()
     val syncEvents by WindowsDevices.peerSyncEvents.collectAsState()
     val lastSyncEvent by WindowsDevices.lastSyncEvent.collectAsState()
@@ -68,12 +68,12 @@ fun WindowsDevicesPanel() {
         if (code.startsWith("cyime://relay?")) com.kingzcheung.xime.clipboard.sync.ClipboardRelayChannel.scannedCode.value = code
         else WindowsDevices.pairQr(code)
     }
-    val mergedRows = remember(saved, hostDevices, reachable, pushReady, lastErrors, syncEvents, enabled) {
+    val mergedRows = remember(saved, hostDevices, reachable, pushStates, lastErrors, syncEvents, enabled) {
         mergeLanSyncPeerRows(
             saved = saved,
             hosted = hostDevices,
             reachable = reachable,
-            pushReady = pushReady,
+            pushStates = pushStates,
             lastErrors = lastErrors,
             syncEvents = syncEvents,
             syncEnabled = enabled,
@@ -101,7 +101,10 @@ fun WindowsDevicesPanel() {
             else if (row.hostedDevice != null) DeviceHost.remove(row.hostedDevice)
         },
         onEnabled = {
-            if (it) SettingsPreferences.setClipboardSyncPluginId(context, WindowsDevices.ID)
+            if (it) {
+                SettingsPreferences.setClipboardSyncPluginId(context, WindowsDevices.ID)
+                DeviceHost.setReceiving(true)
+            }
             SettingsPreferences.setClipboardSyncEnabled(context, it)
             enabled = it
         },

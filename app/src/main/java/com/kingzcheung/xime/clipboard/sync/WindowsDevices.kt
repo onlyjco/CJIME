@@ -49,8 +49,8 @@ object WindowsDevices {
     /** Saved device id → whether its last connection check succeeded. */
     private val _reachable = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val reachable = _reachable.asStateFlow()
-    private val _pushReadyState = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    val pushReadyState = _pushReadyState.asStateFlow()
+    private val _pushStates = MutableStateFlow<Map<String, PeerPushState>>(emptyMap())
+    val pushStates = _pushStates.asStateFlow()
     private val _lastErrorsState = MutableStateFlow<Map<String, String>>(emptyMap())
     val lastErrorsState = _lastErrorsState.asStateFlow()
     private val _peerSyncEvents = MutableStateFlow<Map<String, PeerSyncEvent>>(emptyMap())
@@ -68,8 +68,8 @@ object WindowsDevices {
         onUnreachable = { scope.launch { discoverBriefly() } },
         onSyncEvent = { peer, incoming -> recordSyncEvent(peer, incoming) },
     )
-    /** Saved device id → whether it pushes to this device (false = an older one that must be polled). */
-    private val pushReady = mutableMapOf<String, Boolean>()
+    /** Saved device id → resolved reverse-push state. */
+    private val pushStateMap = mutableMapOf<String, PeerPushState>()
     private val _needsPolling = MutableStateFlow(false)
     /** Some saved device cannot push to this one, so the keyboard keeps polling it as before. */
     val needsPolling = _needsPolling.asStateFlow()
@@ -337,9 +337,22 @@ object WindowsDevices {
     /** Make sure [peer] pushes to this device; an older one that cannot is polled instead. */
     private suspend fun evaluate(peer: WindowsPeer, status: JSONObject?) {
         if (status == null) return
-        val ready = status.optBoolean("push") && registerIfNeeded(peer, status) && !status.optBoolean("push_failed")
-        pushReady[peer.id] = ready
-        _pushReadyState.value = pushReady.toMap()
+        val state = when {
+            !status.has("push") -> PeerPushState.LEGACY_POLL
+            !status.optBoolean("push") -> PeerPushState.PEER_PUSH_OFF
+            !registerIfNeeded(peer, status) -> PeerPushState.REGISTER_FAILED
+            status.optBoolean("push_failed") -> PeerPushState.PEER_PUSH_FAILED
+            else -> PeerPushState.BIDIRECTIONAL
+        }
+        pushStateMap[peer.id] = state
+        _pushStates.value = pushStateMap.toMap()
+        if (state != PeerPushState.BIDIRECTIONAL) {
+            com.kingzcheung.xime.util.FileLogger.w(
+                "WindowsDevices",
+                "evaluate ${peer.name}: state=$state hasPush=${status.has("push")} push=${status.optBoolean("push")} " +
+                    "pushFailed=${status.optBoolean("push_failed")} pushPort=${status.optInt("push_port", -1)}",
+            )
+        }
         updatePolling()
     }
 
@@ -381,8 +394,27 @@ object WindowsDevices {
         }
     }
 
+    private fun introduceAllSavedAsync() {
+        val list = _saved.value.filter { it.token.isNotBlank() }
+        if (list.size < 2) return
+        scope.launch(Dispatchers.IO) {
+            var count = 0
+            for (i in list.indices) {
+                for (j in i + 1 until list.size) {
+                    if (introducePair(transport, list[i], list[j])) count++
+                }
+            }
+            if (count > 0) {
+                com.kingzcheung.xime.util.FileLogger.i("WindowsDevices", "recheck introduced $count pairs")
+            }
+        }
+    }
+
     private fun updatePolling() {
-        _needsPolling.value = _saved.value.any { pushReady[it.id] == false }
+        _needsPolling.value = _saved.value.any {
+            val s = pushStateMap[it.id]
+            s != null && s != PeerPushState.UNKNOWN && s != PeerPushState.BIDIRECTIONAL
+        }
     }
 
     /**
@@ -413,8 +445,8 @@ object WindowsDevices {
         persist(updated)
         _saved.value = updated
         if (_paired.value == null || _paired.value?.id == peer.id) _paired.value = updated.first { it.id == peer.id }
-        pushReady.remove(peer.id)
-        _pushReadyState.value = pushReady.toMap()
+        pushStateMap.remove(peer.id)
+        _pushStates.value = pushStateMap.toMap()
         updatePolling()
         if (known == null) introducePeerAsync(peer)
         return true
@@ -447,7 +479,18 @@ object WindowsDevices {
 
     private val CHECK_RETRIES = longArrayOf(30_000, 120_000, 600_000)
 
-    fun enterSettings() { settingsUsers++; start() }
+    private fun syncDeviceHostReceiving() {
+        if (!::context.isInitialized) return
+        val on = SettingsPreferences.isClipboardSyncEnabled(context) &&
+            SettingsPreferences.getClipboardSyncPluginId(context) == ID
+        if (on) DeviceHost.setReceiving(true)
+    }
+
+    fun enterSettings() {
+        settingsUsers++
+        syncDeviceHostReceiving()
+        start()
+    }
     fun leaveSettings() {
         settingsUsers = (settingsUsers - 1).coerceAtLeast(0)
         if (settingsUsers == 0) cancelPairing()
@@ -458,7 +501,13 @@ object WindowsDevices {
             SettingsPreferences.getClipboardSyncPluginId(context) == ID
         if (settingsUsers == 0 && !inUse) stop()
     }
-    fun retryDiscovery() { stop(); _status.value = "正在重新寻找附近电脑…"; start() }
+    fun retryDiscovery() {
+        stop()
+        syncDeviceHostReceiving()
+        _status.value = "正在重新寻找附近电脑…"
+        start()
+        introduceAllSavedAsync()
+    }
     /**
      * 键盘弹出时不再每次找电脑、查连接：只有亮屏或换网络后的第一次才报到（返回 true，键盘随后拉一次最新）。
      * 旧版电脑不会推送，仍在键盘显示时照旧查询。收起（设置页也没开）就全部停掉。
@@ -565,6 +614,7 @@ object WindowsDevices {
         activeFailures = 0
         SettingsPreferences.setClipboardSyncPluginId(context, ID)
         SettingsPreferences.setClipboardSyncEnabled(context, true)
+        DeviceHost.setReceiving(true)
         _status.value = "已配对 ${peer.name}，正在检查连接…"
         reconnect.trySend(Unit)
         if (others.isNotEmpty()) introducePeerAsync(peer)
@@ -617,8 +667,8 @@ object WindowsDevices {
         _reachable.value = _reachable.value - peer.id
         _lastErrorsState.value = _lastErrorsState.value - peer.id
         _peerSyncEvents.value = _peerSyncEvents.value - peer.id
-        pushReady.remove(peer.id)
-        _pushReadyState.value = pushReady.toMap()
+        pushStateMap.remove(peer.id)
+        _pushStates.value = pushStateMap.toMap()
         updatePolling()
         if (_paired.value?.id == peer.id) { _paired.value = remaining.first(); activeFailures = 0; reconnect.trySend(Unit) }
         _status.value = "已取消 ${peer.name}，请在对方设备列表移除此手机以撤销授权"
@@ -635,8 +685,8 @@ object WindowsDevices {
         _lastErrorsState.value = emptyMap()
         _peerSyncEvents.value = emptyMap()
         _lastSyncEvent.value = null
-        pushReady.clear()
-        _pushReadyState.value = emptyMap()
+        pushStateMap.clear()
+        _pushStates.value = emptyMap()
         updatePolling()
         prefs.edit().remove("peer").remove("peers").apply()
         _status.value = "已断开，请在对方设备列表移除此手机以撤销授权"
