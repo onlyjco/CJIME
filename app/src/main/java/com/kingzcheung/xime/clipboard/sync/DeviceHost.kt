@@ -74,6 +74,7 @@ object DeviceHost {
     private const val MAX_BODY = 72 * 1024
     private const val MAX_TEXT = 65536
     private const val REOPEN_DELAY_MS = 2_000L
+    private const val KEY_CUSTOM_NAME = "custom_name"
 
     private lateinit var context: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -86,6 +87,9 @@ object DeviceHost {
     val status = _status.asStateFlow()
     private val _listeningPort = MutableStateFlow<Int?>(null)
     val listeningPort = _listeningPort.asStateFlow()
+    private val _customDeviceName = MutableStateFlow("")
+    val customDeviceName = _customDeviceName.asStateFlow()
+    @Volatile private var customNameLoaded = false
     /** The QR text of the pairing window that is currently open, or null. */
     private val _offer = MutableStateFlow<String?>(null)
     val offer = _offer.asStateFlow()
@@ -110,8 +114,13 @@ object DeviceHost {
         // Keystore 解密、TLS 密钥生成、端口绑定与 NSD 注册全部放到 IO 线程，避免阻塞冷启动主线程（E-02）。
         scope.launch {
             val enabled = prefs.getBoolean("enabled", false)
+            val storedName = sanitizeDeviceName(prefs.getString(KEY_CUSTOM_NAME, null).orEmpty())
             val loaded = runCatching { loadDevices() }.getOrDefault(emptyList())
             val shouldStart = synchronized(lock) {
+                if (!customNameLoaded) {
+                    _customDeviceName.value = storedName
+                    customNameLoaded = true
+                }
                 if (_devices.value.isEmpty() && loaded.isNotEmpty()) _devices.value = loaded
                 if (!userToggledEnabled) _enabled.value = enabled
                 _enabled.value || receiving
@@ -181,10 +190,21 @@ object DeviceHost {
         if (existing == null && _devices.value.size >= MAX_DEVICES) return null
         val token = token()
         val device = HostedDevice(existing?.deviceId ?: UUID.randomUUID().toString(), clientId,
-            name.filterNot { it.isISOControl() }.take(64).ifBlank { "CJ输入法 设备" }, hash(token))
+            sanitizeDeviceName(name).ifBlank { "CJ输入法 设备" }, hash(token))
         val updated = listOf(device) + _devices.value.filterNot { it.clientId == clientId }
         saveDevices(updated); _devices.value = updated
         token
+    }
+
+    private fun updateDeviceName(clientId: String, name: String) {
+        val cleaned = sanitizeDeviceName(name)
+        if (cleaned.isEmpty()) return
+        synchronized(lock) {
+            val existing = _devices.value.firstOrNull { it.clientId == clientId } ?: return
+            if (existing.name == cleaned) return
+            val updated = _devices.value.map { if (it.clientId == clientId) it.copy(name = cleaned) else it }
+            runCatching { saveDevices(updated) }.onSuccess { _devices.value = updated }
+        }
     }
 
     fun revokeClient(clientId: String) {
@@ -199,10 +219,49 @@ object DeviceHost {
         check(prefs.edit().putString("server_id", it).commit())
     }
 
-    fun deviceName(): String {
-        val name = runCatching { Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) }.getOrNull()
-        return (name?.takeIf { it.isNotBlank() } ?: Build.MODEL).filterNot { it.isISOControl() }.take(64)
+    internal fun sanitizeDeviceName(raw: String): String =
+        raw.filterNot { it.isISOControl() }.trim().take(64)
+
+    fun defaultDeviceName(): String {
+        val name = if (::context.isInitialized) {
+            runCatching { Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) }.getOrNull()
+        } else null
+        return sanitizeDeviceName(name?.takeIf { it.isNotBlank() } ?: Build.MODEL)
     }
+
+    fun customDeviceName(): String {
+        synchronized(lock) {
+            if (!customNameLoaded && ::context.isInitialized) {
+                _customDeviceName.value = sanitizeDeviceName(prefs.getString(KEY_CUSTOM_NAME, null).orEmpty())
+                customNameLoaded = true
+            }
+            return _customDeviceName.value
+        }
+    }
+
+    fun setCustomDeviceName(raw: String) {
+        val cleaned = sanitizeDeviceName(raw)
+        synchronized(lock) {
+            customNameLoaded = true
+            _customDeviceName.value = cleaned
+        }
+        if (!::context.isInitialized) return
+        prefs.edit().apply {
+            if (cleaned.isEmpty()) remove(KEY_CUSTOM_NAME) else putString(KEY_CUSTOM_NAME, cleaned)
+        }.apply()
+        scope.launch {
+            synchronized(this@DeviceHost) {
+                val port = server?.localPort
+                if (_enabled.value && port != null) {
+                    unregister()
+                    register(port)
+                }
+            }
+        }
+        WindowsDevices.onOwnDeviceNameChanged()
+    }
+
+    fun deviceName(): String = customDeviceName().ifBlank { defaultDeviceName() }
 
     @Synchronized
     private fun start() {
@@ -479,7 +538,10 @@ object DeviceHost {
                 val peer = WindowsPairingProtocol.registration(JSONObject(body.toString(Charsets.UTF_8)), remote)
                     .copy(clientId = device.clientId)
                 val saved = runBlocking(Dispatchers.Main) { WindowsDevices.addRegisteredPeer(peer) }
-                if (saved) Response(200, JSONObject().put("v", 2).put("push", receiving)) else Response(409)
+                if (saved) {
+                    updateDeviceName(device.clientId, peer.name)
+                    Response(200, JSONObject().put("v", 2).put("push", receiving))
+                } else Response(409)
             }
             // 配对一次进组：两台都信任的设备（通常是电脑）替另一台要一把钥匙，再把它介绍过来。
             method == "POST" && path == "/api/grant" -> {

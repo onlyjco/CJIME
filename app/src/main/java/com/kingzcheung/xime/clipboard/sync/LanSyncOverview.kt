@@ -29,7 +29,7 @@ data class LanSyncPeerRow(
     val direction: String,
     val detail: String?,
     val savedPeer: WindowsPeer?,
-    val hostedDevice: HostedDevice?,
+    val hostedDevices: List<HostedDevice>,
 )
 
 internal fun formatSyncTime(timestampMs: Long): String =
@@ -40,7 +40,8 @@ internal fun formatSyncEventLabel(event: PeerSyncEvent): String =
 
 /**
  * 将「我保存并推送的设备」（[saved]）与「允许连入本机的授权」（[hosted]）按稳定 ID 去重合并，
- * 避免同一台手机或平板在界面上出现两次，并准确标出双向直推 / 未开接收 / 反向注册失败 / 旧版轮询等真实状态。
+ * 避免同一台手机或平板在界面上出现两次（包含配对授权与反向推送授权两条记录），
+ * 并准确标出双向直推 / 未开接收 / 反向注册失败 / 旧版轮询等真实状态。
  */
 internal fun mergeLanSyncPeerRows(
     saved: List<WindowsPeer>,
@@ -55,12 +56,12 @@ internal fun mergeLanSyncPeerRows(
     val rows = ArrayList<LanSyncPeerRow>(saved.size + hosted.size)
 
     for (peer in saved) {
-        val pairedHost = hosted.firstOrNull { h ->
+        val pairedHosts = hosted.filter { h ->
             h.clientId == peer.id ||
                 (peer.clientId.isNotEmpty() && h.clientId == peer.clientId) ||
                 h.deviceId == peer.id
         }
-        if (pairedHost != null) matchedHostedIds.add(pairedHost.deviceId)
+        pairedHosts.forEach { matchedHostedIds.add(it.deviceId) }
         val online = reachable[peer.id]
         val pushState = pushStates[peer.id] ?: PeerPushState.UNKNOWN
         val direction = when (pushState) {
@@ -69,10 +70,15 @@ internal fun mergeLanSyncPeerRows(
             PeerPushState.REGISTER_FAILED -> "反向注册失败"
             PeerPushState.PEER_PUSH_FAILED -> "对方推送失败"
             PeerPushState.LEGACY_POLL -> "旧版轮询"
-            PeerPushState.UNKNOWN -> if (pairedHost != null) "双向直推" else "本机推送"
+            PeerPushState.UNKNOWN -> if (pairedHosts.isNotEmpty()) "双向直推" else "本机推送"
         }
-        val event = syncEvents[peer.id]
-            ?: pairedHost?.let { syncEvents[it.clientId] ?: syncEvents[it.deviceId] }
+        val event = buildList {
+            syncEvents[peer.id]?.let(::add)
+            pairedHosts.forEach { h ->
+                syncEvents[h.clientId]?.let(::add)
+                syncEvents[h.deviceId]?.let(::add)
+            }
+        }.maxByOrNull { it.timestampMs }
         val error = lastErrors[peer.id]?.takeIf { it.isNotBlank() }
         val detail = when {
             !syncEnabled -> "同步已暂停"
@@ -88,7 +94,7 @@ internal fun mergeLanSyncPeerRows(
             direction = direction,
             detail = detail,
             savedPeer = peer,
-            hostedDevice = pairedHost,
+            hostedDevices = pairedHosts,
         )
     }
 
@@ -107,7 +113,7 @@ internal fun mergeLanSyncPeerRows(
             direction = "仅对方连入",
             detail = detail,
             savedPeer = null,
-            hostedDevice = device,
+            hostedDevices = listOf(device),
         )
     }
     return rows

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 /**
@@ -57,6 +58,9 @@ object WindowsDevices {
     val peerSyncEvents = _peerSyncEvents.asStateFlow()
     private val _lastSyncEvent = MutableStateFlow<PeerSyncEvent?>(null)
     val lastSyncEvent = _lastSyncEvent.asStateFlow()
+    private val _introduceNote = MutableStateFlow<String?>(null)
+    val introduceNote = _introduceNote.asStateFlow()
+    private val nameDirtyPeers = ConcurrentHashMap.newKeySet<String>()
     private val nearbyPairing = WindowsNearbyPairing(scope,
         makeRequest = { proof -> request(UUID.randomUUID().toString(), proof) },
         exchange = { peer, body -> withContext(Dispatchers.IO) { WindowsSecureTransport.request(peer, "/api/pair/nearby", body) } },
@@ -383,30 +387,48 @@ object WindowsDevices {
         val others = _saved.value.filter { it.id != newPeer.id && it.token.isNotBlank() }
         if (others.isEmpty() || newPeer.token.isBlank()) return
         scope.launch(Dispatchers.IO) {
+            val notes = mutableListOf<String>()
             var introducedCount = 0
             for (other in others) {
-                val ok = introducePair(transport, newPeer, other)
+                val ok = introducePair(transport, newPeer, other) { notes += it }
                 if (ok) introducedCount++
             }
             if (introducedCount > 0) {
                 com.kingzcheung.xime.util.FileLogger.i("WindowsDevices", "introduced ${newPeer.name} to $introducedCount peers")
             }
+            _introduceNote.value = if (notes.isEmpty()) null else "自动互荐未完成：${notes.distinct().take(3).joinToString("；")}"
         }
     }
 
     private fun introduceAllSavedAsync() {
         val list = _saved.value.filter { it.token.isNotBlank() }
-        if (list.size < 2) return
+        if (list.size < 2) {
+            _introduceNote.value = null
+            return
+        }
         scope.launch(Dispatchers.IO) {
+            transport.clearPairDiagnostics()
+            val notes = mutableListOf<String>()
             var count = 0
             for (i in list.indices) {
                 for (j in i + 1 until list.size) {
-                    if (introducePair(transport, list[i], list[j])) count++
+                    if (introducePair(transport, list[i], list[j]) { notes += it }) count++
                 }
             }
             if (count > 0) {
                 com.kingzcheung.xime.util.FileLogger.i("WindowsDevices", "recheck introduced $count pairs")
             }
+            _introduceNote.value = if (notes.isEmpty()) null else "自动互荐未完成：${notes.distinct().take(3).joinToString("；")}"
+        }
+    }
+
+    internal fun onOwnDeviceNameChanged() {
+        val ids = _saved.value.map { it.id }
+        if (ids.isEmpty()) return
+        nameDirtyPeers.addAll(ids)
+        if (::context.isInitialized && (settingsUsers > 0 || keyboardShown)) {
+            startMonitor()
+            reconnect.trySend(Unit)
         }
     }
 
@@ -423,11 +445,14 @@ object WindowsDevices {
      */
     private suspend fun registerIfNeeded(peer: WindowsPeer, status: JSONObject): Boolean {
         val (port, pin) = DeviceHost.receiver() ?: return false
-        if (status.optString("push_pin") == pin && status.optInt("push_port") == port) return true
+        val nameDirty = peer.id in nameDirtyPeers
+        if (!nameDirty && status.optString("push_pin") == pin && status.optInt("push_port") == port) return true
         val token = DeviceHost.grantFor(peer.id, peer.name) ?: return false
         val body = JSONObject().put("v", 2).put("id", DeviceHost.hostId()).put("client_id", clientId())
             .put("name", DeviceHost.deviceName()).put("port", port).put("fingerprint", pin).put("token", token)
-        return transport.register(peer, body)
+        return transport.register(peer, body).also { ok ->
+            if (ok) nameDirtyPeers.remove(peer.id)
+        }
     }
 
     /**
@@ -441,7 +466,10 @@ object WindowsDevices {
         if (known != null && known.clientId.isNotEmpty() && known.clientId != peer.clientId) return false
         if (known == null && _saved.value.size >= MAX_SAVED) return false
         val updated = if (known == null) _saved.value + peer
-            else _saved.value.map { if (it.id == peer.id) it.copy(origin = peer.origin, token = peer.token, clientId = it.clientId.ifEmpty { peer.clientId }) else it }
+            else _saved.value.map {
+                if (it.id == peer.id) it.copy(name = peer.name, origin = peer.origin, token = peer.token, clientId = it.clientId.ifEmpty { peer.clientId })
+                else it
+            }
         persist(updated)
         _saved.value = updated
         if (_paired.value == null || _paired.value?.id == peer.id) _paired.value = updated.first { it.id == peer.id }
@@ -465,7 +493,11 @@ object WindowsDevices {
         _saved.value = updated
         if (_paired.value == null) _paired.value = peer
         catchUpDue = true
-        if (keyboardShown) { catchUpDue = false; reconnect.trySend(Unit) }
+        if (keyboardShown || settingsUsers > 0) {
+            catchUpDue = false
+            startMonitor()
+            reconnect.trySend(Unit)
+        }
         return true
     }
 
@@ -563,7 +595,7 @@ object WindowsDevices {
         check(prefs.edit().putString("client", it).commit())
     }
     private fun request(id: String, secret: String) = JSONObject().put("v", 2).put("pairing_id", id)
-        .put("secret", secret).put("client_id", clientId()).put("client_name", Build.MODEL.take(64)).put("client_kind", "android")
+        .put("secret", secret).put("client_id", clientId()).put("client_name", DeviceHost.deviceName()).put("client_kind", "android")
     fun requestNearby(peer: WindowsPeer) {
         if (settingsUsers == 0 || _saved.value.any { it.id == peer.id }) return
         cancelPairing()
@@ -685,6 +717,8 @@ object WindowsDevices {
         _lastErrorsState.value = emptyMap()
         _peerSyncEvents.value = emptyMap()
         _lastSyncEvent.value = null
+        _introduceNote.value = null
+        nameDirtyPeers.clear()
         pushStateMap.clear()
         _pushStates.value = emptyMap()
         updatePolling()
@@ -699,14 +733,23 @@ internal suspend fun introducePair(
     transport: WindowsSecureTransport,
     first: WindowsPeer,
     second: WindowsPeer,
+    onFailure: ((String) -> Unit)? = null,
 ): Boolean {
     if (first.id == second.id) return false
     var anyOk = false
-    transport.grant(second, first.id, first.name)?.let { token ->
-        if (transport.introduce(first, second, token)) anyOk = true
+    val tokenForFirst = transport.grant(second, first.id, first.name)
+    if (tokenForFirst != null) {
+        if (transport.introduce(first, second, tokenForFirst)) anyOk = true
+        else onFailure?.invoke("${first.name}(${transport.lastPairDiagnostic(first.id, "introduce") ?: "introduce 失败"})")
+    } else {
+        onFailure?.invoke("${second.name}(${transport.lastPairDiagnostic(second.id, "grant") ?: "grant 失败"})")
     }
-    transport.grant(first, second.id, second.name)?.let { token ->
-        if (transport.introduce(second, first, token)) anyOk = true
+    val tokenForSecond = transport.grant(first, second.id, second.name)
+    if (tokenForSecond != null) {
+        if (transport.introduce(second, first, tokenForSecond)) anyOk = true
+        else onFailure?.invoke("${second.name}(${transport.lastPairDiagnostic(second.id, "introduce") ?: "introduce 失败"})")
+    } else {
+        onFailure?.invoke("${first.name}(${transport.lastPairDiagnostic(first.id, "grant") ?: "grant 失败"})")
     }
     return anyOk
 }

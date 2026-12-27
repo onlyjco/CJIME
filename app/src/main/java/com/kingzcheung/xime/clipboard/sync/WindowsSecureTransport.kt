@@ -3,6 +3,7 @@ package com.kingzcheung.xime.clipboard.sync
 import com.kingzcheung.xime.plugin.core.api.ClipboardProfile
 import com.kingzcheung.xime.plugin.core.api.ClipboardSyncPlugin
 import com.kingzcheung.xime.plugin.core.model.PluginContext
+import com.kingzcheung.xime.util.FileLogger
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
@@ -52,14 +53,18 @@ class WindowsSecureTransport internal constructor(
     /** Other devices whose last push failed every retry; they catch up on their own when back. */
     private val pushFailed = ConcurrentHashMap.newKeySet<String>()
     private val lastErrors = ConcurrentHashMap<String, String>()
+    private val pairDiagnostics = ConcurrentHashMap<String, String>()
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var fanOut: Job? = null
     private fun key(p: WindowsPeer) = p.id + p.fingerprint + p.token
+    private fun warn(message: String) { runCatching { FileLogger.w("WindowsSync", message) } }
     /** Last status reply of each device, by pairing: whether it pushes, and what it holds for this one. */
     private val statuses = ConcurrentHashMap<String, JSONObject>()
     fun lastStatus(p: WindowsPeer): JSONObject? = statuses[key(p)]
     fun lastError(deviceId: String): String? = lastErrors[deviceId]
     fun clearError(deviceId: String) { lastErrors.remove(deviceId) }
+    fun lastPairDiagnostic(deviceId: String, op: String): String? = pairDiagnostics["$deviceId:$op"]
+    fun clearPairDiagnostics() { pairDiagnostics.clear() }
     /** Other saved devices exist, so a copy has somewhere to go even when [peer] does not take it. */
     val hasOthers: Boolean get() = peer()?.id.let { active -> others().any { it.id != active } }
     /** True when the latest copy did not reach [deviceId] (an older CyIME then keeps polling this one). */
@@ -250,16 +255,40 @@ class WindowsSecureTransport internal constructor(
 
     /** Asks [p] to push to this device from now on (`POST /api/peer`). */
     suspend fun register(p: WindowsPeer, body: JSONObject): Boolean = runCatching {
-        withContext(Dispatchers.IO) { exchange(p, "/api/peer", body, true, null) }.first == 200
-    }.getOrElse { if (it is CancellationException) throw it; false }
+        val code = withContext(Dispatchers.IO) { exchange(p, "/api/peer", body, true, null) }.first
+        if (code != 200) warn("register failed peer=${p.name} code=$code")
+        code == 200
+    }.getOrElse {
+        if (it is CancellationException) throw it
+        warn("register error peer=${p.name} err=${it.javaClass.simpleName}: ${it.message}")
+        false
+    }
 
     /** Requests a peer access token on [host] for [clientId] (`POST /api/grant`). */
     suspend fun grant(host: WindowsPeer, clientId: String, name: String): String? = runCatching {
         val body = JSONObject().put("v", 2).put("client_id", clientId).put("name", name)
         val (code, json) = withContext(Dispatchers.IO) { exchange(host, "/api/grant", body, true, null) }
-        if (code != 200 || json?.optInt("v") != 2) return@runCatching null
-        json.optString("token").takeIf { it.matches(Regex("[A-Za-z0-9_-]{43}")) }
-    }.getOrElse { if (it is CancellationException) throw it; null }
+        if (code != 200 || json?.optInt("v") != 2) {
+            val detail = "grant $code"
+            pairDiagnostics["${host.id}:grant"] = detail
+            warn("grant failed host=${host.name} code=$code v=${json?.optInt("v", -1)}")
+            return@runCatching null
+        }
+        val token = json.optString("token").takeIf { it.matches(Regex("[A-Za-z0-9_-]{43}")) }
+        if (token == null) {
+            pairDiagnostics["${host.id}:grant"] = "grant token无效"
+            warn("grant invalid token host=${host.name}")
+        } else {
+            pairDiagnostics.remove("${host.id}:grant")
+        }
+        token
+    }.getOrElse {
+        if (it is CancellationException) throw it
+        val reason = it.javaClass.simpleName
+        pairDiagnostics["${host.id}:grant"] = "grant $reason"
+        warn("grant error host=${host.name} err=$reason: ${it.message}")
+        null
+    }
 
     /** Introduces [introduced] (with its token granted by [introduced]) to [recipient] (`POST /api/introduce`). */
     suspend fun introduce(recipient: WindowsPeer, introduced: WindowsPeer, tokenForIntroduced: String): Boolean = runCatching {
@@ -269,8 +298,22 @@ class WindowsSecureTransport internal constructor(
             .put("origin", introduced.origin)
             .put("fingerprint", introduced.fingerprint)
             .put("token", tokenForIntroduced)
-        withContext(Dispatchers.IO) { exchange(recipient, "/api/introduce", body, true, null) }.first == 200
-    }.getOrElse { if (it is CancellationException) throw it; false }
+        val code = withContext(Dispatchers.IO) { exchange(recipient, "/api/introduce", body, true, null) }.first
+        if (code == 200) {
+            pairDiagnostics.remove("${recipient.id}:introduce")
+            true
+        } else {
+            pairDiagnostics["${recipient.id}:introduce"] = "introduce $code"
+            warn("introduce failed recipient=${recipient.name} introduced=${introduced.name} code=$code")
+            false
+        }
+    }.getOrElse {
+        if (it is CancellationException) throw it
+        val reason = it.javaClass.simpleName
+        pairDiagnostics["${recipient.id}:introduce"] = "introduce $reason"
+        warn("introduce error recipient=${recipient.name} introduced=${introduced.name} err=$reason: ${it.message}")
+        false
+    }
 
     /**
      * Pushes one copy to the other devices at once. A device that does not answer gets three more

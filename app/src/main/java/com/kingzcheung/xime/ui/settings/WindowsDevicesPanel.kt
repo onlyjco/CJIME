@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.clipboard.sync.DeviceHost
 import com.kingzcheung.xime.clipboard.sync.HostedDevice
@@ -45,6 +46,10 @@ fun WindowsDevicesPanel() {
     val hostOffer by DeviceHost.offer.collectAsState()
     val hostStatus by DeviceHost.status.collectAsState()
     val listeningPort by DeviceHost.listeningPort.collectAsState()
+    val customDeviceName by DeviceHost.customDeviceName.collectAsState()
+    val introduceNote by WindowsDevices.introduceNote.collectAsState()
+    val defaultDeviceName = remember(context) { DeviceHost.defaultDeviceName() }
+    val localDeviceName = customDeviceName.ifBlank { defaultDeviceName }
     var scanning by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     fun isEnabled() = SettingsPreferences.isClipboardSyncEnabled(context) &&
@@ -97,8 +102,14 @@ fun WindowsDevicesPanel() {
         onConnect = { error = null; WindowsDevices.requestNearby(it) },
         onForgetRow = { row ->
             error = null
-            if (row.savedPeer != null) WindowsDevices.forget(row.savedPeer)
-            else if (row.hostedDevice != null) DeviceHost.remove(row.hostedDevice)
+            if (row.savedPeer != null) {
+                WindowsDevices.forget(row.savedPeer)
+                row.hostedDevices.filterNot {
+                    it.clientId == row.savedPeer.id || it.clientId == row.savedPeer.clientId
+                }.forEach { DeviceHost.remove(it) }
+            } else {
+                row.hostedDevices.forEach { DeviceHost.remove(it) }
+            }
         },
         onEnabled = {
             if (it) {
@@ -119,6 +130,11 @@ fun WindowsDevicesPanel() {
                 .onFailure { error = it.message ?: "连接保存失败，请重试" }
         },
         onCancel = { error = null; WindowsDevices.cancelPairing() },
+        localDeviceName = localDeviceName,
+        customDeviceName = customDeviceName,
+        defaultDeviceName = defaultDeviceName,
+        introduceNote = introduceNote,
+        onRenameDevice = DeviceHost::setCustomDeviceName,
     )
     if (hostOffer != null) {
         DeviceHostQrDialog(offer = hostOffer!!, name = DeviceHost.deviceName(), onCloseCode = DeviceHost::closeOffer)
@@ -152,7 +168,13 @@ internal fun WindowsDevicesPanelContent(
     lastSyncEvent: PeerSyncEvent? = null,
     hostEnabled: Boolean = false,
     hostStatus: String = "",
+    localDeviceName: String = "",
+    customDeviceName: String = "",
+    defaultDeviceName: String = "",
+    introduceNote: String? = null,
+    onRenameDevice: (String) -> Unit = {},
 ) {
+    var editingName by remember { mutableStateOf(false) }
     val onlineCount = saved.count { peer -> mergedRows.any { it.savedPeer?.id == peer.id && it.online == true } }
     val summaryDotColor = when {
         !enabled -> MaterialTheme.colorScheme.outline
@@ -192,6 +214,30 @@ internal fun WindowsDevicesPanelContent(
                     }
                     Switch(checked = enabled, onCheckedChange = onEnabled, modifier = Modifier.testTag("lan-sync-switch"))
                 }
+                if (localDeviceName.isNotBlank()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .settingsSearchAnchor("本机设备名称", bleed = 16.dp, bleedVertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "本机名称：$localDeviceName",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        TextButton(
+                            onClick = { editingName = true },
+                            modifier = Modifier.testTag("device-host-rename"),
+                        ) {
+                            Text("改名")
+                        }
+                    }
+                }
                 if (saved.isEmpty() && status.isNotBlank()) {
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -199,6 +245,13 @@ internal fun WindowsDevicesPanelContent(
                     val arrow = if (event.incoming) "收到 <-" else "已发 ->"
                     Text(
                         "最近同步：${formatSyncTime(event.timestampMs)} $arrow ${event.peerName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                introduceNote?.let { note ->
+                    Text(
+                        note,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -321,5 +374,37 @@ internal fun WindowsDevicesPanelContent(
                 }
             }
         })
+    }
+    if (editingName) {
+        var draft by remember(customDeviceName) { mutableStateOf(customDeviceName) }
+        AlertDialog(
+            onDismissRequest = { editingName = false },
+            title = { Text("本机设备名称") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { if (it.length <= 64) draft = it },
+                        singleLine = true,
+                        label = { Text("显示名称") },
+                        placeholder = { Text(defaultDeviceName) },
+                        supportingText = { Text("留空则使用系统设备名，已连接设备会在下次检查时更新") },
+                        modifier = Modifier.fillMaxWidth().testTag("device-host-name-input"),
+                    )
+                    if (draft.isNotEmpty()) {
+                        TextButton(onClick = { draft = "" }) { Text("恢复默认") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRenameDevice(draft)
+                    editingName = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingName = false }) { Text("取消") }
+            },
+        )
     }
 }

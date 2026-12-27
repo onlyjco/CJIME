@@ -47,17 +47,17 @@ class LanMultiDeviceSyncTest {
         assertEquals("双向直推", rows[0].direction)
         assertEquals(true, rows[0].online)
         assertTrue(rows[0].detail.orEmpty().endsWith("收到"))
-        assertEquals(h1, rows[0].hostedDevice)
+        assertEquals(listOf(h1), rows[0].hostedDevices)
 
         assertEquals("本机推送", rows[1].direction)
         assertEquals(false, rows[1].online)
         assertEquals("连接超时", rows[1].detail)
-        assertNull(rows[1].hostedDevice)
+        assertTrue(rows[1].hostedDevices.isEmpty())
 
         assertEquals("对方未开接收", rows[2].direction)
         assertEquals("仅对方连入", rows[3].direction)
         assertNull(rows[3].savedPeer)
-        assertEquals(hOnly, rows[3].hostedDevice)
+        assertEquals(listOf(hOnly), rows[3].hostedDevices)
 
         val paused = mergeLanSyncPeerRows(listOf(p1), emptyList(), mapOf("id-1" to true), emptyMap(), emptyMap(), emptyMap(), false)
         assertEquals("同步已暂停", paused[0].detail)
@@ -116,13 +116,55 @@ class LanMultiDeviceSyncTest {
         assertEquals(tokenForB, calls[3].third.getString("token"))
     }
 
+    @Test fun mergeLanSyncPeerRowsCollapsesBothPairAndGrantHostedEntries() {
+        val phone = WindowsPeer(
+            id = "phone-host-id",
+            name = "xiaomi 17 pro max",
+            origin = "https://192.168.1.10:18741",
+            fingerprint = "a".repeat(64),
+            token = "t".repeat(43),
+            clientId = "phone-client-id",
+        )
+        val grantEntry = HostedDevice("dev-grant", "phone-host-id", "xiaomi 17 pro max", "hash-g")
+        val pairEntry = HostedDevice("dev-pair", "phone-client-id", "2509FPN0BC", "hash-p")
+        val pcEntry = HostedDevice("dev-pc", "pc-server-id", "CY电脑", "hash-pc")
+        val newerEvent = PeerSyncEvent("2509FPN0BC", incoming = true, timestampMs = 1_700_000_060_000L)
+        val olderEvent = PeerSyncEvent("xiaomi 17 pro max", incoming = false, timestampMs = 1_700_000_000_000L)
+
+        val rows = mergeLanSyncPeerRows(
+            saved = listOf(phone),
+            hosted = listOf(grantEntry, pairEntry, pcEntry),
+            reachable = mapOf("phone-host-id" to true),
+            pushStates = mapOf("phone-host-id" to PeerPushState.BIDIRECTIONAL),
+            lastErrors = emptyMap(),
+            syncEvents = mapOf("phone-host-id" to olderEvent, "phone-client-id" to newerEvent),
+            syncEnabled = true,
+        )
+        assertEquals(2, rows.size)
+        assertEquals("xiaomi 17 pro max", rows[0].name)
+        assertEquals("双向直推", rows[0].direction)
+        assertEquals(listOf(grantEntry, pairEntry), rows[0].hostedDevices)
+        assertTrue(rows[0].detail.orEmpty().endsWith("收到"))
+        assertEquals("CY电脑", rows[1].name)
+        assertEquals("仅对方连入", rows[1].direction)
+    }
+
+    @Test fun sanitizeDeviceNameStripsControlCharsTrimsAndCapsLength() {
+        assertEquals("主力手机", DeviceHost.sanitizeDeviceName("  主力\n手机\u0000  "))
+        assertEquals(64, DeviceHost.sanitizeDeviceName("a".repeat(80)).length)
+        assertEquals("", DeviceHost.sanitizeDeviceName("   \t\r\n  "))
+    }
+
     @Test fun introducePairSkipsLegacyOrFullPeerGracefully() = runBlocking {
         val peerB = WindowsPeer("22222222-2222-2222-2222-222222222222", "旧电脑", "https://192.168.1.20:18740", "b".repeat(64), "B".repeat(43))
         val peerC = WindowsPeer("33333333-3333-3333-3333-333333333333", "手机C", "https://192.168.1.30:18741", "c".repeat(64), "C".repeat(43))
+        val failures = mutableListOf<String>()
         val transport = WindowsSecureTransport(
             exchange = { _, path, _, _, _ -> if (path == "/api/grant") 404 to null else 409 to null },
             peer = { peerB },
         )
-        assertFalse(introducePair(transport, peerC, peerB))
+        assertFalse(introducePair(transport, peerC, peerB) { failures += it })
+        assertTrue(failures.any { it.contains("旧电脑") && it.contains("grant 404") })
+        assertTrue(failures.any { it.contains("手机C") && it.contains("grant 404") })
     }
 }
