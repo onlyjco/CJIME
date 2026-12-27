@@ -568,13 +568,27 @@ internal fun ClipboardBoardView(
     val haptic: () -> Unit = { onHapticFeedback?.invoke() }
     val colors = MaterialTheme.colorScheme
     val appContext = LocalContext.current.applicationContext
-    val tabs = remember { clipboardTabs() }
-    var chosenClipboardTab by remember(initialImages) { mutableStateOf<ClipboardTab>(
+    val boardPrefs = remember(appContext) { appContext.getSharedPreferences("clipboard_board", android.content.Context.MODE_PRIVATE) }
+    var tabsTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(boardPrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == com.kingzcheung.xime.clipboard.CLIPBOARD_TABS_ORDER_KEY ||
+                key == com.kingzcheung.xime.clipboard.CLIPBOARD_HIDDEN_TABS_KEY ||
+                key == null
+            ) {
+                tabsTick++
+            }
+        }
+        boardPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { boardPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val tabs = remember(boardPrefs, tabsTick) { clipboardTabs(boardPrefs) }
+    var chosenClipboardTab by remember(initialImages, tabs) { mutableStateOf<ClipboardTab>(
         tabs.firstOrNull { it.key == initialTabKey }
-            ?: ClipboardTab.Category(if (initialImages) ClipboardFilter.IMAGE else ClipboardFilter.ALL)) }
-    var chosenFavoritesTab by remember(favoritesInitialTabKey) { mutableStateOf<ClipboardTab>(
+            ?: tabs.resolve(ClipboardTab.Category(if (initialImages) ClipboardFilter.IMAGE else ClipboardFilter.ALL))) }
+    var chosenFavoritesTab by remember(favoritesInitialTabKey, tabs) { mutableStateOf<ClipboardTab>(
         tabs.firstOrNull { it.key == favoritesInitialTabKey }
-            ?: ClipboardTab.Category(ClipboardFilter.ALL)) }
+            ?: tabs.resolve(ClipboardTab.Category(ClipboardFilter.ALL))) }
     val tab = tabs.resolve(if (favoritesMode) chosenFavoritesTab else chosenClipboardTab)
     var menu by remember { mutableStateOf(false) }
     var moreAnchor by remember { mutableStateOf(ClipboardMenuAnchor()) }

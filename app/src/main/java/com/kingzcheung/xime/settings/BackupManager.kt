@@ -92,6 +92,7 @@ object BackupManager {
             "image_cache_mb", "close_after_paste", "show_in_candidate_bar", "keep_bar_on_delete",
             "card_text_percent", "paste_to_top",
             "favorites_last_tab", "split_links_in_candidate_bar", "favorite_trigger_capsule", "split_words_hint_shown_count",
+            "clipboard_tabs_order", "clipboard_hidden_tabs",
         ),
         "clipboard_images" to setOf("recent_photos", "recent_photos_all"),
         "model_auto_update" to setOf("enabled"),

@@ -11,13 +11,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.twotone.ContentPaste
 import androidx.compose.material.icons.twotone.Folder
 import androidx.compose.material.icons.twotone.Link
 import androidx.compose.material.icons.twotone.PhotoLibrary
 import androidx.compose.material.icons.twotone.Sync
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -25,14 +31,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.kingzcheung.xime.clipboard.ClipboardFilter
 import com.kingzcheung.xime.clipboard.ClipboardImages
 import com.kingzcheung.xime.clipboard.ImageAccessActivity
+import com.kingzcheung.xime.clipboard.readClipboardTabOrder
+import com.kingzcheung.xime.clipboard.readHiddenClipboardTabs
+import com.kingzcheung.xime.clipboard.writeClipboardTabOrder
+import com.kingzcheung.xime.clipboard.writeHiddenClipboardTabs
 import com.kingzcheung.xime.settings.PerformanceCosts
 import com.kingzcheung.xime.clipboard.CLIPBOARD_IMAGE_HEIGHT_KEY
 import com.kingzcheung.xime.clipboard.CLIPBOARD_SHOW_IN_BAR_KEY
@@ -77,6 +90,7 @@ fun ClipboardPanelSettingsContent(onBack: () -> Unit, onNavigateToSync: () -> Un
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             ClipboardPanelDisplaySettings()
+            ClipboardTabOrderSettings()
             ClipboardPasteSettings()
             ClipboardHistoryLimitsSetting()
             // 下面几项原来在「剪贴板与同步」页，原样挪来。
@@ -217,6 +231,106 @@ private fun ClipboardPanelDisplaySettings() {
             lockMessage = if (screenshotsOn) null else "先打开「最近截图」",
         )
     })
+}
+
+@Composable
+private fun ClipboardTabOrderSettings() {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE) }
+    var order by remember { mutableStateOf(readClipboardTabOrder(prefs)) }
+    var hidden by remember { mutableStateOf(readHiddenClipboardTabs(prefs)) }
+    val customized = order != ClipboardFilter.entries || hidden.isNotEmpty()
+
+    fun move(index: Int, delta: Int) {
+        val target = index + delta
+        if (target !in order.indices) return
+        val next = order.toMutableList().apply {
+            val item = removeAt(index)
+            add(target, item)
+        }
+        order = next
+        writeClipboardTabOrder(prefs, next)
+    }
+
+    SettingsSection(title = "标签显示与顺序", searchKey = "标签显示与顺序") {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "剪贴板与常用语共用此分类栏；「全部」固定显示",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (customized) {
+                    TextButton(onClick = {
+                        order = ClipboardFilter.entries
+                        hidden = emptySet()
+                        writeClipboardTabOrder(prefs, order)
+                        writeHiddenClipboardTabs(prefs, hidden)
+                    }) { Text("恢复默认") }
+                }
+            }
+            order.forEachIndexed { idx, filter ->
+                val isAll = filter == ClipboardFilter.ALL
+                val visible = isAll || filter !in hidden
+                if (idx > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = filter.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = if (visible) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        enabled = idx > 0,
+                        onClick = { move(idx, -1) },
+                        modifier = Modifier.testTag("clipboard-tab-up:${filter.name}"),
+                    ) {
+                        Icon(Icons.Default.ArrowUpward, contentDescription = "上移${filter.label}")
+                    }
+                    IconButton(
+                        enabled = idx < order.lastIndex,
+                        onClick = { move(idx, 1) },
+                        modifier = Modifier.testTag("clipboard-tab-down:${filter.name}"),
+                    ) {
+                        Icon(Icons.Default.ArrowDownward, contentDescription = "下移${filter.label}")
+                    }
+                    if (isAll) {
+                        Text(
+                            "常驻",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    } else {
+                        Switch(
+                            checked = visible,
+                            colors = settingsSwitchColors(),
+                            modifier = Modifier.testTag("clipboard-tab-toggle:${filter.name}"),
+                            onCheckedChange = { on ->
+                                val next = if (on) hidden - filter else hidden + filter
+                                hidden = next
+                                writeHiddenClipboardTabs(prefs, next)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
