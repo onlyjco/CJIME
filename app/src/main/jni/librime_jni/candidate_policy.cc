@@ -1279,7 +1279,10 @@ class PolicyTranslation : public Translation {
     if (hide_all) return english_table || name == "cyime_mixed";
     if (p->type() == "user_phrase" || p->entry().commit_count > 0) return false;
     const double* weight = EnglishWeight(text);
-    return weight && *weight < english_common;
+    // Unlisted dictionary completions (e.g. nanometer when nano is filtered below common)
+    // must not slip through in "common English only" mode and outrank ordinary candidates.
+    if (!weight) return p->type() == "completion" && HanCharacters(text).empty();
+    return *weight < english_common;
   }
   static bool HasLatin(const std::string& text) {
     return std::any_of(text.begin(), text.end(), [](unsigned char ch) { return ch < 0x80 && std::isalpha(ch); });
