@@ -483,6 +483,11 @@ object WindowsDevices {
         _pushStates.value = pushStateMap.toMap()
         updatePolling()
         if (known == null) introducePeerAsync(peer)
+        if (keyboardShown || settingsUsers > 0) {
+            catchUpDue = false
+            startMonitor()
+            reconnect.trySend(Unit)
+        }
         return true
     }
 
