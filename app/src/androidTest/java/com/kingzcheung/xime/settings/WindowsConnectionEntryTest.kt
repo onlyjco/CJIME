@@ -32,9 +32,21 @@ class WindowsConnectionEntryTest {
                     Surface(Modifier.size(400.dp, 720.dp).testTag("connection-page")) {
                         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
                             WindowsDevicesPanelContent(
-                                listOf("正在寻找附近电脑", "我的电脑 暂未连通", "已连接 我的电脑")[stage],
-                                if (stage == 0) null else peer, emptyList(), true, null, null,
-                                { scans++ }, {}, {}, {}, {}, {})
+                                status = listOf("正在寻找附近电脑", "我的电脑 暂未连通", "已连接 我的电脑")[stage],
+                                paired = if (stage == 0) null else peer,
+                                devices = emptyList(),
+                                enabled = true,
+                                confirmation = null,
+                                error = null,
+                                onScan = { scans++ },
+                                onRetry = {},
+                                onConnect = {},
+                                onForgetRow = {},
+                                onEnabled = {},
+                                onHostEnabled = {},
+                                onShowCode = {},
+                                onConfirm = {},
+                            )
                         }
                     }
                 }
@@ -56,8 +68,23 @@ class WindowsConnectionEntryTest {
             MaterialTheme {
                 Surface(Modifier.width(360.dp).testTag("pairing-confirmation-page")) {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                        WindowsDevicesPanelContent("等待核对", null, emptyList(), false, pending, null,
-                            {}, {}, {}, {}, {}, { confirmedId = it }, { cancelled = true; pending = null })
+                        WindowsDevicesPanelContent(
+                            status = "等待核对",
+                            paired = null,
+                            devices = emptyList(),
+                            enabled = false,
+                            confirmation = pending,
+                            error = null,
+                            onScan = {},
+                            onRetry = {},
+                            onConnect = {},
+                            onForgetRow = {},
+                            onEnabled = {},
+                            onHostEnabled = {},
+                            onShowCode = {},
+                            onConfirm = { confirmedId = it },
+                            onCancel = { cancelled = true; pending = null },
+                        )
                     }
                 }
             }
@@ -81,28 +108,51 @@ class WindowsConnectionEntryTest {
         val home = WindowsPeer("home", "家里电脑", "https://192.168.0.20:18740", "a".repeat(64))
         val office = WindowsPeer("office", "公司电脑", "https://10.0.0.5:18740", "b".repeat(64))
         val tablet = WindowsPeer("tablet", "我的平板", "https://192.168.2.120:18741", "c".repeat(64))
-        var used: WindowsPeer? = null
+        val rows = com.kingzcheung.xime.clipboard.sync.mergeLanSyncPeerRows(
+            saved = listOf(home, office, tablet),
+            hosted = emptyList(),
+            reachable = mapOf("home" to true, "office" to false),
+            pushReady = mapOf("home" to true),
+            lastErrors = emptyMap(),
+            syncEvents = emptyMap(),
+            syncEnabled = true,
+        )
         var forgotten: WindowsPeer? = null
         rule.setContent {
             MaterialTheme {
                 Surface(Modifier.width(400.dp).testTag("saved-devices-page")) {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                        WindowsDevicesPanelContent("已连接 家里电脑", home, emptyList(), true, null, null,
-                            {}, {}, {}, { forgotten = it }, {}, {},
-                            saved = listOf(home, office, tablet), reachable = mapOf("home" to true, "office" to false),
-                            onUse = { used = it })
+                        WindowsDevicesPanelContent(
+                            status = "已连接 家里电脑",
+                            paired = home,
+                            devices = emptyList(),
+                            enabled = true,
+                            confirmation = null,
+                            error = null,
+                            onScan = {},
+                            onRetry = {},
+                            onConnect = {},
+                            onForgetRow = { forgotten = it.savedPeer },
+                            onEnabled = {},
+                            onHostEnabled = {},
+                            onShowCode = {},
+                            onConfirm = {},
+                            saved = listOf(home, office, tablet),
+                            mergedRows = rows,
+                            listeningPort = 18741,
+                            hostEnabled = true,
+                        )
                     }
                 }
             }
         }
-        rule.onNodeWithText("扫码添加另一台设备").assertIsDisplayed()
-        rule.onNodeWithText("正在同步").assertIsDisplayed()
-        rule.onNodeWithText("不在当前网络").assertIsDisplayed()
-        listOf("home", "office", "tablet").forEach { rule.onNodeWithTag("windows-saved:$it").assertExists() }
+        rule.onNodeWithText("扫码添加").assertIsDisplayed()
+        rule.onNodeWithText("在线 1/3 台").assertIsDisplayed()
+        rule.onNodeWithText("本机接收正常 (18741)").assertIsDisplayed()
+        rule.onNodeWithText("离线 | 本机推送 | 不在当前 Wi-Fi").assertIsDisplayed()
+        listOf("home", "office", "tablet").forEach { rule.onNodeWithTag("windows-saved:saved:$it").assertExists() }
         saveUiEvidence("windows-saved-devices", rule.onNodeWithTag("saved-devices-page"))
-        rule.onAllNodesWithText("改用")[0].performClick()
-        rule.runOnIdle { assertEquals("office", used?.id) }
-        rule.onAllNodesWithText("取消配对")[2].performClick()
+        rule.onAllNodesWithText("取消")[2].performClick()
         rule.runOnIdle { assertEquals("tablet", forgotten?.id) }
     }
 }

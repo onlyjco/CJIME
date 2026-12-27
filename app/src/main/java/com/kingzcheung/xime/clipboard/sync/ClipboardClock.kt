@@ -22,8 +22,10 @@ object ClipboardClock {
      */
     @Synchronized fun noteLocal(hash: String, copiedAt: Long): Long {
         current?.takeIf { it.hash == hash }?.let { return it.stamp }
-        val stamp = if (copiedAt > 0) copiedAt else System.currentTimeMillis()
-        last = maxOf(last, stamp)
+        val base = if (copiedAt > 0) copiedAt else System.currentTimeMillis()
+        // 避免本机时钟慢于已收到的其他设备时，新复制的文字被判成旧条目而静默丢弃。
+        val stamp = maxOf(base, last + 1)
+        last = stamp
         current = Entry(hash, stamp, false)
         return stamp
     }
@@ -51,5 +53,10 @@ object ClipboardClock {
         last = maxOf(last, order)
         current = Entry(hash, order, true)
         return true
+    }
+
+    @Synchronized internal fun resetForTest() {
+        current = null
+        last = 0L
     }
 }

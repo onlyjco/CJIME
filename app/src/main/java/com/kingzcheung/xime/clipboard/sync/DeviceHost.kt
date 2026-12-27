@@ -84,6 +84,8 @@ object DeviceHost {
     val devices = _devices.asStateFlow()
     private val _status = MutableStateFlow("")
     val status = _status.asStateFlow()
+    private val _listeningPort = MutableStateFlow<Int?>(null)
+    val listeningPort = _listeningPort.asStateFlow()
     /** The QR text of the pairing window that is currently open, or null. */
     private val _offer = MutableStateFlow<String?>(null)
     val offer = _offer.asStateFlow()
@@ -231,6 +233,7 @@ object DeviceHost {
             try { socket.bind(InetSocketAddress(port), 8) } catch (_: Exception) { socket.bind(InetSocketAddress(0), 8) }
             if (socket.localPort != port) prefs.edit().putInt("port", socket.localPort).apply()
             server = socket
+            _listeningPort.value = socket.localPort
             acceptor = scope.launch { accept(socket) }
             FileLogger.w(TAG, "listening on port ${socket.localPort}")
             if (_enabled.value) {
@@ -256,6 +259,7 @@ object DeviceHost {
     private fun closeServer() {
         acceptor?.cancel(); acceptor = null
         runCatching { server?.close() }; server = null
+        _listeningPort.value = null
         unregister()
     }
 
@@ -512,8 +516,10 @@ object DeviceHost {
                 val stamp = WindowsPairingProtocol.stamp(payload)
                 // 只收比手头新的；旧的不写，照样回“收到了”，对方也就不再重试。
                 runBlocking(Dispatchers.Main) {
-                    if (ClipboardClock.accept(incoming.hash, stamp))
+                    if (ClipboardClock.accept(incoming.hash, stamp)) {
                         ClipboardManager.getInstance(context).copyReceivedToSystemClipboard(incoming.text)
+                        WindowsDevices.recordIncomingFromHost(device.clientId, device.deviceId, device.name)
+                    }
                 }
                 Response(200, json(incoming, ClipboardClock.stampOf(incoming.hash) ?: stamp), incoming.hash)
             }

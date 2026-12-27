@@ -49,13 +49,25 @@ object WindowsDevices {
     /** Saved device id → whether its last connection check succeeded. */
     private val _reachable = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val reachable = _reachable.asStateFlow()
+    private val _pushReadyState = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val pushReadyState = _pushReadyState.asStateFlow()
+    private val _lastErrorsState = MutableStateFlow<Map<String, String>>(emptyMap())
+    val lastErrorsState = _lastErrorsState.asStateFlow()
+    private val _peerSyncEvents = MutableStateFlow<Map<String, PeerSyncEvent>>(emptyMap())
+    val peerSyncEvents = _peerSyncEvents.asStateFlow()
+    private val _lastSyncEvent = MutableStateFlow<PeerSyncEvent?>(null)
+    val lastSyncEvent = _lastSyncEvent.asStateFlow()
     private val nearbyPairing = WindowsNearbyPairing(scope,
         makeRequest = { proof -> request(UUID.randomUUID().toString(), proof) },
         exchange = { peer, body -> withContext(Dispatchers.IO) { WindowsSecureTransport.request(peer, "/api/pair/nearby", body) } },
         commit = ::commitPairing, status = { _status.value = it }, now = SystemClock::elapsedRealtime)
     val confirmation = nearbyPairing.confirmation
-    val transport = WindowsSecureTransport({ _paired.value }, { _saved.value },
-        onUnreachable = { scope.launch { discoverBriefly() } })
+    val transport = WindowsSecureTransport(
+        peer = { _paired.value },
+        others = { _saved.value },
+        onUnreachable = { scope.launch { discoverBriefly() } },
+        onSyncEvent = { peer, incoming -> recordSyncEvent(peer, incoming) },
+    )
     /** Saved device id → whether it pushes to this device (false = an older one that must be polled). */
     private val pushReady = mutableMapOf<String, Boolean>()
     private val _needsPolling = MutableStateFlow(false)
@@ -275,13 +287,15 @@ object WindowsDevices {
                         failures = if (failure == null) 0 else failures + 1
                         activeFailures = failures
                         _reachable.value = _reachable.value + (peer.id to (failure == null))
+                        _lastErrorsState.value = if (failure == null) _lastErrorsState.value - peer.id
+                            else _lastErrorsState.value + (peer.id to failure)
                         if (failure == null) discoveryFailures = 0
                         _status.value = if (failure == null) "已连接 ${peer.name}" + when {
-                            !transport.sendAllowed && !transport.receiveAllowed -> " · 电脑已暂停同步"
-                            !transport.sendAllowed -> " · 电脑仅允许电脑 → 手机"
-                            !transport.receiveAllowed -> " · 电脑仅允许手机 → 电脑"
-                            else -> " · 电脑允许双向同步"
-                        } else "${peer.name} 暂未连通 · $failure"
+                            !transport.sendAllowed && !transport.receiveAllowed -> " | 电脑已暂停同步"
+                            !transport.sendAllowed -> " | 电脑仅允许电脑 -> 手机"
+                            !transport.receiveAllowed -> " | 电脑仅允许手机 -> 电脑"
+                            else -> " | 电脑允许双向同步"
+                        } else "${peer.name} 暂未连通 | $failure"
                         if (failure == null) runCatching { markConnected(peer) }.onFailure {
                             _status.value = "已连接 ${peer.name}，新地址保存失败；稍后自动重试"
                         }
@@ -309,6 +323,12 @@ object WindowsDevices {
         val results = coroutineScope { others.map { peer -> async { peer to transport.status(peer) } }.awaitAll() }
         for ((peer, status) in results) {
             _reachable.value = _reachable.value + (peer.id to (status != null))
+            _lastErrorsState.value = if (status != null) {
+                transport.clearError(peer.id)
+                _lastErrorsState.value - peer.id
+            } else {
+                _lastErrorsState.value + (peer.id to (transport.lastError(peer.id) ?: "不在当前 Wi-Fi"))
+            }
             if (status != null) evaluate(peer, status)
         }
         runCatching { persist(_saved.value) } // Keep addresses found by discovery.
@@ -319,7 +339,46 @@ object WindowsDevices {
         if (status == null) return
         val ready = status.optBoolean("push") && registerIfNeeded(peer, status) && !status.optBoolean("push_failed")
         pushReady[peer.id] = ready
+        _pushReadyState.value = pushReady.toMap()
         updatePolling()
+    }
+
+    internal fun recordSyncEvent(peer: WindowsPeer, incoming: Boolean) {
+        val event = PeerSyncEvent(peer.name, incoming, System.currentTimeMillis())
+        _peerSyncEvents.value = _peerSyncEvents.value + (peer.id to event)
+        _lastSyncEvent.value = event
+        _lastErrorsState.value = _lastErrorsState.value - peer.id
+        _reachable.value = _reachable.value + (peer.id to true)
+    }
+
+    internal fun recordIncomingFromHost(clientId: String, deviceId: String, name: String) {
+        val matched = _saved.value.firstOrNull {
+            it.id == clientId || (it.clientId.isNotEmpty() && it.clientId == clientId) || it.id == deviceId
+        }
+        val key = matched?.id ?: clientId.ifEmpty { deviceId }
+        val event = PeerSyncEvent(matched?.name ?: name, true, System.currentTimeMillis())
+        _peerSyncEvents.value = _peerSyncEvents.value + (key to event)
+        _lastSyncEvent.value = event
+        if (matched != null) {
+            _lastErrorsState.value = _lastErrorsState.value - matched.id
+            _reachable.value = _reachable.value + (matched.id to true)
+        }
+    }
+
+    /** 复用既有 `/api/grant` + `/api/introduce` 协议，让新入组设备与当前已信任设备双向互认（跳过离线或不支持的旧端）。 */
+    private fun introducePeerAsync(newPeer: WindowsPeer) {
+        val others = _saved.value.filter { it.id != newPeer.id && it.token.isNotBlank() }
+        if (others.isEmpty() || newPeer.token.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            var introducedCount = 0
+            for (other in others) {
+                val ok = introducePair(transport, newPeer, other)
+                if (ok) introducedCount++
+            }
+            if (introducedCount > 0) {
+                com.kingzcheung.xime.util.FileLogger.i("WindowsDevices", "introduced ${newPeer.name} to $introducedCount peers")
+            }
+        }
     }
 
     private fun updatePolling() {
@@ -355,7 +414,9 @@ object WindowsDevices {
         _saved.value = updated
         if (_paired.value == null || _paired.value?.id == peer.id) _paired.value = updated.first { it.id == peer.id }
         pushReady.remove(peer.id)
+        _pushReadyState.value = pushReady.toMap()
         updatePolling()
+        if (known == null) introducePeerAsync(peer)
         return true
     }
 
@@ -506,6 +567,7 @@ object WindowsDevices {
         SettingsPreferences.setClipboardSyncEnabled(context, true)
         _status.value = "已配对 ${peer.name}，正在检查连接…"
         reconnect.trySend(Unit)
+        if (others.isNotEmpty()) introducePeerAsync(peer)
     }
     private fun persist(list: List<WindowsPeer>) {
         if (persisted == list) return
@@ -553,7 +615,11 @@ object WindowsDevices {
         persist(remaining)
         _saved.value = remaining
         _reachable.value = _reachable.value - peer.id
-        pushReady.remove(peer.id); updatePolling()
+        _lastErrorsState.value = _lastErrorsState.value - peer.id
+        _peerSyncEvents.value = _peerSyncEvents.value - peer.id
+        pushReady.remove(peer.id)
+        _pushReadyState.value = pushReady.toMap()
+        updatePolling()
         if (_paired.value?.id == peer.id) { _paired.value = remaining.first(); activeFailures = 0; reconnect.trySend(Unit) }
         _status.value = "已取消 ${peer.name}，请在对方设备列表移除此手机以撤销授权"
     }
@@ -566,9 +632,31 @@ object WindowsDevices {
         _saved.value.forEach(::revokeGrants)
         SettingsPreferences.setClipboardSyncEnabled(context, false)
         stop(); _paired.value = null; _saved.value = emptyList(); _reachable.value = emptyMap(); persisted = null
-        pushReady.clear(); updatePolling()
+        _lastErrorsState.value = emptyMap()
+        _peerSyncEvents.value = emptyMap()
+        _lastSyncEvent.value = null
+        pushReady.clear()
+        _pushReadyState.value = emptyMap()
+        updatePolling()
         prefs.edit().remove("peer").remove("peers").apply()
         _status.value = "已断开，请在对方设备列表移除此手机以撤销授权"
         if (settingsUsers > 0) start()
     }
+}
+
+/** 双向介绍两台均已信任的设备（任一方向失败仅跳过该方向，不影响主配对与已连通设备）。 */
+internal suspend fun introducePair(
+    transport: WindowsSecureTransport,
+    first: WindowsPeer,
+    second: WindowsPeer,
+): Boolean {
+    if (first.id == second.id) return false
+    var anyOk = false
+    transport.grant(second, first.id, first.name)?.let { token ->
+        if (transport.introduce(first, second, token)) anyOk = true
+    }
+    transport.grant(first, second.id, second.name)?.let { token ->
+        if (transport.introduce(second, first, token)) anyOk = true
+    }
+    return anyOk
 }

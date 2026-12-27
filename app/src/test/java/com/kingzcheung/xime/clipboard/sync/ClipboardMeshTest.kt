@@ -4,6 +4,7 @@ import com.kingzcheung.xime.plugin.core.api.ClipboardProfile
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -11,6 +12,9 @@ import java.util.concurrent.TimeUnit
 
 /** Three devices pushing to each other (用户 11-02 选的做法 A). */
 class ClipboardMeshTest {
+    @Before fun resetClock() {
+        ClipboardClock.resetForTest()
+    }
     private val computer = WindowsPeer("computer", "电脑", "https://127.0.0.1:18740", "a".repeat(64), "b".repeat(43))
     private val tablet = WindowsPeer("tablet", "平板", "https://127.0.0.2:18741", "c".repeat(64), "d".repeat(43))
     private fun json(text: String, stamp: Long?): JSONObject {

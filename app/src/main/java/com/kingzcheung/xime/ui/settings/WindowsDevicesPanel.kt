@@ -1,20 +1,30 @@
 package com.kingzcheung.xime.ui.settings
 
 import android.content.SharedPreferences
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.*
 import com.kingzcheung.xime.ui.i18n.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.kingzcheung.xime.clipboard.sync.DeviceHost
+import com.kingzcheung.xime.clipboard.sync.HostedDevice
+import com.kingzcheung.xime.clipboard.sync.LanSyncPeerRow
+import com.kingzcheung.xime.clipboard.sync.PeerSyncEvent
 import com.kingzcheung.xime.clipboard.sync.WindowsDevices
-import com.kingzcheung.xime.clipboard.sync.WindowsPeer
 import com.kingzcheung.xime.clipboard.sync.WindowsPairingConfirmation
+import com.kingzcheung.xime.clipboard.sync.WindowsPeer
+import com.kingzcheung.xime.clipboard.sync.formatSyncTime
+import com.kingzcheung.xime.clipboard.sync.mergeLanSyncPeerRows
 import com.kingzcheung.xime.settings.SettingsPreferences
 
 @Composable
@@ -25,7 +35,16 @@ fun WindowsDevicesPanel() {
     val paired by WindowsDevices.paired.collectAsState()
     val saved by WindowsDevices.saved.collectAsState()
     val reachable by WindowsDevices.reachable.collectAsState()
+    val pushReady by WindowsDevices.pushReadyState.collectAsState()
+    val lastErrors by WindowsDevices.lastErrorsState.collectAsState()
+    val syncEvents by WindowsDevices.peerSyncEvents.collectAsState()
+    val lastSyncEvent by WindowsDevices.lastSyncEvent.collectAsState()
     val confirmation by WindowsDevices.confirmation.collectAsState()
+    val hostEnabled by DeviceHost.enabled.collectAsState()
+    val hostDevices by DeviceHost.devices.collectAsState()
+    val hostOffer by DeviceHost.offer.collectAsState()
+    val hostStatus by DeviceHost.status.collectAsState()
+    val listeningPort by DeviceHost.listeningPort.collectAsState()
     var scanning by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     fun isEnabled() = SettingsPreferences.isClipboardSyncEnabled(context) &&
@@ -37,7 +56,11 @@ fun WindowsDevicesPanel() {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> enabled = isEnabled() }
         prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener); WindowsDevices.leaveSettings() }
+        onDispose {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+            DeviceHost.closeOffer()
+            WindowsDevices.leaveSettings()
+        }
     }
     if (scanning) WindowsPairingScanner(onDismiss = { scanning = false }) { code ->
         scanning = false; error = null
@@ -45,109 +68,255 @@ fun WindowsDevicesPanel() {
         if (code.startsWith("cyime://relay?")) com.kingzcheung.xime.clipboard.sync.ClipboardRelayChannel.scannedCode.value = code
         else WindowsDevices.pairQr(code)
     }
-    WindowsDevicesPanelContent(status, paired, devices, enabled, confirmation, error,
+    val mergedRows = remember(saved, hostDevices, reachable, pushReady, lastErrors, syncEvents, enabled) {
+        mergeLanSyncPeerRows(
+            saved = saved,
+            hosted = hostDevices,
+            reachable = reachable,
+            pushReady = pushReady,
+            lastErrors = lastErrors,
+            syncEvents = syncEvents,
+            syncEnabled = enabled,
+        )
+    }
+    WindowsDevicesPanelContent(
+        status = status,
+        paired = paired,
+        devices = devices,
+        enabled = enabled,
+        confirmation = confirmation,
+        error = error,
+        saved = saved,
+        mergedRows = mergedRows,
+        listeningPort = listeningPort,
+        lastSyncEvent = lastSyncEvent,
+        hostEnabled = hostEnabled,
+        hostStatus = hostStatus,
         onScan = { WindowsDevices.cancelPairing(); error = null; scanning = true },
         onRetry = { error = null; WindowsDevices.retryDiscovery() },
-        onConnect = { error = null; WindowsDevices.requestNearby(it) }, onForget = { WindowsDevices.forget(it) },
+        onConnect = { error = null; WindowsDevices.requestNearby(it) },
+        onForgetRow = { row ->
+            error = null
+            if (row.savedPeer != null) WindowsDevices.forget(row.savedPeer)
+            else if (row.hostedDevice != null) DeviceHost.remove(row.hostedDevice)
+        },
         onEnabled = {
             if (it) SettingsPreferences.setClipboardSyncPluginId(context, WindowsDevices.ID)
             SettingsPreferences.setClipboardSyncEnabled(context, it)
             enabled = it
-        }, onConfirm = { requestId ->
+        },
+        onHostEnabled = { DeviceHost.setEnabled(it) },
+        onShowCode = {
+            error = null
+            DeviceHost.openOffer()
+        },
+        onConfirm = { requestId ->
             error = null
             runCatching { WindowsDevices.confirmConnection(requestId) }
                 .onFailure { error = it.message ?: "连接保存失败，请重试" }
-        }, onCancel = { error = null; WindowsDevices.cancelPairing() },
-        saved = saved, reachable = reachable, onUse = { error = null; WindowsDevices.use(it) })
-    DeviceHostPanel()
+        },
+        onCancel = { error = null; WindowsDevices.cancelPairing() },
+    )
+    if (hostOffer != null) {
+        DeviceHostQrDialog(offer = hostOffer!!, name = DeviceHost.deviceName(), onCloseCode = DeviceHost::closeOffer)
+    }
 }
 
 /**
- * Keep status, saved devices and connection actions distinct; scanning is never gated by pairing
- * state. Several devices can be saved: scanning another adds it instead of replacing the first.
+ * 局域网剪贴板同步面板：合并原本分散的「连接状态 / 我的设备 / 添加设备 / 允许其他设备连接本机」为两张清晰卡片，
+ * 按稳定 ID 去重展示真实双向状态、本机接收端口与最近一次同步回执，不改动既有配对与搜索锚点。
  */
 @Composable
 internal fun WindowsDevicesPanelContent(
-    status: String, paired: WindowsPeer?, devices: List<WindowsPeer>, enabled: Boolean, confirmation: WindowsPairingConfirmation?, error: String?,
-    onScan: () -> Unit, onRetry: () -> Unit, onConnect: (WindowsPeer) -> Unit,
-    onForget: (WindowsPeer) -> Unit, onEnabled: (Boolean) -> Unit, onConfirm: (Long) -> Unit, onCancel: () -> Unit = {},
-    saved: List<WindowsPeer> = listOfNotNull(paired), reachable: Map<String, Boolean> = emptyMap(),
-    onUse: (WindowsPeer) -> Unit = {},
+    status: String,
+    paired: WindowsPeer?,
+    devices: List<WindowsPeer>,
+    enabled: Boolean,
+    confirmation: WindowsPairingConfirmation?,
+    error: String?,
+    onScan: () -> Unit,
+    onRetry: () -> Unit,
+    onConnect: (WindowsPeer) -> Unit,
+    onForgetRow: (LanSyncPeerRow) -> Unit,
+    onEnabled: (Boolean) -> Unit,
+    onHostEnabled: (Boolean) -> Unit,
+    onShowCode: () -> Unit,
+    onConfirm: (Long) -> Unit,
+    onCancel: () -> Unit = {},
+    saved: List<WindowsPeer> = listOfNotNull(paired),
+    mergedRows: List<LanSyncPeerRow> = emptyList(),
+    listeningPort: Int? = null,
+    lastSyncEvent: PeerSyncEvent? = null,
+    hostEnabled: Boolean = false,
+    hostStatus: String = "",
 ) {
+    val onlineCount = saved.count { peer -> mergedRows.any { it.savedPeer?.id == peer.id && it.online == true } }
+    val summaryDotColor = when {
+        !enabled -> MaterialTheme.colorScheme.outline
+        onlineCount > 0 -> MaterialTheme.colorScheme.primary
+        saved.isEmpty() -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.error
+    }
+    val summaryText = when {
+        saved.isEmpty() && mergedRows.isEmpty() -> "尚未配对设备"
+        !enabled -> "同步已暂停 | 已记住 ${mergedRows.size} 台设备"
+        saved.isEmpty() -> "已有 ${mergedRows.size} 台设备连入"
+        else -> "在线 $onlineCount/${saved.size} 台"
+    }
+    val listenText = if (listeningPort != null) "本机接收正常 ($listeningPort)" else "本机接收未启动"
+
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-    SettingsSection(title = "连接状态", content = {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(status, style = MaterialTheme.typography.titleMedium)
-            Text(if (paired == null) "自动查找同一 Wi-Fi 下的电脑，首次连接要核对连接码。"
-                else if (!enabled) "已记住 ${saved.size} 台设备；本机同步已暂停，可在下方开启。"
-                else if (saved.size > 1) "已记住 ${saved.size} 台设备，自动连接当前网络里能连上的那台。"
-                else "已记住 ${paired.name}，设备可用时自动重连。", style = MaterialTheme.typography.bodyMedium)
-            confirmation?.let { pending ->
-                Text("${pending.computerName} · 连接码", style = MaterialTheme.typography.bodyMedium)
-                Text(pending.code, style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.testTag("windows-pairing-code"))
-                Text("和电脑上显示的连接码一致再确认。",
-                    style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (pending.ready) Button(onClick = { onConfirm(pending.requestId) },
-                        modifier = Modifier.weight(1f).testTag("windows-confirm-pairing")) { Text("我已核对，连接并同步") }
-                    TextButton(onClick = onCancel, modifier = Modifier.testTag("windows-cancel-pairing")) { Text("取消") }
-                }
-            }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        }
-    })
-    if (paired != null) SettingsSection(title = "我的设备", content = {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            saved.forEach { peer ->
-                val active = peer.id == paired.id
-                Row(Modifier.fillMaxWidth().testTag("windows-saved:${peer.id}"),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text(peer.name, style = MaterialTheme.typography.titleMedium)
-                        Text(when {
-                            active && reachable[peer.id] == true -> "正在同步"
-                            active -> "当前选用 · 暂未连通"
-                            reachable[peer.id] == true -> "可连接"
-                            reachable[peer.id] == false -> "不在当前网络"
-                            else -> "已记住"
-                        }, style = MaterialTheme.typography.bodySmall,
-                            color = if (active && reachable[peer.id] == true) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant)
+        SettingsSection(title = "局域网同步", content = {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .settingsSearchAnchor("连接状态", bleed = 16.dp, bleedVertical = 6.dp)
+                        .settingsSearchAnchor("同步剪贴板", bleed = 16.dp, bleedVertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(summaryDotColor))
+                            Text(summaryText, style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            if (enabled || saved.isEmpty()) listenText else "开启后自动向全部已配对设备双向直推文字",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    if (!active) TextButton(onClick = { onUse(peer) }) { Text("改用") }
-                    TextButton(onClick = { onForget(peer) }) { Text("取消配对") }
+                    Switch(checked = enabled, onCheckedChange = onEnabled, modifier = Modifier.testTag("lan-sync-switch"))
+                }
+                if (saved.isEmpty() && status.isNotBlank()) {
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                lastSyncEvent?.let { event ->
+                    val arrow = if (event.incoming) "收到 <-" else "已发 ->"
+                    Text(
+                        "最近同步：${formatSyncTime(event.timestampMs)} $arrow ${event.peerName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                confirmation?.let { pending ->
+                    HorizontalDivider()
+                    Text("${pending.computerName} 连接码", style = MaterialTheme.typography.bodyMedium)
+                    Text(pending.code, style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.testTag("windows-pairing-code"))
+                    Text("和电脑上显示的连接码一致再确认。", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (pending.ready) Button(onClick = { onConfirm(pending.requestId) },
+                            modifier = Modifier.weight(1f).testTag("windows-confirm-pairing")) { Text("我已核对，连接并同步") }
+                        TextButton(onClick = onCancel, modifier = Modifier.testTag("windows-cancel-pairing")) { Text("取消") }
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                if (saved.isNotEmpty() || mergedRows.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onRetry) { Text("重新检查") }
+                    }
                 }
             }
-            HorizontalDivider()
-            Row(Modifier.settingsSearchAnchor("同步剪贴板", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("同步剪贴板")
-                    Text("自动同步复制的文字；图片暂不支持跨设备同步。", style = MaterialTheme.typography.bodySmall)
+        })
+
+        SettingsSection(title = if (mergedRows.isEmpty()) "添加设备" else "已配对设备 (${mergedRows.size})", content = {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                mergedRows.forEachIndexed { index, row ->
+                    val dotColor = when {
+                        !enabled -> MaterialTheme.colorScheme.outline
+                        row.online == true -> MaterialTheme.colorScheme.primary
+                        row.online == false -> MaterialTheme.colorScheme.outlineVariant
+                        else -> MaterialTheme.colorScheme.outline
+                    }
+                    val subtitleParts = buildList {
+                        when (row.online) {
+                            true -> add("在线")
+                            false -> add("离线")
+                            null -> if (row.savedPeer != null) add("待检查")
+                        }
+                        add(row.direction)
+                        row.detail?.let { add(it) }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().testTag("windows-saved:${row.key}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                        Column(Modifier.weight(1f)) {
+                            Text(row.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                subtitleParts.joinToString(" | "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (enabled && row.online == true) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { onForgetRow(row) }) {
+                            Text(if (row.savedPeer != null) "取消" else "移除")
+                        }
+                    }
+                    if (index < mergedRows.lastIndex) HorizontalDivider()
                 }
-                Switch(checked = enabled, onCheckedChange = onEnabled)
+                if (mergedRows.isNotEmpty()) HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onScan,
+                        modifier = Modifier.weight(1f).testTag("windows-scan-connect"),
+                    ) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("扫码添加", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onShowCode,
+                        enabled = hostEnabled,
+                        modifier = Modifier.weight(1f).testTag("device-host-show-code"),
+                    ) {
+                        Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("本机二维码", maxLines = 1)
+                    }
+                }
+                val unpaired = devices.filterNot { peer -> saved.any { it.id == peer.id } }
+                if (unpaired.isNotEmpty()) {
+                    Text("附近发现", style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    unpaired.forEach { peer ->
+                        OutlinedButton(onClick = { onConnect(peer) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("连接 ${peer.name}")
+                        }
+                    }
+                }
+                HorizontalDivider()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .settingsSearchAnchor("让其他手机或平板连接本机", bleed = 16.dp, bleedVertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("允许其他手机/平板连接本机", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            if (hostEnabled) "开启后可点上方「本机二维码」供其他设备扫码入组；新设备会自动介绍给同网在线设备"
+                            else "开启后同一 Wi-Fi 的手机或平板可扫码直接连入本机",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = hostEnabled, onCheckedChange = onHostEnabled, modifier = Modifier.testTag("device-host-switch"))
+                }
+                if (hostEnabled && hostStatus.contains("无法")) {
+                    Text(hostStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                if (mergedRows.isEmpty()) {
+                    TextButton(onClick = onRetry) { Text("重新查找附近电脑") }
+                }
             }
-            TextButton(onClick = onRetry) { Text("重新连接") }
-        }
-    })
-    SettingsSection(title = if (paired == null) "连接电脑" else "添加设备", content = {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onScan, modifier = Modifier.fillMaxWidth().testTag("windows-scan-connect")) {
-                Icon(Icons.Outlined.QrCodeScanner, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(if (paired == null) "扫码连接电脑" else "扫码添加另一台设备")
-            }
-            SettingsJumpText(if (paired == null) "连不上？在电脑上选“使用二维码连接”，再用这里扫码。"
-                else "扫码可以再添加一台设备；手机或平板的二维码在它的「让其他手机或平板连接本机」里。",
-                jumps = listOf("让其他手机或平板连接本机"),
-                style = MaterialTheme.typography.bodyMedium)
-            val unpaired = devices.filterNot { peer -> saved.any { it.id == peer.id } }
-            unpaired.forEach { peer ->
-                OutlinedButton(onClick = { onConnect(peer) }) { Text("连接 ${peer.name}") }
-            }
-            if (paired == null) TextButton(onClick = onRetry) { Text("重新查找附近电脑") }
-        }
-    })
+        })
     }
 }

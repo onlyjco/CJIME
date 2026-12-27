@@ -37,21 +37,29 @@ class WindowsSecureTransport internal constructor(
     private val peer: () -> WindowsPeer?,
     private val others: () -> List<WindowsPeer> = { emptyList() },
     private val onUnreachable: (WindowsPeer) -> Unit = {},
+    private val onSyncEvent: (WindowsPeer, Boolean) -> Unit = { _, _ -> },
 ) : ClipboardSyncPlugin {
     constructor(peer: () -> WindowsPeer?) : this(Companion::request, peer)
-    constructor(peer: () -> WindowsPeer?, others: () -> List<WindowsPeer>, onUnreachable: (WindowsPeer) -> Unit) :
-        this(Companion::request, peer, others, onUnreachable)
-    private class Remote(val profile: ClipboardProfile, val stamp: Long, val seen: () -> Unit)
+    constructor(
+        peer: () -> WindowsPeer?,
+        others: () -> List<WindowsPeer>,
+        onUnreachable: (WindowsPeer) -> Unit,
+        onSyncEvent: (WindowsPeer, Boolean) -> Unit = { _, _ -> },
+    ) : this(Companion::request, peer, others, onUnreachable, onSyncEvent)
+    private class Remote(val source: WindowsPeer, val profile: ClipboardProfile, val stamp: Long, val seen: () -> Unit)
     /** ETags of the other devices, by pairing. */
     private val etags = ConcurrentHashMap<String, String>()
     /** Other devices whose last push failed every retry; they catch up on their own when back. */
     private val pushFailed = ConcurrentHashMap.newKeySet<String>()
+    private val lastErrors = ConcurrentHashMap<String, String>()
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var fanOut: Job? = null
     private fun key(p: WindowsPeer) = p.id + p.fingerprint + p.token
     /** Last status reply of each device, by pairing: whether it pushes, and what it holds for this one. */
     private val statuses = ConcurrentHashMap<String, JSONObject>()
     fun lastStatus(p: WindowsPeer): JSONObject? = statuses[key(p)]
+    fun lastError(deviceId: String): String? = lastErrors[deviceId]
+    fun clearError(deviceId: String) { lastErrors.remove(deviceId) }
     /** Other saved devices exist, so a copy has somewhere to go even when [peer] does not take it. */
     val hasOthers: Boolean get() = peer()?.id.let { active -> others().any { it.id != active } }
     /** True when the latest copy did not reach [deviceId] (an older CyIME then keeps polling this one). */
@@ -166,6 +174,8 @@ class WindowsSecureTransport internal constructor(
         val newest = remotes.maxByOrNull { it.stamp } ?: return@coroutineScope null
         // Older than what this device holds, or the same text: leave the clipboard alone.
         if (!ClipboardClock.accept(newest.profile.hash, newest.stamp)) return@coroutineScope null
+        lastErrors.remove(newest.source.id)
+        onSyncEvent(newest.source, true)
         newest.profile
     }
 
@@ -182,7 +192,7 @@ class WindowsSecureTransport internal constructor(
         val body = requireNotNull(json)
         val profile = WindowsPairingProtocol.profile(body)
         // An older computer sends no number: what it hands out is its newest copy, as before.
-        return Remote(profile, WindowsPairingProtocol.stamp(body).takeIf { it > 0 } ?: ClipboardClock.now()) { acceptedHash = profile.hash }
+        return Remote(p, profile, WindowsPairingProtocol.stamp(body).takeIf { it > 0 } ?: ClipboardClock.now()) { acceptedHash = profile.hash }
     }
     override suspend fun acknowledgePull(hash: String) { acceptedHash = hash }
     override suspend fun push(profile: ClipboardProfile): Boolean {
@@ -208,6 +218,8 @@ class WindowsSecureTransport internal constructor(
         if (status != 200) throw TransferFailure(status)
         check(WindowsPairingProtocol.profile(requireNotNull(response)).hash == profile.hash) { "电脑未确认收到相同文字" }
         acceptedHash = profile.hash
+        lastErrors.remove(p.id)
+        onSyncEvent(p, false)
         return true
     }
     override suspend fun testConnection(): String? = try {
@@ -221,9 +233,14 @@ class WindowsSecureTransport internal constructor(
         }
         permissions(p, body)
         body?.let { statuses[key(p)] = it }
+        lastErrors.remove(p.id)
         null
     } catch (e: CancellationException) { throw e }
-    catch (e: Exception) { e.message ?: "无法连接电脑" }
+    catch (e: Exception) {
+        val msg = e.message ?: "无法连接电脑"
+        peer()?.id?.let { lastErrors[it] = msg }
+        msg
+    }
 
     /** Status of one of the other devices; null when it cannot be reached. */
     suspend fun status(p: WindowsPeer): JSONObject? = runCatching {
@@ -234,6 +251,25 @@ class WindowsSecureTransport internal constructor(
     /** Asks [p] to push to this device from now on (`POST /api/peer`). */
     suspend fun register(p: WindowsPeer, body: JSONObject): Boolean = runCatching {
         withContext(Dispatchers.IO) { exchange(p, "/api/peer", body, true, null) }.first == 200
+    }.getOrElse { if (it is CancellationException) throw it; false }
+
+    /** Requests a peer access token on [host] for [clientId] (`POST /api/grant`). */
+    suspend fun grant(host: WindowsPeer, clientId: String, name: String): String? = runCatching {
+        val body = JSONObject().put("v", 2).put("client_id", clientId).put("name", name)
+        val (code, json) = withContext(Dispatchers.IO) { exchange(host, "/api/grant", body, true, null) }
+        if (code != 200 || json?.optInt("v") != 2) return@runCatching null
+        json.optString("token").takeIf { it.matches(Regex("[A-Za-z0-9_-]{43}")) }
+    }.getOrElse { if (it is CancellationException) throw it; null }
+
+    /** Introduces [introduced] (with its token granted by [introduced]) to [recipient] (`POST /api/introduce`). */
+    suspend fun introduce(recipient: WindowsPeer, introduced: WindowsPeer, tokenForIntroduced: String): Boolean = runCatching {
+        val body = JSONObject().put("v", 2)
+            .put("id", introduced.id)
+            .put("name", introduced.name)
+            .put("origin", introduced.origin)
+            .put("fingerprint", introduced.fingerprint)
+            .put("token", tokenForIntroduced)
+        withContext(Dispatchers.IO) { exchange(recipient, "/api/introduce", body, true, null) }.first == 200
     }.getOrElse { if (it is CancellationException) throw it; false }
 
     /**
@@ -252,13 +288,27 @@ class WindowsSecureTransport internal constructor(
                     val status = runCatching { exchange(target, "/api/clipboard", json, true, null).first }
                         .getOrElse { if (it is CancellationException) throw it; -1 }
                     when (status) {
-                        200 -> { pushFailed.remove(target.id); etags[key(target)] = hash; return@launch }
+                        200 -> {
+                            pushFailed.remove(target.id)
+                            lastErrors.remove(target.id)
+                            etags[key(target)] = hash
+                            onSyncEvent(target, false)
+                            return@launch
+                        }
                         // Revoked, paused or refused: retrying would not help.
-                        400, 401, 403, 413, 415 -> return@launch
+                        400, 401, 403, 413, 415 -> {
+                            lastErrors[target.id] = when (status) {
+                                401 -> "已撤销配对"
+                                403 -> "对方已暂停接收"
+                                else -> "推送被拒（$status）"
+                            }
+                            return@launch
+                        }
                     }
                     if (wait == 0L) onUnreachable(target)
                 }
                 pushFailed.add(target.id)
+                lastErrors[target.id] = "推送超时"
             }
         }
     }
@@ -268,7 +318,7 @@ class WindowsSecureTransport internal constructor(
         val (status, json) = exchange(o, "/api/clipboard", null, true, etags[k])
         if (status != 200 || json == null) return null
         val profile = WindowsPairingProtocol.profile(json)
-        return Remote(profile, WindowsPairingProtocol.stamp(json).takeIf { it > 0 } ?: ClipboardClock.now()) { etags[k] = profile.hash }
+        return Remote(o, profile, WindowsPairingProtocol.stamp(json).takeIf { it > 0 } ?: ClipboardClock.now()) { etags[k] = profile.hash }
     }
 
 }

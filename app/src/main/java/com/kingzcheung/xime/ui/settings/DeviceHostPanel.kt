@@ -37,6 +37,32 @@ fun DeviceHostPanel() {
 }
 
 @Composable
+internal fun DeviceHostQrDialog(
+    offer: String,
+    name: String,
+    onCloseCode: () -> Unit,
+) {
+    var remaining by remember(offer) { mutableIntStateOf(120) }
+    LaunchedEffect(offer) {
+        while (remaining > 0) { delay(1000); remaining-- }
+        onCloseCode()
+    }
+    val bitmap = remember(offer) { qrBitmap(offer) }
+    AlertDialog(
+        onDismissRequest = onCloseCode,
+        confirmButton = { TextButton(onClick = onCloseCode) { Text("关闭") } },
+        title = { Text("扫码连接 $name") },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Image(bitmap, "连接二维码", Modifier.size(240.dp).background(Color.White).testTag("device-host-qr"),
+                    filterQuality = FilterQuality.None)
+                Text("$remaining 秒内有效，只能使用一次", style = MaterialTheme.typography.bodyMedium)
+            }
+        },
+    )
+}
+
+@Composable
 internal fun DeviceHostPanelContent(
     enabled: Boolean, devices: List<HostedDevice>, offer: String?, status: String, name: String,
     onEnabled: (Boolean) -> Unit, onShowCode: () -> Unit, onCloseCode: () -> Unit, onRemove: (HostedDevice) -> Unit,
@@ -69,21 +95,7 @@ internal fun DeviceHostPanelContent(
         }
     })
     if (offer != null) {
-        var remaining by remember(offer) { mutableIntStateOf(120) }
-        LaunchedEffect(offer) {
-            while (remaining > 0) { delay(1000); remaining-- }
-            onCloseCode()
-        }
-        val bitmap = remember(offer) { qrBitmap(offer) }
-        AlertDialog(onDismissRequest = onCloseCode, confirmButton = { TextButton(onClick = onCloseCode) { Text("关闭") } },
-            title = { Text("扫码连接 $name") },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Image(bitmap, "连接二维码", Modifier.size(240.dp).background(Color.White).testTag("device-host-qr"),
-                        filterQuality = FilterQuality.None)
-                    Text("$remaining 秒内有效，只能使用一次", style = MaterialTheme.typography.bodyMedium)
-                }
-            })
+        DeviceHostQrDialog(offer = offer, name = name, onCloseCode = onCloseCode)
     }
 }
 
