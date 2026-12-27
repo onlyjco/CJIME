@@ -116,4 +116,57 @@ class SyllableGlideSentenceTest {
             )
         }
     }
+
+    @Test
+    fun shoudaoHairpinVegezlBeatsShorterListedVezlWhileCleanVezlWins() {
+        val shoudao = DoublePinyinScheme.BUILTINS.first { it.id == DoublePinyinScheme.SHOUDAO_ID }
+        val decoder = GlideDecoder(
+            keyboard = keyboard,
+            words = pinyinCodes(entries, shoudao),
+            syllables = glideSyllables(entries, shoudao),
+        )
+        fun tracePoints(pts: List<Pair<Float, Float>>): Pair<FloatArray, FloatArray> {
+            val xs = ArrayList<Float>()
+            val ys = ArrayList<Float>()
+            pts.zipWithNext().forEach { (a, b) ->
+                for (step in 0 until 8) {
+                    val t = step / 8f
+                    xs += a.first + (b.first - a.first) * t
+                    ys += a.second + (b.second - a.second) * t
+                }
+            }
+            xs += pts.last().first
+            ys += pts.last().second
+            return xs.toFloatArray() to ys.toFloatArray()
+        }
+        val v = keyboard.centers.getValue('v')
+        val e = keyboard.centers.getValue('e')
+        val g = keyboard.centers.getValue('g')
+        val z = keyboard.centers.getValue('z')
+        val l = keyboard.centers.getValue('l')
+        val d = keyboard.centers.getValue('d')
+
+        // 折返到 g 键 100%、85%、70% 深度再回 e，均应首选 vegezl（这个在）而不是被更短词表的 vezl（这在）压过。
+        for (alpha in listOf(1.0f, 0.85f, 0.70f)) {
+            val gx = e.first + alpha * (g.first - e.first)
+            val gy = e.second + alpha * (g.second - e.second)
+            val (xs, ys) = tracePoints(listOf(v, e, gx to gy, e, z, l))
+            val result = decoder.decode(xs, ys, limit = 6)
+            assertTrue(
+                "alpha=$alpha expected vegezl first, got ${result.take(4).map { it.word to it.cost }}",
+                result.firstOrNull()?.word == "vegezl",
+            )
+        }
+        // 正常直划 vezl 及轻度弓形偏移（偏向 d 键 30%，不踩死 d 键中心）仍应首选 vezl（这在）。
+        val ezMid = ((e.first + z.first) / 2f) to ((e.second + z.second) / 2f)
+        val bowed = (ezMid.first + 0.30f * (d.first - ezMid.first)) to (ezMid.second + 0.30f * (d.second - ezMid.second))
+        for ((name, pts) in listOf("clean" to listOf(v, e, z, l), "bowed" to listOf(v, e, bowed, z, l))) {
+            val (xs, ys) = tracePoints(pts)
+            val result = decoder.decode(xs, ys, limit = 6)
+            assertTrue(
+                "vezl $name expected vezl first, got ${result.take(4).map { it.word to it.cost }}",
+                result.firstOrNull()?.word == "vezl",
+            )
+        }
+    }
 }

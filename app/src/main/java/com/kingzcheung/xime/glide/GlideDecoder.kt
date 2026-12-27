@@ -149,7 +149,7 @@ class GlideDecoder(
         // 形状相同的词起止点一样、只差词频，仍按词频先后算到，与逐个算的结果一样。
         reachable.sortBy { it.least }
         val results = ArrayList<GlideCandidate>()
-        val shapes = HashMap<String, Float>()
+        val shapes = HashMap<String, DtwScore>()
         // 已有 limit 个候选后，第 limit 好的代价；比它差的词不必算完。
         val kept = java.util.PriorityQueue<Float>(limit.coerceAtLeast(1), reverseOrder())
         for (item in reachable) {
@@ -157,9 +157,9 @@ class GlideDecoder(
             val template = item.template
             val fixed = item.endpoints + template.prior * PRIOR_WEIGHT
             val bound = if (kept.size < limit) MAX_SHAPE else min(MAX_SHAPE, kept.peek() - fixed)
-            val shape = shapes.getOrPut(template.shape) { dtw(sx, sy, template.xs, template.ys, bound) }
-            if (shape > MAX_SHAPE) continue
-            val geometry = shape + item.endpoints
+            val dtwScore = shapes.getOrPut(template.shape) { dtw(sx, sy, template.xs, template.ys, bound) }
+            if (dtwScore.mean > MAX_SHAPE) continue
+            val geometry = dtwScore.mean + peakDetourPenalty(dtwScore.peak) + item.endpoints
             val cost = geometry + template.prior * PRIOR_WEIGHT
             results += GlideCandidate(template.word, cost, geometry)
             if (kept.size < limit) kept += cost else if (cost < kept.peek()) { kept.poll(); kept += cost }
@@ -202,11 +202,13 @@ class GlideDecoder(
         val strokePathLen = pathLength(qx, qy)
         val leadShapeLen = scoredSyllables.firstOrNull()?.code?.let { collapseRepeats(it).length } ?: 0
         val hasLongTwoKey = isFixedTwoKey && scoredSyllables.any { it.code.length >= 12 }
-        // 整笔统一采样尺度与词表外先验：双拼 4 字及以上（>=8 键）与全拼长句稳定进入 64/128 点高精度 DTW，短 1-2 字词保持 32 点与严格先验。
+        // 整笔统一采样尺度与词表外先验：双拼 4 字及以上（>=8 键）、3 字长跨度折返（>=6 键且 >=13 键宽）与全拼长句
+        // 稳定进入 64/128 点高精度 DTW，避免尖锐折返峰被 32 点均值和未收录先验吞掉；短 1-2 字词保持 32 点与严格先验。
         val veryLongSentence = leadShapeLen > 20 || strokePathLen >= 42f
         val longSentence = !veryLongSentence && (
             leadShapeLen > 10 ||
                 (isFixedTwoKey && leadShapeLen >= 8 && strokePathLen >= 9f) ||
+                (isFixedTwoKey && leadShapeLen >= 6 && strokePathLen >= LONG_TWO_KEY_SPAN_KEYS) ||
                 (hasLongTwoKey && strokePathLen >= 6.5f)
             )
         val sampleCount = when {
@@ -221,7 +223,7 @@ class GlideDecoder(
             else -> MAX_SHAPE
         }
         val unlistedPrior = if (sampleCount != SAMPLES) LONG_UNLISTED_PRIOR else UNLISTED_PRIOR
-        val shapesN = if (sampleCount != SAMPLES) HashMap<String, Float>() else shapes
+        val shapesN = if (sampleCount != SAMPLES) HashMap<String, DtwScore>() else shapes
         val bestSyllableCost = scoredSyllables.firstOrNull()?.cost ?: 0f
         var bestJointGeom = Float.POSITIVE_INFINITY
         var bestJointLm = Float.POSITIVE_INFINITY
@@ -297,9 +299,10 @@ class GlideDecoder(
             } else {
                 shapes.getOrPut(shape) { dtw(sx, sy, tx, ty) }
             }
-            if (dtwScore > effMaxShape) return@forEachIndexed
+            if (dtwScore.mean > effMaxShape) return@forEachIndexed
             val endpointExcess = (start - maxEndpoint).coerceAtLeast(0f) + (end - maxEndpoint).coerceAtLeast(0f)
-            val geometry = dtwScore + (start + end) / 2f * ENDPOINT_WEIGHT + endpointExcess * 0.45f
+            val geometry = dtwScore.mean + peakDetourPenalty(dtwScore.peak) +
+                (start + end) / 2f * ENDPOINT_WEIGHT + endpointExcess * 0.45f
             val priorPenalty = if (isKnown) PRIOR_WEIGHT * 0.5f else unlistedPrior * PRIOR_WEIGHT
             resultIdxByWord[code] = results.size
             results += GlideCandidate(
@@ -371,6 +374,11 @@ class GlideDecoder(
         /** 词表外、按音节认出的编码的词频先验（词表内 0～1）。 */
         const val UNLISTED_PRIOR = 1.5f
         /** 长句（>10 键）必然不在 3 万词表内，适度降低词表外先验惩罚避免被短词压制。 */
+        /** 双拼 3 字（>=6 键）且总弧长达到该值（如 vegezl 约 17.7 键宽）时升级到 64 点采样与长句先验。 */
+        const val LONG_TWO_KEY_SPAN_KEYS = 13f
+        /** 局部对齐峰值偏离超过该阈值（键宽）时叠加温和惩罚，防止更短模板通过 DTW 均值吞掉明显折返段。 */
+        const val PEAK_DETOUR_THRESHOLD = 0.85f
+        const val PEAK_DETOUR_WEIGHT = 0.45f
         const val LONG_UNLISTED_PRIOR = 0.8f
         const val SYLLABLE_RANK_COST = 0.05f
         const val SYLLABLE_SPREAD_WEIGHT = 0.08f
@@ -457,33 +465,58 @@ class GlideDecoder(
             }
         }
 
+        private class DtwScore(val mean: Float, val peak: Float)
+
+        private fun peakDetourPenalty(peak: Float): Float =
+            (peak - PEAK_DETOUR_THRESHOLD).coerceAtLeast(0f) * PEAK_DETOUR_WEIGHT
+
         /**
-         * 首尾固定、带宽为四分之一的 DTW，按样本数归一。
+         * 首尾固定、带宽为四分之一的 DTW，按样本数归一，并同步记录最优路径上的单点最大偏离 [DtwScore.peak]。
          * 一整行都超过 [bound]（不超过 [MAX_SHAPE]）时提前结束、当作筛掉：累计代价逐行只增不减，
          * 最后的结果只会更大，这个词反正进不了前几名，排出的候选与算完一样。
          */
-        private fun dtw(ax: FloatArray, ay: FloatArray, bx: FloatArray, by: FloatArray, bound: Float = MAX_SHAPE): Float =
+        private fun dtw(ax: FloatArray, ay: FloatArray, bx: FloatArray, by: FloatArray, bound: Float = MAX_SHAPE): DtwScore =
             dtwN(ax, ay, bx, by, SAMPLES, bound)
 
-        private fun dtwN(ax: FloatArray, ay: FloatArray, bx: FloatArray, by: FloatArray, n: Int, bound: Float): Float {
+        private fun dtwN(ax: FloatArray, ay: FloatArray, bx: FloatArray, by: FloatArray, n: Int, bound: Float): DtwScore {
             val band = max(1, n / 4)
             var previous = FloatArray(n + 1) { Float.POSITIVE_INFINITY }
             var current = FloatArray(n + 1) { Float.POSITIVE_INFINITY }
+            var prevPeak = FloatArray(n + 1)
+            var curPeak = FloatArray(n + 1)
             previous[0] = 0f
             for (i in 1..n) {
                 current.fill(Float.POSITIVE_INFINITY)
+                curPeak.fill(0f)
                 var rowMin = Float.POSITIVE_INFINITY
                 for (j in max(1, i - band)..min(n, i + band)) {
-                    current[j] = hypot(ax[i - 1] - bx[j - 1], ay[i - 1] - by[j - 1]) +
-                        min(previous[j - 1], min(previous[j], current[j - 1]))
-                    if (current[j] < rowMin) rowMin = current[j]
+                    val d = hypot(ax[i - 1] - bx[j - 1], ay[i - 1] - by[j - 1])
+                    val diag = previous[j - 1]
+                    val up = previous[j]
+                    val left = current[j - 1]
+                    val bestCost: Float
+                    val bestPeak: Float
+                    if (diag <= up && diag <= left) {
+                        bestCost = diag; bestPeak = prevPeak[j - 1]
+                    } else if (up <= left) {
+                        bestCost = up; bestPeak = prevPeak[j]
+                    } else {
+                        bestCost = left; bestPeak = curPeak[j - 1]
+                    }
+                    val total = d + bestCost
+                    current[j] = total
+                    curPeak[j] = if (d > bestPeak) d else bestPeak
+                    if (total < rowMin) rowMin = total
                 }
-                if (rowMin > bound * n) return Float.POSITIVE_INFINITY
+                if (rowMin > bound * n) return DtwScore(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
                 val swap = previous
                 previous = current
                 current = swap
+                val swapPeak = prevPeak
+                prevPeak = curPeak
+                curPeak = swapPeak
             }
-            return previous[n] / n
+            return DtwScore(previous[n] / n, prevPeak[n])
         }
     }
 }
