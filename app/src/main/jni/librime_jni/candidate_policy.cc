@@ -480,9 +480,24 @@ class PolicyTranslation : public Translation {
       const bool has_upper = std::any_of(seg_input.begin(), seg_input.end(), [](unsigned char ch) {
         return ch >= 'A' && ch <= 'Z';
       });
-      const auto exact = std::find_if(head_.begin(), head_.end(), [&](const auto& c) {
+      auto exact = std::find_if(head_.begin(), head_.end(), [&](const auto& c) {
         return c->start() == active_start && c->end() == end_ && c->text() == seg_input && c->type() == "table";
       });
+      // When the user explicitly types capitals (e.g. "Nano" or "NANO") but melt_eng only stores
+      // lowercase ("nano"), synthesize a case-matched shadow candidate and promote it to #1.
+      if (exact == head_.end() && has_upper && seg_input.size() >= 2 &&
+          std::none_of(head_.begin(), head_.end(), [&](const auto& c) {
+            return c->start() == active_start && c->end() == end_ && c->text() == seg_input;
+          })) {
+        const auto other = std::find_if(head_.begin(), head_.end(), [&](const auto& c) {
+          return (c->type() == "table" || c->type() == "user_table") &&
+                 SameWordOtherCase(c, seg_input, active_start, end_);
+        });
+        if (other != head_.end()) {
+          auto cased = New<ShadowCandidate>(*other, (*other)->type(), seg_input, (*other)->comment(), false);
+          exact = head_.insert(other, cased);
+        }
+      }
       if (exact != head_.end()) {
         // 5+ letter exact English words (e.g. feature, future, nature, meeting) should beat a stitched
         // single-character Chinese Sentence (分+啊+图+热, 服+图+热, 么+额+听) while still yielding to
