@@ -31,8 +31,8 @@ enum class DeleteSwipeAction(
     CUT("cut", "剪切", "剪切", "cut"),
     COPY("copy", "复制", "复制", "copy"),
     PASTE("paste", "粘贴", "粘贴", "paste"),
-    CLIPBOARD("clipboard", "展开/收起剪贴板", "剪贴板", "clipboard"),
-    FAVORITES("favorites", "展开/收起常用语", "常用语", "favorites");
+    CLIPBOARD("clipboard", "剪贴板", "剪贴板", "clipboard"),
+    FAVORITES("favorites", "常用语", "常用语", "favorites");
 
     companion object {
         fun fromId(id: String?, fallback: DeleteSwipeAction): DeleteSwipeAction =
@@ -49,8 +49,8 @@ enum class EnterSwipeAction(
     NONE("none", "不触发", null),
     SEND("send", "发送", "发送", "send"),
     NEWLINE("newline", "换行", "换行", "newline"),
-    CLIPBOARD("clipboard", "展开/收起剪贴板", "剪贴板", "clipboard"),
-    FAVORITES("favorites", "展开/收起常用语", "常用语", "favorites"),
+    CLIPBOARD("clipboard", "剪贴板", "剪贴板", "clipboard"),
+    FAVORITES("favorites", "常用语", "常用语", "favorites"),
     HIDE_KEYBOARD("hide_keyboard", "收起键盘", "收起", "hide_keyboard"),
     EXPAND_CANDIDATES("expand_candidates", "展开候选", "展开", "expand_candidates"),
     CLEAR("clear", "清空", "清空", "clear_all"),

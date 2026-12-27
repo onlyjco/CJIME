@@ -9,7 +9,7 @@ internal object LetterSwipeBindings {
     val directions = mapOf("left" to "左滑", "right" to "右滑", "up" to "上滑", "down" to "下滑")
     val actions = mapOf(
         "undo" to "撤销", "select_all" to "全选", "copy" to "复制", "cut" to "剪切", "paste" to "粘贴",
-        "clipboard" to "展开/收起剪贴板", "favorites" to "展开/收起常用语",
+        "clipboard" to "剪贴板", "favorites" to "常用语",
         "home" to "段首", "end" to "段尾",
         "doc_start" to "文首", "doc_end" to "文尾",
         "select_paragraph_start" to "选到段首", "select_paragraph_end" to "选到段尾",

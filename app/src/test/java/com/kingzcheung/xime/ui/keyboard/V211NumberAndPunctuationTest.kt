@@ -336,7 +336,7 @@ class V211NumberAndPunctuationTest {
             com.kingzcheung.xime.settings.NumberRowAction.KeyAction("clipboard"),
         )
         assertNull(QwertySwipeSymbols.resolvedBottomPunctuationTapLabel(comma, switched))
-        assertEquals("展开/收起剪贴板", QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(comma, "，", switched))
+        assertEquals("剪贴板", QwertySwipeSymbols.resolvedBottomPunctuationDisplayLabel(comma, "，", switched))
         // 启动应用始终清空自定义文字标签。
         val app = QwertySwipeSymbols.withBottomPunctuationTapAction(
             sameKey,
