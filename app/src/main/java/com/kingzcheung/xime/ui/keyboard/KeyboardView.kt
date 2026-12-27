@@ -4026,8 +4026,15 @@ fun KeyboardView(
                     }
                 }
             }
-            // 按住空格说话时键区右上角浮出的锁按钮（SpaceVoiceLock）：最上面一层，不接触摸、不占布局。
-            SpaceVoiceLockLayer(spaceVoiceLock, visuals.accentColor, visuals.keyBgColor, Modifier.matchParentSize().zIndex(30f))
+            // 按住空格说话时浮出的三段弧形指挥带（SpaceVoiceLock）：最上面一层，不接触摸、不占布局。
+            SpaceVoiceLockLayer(
+                state = spaceVoiceLock,
+                accent = visuals.accentColor,
+                surface = visuals.keyBgColor,
+                modifier = Modifier.matchParentSize().zIndex(30f),
+                keyboardBg = visuals.keyboardBgColor,
+                voiceAmplitudeProvider = { microphoneLevel(voiceAmplitudeState.value) },
+            )
             }
             }
 
