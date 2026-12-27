@@ -44,6 +44,7 @@ object CustomImageTheme {
     private const val KEY_VEIL_DARK = "custom_theme_image_veil_dark"
     /** 遮罩最高 90%：再高图片几乎看不见，和不用图片一样。 */
     const val MAX_VEIL = 0.9f
+    internal const val DEFAULT_VEIL = OVERLAY_ALPHA
 
     /** 当前沿用的主题；桌面图标配色按它走（[ThemeIconColors.forTheme]）。 */
     @Volatile var baseThemeId: String = SoftBlueTheme.ID

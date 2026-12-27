@@ -389,6 +389,7 @@ internal fun CandidateSettingsPanel(
         value = textSize.toFloat().coerceIn(14f, 26f),
         valueRange = 14f..26f,
         steps = 11,
+        onReset = if (textSize != 18) ({ SettingsPreferences.setCandidateTextSize(context, 18) }) else null,
     ) { SettingsPreferences.setCandidateTextSize(context, it.roundToInt()) }
 
     StudioSliderRow(
@@ -397,6 +398,9 @@ internal fun CandidateSettingsPanel(
         value = (candWeight ?: 400).toFloat().coerceIn(100f, 900f),
         valueRange = 100f..900f,
         steps = 7,
+        onReset = if (candWeight != null) ({
+            KeyCustomStyleStore.save(context, customStyle.withTypography { it.copy(candidateTextWeight = null) })
+        }) else null,
     ) { v ->
         val snapped = ((v / 100f).roundToInt() * 100).coerceIn(100, 900)
         KeyCustomStyleStore.save(
@@ -412,6 +416,9 @@ internal fun CandidateSettingsPanel(
         valueRange = 5f..30f,
         steps = 24,
         searchAliases = listOf("每页候选词数"),
+        onReset = if (pageSize != SettingsPreferences.DEFAULT_PAGE_SIZE) ({
+            SettingsPreferences.setPageSize(context, SettingsPreferences.DEFAULT_PAGE_SIZE)
+        }) else null,
     ) { SettingsPreferences.setPageSize(context, it.roundToInt()) }
 
     StudioSwitchRow("候选词间距加宽", "候选之间留宽一些，用竖线隔开", wideSpacing) {
@@ -529,6 +536,9 @@ internal fun CandidateSettingsPanel(
             ),
             valueRange = com.kingzcheung.xime.settings.StudioTypographyConfig.MIN_TEXT_SCALE..com.kingzcheung.xime.settings.StudioTypographyConfig.MAX_SUB_TEXT_SCALE,
             steps = 17,
+            onReset = if (typo.commentTextScale != null) ({
+                KeyCustomStyleStore.save(context, customStyle.withTypography { it.copy(commentTextScale = null) })
+            }) else null,
         ) { v ->
             KeyCustomStyleStore.save(context, customStyle.withTypography { it.copy(commentTextScale = v) })
         }
@@ -905,6 +915,7 @@ internal fun FrameAndSizePanel(
         value = (if (heightDp <= 0) 260 else heightDp).toFloat().coerceIn(180f, 380f),
         valueRange = 180f..380f,
         steps = 39,
+        onReset = if (heightDp > 0) ({ SettingsPreferences.setKeyboardHeightDp(context, 0, isLandscape = false) }) else null,
     ) { SettingsPreferences.setKeyboardHeightDp(context, (it / 5f).roundToInt() * 5, isLandscape = false) }
     if (heightDp > 0) {
         TextButton(onClick = { SettingsPreferences.setKeyboardHeightDp(context, 0, isLandscape = false) }) {
@@ -928,6 +939,9 @@ internal fun FrameAndSizePanel(
             value = cur.coerceIn(KeyCustomStyleConfig.MIN_ROW_HEIGHT_SCALE, KeyCustomStyleConfig.MAX_ROW_HEIGHT_SCALE),
             valueRange = KeyCustomStyleConfig.MIN_ROW_HEIGHT_SCALE..KeyCustomStyleConfig.MAX_ROW_HEIGHT_SCALE,
             steps = 18,
+            onReset = if (rowId in customStyle.rowHeightWeights && kotlin.math.abs(cur - 1f) > 0.005f) ({
+                KeyCustomStyleStore.save(context, customStyle.withRowHeight(rowId, 1f))
+            }) else null,
         ) { v ->
             KeyCustomStyleStore.save(context, customStyle.withRowHeight(rowId, v))
         }
@@ -3027,6 +3041,9 @@ internal fun T9StudioTab(
                             valueRange = 20f..80f,
                             steps = 5,
                             searchAliases = listOf("拖到候选选词的距离"),
+                            onReset = if (kotlin.math.abs(inputSettings.candidateDragPercent - 50f) > 0.5f) ({
+                                KeyboardInputPreferences.update(context) { copy(candidateDragPercent = 50f) }
+                            }) else null,
                         ) { KeyboardInputPreferences.update(context) { copy(candidateDragPercent = (it / 10f).roundToInt() * 10f) } }
                     }
                 } else {
@@ -3112,6 +3129,9 @@ internal fun T9StudioTab(
                         valueRange = 20f..80f,
                         steps = 5,
                         searchAliases = listOf("拖到候选选词的距离"),
+                        onReset = if (kotlin.math.abs(inputSettings.candidateDragPercent - 50f) > 0.5f) ({
+                            KeyboardInputPreferences.update(context) { copy(candidateDragPercent = 50f) }
+                        }) else null,
                     ) { KeyboardInputPreferences.update(context) { copy(candidateDragPercent = (it / 10f).roundToInt() * 10f) } }
                     if (inputSettings.t9FlickLetters) {
                         StudioSliderRow(
@@ -3120,6 +3140,9 @@ internal fun T9StudioTab(
                             value = inputSettings.fourteenLetterSwipeDp.coerceIn(12f, 72f),
                             valueRange = 12f..72f,
                             steps = 29,
+                            onReset = if (kotlin.math.abs(inputSettings.fourteenLetterSwipeDp - 24f) > 0.5f) ({
+                                KeyboardInputPreferences.update(context) { copy(fourteenLetterSwipeDp = 24f) }
+                            }) else null,
                         ) { KeyboardInputPreferences.update(context) { copy(fourteenLetterSwipeDp = (it / 2f).roundToInt() * 2f) } }
                     }
                     StudioSliderRow(
@@ -3128,6 +3151,9 @@ internal fun T9StudioTab(
                         value = inputSettings.symbolLongPressSeconds.coerceIn(0.1f, 1f),
                         valueRange = 0.1f..1f,
                         steps = 17,
+                        onReset = if (kotlin.math.abs(inputSettings.symbolLongPressSeconds - 0.5f) > 0.02f) ({
+                            KeyboardInputPreferences.update(context) { copy(symbolLongPressSeconds = 0.5f) }
+                        }) else null,
                     ) { KeyboardInputPreferences.update(context) { copy(symbolLongPressSeconds = (it * 20f).roundToInt() / 20f) } }
                 }
             }
@@ -4746,6 +4772,9 @@ internal fun CustomLayoutStudioTab(
                             value = current.widthOf(sel).coerceIn(CustomKeyboardLayout.MIN_WIDTH, CustomKeyboardLayout.MAX_WIDTH),
                             valueRange = CustomKeyboardLayout.MIN_WIDTH..CustomKeyboardLayout.MAX_WIDTH,
                             steps = 24,
+                            onReset = if (kotlin.math.abs(current.widthOf(sel) - sel.length.toFloat()) > 0.05f) ({
+                                draft = current.withWidth(sel, sel.length.toFloat())
+                            }) else null,
                         ) { draft = current.withWidth(sel, it) }
                     } else {
                         Text(
@@ -6449,6 +6478,9 @@ private fun SymbolKeyPanel(
             valueRange = 0.1f..2.0f,
             steps = 18,
             searchAliases = listOf("符号键松手打开符号的时限"),
+            onReset = if (kotlin.math.abs(inputSettings.symbolKeyHoldSeconds - 1f) > 0.02f) ({
+                KeyboardInputPreferences.update(context) { copy(symbolKeyHoldSeconds = 1f) }
+            }) else null,
         ) { KeyboardInputPreferences.update(context) { copy(symbolKeyHoldSeconds = (it * 10f).roundToInt() / 10f) } }
         Text(
             text = "未满此时长松手照常打开$tapTarget；按满此时长或手指滑出此键，键面切换为 Ctrl 快捷提示。",
@@ -6849,7 +6881,7 @@ internal fun StudioSwitchRow(
 }
 
 @Composable
-private fun ResetDefaultCapsuleButton(
+internal fun ResetDefaultCapsuleButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
@@ -7897,6 +7929,9 @@ private fun PerKeyGeometryPanel(
         value = insetDp.coerceIn(KeyCustomStyleConfig.MIN_INSET_DP, KeyCustomStyleConfig.MAX_INSET_DP),
         valueRange = KeyCustomStyleConfig.MIN_INSET_DP..KeyCustomStyleConfig.MAX_INSET_DP,
         steps = 18,
+        onReset = if (kotlin.math.abs(insetDp) > 0.05f) ({
+            KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(visualInsetDp = null) })
+        }) else null,
     ) { v ->
         KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(visualInsetDp = v) })
     }
@@ -7914,6 +7949,9 @@ private fun PerKeyGeometryPanel(
         ),
         valueRange = KeyCustomStyleConfig.MIN_CORNER_DP..KeyCustomStyleConfig.MAX_CORNER_DP,
         steps = 23,
+        onReset = if (cornerDp != null) ({
+            KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(cornerRadiusDp = null) })
+        }) else null,
     ) { v ->
         KeyCustomStyleStore.save(context, customStyle.withGeometry(keyId) { it.copy(cornerRadiusDp = v) })
     }
@@ -8823,6 +8861,9 @@ private fun PerKeySkinPanel(
             value = currentImageAlpha.coerceIn(0.1f, 1f),
             valueRange = 0.1f..1f,
             steps = 17,
+            onReset = if (kotlin.math.abs(currentImageAlpha - 1f) > 0.01f) ({
+                KeyCustomStyleStore.save(context, customStyle.withSkin(keyId, isDark) { it.copy(imageAlpha = null) })
+            }) else null,
         ) { v ->
             KeyCustomStyleStore.save(context, customStyle.withSkin(keyId, isDark) { it.copy(imageAlpha = v) })
         }

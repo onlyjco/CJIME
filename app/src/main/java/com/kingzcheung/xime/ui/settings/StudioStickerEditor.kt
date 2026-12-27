@@ -406,32 +406,25 @@ internal fun StudioStickerEditorCard(
                         value = selected.widthFraction,
                         valueRange = StudioStickerItem.MIN_WIDTH_FRACTION..StudioStickerItem.MAX_WIDTH_FRACTION,
                         steps = 0,
+                        onReset = if (kotlin.math.abs(selected.widthFraction - 0.24f) > 0.005f) ({
+                            updateSelected { it.copy(widthFraction = 0.24f) }
+                        }) else null,
                     ) { v ->
                         updateSelected { it.copy(widthFraction = (v * 100f).roundToInt() / 100f) }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(Modifier.weight(1f)) {
-                            StudioSliderRow(
-                                title = "旋转角度",
-                                valueLabel = "${selected.rotationDeg.roundToInt()}°",
-                                value = selected.rotationDeg,
-                                valueRange = -180f..180f,
-                                steps = 0,
-                            ) { v ->
-                                val snapped = if (kotlin.math.abs(v) < 4f) 0f else v.roundToInt().toFloat()
-                                updateSelected { it.copy(rotationDeg = snapped) }
-                            }
-                        }
-                        if (kotlin.math.abs(selected.rotationDeg) >= 1f) {
-                            TextButton(onClick = { updateSelected { it.copy(rotationDeg = 0f) } }) {
-                                Text("回正")
-                            }
-                        }
+                    StudioSliderRow(
+                        title = "旋转角度",
+                        valueLabel = "${selected.rotationDeg.roundToInt()}°",
+                        value = selected.rotationDeg,
+                        valueRange = -180f..180f,
+                        steps = 0,
+                        onReset = if (kotlin.math.abs(selected.rotationDeg) >= 1f) ({
+                            updateSelected { it.copy(rotationDeg = 0f) }
+                        }) else null,
+                    ) { v ->
+                        val snapped = if (kotlin.math.abs(v) < 4f) 0f else v.roundToInt().toFloat()
+                        updateSelected { it.copy(rotationDeg = snapped) }
                     }
 
                     StudioSliderRow(
@@ -440,6 +433,9 @@ internal fun StudioStickerEditorCard(
                         value = selected.alpha,
                         valueRange = StudioStickerItem.MIN_ALPHA..1f,
                         steps = 17,
+                        onReset = if (kotlin.math.abs(selected.alpha - 1f) > 0.01f) ({
+                            updateSelected { it.copy(alpha = 1f) }
+                        }) else null,
                     ) { v ->
                         val snapped = (v * 20f).roundToInt() / 20f
                         updateSelected { it.copy(alpha = snapped) }
@@ -451,6 +447,9 @@ internal fun StudioStickerEditorCard(
                         value = selected.xFraction,
                         valueRange = StudioStickerItem.MIN_X..StudioStickerItem.MAX_X,
                         steps = 0,
+                        onReset = if (kotlin.math.abs(selected.xFraction - 0.84f) > 0.005f) ({
+                            updateSelected { it.copy(xFraction = 0.84f) }
+                        }) else null,
                     ) { v ->
                         updateSelected { it.copy(xFraction = (v * 100f).roundToInt() / 100f) }
                     }
@@ -461,6 +460,9 @@ internal fun StudioStickerEditorCard(
                         value = selected.yFraction,
                         valueRange = StudioStickerItem.MIN_Y..StudioStickerItem.MAX_Y,
                         steps = 0,
+                        onReset = if (kotlin.math.abs(selected.yFraction - 0.02f) > 0.005f) ({
+                            updateSelected { it.copy(yFraction = 0.02f) }
+                        }) else null,
                     ) { v ->
                         updateSelected { it.copy(yFraction = (v * 100f).roundToInt() / 100f) }
                     }

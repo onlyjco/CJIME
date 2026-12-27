@@ -824,6 +824,9 @@ internal fun StudioTypographyAndFontPanel(
             value = emojiPct.toFloat().coerceIn(75f, 220f),
             valueRange = 75f..220f,
             steps = 28,
+            onReset = if (emojiPct != 100) ({
+                KeyboardInputPreferences.update(context) { copy(emojiSizeScale = 1.0f) }
+            }) else null,
         ) {
             val snapped = (it / 5f).roundToInt() * 5 / 100f
             KeyboardInputPreferences.update(context) { copy(emojiSizeScale = snapped) }
@@ -917,6 +920,9 @@ internal fun StudioTypographyAndFontPanel(
             value = inputSettings.cornerHintOpacity,
             valueRange = 0.1f..1.0f,
             steps = 17,
+            onReset = if (kotlin.math.abs(inputSettings.cornerHintOpacity - 1f) > 0.01f) ({
+                KeyboardInputPreferences.update(context) { copy(cornerHintOpacity = 1f) }
+            }) else null,
         ) { KeyboardInputPreferences.update(context) { copy(cornerHintOpacity = (it * 20f).roundToInt() / 20f) } }
 
         Text("上角标水平位置", style = MaterialTheme.typography.labelLarge)
@@ -1018,13 +1024,18 @@ private fun TypographyScaleAndWeightBlock(
                     StudioCompactResetButton("默认", fontSize = 11.sp, onClick = onReset)
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("字号缩放", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    if (scale == null) "默认（100%）" else "${(shownScale * 100f).roundToInt()}%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (scale != null) {
+                        ResetDefaultCapsuleButton { onScaleChange(1f) }
+                    }
+                    Text(
+                        if (scale == null) "默认（100%）" else "${(shownScale * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
             Slider(
                 value = shownScale.coerceIn(StudioTypographyConfig.MIN_TEXT_SCALE, maxScale),
@@ -1032,9 +1043,14 @@ private fun TypographyScaleAndWeightBlock(
                 valueRange = StudioTypographyConfig.MIN_TEXT_SCALE..maxScale,
                 steps = (((maxScale - StudioTypographyConfig.MIN_TEXT_SCALE) / 0.05f).roundToInt() - 1).coerceAtLeast(1),
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("文字粗细", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(weightLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (weight != null) {
+                        ResetDefaultCapsuleButton { onWeightChange(400) }
+                    }
+                    Text(weightLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
             }
             Slider(
                 value = shownWeight.toFloat().coerceIn(100f, 900f),
@@ -1049,9 +1065,14 @@ private fun TypographyScaleAndWeightBlock(
                     offsetYDp < 0f -> "上移 ${String.format(java.util.Locale.US, "%.1f", -offsetYDp)} dp"
                     else -> "下移 ${String.format(java.util.Locale.US, "%.1f", offsetYDp)} dp"
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("主字上下偏移", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(offsetLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (offsetYDp != null && kotlin.math.abs(offsetYDp) > 0.05f) {
+                            ResetDefaultCapsuleButton { onOffsetYChange(0f) }
+                        }
+                        Text(offsetLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
                 Slider(
                     value = shownOffsetY.coerceIn(StudioTypographyConfig.MIN_OFFSET_Y_DP, StudioTypographyConfig.MAX_OFFSET_Y_DP),
@@ -1577,13 +1598,20 @@ internal fun StudioSkinImagesPanel(
 
                 if (skins.unifiedKeyOverlayLightFile != null || (skins.unifiedKeyOverlayDarkEnabled && skins.unifiedKeyOverlayDarkFile != null)) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("整图按键不透明度", style = MaterialTheme.typography.bodySmall)
-                            Text(
-                                "${(skins.unifiedKeyOverlayAlpha * 100f).roundToInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (kotlin.math.abs(skins.unifiedKeyOverlayAlpha - 1.0f) > 0.01f) {
+                                    ResetDefaultCapsuleButton {
+                                        KeyCustomStyleStore.save(context, customStyle.withSkinImages { it.copy(unifiedKeyOverlayAlpha = 1.0f) })
+                                    }
+                                }
+                                Text(
+                                    "${(skins.unifiedKeyOverlayAlpha * 100f).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                         Slider(
                             value = skins.unifiedKeyOverlayAlpha,
@@ -2365,6 +2393,7 @@ internal fun StudioPreeditCustomizationPanel(
         value = heightVal.coerceIn(com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MIN_HEIGHT_DP, com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_HEIGHT_DP),
         valueRange = com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MIN_HEIGHT_DP..com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_HEIGHT_DP,
         steps = 43,
+        onReset = if (currentCfg.heightDp != null) ({ updateCfg { it.copy(heightDp = null) } }) else null,
     ) { v -> updateCfg { it.copy(heightDp = v) } }
 
     val padVal = currentCfg.horizontalPaddingDp ?: if (editingDocked) 12f else 10f
@@ -2374,6 +2403,7 @@ internal fun StudioPreeditCustomizationPanel(
         value = padVal.coerceIn(com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MIN_H_PADDING_DP, com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_H_PADDING_DP),
         valueRange = com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MIN_H_PADDING_DP..com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_H_PADDING_DP,
         steps = 23,
+        onReset = if (currentCfg.horizontalPaddingDp != null) ({ updateCfg { it.copy(horizontalPaddingDp = null) } }) else null,
     ) { v -> updateCfg { it.copy(horizontalPaddingDp = v) } }
 
     if (!editingDocked) {
@@ -2384,6 +2414,7 @@ internal fun StudioPreeditCustomizationPanel(
             value = cornerVal.coerceIn(com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MIN_CORNER_DP, com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_CORNER_DP),
             valueRange = com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MIN_CORNER_DP..com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_CORNER_DP,
             steps = 23,
+            onReset = if (currentCfg.cornerRadiusDp != null) ({ updateCfg { it.copy(cornerRadiusDp = null) } }) else null,
         ) { v -> updateCfg { it.copy(cornerRadiusDp = v) } }
     }
 
@@ -2416,6 +2447,7 @@ internal fun StudioPreeditCustomizationPanel(
         value = scaleVal.coerceIn(com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MIN_TEXT_SCALE, com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_TEXT_SCALE),
         valueRange = com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MIN_TEXT_SCALE..com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_TEXT_SCALE,
         steps = 17,
+        onReset = if (currentCfg.textScale != null) ({ updateCfg { it.copy(textScale = null) } }) else null,
     ) { v -> updateCfg { it.copy(textScale = v) } }
 
     val weightVal = currentCfg.textWeight ?: 400
@@ -2425,6 +2457,7 @@ internal fun StudioPreeditCustomizationPanel(
         value = weightVal.toFloat().coerceIn(100f, 900f),
         valueRange = 100f..900f,
         steps = 7,
+        onReset = if (currentCfg.textWeight != null) ({ updateCfg { it.copy(textWeight = null) } }) else null,
     ) { v -> updateCfg { it.copy(textWeight = ((v / 100f).roundToInt() * 100).coerceIn(100, 900)) } }
 
     Text("编码区独立字体", style = MaterialTheme.typography.labelLarge)
@@ -2458,6 +2491,7 @@ internal fun StudioPreeditCustomizationPanel(
         valueRange = 0f..1f,
         steps = 19,
         searchAliases = listOf("拼音气泡不透明度"),
+        onReset = if (currentCfg.bgAlpha != null) ({ updateCfg { it.copy(bgAlpha = null) } }) else null,
     ) { v -> updateCfg { it.copy(bgAlpha = v) } }
 
     val borderWVal = currentCfg.borderWidthDp ?: 0f
@@ -2467,6 +2501,7 @@ internal fun StudioPreeditCustomizationPanel(
         value = borderWVal.coerceIn(0f, com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_BORDER_DP),
         valueRange = 0f..com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_BORDER_DP,
         steps = 5,
+        onReset = if (currentCfg.borderWidthDp != null) ({ updateCfg { it.copy(borderWidthDp = null) } }) else null,
     ) { v -> updateCfg { it.copy(borderWidthDp = v) } }
 
     val visibleColorSlots = remember(borderWVal) {
@@ -2631,6 +2666,9 @@ internal fun StudioPreeditCustomizationPanel(
             value = imgAlpha.coerceIn(0.1f, 1f),
             valueRange = 0.1f..1f,
             steps = 17,
+            onReset = if (currentCfg.bgImageAlpha != null && kotlin.math.abs(imgAlpha - 1f) > 0.01f) ({
+                updateCfg { it.copy(bgImageAlpha = null) }
+            }) else null,
         ) { v -> updateCfg { it.copy(bgImageAlpha = v) } }
     }
 }
@@ -2757,6 +2795,16 @@ private fun StudioCustomImageVeilSlider(dark: Boolean, onChanged: () -> Unit) {
             textAlign = TextAlign.End,
             modifier = Modifier.width(44.dp),
         )
+        if (kotlin.math.abs(veil - com.kingzcheung.xime.ui.theme.CustomImageTheme.DEFAULT_VEIL) > 0.01f) {
+            Spacer(Modifier.width(6.dp))
+            ResetDefaultCapsuleButton {
+                val def = com.kingzcheung.xime.ui.theme.CustomImageTheme.DEFAULT_VEIL
+                veil = def
+                com.kingzcheung.xime.ui.theme.CustomImageTheme.setVeil(context, dark, def)
+                com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                onChanged()
+            }
+        }
     }
 }
 

@@ -116,8 +116,19 @@ fun HardwareKeyboardSettingsContent(onBack: () -> Unit) {
                 ) { save("collapse_voice", !it) }
             }
 
-            Text("浮条大小", style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.settingsSearchAnchor("浮条大小", bleed = 8.dp, bleedVertical = 4.dp).fillMaxWidth())
+            Row(
+                Modifier.settingsSearchAnchor("浮条大小", bleed = 8.dp, bleedVertical = 4.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("浮条大小", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (kotlin.math.abs(toolbarScale - 1f) > 0.01f) {
+                    ResetDefaultCapsuleButton {
+                        toolbarScale = 1f
+                        HardwareKeyboardPreferences.setFloat(context, "toolbar_scale", 1f)
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.Slider(
                     value = toolbarScale,

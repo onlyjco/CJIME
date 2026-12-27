@@ -78,7 +78,8 @@ internal fun NeighborCorrectionSection() {
         if (settings.neighborCorrection && support.fullPinyin) {
             TypoLevelSlider("邻键纠错强度", TypoStrength.Lead.entries, lead, { it.title },
                 "越保守，纠正的词越少排到第一",
-                effect = { level -> effects?.let { TypoEffects.leadText(it.fullPinyin, level, on) } }, tag = "typo-lead-strength") { chosen ->
+                effect = { level -> effects?.let { TypoEffects.leadText(it.fullPinyin, level, on) } }, tag = "typo-lead-strength",
+                defaultLevel = TypoStrength.LEAD_DEFAULT) { chosen ->
                 TypoStrength.setLead(context, chosen)
                 lead = chosen
                 scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
@@ -113,7 +114,8 @@ internal fun NeighborCorrectionSection() {
             HorizontalDivider()
             TypoLevelSlider("九键纠错强度", TypoStrength.Digit.entries, digit, { it.title },
                 "九键停顿后给出纠正的多少",
-                effect = { level -> effects?.let { TypoEffects.digitText(it.nineKey, level) } }, tag = "typo-t9-strength") { chosen ->
+                effect = { level -> effects?.let { TypoEffects.digitText(it.nineKey, level) } }, tag = "typo-t9-strength",
+                defaultLevel = TypoStrength.DIGIT_DEFAULT) { chosen ->
                 TypoStrength.setDigit(context, chosen)
                 digit = chosen
                 scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
@@ -156,15 +158,21 @@ private fun TypoEffectNote(text: String, tag: String) {
 @Composable
 private fun <T> TypoLevelSlider(
     title: String, levels: List<T>, current: T, label: (T) -> String, description: String,
-    effect: (T) -> String?, tag: String, onChoose: (T) -> Unit,
+    effect: (T) -> String?, tag: String, defaultLevel: T? = null, onChoose: (T) -> Unit,
 ) {
     var position by remember(current) { mutableStateOf(levels.indexOf(current).coerceAtLeast(0).toFloat()) }
     val shown = levels[position.roundToInt().coerceIn(levels.indices)]
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
-            Spacer(Modifier.width(8.dp))
             Text(label(shown), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.weight(1f))
+            if (defaultLevel != null && current != defaultLevel) {
+                ResetDefaultCapsuleButton {
+                    position = levels.indexOf(defaultLevel).coerceAtLeast(0).toFloat()
+                    onChoose(defaultLevel)
+                }
+            }
         }
         Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Slider(value = position, onValueChange = { position = it }, modifier = Modifier.testTag(tag),

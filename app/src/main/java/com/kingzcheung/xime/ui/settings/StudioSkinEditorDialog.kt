@@ -392,9 +392,14 @@ internal fun StudioSkinEditorDialog(
 
                 // 精确滑块区
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("缩放倍率", style = MaterialTheme.typography.labelMedium)
-                        Text("${String.format("%.2f", scale)}x", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (kotlin.math.abs(scale - 1f) > 0.01f) {
+                                ResetDefaultCapsuleButton { scale = 1f }
+                            }
+                            Text("${String.format("%.2f", scale)}x", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                     Slider(
                         value = scale,
@@ -402,15 +407,25 @@ internal fun StudioSkinEditorDialog(
                         valueRange = StudioImageCropTransform.MIN_SCALE..StudioImageCropTransform.MAX_SCALE,
                     )
 
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("左右位置", style = MaterialTheme.typography.labelMedium)
-                        Text("${(panX * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (kotlin.math.abs(panX) > 0.01f) {
+                                ResetDefaultCapsuleButton { panX = 0f }
+                            }
+                            Text("${(panX * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                     Slider(value = panX, onValueChange = { panX = it }, valueRange = -1f..1f)
 
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("上下位置", style = MaterialTheme.typography.labelMedium)
-                        Text("${(panY * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (kotlin.math.abs(panY) > 0.01f) {
+                                ResetDefaultCapsuleButton { panY = 0f }
+                            }
+                            Text("${(panY * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                     Slider(value = panY, onValueChange = { panY = it }, valueRange = -1f..1f)
                 }

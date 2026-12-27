@@ -84,7 +84,14 @@ internal fun HandwritingSettingsBody(
     SettingsSection(title = "手写", content = {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.settingsSearchAnchor("手写停顿识别", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("手写停顿识别：${"%.1f".format(settings.handwritingPauseSeconds)} 秒")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("手写停顿识别：${"%.1f".format(settings.handwritingPauseSeconds)} 秒", modifier = Modifier.weight(1f))
+                    if (kotlin.math.abs(settings.handwritingPauseSeconds - 0.5f) > 0.02f) {
+                        ResetDefaultCapsuleButton {
+                            settings = KeyboardInputPreferences.update(context) { copy(handwritingPauseSeconds = 0.5f) }
+                        }
+                    }
+                }
                 Text("停笔这么久后开始识别", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Slider(
                     value = settings.handwritingPauseSeconds,

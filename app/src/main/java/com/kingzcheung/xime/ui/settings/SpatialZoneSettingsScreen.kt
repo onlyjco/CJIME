@@ -1491,6 +1491,9 @@ private fun KeyboardFunctionTabBody(
                         valueRange = 0.1f..1.0f,
                         steps = 8,
                         searchAliases = listOf("长按空格多久开始"),
+                        onReset = if (kotlin.math.abs(inputSettings.cursorHoldSeconds - 0.2f) > 0.02f) ({
+                            KeyboardInputPreferences.update(context) { copy(cursorHoldSeconds = 0.2f) }
+                        }) else null,
                     ) { KeyboardInputPreferences.update(context) { copy(cursorHoldSeconds = (it * 10f).roundToInt() / 10f) } }
                 }
                 StudioSliderRow(
@@ -1499,6 +1502,9 @@ private fun KeyboardFunctionTabBody(
                     value = inputSettings.cursorSwipeLines.coerceIn(0.5f, 3.0f),
                     valueRange = 0.5f..3.0f,
                     steps = 9,
+                    onReset = if (kotlin.math.abs(inputSettings.cursorSwipeLines - 1f) > 0.05f) ({
+                        KeyboardInputPreferences.update(context) { copy(cursorSwipeLines = 1f) }
+                    }) else null,
                 ) { KeyboardInputPreferences.update(context) { copy(cursorSwipeLines = (it * 4f).roundToInt() / 4f) } }
                 StudioSliderRow(
                     title = "光标每移动一字所需距离",
@@ -1506,6 +1512,9 @@ private fun KeyboardFunctionTabBody(
                     value = inputSettings.cursorStepDp.coerceIn(6f, 24f),
                     valueRange = 6f..24f,
                     steps = 17,
+                    onReset = if (kotlin.math.abs(inputSettings.cursorStepDp - 10f) > 0.5f) ({
+                        KeyboardInputPreferences.update(context) { copy(cursorStepDp = 10f) }
+                    }) else null,
                 ) { KeyboardInputPreferences.update(context) { copy(cursorStepDp = it.roundToInt().toFloat()) } }
                 StudioSwitchRow("移动光标时振动", "光标每移一字震一下", inputSettings.cursorStepHaptic) {
                     KeyboardInputPreferences.update(context) { copy(cursorStepHaptic = it) }
@@ -1566,6 +1575,9 @@ private fun KeyboardFunctionTabBody(
                     valueRange = 20f..90f,
                     steps = 34,
                     enabled = inputSettings.cornerSymbolInput,
+                    onReset = if (kotlin.math.abs(inputSettings.symbolSwipeDp - 50f) > 0.5f) ({
+                        KeyboardInputPreferences.update(context) { copy(symbolSwipeDp = 50f) }
+                    }) else null,
                 ) { KeyboardInputPreferences.update(context) { copy(symbolSwipeDp = ((it - 20f) / 2f).roundToInt() * 2f + 20f) } }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 StudioSwitchRow(
@@ -1621,6 +1633,9 @@ private fun KeyboardFunctionTabBody(
                     value = inputSettings.symbolLongPressSeconds.coerceIn(0.1f, 1.0f),
                     valueRange = 0.1f..1.0f,
                     steps = 17,
+                    onReset = if (kotlin.math.abs(inputSettings.symbolLongPressSeconds - 0.5f) > 0.02f) ({
+                        KeyboardInputPreferences.update(context) { copy(symbolLongPressSeconds = 0.5f) }
+                    }) else null,
                 ) { KeyboardInputPreferences.update(context) { copy(symbolLongPressSeconds = (it * 20f).roundToInt() / 20f) } }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 StudioSwitchRow(
@@ -1645,6 +1660,9 @@ private fun KeyboardFunctionTabBody(
                     value = inputSettings.deleteRepeatSpeed.ordinal.toFloat(),
                     valueRange = 0f..(com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.entries.lastIndex.toFloat()),
                     steps = (com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.entries.size - 2).coerceAtLeast(0),
+                    onReset = if (inputSettings.deleteRepeatSpeed != com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.DEFAULT) ({
+                        KeyboardInputPreferences.update(context) { copy(deleteRepeatSpeed = com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.DEFAULT) }
+                    }) else null,
                 ) { v ->
                     val next = com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.entries[v.roundToInt().coerceIn(0, com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.entries.lastIndex)]
                     KeyboardInputPreferences.update(context) { copy(deleteRepeatSpeed = next) }
@@ -1656,6 +1674,9 @@ private fun KeyboardFunctionTabBody(
                     valueRange = 70f..120f,
                     steps = 4,
                     searchAliases = listOf("清空滑动距离"),
+                    onReset = if (kotlin.math.abs(inputSettings.clearSwipePercent - 100f) > 1f) ({
+                        KeyboardInputPreferences.update(context) { copy(clearSwipePercent = 100f) }
+                    }) else null,
                 ) { KeyboardInputPreferences.update(context) { copy(clearSwipePercent = (it / 10f).roundToInt() * 10f) } }
                 StudioSwitchRow("打字中清空整个输入框", "滑动清空时连同输入框已有文字一起清掉", inputSettings.clearAllWhileComposing) {
                     KeyboardInputPreferences.update(context) { copy(clearAllWhileComposing = it) }
@@ -1719,6 +1740,9 @@ private fun KeyboardFunctionTabBody(
                     valueRange = 0.05f..1.0f,
                     steps = 18,
                     searchAliases = listOf("长按语言键弹出列表"),
+                    onReset = if (kotlin.math.abs(inputSettings.languageMenuHoldSeconds - 0.15f) > 0.02f) ({
+                        KeyboardInputPreferences.update(context) { copy(languageMenuHoldSeconds = 0.15f) }
+                    }) else null,
                 ) { KeyboardInputPreferences.update(context) { copy(languageMenuHoldSeconds = (it * 20f).roundToInt() / 20f) } }
                 val timingModified = kotlin.math.abs(inputSettings.cursorHoldSeconds - 0.2f) > 0.02f ||
                     kotlin.math.abs(inputSettings.cursorSwipeLines - 1f) > 0.05f ||
@@ -1874,6 +1898,7 @@ private fun SoundHapticVisualTabBody(
                         valueRange = 0f..100f,
                         steps = 19,
                         searchAliases = listOf("音量大小"),
+                        onReset = if (soundVol != 20) ({ SettingsPreferences.setSoundVolume(context, 20) }) else null,
                     ) { SettingsPreferences.setSoundVolume(context, it.roundToInt()) }
                     KeySoundStyleSetting(embedded = true, onOpenSingleKeySound = onOpenSingleKeySound)
                     KeySoundCapturableSetting(embedded = true)
@@ -1942,6 +1967,7 @@ private fun SoundHapticVisualTabBody(
                             value = pressDuration.toFloat().coerceIn(0f, 100f),
                             valueRange = 0f..100f,
                             steps = 19,
+                            onReset = if (pressDuration != 0) ({ SettingsPreferences.setVibrationPressDuration(context, 0) }) else null,
                         ) { SettingsPreferences.setVibrationPressDuration(context, it.roundToInt()) }
                         StudioSliderRow(
                             title = "长按振动时长",
@@ -1949,6 +1975,7 @@ private fun SoundHapticVisualTabBody(
                             value = longPressDuration.toFloat().coerceIn(0f, 100f),
                             valueRange = 0f..100f,
                             steps = 19,
+                            onReset = if (longPressDuration != 0) ({ SettingsPreferences.setVibrationLongPressDuration(context, 0) }) else null,
                         ) { SettingsPreferences.setVibrationLongPressDuration(context, it.roundToInt()) }
                     }
                     if (hasAmplitudeControl || hapticPrimitives) {
@@ -1958,6 +1985,7 @@ private fun SoundHapticVisualTabBody(
                             value = pressAmplitude.toFloat().coerceIn(0f, 255f),
                             valueRange = 0f..255f,
                             steps = 50,
+                            onReset = if (pressAmplitude != 0) ({ SettingsPreferences.setVibrationPressAmplitude(context, 0) }) else null,
                         ) { SettingsPreferences.setVibrationPressAmplitude(context, it.roundToInt()) }
                         StudioSliderRow(
                             title = "长按振动振幅",
@@ -1965,6 +1993,7 @@ private fun SoundHapticVisualTabBody(
                             value = longPressAmplitude.toFloat().coerceIn(0f, 255f),
                             valueRange = 0f..255f,
                             steps = 50,
+                            onReset = if (longPressAmplitude != 0) ({ SettingsPreferences.setVibrationLongPressAmplitude(context, 0) }) else null,
                         ) { SettingsPreferences.setVibrationLongPressAmplitude(context, it.roundToInt()) }
                     }
                     if (pressDuration != 0 || longPressDuration != 0 || pressAmplitude != 0 || longPressAmplitude != 0) {

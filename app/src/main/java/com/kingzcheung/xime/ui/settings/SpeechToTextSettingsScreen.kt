@@ -1263,9 +1263,18 @@ private fun FloatingVoicePadSettingsSection() {
                 }
             }
             if (activeSlotSkin.imageFile != null) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("${activeSkinSlot.label}贴图不透明度", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${(activeSlotSkin.imageAlpha * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (kotlin.math.abs(activeSlotSkin.imageAlpha - 1f) > 0.01f) {
+                            ResetDefaultCapsuleButton {
+                                updateConfig {
+                                    writeSlotSkin(this, activeSkinSlot, activeSlotSkin.copy(imageAlpha = 1f))
+                                }
+                            }
+                        }
+                        Text("${(activeSlotSkin.imageAlpha * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
                 Slider(
                     value = activeSlotSkin.imageAlpha,

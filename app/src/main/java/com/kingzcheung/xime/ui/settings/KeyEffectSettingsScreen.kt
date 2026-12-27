@@ -104,23 +104,30 @@ internal fun KeyGapLightDetailSettings(
             }
         }
         Spacer(Modifier.height(8.dp))
-        KeyGapLightSlider("速度", "%.2f 倍".format(config.speed), config.speed, ranges.SPEED_RANGE, 5) {
+        val defaults = com.kingzcheung.xime.settings.KeyGapLightConfig()
+        KeyGapLightSlider("速度", "%.2f 倍".format(config.speed), config.speed, ranges.SPEED_RANGE, 5,
+            onReset = if (kotlin.math.abs(config.speed - defaults.speed) > 0.01f) ({ onChange(config.copy(speed = defaults.speed)) }) else null) {
             onChange(config.copy(speed = it))
         }
-        KeyGapLightSlider("范围", "%.1f 个键".format(config.reach), config.reach, ranges.REACH_RANGE, 5) {
+        KeyGapLightSlider("范围", "%.1f 个键".format(config.reach), config.reach, ranges.REACH_RANGE, 5,
+            onReset = if (kotlin.math.abs(config.reach - defaults.reach) > 0.05f) ({ onChange(config.copy(reach = defaults.reach)) }) else null) {
             onChange(config.copy(reach = it))
         }
-        KeyGapLightSlider("线宽", "%.1f".format(config.widthDp), config.widthDp, ranges.WIDTH_RANGE, 5) {
+        KeyGapLightSlider("线宽", "%.1f".format(config.widthDp), config.widthDp, ranges.WIDTH_RANGE, 5,
+            onReset = if (kotlin.math.abs(config.widthDp - defaults.widthDp) > 0.05f) ({ onChange(config.copy(widthDp = defaults.widthDp)) }) else null) {
             onChange(config.copy(widthDp = it))
         }
-        KeyGapLightSlider("亮度", "${Math.round(config.brightness * 100)}%", config.brightness, ranges.BRIGHTNESS_RANGE, 6) {
+        KeyGapLightSlider("亮度", "${Math.round(config.brightness * 100)}%", config.brightness, ranges.BRIGHTNESS_RANGE, 6,
+            onReset = if (kotlin.math.abs(config.brightness - defaults.brightness) > 0.01f) ({ onChange(config.copy(brightness = defaults.brightness)) }) else null) {
             onChange(config.copy(brightness = it))
         }
-        KeyGapLightSlider("拖尾", "${Math.round(config.tail * 100)}%", config.tail, ranges.TAIL_RANGE, 9) {
+        KeyGapLightSlider("拖尾", "${Math.round(config.tail * 100)}%", config.tail, ranges.TAIL_RANGE, 9,
+            onReset = if (kotlin.math.abs(config.tail - defaults.tail) > 0.01f) ({ onChange(config.copy(tail = defaults.tail)) }) else null) {
             onChange(config.copy(tail = it))
         }
         KeyGapLightSlider("层数", "${config.layers} 道", config.layers.toFloat(),
-            ranges.LAYERS_RANGE.first.toFloat()..ranges.LAYERS_RANGE.last.toFloat(), ranges.LAYERS_RANGE.last - ranges.LAYERS_RANGE.first - 1) {
+            ranges.LAYERS_RANGE.first.toFloat()..ranges.LAYERS_RANGE.last.toFloat(), ranges.LAYERS_RANGE.last - ranges.LAYERS_RANGE.first - 1,
+            onReset = if (config.layers != defaults.layers) ({ onChange(config.copy(layers = defaults.layers)) }) else null) {
             onChange(config.copy(layers = Math.round(it)))
         }
         // 画多少跟这三根滑条走：调大了每帧要画的线段更多。
@@ -140,12 +147,15 @@ internal fun KeyGapLightDetailSettings(
 
 @Composable
 private fun KeyGapLightSlider(title: String, valueText: String, value: Float, range: ClosedFloatingPointRange<Float>,
-    steps: Int, onChange: (Float) -> Unit) {
+    steps: Int, onReset: (() -> Unit)? = null, onChange: (Float) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Spacer(Modifier.width(8.dp))
             Text(valueText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.weight(1f))
+            if (onReset != null) {
+                ResetDefaultCapsuleButton(onClick = onReset)
+            }
         }
         Slider(value = value, onValueChange = onChange, valueRange = range, steps = steps)
     }

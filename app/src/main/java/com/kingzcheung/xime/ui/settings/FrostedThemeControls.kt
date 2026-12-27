@@ -31,10 +31,14 @@ internal fun FrostedThemeControls(config: FrostedGlassConfig, isDark: Boolean,
     val effective = remember(config, themeId, isDark) {
         themeId?.let { runCatching { config.legibleForTheme(it, isDark) }.getOrNull() }
     }
+    val defaults = remember(isDark) { FrostedGlassConfig.defaults(isDark) }
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp)) {
         if (!compact) Text(if (isDark) "深色玻璃效果" else "浅色玻璃效果", style = MaterialTheme.typography.titleMedium)
         GlassSlider("模糊强度", "${config.blurRadiusDp.roundToInt()} dp" +
-            if (blurAvailable) "" else " · 当前系统不可用", config.blurRadiusDp, 0f..40f, enabled = blurAvailable) {
+            if (blurAvailable) "" else " | 当前系统不可用", config.blurRadiusDp, 0f..40f, enabled = blurAvailable,
+            onReset = if (kotlin.math.abs(config.blurRadiusDp - defaults.blurRadiusDp) > 0.5f) ({
+                onChange(config.copy(blurRadiusDp = defaults.blurRadiusDp))
+            }) else null) {
             onChange(config.copy(blurRadiusDp = it.roundToInt().toFloat()))
         }
         // 白色玻璃底色最少 WHITE_GLASS_PANEL_OPACITY（见 FrostedKeyColors），没拖过时写出实际值；
@@ -44,12 +48,18 @@ internal fun FrostedThemeControls(config: FrostedGlassConfig, isDark: Boolean,
             ?: if (!isDark && !config.lightPanelCustom && config.backgroundOpacity < whiteGlassFloor) whiteGlassFloor else null
         GlassSlider("背景不透明度", "${(config.backgroundOpacity * 100).roundToInt()}%" +
             actualSuffix(config.backgroundOpacity, backgroundActual),
-            config.backgroundOpacity) {
+            config.backgroundOpacity,
+            onReset = if (kotlin.math.abs(config.backgroundOpacity - defaults.backgroundOpacity) > 0.01f || config.lightPanelCustom) ({
+                onChange(config.copy(backgroundOpacity = defaults.backgroundOpacity, lightPanelCustom = false))
+            }) else null) {
             onChange(config.copy(backgroundOpacity = (it * 100).roundToInt() / 100f,
                 lightPanelCustom = config.lightPanelCustom || !isDark))
         }
         GlassSlider("按键不透明度", "${(config.keyOpacity * 100).roundToInt()}%" +
-            actualSuffix(config.keyOpacity, effective?.keyOpacity), config.keyOpacity) {
+            actualSuffix(config.keyOpacity, effective?.keyOpacity), config.keyOpacity,
+            onReset = if (kotlin.math.abs(config.keyOpacity - defaults.keyOpacity) > 0.01f) ({
+                onChange(config.copy(keyOpacity = defaults.keyOpacity))
+            }) else null) {
             onChange(config.copy(keyOpacity = (it * 100).roundToInt() / 100f))
         }
         if (!compact) Text("浅色、深色分别保存。太透时会自动加深，保证文字清楚。",
@@ -67,10 +77,14 @@ internal fun actualSuffix(set: Float, actual: Float?): String {
 
 @Composable
 private fun GlassSlider(label: String, valueLabel: String, value: Float,
-    range: ClosedFloatingPointRange<Float> = 0f..1f, enabled: Boolean = true, onChange: (Float) -> Unit) {
+    range: ClosedFloatingPointRange<Float> = 0f..1f, enabled: Boolean = true,
+    onReset: (() -> Unit)? = null, onChange: (Float) -> Unit) {
     Column {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            if (onReset != null) {
+                ResetDefaultCapsuleButton(enabled = enabled, onClick = onReset)
+            }
             Text(valueLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         }
         Slider(value, onChange, valueRange = range, enabled = enabled,
