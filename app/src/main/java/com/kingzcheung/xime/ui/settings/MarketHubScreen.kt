@@ -129,6 +129,7 @@ fun MarketHubContent(
     onNavigateToModelLocal: () -> Unit = {},
     /** 内置方案（全拼、双拼、九键、14 键）在「语言与方案」里选。 */
     onNavigateToLanguages: () -> Unit = {},
+    onNavigateToSpeechToText: () -> Unit = {},
     onNavigateToClipboardSync: () -> Unit = {},
     initialTab: Int = 0,
 ) {
@@ -178,6 +179,7 @@ fun MarketHubContent(
                     )
                     else -> PluginsMarketTab(
                         onInstalledDetail = onNavigateToPluginDetail,
+                        onNavigateToSpeechToText = onNavigateToSpeechToText,
                         onNavigateToClipboardSync = onNavigateToClipboardSync,
                     )
                 }

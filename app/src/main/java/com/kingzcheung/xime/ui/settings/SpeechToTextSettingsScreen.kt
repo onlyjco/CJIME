@@ -70,6 +70,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -93,6 +94,8 @@ import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.plugin.core.api.PluginIcon
 import com.kingzcheung.xime.plugin.core.model.PluginCategory
 import com.kingzcheung.xime.plugin.core.api.AsrPlugin
+import com.kingzcheung.xime.plugin.core.model.PluginInfo
+import com.kingzcheung.xime.plugin.core.model.TrustLevel
 import com.kingzcheung.xime.plugin.core.runtime.PluginManager
 import com.kingzcheung.xime.speech.AsrBackendFactory
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -288,6 +291,7 @@ fun SpeechToTextSettingsContent(
     val context = LocalContext.current
     val api = com.kingzcheung.xime.speech.OnlineSpeechApi
     var stateTick by remember { mutableIntStateOf(0) }
+    val pluginInstances by PluginManager.pluginInstancesFlow.collectAsState()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { stateTick++ }
 
     var saveTuningAudio by remember {
@@ -295,13 +299,16 @@ fun SpeechToTextSettingsContent(
     }
 
     val offlineSupported = remember { OfflineAsrSettings.isSupported() }
-    val plugins = remember(stateTick) { runCatching { ExtensionManager.getEnabledAsrPlugins(context) }.getOrDefault(emptyList()) }
-    val pluginNames = remember(stateTick) {
+    val plugins = remember(stateTick, pluginInstances) { runCatching { ExtensionManager.getEnabledAsrPlugins(context) }.getOrDefault(emptyList()) }
+    val installedAsrPlugins = remember(stateTick, pluginInstances) {
+        runCatching { ExtensionManager.getPluginsByCategory(PluginCategory.ASR) }.getOrDefault(emptyList())
+    }
+    val pluginNames = remember(stateTick, pluginInstances) {
         runCatching { ExtensionManager.getAllInstalledPlugins().associate { it.id to it.name } }.getOrDefault(emptyMap())
     }
     val apiConfig = remember(stateTick) { api.config(context) }
     val builtinConfigured = remember(stateTick) { api.isConfigured(context) }
-    val activeRoute = remember(stateTick) {
+    val activeRoute = remember(stateTick, pluginInstances, plugins) {
         SettingsPreferences.getSttOnlinePluginId(context).takeIf { id -> plugins.any { it.first == id } }
             ?: api.BUILTIN_ID
     }
@@ -460,7 +467,11 @@ fun SpeechToTextSettingsContent(
                         SpeechModeOptionCard(
                             icon = Icons.TwoTone.CloudQueue,
                             title = "在线优先",
-                            subtitle = if (onlineReady) "$onlineProviderLabel，失败回退本地" else "需先填写 API 密钥",
+                            subtitle = when {
+                                onlineReady -> "$onlineProviderLabel，失败回退本地"
+                                installedAsrPlugins.isNotEmpty() -> "请选择语音插件或填写 API 密钥"
+                                else -> "需先填写 API 密钥"
+                            },
                             selected = showOnlinePanel,
                             tag = "speech-mode-online",
                             modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -501,7 +512,11 @@ fun SpeechToTextSettingsContent(
                             )
                             if (needOnlineKeyHint && !onlineReady) {
                                 Text(
-                                    text = "请先在下方填写 API 密钥或完成语音插件配置，填好后自动切到「在线优先」。",
+                                    text = if (installedAsrPlugins.isNotEmpty()) {
+                                        "请在下方选择语音插件，或切到内置接口并填写 API 密钥，就绪后自动切到「在线优先」。"
+                                    } else {
+                                        "请先在下方填写 API 密钥或完成语音插件配置，填好后自动切到「在线优先」。"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -633,20 +648,28 @@ internal fun OnlineSpeechApiSection(
     var status by remember { mutableStateOf(api.status(context)) }
     var testing by remember { mutableStateOf(false) }
     var configured by remember { mutableStateOf(api.isConfigured(context)) }
-    // 自己装的语音插件（市场以外导入的也算）走哪一路。
+    // 已安装的语音插件（含市场刚装完默认未启用的）：装了就展示在顶部，点一下即可启用并切换。
     var tick by remember { mutableStateOf(0) }
+    val pluginInstances by PluginManager.pluginInstancesFlow.collectAsState()
+    var switching by remember { mutableStateOf(false) }
+    var pendingTrustPlugin by remember { mutableStateOf<PluginInfo?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
-    val plugins = remember(tick) { runCatching { ExtensionManager.getEnabledAsrPlugins(context) }.getOrDefault(emptyList()) }
-    val pluginNames = remember(tick) {
+    val installedAsrPlugins = remember(tick, pluginInstances) {
+        runCatching { ExtensionManager.getPluginsByCategory(PluginCategory.ASR) }.getOrDefault(emptyList())
+    }
+    val plugins = remember(tick, pluginInstances) {
+        runCatching { ExtensionManager.getEnabledAsrPlugins(context) }.getOrDefault(emptyList())
+    }
+    val pluginNames = remember(tick, pluginInstances) {
         runCatching { ExtensionManager.getAllInstalledPlugins().associate { it.id to it.name } }.getOrDefault(emptyMap())
     }
-    var route by remember(tick) {
+    var route by remember(tick, pluginInstances, plugins) {
         mutableStateOf(SettingsPreferences.getSttOnlinePluginId(context).takeIf { id -> plugins.any { it.first == id } }
             ?: api.BUILTIN_ID)
     }
     fun routeReady(id: String): Boolean = plugins.firstOrNull { it.first == id }?.second
         ?.let { plugin -> runCatching { plugin.isConfigured() }.getOrDefault(false) } ?: configured
-    var preferOnlineState by remember(tick) {
+    var preferOnlineState by remember(tick, pluginInstances, route, configured) {
         mutableStateOf(if (route == api.BUILTIN_ID) api.isActive(context)
             else !SettingsPreferences.isSttUseLocal(context) && routeReady(route))
     }
@@ -674,20 +697,168 @@ internal fun OnlineSpeechApiSection(
         }
         onStateChanged?.invoke()
     }
-    fun choose(id: String) {
-        route = id
-        SettingsPreferences.setSttOnlinePluginId(context, id)
-        // 换到还没填好的那一路：先关掉优先在线，免得说话时落到别的插件上。
-        if (!routeReady(id) && effectivePreferOnline) {
-            preferOnlineState = false
-            SettingsPreferences.setSttUseLocal(context, true)
+    fun chooseBuiltin() {
+        if (switching) return
+        switching = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    installedAsrPlugins.forEach { other ->
+                        if (SettingsPreferences.isPluginEnabled(context, other.id)) {
+                            SettingsPreferences.setPluginEnabled(context, other.id, false)
+                        }
+                        PluginManager.unloadPlugin(other.id)
+                    }
+                    SettingsPreferences.setSttOnlinePluginId(context, api.BUILTIN_ID)
+                }
+                route = api.BUILTIN_ID
+                if (!configured && effectivePreferOnline) {
+                    preferOnlineState = false
+                    SettingsPreferences.setSttUseLocal(context, true)
+                }
+                tick++
+                onStateChanged?.invoke()
+            } finally {
+                switching = false
+            }
         }
-        onStateChanged?.invoke()
+    }
+    fun activatePlugin(pluginInfo: PluginInfo) {
+        if (switching) return
+        switching = true
+        scope.launch {
+            try {
+                val launched = withContext(Dispatchers.IO) {
+                    installedAsrPlugins.filter { it.id != pluginInfo.id }.forEach { other ->
+                        if (SettingsPreferences.isPluginEnabled(context, other.id)) {
+                            SettingsPreferences.setPluginEnabled(context, other.id, false)
+                        }
+                        PluginManager.unloadPlugin(other.id)
+                    }
+                    SettingsPreferences.setPluginEnabled(context, pluginInfo.id, true)
+                    PluginManager.launchPlugin(pluginInfo.id)
+                    ExtensionManager.getEnabledAsrPlugins(context).firstOrNull { it.first == pluginInfo.id }?.second
+                }
+                if (launched == null) {
+                    withContext(Dispatchers.IO) {
+                        SettingsPreferences.setPluginEnabled(context, pluginInfo.id, false)
+                        PluginManager.unloadPlugin(pluginInfo.id)
+                    }
+                    com.kingzcheung.xime.ui.i18n.UiToast.makeText(
+                        context,
+                        "插件「${pluginInfo.name.ifBlank { pluginInfo.id }}」未能启动，请在插件管理中检查状态",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    route = pluginInfo.id
+                    SettingsPreferences.setSttOnlinePluginId(context, pluginInfo.id)
+                    val ready = runCatching { launched.isConfigured() }.getOrDefault(false)
+                    if (!ready && effectivePreferOnline) {
+                        preferOnlineState = false
+                        SettingsPreferences.setSttUseLocal(context, true)
+                    }
+                }
+                tick++
+                onStateChanged?.invoke()
+            } finally {
+                switching = false
+            }
+        }
+    }
+    fun selectPlugin(pluginInfo: PluginInfo) {
+        val compatible = runCatching { PluginManager.isPluginHostCompatible(pluginInfo) }.getOrDefault(true)
+        if (!compatible) {
+            com.kingzcheung.xime.ui.i18n.UiToast.makeText(
+                context,
+                "该插件不支持当前版本，已跳过加载",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        val enabledNow = runCatching { SettingsPreferences.isPluginEnabled(context, pluginInfo.id) }.getOrDefault(false)
+        if (pluginInfo.trustLevel != TrustLevel.TRUSTED && !enabledNow) {
+            pendingTrustPlugin = pluginInfo
+        } else {
+            activatePlugin(pluginInfo)
+        }
+    }
+    pendingTrustPlugin?.let { info ->
+        PluginTrustConfirmDialog(
+            extension = info,
+            onConfirm = {
+                pendingTrustPlugin = null
+                activatePlugin(info)
+            },
+            onDismiss = { pendingTrustPlugin = null },
+        )
     }
     // 火山引擎(豆包)：密钥一栏是 API Key 或 Access Token，模型一栏是资源 ID，旧版鉴权多一栏 App ID。
     val volcengine = com.kingzcheung.xime.speech.VolcengineSpeechApi.isVolcengine(baseUrl)
     SettingsSection(title = sectionTitle, searchKey = "在线语音") {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 装了语音插件就把线路切换放最顶部，进页即可直接点选，不必先滑过 API 密钥框。
+        if (installedAsrPlugins.isNotEmpty()) {
+            installedAsrPlugins.forEach { info ->
+                val id = info.id
+                val compatible = runCatching { PluginManager.isPluginHostCompatible(info) }.getOrDefault(true)
+                val enabledNow = runCatching { SettingsPreferences.isPluginEnabled(context, id) }.getOrDefault(false)
+                val chosen = id == route
+                val displayName = info.name.ifBlank { pluginNames[id] ?: id }
+                SettingsItem(
+                    icon = Icons.TwoTone.GraphicEq,
+                    title = displayName,
+                    subtitle = when {
+                        !compatible -> "与当前版本不兼容，已跳过加载"
+                        !chosen && !enabledNow -> "点一下启用并改用这个插件"
+                        !chosen -> "点一下改用这个插件"
+                        routeReady(id) -> "在线语音用这个插件"
+                        else -> "先在「扩展 › 插件」里这个插件的页面填好接口"
+                    },
+                    subtitleJumps = if (compatible && chosen && !routeReady(id)) listOf("扩展 › 插件") else emptyList(),
+                    status = when {
+                        !compatible -> "不兼容"
+                        chosen && effectivePreferOnline -> "正在用"
+                        chosen -> "已选线路（当前离线）"
+                        !enabledNow -> "未启用"
+                        else -> null
+                    },
+                    statusTone = when {
+                        !compatible -> SettingsStatusTone.WARNING
+                        chosen && effectivePreferOnline -> SettingsStatusTone.OK
+                        else -> SettingsStatusTone.NEUTRAL
+                    },
+                    onClick = { if (!chosen || !enabledNow) selectPlugin(info) },
+                )
+            }
+            val builtinChosen = route == api.BUILTIN_ID
+            SettingsItem(
+                icon = Icons.TwoTone.GraphicEq,
+                title = "内置接口（API 密钥）",
+                subtitle = if (builtinChosen) "使用下方填写的接口地址和 API 密钥" else "点一下切回内置 API 密钥接口",
+                status = when {
+                    builtinChosen && effectivePreferOnline -> "正在用"
+                    builtinChosen -> "已选线路（当前离线）"
+                    else -> null
+                },
+                statusTone = if (builtinChosen && effectivePreferOnline) SettingsStatusTone.OK else SettingsStatusTone.NEUTRAL,
+                onClick = { if (!builtinChosen) chooseBuiltin() },
+            )
+            if (route != api.BUILTIN_ID && onOpenPluginSettings != null) {
+                val selectedPluginName = pluginNames[route] ?: route
+                SettingsItem(
+                    icon = Icons.TwoTone.GraphicEq,
+                    title = "${selectedPluginName}参数设置",
+                    subtitle = "前往插件页调整识别模式、杂音过滤或重置设备等专属选项",
+                    onClick = { onOpenPluginSettings(route) },
+                )
+            }
+            if (route == api.BUILTIN_ID) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+            }
+        }
+        if (route == api.BUILTIN_ID) Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showNeedKeyHint) {
                 Text(
                     text = "请先填写 API 密钥（填好后将自动启用在线优先）",
@@ -745,41 +916,6 @@ internal fun OnlineSpeechApiSection(
             }
             Text(if (volcengine) "新版填 API Key。旧版在接口配置里填写 App ID 和 Access Token。" else "密钥仅保存在本机、不进入备份。检测连接会向所选服务发送一秒测试静音。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        // 装了语音插件才出现：上面的内置接口和每个插件各一行，点哪行用哪一路；插件的接口在它自己的插件页里填。
-        if (plugins.isNotEmpty()) {
-            val builtinChosen = route == api.BUILTIN_ID
-            SettingsItem(icon = Icons.TwoTone.GraphicEq, title = "上面填的接口",
-                subtitle = if (builtinChosen) "在线语音用这一路" else "点一下改用这一路",
-                status = when {
-                    builtinChosen && effectivePreferOnline -> "正在用"
-                    builtinChosen -> "已选线路（当前离线）"
-                    else -> null
-                },
-                onClick = { choose(api.BUILTIN_ID) })
-            plugins.forEach { (id, _) ->
-                val chosen = id == route
-                SettingsItem(icon = Icons.TwoTone.GraphicEq, title = pluginNames[id] ?: id,
-                    subtitle = if (!chosen) "点一下改用这个插件"
-                        else if (routeReady(id)) "在线语音用这个插件"
-                        else "先在「扩展 › 插件」里这个插件的页面填好接口",
-                    subtitleJumps = if (chosen && !routeReady(id)) listOf("扩展 › 插件") else emptyList(),
-                    status = when {
-                        chosen && effectivePreferOnline -> "正在用"
-                        chosen -> "已选线路（当前离线）"
-                        else -> null
-                    },
-                    onClick = { choose(id) })
-            }
-            if (route != api.BUILTIN_ID && onOpenPluginSettings != null) {
-                val selectedPluginName = pluginNames[route] ?: route
-                SettingsItem(
-                    icon = Icons.TwoTone.GraphicEq,
-                    title = "${selectedPluginName}参数设置",
-                    subtitle = "前往插件页调整识别模式、杂音过滤或重置设备等专属选项",
-                    onClick = { onOpenPluginSettings(route) },
-                )
-            }
         }
         val sendsOnlineContext = route == api.BUILTIN_ID &&
             bodyTemplate.isBlank() &&

@@ -217,6 +217,7 @@ fun SettingsScreen(
                 onNavigateToLocal = { navController.navigate(SettingsRoutes.Schema) },
                 onNavigateToModelLocal = { navController.navigate(SettingsRoutes.ModelLocal) },
                 onNavigateToLanguages = { navController.navigate("languages") },
+                onNavigateToSpeechToText = { navController.navigate(SettingsRoutes.SpeechToText) },
                 onNavigateToClipboardSync = { navController.navigate(SettingsRoutes.ClipboardSync) },
                 onNavigateToPlugins = {
                     if (navController.previousBackStackEntry?.destination?.route == SettingsRoutes.Plugins)

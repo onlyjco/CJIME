@@ -252,13 +252,13 @@ internal fun InstalledPluginsList(
                         onOpenMarketDetail = { onNavigateToPluginDetail(extension.id) },
                         isActive = when (extension.category) {
                             PluginCategory.ASR ->
-                                extension.id == activeAsrPluginId
+                                extension.id == activeAsrPluginId && SettingsPreferences.isPluginEnabled(context, extension.id)
                             PluginCategory.CLIPBOARD_SYNC ->
                                 extension.id == activeClipboardSyncPluginId
                             else -> false
                         },
                         onActivate = when (extension.category) {
-                            // 语音页已改为内置在线接口，不再挑语音插件。
+                            PluginCategory.ASR -> onNavigateToSpeechToText
                             PluginCategory.CLIPBOARD_SYNC -> onNavigateToClipboardSync
                             else -> null
                         }
@@ -552,48 +552,56 @@ internal fun ExtensionItem(
     }
 
     if (showTrustConfirm) {
-        val badge = trustBadge(extension.trustLevel)
-        AlertDialog(
-            onDismissRequest = {
+        PluginTrustConfirmDialog(
+            extension = extension,
+            onConfirm = {
+                val action = trustConfirmAction
+                showTrustConfirm = false
+                trustConfirmAction = null
+                action?.invoke()
+            },
+            onDismiss = {
                 showTrustConfirm = false
                 trustConfirmAction = null
             },
-            title = { Text("启用非官方插件") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("插件「${extension.name}」未被标记为官方(${badge?.first ?: "未知来源"})。")
-                    Text("非官方插件可能访问您输入的内容或网络，请确认来源可信后再启用。")
-                    if (extension.description.isNotEmpty()) {
-                        Text(
-                            text = "描述：${extension.description}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val action = trustConfirmAction
-                        showTrustConfirm = false
-                        trustConfirmAction = null
-                        action?.invoke()
-                    }
-                ) {
-                    Text("继续启用")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showTrustConfirm = false
-                    trustConfirmAction = null
-                }) {
-                    Text("取消")
-                }
-            }
         )
     }
+}
+
+@Composable
+internal fun PluginTrustConfirmDialog(
+    extension: PluginInfo,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val badge = trustBadge(extension.trustLevel)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("启用非官方插件") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("插件「${extension.name}」未被标记为官方(${badge.first})。")
+                Text("非官方插件可能访问您输入的内容或网络，请确认来源可信后再启用。")
+                if (extension.description.isNotEmpty()) {
+                    Text(
+                        text = "描述：${extension.description}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("继续启用")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
 }
 
 // 插件网络访问授权：展示声明/待授权域名，未授权可授权，已授权可撤销

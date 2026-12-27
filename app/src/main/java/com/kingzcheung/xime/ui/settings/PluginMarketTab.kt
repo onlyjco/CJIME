@@ -35,6 +35,7 @@ import com.kingzcheung.xime.viewmodel.PluginsSettingsViewModel
 @Composable
 internal fun PluginsMarketTab(
     onInstalledDetail: (String) -> Unit,
+    onNavigateToSpeechToText: () -> Unit = {},
     onNavigateToClipboardSync: () -> Unit = {},
 ) {
     val model: PluginMarketViewModel = viewModel()
@@ -102,11 +103,12 @@ internal fun PluginsMarketTab(
                         viewModel = pluginsViewModel,
                         onOpenMarketDetail = { onInstalledDetail(extension.id) },
                         isActive = when (extension.category) {
-                            PluginCategory.ASR -> extension.id == activeAsrPluginId
+                            PluginCategory.ASR -> extension.id == activeAsrPluginId && SettingsPreferences.isPluginEnabled(context, extension.id)
                             PluginCategory.CLIPBOARD_SYNC -> extension.id == activeClipboardSyncPluginId
                             else -> false
                         },
                         onActivate = when (extension.category) {
+                            PluginCategory.ASR -> onNavigateToSpeechToText
                             PluginCategory.CLIPBOARD_SYNC -> onNavigateToClipboardSync
                             else -> null
                         },
