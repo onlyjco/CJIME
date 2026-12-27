@@ -981,7 +981,12 @@ internal fun FrameAndSizePanel(
         SettingsPreferences.setSplitKeyboardEnabled(context, it)
     }
     if (inputSettings.splitKeyboardEnabled) {
-        StudioSwitchRow("分体右半边补充 G 键", "右半中排多放一个 G 键", inputSettings.splitRightG, searchAliases = listOf("右半边也放 G 键")) {
+        StudioSwitchRow(
+            "分体右半边补充 G、V 键",
+            "右半中排与底排补齐 G、V 键，三排左右对称对齐",
+            inputSettings.splitRightG,
+            searchAliases = listOf("右半边也放 G 键", "分体右半边补充 G 键", "右半边补充 V 键"),
+        ) {
             SettingsPreferences.setSplitRightGEnabled(context, it)
         }
     }
@@ -6380,7 +6385,7 @@ private fun Row2EdgeGapPanel(
     leftKeyLabel: String = "A",
     rightKeyLabel: String = "L",
     fallbackToGlobal: Boolean = true,
-    scopeHint: String = "仅对存在第二排留白的布局生效；分体键盘与带分号 10 键排布自动忽略。上方预览中的占位格保持常驻，方便随时切换。",
+    scopeHint: String = "带分号 10 键排布自动忽略；分体 26 键开启「分体右半边补充 G、V 键」时，「保留留白」会略微收窄第二排以对齐 T/Y，「延伸 A/L」与「整排均分」均按 5 键填满。上方预览中的占位格保持常驻，方便随时切换。",
     defaultKeepDesc: String? = null,
 ) {
     val current = if (isLeft) customStyle.effectiveRow2LeftGapMode(fallbackToGlobal) else customStyle.effectiveRow2RightGapMode(fallbackToGlobal)

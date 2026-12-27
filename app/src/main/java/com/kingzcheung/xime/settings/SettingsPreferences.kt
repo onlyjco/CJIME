@@ -181,8 +181,8 @@ object SettingsPreferences {
 
     const val KEY_SPLIT_RIGHT_G = "split_keyboard_right_g"
 
-    /** 分体 26 键右半中排开头再放一个 G（别人提的需求，默认关）；只影响分体键盘。 */
-    fun isSplitRightGEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_SPLIT_RIGHT_G, false)
+    /** 分体 26 键右半中排与底排补齐 G、V（默认开，三排左右对称对齐）；只影响分体键盘。 */
+    fun isSplitRightGEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_SPLIT_RIGHT_G, true)
 
     fun setSplitRightGEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SPLIT_RIGHT_G, enabled).apply()

@@ -166,8 +166,8 @@ data class KeyboardInputPreferences(
     /** 九键数字键下方角标那一滑的动作（#297），见 [com.kingzcheung.xime.settings.LetterSwipeBindings.T9]。默认空。 */
     val t9Swipes: Map<String, String> = emptyMap(),
     val splitKeyboardEnabled: Boolean = false,
-    /** 分体 26 键右半中排再放一个 G（默认关）。 */
-    val splitRightG: Boolean = false,
+    /** 分体 26 键右半补齐 G、V（默认开，三排左右对称对齐）。 */
+    val splitRightG: Boolean = true,
     /** 中缝和两侧留空用键盘底色填满（默认镂空）。 */
     val fillBlankAreas: Boolean = false,
     /** 加宽按键：两侧留白和横向键缝变小，键帽更宽（默认关，见 [KeyVisualPolicy.widened]）。 */

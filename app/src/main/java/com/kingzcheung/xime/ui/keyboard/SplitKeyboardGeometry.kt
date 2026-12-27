@@ -125,11 +125,14 @@ internal object SplitKeyboardGeometry {
         }
     }
 
+    /** 对称分体 26 键补齐 G/V 时，底排 Shift 与删除键的基准权重（与 ZXCV/VBNM 合占 5.0 格）。 */
+    const val SYMMETRIC_SIDE_KEY_WEIGHT = 1.2f
+
     /**
-     * 分体「右半边也放 G」（设置，默认关）：中排是 a s d f g | h j k l 时，右半开头再放一个 G，
-     * 右半五键贴到行尾，与上一排 y u i o p 上下对齐；左半不动，缝的右边与其他行一致，中缝不变。
+     * 分体「右半边补充 G、V 键」（默认开）：中排是 a s d f g | h j k l 时，右半开头再放一个 G，
+     * 使左半 a..g 与右半 g..l 各占满 5 格，内侧两个 G 分别与 T、Y 垂直齐平，中缝与第一排完全一致。
      * 只认 26 键这一种中排（九个单字母键、左五右四、第五个是 g）：14 键、注音、自定义十键中排、不分体一律原样。
-     * 缝窄到放不下一个键时也原样。尺寸都是 dp 数值。
+     * 尺寸都是 dp 数值。
      */
     fun homeRowWithRightG(
         keys: List<String>,
@@ -142,9 +145,44 @@ internal object SplitKeyboardGeometry {
         val plain = SplitHomeRow(keys, -1, gap, endInset)
         if (!enabled || splitAt != 5 || keys.size != 9 || keys.any { it.length != 1 } ||
             !keys[4].equals("g", ignoreCase = true)) return plain
-        val narrowed = gap + endInset - unitWidth
-        if (!narrowed.isFinite() || narrowed < 0f) return plain
-        return SplitHomeRow(keys.take(splitAt) + keys[4] + keys.drop(splitAt), splitAt, narrowed, 0f)
+        if (!gap.isFinite() || gap < 0f || !unitWidth.isFinite() || unitWidth <= 0f) return plain
+        return SplitHomeRow(keys.take(splitAt) + keys[4] + keys.drop(splitAt), splitAt, gap, endInset)
+    }
+
+    /**
+     * 分体「右半边补充 G、V 键」第三排：z x c v | b n m 补齐右半 V，成为 z x c v | v b n m。
+     * 只认标准 26 键底排（七个单字母键、左四右三、第四个是 v）：其余布局一律原样。
+     */
+    fun bottomRowWithRightV(
+        keys: List<String>,
+        splitAt: Int,
+        enabled: Boolean,
+    ): SplitBottomRow {
+        if (!enabled || splitAt != 4 || keys.size != 7 || keys.any { it.length != 1 } ||
+            !keys[3].equals("v", ignoreCase = true)) return SplitBottomRow(keys, -1)
+        return SplitBottomRow(keys.take(splitAt) + keys[3] + keys.drop(splitAt), splitAt)
+    }
+
+    /**
+     * 对称分体第二排的左右留白与单键基准宽（dp）。
+     * - 保留留白：外侧各留 0.5 格，5 个键平分 4.5 格（0.9 格/键），内侧 G 与 T/Y 齐平；
+     * - 关闭留白（延伸 A/L 或整排均分）：外侧清零，5 个键平分 5.0 格（1.0 格/键），内外均齐平。
+     */
+    fun symmetricHomeRowMetrics(
+        maxWidthDp: Float,
+        gapDp: Float,
+        leftFill: Boolean,
+        rightFill: Boolean,
+        leftSpanSum: Float = 5f,
+        rightSpanSum: Float = 5f,
+    ): SymmetricHomeRowMetrics {
+        val baseUnit = ((maxWidthDp - gapDp) / 10f).coerceAtLeast(0f)
+        val half = baseUnit * MIDLINE_UNITS
+        val leftInset = if (leftFill) 0f else baseUnit * 0.5f
+        val rightInset = if (rightFill) 0f else baseUnit * 0.5f
+        val leftKeyUnit = (half - leftInset).coerceAtLeast(0f) / leftSpanSum.coerceAtLeast(1f)
+        val rightKeyUnit = (half - rightInset).coerceAtLeast(0f) / rightSpanSum.coerceAtLeast(1f)
+        return SymmetricHomeRowMetrics(leftInset, rightInset, leftKeyUnit, rightKeyUnit)
     }
 
     /** 底排在空格键内部分开：左侧空格补足到中线，其余归右侧。[leftFixed] 是空格左边各键的总宽。 */
@@ -179,6 +217,17 @@ internal object SplitKeyboardGeometry {
 
 /** 中排实际排出的键：[keys] 含补上的 G，[mirrorIndex] 是它的位置（-1 没补），[gap]、[endInset] 为这一行的缝宽和行尾留白（dp）。 */
 internal data class SplitHomeRow(val keys: List<String>, val mirrorIndex: Int, val gap: Float, val endInset: Float)
+
+/** 底排实际排出的键：[keys] 含补上的 V，[mirrorIndex] 是它的位置（-1 没补）。 */
+internal data class SplitBottomRow(val keys: List<String>, val mirrorIndex: Int)
+
+/** 对称分体中排两半各自的留白与单键基准宽（dp）。 */
+internal data class SymmetricHomeRowMetrics(
+    val leftInsetDp: Float,
+    val rightInsetDp: Float,
+    val leftKeyUnitDp: Float,
+    val rightKeyUnitDp: Float,
+)
 
 /**
  * 分体中缝的实际位置（窗口像素坐标），由每行的缝占位上报。

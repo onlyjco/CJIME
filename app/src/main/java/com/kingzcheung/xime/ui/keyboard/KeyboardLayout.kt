@@ -907,9 +907,12 @@ fun KeyboardLayout(
                                 ?: if ((if (LocalCustomLayout.current != null) row1Raw.sumOf { it.length } else row1Raw.size) > 9) 0.dp else 16.dp).value
                         },
                     )
-                    val row2GapEligible = !splitKeyboard && !zhuyin && !honeycomb &&
-                        row1Raw.size >= 2 && (rawRow1Start > 0f || rawRow1End > 0f)
-                    val row2GapLayout = run {
+                    val splitSymmetricHome = splitRightG && !fourteenKey && !zhuyin && !honeycomb &&
+                        !splitWeighted && splitAt1 == 5 && row1Raw.size == 9 &&
+                        row1Raw.all { it.length == 1 } && row1Raw[4].equals("g", ignoreCase = true)
+                    val row2GapEligible = (!splitKeyboard || splitSymmetricHome) && !zhuyin && !honeycomb &&
+                        row1Raw.size >= 2 && (rawRow1Start > 0f || rawRow1End > 0f || splitSymmetricHome)
+                    val row2LeftMode = if (row2GapEligible) {
                         val row1Base = pairedRows.getOrElse(1) { row1Raw }
                         val fallbackGlobal = isStandardNineKeyRow1(
                             row1 = row1Base,
@@ -917,21 +920,33 @@ fun KeyboardLayout(
                                 (letterLayout?.widths?.get(key) ?: 1f) * customKeyStyle.widthScaleFor(key.lowercase())
                             },
                         )
-                        resolveRow2GapLayout(
-                            leftMode = if (row2GapEligible) customKeyStyle.effectiveRow2LeftGapMode(fallbackGlobal)
-                            else com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP,
-                            rightMode = if (row2GapEligible) customKeyStyle.effectiveRow2RightGapMode(fallbackGlobal)
-                            else com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP,
-                            rawStartInsetDp = rawRow1Start,
-                            rawEndInsetDp = rawRow1End,
-                            defaultExtendLastKeyToEdge = fourteenHomeRowLastKeyToEdge(fourteenKey, row1Raw, evenMergedKeys),
+                        customKeyStyle.effectiveRow2LeftGapMode(fallbackGlobal)
+                    } else com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP
+                    val row2RightMode = if (row2GapEligible) {
+                        val row1Base = pairedRows.getOrElse(1) { row1Raw }
+                        val fallbackGlobal = isStandardNineKeyRow1(
+                            row1 = row1Base,
+                            customWidths = row1Base.associateWith { key ->
+                                (letterLayout?.widths?.get(key) ?: 1f) * customKeyStyle.widthScaleFor(key.lowercase())
+                            },
                         )
-                    }
+                        customKeyStyle.effectiveRow2RightGapMode(fallbackGlobal)
+                    } else com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP
+                    val row2GapLayout = resolveRow2GapLayout(
+                        leftMode = if (splitSymmetricHome) com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP else row2LeftMode,
+                        rightMode = if (splitSymmetricHome) com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP else row2RightMode,
+                        rawStartInsetDp = rawRow1Start,
+                        rawEndInsetDp = rawRow1End,
+                        defaultExtendLastKeyToEdge = fourteenHomeRowLastKeyToEdge(fourteenKey, row1Raw, evenMergedKeys),
+                    )
+                    val splitLeftFillRow = splitSymmetricHome &&
+                        row2LeftMode != com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP
+                    val splitRightFillRow = splitSymmetricHome &&
+                        row2RightMode != com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP
                     if (isVoiceMode && !isVoiceSticky) {
-                        // 右半补 G 时行尾留白交给这一行自己算（右半贴到行尾），与正常按键行一致。
-                        val voiceRow1Start = if (row2GapLayout.extendFirstKeyToEdge) 0.dp else row2GapLayout.startInsetDp.dp
-                        val voiceRow1End = if (splitRightG || row2GapLayout.extendLastKeyToEdge) 0.dp else row2GapLayout.endInsetDp.dp
-                        val voiceRow1Spans = if (row2GapEligible &&
+                        val voiceRow1Start = if (splitSymmetricHome || row2GapLayout.extendFirstKeyToEdge) 0.dp else row2GapLayout.startInsetDp.dp
+                        val voiceRow1End = if (splitSymmetricHome || row2GapLayout.extendLastKeyToEdge) 0.dp else row2GapLayout.endInsetDp.dp
+                        val voiceRow1Spans = if (!splitSymmetricHome && row2GapEligible &&
                             (row2GapLayout.extendFirstKeyToEdge || row2GapLayout.extendLastKeyToEdge)
                         ) {
                             val unitDp = splitCellDp.coerceAtLeast(1f)
@@ -956,6 +971,8 @@ fun KeyboardLayout(
                                 keyboardBackgroundColor = keyboardBackgroundColor,
                                 splitAt = splitAt1, splitGap = splitGapDp, splitRow = 1,
                                 splitRightG = splitRightG, endInset = standardRowEndInset ?: 16.dp,
+                                splitLeftFillRow = splitLeftFillRow,
+                                splitRightFillRow = splitRightFillRow,
                             )
                         }
                     } else {
@@ -974,10 +991,10 @@ fun KeyboardLayout(
                                 ),
                                 isShifted = isShifted,
                                 isAsciiMode = isAsciiMode,
-                                edgeInset = row2GapLayout.startInsetDp.dp,
-                                edgeEndInset = row2GapLayout.endInsetDp.dp,
-                                extendFirstKeyToEdge = row2GapLayout.extendFirstKeyToEdge,
-                                extendLastKeyToEdge = row2GapLayout.extendLastKeyToEdge,
+                                edgeInset = if (splitSymmetricHome) 0.dp else row2GapLayout.startInsetDp.dp,
+                                edgeEndInset = if (splitSymmetricHome) 0.dp else row2GapLayout.endInsetDp.dp,
+                                extendFirstKeyToEdge = !splitSymmetricHome && row2GapLayout.extendFirstKeyToEdge,
+                                extendLastKeyToEdge = !splitSymmetricHome && row2GapLayout.extendLastKeyToEdge,
                                 onSwipeStateChange = { state, bounds ->
                                     processSwipeState(
                                         state,
@@ -993,6 +1010,8 @@ fun KeyboardLayout(
                                 configVersion = cfgVer,
                                 splitAt = splitAt1, splitGap = splitGapDp, splitRow = 1,
                                 splitRightG = splitRightG,
+                                splitLeftFillRow = splitLeftFillRow,
+                                splitRightFillRow = splitRightFillRow,
                             )
                         }
                     }
@@ -1013,6 +1032,7 @@ fun KeyboardLayout(
                                     ?: if (letterRowGeometry != null) letterDeleteKeyWeight else 1.2f,
                                 letterWeight = letterBottomWeight,
                                 splitAt = splitAt2, splitGap = splitGapDp,
+                                splitRightG = splitRightG,
                             )
                         }
                     } else if (zhuyin) {
@@ -1065,6 +1085,7 @@ fun KeyboardLayout(
                             fourteenKey = fourteenKey,
                             splitAt2 = splitAt2,
                             splitGapDp = splitGapDp,
+                            splitRightG = splitRightG,
                             frameSideKeyWeight = frameSideKeyWeight,
                             letterDeleteKeyWeight = letterDeleteKeyWeight,
                             letterBottomWeight = letterBottomWeight,
@@ -1768,6 +1789,7 @@ private fun KeyboardThirdLetterRow(
     fourteenKey: Boolean,
     splitAt2: Int,
     splitGapDp: Dp,
+    splitRightG: Boolean = false,
     frameSideKeyWeight: Float,
     letterDeleteKeyWeight: Float,
     letterBottomWeight: Float,
@@ -1791,9 +1813,24 @@ private fun KeyboardThirdLetterRow(
     onSwipeStateChange: (SwipeState, Rect) -> Unit,
     deleteKey: @Composable (Modifier) -> Unit,
 ) {
+    val bottomKeysRaw = renderRows.getOrElse(2) { listOf("z", "x", "c", "v", "b", "n", "m") }
+    val bottomLayout = LocalCustomLayout.current
+    val bottomEvenMerged = LocalEvenMergedKeys.current
+    val bottomWeighted = bottomLayout != null || fourteenKey
+    val mirrorBottom = SplitKeyboardGeometry.bottomRowWithRightV(bottomKeysRaw, splitAt2, splitRightG && !bottomWeighted)
+    val isSymmetricV = mirrorBottom.mirrorIndex >= 0
+    val bottomKeys = mirrorBottom.keys
+    val rawShiftW = if (isSymmetricV) SplitKeyboardGeometry.SYMMETRIC_SIDE_KEY_WEIGHT else letterSideKeyWeight
+    val rawDeleteW = if (isSymmetricV) SplitKeyboardGeometry.SYMMETRIC_SIDE_KEY_WEIGHT else letterDeleteKeyWeight
+    val effectiveShiftW = (rawShiftW * customKeyStyle.widthScaleFor("shift"))
+        .let { if (isSymmetricV) it.coerceIn(0f, 2.5f) else it }.coerceAtLeast(0.001f)
+    val effectiveDeleteW = (rawDeleteW * customKeyStyle.widthScaleFor("delete"))
+        .let { if (isSymmetricV) it.coerceIn(0.5f, 2.5f) else it }.coerceAtLeast(0.001f)
+    val leftShiftW = if (shiftKeyShown) effectiveShiftW else 0f
+    val letterGeometry = LocalLetterGeometry.current
     Row(modifier = modifier) {
         if (shiftKeyShown) CompositionLocalProvider(LocalHoneycombEdge provides if (honeycomb) HoneycombEdge.START else null) {
-            val shiftSlot = Modifier.weight((letterSideKeyWeight * customKeyStyle.widthScaleFor("shift")).coerceAtLeast(0.001f))
+            val shiftSlot = Modifier.weight(effectiveShiftW)
             SemicolonShiftKey(
                 ingActive = ingOnShift,
                 auxActive = auxOnShift,
@@ -1828,10 +1865,6 @@ private fun KeyboardThirdLetterRow(
             }
         }
 
-        val bottomKeys = renderRows.getOrElse(2) { listOf("z", "x", "c", "v", "b", "n", "m") }
-        val bottomLayout = LocalCustomLayout.current
-        val bottomEvenMerged = LocalEvenMergedKeys.current
-        val bottomWeighted = bottomLayout != null || fourteenKey
         fun bottomWeight(key: String): Float =
             if (!bottomWeighted) 1f
             else bottomLayout?.widths?.get(key) ?: letterKeySpan(key, true, bottomEvenMerged)
@@ -1841,13 +1874,20 @@ private fun KeyboardThirdLetterRow(
             else listOf(bottomKeys.take(splitAt2), bottomKeys.drop(splitAt2))
         bottomSegments.forEachIndexed { segment, segmentKeys ->
             if (segment > 0) SplitGapSpacer(2, splitGapDp)
+            val segmentWeight = when {
+                isSymmetricV && segment == 0 -> (SplitKeyboardGeometry.MIDLINE_UNITS - leftShiftW).coerceAtLeast(0.5f)
+                isSymmetricV -> (SplitKeyboardGeometry.MIDLINE_UNITS - effectiveDeleteW).coerceAtLeast(0.5f)
+                splitAt2 < 0 -> (letterBottomWeight + fourteenMExtra).coerceAtLeast(0.001f)
+                else -> segmentKeys.sumOf { bottomWeight(it).toDouble() }.toFloat().coerceAtLeast(0.001f)
+            }
             Row(
                 modifier = Modifier
-                    .weight(if (splitAt2 < 0) (letterBottomWeight + fourteenMExtra).coerceAtLeast(0.001f) else segmentKeys
-                        .sumOf { bottomWeight(it).toDouble() }.toFloat().coerceAtLeast(0.001f))
+                    .weight(segmentWeight)
                     .fillMaxHeight(),
             ) {
-                segmentKeys.forEach { key ->
+                segmentKeys.forEachIndexed { localIdx, key ->
+                    val globalIdx = if (segment == 0) localIdx else splitAt2 + localIdx
+                    val isMirrorV = globalIdx == mirrorBottom.mirrorIndex
                     val keyUpHints = customKeyStyle.resolveUpCornerVisible(key, swipeUpHintsEnabled)
                     val keyDownHints = customKeyStyle.resolveDownCornerVisible(key, swipeDownHintsEnabled)
                     val (boundUpLabel, boundDownLabel) = letterSwipeCornerLabels(key)
@@ -1917,6 +1957,8 @@ private fun KeyboardThirdLetterRow(
                     } else null
                     val onLongPressSelect = longPressMenu?.onSelect
 
+                    // 补上的 V 不登记字母位置：滑行与邻键纠错仍只认左半那个 V。
+                    CompositionLocalProvider(LocalLetterGeometry provides if (isMirrorV) null else letterGeometry) {
                     SwipeableKeyButton(
                         layoutMode = KeysConfigHelper.getButtonLayout(isAsciiMode),
                         followSymbolSwipeDirection = true,
@@ -1926,10 +1968,10 @@ private fun KeyboardThirdLetterRow(
                         onClick = onClick,
                         backgroundColor = keyBackgroundColor,
                         textColor = keyTextColor,
-                        modifier = Modifier.weight(((if (bottomWeighted) (renderSpans?.getOrNull(2)?.getOrNull(bottomKeys.indexOf(key))
+                        modifier = Modifier.weight(((if (bottomWeighted) (renderSpans?.getOrNull(2)?.getOrNull(bottomKeysRaw.indexOf(key))
                             ?: bottomWeight(key)) +
-                            (if (key === bottomKeys.last()) fourteenMExtra else 0f) else 1f) * customKeyStyle.widthScaleFor(key.lowercase())).coerceAtLeast(0.001f))
-                            .testTag("qwerty-key:$key"),
+                            (if (globalIdx == bottomKeys.lastIndex) fourteenMExtra else 0f) else 1f) * customKeyStyle.widthScaleFor(key.lowercase())).coerceAtLeast(0.001f))
+                            .testTag(if (isMirrorV) "qwerty-key-right:$key" else "qwerty-key:$key"),
                         swipeText = swipeUpText,
                         symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction)
                             .takeUnless { longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty() },
@@ -1961,12 +2003,15 @@ private fun KeyboardThirdLetterRow(
                         shadowElevation = shadowElevation,
                         shadowShapeRadius = shadowShapeRadius,
                     )
+                    }
                 }
             }
         }
 
         CompositionLocalProvider(LocalHoneycombEdge provides if (honeycomb) HoneycombEdge.END else null) {
-            deleteKey(Modifier.weight(((letterDeleteKeyWeight - fourteenMExtra) * customKeyStyle.widthScaleFor("delete")).coerceAtLeast(0.001f)))
+            val deleteWeight = if (isSymmetricV) effectiveDeleteW
+                else ((letterDeleteKeyWeight - fourteenMExtra) * customKeyStyle.widthScaleFor("delete")).coerceAtLeast(0.001f)
+            deleteKey(Modifier.weight(deleteWeight))
         }
     }
 }
@@ -2103,9 +2148,11 @@ private fun DummyKeyboardRow(
     splitAt: Int = -1,
     splitGap: Dp = 0.dp,
     splitRow: Int = 0,
-    /** 分体中排右半补 G（同 [KeyboardRowWithConfig]）；为 true 时行尾留白 [endInset] 由这里计算，外层不再留。 */
+    /** 分体中排右半补 G（同 [KeyboardRowWithConfig]）；对称模式下两半各占 5 格，中缝与第一排一致。 */
     splitRightG: Boolean = false,
     endInset: Dp = 0.dp,
+    splitLeftFillRow: Boolean = false,
+    splitRightFillRow: Boolean = false,
 ) {
     val customLayout = LocalCustomLayout.current
     val evenMerged = LocalEvenMergedKeys.current
@@ -2132,15 +2179,49 @@ private fun DummyKeyboardRow(
         val unitWidth = (maxWidth - endInset - gap) / keys.size.coerceAtLeast(1)
         val homeRow = SplitKeyboardGeometry.homeRowWithRightG(keys, splitAt, !weightedLetters,
             gap.value, endInset.value, unitWidth.value)
-        Row(Modifier.fillMaxWidth().padding(end = homeRow.endInset.dp)) {
-            homeRow.keys.forEachIndexed { index, key ->
-                if (index == splitAt) SplitGapSpacer(splitRow, homeRow.gap.dp)
-                DummyKeyButton(
-                    backgroundColor = keyBackgroundColor,
-                    modifier = Modifier.weight(spanOf(key))
-                )
+        if (homeRow.mirrorIndex >= 0) {
+            val metrics = SplitKeyboardGeometry.symmetricHomeRowMetrics(
+                maxWidthDp = maxWidth.value,
+                gapDp = homeRow.gap,
+                leftFill = splitLeftFillRow,
+                rightFill = splitRightFillRow,
+            )
+            Row(Modifier.fillMaxWidth()) {
+                Row(Modifier.weight(SplitKeyboardGeometry.MIDLINE_UNITS).fillMaxHeight()) {
+                    for (index in 0 until splitAt) {
+                        val startPad = if (index == 0) metrics.leftInsetDp else 0f
+                        DummyKeyButton(
+                            backgroundColor = keyBackgroundColor,
+                            modifier = Modifier
+                                .weight((metrics.leftKeyUnitDp + startPad).coerceAtLeast(0.5f))
+                                .padding(start = startPad.dp),
+                        )
+                    }
+                }
+                SplitGapSpacer(splitRow, homeRow.gap.dp)
+                Row(Modifier.weight(SplitKeyboardGeometry.MIDLINE_UNITS).fillMaxHeight()) {
+                    for (index in splitAt until homeRow.keys.size) {
+                        val endPad = if (index == homeRow.keys.lastIndex) metrics.rightInsetDp else 0f
+                        DummyKeyButton(
+                            backgroundColor = keyBackgroundColor,
+                            modifier = Modifier
+                                .weight((metrics.rightKeyUnitDp + endPad).coerceAtLeast(0.5f))
+                                .padding(end = endPad.dp),
+                        )
+                    }
+                }
             }
-            if (splitAt == homeRow.keys.size) SplitGapSpacer(splitRow, homeRow.gap.dp)
+        } else {
+            Row(Modifier.fillMaxWidth().padding(end = homeRow.endInset.dp)) {
+                homeRow.keys.forEachIndexed { index, key ->
+                    if (index == splitAt) SplitGapSpacer(splitRow, homeRow.gap.dp)
+                    DummyKeyButton(
+                        backgroundColor = keyBackgroundColor,
+                        modifier = Modifier.weight(spanOf(key))
+                    )
+                }
+                if (splitAt == homeRow.keys.size) SplitGapSpacer(splitRow, homeRow.gap.dp)
+            }
         }
     }
 }
@@ -2159,9 +2240,15 @@ private fun DummyBottomRow(
     letterWeight: Float = 7f,
     splitAt: Int = -1,
     splitGap: Dp = 0.dp,
+    splitRightG: Boolean = false,
 ) {
     val customLayout = LocalCustomLayout.current
     val evenMerged = LocalEvenMergedKeys.current
+    val mirrorBottom = SplitKeyboardGeometry.bottomRowWithRightV(keys, splitAt, splitRightG && !weightedLetters)
+    val isSymmetricV = mirrorBottom.mirrorIndex >= 0
+    val rowKeys = mirrorBottom.keys
+    val actualSideWeight = if (isSymmetricV && sideKeyWeight > 0f) SplitKeyboardGeometry.SYMMETRIC_SIDE_KEY_WEIGHT else sideKeyWeight
+    val actualEndWeight = if (isSymmetricV) SplitKeyboardGeometry.SYMMETRIC_SIDE_KEY_WEIGHT else endKeyWeight
     fun spanOf(key: String): Float =
         customLayout?.widths?.get(key) ?: letterKeySpan(key, weightedLetters, evenMerged)
     Row(
@@ -2169,30 +2256,35 @@ private fun DummyBottomRow(
             .fillMaxWidth(),
     ) {
         // geometry.shift_key 关掉时没有 Shift（份数 0），占位行也不画。
-        if (sideKeyWeight > 0f) DummyKeyButton(
+        if (actualSideWeight > 0f) DummyKeyButton(
             backgroundColor = specialKeyBackgroundColor,
-            modifier = Modifier.weight(sideKeyWeight)
+            modifier = Modifier.weight(actualSideWeight)
         )
-        val segments = if (splitAt < 0) listOf(keys) else listOf(keys.take(splitAt), keys.drop(splitAt))
+        val segments = if (splitAt < 0) listOf(rowKeys) else listOf(rowKeys.take(splitAt), rowKeys.drop(splitAt))
         segments.forEachIndexed { segment, segmentKeys ->
             if (segment > 0) SplitGapSpacer(2, splitGap)
+            val segWeight = when {
+                isSymmetricV && segment == 0 -> (SplitKeyboardGeometry.MIDLINE_UNITS - actualSideWeight).coerceAtLeast(0.5f)
+                isSymmetricV -> (SplitKeyboardGeometry.MIDLINE_UNITS - actualEndWeight).coerceAtLeast(0.5f)
+                splitAt < 0 -> letterWeight
+                else -> segmentKeys.sumOf { spanOf(it).toDouble() }.toFloat().coerceAtLeast(0.001f)
+            }
             Row(
                 modifier = Modifier
-                    .weight(if (splitAt < 0) letterWeight else segmentKeys
-                        .sumOf { spanOf(it).toDouble() }.toFloat().coerceAtLeast(0.001f))
+                    .weight(segWeight)
                     .fillMaxHeight(),
             ) {
                 segmentKeys.forEach { key ->
                     DummyKeyButton(
                         backgroundColor = keyBackgroundColor,
-                        modifier = Modifier.weight(keySpans?.getOrNull(keys.indexOf(key)) ?: spanOf(key))
+                        modifier = Modifier.weight(if (isSymmetricV) 1f else keySpans?.getOrNull(keys.indexOf(key)) ?: spanOf(key))
                     )
                 }
             }
         }
         DummyKeyButton(
             backgroundColor = specialKeyBackgroundColor,
-            modifier = Modifier.weight(endKeyWeight)
+            modifier = Modifier.weight(actualEndWeight)
         )
     }
 }
@@ -2240,8 +2332,10 @@ fun KeyboardRowWithConfig(
     splitAt: Int = -1,
     splitGap: Dp = 0.dp,
     splitRow: Int = 0,
-    /** 分体中排右半开头再放一个 G（设置「右半边也放 G 键」），见 [SplitKeyboardGeometry.homeRowWithRightG]。 */
+    /** 分体中排右半开头再放一个 G（设置「分体右半边补充 G、V 键」），见 [SplitKeyboardGeometry.homeRowWithRightG]。 */
     splitRightG: Boolean = false,
+    splitLeftFillRow: Boolean = false,
+    splitRightFillRow: Boolean = false,
     glideTopRow: Boolean = false,
 ) {
     val customLayout = LocalCustomLayout.current
@@ -2267,140 +2361,182 @@ fun KeyboardRowWithConfig(
     val rowKeys = homeRow.keys
     val rowGap = homeRow.gap.dp
     val rowEndInset = homeRow.endInset.dp
+    val isSymmetricHome = homeRow.mirrorIndex >= 0
+    val rowSpans = if (isSymmetricHome) {
+        val gSpan = spans.getOrNull(4) ?: 1f
+        spans.take(homeRow.mirrorIndex) + gSpan + spans.drop(homeRow.mirrorIndex)
+    } else spans
+    val symMetrics = if (isSymmetricHome) {
+        SplitKeyboardGeometry.symmetricHomeRowMetrics(
+            maxWidthDp = maxWidth.value,
+            gapDp = homeRow.gap,
+            leftFill = splitLeftFillRow,
+            rightFill = splitRightFillRow,
+            leftSpanSum = rowSpans.take(splitAt).sum().coerceAtLeast(1f),
+            rightSpanSum = rowSpans.drop(splitAt).sum().coerceAtLeast(1f),
+        )
+    } else null
     val letterGeometry = LocalLetterGeometry.current
+    @Composable
+    fun RowScope.renderHomeKey(index: Int, key: String) {
+        val keyUpHints = customKeyStyle.resolveUpCornerVisible(key, swipeUpHintsEnabled)
+        val keyDownHints = customKeyStyle.resolveDownCornerVisible(key, swipeDownHintsEnabled)
+        // 「按键符号」给这个键设的上下滑动作（如 Z X C V 预设）：角标写动作名，动作由 SwipeableKeyButton 套用。
+        val (boundUpLabel, boundDownLabel) = letterSwipeCornerLabels(key)
+        val rawSwipeUpLabel = boundUpLabel ?: KeysConfigHelper.getSwipeUpLabel(key, isAsciiMode)
+        val swipeUpText = if (keyUpHints) rawSwipeUpLabel else null
+        val swipeUpAction = KeysConfigHelper.getSwipeUpAction(key, isAsciiMode)
+        val swipeUpDisplay = if (boundUpLabel != null) DisplayMode.BOTH else KeysConfigHelper.getSwipeUpDisplay(key, isAsciiMode)
+        val swipeUpKeyLabel =
+            if (swipeUpDisplay != DisplayMode.BUBBLE && keyUpHints) swipeUpText else ""
+        val swipeUpCommitValue = KeysConfigHelper.getSwipeUpCommitValue(key, isAsciiMode)
+        val swipeDownRaw = KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.swipeDown
+        val swipeDownLabel = swipeDownRaw?.label?.takeIf { it.isNotEmpty() }
+        val swipeDownAction = swipeDownRaw?.action
+        val swipeDownValue = swipeDownRaw?.value
+        val swipeDownDisplay = swipeDownRaw?.display ?: DisplayMode.BOTH
+        val swipeDownBubbleText =
+            if (swipeDownDisplay != DisplayMode.KEY && keyDownHints) swipeDownLabel else null
+
+        // 长按选项
+        val inputActions = LocalKeyboardInputActions.current
+        val inputPrefs = LocalKeyboardInputPreferences.current
+        val longPressMenu = resolveLetterKeyLongPressMenu(
+            key = key,
+            isAsciiMode = isAsciiMode,
+            isShifted = isShifted,
+            letterLongPressMenuEnabled = inputPrefs.letterLongPressMenu,
+            letterBindings = if (inputActions.englishLetters) inputPrefs.englishLetterSwipes else inputPrefs.chineseSwipesFor(customKeyStyle.geometryScope),
+            onLetterSwipeAction = inputActions.onLetterSwipeAction,
+            swipeUpLabel = swipeUpText ?: rawSwipeUpLabel,
+            swipeUpAction = swipeUpAction,
+            swipeUpCommitValue = swipeUpCommitValue,
+            swipeDownLabel = swipeDownLabel,
+            swipeDownAction = swipeDownAction,
+            swipeDownValue = swipeDownValue,
+            onCommitText = onCommitText,
+            onKeyPress = onKeyPress,
+            onGestureAction = onGestureAction,
+            letterLongPressDefault = inputPrefs.letterLongPressDefault,
+            hideVowelAccents = inputPrefs.letterLongPressHideVowelAccents,
+            reverseSymbolSwipe = inputPrefs.reverseSymbolSwipe,
+        )
+        val longPressLabels = longPressMenu?.items
+
+        // 键帽显示文本
+        val rawCommitValue = KeysConfigHelper.getKeyCommitValue(key, isAsciiMode)
+        val activeMergedGroups = if (LocalFourteenKeyLayout.current) com.kingzcheung.xime.rime.MergedLetterInput.groups
+            else customLayout?.mergedGroups.orEmpty()
+        val commitValue = com.kingzcheung.xime.rime.MergedLetterInput.tapValue(
+            key, rawCommitValue, !isAsciiMode && activeMergedGroups.isNotEmpty(), isShifted, activeMergedGroups)
+        val displayText = KeysConfigHelper.getKeyDisplayLabel(key, isAsciiMode,
+            isShifted || inputPrefs.uppercaseKeyLabels).let { semicolonKeyLabel(key, isAsciiMode, it) }
+
+        val onClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
+        val onPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
+        val onRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
+        val disableHiddenUpCorner = inputPrefs.hideCornerDisablesSwipe && !keyUpHints
+        val disableHiddenDownCorner = inputPrefs.hideCornerDisablesSwipe && !keyDownHints
+        val onSwipeDown: ((String) -> Unit)? = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
+            remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
+                val label = swipeDownLabel
+                { _: String ->
+                    if (swipeDownAction == GestureAction.COMMIT) {
+                        (onCommitText ?: onKeyPress)(swipeDownValue?.ifEmpty { label } ?: label)
+                    } else {
+                        onGestureAction?.invoke(
+                            swipeDownAction,
+                            swipeDownValue?.ifEmpty { label } ?: label)
+                    }
+                    Unit
+                }
+            }
+        } else null
+        val onLongPressSelect = longPressMenu?.onSelect
+
+        // 补上的 G 不登记字母位置：滑行与邻键纠错仍只认左半那个 G。
+        CompositionLocalProvider(LocalLetterGeometry provides if (index == homeRow.mirrorIndex) null else letterGeometry) {
+        SwipeableKeyButton(
+            layoutMode = KeysConfigHelper.getButtonLayout(isAsciiMode),
+            followSymbolSwipeDirection = true,
+            text = displayText,
+            letterGroup = if (isShifted) key.uppercase() else key,
+            onLetterSelection = onKeyPress,
+            onClick = onClick,
+            backgroundColor = config.keyBackgroundColor,
+            textColor = config.keyTextColor,
+            modifier = Modifier.weight(
+                if (symMetrics != null) {
+                    val keyUnitDp = if (index < splitAt) symMetrics.leftKeyUnitDp else symMetrics.rightKeyUnitDp
+                    val span = rowSpans.getOrNull(index) ?: 1f
+                    (keyUnitDp * span +
+                        (if (index == 0) symMetrics.leftInsetDp else 0f) +
+                        (if (index == rowKeys.lastIndex) symMetrics.rightInsetDp else 0f)).coerceAtLeast(1f)
+                } else {
+                    (unitWidth * (rowSpans.getOrNull(index) ?: letterKeySpan(key, weighted, evenMerged)) +
+                        (if (index == 0) startInset else 0.dp) + (if (index == rowKeys.lastIndex) rowEndInset else 0.dp)).value.coerceAtLeast(1f)
+                }
+            )
+                .testTag(if (index == homeRow.mirrorIndex) "qwerty-key-right:$key" else "qwerty-key:$key"),
+            edgeContentPadding = if (symMetrics != null) PaddingValues(
+                start = if (index == 0) symMetrics.leftInsetDp.dp else 0.dp,
+                end = if (index == rowKeys.lastIndex) symMetrics.rightInsetDp.dp else 0.dp,
+            ) else PaddingValues(
+                start = if (index == 0 && !extendFirstKeyToEdge) startInset else 0.dp,
+                end = if (index == rowKeys.lastIndex && !extendLastKeyToEdge) rowEndInset else 0.dp,
+            ),
+            swipeText = swipeUpText,
+            symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction)
+                .takeUnless { longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty() },
+            symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
+            allowUpBinding = !disableHiddenUpCorner,
+            allowDownBinding = !disableHiddenDownCorner,
+            glideTopRow = glideTopRow,
+            swipeDownText = swipeDownBubbleText,
+            swipeUpKeyLabel = swipeUpKeyLabel,
+            swipeDownKeyLabel = boundDownLabel?.takeIf { keyDownHints }
+                ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && keyDownHints) swipeDownLabel else null,
+            onSwipe = if (!disableHiddenUpCorner && swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
+                if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
+                    (onCommitText ?: onKeyPress)(swipeUpCommitValue)
+                } else {
+                    onGestureAction?.invoke(swipeUpAction, swipeUpCommitValue)
+                }
+                Unit
+            } } else null,
+            onSwipeDown = onSwipeDown,
+            onSwipeStateChange = onSwipeStateChange,
+            onPress = onPress,
+            onRelease = onRelease,
+            onLongPressSelect = onLongPressSelect,
+            longPressItems = longPressLabels,
+            longPressDefaultIndex = longPressMenu?.defaultIndex ?: -1,
+            fontSize = config.fontSize,
+            swipeFontSize = config.swipeFontSize,
+            shadowEnabled = config.shadowEnabled,
+            shadowElevation = config.shadowElevation,
+            shadowShapeRadius = config.shadowShapeRadius,
+        )
+        }
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
     ) {
-        rowKeys.forEachIndexed { index, key ->
-            if (index == splitAt) SplitGapSpacer(splitRow, rowGap)
-            val keyUpHints = customKeyStyle.resolveUpCornerVisible(key, swipeUpHintsEnabled)
-            val keyDownHints = customKeyStyle.resolveDownCornerVisible(key, swipeDownHintsEnabled)
-            // 「按键符号」给这个键设的上下滑动作（如 Z X C V 预设）：角标写动作名，动作由 SwipeableKeyButton 套用。
-            val (boundUpLabel, boundDownLabel) = letterSwipeCornerLabels(key)
-            val rawSwipeUpLabel = boundUpLabel ?: KeysConfigHelper.getSwipeUpLabel(key, isAsciiMode)
-            val swipeUpText = if (keyUpHints) rawSwipeUpLabel else null
-            val swipeUpAction = KeysConfigHelper.getSwipeUpAction(key, isAsciiMode)
-            val swipeUpDisplay = if (boundUpLabel != null) DisplayMode.BOTH else KeysConfigHelper.getSwipeUpDisplay(key, isAsciiMode)
-            val swipeUpKeyLabel =
-                if (swipeUpDisplay != DisplayMode.BUBBLE && keyUpHints) swipeUpText else ""
-            val swipeUpCommitValue = KeysConfigHelper.getSwipeUpCommitValue(key, isAsciiMode)
-            val swipeDownRaw = KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.swipeDown
-            val swipeDownLabel = swipeDownRaw?.label?.takeIf { it.isNotEmpty() }
-            val swipeDownAction = swipeDownRaw?.action
-            val swipeDownValue = swipeDownRaw?.value
-            val swipeDownDisplay = swipeDownRaw?.display ?: DisplayMode.BOTH
-            val swipeDownBubbleText =
-                if (swipeDownDisplay != DisplayMode.KEY && keyDownHints) swipeDownLabel else null
-
-            // 长按选项
-            val inputActions = LocalKeyboardInputActions.current
-            val inputPrefs = LocalKeyboardInputPreferences.current
-            val longPressMenu = resolveLetterKeyLongPressMenu(
-                key = key,
-                isAsciiMode = isAsciiMode,
-                isShifted = isShifted,
-                letterLongPressMenuEnabled = inputPrefs.letterLongPressMenu,
-                letterBindings = if (inputActions.englishLetters) inputPrefs.englishLetterSwipes else inputPrefs.chineseSwipesFor(customKeyStyle.geometryScope),
-                onLetterSwipeAction = inputActions.onLetterSwipeAction,
-                swipeUpLabel = swipeUpText ?: rawSwipeUpLabel,
-                swipeUpAction = swipeUpAction,
-                swipeUpCommitValue = swipeUpCommitValue,
-                swipeDownLabel = swipeDownLabel,
-                swipeDownAction = swipeDownAction,
-                swipeDownValue = swipeDownValue,
-                onCommitText = onCommitText,
-                onKeyPress = onKeyPress,
-                onGestureAction = onGestureAction,
-                letterLongPressDefault = inputPrefs.letterLongPressDefault,
-                hideVowelAccents = inputPrefs.letterLongPressHideVowelAccents,
-                reverseSymbolSwipe = inputPrefs.reverseSymbolSwipe,
-            )
-            val longPressLabels = longPressMenu?.items
-
-            // 键帽显示文本
-            val rawCommitValue = KeysConfigHelper.getKeyCommitValue(key, isAsciiMode)
-            val activeMergedGroups = if (LocalFourteenKeyLayout.current) com.kingzcheung.xime.rime.MergedLetterInput.groups
-                else customLayout?.mergedGroups.orEmpty()
-            val commitValue = com.kingzcheung.xime.rime.MergedLetterInput.tapValue(
-                key, rawCommitValue, !isAsciiMode && activeMergedGroups.isNotEmpty(), isShifted, activeMergedGroups)
-            val displayText = KeysConfigHelper.getKeyDisplayLabel(key, isAsciiMode,
-                isShifted || inputPrefs.uppercaseKeyLabels).let { semicolonKeyLabel(key, isAsciiMode, it) }
-
-            val onClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
-            val onPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
-            val onRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
-            val disableHiddenUpCorner = inputPrefs.hideCornerDisablesSwipe && !keyUpHints
-            val disableHiddenDownCorner = inputPrefs.hideCornerDisablesSwipe && !keyDownHints
-            val onSwipeDown: ((String) -> Unit)? = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
-                remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
-                    val label = swipeDownLabel
-                    { _: String ->
-                        if (swipeDownAction == GestureAction.COMMIT) {
-                            (onCommitText ?: onKeyPress)(swipeDownValue?.ifEmpty { label } ?: label)
-                        } else {
-                            onGestureAction?.invoke(
-                                swipeDownAction,
-                                swipeDownValue?.ifEmpty { label } ?: label)
-                        }
-                        Unit
-                    }
-                }
-            } else null
-            val onLongPressSelect = longPressMenu?.onSelect
-
-            // 补上的 G 不登记字母位置：滑行与邻键纠错仍只认左半那个 G。
-            CompositionLocalProvider(LocalLetterGeometry provides if (index == homeRow.mirrorIndex) null else letterGeometry) {
-            SwipeableKeyButton(
-                layoutMode = KeysConfigHelper.getButtonLayout(isAsciiMode),
-                followSymbolSwipeDirection = true,
-                text = displayText,
-                letterGroup = if (isShifted) key.uppercase() else key,
-                onLetterSelection = onKeyPress,
-                onClick = onClick,
-                backgroundColor = config.keyBackgroundColor,
-                textColor = config.keyTextColor,
-                modifier = Modifier.weight((unitWidth * (spans.getOrNull(index) ?: letterKeySpan(key, weighted, evenMerged)) +
-                    (if (index == 0) startInset else 0.dp) + (if (index == rowKeys.lastIndex) rowEndInset else 0.dp)).value.coerceAtLeast(1f))
-                    .testTag(if (index == homeRow.mirrorIndex) "qwerty-key-right:$key" else "qwerty-key:$key"),
-                edgeContentPadding = PaddingValues(
-                    start = if (index == 0 && !extendFirstKeyToEdge) startInset else 0.dp,
-                    end = if (index == rowKeys.lastIndex && !extendLastKeyToEdge) rowEndInset else 0.dp,
-                ),
-                swipeText = swipeUpText,
-                symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction)
-                    .takeUnless { longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty() },
-                symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
-                allowUpBinding = !disableHiddenUpCorner,
-                allowDownBinding = !disableHiddenDownCorner,
-                glideTopRow = glideTopRow,
-                swipeDownText = swipeDownBubbleText,
-                swipeUpKeyLabel = swipeUpKeyLabel,
-                swipeDownKeyLabel = boundDownLabel?.takeIf { keyDownHints }
-                    ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && keyDownHints) swipeDownLabel else null,
-                onSwipe = if (!disableHiddenUpCorner && swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
-                    if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
-                        (onCommitText ?: onKeyPress)(swipeUpCommitValue)
-                    } else {
-                        onGestureAction?.invoke(swipeUpAction, swipeUpCommitValue)
-                    }
-                    Unit
-                } } else null,
-                onSwipeDown = onSwipeDown,
-                onSwipeStateChange = onSwipeStateChange,
-                onPress = onPress,
-                onRelease = onRelease,
-                onLongPressSelect = onLongPressSelect,
-                longPressItems = longPressLabels,
-                longPressDefaultIndex = longPressMenu?.defaultIndex ?: -1,
-                fontSize = config.fontSize,
-                swipeFontSize = config.swipeFontSize,
-                shadowEnabled = config.shadowEnabled,
-                shadowElevation = config.shadowElevation,
-                shadowShapeRadius = config.shadowShapeRadius,
-            )
+        if (symMetrics != null && splitAt in 1 until rowKeys.size) {
+            Row(Modifier.weight(SplitKeyboardGeometry.MIDLINE_UNITS).fillMaxHeight()) {
+                for (index in 0 until splitAt) renderHomeKey(index, rowKeys[index])
             }
+            SplitGapSpacer(splitRow, rowGap)
+            Row(Modifier.weight(SplitKeyboardGeometry.MIDLINE_UNITS).fillMaxHeight()) {
+                for (index in splitAt until rowKeys.size) renderHomeKey(index, rowKeys[index])
+            }
+        } else {
+            rowKeys.forEachIndexed { index, key ->
+                if (index == splitAt) SplitGapSpacer(splitRow, rowGap)
+                renderHomeKey(index, key)
+            }
+            if (splitAt == rowKeys.size) SplitGapSpacer(splitRow, rowGap)
         }
-        if (splitAt == rowKeys.size) SplitGapSpacer(splitRow, rowGap)
     }
     }
 }

@@ -21,7 +21,9 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.settings.KeyCustomStyleConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayout
@@ -62,6 +64,7 @@ class SplitRightGRenderTest {
 
     private var case by mutableStateOf(Case("rime_ice"))
     private var rightG by mutableStateOf(false)
+    private var keyStyle by mutableStateOf(KeyCustomStyleConfig.EMPTY)
     private lateinit var vm: KeyboardViewModel
 
     @Before fun setUp() {
@@ -84,6 +87,7 @@ class SplitRightGRenderTest {
             }
             CompositionLocalProvider(LocalConfiguration provides configuration, LocalKeyboardExplicitWidth provides true,
                 LocalKeyboardPalette provides palette,
+                LocalKeyCustomStyleConfig provides keyStyle,
                 LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glass,
                     splitKeyboardEnabled = c.split, splitRightG = rightG)) {
                 MaterialTheme {
@@ -100,9 +104,9 @@ class SplitRightGRenderTest {
         }
     }
 
-    private fun show(c: Case, g: Boolean) {
+    private fun show(c: Case, g: Boolean, style: KeyCustomStyleConfig = KeyCustomStyleConfig.EMPTY) {
         KeysConfigHelper.setActiveKeyboardSchema(c.schema)
-        rule.runOnIdle { vm.resetKeyboard(c.ascii, c.schema); case = c; rightG = g }
+        rule.runOnIdle { vm.resetKeyboard(c.ascii, c.schema); case = c; rightG = g; keyStyle = style }
         rule.waitForIdle()
     }
 
@@ -153,7 +157,7 @@ class SplitRightGRenderTest {
         assertEquals("打开「右半边也放 G 键」后变了样的键盘：$changed", emptyList<String>(), changed)
     }
 
-    /** 分体 26 键：右半 g h j k l 对齐 y u i o p，左半和上下两排、中缝都不动。 */
+    /** 分体 26 键：左右三排均 5.0 | 5.0 对称齐平，中缝笔直；留白关（延伸/均分）时 5 键填满对齐 Q..T / Y..P。 */
     @Test fun splitQwertyGetsARightGUnderY() {
         val px = 1.5f
         for (c in listOf(Case("rime_ice", split = true), Case("rime_ice", split = true, tablet = true),
@@ -161,47 +165,84 @@ class SplitRightGRenderTest {
             Case("rime_ice", split = true, tablet = true, theme = "pure_black"))) {
             show(c, false)
             val offShot = shot()
-            val off = listOf("g", "a", "y", "p", "z", "m").associateWith { bounds("qwerty-key:$it") }
-            val offGap = listOf("split-keyboard-gap", "split-keyboard-gap:1").associateWith { bounds(it) }
             assertEquals(0, count("qwerty-key-right:g"))
+            assertEquals(0, count("qwerty-key-right:v"))
+
             show(c, true)
             val onShot = shot()
             save("${name(c)}-0-off", offShot)
             save("${name(c)}-1-on", onShot)
             assertFalse(name(c), offShot.sameAs(onShot))
             assertEquals(name(c), 1, count("qwerty-key-right:g"))
+            assertEquals(name(c), 1, count("qwerty-key-right:v"))
             assertEquals(1, count("qwerty-key:g"))
-            // 左半的 g、a 和上下两排的键原地不动。
-            off.forEach { (key, rect) ->
-                val now = bounds("qwerty-key:$key")
-                assertEquals("${name(c)} $key", rect.left, now.left, px); assertEquals(rect.right, now.right, px)
-            }
-            val rightG = bounds("qwerty-key-right:g")
+            assertEquals(1, count("qwerty-key:v"))
+
+            val t = bounds("qwerty-key:t")
             val y = bounds("qwerty-key:y")
-            val h = bounds("qwerty-key:h")
-            val l = bounds("qwerty-key:l")
             val p = bounds("qwerty-key:p")
-            assertEquals("${name(c)} 右半 G 在 Y 下面", y.left, rightG.left, px)
-            assertEquals(y.right, rightG.right, px)
-            assertEquals(y.width, h.width, px)
-            assertEquals("${name(c)} l 右边对齐 p", p.right, l.right, px)
-            assertTrue(rightG.right <= h.left + px)
-            // 中排的缝左边不变，右边与第一排一致：两半面板（各行缝的公共部分）不变。
+            val leftG = bounds("qwerty-key:g")
+            val rightG = bounds("qwerty-key-right:g")
+            val leftV = bounds("qwerty-key:v")
+            val rightV = bounds("qwerty-key-right:v")
+            assertEquals("${name(c)} 左 G 右边对齐 T", t.right, leftG.right, px)
+            assertEquals("${name(c)} 右 G 左边对齐 Y", y.left, rightG.left, px)
+            assertEquals("${name(c)} 左 V 右边对齐 T", t.right, leftV.right, px)
+            assertEquals("${name(c)} 右 V 左边对齐 Y", y.left, rightV.left, px)
+            val gap0 = bounds("split-keyboard-gap")
             val gap1 = bounds("split-keyboard-gap:1")
-            assertEquals(offGap.getValue("split-keyboard-gap:1").left, gap1.left, px)
-            assertEquals(offGap.getValue("split-keyboard-gap").right, gap1.right, px)
-            assertEquals(offGap.getValue("split-keyboard-gap"), bounds("split-keyboard-gap"))
+            val gap2 = bounds("split-keyboard-gap:2")
+            assertEquals(gap0.left, gap1.left, px)
+            assertEquals(gap0.right, gap1.right, px)
+            assertEquals(gap0.left, gap2.left, px)
+            assertEquals(gap0.right, gap2.right, px)
+
+            // 默认保留留白：外层触控热区仍贴边，但透明留白约 0.5 格，内侧按键对称收窄到约 0.9 格。
+            val a = bounds("qwerty-key:a")
+            val q = bounds("qwerty-key:q")
+            val s = bounds("qwerty-key:s")
+            val k = bounds("qwerty-key:k")
+            val l = bounds("qwerty-key:l")
+            val leftHalf = t.right - q.left
+            val rightHalf = p.right - y.left
+            assertEquals("${name(c)} 保留留白时 A 触控区贴左", q.left, a.left, px)
+            assertEquals("${name(c)} 保留留白时 L 触控区贴右", p.right, l.right, px)
+            assertEquals("${name(c)} 保留留白时左右 A/L 对称", a.width, l.width, px)
+            assertEquals("${name(c)} 保留留白时左右 S/K 对称", s.width, k.width, px)
+            assertEquals("${name(c)} 保留留白时 S 为 0.9/5 半区宽", leftHalf * (0.9f / 5f), s.width, 3f)
+            assertEquals("${name(c)} 保留留白时 K 为 0.9/5 半区宽", rightHalf * (0.9f / 5f), k.width, 3f)
+            assertEquals("${name(c)} 保留留白时 A 含 0.5 格留白", leftHalf * (1.4f / 5f), a.width, 3f)
+            assertEquals("${name(c)} 保留留白时 L 含 0.5 格留白", rightHalf * (1.4f / 5f), l.width, 3f)
+
+            // 关闭留白（「延伸 A/L」与「整排均分」在分体下均按 5 键填满）。
+            val extendStyle = KeyCustomStyleConfig(
+                enabled = true,
+                row2LeftGapMode = KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR,
+                row2RightGapMode = KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW,
+            )
+            show(c, true, extendStyle)
+            assertEquals("${name(c)} A 贴齐 Q", bounds("qwerty-key:q").left, bounds("qwerty-key:a").left, px)
+            assertEquals("${name(c)} L 贴齐 P", bounds("qwerty-key:p").right, bounds("qwerty-key:l").right, px)
+            assertEquals("${name(c)} 延伸模式下 A 与 S 等宽", bounds("qwerty-key:s").width, bounds("qwerty-key:a").width, px)
         }
     }
 
-    /** 语音时的占位键盘与正常键盘同一排法：中排的缝一样宽、一样位置。 */
+    /** 语音时的占位键盘与正常键盘同一排法：三排中缝一样宽、一样位置。 */
     @Test fun voicePlaceholderMatchesTheTypingRow() {
         val typing = Case("rime_ice", split = true)
         show(typing, true)
-        val gap = bounds("split-keyboard-gap:1")
+        val gap0 = bounds("split-keyboard-gap")
+        val gap1 = bounds("split-keyboard-gap:1")
+        val gap2 = bounds("split-keyboard-gap:2")
         show(typing.copy(voice = true), true)
-        val voiceGap = bounds("split-keyboard-gap:1")
-        assertEquals(gap.left, voiceGap.left, 1.5f)
-        assertEquals(gap.right, voiceGap.right, 1.5f)
+        val vGap0 = bounds("split-keyboard-gap")
+        val vGap1 = bounds("split-keyboard-gap:1")
+        val vGap2 = bounds("split-keyboard-gap:2")
+        assertEquals(gap0.left, vGap0.left, 1.5f)
+        assertEquals(gap0.right, vGap0.right, 1.5f)
+        assertEquals(gap1.left, vGap1.left, 1.5f)
+        assertEquals(gap1.right, vGap1.right, 1.5f)
+        assertEquals(gap2.left, vGap2.left, 1.5f)
+        assertEquals(gap2.right, vGap2.right, 1.5f)
     }
 }
