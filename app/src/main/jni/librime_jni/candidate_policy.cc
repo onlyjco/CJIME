@@ -327,7 +327,9 @@ class PolicyTranslation : public Translation {
                     bool hide_all_english = false,
                     bool reading_chosen = false,
                     bool auto_aux = false)
-      : source_(source), end_(input.size()), numeric_(numeric), drop_corrections_(drop_corrections),
+      : source_(source), end_(input.size()), seg_start_(std::min(seg_start, input.size())),
+        seg_input_(seg_start_ < input.size() ? input.substr(seg_start_) : std::string()),
+        numeric_(numeric), drop_corrections_(drop_corrections),
         merged_corrections_(merged_corrections),
         common_english_only_(common_english_only), hide_all_english_(hide_all_english),
         reading_chosen_(reading_chosen), auto_aux_(auto_aux) {
@@ -1253,7 +1255,8 @@ class PolicyTranslation : public Translation {
     return name == "melt_eng" || name == "cyime_t9_english" || name == "cyime_k14_english" ||
            name == "cyime_cn_en" || name == "en_dicts/cn_en" || DoublePinyinMixedTable(name);
   }
-  static bool HiddenByEnglishSetting(const an<Candidate>& c, bool hide_all, bool common_only) {
+  static bool HiddenByEnglishSetting(const an<Candidate>& c, bool hide_all, bool common_only,
+                                     const std::string& seg_input, size_t seg_start, size_t end) {
     if (!hide_all && !common_only) return false;
     const auto genuine = Candidate::GetGenuineCandidate(c);
     const auto p = As<Phrase>(genuine);
@@ -1278,6 +1281,13 @@ class PolicyTranslation : public Translation {
     if (!english_table && HanCharacters(text).empty()) return false;
     if (hide_all) return english_table || name == "cyime_mixed";
     if (p->type() == "user_phrase" || p->entry().commit_count > 0) return false;
+    // Keep exact 3+ letter English words the user finished typing (e.g. nano, fast, code, meeting)
+    // visible in "common English only" mode; ranking still uses english_weights against Chinese.
+    if (p->type() == "table" && seg_input.size() >= 3 &&
+        c->start() == seg_start && c->end() == end &&
+        (text == seg_input || SameWordOtherCase(c, seg_input, seg_start, end))) {
+      return false;
+    }
     const double* weight = EnglishWeight(text);
     // Unlisted dictionary completions (e.g. nanometer when nano is filtered below common)
     // must not slip through in "common English only" mode and outrank ordinary candidates.
@@ -1289,7 +1299,7 @@ class PolicyTranslation : public Translation {
   }
   an<Candidate> Prepare(an<Candidate> cand) {
     if (!cand || hidden.count(cand->text())) return nullptr;
-    if (HiddenByEnglishSetting(cand, hide_all_english_, common_english_only_)) return nullptr;
+    if (HiddenByEnglishSetting(cand, hide_all_english_, common_english_only_, seg_input_, seg_start_, end_)) return nullptr;
     if (reading_chosen_ && HasLatin(cand->text())) return nullptr;
     // Two letters or fewer in full pinyin: only a one-key slip on a whole syllable is corrected (wp → 我, ni typed
     // nu). A correction that reads the letters as a longer syllable invents one (2026-11-11: ok gave 空 kong second,
@@ -1345,7 +1355,8 @@ class PolicyTranslation : public Translation {
     set_exhausted(true);
   }
   an<Translation> source_;
-  size_t end_, position_ = 0, tail_position_ = 0;
+  size_t end_, seg_start_ = 0, position_ = 0, tail_position_ = 0;
+  std::string seg_input_;
   bool numeric_ = false;
   bool drop_corrections_ = false;
   bool merged_corrections_ = false;
