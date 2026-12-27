@@ -6,6 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AlignHorizontalLeft
 import androidx.compose.material.icons.outlined.AlignHorizontalRight
 import androidx.compose.material.icons.outlined.ClearAll
@@ -47,7 +48,7 @@ internal object ShortcutActionIcons {
         "cut" -> Icons.Outlined.ContentCut
         "paste" -> Icons.Outlined.ContentPaste
         "clipboard" -> ToolbarButton.CLIPBOARD.icon
-        "favorites" -> Icons.AutoMirrored.Outlined.Assignment
+        "favorites" -> Icons.Filled.Star
         "home" -> Icons.Outlined.FirstPage
         "end" -> Icons.Outlined.LastPage
         "doc_start" -> Icons.Outlined.VerticalAlignTop
