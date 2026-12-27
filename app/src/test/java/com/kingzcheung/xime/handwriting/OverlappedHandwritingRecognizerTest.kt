@@ -217,7 +217,7 @@ class OverlappedHandwritingRecognizerTest {
 
     @Test
     fun `有换字停顿时尊重多段切分`() {
-        // 同上假模型，但段边界有 600ms 停顿（真换字）→ 不强制单字，多段上屏
+        // 同上假模型，但段边界有 600ms 停顿（真换字）→ 不强制单字，多段上屏，整字结果留在末段备选
         val recognizer = OverlappedHandwritingRecognizer()
         val fake: (List<List<Pair<Float, Float>>>, Int) -> List<HandwritingCandidate> = { seg, _ ->
             when (seg.size) {
@@ -228,6 +228,8 @@ class OverlappedHandwritingRecognizerTest {
         }
         val result = recognizer.recognize(strokesOf(2), listOf(0L, 600L), fake)
         assertEquals(2, result.segments.size)
+        assertTrue(result.segments.first().wholeCandidates.isEmpty())
+        assertEquals("彐", result.segments.last().wholeCandidates.single().char)
     }
 
     @Test

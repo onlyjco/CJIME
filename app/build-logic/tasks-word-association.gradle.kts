@@ -1,3 +1,4 @@
+import java.io.DataOutputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -25,7 +26,7 @@ val prepareWordAssociations by tasks.registering {
     inputs.dir(dictionaries)
     inputs.file(baseTable)
     inputs.file(baseCompletions)
-    inputs.property("wordContinuations", 2)
+    inputs.property("wordContinuations", 3)
     inputs.property("minWeight", wordAssociationMinWeight)
     inputs.property("top", wordAssociationTop)
     outputs.dir(wordAssociationRoot)
@@ -154,6 +155,17 @@ val prepareWordAssociations by tasks.registering {
             for (i in 0 until candSb.length) dos.writeChar(candSb[i].code)
             for (v in tStart) dos.writeInt(v)
             for (v in candScores) dos.writeInt(java.lang.Float.floatToRawIntBits(v))
+        }
+
+        // 独立两字词表（供 LearningLexicon 与手写连写成词排序 HandwritingWords 共用）。
+        val entries = weights.asSequence().filter { (word, weight) ->
+            word.length == 2 && weight >= wordAssociationMinWeight
+        }.map { (word, _) -> ((word[0] - '一') shl 16) or word[1].code }.sorted().toList()
+        check(entries.isNotEmpty() && entries.size < 1_000_000)
+        val lexicon = File(output.parentFile, "han-words-2-v1.bin")
+        DataOutputStream(lexicon.outputStream().buffered()).use { data ->
+            data.writeInt(entries.size)
+            entries.forEach { data.writeInt(it) }
         }
     }
 }

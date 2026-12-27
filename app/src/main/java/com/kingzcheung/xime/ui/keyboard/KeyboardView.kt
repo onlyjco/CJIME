@@ -2166,7 +2166,26 @@ fun KeyboardView(
         ) {
             var handwritingCandidates by remember(state.inputSessionId, state.inputProfile.language) { mutableStateOf<List<String>>(emptyList()) }
             var handwritingClearSignal by remember(state.inputSessionId, state.inputProfile.language) { mutableIntStateOf(0) }
-            val handwritingPending = remember(state.inputSessionId, state.inputProfile.language) { HandwritingCandidateQueue() }
+            val handwritingWordsContext = LocalContext.current.applicationContext
+            val handwritingCallbacks by rememberUpdatedState(callbacks)
+            val handwritingPending = remember(state.inputSessionId, state.inputProfile.language) {
+                val chinese = state.inputProfile.language == InputLanguage.CHINESE
+                HandwritingCandidateQueue(
+                    isWord = com.kingzcheung.xime.handwriting.HandwritingWords::contains,
+                    // 中文手写过一遍词组模型并看前文（同中文滑行用的那份模型和前文，见 HandwritingSentenceRank）
+                    sentenceRank = { left ->
+                        if (!chinese) null
+                        else com.kingzcheung.xime.glide.ChineseGlideContext.model(handwritingWordsContext.filesDir)
+                            ?.let { com.kingzcheung.xime.handwriting.HandwritingSentenceRank(it, left) }
+                    },
+                    leftContext = { handwritingCallbacks.t9LeftContext() },
+                )
+            }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.kingzcheung.xime.handwriting.HandwritingWords.load(handwritingWordsContext)
+                }
+            }
             fun refreshHandwritingCandidates() {
                 handwritingCandidates = handwritingPending.candidates
             }
@@ -2759,7 +2778,8 @@ fun KeyboardView(
                 )
             } else {
             CandidateBar(
-                modifier = Modifier.candidateStrokeGesture(
+                // 写字时手指、手掌、字顶上的点碰到候选栏不算选字（见 HandwritingTouchGuard）
+                modifier = Modifier.handwritingCandidateGuard(isHandwritingPage).candidateStrokeGesture(
                     inputPreferences.expandedBarStrokeFilter && candidatePageExpanded && !state.isAsciiMode &&
                         !showHandwritingCandidates && strokeTable != null,
                     ::addCandidateStroke,
@@ -3850,6 +3870,7 @@ fun KeyboardView(
                                 }
                             },
                             onNewCharacter = { handwritingPending.newInk() },
+                            pendingTail = { handwritingPending.tail() },
                             onRecognition = { segments ->
                                 if (segments.any { it.replacesPending }) handwritingPending.clear()
                                 handwritingPending.append(segments)
