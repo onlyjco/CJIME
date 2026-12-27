@@ -181,19 +181,43 @@ object DeviceHost {
     /** The id this device announces and pairs as. */
     fun hostId(): String = serverId()
 
+    internal data class PendingGrant(
+        val clientId: String,
+        val token: String,
+        val expectedHash: String,
+        val previous: HostedDevice?,
+    )
+
     /**
      * A key for [clientId] (a device this one registered with), replacing an earlier one.
      * Null when the list is full.
      */
-    fun grantFor(clientId: String, name: String): String? = synchronized(lock) {
+    fun grantFor(clientId: String, name: String): String? = grantForWithRollback(clientId, name)?.token
+
+    internal fun grantForWithRollback(clientId: String, name: String): PendingGrant? = synchronized(lock) {
         val existing = _devices.value.firstOrNull { it.clientId == clientId }
         if (existing == null && _devices.value.size >= MAX_DEVICES) return null
         val token = token()
+        val expectedHash = hash(token)
         val device = HostedDevice(existing?.deviceId ?: UUID.randomUUID().toString(), clientId,
-            sanitizeDeviceName(name).ifBlank { "CJ输入法 设备" }, hash(token))
+            sanitizeDeviceName(name).ifBlank { "CJ输入法 设备" }, expectedHash)
         val updated = listOf(device) + _devices.value.filterNot { it.clientId == clientId }
         saveDevices(updated); _devices.value = updated
-        token
+        PendingGrant(clientId = clientId, token = token, expectedHash = expectedHash, previous = existing)
+    }
+
+    /** Restores the previous grant if `/api/peer` failed and no newer grant superseded [pending]. */
+    internal fun rollbackGrant(pending: PendingGrant) {
+        synchronized(lock) {
+            val current = _devices.value.firstOrNull { it.clientId == pending.clientId } ?: return
+            if (current.tokenHash != pending.expectedHash) return
+            val restored = if (pending.previous != null) {
+                listOf(pending.previous) + _devices.value.filterNot { it.clientId == pending.clientId }
+            } else {
+                _devices.value.filterNot { it.clientId == pending.clientId }
+            }
+            runCatching { saveDevices(restored) }.onSuccess { _devices.value = restored }
+        }
     }
 
     private fun updateDeviceName(clientId: String, name: String) {

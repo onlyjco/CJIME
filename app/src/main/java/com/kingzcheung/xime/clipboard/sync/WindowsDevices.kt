@@ -396,7 +396,7 @@ object WindowsDevices {
             if (introducedCount > 0) {
                 com.kingzcheung.xime.util.FileLogger.i("WindowsDevices", "introduced ${newPeer.name} to $introducedCount peers")
             }
-            _introduceNote.value = if (notes.isEmpty()) null else "自动互荐未完成：${notes.distinct().take(3).joinToString("；")}"
+            _introduceNote.value = formatIntroduceSummary(notes)
         }
     }
 
@@ -418,7 +418,7 @@ object WindowsDevices {
             if (count > 0) {
                 com.kingzcheung.xime.util.FileLogger.i("WindowsDevices", "recheck introduced $count pairs")
             }
-            _introduceNote.value = if (notes.isEmpty()) null else "自动互荐未完成：${notes.distinct().take(3).joinToString("；")}"
+            _introduceNote.value = formatIntroduceSummary(notes)
         }
     }
 
@@ -447,12 +447,16 @@ object WindowsDevices {
         val (port, pin) = DeviceHost.receiver() ?: return false
         val nameDirty = peer.id in nameDirtyPeers
         if (!nameDirty && status.optString("push_pin") == pin && status.optInt("push_port") == port) return true
-        val token = DeviceHost.grantFor(peer.id, peer.name) ?: return false
+        val pending = DeviceHost.grantForWithRollback(peer.id, peer.name) ?: return false
         val body = JSONObject().put("v", 2).put("id", DeviceHost.hostId()).put("client_id", clientId())
-            .put("name", DeviceHost.deviceName()).put("port", port).put("fingerprint", pin).put("token", token)
-        return transport.register(peer, body).also { ok ->
-            if (ok) nameDirtyPeers.remove(peer.id)
+            .put("name", DeviceHost.deviceName()).put("port", port).put("fingerprint", pin).put("token", pending.token)
+        val ok = transport.register(peer, body)
+        if (ok) {
+            nameDirtyPeers.remove(peer.id)
+        } else {
+            DeviceHost.rollbackGrant(pending)
         }
+        return ok
     }
 
     /**
@@ -463,7 +467,7 @@ object WindowsDevices {
     fun addRegisteredPeer(peer: WindowsPeer): Boolean {
         val known = _saved.value.firstOrNull { it.id == peer.id }
         if (known != null && known.fingerprint != peer.fingerprint) return false
-        if (known != null && known.clientId.isNotEmpty() && known.clientId != peer.clientId) return false
+        if (known != null && !isAllowedRegisteredPeerClientId(known, peer.clientId)) return false
         if (known == null && _saved.value.size >= MAX_SAVED) return false
         val updated = if (known == null) _saved.value + peer
             else _saved.value.map {
@@ -501,8 +505,10 @@ object WindowsDevices {
         return true
     }
 
-    /** The saved device that registered itself here under the grant of [clientId]. */
-    fun registeredBy(clientId: String): WindowsPeer? = _saved.value.firstOrNull { it.clientId == clientId }
+    /** The saved device that registered itself here under the grant of [clientId] (or its own host id). */
+    fun registeredBy(clientId: String): WindowsPeer? = _saved.value.firstOrNull {
+        it.clientId == clientId || it.id == clientId
+    }
 
     /** The host list dropped [clientId]: forget the device it had registered here. */
     fun forgetRegistered(clientId: String) {
@@ -752,4 +758,19 @@ internal suspend fun introducePair(
         onFailure?.invoke("${first.name}(${transport.lastPairDiagnostic(first.id, "grant") ?: "grant 失败"})")
     }
     return anyOk
+}
+
+/** 反向注册时允许沿用原配对 `clientId` 或该设备自身的 `hostId`（仍须先通过 TLS 指纹校验）。 */
+internal fun isAllowedRegisteredPeerClientId(known: WindowsPeer, incomingClientId: String): Boolean =
+    known.clientId.isEmpty() || known.clientId == incomingClientId || incomingClientId == known.id
+
+/** 将底层互荐诊断整理成面向用户的简短说明（把 `404` 转成明确指引并去重）。 */
+internal fun formatIntroduceSummary(rawNotes: List<String>): String? {
+    if (rawNotes.isEmpty()) return null
+    val friendly = rawNotes.map { note ->
+        val match = Regex("""^(.+?)\((grant|introduce) 404\)$""").find(note)
+        if (match != null) "${match.groupValues[1].trim()} 暂不支持自动互荐，请在该设备扫码添加"
+        else note
+    }.distinct().take(3)
+    return "自动互荐未完成：${friendly.joinToString("；")}"
 }

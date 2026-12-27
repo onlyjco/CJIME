@@ -166,5 +166,21 @@ class LanMultiDeviceSyncTest {
         assertFalse(introducePair(transport, peerC, peerB) { failures += it })
         assertTrue(failures.any { it.contains("旧电脑") && it.contains("grant 404") })
         assertTrue(failures.any { it.contains("手机C") && it.contains("grant 404") })
+        val summary = formatIntroduceSummary(listOf("CyIME 电脑(introduce 404)", "CyIME 电脑(grant 404)"))
+        assertEquals("自动互荐未完成：CyIME 电脑 暂不支持自动互荐，请在该设备扫码添加", summary)
+    }
+
+    @Test fun allowedRegisteredPeerClientIdAcceptsHostIdAndRejectsStranger() {
+        val known = WindowsPeer(
+            id = "phone-host-id",
+            name = "主力机",
+            origin = "https://192.168.1.10:18741",
+            fingerprint = "a".repeat(64),
+            clientId = "phone-client-id",
+        )
+        assertTrue(isAllowedRegisteredPeerClientId(known, "phone-client-id"))
+        assertTrue(isAllowedRegisteredPeerClientId(known, "phone-host-id"))
+        assertFalse(isAllowedRegisteredPeerClientId(known, "stranger-id"))
+        assertTrue(isAllowedRegisteredPeerClientId(known.copy(clientId = ""), "any-id"))
     }
 }
