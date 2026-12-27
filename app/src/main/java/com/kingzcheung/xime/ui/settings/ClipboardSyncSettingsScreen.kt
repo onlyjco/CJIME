@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.RadioButton
@@ -310,17 +311,19 @@ internal fun ClipboardExportSetting() {
             androidx.activity.result.contract.ActivityResultContracts.CreateDocument(f.mimeType)) { uri -> export(uri) }
     }
     SettingsSection(title = "导出剪贴板与常用语", content = {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text("导出格式", style = MaterialTheme.typography.titleSmall)
             Text("只导出文字记录与常用语，不含图片；JSON 和 Markdown 可完整还原常用语、固定与编码", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            com.kingzcheung.xime.clipboard.ClipboardExportFormat.entries.forEach { option ->
-                Row(Modifier.fillMaxWidth().testTag("clipboard-export-format:${option.extension}")
-                    .selectable(format == option, role = androidx.compose.ui.semantics.Role.RadioButton) { format = option }
-                    .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = format == option, onClick = null)
-                    Spacer(Modifier.width(12.dp))
-                    Text("${option.label}(.${option.extension})", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(8.dp))
+            ScrollableRowWithHint {
+                com.kingzcheung.xime.clipboard.ClipboardExportFormat.entries.forEach { option ->
+                    SettingsChoiceChip(
+                        selected = format == option,
+                        onClick = { format = option },
+                        label = "${option.label}(.${option.extension})",
+                        modifier = Modifier.testTag("clipboard-export-format:${option.extension}"),
+                    )
                 }
             }
         }

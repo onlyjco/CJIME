@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.twotone.ContentPaste
 import androidx.compose.material.icons.twotone.Folder
@@ -20,7 +18,6 @@ import androidx.compose.material.icons.twotone.PhotoLibrary
 import androidx.compose.material.icons.twotone.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -28,11 +25,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -116,74 +111,82 @@ private fun ClipboardPanelDisplaySettings() {
     val screenshotsOn by images.photoAccess.collectAsState()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { images.refresh() }
     SettingsSection(title = "显示", content = {
-        Column(Modifier.settingsSearchAnchor("卡片显示行数").fillMaxWidth().padding(16.dp)) {
+        Column(Modifier.settingsSearchAnchor("卡片显示行数").fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text("卡片显示行数", style = MaterialTheme.typography.titleSmall)
             Text("每条记录最多显示几行文字", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            com.kingzcheung.xime.ui.menubar.CLIPBOARD_CARD_LINE_CHOICES.forEach { option ->
-                Row(Modifier.fillMaxWidth().testTag("clipboard-card-lines:$option")
-                    .selectable(lines == option, role = Role.RadioButton) {
-                        lines = option
-                        prefs.edit().putInt(CLIPBOARD_CARD_MAX_LINES_KEY, option).apply()
-                    }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = lines == option, onClick = null)
-                    Spacer(Modifier.width(12.dp))
-                    Text("$option 行", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(8.dp))
+            ScrollableRowWithHint {
+                com.kingzcheung.xime.ui.menubar.CLIPBOARD_CARD_LINE_CHOICES.forEach { option ->
+                    SettingsChoiceChip(
+                        selected = lines == option,
+                        onClick = {
+                            lines = option
+                            prefs.edit().putInt(CLIPBOARD_CARD_MAX_LINES_KEY, option).apply()
+                        },
+                        label = "$option 行",
+                        modifier = Modifier.testTag("clipboard-card-lines:$option"),
+                    )
                 }
             }
         }
         // #497：给老人用时卡片的字太小。只放大卡片里的字，候选、按键的字不变。
-        Column(Modifier.settingsSearchAnchor("卡片文字大小").fillMaxWidth().padding(16.dp)) {
+        Column(Modifier.settingsSearchAnchor("卡片文字大小").fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text("卡片文字大小", style = MaterialTheme.typography.titleSmall)
             Text("只改剪贴板记录里的字，候选和按键不变", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            com.kingzcheung.xime.ui.menubar.CLIPBOARD_CARD_TEXT_SIZE_CHOICES.forEach { option ->
-                Row(Modifier.fillMaxWidth().testTag("clipboard-card-text:$option")
-                    .selectable(textPercent == option, role = Role.RadioButton) {
-                        textPercent = option
-                        prefs.edit().putInt(com.kingzcheung.xime.ui.menubar.CLIPBOARD_CARD_TEXT_SIZE_KEY, option).apply()
-                    }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = textPercent == option, onClick = null)
-                    Spacer(Modifier.width(12.dp))
-                    Text(if (option == 100) "标准" else "$option%", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(8.dp))
+            ScrollableRowWithHint {
+                com.kingzcheung.xime.ui.menubar.CLIPBOARD_CARD_TEXT_SIZE_CHOICES.forEach { option ->
+                    SettingsChoiceChip(
+                        selected = textPercent == option,
+                        onClick = {
+                            textPercent = option
+                            prefs.edit().putInt(com.kingzcheung.xime.ui.menubar.CLIPBOARD_CARD_TEXT_SIZE_KEY, option).apply()
+                        },
+                        label = if (option == 100) "标准" else "$option%",
+                        modifier = Modifier.testTag("clipboard-card-text:$option"),
+                    )
                 }
             }
         }
         // 用户 11-09：图片卡片太矮。固定的图片照旧只露一条。
-        Column(Modifier.settingsSearchAnchor("图片高度").fillMaxWidth().padding(16.dp)) {
+        Column(Modifier.settingsSearchAnchor("图片高度").fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text("图片高度", style = MaterialTheme.typography.titleSmall)
-            Text("剪贴板里图片的显示高度", style = MaterialTheme.typography.bodySmall,
+            Text("剪贴板里图片的显示高度：${imageHeight.caption}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ClipboardImageHeight.entries.forEach { option ->
-                Row(Modifier.fillMaxWidth().testTag("clipboard-image-height:${option.key}")
-                    .selectable(imageHeight == option, role = Role.RadioButton) {
-                        imageHeight = option
-                        prefs.edit().putString(CLIPBOARD_IMAGE_HEIGHT_KEY, option.key).apply()
-                    }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = imageHeight == option, onClick = null)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(option.label, style = MaterialTheme.typography.titleSmall)
-                        Text(option.caption, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+            Spacer(Modifier.height(8.dp))
+            ScrollableRowWithHint {
+                ClipboardImageHeight.entries.forEach { option ->
+                    SettingsChoiceChip(
+                        selected = imageHeight == option,
+                        onClick = {
+                            imageHeight = option
+                            prefs.edit().putString(CLIPBOARD_IMAGE_HEIGHT_KEY, option.key).apply()
+                        },
+                        label = option.label,
+                        modifier = Modifier.testTag("clipboard-image-height:${option.key}"),
+                    )
                 }
             }
         }
         // 用户 11-17：一打开剪贴板全是图片。「全部」只放最新几张，其余在「图片」里。
-        Column(Modifier.settingsSearchAnchor("显示几张图片").fillMaxWidth().padding(16.dp)) {
+        Column(Modifier.settingsSearchAnchor("显示几张图片").fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text("显示几张图片", style = MaterialTheme.typography.titleSmall)
             Text("「全部」里显示的图片数，截图、相册照片、复制的图各至少一张，其余在「图片」里", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ClipboardRecentImageCounts.forEach { option ->
-                Row(Modifier.fillMaxWidth().testTag("clipboard-image-count:$option")
-                    .selectable(imageCount == option, role = Role.RadioButton) {
-                        imageCount = option
-                        prefs.edit().putInt(CLIPBOARD_RECENT_IMAGE_COUNT_KEY, option).apply()
-                    }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = imageCount == option, onClick = null)
-                    Spacer(Modifier.width(12.dp))
-                    Text(if (option == 0) "不限" else "$option 张", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(8.dp))
+            ScrollableRowWithHint {
+                ClipboardRecentImageCounts.forEach { option ->
+                    SettingsChoiceChip(
+                        selected = imageCount == option,
+                        onClick = {
+                            imageCount = option
+                            prefs.edit().putInt(CLIPBOARD_RECENT_IMAGE_COUNT_KEY, option).apply()
+                        },
+                        label = if (option == 0) "不限" else "$option 张",
+                        modifier = Modifier.testTag("clipboard-image-count:$option"),
+                    )
                 }
             }
         }
