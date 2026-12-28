@@ -176,15 +176,7 @@ fun HardwareKeyboardCandidateBar(
             voiceHasListened = true
         }
     }
-    var showModelLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(voiceActive, voiceModelLoading) {
-        if (voiceActive && voiceModelLoading) {
-            kotlinx.coroutines.delay(com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_DEBOUNCE_MS)
-            showModelLoading = true
-        } else {
-            showModelLoading = false
-        }
-    }
+    val showModelLoading = rememberVoiceModelLoadingVisible(voiceActive, voiceModelLoading)
     var showVoiceStarting by remember { mutableStateOf(false) }
     LaunchedEffect(voiceActive, voiceHasListened, voiceRecognitionState) {
         if (voiceActive && !voiceHasListened && voiceRecognitionState != com.kingzcheung.xime.speech.RecognitionState.LISTENING) {

@@ -917,11 +917,6 @@ internal fun FrameAndSizePanel(
         steps = 39,
         onReset = if (heightDp > 0) ({ SettingsPreferences.setKeyboardHeightDp(context, 0, isLandscape = false) }) else null,
     ) { SettingsPreferences.setKeyboardHeightDp(context, (it / 5f).roundToInt() * 5, isLandscape = false) }
-    if (heightDp > 0) {
-        TextButton(onClick = { SettingsPreferences.setKeyboardHeightDp(context, 0, isLandscape = false) }) {
-            Text("恢复竖屏默认高度")
-        }
-    }
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     Text("各排高度比例（整行缩放，不破坏对齐）", style = MaterialTheme.typography.labelLarge)
@@ -5428,7 +5423,11 @@ internal fun NumberKeyboardStudioSection(
                     keyId = selectedTarget,
                     label = targetTitle,
                     customStyle = customStyle,
-                    allowWidth = selectedTarget !in (if (swapSpaceDot) setOf("delete", "period", "at") else setOf("delete", "space", "at")),
+                    allowWidth = selectedTarget !in when (spacePosition) {
+                        com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT -> setOf("delete", "period", "at")
+                        com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN -> setOf("delete", "back", "at")
+                        com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT -> setOf("delete", "space", "at")
+                    },
                     widthDisabledHint = "数字键盘右侧功能列宽度由整列决定，不支持单键宽窄调节；可继续调节内缩与圆角。",
                 )
                 2 -> PerKeySkinPanel(context, selectedTarget, targetTitle, customStyle, isDark, skinBrush) {

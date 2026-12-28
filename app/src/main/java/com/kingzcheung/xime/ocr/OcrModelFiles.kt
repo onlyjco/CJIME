@@ -66,13 +66,6 @@ internal object OcrModelFiles {
         return Source.Packaged(detection, recognition, characters)
     }
 
-    /** 安装包里的模型能直接映射时，以前解出来的副本就没用了，返回它好在启动时删掉；否则 null。 */
-    fun obsoleteExtractedDir(context: Context): File? {
-        val dir = File(context.noBackupFilesDir, EXTRACTED_DIR)
-        if (!dir.exists() || !bundled(context)) return null
-        return dir.takeIf { map(context, DETECTION) != null && map(context, RECOGNITION) != null }
-    }
-
     /** 不解压、不联网，只看现在能不能识别。 */
     fun available(context: Context): Boolean =
         downloadedDir(context) != null || extractedDir(context) != null || bundled(context)

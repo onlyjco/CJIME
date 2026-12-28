@@ -100,7 +100,7 @@ fun ClipboardPanelSettingsContent(onBack: () -> Unit, onNavigateToSync: () -> Un
                 SettingsItem(
                     icon = Icons.TwoTone.Sync,
                     title = "剪贴板同步",
-                    subtitle = "扫码连接电脑，和其他手机、平板互相同步",
+                    subtitle = "扫码添加设备，与其他手机、平板或电脑互相同步",
                     onClick = onNavigateToSync,
                     showArrow = true,
                 )
@@ -265,12 +265,12 @@ private fun ClipboardTabOrderSettings() {
                     modifier = Modifier.weight(1f),
                 )
                 if (customized) {
-                    TextButton(onClick = {
+                    ResetDefaultCapsuleButton {
                         order = ClipboardFilter.entries
                         hidden = emptySet()
                         writeClipboardTabOrder(prefs, order)
                         writeHiddenClipboardTabs(prefs, hidden)
-                    }) { Text("恢复默认") }
+                    }
                 }
             }
             order.forEachIndexed { idx, filter ->

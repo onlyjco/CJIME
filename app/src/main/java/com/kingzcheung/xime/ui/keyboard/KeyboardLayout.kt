@@ -315,7 +315,7 @@ fun KeyboardLayout(
         letterLayout?.rowWidths(splitRow1)) else -1
     val splitAt2 = if (splitKeyboard) SplitKeyboardGeometry.leftCount(splitRow2, letterSideKeyWeight, splitWeighted,
         letterLayout?.rowWidths(splitRow2)) else -1
-    // 「右半边也放 G 键」只在 26 键分体时生效；14 键、注音、蜂窝和不分体的键盘不受影响。
+    // 「分体右半边补充 G、V 键」只在 26 键分体时生效；14 键、注音、蜂窝和不分体的键盘不受影响。
     val splitRightG = splitKeyboard && !fourteenKey && !zhuyin && !honeycomb &&
         LocalKeyboardInputPreferences.current.splitRightG
     val isShifted = shiftMode.isShifted

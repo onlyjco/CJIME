@@ -39,8 +39,7 @@ internal object DocumentOcrEngine {
             }
         }
         /** [table] lays the text out as a table in that format; null keeps plain text. */
-        fun recognize(bitmap: Bitmap, @Suppress("UNUSED_PARAMETER") singleLine: Boolean = false,
-                      table: OcrTableLayout.Format? = null): String {
+        fun recognize(bitmap: Bitmap, table: OcrTableLayout.Format? = null): String {
             if (OcrFrameQuality.assess(bitmap) != OcrFrameQuality.Verdict.READY) return ""
             val rgba = Mat()
             val bgr = Mat()
@@ -53,4 +52,12 @@ internal object DocumentOcrEngine {
         }
         override fun close() { engine.close() }
     }
+}
+
+internal fun saveOcrDraft(context: Context, text: String): com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult {
+    if (text.isBlank()) return com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult.EMPTY_TEXT
+    val manager = com.kingzcheung.xime.clipboard.ClipboardManager.getInstance(context)
+    manager.copyToSystemClipboard(text)
+    manager.addItem(text)
+    return com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult.SAVED
 }

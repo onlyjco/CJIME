@@ -187,6 +187,21 @@ private const val VOICE_WAVE_BAR_COUNT = 15
  * - 顶部/中段对称胶囊拾频波纹（复用实体键盘音量条圆角胶囊语言，跟随主题色与音量起伏）；
  * - 三段弧形指挥翼片（左翼「锁定」/ 中核「取消」/ 右翼「连续」），保留既有触摸热区几何与无障碍/测试标签。
  */
+/** 统一防抖：语音模型冷加载超过阈值才显示提示，避免热启闪烁。 */
+@Composable
+internal fun rememberVoiceModelLoadingVisible(active: Boolean, voiceModelLoading: Boolean): Boolean {
+    var showModelLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(active, voiceModelLoading) {
+        if (active && voiceModelLoading) {
+            delay(com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_DEBOUNCE_MS)
+            showModelLoading = true
+        } else {
+            showModelLoading = false
+        }
+    }
+    return showModelLoading
+}
+
 @Composable
 internal fun SpaceVoiceLockLayer(
     state: SpaceVoiceLockState?,
@@ -208,8 +223,7 @@ internal fun SpaceVoiceLockLayer(
         }
     }
     state.metrics = metrics
-    val lockLeft = rememberVectorPainter(Icons.Default.Lock)
-    val lockRight = rememberVectorPainter(Icons.Default.Lock)
+    val lockIcon = rememberVectorPainter(Icons.Default.Lock)
     val close = rememberVectorPainter(Icons.Default.Close)
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = remember { TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp) }
@@ -220,15 +234,7 @@ internal fun SpaceVoiceLockLayer(
     val latestAmplitude by rememberUpdatedState(voiceAmplitudeProvider)
     var sampledLevel by remember { mutableFloatStateOf(0f) }
     var wavePhase by remember { mutableFloatStateOf(0f) }
-    var showModelLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(state.holding, voiceModelLoading) {
-        if (state.holding && voiceModelLoading) {
-            delay(com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_DEBOUNCE_MS)
-            showModelLoading = true
-        } else {
-            showModelLoading = false
-        }
-    }
+    val showModelLoading = rememberVoiceModelLoadingVisible(state.holding, voiceModelLoading)
     val activeNotice = if (state.holding && showModelLoading) {
         com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_NOTICE
     } else null
@@ -276,7 +282,13 @@ internal fun SpaceVoiceLockLayer(
 
         val leftCenter = layout.left - origin
         val rightCenter = layout.right - origin
-        val cancelCenter = Offset((leftCenter.x + rightCenter.x) / 2f, leftCenter.y - 6.dp.toPx())
+        val spacing = ((rightCenter.x - leftCenter.x) / 2f).coerceAtLeast(metrics.radius * 2f)
+        val wingHeight = (metrics.radius * 1.58f).coerceIn(34.dp.toPx(), 46.dp.toPx())
+        val safeCancelTop = wingHeight / 2f + 6.dp.toPx()
+        val cancelCenter = Offset(
+            (leftCenter.x + rightCenter.x) / 2f,
+            (leftCenter.y - 6.dp.toPx()).coerceAtLeast(safeCancelTop),
+        )
         val activeEmphasis = maxOf(leftAnim, rightAnim, cancelAnim)
 
         // 2. 底部呼吸弧穹：随空格区域自然向上微拱，颜色联动当前选中态。
@@ -304,8 +316,6 @@ internal fun SpaceVoiceLockLayer(
         )
 
         // 3. 三段弧形翼片：自适应间距，防止窄悬浮键盘上互相重叠。
-        val spacing = ((rightCenter.x - leftCenter.x) / 2f).coerceAtLeast(metrics.radius * 2f)
-        val wingHeight = (metrics.radius * 1.58f).coerceIn(34.dp.toPx(), 46.dp.toPx())
         val maxWingW = metrics.radius * 3.25f
         val wingWidth = minOf(maxWingW, (spacing - 10.dp.toPx()).coerceAtLeast(metrics.radius * 1.8f))
         val centerWingW = minOf(metrics.radius * 2.85f, (spacing - 10.dp.toPx()).coerceAtLeast(metrics.radius * 1.8f))
@@ -339,7 +349,7 @@ internal fun SpaceVoiceLockLayer(
             activeColor = accent,
             fg = fg,
             scrimAlpha = scrimAnim,
-            painter = lockLeft,
+            painter = lockIcon,
             iconLift = SPACE_VOICE_LOCK_ICON_LIFT,
             label = if (showLabels) lockLabel else null,
         )
@@ -354,7 +364,7 @@ internal fun SpaceVoiceLockLayer(
             activeColor = accent,
             fg = fg,
             scrimAlpha = scrimAnim,
-            painter = lockRight,
+            painter = lockIcon,
             iconLift = SPACE_VOICE_LOCK_ICON_LIFT,
             label = if (showLabels) continuousLabel else null,
         )
@@ -376,28 +386,30 @@ internal fun SpaceVoiceLockLayer(
             val padV = 5.dp.toPx()
             val pillW = (measured.size.width + padH * 2f).coerceAtMost(size.width - 24.dp.toPx())
             val pillH = measured.size.height + padV * 2f
-            val pillLeft = (size.width - pillW) / 2f
-            val pillTop = waveCenterY - pillH / 2f
-            val pillColor = lerp(pillBase, fg, if (isDark) 0.14f else 0.08f).copy(alpha = 0.90f * scrimAnim)
-            val pillBorder = fg.copy(alpha = 0.16f * scrimAnim)
-            drawRoundRect(
-                color = pillColor,
-                topLeft = Offset(pillLeft, pillTop),
-                size = Size(pillW, pillH),
-                cornerRadius = CornerRadius(pillH / 2f, pillH / 2f),
-            )
-            drawRoundRect(
-                color = pillBorder,
-                topLeft = Offset(pillLeft, pillTop),
-                size = Size(pillW, pillH),
-                cornerRadius = CornerRadius(pillH / 2f, pillH / 2f),
-                style = Stroke(1.dp.toPx()),
-            )
-            drawText(
-                textLayoutResult = measured,
-                color = fg.copy(alpha = scrimAnim),
-                topLeft = Offset((size.width - measured.size.width) / 2f, waveCenterY - measured.size.height / 2f),
-            )
+            if (pillH <= waveSpace) {
+                val pillLeft = (size.width - pillW) / 2f
+                val pillTop = (waveCenterY - pillH / 2f).coerceIn(wingBottomY, (domeApexY - pillH).coerceAtLeast(wingBottomY))
+                val pillColor = lerp(pillBase, fg, if (isDark) 0.14f else 0.08f).copy(alpha = 0.90f * scrimAnim)
+                val pillBorder = fg.copy(alpha = 0.16f * scrimAnim)
+                drawRoundRect(
+                    color = pillColor,
+                    topLeft = Offset(pillLeft, pillTop),
+                    size = Size(pillW, pillH),
+                    cornerRadius = CornerRadius(pillH / 2f, pillH / 2f),
+                )
+                drawRoundRect(
+                    color = pillBorder,
+                    topLeft = Offset(pillLeft, pillTop),
+                    size = Size(pillW, pillH),
+                    cornerRadius = CornerRadius(pillH / 2f, pillH / 2f),
+                    style = Stroke(1.dp.toPx()),
+                )
+                drawText(
+                    textLayoutResult = measured,
+                    color = fg.copy(alpha = scrimAnim),
+                    topLeft = Offset((size.width - measured.size.width) / 2f, pillTop + (pillH - measured.size.height) / 2f),
+                )
+            }
         } else if (activeNotice == null && waveSpace >= 22.dp.toPx()) {
             val waveCenterY = (wingBottomY + domeApexY) / 2f
             val barWidth = 3.dp.toPx()

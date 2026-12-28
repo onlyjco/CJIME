@@ -260,15 +260,11 @@ Zipformer · 中文	Zipformer · Chinese
 俄语补全词表	Russian word list
 俄语键盘的单词补全，约 4 万个常用词。不打 ё 也能补全：еще → ещё。	Word completion for the Russian keyboard, about 40,000 common words. Works without ё: еще → ещё.
 日语转换引擎	Japanese conversion engine
-把罗马字、假名转换成日语汉字假名的程序库（azooKey）。轻量版装「日语」插件时下载，完整版已内置。	Library (azooKey) that converts romaji and kana into Japanese kanji and kana. The light build downloads it with the Japanese plugin; the full build includes it.
 手写模型	Handwriting model
 本地手写识别模型。	On-device handwriting recognition model.
 拍照识别模型	Photo text recognition model
-拍照识字用的中英文识别模型，约 21 MB。轻量版第一次拍照识别时下载，完整版已内置。	Chinese/English recognition model for reading text from photos, about 21 MB. The light build downloads it the first time you use it; the full build includes it.
 拍照识别引擎	Photo text recognition engine
-拍照识字时处理图片用的程序库（OpenCV）。轻量版第一次拍照识别时和识别模型一起下载，完整版已内置。	Library (OpenCV) that processes images for photo text recognition. The light build downloads it with the recognition model the first time; the full build includes it.
 日语词库	Japanese dictionary
-日语转换用的 azooKey 词库（含 Mozc 的人名地名）。轻量版装「日语」插件时下载，完整版已内置。	azooKey dictionary for Japanese conversion (with Mozc names and places). The light build downloads it with the Japanese plugin; the full build includes it.
 公式手写模型	Formula handwriting model
 手写数学公式，识别成 LaTeX；日语、英文手写的边写边学也需要它。	Recognizes handwritten math as LaTeX; Japanese and English handwriting learning also need it.
 候选中英释义词典	Candidate glossary (Chinese–English)
@@ -2224,7 +2220,6 @@ settings-fold:语言键切换方式	=
 回车发送	Enter sends
 分体与键宽	Split & key width
 分体键盘	Split keyboard
-右半边也放 G 键	G key on the right half too
 打开上面的「分体键盘」后可用	Available after turning on “Split keyboard” above
 填满留空处	Fill empty space
 加宽按键	Wider keys
@@ -2451,7 +2446,6 @@ APP 版本要求	Required app version
 选择文件	Choose files
 选择文件夹	Choose folder
 正在导入…	Importing…
-中文、英文 · 完整版内置，无需下载	Chinese, English · built into the full version, no download needed
 模型管理	Model management
 说话时：{0}	While speaking: {0}
  (未下载)	 (not downloaded)
@@ -4024,3 +4018,114 @@ FireRedASR2 方言增强	FireRedASR2 dialect enhanced
 赞助支持	Support & sponsor
 打字月报	Monthly typing report
 请在系统设置中重新勾选 CJ输入法	Please re-enable CJIME in system settings
+ | 当前系统不可用	 | Unavailable on this system
+ | 对方已暂停同步	 | Peer paused sync
+ | 对方仅允许对方 -> 本机	 | Peer allows peer -> this device only
+ | 对方仅允许本机 -> 对方	 | Peer allows this device -> peer only
+ | 对方允许双向同步	 | Peer allows two-way sync
+本机二维码	This device QR
+本机接收未启动	Local receiver not running
+本机设备名称	This device name
+本机推送	Outbound push
+标签显示与顺序	Tab visibility & order
+表格（空格分隔）	Table (spaces)
+表格（CSV）	Table (CSV)
+表格（Markdown）	Table (Markdown)
+不在当前 Wi-Fi	Not on this Wi-Fi
+常用语	Phrases
+常驻	Pinned
+带分号 10 键排布自动忽略；分体 26 键开启「分体右半边补充 G、V 键」时，「保留留白」会略微收窄第二排以对齐 T/Y，「延伸 A/L」与「整排均分」均按 5 键填满。上方预览中的占位格保持常驻，方便随时切换。	Ignored automatically on 10-key semicolon layouts. On split QWERTY with right-side G & V enabled, Keep gap slightly narrows row 2 to align with T/Y, while Extend A/L and Distribute evenly fill all 5 keys. Placeholder slots remain visible in the preview above for quick switching.
+待检查	Pending check
+点键盘左上角 […] 按钮打开菜单，再点右上角编辑图标可自由拖拽排序（工具栏与菜单之间互移）	Tap the [...] button at the top-left of the keyboard to open the menu, then tap the edit icon to drag and reorder buttons between the toolbar and menu
+点一下改用这个插件	Tap to switch to this plugin
+点一下启用并改用这个插件	Tap to enable and use this plugin
+点一下切回内置 API 密钥接口	Tap to switch back to built-in API key endpoint
+顶部工具栏快捷按钮	Top toolbar shortcuts
+对方刚复制了新内容，稍后重试	Peer just copied something new; retrying soon
+对方剪贴板正被占用，稍后重试	Peer clipboard is busy; retrying soon
+对方推送失败	Peer push failed
+对方未开接收	Peer receiver off
+对方需要更新，当前版本没有连接状态接口	Peer needs an update (status API missing)
+对方已暂停接收	Peer paused receiving
+反向注册失败	Reverse registration failed
+分体右半边补充 G、V 键	Add G & V on right split half
+浮条大小	Floating bar size
+附近发现	Nearby
+该插件不支持当前版本，已跳过加载	Plugin does not support this version; skipped loading
+勾选显示在键盘顶部工具栏；未勾选的仍可在左上角菜单卡片中找到	Checked buttons show on the top toolbar; unchecked ones stay in the top-left menu
+剪贴板与常用语共用此分类栏；「全部」固定显示	Shared by clipboard and phrases; All is always shown
+仅对方连入	Inbound only
+旧版轮询	Legacy polling
+局域网同步	LAN sync
+开启后可点上方「本机二维码」供其他设备扫码入组；新设备会自动介绍给同网在线设备	When on, tap This device QR above for others to scan and join; new devices are automatically introduced to online peers
+开启后同一 Wi-Fi 的手机或平板可扫码直接连入本机	When on, phones or tablets on the same Wi-Fi can scan to connect directly
+开启后自动向全部已配对设备双向直推文字	When on, text syncs directly both ways with all paired devices
+空格横滑移动光标	Swipe spacebar to move cursor
+空格键笔画筛选	Stroke filter on spacebar
+空格位置	Spacebar position
+空格与光标手势	Spacebar & cursor gestures
+扩展 › 插件	Extensions > Plugins
+离线	Offline
+连续	Continuous
+留空则使用系统设备名，已连接设备会在下次检查时更新	Leave blank to use the system device name; connected peers update on the next check
+默认（100%）	Default (100%)
+默认（右栏）	Default (right rail)
+内置接口（API 密钥）	Built-in endpoint (API key)
+拍照识字时处理图片所需的程序库（OpenCV），首次使用时与识别模型一并按需下载。	Image processing library (OpenCV) for photo text recognition. Downloaded on demand with the model on first use.
+拍照识字用的中英文识别模型，首次使用时按需下载，下载后可离线使用。	Chinese/English recognition model for photo text recognition. Downloaded on demand on first use and works offline afterwards.
+前往插件页调整识别模式、杂音过滤或重置设备等专属选项	Open the plugin page for mode, noise filtering, or device reset options
+请先选择 CJ输入法	Please select CJIME first
+请先在下方填写 API 密钥或完成语音插件配置，填好后自动切到「在线优先」。	Enter an API key or finish configuring a speech plugin below; Online first activates automatically once ready.
+请选择语音插件或填写 API 密钥	Select a speech plugin or enter an API key
+请在下方选择语音插件，或切到内置接口并填写 API 密钥，就绪后自动切到「在线优先」。	Select a speech plugin below, or switch to the built-in endpoint and enter an API key; Online first activates automatically once ready.
+扫码添加	Scan to add
+扫码添加设备，与其他手机、平板或电脑互相同步	Scan to add phones, tablets, or computers for direct sync
+连电脑或其他设备请用上面的“扫码添加”，下面用于其他同步服务。	Use Scan to add above for computers or other devices; options below are for other sync services.
+尚未配对设备	No paired devices yet
+设备证书已变化，请重新配对	Device certificate changed; please pair again
+识别服务已断开，请重新打开	Recognition service disconnected; please reopen
+识别结果	Recognized text
+使用下方填写的接口地址和 API 密钥	Use the endpoint URL and API key entered below
+收到	Received
+收到 <-	Received <-
+数字键盘空格位置	Number keypad spacebar position
+双向直推	Two-way push
+锁定	Lock
+同步已暂停	Sync paused
+推送超时	Push timed out
+无法	Unable
+无法启动识别	Unable to start recognition
+无法打开相册，请稍后重试	Unable to open gallery; please try again
+无法请求相机权限，请在系统设置开启	Unable to request camera permission; enable it in system settings
+无需长按，在空格键上直接左右滑动移动光标，可与长按说话或连续空格同时使用；与「空格键笔画筛选」同开时，有中文候选优先筛选，无候选时移动光标	Slide left/right on the spacebar without holding to move the cursor. Works alongside long-press voice or repeat space; when stroke filter is also on, Chinese candidates prioritize stroke filtering
+先在「扩展 › 插件」里这个插件的页面填好接口	Configure this plugin endpoint first under Extensions > Plugins
+显示几张图片	Recent images shown
+显示名称	Display name
+需先填写 API 密钥	API key required first
+旋转角度	Rotation
+已撤销配对	Pairing revoked
+已发	Sent
+已发 ->	Sent ->
+已复制到剪贴板	Copied to clipboard
+已选线路（当前离线）	Selected mirror (offline)
+右半中排与底排补齐 G、V 键，三排左右对称对齐	Adds G and V to the right half for symmetric rows
+与当前版本不兼容，已跳过加载	Incompatible with this version; skipped loading
+与返回互换	Swap with Back
+与小数点互换	Swap with dot
+允许其他手机/平板连接本机	Allow other phones/tablets to connect
+在线	Online
+在线语音用这个插件	Using this plugin for online speech
+长按空格、横滑空格、键盘横滑光标与空格笔画筛选	Long-press space, swipe space, keyboard cursor swipe, and stroke filter
+找回键盘	Restore keyboard
+正在用	Active
+正在寻找附近设备 | 请在 Windows CJ输入法 开启手机互联，并连接同一 Wi-Fi	Searching nearby devices | Turn on mobile sync in Windows CJIME on the same Wi-Fi
+正在重新寻找附近设备…	Searching nearby devices again...
+重新查找附近设备	Search nearby devices again
+重新检查	Recheck
+CJ输入法 设备	CJIME Device
+grant 失败	grant failed
+grant token无效	invalid grant token
+introduce 失败	introduce failed
+拍照识别模型和引擎	OCR model and engine
+正在下载拍照识别模型和引擎…	Downloading OCR model and engine...
+正在下载拍照识别引擎…	Downloading OCR engine...

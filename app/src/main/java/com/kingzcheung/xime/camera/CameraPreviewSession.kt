@@ -28,7 +28,6 @@ internal class CameraPreviewSession(
     resolution: Size,
     private val onFrame: (ImageProxy) -> Unit,
     private val onError: (Throwable) -> Unit,
-    private val onReady: (Boolean) -> Unit = {},
 ) : AutoCloseable {
     private val active = AtomicBoolean(true)
     private val worker = Executors.newSingleThreadExecutor()
@@ -59,7 +58,6 @@ internal class CameraPreviewSession(
                 view.viewPort?.let(group::setViewPort)
                 camera = provider.get().bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group.build())
                 focus(view.width / 2f, view.height / 2f)
-                onReady(camera?.cameraInfo?.hasFlashUnit() == true)
             }.onFailure { if (active.get()) onError(it) }
         }, main)
     }
@@ -72,8 +70,6 @@ internal class CameraPreviewSession(
                 .setAutoCancelDuration(3, TimeUnit.SECONDS).build())
         }
     }
-
-    fun setTorch(enabled: Boolean) { if (active.get()) camera?.cameraControl?.enableTorch(enabled) }
 
     override fun close() {
         if (!active.compareAndSet(true, false)) return

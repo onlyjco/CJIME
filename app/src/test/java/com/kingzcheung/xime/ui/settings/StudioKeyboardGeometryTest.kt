@@ -131,23 +131,33 @@ class StudioKeyboardGeometryTest {
         // 默认五列对齐下底排小数点（或互换后的空格）应与 0 键宽度一致；右侧操作列按 1.0 权重（1/6）计算。
         val periodAligned = resolveStudioSingleKeyAspectRatio(
             "period", metrics, bottom, numStyle,
-            numberKeyboardSwapSpaceDot = false,
+            numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT,
         )
         assertEquals("Aligned period should match 0 aspect", zeroAligned, periodAligned, 0.001f)
         val spaceSwapped = resolveStudioSingleKeyAspectRatio(
             "space", metrics, bottom, numStyle,
-            numberKeyboardSwapSpaceDot = true,
+            numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT,
         )
         assertEquals("Swapped space should match 0 aspect", zeroAligned, spaceSwapped, 0.001f)
         val periodSwapped = resolveStudioSingleKeyAspectRatio(
             "period", metrics, bottom, numStyle,
-            numberKeyboardSwapSpaceDot = true,
+            numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT,
         )
         val enterAligned = resolveStudioSingleKeyAspectRatio(
             "enter", metrics, bottom, numStyle,
-            numberKeyboardSwapSpaceDot = true,
+            numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT,
         )
         assertEquals("Swapped period should move to action column matching enter", enterAligned, periodSwapped, 0.001f)
+        val spaceReturn = resolveStudioSingleKeyAspectRatio(
+            "space", metrics, bottom, numStyle,
+            numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN,
+        )
+        val backReturn = resolveStudioSingleKeyAspectRatio(
+            "back", metrics, bottom, numStyle,
+            numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN,
+        )
+        assertEquals("Return-swapped space should match digit column aspect", zeroAligned, spaceReturn, 0.001f)
+        assertEquals("Return-swapped back should move to action column matching enter", enterAligned, backReturn, 0.001f)
 
         // 14 键作用域 k14 下单字母键按合并五列 0.20 比例计算（而非 0.10）。
         val k14Style = KeyCustomStyleConfig.EMPTY.withGeometryScope(KeyCustomStyleConfig.SCOPE_FOURTEEN)
@@ -274,16 +284,31 @@ class StudioKeyboardGeometryTest {
         assertEquals(4f / 3f, numDigit.baseUnitWidth, 0.001f)
         assertEquals(1f, numDigit.toUnitWidth(numDigit.toWidthScale(1f)), 0.001f)
 
-        val numSpaceDefault = resolveStudioWidthRuler("space", scope = KeyCustomStyleConfig.SCOPE_NUMBER, numberKeyboardSwapSpaceDot = false)!!
-        val numSpaceSwapped = resolveStudioWidthRuler("space", scope = KeyCustomStyleConfig.SCOPE_NUMBER, numberKeyboardSwapSpaceDot = true)!!
+        val numSpaceDefault = resolveStudioWidthRuler(
+            "space", scope = KeyCustomStyleConfig.SCOPE_NUMBER,
+            numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT,
+        )!!
+        val numSpaceSwapped = resolveStudioWidthRuler(
+            "space", scope = KeyCustomStyleConfig.SCOPE_NUMBER,
+            numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT,
+        )!!
+        val numPeriodSwapped = resolveStudioWidthRuler(
+            "period", scope = KeyCustomStyleConfig.SCOPE_NUMBER,
+            numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT,
+        )!!
         val numSpaceReturn = resolveStudioWidthRuler(
-            "space",
-            scope = KeyCustomStyleConfig.SCOPE_NUMBER,
+            "space", scope = KeyCustomStyleConfig.SCOPE_NUMBER,
+            numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN,
+        )!!
+        val numBackReturn = resolveStudioWidthRuler(
+            "back", scope = KeyCustomStyleConfig.SCOPE_NUMBER,
             numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN,
         )!!
         assertEquals(1f, numSpaceDefault.baseUnitWidth, 0.001f)
         assertEquals(4f / 3f, numSpaceSwapped.baseUnitWidth, 0.001f)
-        assertEquals(1f, numSpaceReturn.baseUnitWidth, 0.001f)
+        assertEquals(1f, numPeriodSwapped.baseUnitWidth, 0.001f)
+        assertEquals(4f / 3f, numSpaceReturn.baseUnitWidth, 0.001f)
+        assertEquals(1f, numBackReturn.baseUnitWidth, 0.001f)
         assertEquals(
             com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT,
             com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.fromPref(null, legacySwapDot = true),

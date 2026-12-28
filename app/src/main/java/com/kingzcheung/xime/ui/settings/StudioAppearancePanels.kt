@@ -1021,7 +1021,7 @@ private fun TypographyScaleAndWeightBlock(
             ) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 if (scale != null || weight != null || (onOffsetYChange != null && offsetYDp != null)) {
-                    StudioCompactResetButton("默认", fontSize = 11.sp, onClick = onReset)
+                    ResetDefaultCapsuleButton(onClick = onReset)
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -2763,18 +2763,38 @@ private fun StudioCustomImageVeilSlider(dark: Boolean, onChanged: () -> Unit) {
     val context = LocalContext.current
     val title = if (dark) "深色遮罩" else "浅色遮罩"
     var veil by remember { mutableStateOf(com.kingzcheung.xime.ui.theme.CustomImageTheme.veil(context, dark)) }
-    Row(
+    Column(
         modifier = Modifier
             .settingsSearchAnchor(title)
             .fillMaxWidth()
             .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            if (dark) "深色" else "浅色",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.width(40.dp),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                if (dark) "深色" else "浅色",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (kotlin.math.abs(veil - com.kingzcheung.xime.ui.theme.CustomImageTheme.DEFAULT_VEIL) > 0.01f) {
+                ResetDefaultCapsuleButton {
+                    val def = com.kingzcheung.xime.ui.theme.CustomImageTheme.DEFAULT_VEIL
+                    veil = def
+                    com.kingzcheung.xime.ui.theme.CustomImageTheme.setVeil(context, dark, def)
+                    com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                    onChanged()
+                }
+            }
+            Text(
+                "${kotlin.math.round(veil * 100).toInt()}%",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(44.dp),
+            )
+        }
         Slider(
             value = veil,
             onValueChange = { veil = kotlin.math.round(it * 20f) / 20f },
@@ -2785,26 +2805,10 @@ private fun StudioCustomImageVeilSlider(dark: Boolean, onChanged: () -> Unit) {
             },
             valueRange = 0f..com.kingzcheung.xime.ui.theme.CustomImageTheme.MAX_VEIL,
             modifier = Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .semantics { contentDescription = title }
                 .testTag(if (dark) "custom-image-veil-dark" else "custom-image-veil-light"),
         )
-        Text(
-            "${kotlin.math.round(veil * 100).toInt()}%",
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.End,
-            modifier = Modifier.width(44.dp),
-        )
-        if (kotlin.math.abs(veil - com.kingzcheung.xime.ui.theme.CustomImageTheme.DEFAULT_VEIL) > 0.01f) {
-            Spacer(Modifier.width(6.dp))
-            ResetDefaultCapsuleButton {
-                val def = com.kingzcheung.xime.ui.theme.CustomImageTheme.DEFAULT_VEIL
-                veil = def
-                com.kingzcheung.xime.ui.theme.CustomImageTheme.setVeil(context, dark, def)
-                com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
-                onChanged()
-            }
-        }
     }
 }
 

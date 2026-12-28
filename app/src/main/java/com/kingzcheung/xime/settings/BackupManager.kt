@@ -97,6 +97,7 @@ object BackupManager {
         "clipboard_images" to setOf("recent_photos", "recent_photos_all"),
         "model_auto_update" to setOf("enabled"),
         "app_update" to setOf("auto_check"),
+        "device_host" to setOf("custom_name"),
     )
 
     /** 只留 [keys] 里的键（[prefsToJson] 格式）。 */

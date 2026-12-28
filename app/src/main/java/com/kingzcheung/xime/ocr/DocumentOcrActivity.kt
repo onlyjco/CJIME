@@ -9,6 +9,7 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.Toast
+import com.kingzcheung.xime.ui.i18n.UiToast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -35,7 +36,10 @@ class DocumentOcrActivity : ComponentActivity() {
         fun pickImage(context: Context) {
             pending = true
             pickingImage = true
-            host?.get()?.let { it.openGallery(); return }
+            host?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }?.let {
+                it.openGallery()
+                return
+            }
             context.startActivity(Intent(context, DocumentOcrActivity::class.java)
                 .putExtra("pick_image", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
@@ -46,10 +50,16 @@ class DocumentOcrActivity : ComponentActivity() {
     private var permissionReturned = false
     private fun openGallery() {
         pickingImage = true
+        intent.removeExtra("permission_only")
         intent.putExtra("pick_image", true)
         opened = false
         galleryReturned = false
-        gallery.launch("image/*")
+        runCatching { gallery.launch("image/*") }.onFailure {
+            pickingImage = false
+            pending = false
+            UiToast.makeText(this, "无法打开相册，请稍后重试", Toast.LENGTH_SHORT).show()
+            finish()
+        }
     }
     private val gallery = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         pickingImage = false
@@ -62,7 +72,7 @@ class DocumentOcrActivity : ComponentActivity() {
     }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         permissionReturned = true
-        if (!allowed) Toast.makeText(this, "未允许相机，可稍后重试", Toast.LENGTH_SHORT).show()
+        if (!allowed) UiToast.makeText(this, "未允许相机，可稍后重试", Toast.LENGTH_SHORT).show()
         showKeyboard()
     }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,7 +94,11 @@ class DocumentOcrActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             if (intent.getBooleanExtra("pick_image", false)) openGallery()
             else if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
-                permission.launch(Manifest.permission.CAMERA)
+                runCatching { permission.launch(Manifest.permission.CAMERA) }.onFailure {
+                    pending = false
+                    UiToast.makeText(this, "无法请求相机权限，请在系统设置开启", Toast.LENGTH_SHORT).show()
+                    finish()
+                }
             else showKeyboard()
         }
     }
@@ -94,7 +108,7 @@ class DocumentOcrActivity : ComponentActivity() {
         if (waitsForFocus && !window.decorView.hasWindowFocus()) return
         val selected = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
         if (!selected.orEmpty().startsWith("$packageName/")) {
-            Toast.makeText(this, "请先选择 CJ输入法", Toast.LENGTH_SHORT).show(); finish(); return
+            UiToast.makeText(this, "请先选择 CJ输入法", Toast.LENGTH_SHORT).show(); finish(); return
         }
         pending = true
         opened = true

@@ -928,7 +928,8 @@ fun CandidateBar(
                             (page.route is OverlayRoute.Menu || page.route is OverlayRoute.SchemaList || page.route is OverlayRoute.Edit ||
                                 page.route is OverlayRoute.SkinPicker ||
                                 page.route is OverlayRoute.Emoji || page.route is OverlayRoute.Clipboard ||
-                                page.route is OverlayRoute.SplitWords || page.route is OverlayRoute.ToolPanel)
+                                page.route is OverlayRoute.SplitWords || page.route is OverlayRoute.ToolPanel ||
+                                page.route is OverlayRoute.Ocr)
                         val showToolbarBack = (page is KeyboardPage.Main && page.type == MainType.HANDWRITING || panelHasToolbarBack) && callbacks.onBack != null
                         val showToolbarBackState = rememberUpdatedState(showToolbarBack)
                         KeyboardToolbarButton(

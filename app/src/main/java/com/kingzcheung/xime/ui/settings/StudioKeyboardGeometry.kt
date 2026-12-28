@@ -198,12 +198,10 @@ internal data class StudioWidthRuler(
 internal fun resolveStudioWidthRuler(
     keyId: String,
     scope: String?,
-    numberKeyboardSwapSpaceDot: Boolean = false,
     customStyle: KeyCustomStyleConfig? = null,
     inputSettings: KeyboardInputPreferences? = null,
     numberKeyboardSpacePosition: com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition =
-        if (numberKeyboardSwapSpaceDot) com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT
-        else com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT,
+        com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT,
 ): StudioWidthRuler? {
     val isNineGrid = scope in setOf(
         KeyCustomStyleConfig.SCOPE_NUMBER,
@@ -228,9 +226,16 @@ internal fun resolveStudioWidthRuler(
             scope == KeyCustomStyleConfig.SCOPE_SYMBOL && keyId == "_symbol_category" -> 3f
             scope == KeyCustomStyleConfig.SCOPE_SYMBOL && keyId in setOf("delete", "space", "symbol_lock", "back", "number", "enter") ->
                 NineGridFrame.SIDE
-            scope == KeyCustomStyleConfig.SCOPE_NUMBER && keyId == "space" ->
-                if (numberKeyboardSpacePosition == com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT) digitUnit else NineGridFrame.ACTION
-            scope == KeyCustomStyleConfig.SCOPE_NUMBER && (keyId == "0" || keyId == "period" || (keyId.length == 1 && keyId[0] in '1'..'9')) ->
+            scope == KeyCustomStyleConfig.SCOPE_NUMBER && keyId == "space" -> when (numberKeyboardSpacePosition) {
+                com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT -> NineGridFrame.ACTION
+                com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT -> digitUnit
+                com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN -> digitUnit
+            }
+            scope == KeyCustomStyleConfig.SCOPE_NUMBER && keyId == "period" ->
+                if (numberKeyboardSpacePosition == com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT) NineGridFrame.ACTION else digitUnit
+            scope == KeyCustomStyleConfig.SCOPE_NUMBER && keyId == "back" ->
+                if (numberKeyboardSpacePosition == com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN) NineGridFrame.ACTION else NineGridFrame.SIDE
+            scope == KeyCustomStyleConfig.SCOPE_NUMBER && (keyId == "0" || (keyId.length == 1 && keyId[0] in '1'..'9')) ->
                 digitUnit
             keyId == "space" -> nineGridDefaultSpace
             keyId in setOf("side_number", "side_t9", "side_stroke", "delete", "at", "symbol", "number", "back", "enter", "language", "reset") ->
@@ -351,11 +356,9 @@ internal fun resolveStudioSingleKeyAspectRatio(
     bottomRow: StudioBottomRowWeights,
     customStyle: KeyCustomStyleConfig,
     bottomWeights: QwertyBottomRowWeights = QwertyBottomRowWeights.Standard,
-    numberKeyboardSwapSpaceDot: Boolean = false,
     numberRowKeyCount: Int = 10,
     numberKeyboardSpacePosition: com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition =
-        if (numberKeyboardSwapSpaceDot) com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT
-        else com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT,
+        com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT,
 ): Float {
     val rowCapHeights = bodyMetrics.rowCapHeightsDp(customStyle)
     val scopeName = customStyle.geometryScope
@@ -379,7 +382,15 @@ internal fun resolveStudioSingleKeyAspectRatio(
             bodyMetrics.innerWidthDp * (w / numTotal) * customStyle.widthScaleFor(keyId)
         }
         numWeights != null && numTotal != null && keyId == "space" -> {
-            val w = if (numberKeyboardSpacePosition == com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT) numWeights.fourthBottom else numWeights.action
+            val w = when (numberKeyboardSpacePosition) {
+                com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT -> numWeights.action
+                com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT -> numWeights.fourthBottom
+                com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN -> numWeights.bottomMode2
+            }
+            bodyMetrics.innerWidthDp * (w / numTotal) * customStyle.widthScaleFor(keyId)
+        }
+        numWeights != null && numTotal != null && keyId == "back" -> {
+            val w = if (numberKeyboardSpacePosition == com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN) numWeights.action else numWeights.side
             bodyMetrics.innerWidthDp * (w / numTotal) * customStyle.widthScaleFor(keyId)
         }
         numWeights != null && numTotal != null && keyId == "enter" ->

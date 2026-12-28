@@ -65,9 +65,6 @@ internal fun writeHiddenClipboardTabs(prefs: SharedPreferences, hidden: Set<Clip
     prefs.edit().putString(CLIPBOARD_HIDDEN_TABS_KEY, normalized.joinToString(",") { it.name }).apply()
 }
 
-internal fun clipboardTabs(): List<ClipboardTab> =
-    ClipboardFilter.entries.map { ClipboardTab.Category(it) }
-
 internal fun clipboardTabs(prefs: SharedPreferences): List<ClipboardTab> =
     resolveVisibleClipboardTabs(
         prefs.getString(CLIPBOARD_TABS_ORDER_KEY, null),

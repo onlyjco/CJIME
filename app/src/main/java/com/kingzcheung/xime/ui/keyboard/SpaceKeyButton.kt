@@ -127,15 +127,7 @@ fun SpaceKeyButton(
     val voiceLocked = voiceLock?.locked == true && isVoiceMode && !actions.hasActiveComposition()
     // 进入语音的样子同样只在麦克风真开着时出现：总开关关着、输入框不许语音时不假装在听。
     val showVoiceHold = (voiceHoldStarted || voiceLocked) && isVoiceMode
-    var showModelLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(showVoiceHold, actions.voiceModelLoading) {
-        if (showVoiceHold && actions.voiceModelLoading) {
-            delay(com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_DEBOUNCE_MS)
-            showModelLoading = true
-        } else {
-            showModelLoading = false
-        }
-    }
+    val showModelLoading = rememberVoiceModelLoadingVisible(showVoiceHold, actions.voiceModelLoading)
     val visualPressed = pressed && !showVoiceHold
     val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current

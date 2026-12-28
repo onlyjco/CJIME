@@ -138,7 +138,7 @@ fun ClipboardSyncSettingsContent(
             ClipboardRelayPanel(onOpenWebDav = onOpenWebDav)
             androidx.compose.material3.TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "收起手动连接与其他服务" else "备用：手动连接与其他服务") }
             if (advanced) {
-            Text("连电脑请用上面的“扫码连接电脑”，下面用于其他同步服务。",
+            Text("连电脑或其他设备请用上面的“扫码添加”，下面用于其他同步服务。",
                 style = MaterialTheme.typography.bodyMedium)
             SettingsSection(title = "同步服务", content = {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {

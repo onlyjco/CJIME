@@ -28,7 +28,7 @@ class OcrRecognitionService : Service() {
                     try {
                         val engine = session ?: DocumentOcrEngine.Session(this).also { session = it }
                         val table = OcrTableLayout.Format.parse(message.data.getString("table"))
-                        reply.putString("text", engine.recognize(bitmap, singleLine = true, table = table))
+                        reply.putString("text", engine.recognize(bitmap, table = table))
                     } finally { bitmap.recycle() }
                 } catch (_: OcrModelMissingException) { reply.putString("error", "需要先下载拍照识别模型") }
                 catch (_: Exception) { reply.putString("error", "识别失败，请重拍") }
@@ -87,8 +87,9 @@ internal class OcrRecognitionClient(private val context: Context) : AutoCloseabl
         } finally { request = null; withContext(NonCancellable + Dispatchers.IO) { file.delete() } }
     }
     override fun close() {
+        if (closed) return
         closed = true
         request?.cancel(); ready.cancel()
-        if (bound) context.unbindService(connection)
+        if (bound) runCatching { context.unbindService(connection) }
     }
 }

@@ -212,7 +212,12 @@ internal fun WindowsDevicesPanelContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(checked = enabled, onCheckedChange = onEnabled, modifier = Modifier.testTag("lan-sync-switch"))
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = onEnabled,
+                        colors = settingsSwitchColors(),
+                        modifier = Modifier.testTag("lan-sync-switch"),
+                    )
                 }
                 if (localDeviceName.isNotBlank()) {
                     Row(
@@ -364,13 +369,18 @@ internal fun WindowsDevicesPanelContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(checked = hostEnabled, onCheckedChange = onHostEnabled, modifier = Modifier.testTag("device-host-switch"))
+                    Switch(
+                        checked = hostEnabled,
+                        onCheckedChange = onHostEnabled,
+                        colors = settingsSwitchColors(),
+                        modifier = Modifier.testTag("device-host-switch"),
+                    )
                 }
                 if (hostEnabled && hostStatus.contains("无法")) {
                     Text(hostStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 if (mergedRows.isEmpty()) {
-                    TextButton(onClick = onRetry) { Text("重新查找附近电脑") }
+                    TextButton(onClick = onRetry) { Text("重新查找附近设备") }
                 }
             }
         })

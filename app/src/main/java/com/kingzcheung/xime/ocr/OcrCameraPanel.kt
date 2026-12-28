@@ -13,11 +13,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
+import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -36,6 +39,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -84,7 +88,7 @@ internal fun OcrCameraPanel(
     val density = LocalDensity.current
     // Table mode widens the frame to the space between the hint line and the floating controls.
     val scanFrame = if (tableFormat == null) OcrScanGeometry.TEXT else with(density) {
-        OcrScanGeometry.table(viewSize.height, 44.dp.toPx(), 60.dp.toPx())
+        OcrScanGeometry.table(viewSize.height, 52.dp.toPx(), 60.dp.toPx())
     }
     // The camera analyzer reads both off the main thread; a frame is read in the mode it was cropped for.
     val tableRequest = remember { AtomicReference<OcrTableLayout.Format?>(null) }
@@ -197,7 +201,7 @@ internal fun OcrCameraPanel(
                                 liveText = ""
                             }
                         }) {
-                        drawRect(Color.White)
+                        drawRect(background)
                         if (image != null && pixels != null && size.width > 0 && size.height > 0) {
                             val projection = OcrImageGeometry.projection(image.width, image.height,
                                 size.width.toInt(), size.height.toInt(), imageTransform)
@@ -219,20 +223,42 @@ internal fun OcrCameraPanel(
                     drawRect(shade, Offset(r, t), DrawSize(size.width - r, b - t))
                     drawRect(accent, Offset(l, t), DrawSize(r - l, b - t), style = Stroke(2.dp.toPx()))
                 }
-                // A preview is information, not another confirmation step or opaque panel.
-                Text(if (capturing) "正在识别…" else if (loadingImage) "正在读取图片…" else liveText.ifBlank { hint(message) },
-                    color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 48.dp, vertical = 8.dp)
-                        .testTag("ocr-live-text"),
-                    style = MaterialTheme.typography.labelMedium.copy(shadow = Shadow(Color.Black, Offset(0f, 1f), 4f)))
-                // Output format: a small chip in the corner, options listed in place (no popup window in the IME).
-                Column(Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 6.dp)) {
-                    val chip = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = .45f))
-                    Text(if (tableFormat == null) "文字" else "表格", color = Color.White,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = chip.clickable(enabled = !capturing && !confirmed) { tableMenu = !tableMenu }
-                            .padding(horizontal = 8.dp, vertical = 5.dp).testTag("ocr-table-mode"))
-                    if (tableMenu) Column(Modifier.padding(top = 4.dp).then(chip).padding(vertical = 2.dp).testTag("ocr-table-menu")) {
+                // 顶部改为 Row 排列：左侧格式切换、中间识别提示、右侧返回拍照，避免大字号或英文环境下重叠。
+                Row(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 6.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(Modifier.weight(0.28f, fill = false)) {
+                        val chip = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = .45f))
+                        Text(if (tableFormat == null) "文字" else "表格", color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            modifier = chip.clickable(enabled = !capturing && !confirmed) { tableMenu = !tableMenu }
+                                .padding(horizontal = 8.dp, vertical = 5.dp).testTag("ocr-table-mode"))
+                    }
+                    Text(if (capturing) "正在识别…" else if (loadingImage) "正在读取图片…" else liveText.ifBlank { hint(message) },
+                        color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 2.dp)
+                            .testTag("ocr-live-text"),
+                        style = MaterialTheme.typography.labelMedium.copy(shadow = Shadow(Color.Black, Offset(0f, 1f), 4f)))
+                    if (galleryUri != null) IconButton(onClick = {
+                        OcrGallerySelection.uri.value = null; liveText = ""; message = "将文字对准中间框"
+                    }, enabled = !capturing, modifier = Modifier.size(36.dp).testTag("ocr-return-camera")) {
+                        Icon(Icons.Default.CameraAlt, "返回拍照", tint = Color.White)
+                    } else {
+                        Spacer(Modifier.width(36.dp))
+                    }
+                }
+                if (tableMenu) {
+                    val menuMaxH = with(density) { (viewSize.height.toDp() - 104.dp).coerceAtLeast(80.dp) }
+                    val chip = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = .72f))
+                    Column(
+                        Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 36.dp)
+                            .heightIn(max = menuMaxH).then(chip)
+                            .verticalScroll(rememberScrollState()).padding(vertical = 2.dp)
+                            .testTag("ocr-table-menu"),
+                    ) {
                         OCR_TABLE_CHOICES.forEach { (format, label) ->
                             Row(Modifier.clickable {
                                 OcrTableMode.format.value = format; tableMenu = false
@@ -245,13 +271,11 @@ internal fun OcrCameraPanel(
                         }
                     }
                 }
-                if (galleryUri != null) IconButton(onClick = {
-                    OcrGallerySelection.uri.value = null; liveText = ""; message = "将文字对准中间框"
-                }, enabled = !capturing, modifier = Modifier.align(Alignment.TopEnd).testTag("ocr-return-camera")) {
-                    Icon(Icons.Default.CameraAlt, "返回拍照", tint = Color.White)
-                }
-            } else if (modelReady == true && active) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("允许相机后，在键盘内拍照识字", color = textColor)
+            } else if (modelReady == true && active) Column(
+                Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("允许相机后，在键盘内拍照识字", color = textColor, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = { DocumentOcrActivity.requestCamera(context) },
@@ -306,7 +330,10 @@ internal fun OcrCameraPanel(
                 } else capturing = false
             }, enabled = modelReady == true && !capturing && !confirmed && active && viewSize.width > 0 && viewSize.height > 0 &&
                 (if (galleryUri == null) permission && ready else galleryImage != null && !loadingImage),
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = accent.copy(alpha = .9f), contentColor = background),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = accent.copy(alpha = .9f),
+                    contentColor = if (accent.luminance() > 0.5f) Color.Black else Color.White,
+                ),
                 modifier = Modifier.testTag("ocr-capture")) {
                 Icon(Icons.Default.CameraAlt, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp));
                 Text(if (galleryUri == null) "拍照识别" else "识别")
@@ -334,8 +361,9 @@ internal fun OcrCameraPreview(
     } }
     var size by remember(preview) { mutableStateOf(IntSize.Zero) }
     AndroidView({ preview }, Modifier.fillMaxSize().onSizeChanged { size = it }.testTag("ocr-camera-preview"))
-    if (size.width > 0 && size.height > 0) {
-        DisposableEffect(owner, preview, size) { bind(preview, owner) }
+    val hasSize = size.width > 0 && size.height > 0
+    if (hasSize) {
+        DisposableEffect(owner, preview, hasSize) { bind(preview, owner) }
     }
 }
 

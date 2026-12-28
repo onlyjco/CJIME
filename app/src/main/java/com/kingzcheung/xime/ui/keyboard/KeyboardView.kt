@@ -2317,9 +2317,9 @@ fun KeyboardView(
                                     return@launch
                                 }
                                 if (capturedKind == com.kingzcheung.xime.service.QuickSendDraftKind.FAVORITE_ADD && !capturedReturnToFavorites) {
-                                    android.widget.Toast.makeText(formContext, "已添加到常用语", android.widget.Toast.LENGTH_SHORT).show()
+                                    com.kingzcheung.xime.ui.i18n.UiToast.makeText(formContext, "已添加到常用语", android.widget.Toast.LENGTH_SHORT).show()
                                 } else if (capturedKind == com.kingzcheung.xime.service.QuickSendDraftKind.OCR_REVIEW) {
-                                    android.widget.Toast.makeText(formContext, "已复制到剪贴板", android.widget.Toast.LENGTH_SHORT).show()
+                                    com.kingzcheung.xime.ui.i18n.UiToast.makeText(formContext, "已复制到剪贴板", android.widget.Toast.LENGTH_SHORT).show()
                                 }
                                 callbacks.onHideQuickSendForm?.invoke()
                             } else {
@@ -4762,15 +4762,7 @@ private fun KeyboardStatusOverlays(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier) {
-        var showModelLoading by remember { mutableStateOf(false) }
-        LaunchedEffect(voiceModelLoading) {
-            if (voiceModelLoading) {
-                kotlinx.coroutines.delay(com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_DEBOUNCE_MS)
-                showModelLoading = true
-            } else {
-                showModelLoading = false
-            }
-        }
+        val showModelLoading = rememberVoiceModelLoadingVisible(true, voiceModelLoading)
         val effectiveModelLoading = showModelLoading && !suppressModelLoading
         if (voiceNotice != null || forgetUndoMessage != null || effectiveModelLoading) {
             KeyboardTopFloatingNoticePopup {

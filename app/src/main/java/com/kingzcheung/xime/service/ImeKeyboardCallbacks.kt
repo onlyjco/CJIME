@@ -854,6 +854,7 @@ internal fun rememberImeKeyboardCallbacks(
                 )
             },
             onRetakeOcr = {
+                com.kingzcheung.xime.ocr.OcrGallerySelection.uri.value = null
                 service.closeQuickSend()
                 service.keyboardViewModel.showOverlay(OverlayRoute.Ocr)
             },

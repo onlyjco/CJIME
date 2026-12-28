@@ -38,7 +38,10 @@ internal object OcrEngine {
             else {
                 val file = downloaded(context) ?: return false
                 // 下载的代码只读（Android 14 起动态加载的文件要求只读）。
-                file.setWritable(false, false)
+                if (!file.setWritable(false, false) && file.canWrite()) {
+                    Log.e(TAG, "无法将下载的识别引擎设为只读，跳过加载")
+                    return false
+                }
                 System.load(file.absolutePath)
             }
             true

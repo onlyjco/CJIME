@@ -97,15 +97,10 @@ fun VoiceKeyboardLayout(
                 )
             }
             
-            var showModelLoading by remember { mutableStateOf(false) }
-            LaunchedEffect(recognitionState, voiceModelLoading) {
-                if ((recognitionState == RecognitionState.PROCESSING || recognitionState == RecognitionState.LISTENING) && voiceModelLoading) {
-                    kotlinx.coroutines.delay(VOICE_MODEL_LOADING_DEBOUNCE_MS)
-                    showModelLoading = true
-                } else {
-                    showModelLoading = false
-                }
-            }
+            val showModelLoading = rememberVoiceModelLoadingVisible(
+                (recognitionState == RecognitionState.PROCESSING || recognitionState == RecognitionState.LISTENING),
+                voiceModelLoading,
+            )
             val statusText = when (recognitionState) {
                 RecognitionState.IDLE -> "长按空格开始说话"
                 RecognitionState.LISTENING -> if (showModelLoading) VOICE_MODEL_LOADING_NOTICE else "正在聆听..."

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.twotone.GraphicEq
 import androidx.compose.material.icons.twotone.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -804,7 +805,7 @@ fun PluginIconView(
 
 private fun getCategoryIcon(category: PluginCategory): ImageVector = when (category) {
     PluginCategory.EMOJI -> Icons.Default.Face
-    PluginCategory.ASR -> Icons.Default.Mic
+    PluginCategory.ASR -> Icons.TwoTone.GraphicEq
     PluginCategory.PREDICTION -> Icons.Default.AutoAwesome
     PluginCategory.CLIPBOARD_SYNC -> Icons.Default.Sync
     PluginCategory.BACKUP -> Icons.Default.Backup

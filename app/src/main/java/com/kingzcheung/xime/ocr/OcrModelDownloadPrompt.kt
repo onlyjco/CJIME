@@ -42,17 +42,30 @@ internal fun OcrModelDownloadPrompt(textColor: Color, accent: Color, modifier: M
             BuiltinModelCatalog.OCR_ENGINE.takeUnless { OcrEngine.available(context) },
         ).mapNotNull { ModelManager.getModel(it) }
     }
-    val downloading = missing.mapNotNull { states[it.id] as? ModelDownloadState.Downloading }.firstOrNull()
+    val downloadingStates = missing.mapNotNull { states[it.id] as? ModelDownloadState.Downloading }
+    val downloading = downloadingStates.firstOrNull()
     val failed = missing.mapNotNull { states[it.id] as? ModelDownloadState.Error }.firstOrNull()
-    val size = formatModelMegabytes(missing.sumOf { model -> downloadBytes(model) })
+    val hasModel = missing.any { it.id == BuiltinModelCatalog.OCR_MODEL }
+    val hasEngine = missing.any { it.id == BuiltinModelCatalog.OCR_ENGINE }
+    val targetLabel = when {
+        hasModel && hasEngine -> "拍照识别模型和引擎"
+        hasEngine -> "拍照识别引擎"
+        else -> "拍照识别模型"
+    }
+    val size = missing.mapNotNull { it.resolvedVersion()?.size?.takeIf(String::isNotBlank) }
+        .takeIf { it.isNotEmpty() }?.joinToString(" + ")
+        ?: formatModelMegabytes(missing.sumOf { model -> downloadBytes(model) })
+    val overallProgress = if (downloadingStates.isNotEmpty()) {
+        downloadingStates.map { it.progress.coerceIn(0f, 1f) }.average().toFloat()
+    } else 0f
     LaunchedEffect(missing) { if (missing.isEmpty()) onReady() }
     Column(modifier.padding(horizontal = 24.dp).testTag("ocr-model-download"), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             when {
                 downloading != null ->
-                    if (downloading.progress > 0f) "正在下载拍照识别模型 ${(downloading.progress * 100).toInt()}%…" else "正在下载拍照识别模型…"
+                    if (overallProgress > 0f) "正在下载${targetLabel} ${(overallProgress * 100).toInt()}%…" else "正在下载${targetLabel}…"
                 failed != null -> "下载失败：${failed.message}"
-                else -> "拍照识别要先下载识别模型（约 $size），下载一次以后不联网也能用。"
+                else -> "拍照识别要先下载${targetLabel}（约 $size），下载一次以后不联网也能用。"
             },
             color = textColor, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
         )

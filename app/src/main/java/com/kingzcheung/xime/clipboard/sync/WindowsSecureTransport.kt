@@ -253,16 +253,19 @@ class WindowsSecureTransport internal constructor(
         body?.takeIf { status == 200 && it.optInt("v") == 2 }?.also { statuses[key(p)] = it }
     }.getOrElse { if (it is CancellationException) throw it; null }
 
-    /** Asks [p] to push to this device from now on (`POST /api/peer`). */
-    suspend fun register(p: WindowsPeer, body: JSONObject): Boolean = runCatching {
+    /** Asks [p] to push to this device from now on (`POST /api/peer`), returning the HTTP status code (-1 on error). */
+    suspend fun registerCode(p: WindowsPeer, body: JSONObject): Int = runCatching {
         val code = withContext(Dispatchers.IO) { exchange(p, "/api/peer", body, true, null) }.first
         if (code != 200) warn("register failed peer=${p.name} code=$code")
-        code == 200
+        code
     }.getOrElse {
         if (it is CancellationException) throw it
         warn("register error peer=${p.name} err=${it.javaClass.simpleName}: ${it.message}")
-        false
+        -1
     }
+
+    /** Asks [p] to push to this device from now on (`POST /api/peer`). */
+    suspend fun register(p: WindowsPeer, body: JSONObject): Boolean = registerCode(p, body) == 200
 
     /** Requests a peer access token on [host] for [clientId] (`POST /api/grant`). */
     suspend fun grant(host: WindowsPeer, clientId: String, name: String): String? = runCatching {

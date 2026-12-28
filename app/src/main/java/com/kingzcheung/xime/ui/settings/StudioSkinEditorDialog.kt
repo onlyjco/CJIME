@@ -413,7 +413,7 @@ internal fun StudioSkinEditorDialog(
                             if (kotlin.math.abs(panX) > 0.01f) {
                                 ResetDefaultCapsuleButton { panX = 0f }
                             }
-                            Text("${(panX * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                            Text("${(panX * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                     Slider(value = panX, onValueChange = { panX = it }, valueRange = -1f..1f)
@@ -424,7 +424,7 @@ internal fun StudioSkinEditorDialog(
                             if (kotlin.math.abs(panY) > 0.01f) {
                                 ResetDefaultCapsuleButton { panY = 0f }
                             }
-                            Text("${(panY * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                            Text("${(panY * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                     Slider(value = panY, onValueChange = { panY = it }, valueRange = -1f..1f)

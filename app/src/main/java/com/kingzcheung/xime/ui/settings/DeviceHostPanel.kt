@@ -19,22 +19,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
-import com.kingzcheung.xime.clipboard.sync.DeviceHost
-import com.kingzcheung.xime.clipboard.sync.HostedDevice
 import kotlinx.coroutines.delay
-
-/** Lets another CyIME phone or tablet scan this device and sync clipboards without a computer. */
-@Composable
-fun DeviceHostPanel() {
-    val enabled by DeviceHost.enabled.collectAsState()
-    val devices by DeviceHost.devices.collectAsState()
-    val offer by DeviceHost.offer.collectAsState()
-    val status by DeviceHost.status.collectAsState()
-    DisposableEffect(Unit) { onDispose { DeviceHost.closeOffer() } }
-    DeviceHostPanelContent(enabled, devices, offer, status, DeviceHost.deviceName(),
-        onEnabled = DeviceHost::setEnabled, onShowCode = { DeviceHost.openOffer() },
-        onCloseCode = DeviceHost::closeOffer, onRemove = DeviceHost::remove)
-}
 
 @Composable
 internal fun DeviceHostQrDialog(
@@ -60,43 +45,6 @@ internal fun DeviceHostQrDialog(
             }
         },
     )
-}
-
-@Composable
-internal fun DeviceHostPanelContent(
-    enabled: Boolean, devices: List<HostedDevice>, offer: String?, status: String, name: String,
-    onEnabled: (Boolean) -> Unit, onShowCode: () -> Unit, onCloseCode: () -> Unit, onRemove: (HostedDevice) -> Unit,
-) {
-    SettingsSection(title = "让其他手机或平板连接本机", content = {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("允许其他设备连接")
-                    Text("同一 Wi-Fi 下的手机、平板直接同步复制的文字",
-                        style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(checked = enabled, onCheckedChange = onEnabled, modifier = Modifier.testTag("device-host-switch"))
-            }
-            if (enabled) {
-                if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium)
-                Button(onClick = onShowCode, modifier = Modifier.fillMaxWidth().testTag("device-host-show-code")) {
-                    Text("显示连接二维码")
-                }
-                Text("在另一台设备上点“扫码添加另一台设备”，扫这个二维码。",
-                    style = MaterialTheme.typography.bodyMedium)
-                devices.forEach { device ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(device.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = { onRemove(device) }) { Text("移除") }
-                    }
-                }
-            }
-        }
-    })
-    if (offer != null) {
-        DeviceHostQrDialog(offer = offer, name = name, onCloseCode = onCloseCode)
-    }
 }
 
 internal fun qrBitmap(text: String): ImageBitmap {

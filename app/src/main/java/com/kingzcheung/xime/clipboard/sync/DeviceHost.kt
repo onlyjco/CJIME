@@ -274,11 +274,12 @@ object DeviceHost {
             if (cleaned.isEmpty()) remove(KEY_CUSTOM_NAME) else putString(KEY_CUSTOM_NAME, cleaned)
         }.apply()
         scope.launch {
-            synchronized(this@DeviceHost) {
-                val port = server?.localPort
-                if (_enabled.value && port != null) {
-                    unregister()
-                    register(port)
+            val port = synchronized(this@DeviceHost) { server?.localPort.takeIf { _enabled.value } }
+            if (port != null) {
+                unregister {
+                    synchronized(this@DeviceHost) {
+                        if (_enabled.value && server?.localPort == port) register(port)
+                    }
                 }
             }
         }
@@ -379,9 +380,22 @@ object DeviceHost {
         }
     }
 
-    private fun unregister() {
-        nsdListener?.let { listener -> runCatching { context.getSystemService(NsdManager::class.java).unregisterService(listener) } }
+    @Volatile private var onUnregisterDone: (() -> Unit)? = null
+
+    private fun unregister(onDone: (() -> Unit)? = null) {
+        val listener = nsdListener
         nsdListener = null
+        if (listener == null) {
+            onDone?.invoke()
+            return
+        }
+        onUnregisterDone = onDone
+        runCatching { context.getSystemService(NsdManager::class.java).unregisterService(listener) }
+            .onFailure {
+                val cb = onUnregisterDone
+                onUnregisterDone = null
+                cb?.invoke()
+            }
     }
 
     private fun createKey() {
@@ -408,8 +422,16 @@ object DeviceHost {
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {}
             override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) { Log.w(TAG, "nsd register failed ($code)") }
-            override fun onServiceUnregistered(info: NsdServiceInfo) {}
-            override fun onUnregistrationFailed(info: NsdServiceInfo, code: Int) {}
+            override fun onServiceUnregistered(info: NsdServiceInfo) {
+                val cb = onUnregisterDone
+                onUnregisterDone = null
+                cb?.invoke()
+            }
+            override fun onUnregistrationFailed(info: NsdServiceInfo, code: Int) {
+                val cb = onUnregisterDone
+                onUnregisterDone = null
+                cb?.invoke()
+            }
         }
         nsdListener = listener
         runCatching { context.getSystemService(NsdManager::class.java).registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }

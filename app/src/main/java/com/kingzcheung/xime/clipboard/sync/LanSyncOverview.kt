@@ -70,7 +70,7 @@ internal fun mergeLanSyncPeerRows(
             PeerPushState.REGISTER_FAILED -> "反向注册失败"
             PeerPushState.PEER_PUSH_FAILED -> "对方推送失败"
             PeerPushState.LEGACY_POLL -> "旧版轮询"
-            PeerPushState.UNKNOWN -> if (pairedHosts.isNotEmpty()) "双向直推" else "本机推送"
+            PeerPushState.UNKNOWN -> if (online == null) "待检查" else "本机推送"
         }
         val event = buildList {
             syncEvents[peer.id]?.let(::add)

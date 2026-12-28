@@ -62,6 +62,8 @@ object WindowsDevices {
     val introduceNote = _introduceNote.asStateFlow()
     private val nameDirtyPeers = ConcurrentHashMap.newKeySet<String>()
     private val forceRegisterPeers = ConcurrentHashMap.newKeySet<String>()
+    // 仅记录尚未完成互荐的单向配对（"recipientId|introducedId"），防止点「重新检查」误轮换已配对设备 Token。
+    private val pendingIntroduceDirs = ConcurrentHashMap.newKeySet<String>()
     private val nearbyPairing = WindowsNearbyPairing(scope,
         makeRequest = { proof -> request(UUID.randomUUID().toString(), proof) },
         exchange = { peer, body -> withContext(Dispatchers.IO) { WindowsSecureTransport.request(peer, "/api/pair/nearby", body) } },
@@ -73,8 +75,6 @@ object WindowsDevices {
         onUnreachable = { scope.launch { discoverBriefly() } },
         onSyncEvent = { peer, incoming -> recordSyncEvent(peer, incoming) },
     )
-    /** Saved device id → resolved reverse-push state. */
-    private val pushStateMap = mutableMapOf<String, PeerPushState>()
     private val _needsPolling = MutableStateFlow(false)
     /** Some saved device cannot push to this one, so the keyboard keeps polling it as before. */
     val needsPolling = _needsPolling.asStateFlow()
@@ -297,9 +297,9 @@ object WindowsDevices {
                         if (failure == null) discoveryFailures = 0
                         _status.value = if (failure == null) "已连接 ${peer.name}" + when {
                             !transport.sendAllowed && !transport.receiveAllowed -> " | 对方已暂停同步"
-                            !transport.sendAllowed -> " | 电脑仅允许电脑 -> 手机"
-                            !transport.receiveAllowed -> " | 电脑仅允许手机 -> 电脑"
-                            else -> " | 电脑允许双向同步"
+                            !transport.sendAllowed -> " | 对方仅允许对方 -> 本机"
+                            !transport.receiveAllowed -> " | 对方仅允许本机 -> 对方"
+                            else -> " | 对方允许双向同步"
                         } else "${peer.name} 暂未连通 | $failure"
                         if (failure == null) runCatching { markConnected(peer) }.onFailure {
                             _status.value = "已连接 ${peer.name}，新地址保存失败；稍后自动重试"
@@ -313,7 +313,7 @@ object WindowsDevices {
                         }
                     }
                 } else if (_nearby.value.isEmpty() && !isPairing) {
-                    _status.value = "正在寻找附近电脑 · 请在 Windows CJ输入法 开启手机互联，并连接同一 Wi-Fi"
+                    _status.value = "正在寻找附近设备 | 请在 Windows CJ输入法 开启手机互联，并连接同一 Wi-Fi"
                 }
                 if (failures > CHECK_RETRIES.size) failures = 0 // Gave up: wait for the next event.
             }
@@ -349,8 +349,7 @@ object WindowsDevices {
             status.optBoolean("push_failed") -> PeerPushState.PEER_PUSH_FAILED
             else -> PeerPushState.BIDIRECTIONAL
         }
-        pushStateMap[peer.id] = state
-        _pushStates.value = pushStateMap.toMap()
+        _pushStates.value = _pushStates.value + (peer.id to state)
         if (state != PeerPushState.BIDIRECTIONAL) {
             com.kingzcheung.xime.util.FileLogger.w(
                 "WindowsDevices",
@@ -383,41 +382,44 @@ object WindowsDevices {
         }
     }
 
-    /** 复用既有 `/api/grant` + `/api/introduce` 协议，让新入组设备与当前已信任设备双向互认（跳过离线或不支持的旧端）。 */
+    /** 仅对新增配对或尚未完成的互荐方向执行 `/api/grant` + `/api/introduce`，避免重检作废已配对 Token。 */
     private fun introducePeerAsync(newPeer: WindowsPeer) {
         val others = _saved.value.filter { it.id != newPeer.id && it.token.isNotBlank() }
         if (others.isEmpty() || newPeer.token.isBlank()) return
-        scope.launch(Dispatchers.IO) {
-            val notes = mutableListOf<String>()
-            var introducedCount = 0
-            for (other in others) {
-                val ok = introducePair(transport, newPeer, other) { notes += it }
-                if (ok) introducedCount++
-            }
-            if (introducedCount > 0) {
-                com.kingzcheung.xime.util.FileLogger.i("WindowsDevices", "introduced ${newPeer.name} to $introducedCount peers")
-            }
-            _introduceNote.value = formatIntroduceSummary(notes)
+        for (other in others) {
+            pendingIntroduceDirs.add("${newPeer.id}|${other.id}")
+            pendingIntroduceDirs.add("${other.id}|${newPeer.id}")
         }
+        introducePendingAsync()
     }
 
-    private fun introduceAllSavedAsync() {
-        val list = _saved.value.filter { it.token.isNotBlank() }
-        if (list.size < 2) {
+    private fun introducePendingAsync() {
+        val dirs = pendingIntroduceDirs.toList()
+        if (dirs.isEmpty()) {
             _introduceNote.value = null
             return
         }
         scope.launch(Dispatchers.IO) {
             transport.clearPairDiagnostics()
+            val byId = _saved.value.filter { it.token.isNotBlank() }.associateBy { it.id }
             val notes = mutableListOf<String>()
-            var count = 0
-            for (i in list.indices) {
-                for (j in i + 1 until list.size) {
-                    if (introducePair(transport, list[i], list[j]) { notes += it }) count++
+            var introducedCount = 0
+            for (dir in dirs) {
+                val sep = dir.indexOf('|')
+                if (sep <= 0) { pendingIntroduceDirs.remove(dir); continue }
+                val recipient = byId[dir.substring(0, sep)]
+                val introduced = byId[dir.substring(sep + 1)]
+                if (recipient == null || introduced == null || recipient.id == introduced.id) {
+                    pendingIntroduceDirs.remove(dir)
+                    continue
+                }
+                if (introduceDirection(transport, recipient, introduced) { notes += it }) {
+                    pendingIntroduceDirs.remove(dir)
+                    introducedCount++
                 }
             }
-            if (count > 0) {
-                com.kingzcheung.xime.util.FileLogger.i("WindowsDevices", "recheck introduced $count pairs")
+            if (introducedCount > 0) {
+                com.kingzcheung.xime.util.FileLogger.i("WindowsDevices", "introduced $introducedCount directions")
             }
             _introduceNote.value = formatIntroduceSummary(notes)
         }
@@ -434,8 +436,9 @@ object WindowsDevices {
     }
 
     private fun updatePolling() {
+        val states = _pushStates.value
         _needsPolling.value = _saved.value.any {
-            val s = pushStateMap[it.id]
+            val s = states[it.id]
             s != null && s != PeerPushState.UNKNOWN && s != PeerPushState.BIDIRECTIONAL
         }
     }
@@ -451,12 +454,18 @@ object WindowsDevices {
         val pending = DeviceHost.grantForWithRollback(peer.id, peer.name) ?: return false
         val body = JSONObject().put("v", 2).put("id", DeviceHost.hostId()).put("client_id", clientId())
             .put("name", DeviceHost.deviceName()).put("port", port).put("fingerprint", pin).put("token", pending.token)
-        val ok = transport.register(peer, body)
+        val code = transport.registerCode(peer, body)
+        val ok = code == 200
         if (ok) {
             nameDirtyPeers.remove(peer.id)
             forceRegisterPeers.remove(peer.id)
         } else {
             DeviceHost.rollbackGrant(pending)
+            // 不可恢复的协议/权限拒绝：清掉强制重推标记，避免每次重检或唤醒持续强推 /api/peer。
+            if (code == 400 || code == 401 || code == 403 || code == 409) {
+                forceRegisterPeers.remove(peer.id)
+                _lastErrorsState.value = _lastErrorsState.value + (peer.id to "反向注册被拒（$code）")
+            }
         }
         return ok
     }
@@ -479,8 +488,7 @@ object WindowsDevices {
         persist(updated)
         _saved.value = updated
         if (_paired.value == null || _paired.value?.id == peer.id) _paired.value = updated.first { it.id == peer.id }
-        pushStateMap.remove(peer.id)
-        _pushStates.value = pushStateMap.toMap()
+        _pushStates.value = _pushStates.value - peer.id
         updatePolling()
         if (known == null) introducePeerAsync(peer)
         if (keyboardShown || settingsUsers > 0) {
@@ -497,7 +505,24 @@ object WindowsDevices {
      */
     fun addIntroducedPeer(peer: WindowsPeer): Boolean {
         val known = _saved.value.firstOrNull { it.id == peer.id }
-        if (known != null) return known.fingerprint == peer.fingerprint
+        if (known != null) {
+            if (known.fingerprint != peer.fingerprint) return false
+            // 受信任设备刚在对方生成了新 token，指纹一致时同步更新避免双方 token 失配产生 401。
+            if (known.token != peer.token || known.origin != peer.origin || known.name != peer.name) {
+                val refreshed = known.copy(name = peer.name, origin = peer.origin, token = peer.token)
+                val updated = _saved.value.map { if (it.id == peer.id) refreshed else it }
+                persist(updated)
+                _saved.value = updated
+                if (_paired.value?.id == peer.id) _paired.value = refreshed
+                _pushStates.value = _pushStates.value - peer.id
+                updatePolling()
+                if (keyboardShown || settingsUsers > 0) {
+                    startMonitor()
+                    reconnect.trySend(Unit)
+                }
+            }
+            return true
+        }
         if (_saved.value.size >= MAX_SAVED) return false
         val updated = _saved.value + peer
         persist(updated)
@@ -550,9 +575,9 @@ object WindowsDevices {
         stop()
         syncDeviceHostReceiving()
         forceRegisterPeers.addAll(_saved.value.map { it.id })
-        _status.value = "正在重新寻找附近电脑…"
+        _status.value = "正在重新寻找附近设备…"
         start()
-        introduceAllSavedAsync()
+        if (pendingIntroduceDirs.isNotEmpty()) introducePendingAsync()
     }
     /**
      * 键盘弹出时不再每次找电脑、查连接：只有亮屏或换网络后的第一次才报到（返回 true，键盘随后拉一次最新）。
@@ -713,8 +738,7 @@ object WindowsDevices {
         _reachable.value = _reachable.value - peer.id
         _lastErrorsState.value = _lastErrorsState.value - peer.id
         _peerSyncEvents.value = _peerSyncEvents.value - peer.id
-        pushStateMap.remove(peer.id)
-        _pushStates.value = pushStateMap.toMap()
+        _pushStates.value = _pushStates.value - peer.id
         updatePolling()
         if (_paired.value?.id == peer.id) { _paired.value = remaining.first(); activeFailures = 0; reconnect.trySend(Unit) }
         _status.value = "已取消 ${peer.name}，请在对方设备列表移除此手机以撤销授权"
@@ -734,13 +758,31 @@ object WindowsDevices {
         _introduceNote.value = null
         nameDirtyPeers.clear()
         forceRegisterPeers.clear()
-        pushStateMap.clear()
+        pendingIntroduceDirs.clear()
         _pushStates.value = emptyMap()
         updatePolling()
         prefs.edit().remove("peer").remove("peers").apply()
         _status.value = "已断开，请在对方设备列表移除此手机以撤销授权"
         if (settingsUsers > 0) start()
     }
+}
+
+/** 单向介绍：[introduced] 向 [recipient] 开放授权并通知 [recipient] 保存（避免重检已互认方向）。 */
+internal suspend fun introduceDirection(
+    transport: WindowsSecureTransport,
+    recipient: WindowsPeer,
+    introduced: WindowsPeer,
+    onFailure: ((String) -> Unit)? = null,
+): Boolean {
+    if (recipient.id == introduced.id) return false
+    val tokenForRecipient = transport.grant(introduced, recipient.id, recipient.name)
+    if (tokenForRecipient != null) {
+        if (transport.introduce(recipient, introduced, tokenForRecipient)) return true
+        onFailure?.invoke("${recipient.name}(${transport.lastPairDiagnostic(recipient.id, "introduce") ?: "introduce 失败"})")
+    } else {
+        onFailure?.invoke("${introduced.name}(${transport.lastPairDiagnostic(introduced.id, "grant") ?: "grant 失败"})")
+    }
+    return false
 }
 
 /** 双向介绍两台均已信任的设备（任一方向失败仅跳过该方向，不影响主配对与已连通设备）。 */
@@ -751,22 +793,9 @@ internal suspend fun introducePair(
     onFailure: ((String) -> Unit)? = null,
 ): Boolean {
     if (first.id == second.id) return false
-    var anyOk = false
-    val tokenForFirst = transport.grant(second, first.id, first.name)
-    if (tokenForFirst != null) {
-        if (transport.introduce(first, second, tokenForFirst)) anyOk = true
-        else onFailure?.invoke("${first.name}(${transport.lastPairDiagnostic(first.id, "introduce") ?: "introduce 失败"})")
-    } else {
-        onFailure?.invoke("${second.name}(${transport.lastPairDiagnostic(second.id, "grant") ?: "grant 失败"})")
-    }
-    val tokenForSecond = transport.grant(first, second.id, second.name)
-    if (tokenForSecond != null) {
-        if (transport.introduce(second, first, tokenForSecond)) anyOk = true
-        else onFailure?.invoke("${second.name}(${transport.lastPairDiagnostic(second.id, "introduce") ?: "introduce 失败"})")
-    } else {
-        onFailure?.invoke("${first.name}(${transport.lastPairDiagnostic(first.id, "grant") ?: "grant 失败"})")
-    }
-    return anyOk
+    val firstOk = introduceDirection(transport, first, second, onFailure)
+    val secondOk = introduceDirection(transport, second, first, onFailure)
+    return firstOk || secondOk
 }
 
 /** 反向注册时允许沿用原配对 `clientId` 或该设备自身的 `hostId`（仍须先通过 TLS 指纹校验）。 */
