@@ -22,10 +22,27 @@ DEFAULT_FIXTURE = Path(__file__).parent / "fixtures" / "daily_chat_20261003.json
 EVENT_STAGES = {"key_immediate", "syllable_settled", "clause_settled", "pinyin_locked"}
 CONTROL_STAGES = {"metadata", "deployment", "ready", "complete"}
 MODES = {"continuous", "paused", "endpoints"}
-VARIANTS = {"digits", "separated", "locked"}
+VARIANTS = {"digits", "separated", "locked", "letters", "letters14"}
+PAIRS_14 = "qwQerEtyTuiUopOasAdfDghGjkJzxZcvCbnB"
 KEYMAP = {letter: str(number) for number, letters in
           enumerate(("abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz"), 2)
           for letter in letters}
+
+
+def keys14(pinyin):
+    out = []
+    for ch in pinyin:
+        at = PAIRS_14.find(ch)
+        out.append(ch if at < 0 or ch.isupper() else PAIRS_14[at - at % 3 + 2])
+    return "".join(out)
+
+
+def case_keys(case, variant):
+    if variant == "letters":
+        return "".join(case["pinyin"])
+    if variant == "letters14":
+        return "".join(keys14(syllable) for syllable in case["pinyin"])
+    return case["keys"]
 
 
 class EvidenceError(ValueError):
@@ -183,7 +200,8 @@ def summarize(fixture, records, passes):
             endpoint = position == len(case["keys"])
             expected_prefix = case["text"][:completed]
             identity = f"{pass_name}/{case['id']}/{position}/{row['stage']}"
-            require(row["keys"] == case["keys"][:position], f"{identity}: incorrect key prefix")
+            typed = case_keys(case, variant)
+            require(row["keys"] == typed[:position], f"{identity}: incorrect key prefix")
             require(row.get("target") == case["text"] and row.get("expected_prefix") == expected_prefix,
                     f"{identity}: incorrect expected text")
             require(row.get("char_count") == completed and row.get("active_char") == completed + (not boundary),
@@ -191,7 +209,7 @@ def summarize(fixture, records, passes):
             require(row.get("syllable_boundary") == boundary and row.get("clause_endpoint") == endpoint,
                     f"{identity}: incorrect boundary flags")
             sent = row.get("sent_keys")
-            expected_sent = case["keys"][:position]
+            expected_sent = typed[:position]
             if variant == "separated":
                 expected_sent = ""
                 consumed = 0

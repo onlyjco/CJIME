@@ -27,6 +27,11 @@ REQUIRED_PASSES = ["digits:continuous", "digits:paused"]
 USER_STATES = ("fresh_empty", "preset_user_dict")
 
 
+def expected_passes(variant):
+    audit.require(variant in audit.VARIANTS, f"Unsupported replay variant: {variant!r}")
+    return [f"{variant}:continuous", f"{variant}:paused"]
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -143,24 +148,26 @@ def _load_run(directory):
     audit.require(manifest.get("status") == "complete", f"{directory}: run is not complete")
     audit.require(manifest.get("user_state") in USER_STATES and manifest.get("personalization") is False,
                   f"{directory}: comparison requires an isolated empty or preset user dictionary without personalization")
-    audit.require(manifest.get("passes") == REQUIRED_PASSES,
-                  f"{directory}: both standard digits passes are required in protocol order")
+    protocol = manifest.get("protocol_settings")
+    audit.require(isinstance(protocol, dict), f"{directory}: missing protocol_settings")
+    variant = protocol.get("variant")
+    audit.require(variant in audit.VARIANTS and protocol.get("modes") == ["continuous", "paused"],
+                  f"{directory}: standard comparison requires a supported variant with continuous,paused")
+    passes = expected_passes(variant)
+    audit.require(manifest.get("passes") == passes,
+                  f"{directory}: both standard {variant} passes are required in protocol order")
     for filename, field in (("fixture.json", "fixture_sha256"), ("replay.jsonl", "replay_sha256")):
         audit.require(manifest.get(field) == sha256(directory / filename),
                       f"{directory}: {filename} hash differs from run.json")
     fixture = audit.load_fixture(directory / "fixture.json")
     records, sources = audit.read_evidence([directory / "replay.jsonl"])
     metadata = sources[0]["metadata"]
-    protocol = manifest.get("protocol_settings")
-    audit.require(isinstance(protocol, dict), f"{directory}: missing protocol_settings")
     for field in PROTOCOL_FIELDS:
         audit.require(field in protocol and metadata.get(field) == protocol[field],
                       f"{directory}: replay metadata differs from protocol_settings.{field}")
-    audit.require(protocol["variant"] == "digits" and protocol["modes"] == ["continuous", "paused"],
-                  f"{directory}: standard comparison requires digits continuous,paused")
     validate_fingerprints(directory, manifest, metadata, protocol)
     validate_user_state(directory, manifest, metadata, sources[0]["ready"])
-    report, snapshots = audit.summarize(fixture, records, REQUIRED_PASSES)
+    report, snapshots = audit.summarize(fixture, records, passes)
     issues = [{"pass": name, **issue} for name, result in report["passes"].items()
               for issue in result["execution_issues"]]
     return {"directory": str(directory), "manifest": manifest, "fixture": fixture,
@@ -377,8 +384,8 @@ def compare_runs(baseline_dir, candidate_dir, assertions_path=None, noise_dir=No
     result["counts"]["known_bad_violations"] = len(known_bad["violations"])
     result["execution_issues"]["repeats"] = [{"run": run["directory"], "issues": run["execution_issues"]}
                                              for run in baselines[1:] + candidates[1:] if run["execution_issues"]]
-    result["speed"] = speed.speed_report(baselines, candidates, REQUIRED_PASSES, work_tolerance_percent, model_swap,
-                                         learning_score)
+    result["speed"] = speed.speed_report(baselines, candidates, baseline["manifest"]["passes"],
+                                         work_tolerance_percent, model_swap, learning_score)
     result["speed_gate"] = result["speed"]["gate"]
     failed = bool(result["regressions"] or known_bad["violations"] or baseline["execution_issues"] or
                   candidate["execution_issues"] or result["execution_issues"]["repeats"] or

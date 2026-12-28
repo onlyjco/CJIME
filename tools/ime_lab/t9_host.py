@@ -181,6 +181,15 @@ def run_host(args):
     schema_patch_file = getattr(args, "schema_patch_file", None)
     if schema_patch_file is not None and not schema_patch_file.is_file():
         raise ValueError("Schema patch does not exist: " + str(schema_patch_file))
+    variant = getattr(args, "variant", "digits")
+    schema = getattr(args, "schema", "t9_pinyin")
+    schema_patch = getattr(args, "schema_patch", "")
+    if not re.fullmatch(r"[a-z0-9_]+", schema):
+        raise ValueError("Bad --schema: " + schema)
+    if variant.startswith("letters") != (schema != "t9_pinyin"):
+        raise ValueError("--variant letters/letters14 requires a non-t9_pinyin --schema; digit variants require t9_pinyin")
+    if schema_patch and schema_patch_file is not None:
+        raise ValueError("Use either --schema-patch or --schema-patch-file, not both")
     user_dict = getattr(args, "user_dict", None)
     if user_dict is not None:
         user_dict, user_dict_info = inspect_user_dict(user_dict)
@@ -188,7 +197,10 @@ def run_host(args):
     if os.name == "nt" and getattr(args, "backend", "native") == "wsl":
         command = ["wsl.exe", "-d", args.wsl_distro, "--", "python3", linux_path(HERE / "t9_host.py"),
                    "--fixture", linux_path(args.fixture), "--output", linux_path(output),
-                   "--json-jar", linux_path(jar), "--key-delay-ms", str(args.key_delay_ms)]
+                   "--json-jar", linux_path(jar), "--key-delay-ms", str(args.key_delay_ms),
+                   "--variant", variant, "--schema", schema]
+        if schema_patch:
+            command.extend(["--schema-patch", schema_patch])
         for key in ("baseline", "assertions", "user_dict", "engine_from", "schema_patch_file"):
             if getattr(args, key, None):
                 command.extend(["--" + key.replace("_", "-"), linux_path(getattr(args, key))])
@@ -204,9 +216,13 @@ def run_host(args):
         (output / "input-fixture.json").write_bytes(fixture_bytes)
         save(output / "fixture.json", fixture)
     protocol = dict(key_delay_ms=args.key_delay_ms, row_limit=20, boundary_limit=100,
-                    settle_timeout_ms=5000, modes=["continuous", "paused"], variant="digits", runtime="host")
+                    settle_timeout_ms=5000, modes=["continuous", "paused"], variant=variant,
+                    schema=schema, runtime="host")
+    if schema_patch:
+        protocol["schema_patch"] = schema_patch
+    passes = list(PASSES) if variant == "digits" else [f"{variant}:{m}" for m in ("continuous", "paused")]
     manifest = dict(format_version=1, status="running", fixture_sha256=file_digest(output / "fixture.json"),
-                    input_fixture_sha256=hashlib.sha256(fixture_bytes).hexdigest(), passes=PASSES,
+                    input_fixture_sha256=hashlib.sha256(fixture_bytes).hexdigest(), passes=passes,
                     protocol_settings=protocol, user_state="fresh_empty", personalization=False,
                     started_utc=datetime.now(timezone.utc).isoformat(),
                     host=dict(system=platform.system(), architecture=platform.machine(), release=platform.release()),
@@ -302,6 +318,8 @@ def run_host(args):
                               "--lib-dir", library_dir, "--root", live_root, "--corpus", output / "fixture.json",
                               "--output", output / "replay.jsonl", "--modes", "continuous,paused",
                               "--key-delay-ms", args.key_delay_ms,
+                              "--variant", variant, "--schema", schema,
+                              *(["--schema-patch", schema_patch] if schema_patch else []),
                               *(["--schema-patch-file", output / "schema.custom.yaml"] if schema_patch_file else []),
                               *(["--user-dict", output / "user-dict.userdb.txt"] if user_dict is not None else [])])
                 with commands.log.open("rb") as log:
@@ -328,9 +346,9 @@ def run_host(args):
             (output / "replay.jsonl").unlink(missing_ok=True)
         if {p.name: file_digest(p) for p in sorted(library_dir.glob(NATIVE_GLOB))} != libraries:
             raise ValueError("Host engine libraries changed during replay")
-        shutil.copyfile(root / "user/build/t9_pinyin.schema.yaml", output / "deployed-schema.yaml")
+        shutil.copyfile(root / f"user/build/{schema}.schema.yaml", output / "deployed-schema.yaml")
         records, sources = summary.read_evidence([output / "replay.jsonl"])
-        report, snapshots = summary.summarize(fixture, records, PASSES)
+        report, snapshots = summary.summarize(fixture, records, passes)
         report.update(fixture_sha256=manifest["fixture_sha256"], sources=sources)
         summary.export_report(output / "report", report, snapshots)
         issues = sum(len(p["execution_issues"]) for p in report["passes"].values())
@@ -363,8 +381,15 @@ def run_host(args):
 def add_arguments(parser):
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--variant", choices=("digits", "separated", "locked", "letters", "letters14"),
+                        default="digits",
+                        help="Typing variant passed to ChatReplay (letters for 26-key/double-pinyin, letters14 for 14-key)")
+    parser.add_argument("--schema", default="t9_pinyin",
+                        help="Rime schema to replay (e.g. t9_pinyin, rime_ice, double_pinyin_flypy, pinyin_14jian)")
+    parser.add_argument("--schema-patch", default="",
+                        help='"key=value;..." written as <schema>.custom.yaml before deployment')
     parser.add_argument("--schema-patch-file", type=Path,
-                        help="Deploy this settings-generated t9_pinyin.custom.yaml in the isolated user directory")
+                        help="Deploy this settings-generated <schema>.custom.yaml in the isolated user directory")
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--assertions", type=Path)
     parser.add_argument("--key-delay-ms", type=int, choices=range(0, 1001), default=35, metavar="0..1000")

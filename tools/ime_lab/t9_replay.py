@@ -258,7 +258,8 @@ def compact_report(output, fixture, report, records, quality, user_state="fresh_
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    metrics = report["passes"]["digits:paused"]["metrics"]
+    paused_pass = next((name for name in report["passes"] if name.endswith(":paused")), next(iter(report["passes"])))
+    metrics = report["passes"][paused_pass]["metrics"]
     message = "已知异常或回归约束失败" if quality["exit_code"] else "采样与已声明约束完成；不代表所有原文首选正确"
     details = json.dumps({"metrics": metrics, "quality": quality}, ensure_ascii=False, indent=2)
     table = "".join("<tr>" + "".join("<td>" + html.escape(str(r[k])) + "</td>" for k in

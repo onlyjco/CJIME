@@ -19,8 +19,7 @@ def resource_files(repo, t9_ngram=None):
     required = [base / "default.custom.yaml", base / "rime/default.yaml",
                 roots[0][1] / "rime_ice.dict.yaml", roots[0][1] / "cn_dicts/base.dict.yaml",
                 roots[0][1] / "cyime_t9_english.dict.yaml",
-                roots[1][1] / "t9_pinyin.schema.yaml", roots[1][1] / "t9_sentence.onnx",
-                roots[1][1] / "t9_sentence.vocab", roots[2][1] / "wanxiang-lts-zh-hans.gram"]
+                roots[1][1] / "t9_pinyin.schema.yaml"]
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
         raise ValueError("Prepared Rime resources missing (no APK build will be started): " + ", ".join(missing))

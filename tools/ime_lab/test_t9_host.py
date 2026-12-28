@@ -69,7 +69,7 @@ class HostReplayTest(unittest.TestCase):
         self.command = self.stack.enter_context(patch("t9_host.HostCommands.run", side_effect=self.execute))
         self.metadata_mutation = None
 
-    def resources(self, repo, output):
+    def resources(self, repo, output, t9_ngram=None):
         output.write_bytes(b"resource snapshot")
         return {"sha256": host.file_digest(output)}
 
@@ -260,6 +260,54 @@ class HostReplayTest(unittest.TestCase):
         self.assertIsInstance(root["filesystem"], str)
         self.assertTrue((self.output / "native-run/user/build/t9_pinyin.schema.yaml").is_file())
         self.assertFalse(Path(root["path"]).exists())
+
+    def test_multi_layout_flags_are_forwarded_and_validated(self):
+        self.local()
+        self.stack.enter_context(patch("t9_host.NATIVE_GLOB", "*.so"))
+        self.stack.enter_context(patch("t9_host.NATIVE_LIBRARY", "librime_jni.so"))
+        self.args.variant = "letters"
+        self.args.schema = "double_pinyin_flypy"
+        self.args.schema_patch = "t9/sentence_margin=1.4"
+        seen = {}
+        orig_exec = self.execute
+
+        def capture(argv, **kwargs):
+            (self.output / "commands.log").touch()
+            if not str(argv[0]).endswith("javac"):
+                seen["argv"] = list(argv)
+                orig_exec(argv, **kwargs)
+                jsonl = self.output / "replay.jsonl"
+                updated = []
+                for line in jsonl.read_text(encoding="utf-8").splitlines():
+                    row = json.loads(line)
+                    if "variant" in row:
+                        row["variant"] = "letters"
+                    if "keys" in row:
+                        row["keys"] = "nihao"[:len(row["keys"])]
+                        row["sent_keys"] = "nihao"[:len(row["sent_keys"])]
+                    updated.append(json.dumps(row, ensure_ascii=False))
+                jsonl.write_text("\n".join(updated), encoding="utf-8")
+                root = Path(argv[argv.index("--root") + 1])
+                schema = root / "user/build/double_pinyin_flypy.schema.yaml"
+                schema.parent.mkdir(parents=True, exist_ok=True)
+                schema.write_text("schema: double_pinyin_flypy", encoding="utf-8")
+            else:
+                orig_exec(argv, **kwargs)
+
+        self.command.side_effect = capture
+        self.assertEqual(host.run_host(self.args), 0)
+        argv = seen["argv"]
+        self.assertEqual(argv[argv.index("--variant") + 1], "letters")
+        self.assertEqual(argv[argv.index("--schema") + 1], "double_pinyin_flypy")
+        self.assertEqual(argv[argv.index("--schema-patch") + 1], "t9/sentence_margin=1.4")
+        self.assertEqual((self.output / "deployed-schema.yaml").read_text(encoding="utf-8"),
+                         "schema: double_pinyin_flypy")
+        # Mismatched variant/schema rejected before starting any process.
+        self.args.output = self.root / "bad-combo"
+        self.args.variant = "digits"
+        with patch("t9_host.subprocess.run", side_effect=AssertionError("No process may start")), \
+                self.assertRaisesRegex(ValueError, "requires"):
+            host.run_host(self.args)
 
     def test_engine_from_replays_an_earlier_engine_without_building(self):
         self.local()

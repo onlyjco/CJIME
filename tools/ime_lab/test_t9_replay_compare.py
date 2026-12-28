@@ -279,6 +279,19 @@ class ReplayComparisonTest(unittest.TestCase):
         self.assertEqual(audit.read_json(output / "comparison.json")["status"], "invalid")
         self.assertIn("比较无效", (output / "comparison.md").read_text(encoding="utf-8"))
 
+    def test_letters_variant_is_accepted_and_mismatch_is_rejected(self):
+        def mutate(rows):
+            for row in rows:
+                row["variant"] = "letters"
+                row["keys"] = "nihao"[:len(row["keys"])]
+                row["sent_keys"] = "nihao"[:len(row["sent_keys"])]
+        write_run(self.candidate, mutate=mutate, protocol_change={"variant": "letters"})
+        write_manifest(self.candidate, passes=["letters:continuous", "letters:paused"])
+        self.assertEqual(compare.load_run(self.candidate)["manifest"]["passes"],
+                         ["letters:continuous", "letters:paused"])
+        with self.assertRaisesRegex(audit.EvidenceError, "Incompatible comparison"):
+            compare.compare_runs(self.baseline, self.candidate)
+
 
 if __name__ == "__main__":
     unittest.main()

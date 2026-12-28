@@ -19,9 +19,6 @@ REQUIRED = (
     "app/build/generated/chinese-assets/rime_ice/cn_dicts/base.dict.yaml",
     "app/build/generated/chinese-assets/rime_ice/cyime_t9_english.dict.yaml",
     "app/src/main/assets/rime_chinese/t9_pinyin.schema.yaml",
-    "app/src/main/assets/rime_chinese/t9_sentence.onnx",
-    "app/src/main/assets/rime_chinese/t9_sentence.vocab",
-    "app/build/generated/t9-grammar/rime_chinese/wanxiang-lts-zh-hans.gram",
 )
 
 
@@ -151,7 +148,7 @@ class ResourceSnapshotTest(unittest.TestCase):
                 output = root.parent / ("changed-later.zip" if later_change else "changed-now.zip")
                 changed = root / REQUIRED[0]
                 first_entry = "assets/default.custom.yaml"
-                trigger = "assets/rime_chinese/t9_sentence.vocab" if later_change else first_entry
+                trigger = "assets/rime_chinese/t9_pinyin.schema.yaml" if later_change else first_entry
                 original_bytes = changed.read_bytes()
 
                 class TamperedStream:

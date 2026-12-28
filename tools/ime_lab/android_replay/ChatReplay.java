@@ -227,7 +227,9 @@ public final class ChatReplay {
             }
             engine.nativeSetOption("ascii_mode", false);
             engine.nativeSetOption("full_shape", false);
-            idleSpelling = engine.nativeGetSchemaString(schema, "cyime_edit_schema") != null;
+            idleSpelling = engine.nativeGetSchemaString(schema, "cyime_edit_schema") != null
+                || "true".equalsIgnoreCase(engine.nativeGetSchemaString(schema, "t9/model_sentences_on_pause"))
+                || engine.nativeGetSchemaString(schema, "cyime_pause_correction/margin") != null;
             JSONObject settings = new JSONObject();
             for (String key : Arrays.asList("t9/dictionary_beam", "t9/sentence_beam", "t9/result_budget",
                     "t9/word_penalty", "t9/spelling_penalty", "t9/sentence_model", "t9/sentence_weight",
