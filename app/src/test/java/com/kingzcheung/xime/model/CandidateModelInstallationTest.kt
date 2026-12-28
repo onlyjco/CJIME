@@ -88,9 +88,9 @@ class CandidateModelInstallationTest {
 
     @Test fun retiredVersionsStayRecognizableButAreNotOfferedForDownload() {
         val full = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM }
-        assertEquals(listOf("v10d-dr5pro", "v10d-r6pro"), full.downloadableVersions.map { it.version })
-        assertEquals("v10d-dr5pro", full.resolvedVersion()?.version)
-        assertTrue(full.versions.any { it.retired && it.files.single().sizeBytes == 367598664L })
+        assertEquals(listOf("v11b-190m-r7pro", "v10d-dr5pro"), full.downloadableVersions.map { it.version })
+        assertEquals("v11b-190m-r7pro", full.resolvedVersion()?.version)
+        assertTrue(full.versions.any { it.retired && it.files.singleOrNull()?.sizeBytes == 367598664L })
         val sentence = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.SENTENCE }
         assertTrue(sentence.downloadableVersions.isEmpty())
         // 语法增强被九键词组模型取代：不再提供下载，但最新一份仍认得出来（可删、可被自动清理）。
@@ -137,15 +137,15 @@ class CandidateModelInstallationTest {
 
     @Test fun pinnedSiblingVersionDoesNotReportHasUpdateWhileRetiredVersionDoes() {
         val full = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM }
-        val r6Pinned = com.kingzcheung.xime.viewmodel.ModelItemState(
-            model = full, isDownloaded = true, installedVersion = "v10d-r6pro", isPinnedVersion = true,
+        val siblingPinned = com.kingzcheung.xime.viewmodel.ModelItemState(
+            model = full, isDownloaded = true, installedVersion = "v10d-dr5pro", isPinnedVersion = true,
         )
-        assertFalse(r6Pinned.hasUpdate)
+        assertFalse(siblingPinned.hasUpdate)
         val retiredInstalled = com.kingzcheung.xime.viewmodel.ModelItemState(
             model = full, isDownloaded = true, installedVersion = "v3-ls-tri-jue1105-c3", isPinnedVersion = true,
         )
         assertTrue(retiredInstalled.hasUpdate)
-        val uiState = com.kingzcheung.xime.viewmodel.ModelManagementUiState(models = listOf(r6Pinned))
-        assertEquals("v10d-r6pro", uiState.resolvedSelectedVersion(r6Pinned))
+        val uiState = com.kingzcheung.xime.viewmodel.ModelManagementUiState(models = listOf(siblingPinned))
+        assertEquals("v10d-dr5pro", uiState.resolvedSelectedVersion(siblingPinned))
     }
 }
