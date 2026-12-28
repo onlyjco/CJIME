@@ -887,7 +887,7 @@ object StudioSkinImageManager {
     fun importStickerImage(
         context: Context,
         uri: Uri,
-        maxSide: Int = 512,
+        maxSide: Int = 1024,
     ): Result<String> = runCatching {
         if (detectAnimatedUri(context, uri) != null) {
             return importAnimatedImage(

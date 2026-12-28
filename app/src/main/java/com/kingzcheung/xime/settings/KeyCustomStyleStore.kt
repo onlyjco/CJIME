@@ -520,7 +520,7 @@ data class StudioStickerItem(
     val xFraction: Float = 0.84f,
     /** 贴纸中心 Y 相对键盘卡片高度的比例（0 为候选栏/键盘顶边，负值向上超出）。 */
     val yFraction: Float = 0.02f,
-    /** 贴纸宽度相对键盘卡片宽度的比例（0.06..0.90）。 */
+    /** 贴纸宽度相对键盘卡片宽度的比例（0.06..3.00）。 */
     val widthFraction: Float = 0.24f,
     /** 顺时针旋转角度（-180..180）。 */
     val rotationDeg: Float = 0f,
@@ -551,7 +551,7 @@ data class StudioStickerItem(
         const val MIN_Y = -0.45f
         const val MAX_Y = 1.15f
         const val MIN_WIDTH_FRACTION = 0.06f
-        const val MAX_WIDTH_FRACTION = 0.90f
+        const val MAX_WIDTH_FRACTION = 3.0f
         const val MIN_ALPHA = 0.1f
     }
 }
