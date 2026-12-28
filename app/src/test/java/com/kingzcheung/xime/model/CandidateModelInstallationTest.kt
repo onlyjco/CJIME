@@ -90,6 +90,9 @@ class CandidateModelInstallationTest {
         val full = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM }
         assertEquals(listOf("v11b-190m-r7pro", "v10d-dr5pro"), full.downloadableVersions.map { it.version })
         assertEquals("v11b-190m-r7pro", full.resolvedVersion()?.version)
+        assertTrue(CandidateModelCatalog.NGRAM_ENHANCED in CandidateModelCatalog.NGRAM_TIERS)
+        val enhanced = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM_ENHANCED }
+        assertEquals(listOf("v11b-67m-r7pro"), enhanced.downloadableVersions.map { it.version })
         assertTrue(full.versions.any { it.retired && it.files.singleOrNull()?.sizeBytes == 367598664L })
         val sentence = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.SENTENCE }
         assertTrue(sentence.downloadableVersions.isEmpty())

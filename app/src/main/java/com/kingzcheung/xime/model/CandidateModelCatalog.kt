@@ -5,10 +5,11 @@ object CandidateModelCatalog {
     const val GRAMMAR = "t9-grammar"
     const val SENTENCE = "t9-sentence"
     const val NGRAM = "t9-ngram"
+    const val NGRAM_ENHANCED = "t9-ngram-enhanced"
     const val NGRAM_SMALL = "t9-ngram-small"
     const val NGRAM_LITE = "t9-ngram-lite"
     /** 整句模型的几档，写同一套 rime/t9_ngram.lm + t9_rerank.onnx + t9_rerank.vocab，只用一档。 */
-    val NGRAM_TIERS = listOf(NGRAM, NGRAM_SMALL, NGRAM_LITE)
+    val NGRAM_TIERS = listOf(NGRAM, NGRAM_ENHANCED, NGRAM_SMALL, NGRAM_LITE)
     private const val RELEASE = "https://github.com/Cyletix/CyIME/releases/download/models/"
     private const val SOURCE = "https://raw.githubusercontent.com/Cyletix/CyIME/6cc85b1c08a90a68eca0bd8d018fdb33e7e3d791/app/src/main/assets/rime_chinese/"
     private fun rerankVocab() = ModelFile(
@@ -66,6 +67,17 @@ object CandidateModelCatalog {
             ModelVersion(version = "v3-ls-tri", retired = true, changelog = "旧格式，可删除后改装新版。", size = "350.6 MB", files = listOf(
                 ModelFile("t9_ngram.lm", RELEASE + "t9_ngram-v3-ls-tri.lm",
                     "766c21385a6d3e5ad22a0367373531d0c7bed4bc31074a5265da8ad1a3d46f12", 367598664L),
+            )))),
+        ModelInfo(NGRAM_ENHANCED, "整句模型(增强，96 MB)", "推荐均衡档：v11b-67m 词组模型配 8 层树注意力重排，准确率逼近完整版，体积省半。几档选一。CJ输入法 自行训练。", ModelCategory.CANDIDATE,
+            versions = listOf(
+            ModelVersion(version = "v11b-67m-r7pro", size = "95.8 MB", changelog = "v11b-67m 多领域蒸馏词组模型配 r7_pro 8 层树注意力重排，准确率逼近旗舰档，体积省半。", files = listOf(
+                ModelFile("t9_ngram.lm", RELEASE + "t9_ngram-v11b-67m-v3.c3.lm",
+                    "aa5cad923d3486de6f4b630d70efe3037aac37a8eec5f6d15ed3677ab105fc71", 66694056L,
+                    mirrors = listOf(DownloadMirrors.CYIME_MODELSCOPE + "t9_ngram-v11b-67m-v3.c3.lm")),
+                rerankVocab(),
+                ModelFile("t9_rerank.onnx", RELEASE + "t9_rerank-r7-pro.onnx",
+                    "a6d042e0c99086bf1bd489dbb7bf49d02b1c9d3f83364e0c3e333a6aa54c9727", 33757851L,
+                    mirrors = listOf(DownloadMirrors.CYIME_MODELSCOPE + "t9_rerank-r7-pro.onnx")),
             )))),
         ModelInfo(NGRAM_SMALL, "整句模型(精简，49 MB)", "v11b-34m 词组模型配 6 层树注意力重排，书面与口语均衡提升。几档选一。CJ输入法 自行训练。", ModelCategory.CANDIDATE,
             versions = listOf(
