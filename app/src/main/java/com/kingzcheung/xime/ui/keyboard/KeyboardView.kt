@@ -4066,6 +4066,8 @@ fun KeyboardView(
                 modifier = Modifier.matchParentSize().zIndex(30f),
                 keyboardBg = visuals.keyboardBgColor,
                 voiceAmplitudeProvider = { microphoneLevel(voiceAmplitudeState.value) },
+                voiceNotice = state.voiceNotice,
+                voiceModelLoading = state.voiceModelLoading,
             )
             }
             }
@@ -4077,6 +4079,7 @@ fun KeyboardView(
         KeyboardStatusOverlays(
             voiceNotice = state.voiceNotice,
             voiceModelLoading = state.voiceModelLoading,
+            suppressVoiceNotice = spaceVoiceLock?.holding == true,
             onDismissVoiceNotice = callbacks.onDismissVoiceNotice,
             forgetUndoMessage = state.forgetUndoMessage,
             onUndoForget = callbacks.onUndoForget,
@@ -4742,6 +4745,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.KeyboardForgetUndoLayer
 private fun KeyboardStatusOverlays(
     voiceNotice: String?,
     voiceModelLoading: Boolean = false,
+    suppressVoiceNotice: Boolean = false,
     onDismissVoiceNotice: (() -> Unit)?,
     forgetUndoMessage: String?,
     onUndoForget: (() -> Unit)?,
@@ -4768,13 +4772,15 @@ private fun KeyboardStatusOverlays(
                 showModelLoading = false
             }
         }
-        if (voiceNotice != null || forgetUndoMessage != null || showModelLoading) {
+        val effectiveVoiceNotice = voiceNotice.takeUnless { suppressVoiceNotice }
+        val effectiveModelLoading = showModelLoading && !suppressVoiceNotice
+        if (effectiveVoiceNotice != null || forgetUndoMessage != null || effectiveModelLoading) {
             KeyboardTopFloatingNoticePopup {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (showModelLoading) {
+                    if (effectiveModelLoading) {
                         KeyboardTopNoticePill(
                             message = com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_NOTICE,
                             keyTextColor = keyTextColor,
@@ -4783,7 +4789,7 @@ private fun KeyboardStatusOverlays(
                             leadingLoading = true,
                         )
                     }
-                    voiceNotice?.let { notice ->
+                    effectiveVoiceNotice?.let { notice ->
                         KeyboardTopNoticePill(
                             message = notice,
                             keyTextColor = keyTextColor,

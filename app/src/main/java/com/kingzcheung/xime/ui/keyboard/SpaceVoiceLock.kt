@@ -45,6 +45,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -193,6 +196,8 @@ internal fun SpaceVoiceLockLayer(
     modifier: Modifier = Modifier,
     keyboardBg: Color = surface,
     voiceAmplitudeProvider: () -> Float = { 0f },
+    voiceNotice: String? = null,
+    voiceModelLoading: Boolean = false,
 ) {
     if (state == null) return
     val density = LocalDensity.current
@@ -217,6 +222,20 @@ internal fun SpaceVoiceLockLayer(
     val latestAmplitude by rememberUpdatedState(voiceAmplitudeProvider)
     var sampledLevel by remember { mutableFloatStateOf(0f) }
     var wavePhase by remember { mutableFloatStateOf(0f) }
+    var showModelLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(state.holding, voiceModelLoading) {
+        if (state.holding && voiceModelLoading) {
+            delay(com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_DEBOUNCE_MS)
+            showModelLoading = true
+        } else {
+            showModelLoading = false
+        }
+    }
+    val activeNotice = if (state.holding) {
+        voiceNotice?.takeIf { it.isNotBlank() }
+            ?: if (showModelLoading) com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_NOTICE else null
+    } else null
+    val noticeStyle = remember { TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp, textAlign = TextAlign.Center) }
     LaunchedEffect(state.holding) {
         if (!state.holding) {
             sampledLevel = 0f
@@ -354,10 +373,46 @@ internal fun SpaceVoiceLockLayer(
             label = if (showLabels) continuousLabel else null,
         )
 
-        // 5. 对称胶囊拾频波纹：复用圆角短柱语言，置于指挥带与底部弧穹之间的呼吸区。
+        // 5. 对称胶囊拾频波纹（有顶部语音弹出提示时直接由提示取代，避免双重提示并保持视线集中）。
         val wingBottomY = maxOf(leftCenter.y, cancelCenter.y) + wingHeight / 2f
         val waveSpace = domeApexY - wingBottomY
-        if (waveSpace >= 22.dp.toPx()) {
+        if (activeNotice != null && waveSpace >= 16.dp.toPx()) {
+            val waveCenterY = (wingBottomY + domeApexY) / 2f
+            val maxTextW = (size.width - 52.dp.toPx()).toInt().coerceAtLeast(1)
+            val measured = textMeasurer.measure(
+                text = activeNotice,
+                style = noticeStyle,
+                overflow = TextOverflow.Ellipsis,
+                maxLines = 2,
+                constraints = Constraints(maxWidth = maxTextW),
+            )
+            val padH = 12.dp.toPx()
+            val padV = 5.dp.toPx()
+            val pillW = (measured.size.width + padH * 2f).coerceAtMost(size.width - 24.dp.toPx())
+            val pillH = measured.size.height + padV * 2f
+            val pillLeft = (size.width - pillW) / 2f
+            val pillTop = waveCenterY - pillH / 2f
+            val pillColor = lerp(pillBase, fg, if (isDark) 0.14f else 0.08f).copy(alpha = 0.90f * scrimAnim)
+            val pillBorder = fg.copy(alpha = 0.16f * scrimAnim)
+            drawRoundRect(
+                color = pillColor,
+                topLeft = Offset(pillLeft, pillTop),
+                size = Size(pillW, pillH),
+                cornerRadius = CornerRadius(pillH / 2f, pillH / 2f),
+            )
+            drawRoundRect(
+                color = pillBorder,
+                topLeft = Offset(pillLeft, pillTop),
+                size = Size(pillW, pillH),
+                cornerRadius = CornerRadius(pillH / 2f, pillH / 2f),
+                style = Stroke(1.dp.toPx()),
+            )
+            drawText(
+                textLayoutResult = measured,
+                color = fg.copy(alpha = scrimAnim),
+                topLeft = Offset((size.width - measured.size.width) / 2f, waveCenterY - measured.size.height / 2f),
+            )
+        } else if (activeNotice == null && waveSpace >= 22.dp.toPx()) {
             val waveCenterY = (wingBottomY + domeApexY) / 2f
             val barWidth = 3.dp.toPx()
             val barGap = 4.dp.toPx()
