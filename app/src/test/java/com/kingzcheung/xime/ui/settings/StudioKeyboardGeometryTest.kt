@@ -276,8 +276,26 @@ class StudioKeyboardGeometryTest {
 
         val numSpaceDefault = resolveStudioWidthRuler("space", scope = KeyCustomStyleConfig.SCOPE_NUMBER, numberKeyboardSwapSpaceDot = false)!!
         val numSpaceSwapped = resolveStudioWidthRuler("space", scope = KeyCustomStyleConfig.SCOPE_NUMBER, numberKeyboardSwapSpaceDot = true)!!
+        val numSpaceReturn = resolveStudioWidthRuler(
+            "space",
+            scope = KeyCustomStyleConfig.SCOPE_NUMBER,
+            numberKeyboardSpacePosition = com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN,
+        )!!
         assertEquals(1f, numSpaceDefault.baseUnitWidth, 0.001f)
         assertEquals(4f / 3f, numSpaceSwapped.baseUnitWidth, 0.001f)
+        assertEquals(1f, numSpaceReturn.baseUnitWidth, 0.001f)
+        assertEquals(
+            com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT,
+            com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.fromPref(null, legacySwapDot = true),
+        )
+        assertEquals(
+            com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT,
+            com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.fromPref(null, legacySwapDot = false),
+        )
+        assertEquals(
+            com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN,
+            com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.fromPref("return", legacySwapDot = true),
+        )
 
         val t9Number = resolveStudioWidthRuler("number", scope = KeyCustomStyleConfig.SCOPE_T9)!!
         val strokeNumber = resolveStudioWidthRuler("number", scope = KeyCustomStyleConfig.SCOPE_STROKE)!!

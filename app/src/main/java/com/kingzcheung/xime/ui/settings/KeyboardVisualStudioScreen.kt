@@ -5168,14 +5168,24 @@ internal fun NumberKeyboardStudioSection(
             label = { Text("数字框自动数字键盘") },
             modifier = Modifier.settingsSearchAnchor("数字框自动数字键盘", bleed = 4.dp, bleedVertical = 4.dp),
         )
-        SettingsChoiceChip(
-            selected = inputSettings.numberKeyboardSwapSpaceDot,
-            onClick = {
-                KeyboardInputPreferences.update(context) { copy(numberKeyboardSwapSpaceDot = !numberKeyboardSwapSpaceDot) }
-            },
-            label = { Text("互换空格与小数点") },
-            modifier = Modifier.settingsSearchAnchor("数字键盘互换空格与小数点", bleed = 4.dp, bleedVertical = 4.dp),
-        )
+    }
+
+    Column(
+        modifier = Modifier.settingsSearchAnchor("数字键盘空格位置", bleed = 4.dp, bleedVertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("空格位置", style = MaterialTheme.typography.labelLarge)
+        ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
+            com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.entries.forEach { pos ->
+                SettingsChoiceChip(
+                    selected = inputSettings.numberKeyboardSpacePosition == pos,
+                    onClick = {
+                        KeyboardInputPreferences.update(context) { copy(numberKeyboardSpacePosition = pos) }
+                    },
+                    label = { Text(pos.label) },
+                )
+            }
+        }
     }
 
     Text(
@@ -5191,7 +5201,9 @@ internal fun NumberKeyboardStudioSection(
     val numRowH = 52
     val numRailH = numRowH * 3 + 4 * 2
     val numWeights = com.kingzcheung.xime.ui.keyboard.numberKeyboardWeights()
-    val swapSpaceDot = inputSettings.numberKeyboardSwapSpaceDot
+    val spacePosition = inputSettings.numberKeyboardSpacePosition
+    val swapSpaceDot = spacePosition == com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT
+    val swapSpaceReturn = spacePosition == com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN
     val numberUnifiedHost = remember { UnifiedKeyOverlayHost() }
     StudioBrushKeyboardHost(numberUnifiedHost, customStyle, isDark, skinBrush, soundBrush, { id, paint -> applyBrushKeyNumber(id, paint) }) {
     Column(
@@ -5233,35 +5245,49 @@ internal fun NumberKeyboardStudioSection(
             StudioBoxKeyCap("⌫", selectedTarget == "delete", special = true, heightDp = numRowH, customStyle = customStyle, styleKeyId = "delete", isDark = isDark) {
                 paintOrSelectNumber("delete") { selectedTarget = "delete" }
             }
-            if (swapSpaceDot) {
-                val numberCornerAlign = when (customStyle.upCornerAlign) {
-                    KeyCustomStyleConfig.CORNER_ALIGN_START -> Alignment.TopStart
-                    KeyCustomStyleConfig.CORNER_ALIGN_CENTER -> Alignment.TopCenter
-                    else -> Alignment.TopEnd
+            when (spacePosition) {
+                com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT -> {
+                    val numberCornerAlign = when (customStyle.upCornerAlign) {
+                        KeyCustomStyleConfig.CORNER_ALIGN_START -> Alignment.TopStart
+                        KeyCustomStyleConfig.CORNER_ALIGN_CENTER -> Alignment.TopCenter
+                        else -> Alignment.TopEnd
+                    }
+                    val numberDotUpVisible = customStyle.resolveUpCornerVisible("period", SettingsPreferences.isSwipeUpHintsEnabled(context))
+                    StudioBoxKeyCap(
+                        ".",
+                        selectedTarget == "period",
+                        special = false,
+                        heightDp = numRowH,
+                        customStyle = customStyle,
+                        styleKeyId = "period",
+                        isDark = isDark,
+                        upHint = com.kingzcheung.xime.ui.keyboard.NUMBER_DOT_ALTERNATE.takeIf { numberDotUpVisible },
+                        upHintAlign = numberCornerAlign,
+                        cornerHintOpacity = inputSettings.cornerHintOpacity,
+                    ) { paintOrSelectNumber("period") { selectedTarget = "period" } }
                 }
-                val numberDotUpVisible = customStyle.resolveUpCornerVisible("period", SettingsPreferences.isSwipeUpHintsEnabled(context))
-                StudioBoxKeyCap(
-                    ".",
-                    selectedTarget == "period",
-                    special = false,
-                    heightDp = numRowH,
-                    customStyle = customStyle,
-                    styleKeyId = "period",
-                    isDark = isDark,
-                    upHint = com.kingzcheung.xime.ui.keyboard.NUMBER_DOT_ALTERNATE.takeIf { numberDotUpVisible },
-                    upHintAlign = numberCornerAlign,
-                    cornerHintOpacity = inputSettings.cornerHintOpacity,
-                ) { paintOrSelectNumber("period") { selectedTarget = "period" } }
-            } else {
-                StudioBoxKeyCap(
-                    customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() } ?: "空格",
-                    selectedTarget == "space",
-                    special = false,
-                    heightDp = numRowH,
-                    customStyle = customStyle,
-                    styleKeyId = "space",
-                    isDark = isDark,
-                ) { paintOrSelectNumber("space") { selectedTarget = "space" } }
+                com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RETURN -> {
+                    StudioBoxKeyCap(
+                        "返回",
+                        selectedTarget == "back",
+                        special = true,
+                        heightDp = numRowH,
+                        customStyle = customStyle,
+                        styleKeyId = "back",
+                        isDark = isDark,
+                    ) { paintOrSelectNumber("back") { selectedTarget = "back" } }
+                }
+                com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT -> {
+                    StudioBoxKeyCap(
+                        customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() } ?: "空格",
+                        selectedTarget == "space",
+                        special = false,
+                        heightDp = numRowH,
+                        customStyle = customStyle,
+                        styleKeyId = "space",
+                        isDark = isDark,
+                    ) { paintOrSelectNumber("space") { selectedTarget = "space" } }
+                }
             }
             StudioBoxKeyCap("@", selectedTarget == "at", special = false, heightDp = numRowH, customStyle = customStyle, styleKeyId = "at", isDark = isDark) {
                 paintOrSelectNumber("at") { selectedTarget = "at" }
@@ -5270,10 +5296,12 @@ internal fun NumberKeyboardStudioSection(
     }
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        val spaceLabel = customStyle.customSpaceLabel?.takeIf { it.isNotEmpty() } ?: "空格"
+        val returnSlot = if (swapSpaceReturn) "space" to spaceLabel else "back" to "返回"
         val leftPair = if (inputSettings.numberKeyboardSwapSymbolReturn) {
-            listOf("symbol" to customStyle.resolvedSymbolLabel(), "back" to "返回")
+            listOf("symbol" to customStyle.resolvedSymbolLabel(), returnSlot)
         } else {
-            listOf("back" to "返回", "symbol" to customStyle.resolvedSymbolLabel())
+            listOf(returnSlot, "symbol" to customStyle.resolvedSymbolLabel())
         }
         val numBottomW = resolveNumberBottomRowWeights(
             baseMode1 = numWeights.bottomMode1,
@@ -5293,7 +5321,7 @@ internal fun NumberKeyboardStudioSection(
                 label = label,
                 weight = modeWeight,
                 selected = selectedTarget == id,
-                special = true,
+                special = id != "space",
                 heightDp = numRowH,
                 customStyle = customStyle,
                 styleKeyId = id,
@@ -7758,7 +7786,7 @@ private fun PerKeyGeometryPanel(
             resolveStudioWidthRuler(
                 keyId = keyId,
                 scope = customStyle.geometryScope,
-                numberKeyboardSwapSpaceDot = inputPrefsNow.numberKeyboardSwapSpaceDot,
+                numberKeyboardSpacePosition = inputPrefsNow.numberKeyboardSpacePosition,
                 customStyle = customStyle,
                 inputSettings = inputPrefsNow,
             )
@@ -8481,7 +8509,7 @@ private fun PerKeySkinPanel(
                 bodyMetrics = keyBodyMetrics,
                 bottomRow = bottomRow,
                 customStyle = customStyle,
-                numberKeyboardSwapSpaceDot = skinInputSettings.numberKeyboardSwapSpaceDot,
+                numberKeyboardSpacePosition = skinInputSettings.numberKeyboardSpacePosition,
                 numberRowKeyCount = skinInputSettings.numberRowKeys().size,
             )
         }

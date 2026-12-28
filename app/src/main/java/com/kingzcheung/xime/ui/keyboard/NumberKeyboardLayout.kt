@@ -264,7 +264,16 @@ private fun NumberRows(
 ) {
     val inputPrefs = LocalKeyboardInputPreferences.current
     val weights = numberKeyboardWeights()
-    val swapSpaceDot = inputPrefs.numberKeyboardSwapSpaceDot
+    val t9SplitHalf = LocalT9SplitHalf.current
+    val rawSpacePosition = inputPrefs.numberKeyboardSpacePosition
+    // 分体九键数字盘隐藏了「返回」键，此时若选了「与返回互换」则回退到右栏默认位，避免丢空格。
+    val spacePosition = if (t9SplitHalf && rawSpacePosition == NumberKeyboardSpacePosition.RETURN) {
+        NumberKeyboardSpacePosition.RIGHT
+    } else {
+        rawSpacePosition
+    }
+    val swapSpaceDot = spacePosition == NumberKeyboardSpacePosition.DOT
+    val swapSpaceReturn = spacePosition == NumberKeyboardSpacePosition.RETURN
     // 左栏符号和数字键同一个字号（用户 11-18：符号和按键字号不一样）。
     val symFontSize = if (compactMode) 16.sp else KeyboardKeyMetrics.LabelSize
     val keyFontSize = if (compactMode) 16.sp else androidx.compose.ui.unit.TextUnit.Unspecified
@@ -310,21 +319,31 @@ private fun NumberRows(
                     onSwipeStateChange = onSwipeStateChange,
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                     shadowShapeRadius = shadowShapeRadius)
-                if (swapSpaceDot) {
-                    SwipeableKeyButton(text = ".", onClick = { onKeyPress(".") },
-                        backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                        modifier = Modifier.weight(1f).testTag("number-dot-key"), onPress = { onKeyPressDown?.invoke(".") },
-                        swipeText = NUMBER_DOT_ALTERNATE, symbolInputText = NUMBER_DOT_ALTERNATE,
-                        onSwipe = { onKeyPress(NUMBER_DOT_ALTERNATE) }, onSwipeStateChange = onSwipeStateChange,
-                        followSymbolSwipeDirection = true,
-                        shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
-                        shadowShapeRadius = shadowShapeRadius, fontSize = keyFontSize)
-                } else {
-                    SpaceKeyButton(schemaName = "空格", onClick = { onKeyPress("space") },
-                        backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                        modifier = Modifier.weight(1f), onPress = { onKeyPressDown?.invoke("space") },
-                        shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
-                        shadowShapeRadius = shadowShapeRadius, fontSize = ctrlFontSize)
+                when (spacePosition) {
+                    NumberKeyboardSpacePosition.DOT -> {
+                        SwipeableKeyButton(text = ".", onClick = { onKeyPress(".") },
+                            backgroundColor = keyBackgroundColor, textColor = keyTextColor,
+                            modifier = Modifier.weight(1f).testTag("number-dot-key"), onPress = { onKeyPressDown?.invoke(".") },
+                            swipeText = NUMBER_DOT_ALTERNATE, symbolInputText = NUMBER_DOT_ALTERNATE,
+                            onSwipe = { onKeyPress(NUMBER_DOT_ALTERNATE) }, onSwipeStateChange = onSwipeStateChange,
+                            followSymbolSwipeDirection = true,
+                            shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
+                            shadowShapeRadius = shadowShapeRadius, fontSize = keyFontSize)
+                    }
+                    NumberKeyboardSpacePosition.RETURN -> {
+                        KeyboardModeKey(slot = 2, page = KeyboardInputPage.NUMBERS,
+                            onKeyPress = onKeyPress, backgroundColor = specialKeyBackgroundColor,
+                            textColor = specialKeyTextColor, modifier = Modifier.weight(1f).testTag("number-return-key"),
+                            onKeyPressDown = onKeyPressDown, shadowEnabled = shadowEnabled,
+                            shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
+                    }
+                    NumberKeyboardSpacePosition.RIGHT -> {
+                        SpaceKeyButton(schemaName = "空格", onClick = { onKeyPress("space") },
+                            backgroundColor = keyBackgroundColor, textColor = keyTextColor,
+                            modifier = Modifier.weight(1f), onPress = { onKeyPressDown?.invoke("space") },
+                            shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
+                            shadowShapeRadius = shadowShapeRadius, fontSize = ctrlFontSize)
+                    }
                 }
                 // 表情在工具栏里已有入口；这里放邮箱、@人常用的 @，和小数点一样是直接上屏的字符键。
                 KeyButton(text = "@", onClick = { onKeyPress("@") },
@@ -336,15 +355,14 @@ private fun NumberRows(
         }
         Row(Modifier.fillMaxWidth().weight(1f)) {
             // 分体九键只留「!@#」符号键（「返回」回九键没用，九键就在旁边那半），0 补上它的宽度。
-            val t9SplitHalf = LocalT9SplitHalf.current
             val modeSlots = when {
                 t9SplitHalf -> listOf(1)
                 inputPrefs.numberKeyboardSwapSymbolReturn -> listOf(1, 2)
                 else -> listOf(2, 1)
             }
             val zeroWeight = if (t9SplitHalf) weights.zero + weights.bottomMode2 else weights.zero
-            val mode1KeyId = if (modeSlots[0] == 1) "symbol" else "back"
-            val mode2KeyId = modeSlots.getOrNull(1)?.let { if (it == 1) "symbol" else "back" }
+            val mode1KeyId = if (modeSlots[0] == 1) "symbol" else if (swapSpaceReturn) "space" else "back"
+            val mode2KeyId = modeSlots.getOrNull(1)?.let { if (it == 1) "symbol" else if (swapSpaceReturn) "space" else "back" }
             val resolvedBottom = resolveNumberBottomRowWeights(
                 baseMode1 = weights.bottomMode1,
                 baseMode2 = weights.bottomMode2,
@@ -360,11 +378,19 @@ private fun NumberRows(
             )
             modeSlots.forEachIndexed { idx, slot ->
                 val modeWeight = if (idx == 0) resolvedBottom.mode1 else resolvedBottom.mode2
-                KeyboardModeKey(slot = slot, page = KeyboardInputPage.NUMBERS,
-                    onKeyPress = onKeyPress, backgroundColor = specialKeyBackgroundColor,
-                    textColor = specialKeyTextColor, modifier = Modifier.weight(modeWeight),
-                    onKeyPressDown = onKeyPressDown, shadowEnabled = shadowEnabled,
-                    shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
+                if (slot == 2 && swapSpaceReturn) {
+                    SpaceKeyButton(schemaName = "空格", onClick = { onKeyPress("space") },
+                        backgroundColor = keyBackgroundColor, textColor = keyTextColor,
+                        modifier = Modifier.weight(modeWeight), onPress = { onKeyPressDown?.invoke("space") },
+                        shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
+                        shadowShapeRadius = shadowShapeRadius, fontSize = ctrlFontSize)
+                } else {
+                    KeyboardModeKey(slot = slot, page = KeyboardInputPage.NUMBERS,
+                        onKeyPress = onKeyPress, backgroundColor = specialKeyBackgroundColor,
+                        textColor = specialKeyTextColor, modifier = Modifier.weight(modeWeight),
+                        onKeyPressDown = onKeyPressDown, shadowEnabled = shadowEnabled,
+                        shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
+                }
             }
             KeyButton(text = "0", onClick = { onKeyPress("0") },
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,

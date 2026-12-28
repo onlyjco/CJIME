@@ -201,6 +201,9 @@ internal fun resolveStudioWidthRuler(
     numberKeyboardSwapSpaceDot: Boolean = false,
     customStyle: KeyCustomStyleConfig? = null,
     inputSettings: KeyboardInputPreferences? = null,
+    numberKeyboardSpacePosition: com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition =
+        if (numberKeyboardSwapSpaceDot) com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT
+        else com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT,
 ): StudioWidthRuler? {
     val isNineGrid = scope in setOf(
         KeyCustomStyleConfig.SCOPE_NUMBER,
@@ -226,7 +229,7 @@ internal fun resolveStudioWidthRuler(
             scope == KeyCustomStyleConfig.SCOPE_SYMBOL && keyId in setOf("delete", "space", "symbol_lock", "back", "number", "enter") ->
                 NineGridFrame.SIDE
             scope == KeyCustomStyleConfig.SCOPE_NUMBER && keyId == "space" ->
-                if (numberKeyboardSwapSpaceDot) digitUnit else NineGridFrame.ACTION
+                if (numberKeyboardSpacePosition == com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT) digitUnit else NineGridFrame.ACTION
             scope == KeyCustomStyleConfig.SCOPE_NUMBER && (keyId == "0" || keyId == "period" || (keyId.length == 1 && keyId[0] in '1'..'9')) ->
                 digitUnit
             keyId == "space" -> nineGridDefaultSpace
@@ -350,6 +353,9 @@ internal fun resolveStudioSingleKeyAspectRatio(
     bottomWeights: QwertyBottomRowWeights = QwertyBottomRowWeights.Standard,
     numberKeyboardSwapSpaceDot: Boolean = false,
     numberRowKeyCount: Int = 10,
+    numberKeyboardSpacePosition: com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition =
+        if (numberKeyboardSwapSpaceDot) com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT
+        else com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.RIGHT,
 ): Float {
     val rowCapHeights = bodyMetrics.rowCapHeightsDp(customStyle)
     val scopeName = customStyle.geometryScope
@@ -369,11 +375,11 @@ internal fun resolveStudioSingleKeyAspectRatio(
         numWeights != null && numTotal != null && keyId.length == 1 && keyId[0] in '1'..'9' ->
             bodyMetrics.innerWidthDp * ((numWeights.main / 3f) / numTotal) * customStyle.widthScaleFor(keyId)
         numWeights != null && numTotal != null && keyId == "period" -> {
-            val w = if (numberKeyboardSwapSpaceDot) numWeights.action else numWeights.fourthBottom
+            val w = if (numberKeyboardSpacePosition == com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT) numWeights.action else numWeights.fourthBottom
             bodyMetrics.innerWidthDp * (w / numTotal) * customStyle.widthScaleFor(keyId)
         }
         numWeights != null && numTotal != null && keyId == "space" -> {
-            val w = if (numberKeyboardSwapSpaceDot) numWeights.fourthBottom else numWeights.action
+            val w = if (numberKeyboardSpacePosition == com.kingzcheung.xime.ui.keyboard.NumberKeyboardSpacePosition.DOT) numWeights.fourthBottom else numWeights.action
             bodyMetrics.innerWidthDp * (w / numTotal) * customStyle.widthScaleFor(keyId)
         }
         numWeights != null && numTotal != null && keyId == "enter" ->
