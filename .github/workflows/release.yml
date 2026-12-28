@@ -152,7 +152,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Sync Release to Gitee
+      - name: Create Gitee Release page (assets uploaded manually)
         continue-on-error: true
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
@@ -161,7 +161,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${GITEE_TOKEN:-}" ]; then
-            echo "::notice::GITEE_TOKEN secret is not set; skipping Gitee Release sync."
+            echo "::notice::GITEE_TOKEN secret is not set; skipping Gitee Release creation."
             exit 0
           fi
           OWNER="onlyjco"
@@ -169,7 +169,6 @@ jobs:
           TAG="$VERSION"
           API_BASE="https://gitee.com/api/v5/repos/${OWNER}/${REPO}"
           CURL_OPTS=(--retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 120)
-          CURL_UPLOAD_OPTS=(--retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300)
           export OWNER REPO TAG API_BASE
 
           PAYLOAD=$(python3 - <<'PY'
@@ -221,38 +220,4 @@ jobs:
             echo "::warning::Could not resolve Gitee release id for ${TAG}."
             exit 1
           fi
-          echo "Syncing assets to Gitee release id=${RELEASE_ID} (${TAG})..."
-
-          EXISTING=$(curl "${CURL_OPTS[@]}" -sS -H "$AUTH_HEADER" "${API_BASE}/releases/${RELEASE_ID}/attach_files")
-          upload_asset() {
-            local file_path="$1"
-            local file_name
-            file_name=$(basename "$file_path")
-            local old_ids
-            old_ids=$(echo "$EXISTING" | jq -r --arg name "$file_name" 'if type == "array" then .[] | select(.name == $name) | .id else empty end')
-            for old_id in $old_ids; do
-              curl "${CURL_OPTS[@]}" -sS -o /dev/null -X DELETE \
-                -H "$AUTH_HEADER" \
-                "${API_BASE}/releases/${RELEASE_ID}/attach_files/${old_id}" || true
-            done
-            local up_resp
-            up_resp=$(mktemp)
-            local up_code
-            up_code=$(curl "${CURL_UPLOAD_OPTS[@]}" -sS -o "$up_resp" -w "%{http_code}" -X POST \
-              -H "$AUTH_HEADER" \
-              "${API_BASE}/releases/${RELEASE_ID}/attach_files" \
-              -F "file=@${file_path}")
-            if [ "$up_code" != "201" ] && [ "$up_code" != "200" ]; then
-              echo "::warning::Failed uploading ${file_name} to Gitee (HTTP ${up_code})."
-              cat "$up_resp"
-              rm -f "$up_resp"
-              exit 1
-            fi
-            rm -f "$up_resp"
-            echo "Uploaded to Gitee: ${file_name}"
-          }
-
-          for apk in app/build/outputs/apk/distribution/CJIME-*.apk; do
-            upload_asset "$apk"
-          done
-          upload_asset "app/build/outputs/apk/distribution/SHA256SUMS.txt"
+          echo "::notice::Gitee release id=${RELEASE_ID} ready at https://gitee.com/${OWNER}/${REPO}/releases/tag/${TAG} — upload APK and SHA256SUMS.txt manually from a domestic network (CI skips binary uploads to avoid cross-border timeouts)."
