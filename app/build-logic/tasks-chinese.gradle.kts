@@ -265,8 +265,14 @@ val prepareChineseDictionaries by tasks.registering {
         // rate the IME's own words near zero (上屏 43, 出词 11), so 只输入声母 came out 只输入圣母 and 每个键
         // 每个见. Raise the existing rime-ice entries here; missing ones are added to cyime_terms below.
         // The user's must-pass words (app/data/cyime_user_fixes.tsv) use the same floor, one code each.
-        val domainFloors = (domainTerms.readLines() + userFixes.readLines() + newWords.readLines() + spokenPhrases.readLines()).filter { it.isNotBlank() && !it.startsWith("#") }
-            .map { it.split('\t') }.associate { (it[0] + "\t" + it[1]) to it[2].toInt() }.toMutableMap()
+        // Use max weight across overlay tables (matching scripts/dict/publish_word_updates.py) so a lower
+        // entry in a later table never silently overwrites a higher floor (e.g. 整活 1053 vs 526).
+        val domainFloors = mutableMapOf<String, Int>()
+        for (line in domainTerms.readLines() + userFixes.readLines() + newWords.readLines() + spokenPhrases.readLines()) {
+            if (line.isBlank() || line.startsWith("#")) continue
+            val parts = line.split('\t')
+            domainFloors.merge(parts[0] + "\t" + parts[1], parts[2].toInt(), ::maxOf)
+        }
         // Sentence pattern verb + 完了/好了 + 吗/没 (user 2026-10-30: 测完了吗 came out 测验了吗 on nine-key): these
         // phrases sat near 200, below 洗澡了吗 and 吃药了吗 on the same keys; each one present gets at least 1000
         // (没 500). Generating the missing ones was tried and dropped: 上传完了吗 then read 上啊换完了吗.
