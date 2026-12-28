@@ -2,16 +2,23 @@
 #ifndef T9_ALGO_ONLY_BUILD
 #include <algorithm>
 #include <cmath>
+#include <rime/language.h>
 #include <rime/segmentation.h>
 
 namespace rime {
 namespace {
-// Four keys or more, or a mixed word (B站, T恤): shorter English words (go, the, she) stay after the Chinese
-// candidates, where every common 2–3-key Chinese prefix would otherwise show one.
+// Four keys or more, a mixed word (B站, T恤), or a 2-3 key pure English word in nine-key (cyime_t9_english):
+// giving 2-3 key T9 English words exact_quality keeps common words like "no" / "on" (whose digit code 66
+// collides with 40+ "mo" Chinese entries) inside candidate_policy's top-64 window, where candidate_policy
+// places common words after the top Chinese candidates and sends rare ones to the tail.
 bool T9EnglishSlotted(const Phrase& phrase) {
   const string& text = phrase.text();
-  return phrase.end() - phrase.start() >= 4 ||
-         std::any_of(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
+  if (std::any_of(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
+    return true;
+  }
+  const size_t len = phrase.end() - phrase.start();
+  if (len >= 4) return true;
+  return len >= 2 && phrase.language() && phrase.language()->name() == "cyime_t9_english";
 }
 bool HasHan(const string& text) {
   // A UTF-8 lead byte of U+4E00..U+9FFF (CJK unified ideographs).

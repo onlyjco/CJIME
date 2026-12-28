@@ -745,10 +745,9 @@ class PolicyTranslation : public Translation {
       // (2026-11-09's「a learned mixed word comes first」was removed on 2026-11-11: a pick raises its weight in the
       // user dictionary like any learned word, and the weight decides.)
     }
-    // 九键 2~3 键未学习纯英文词（如 44 -> hi、65 -> ok）：当输入仅匹配中文简拼时，
-    // 简拼质量分可能低于 t9_english 的 initial_quality(0.2)，不能让短英文抢占中文前排；
-    // 但也不能一刀切踢到 head_ 末尾（否则 65 的 ok 会被挤到第 60 多位不可见）：
-    // - 常用短英文词（权重达到 english_common，如 ok/hi/app）让出完整拼全中文词且至少前 4 个中文候选后展示；
+    // 九键 2~3 键未学习纯英文词（如 66 -> no/on、65 -> ok、44 -> hi）：
+    // - 常用短英文词（权重达到 english_common）按词频降序排列，最多 2 个固定在中文前 4 项之后直接可见，
+    //   避免被 66 对应的几十个 mo 单字顶到第 40+ 位；其余常用词顺延到完整拼全中文词之后；
     // - 非常用冷门短英文词仍沉到 head_ 末尾；
     // - 用户主动选过一次后（commit_count > 0）照常按学习词频排位。
     if (numeric) {
@@ -769,25 +768,33 @@ class PolicyTranslation : public Translation {
           letters += (ch & 0xC0) != 0x80 && ch != ' ' && ch != '\'' && !(ch >= '0' && ch <= '9');
         return letters > 0 && letters == keys;
       };
-      CandidateList others, common_short, rare_short;
-      size_t slot = 4;
+      CandidateList others, rare_short;
+      std::vector<std::pair<double, an<Candidate>>> common_ranked;
+      size_t full_zh_slot = 4;
       for (const auto& c : head_) {
         if (const auto p = short_unlearned_t9_en(c)) {
           const double* w = EnglishWeight(p->text());
-          if (w && *w >= english_common) common_short.push_back(c);
+          if (w && *w >= english_common) common_ranked.emplace_back(*w, c);
           else rare_short.push_back(c);
         } else {
-          if (fully_spelled_zh(c)) slot = std::max(slot, others.size() + 1);
+          if (fully_spelled_zh(c)) full_zh_slot = std::max(full_zh_slot, others.size() + 1);
           others.push_back(c);
         }
       }
-      if (!common_short.empty() || !rare_short.empty()) {
+      if (!common_ranked.empty() || !rare_short.empty()) {
+        std::stable_sort(common_ranked.begin(), common_ranked.end(),
+                         [](const auto& a, const auto& b) { return a.first > b.first; });
+        constexpr size_t kLeadShortCap = 2;
+        const size_t lead_count = std::min(kLeadShortCap, common_ranked.size());
+        const size_t lead_at = std::min(size_t{4}, others.size());
+        const size_t rest_at = std::max(lead_at, std::min(full_zh_slot, others.size()));
         CandidateList result;
         result.reserve(head_.size());
-        const size_t insert_at = std::min(slot, others.size());
-        result.insert(result.end(), others.begin(), others.begin() + insert_at);
-        result.insert(result.end(), common_short.begin(), common_short.end());
-        result.insert(result.end(), others.begin() + insert_at, others.end());
+        result.insert(result.end(), others.begin(), others.begin() + lead_at);
+        for (size_t i = 0; i < lead_count; ++i) result.push_back(common_ranked[i].second);
+        result.insert(result.end(), others.begin() + lead_at, others.begin() + rest_at);
+        for (size_t i = lead_count; i < common_ranked.size(); ++i) result.push_back(common_ranked[i].second);
+        result.insert(result.end(), others.begin() + rest_at, others.end());
         result.insert(result.end(), rare_short.begin(), rare_short.end());
         head_.swap(result);
       }
