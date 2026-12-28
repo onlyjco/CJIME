@@ -589,6 +589,30 @@ val prepareChineseDictionaries by tasks.registering {
         val commonEnglish = file("src/main/assets/english.txt").readLines().map { it.trim().lowercase(java.util.Locale.ROOT) }
             .filter { it.isNotEmpty() }.withIndex().filter { it.index < 3000 || it.value.length >= 5 }
             .associate { it.value to maxOf(1, 3000 - it.index) }
+        // 中文里英文词与中英混合词的常用度表（95587fddf）：提前算好，供九键/14键收录高频 2-3 字母词（如 app）与写权重表共用。
+        val chatCommonThreshold: Long
+        val chatEnglishWeights = linkedMapOf<String, Long>()
+        run {
+            val lines = englishChatMl.readLines()
+            val scale = lines.first { it.startsWith("#! zh_scale\t") }.substringAfter('\t').trim().toDouble()
+            val twoCharWeights = mutableListOf<Long>()
+            var body = false
+            File(root, "cn_dicts/base.dict.yaml").forEachLine { line ->
+                if (line.trim() == "...") { body = true; return@forEachLine }
+                val f = line.split('\t')
+                if (body && f.size == 3 && f[0].codePointCount(0, f[0].length) == 2 && f[0].all { Character.isIdeographic(it.code) })
+                    f[2].toLongOrNull()?.let { twoCharWeights += it }
+            }
+            check(twoCharWeights.size > 100000) { "base.dict.yaml two-character words missing" }
+            twoCharWeights.sort()
+            chatCommonThreshold = twoCharWeights[twoCharWeights.size / 2]
+            lines.filter { it.isNotBlank() && !it.startsWith("#") }.forEach { line ->
+                val f = line.split('\t')
+                val key = f[0].lowercase(java.util.Locale.ROOT)
+                val w = maxOf(1L, Math.round(Math.exp(f[1].toDouble() + scale)))
+                chatEnglishWeights.merge(key, w, ::maxOf)
+            }
+        }
         val english = linkedMapOf<String, String>()
         val english14 = linkedMapOf<String, String>()
         val digits = "22233344455566677778889999"
@@ -612,9 +636,12 @@ val prepareChineseDictionaries by tasks.registering {
                             // The rest of the full list (fuck, shit…: 26 keys type every one of them) at the lowest
                             // weight, from four letters up so short codes stay Chinese; before, 九键/14 键 could not
                             // type them at all.
-                            val weight = commonEnglish[fields[0].lowercase(java.util.Locale.ROOT)]
+                            val lowerWord = fields[0].lowercase(java.util.Locale.ROOT)
+                            val chatWeight = chatEnglishWeights[lowerWord]
+                            val weight = commonEnglish[lowerWord]
                                 ?: fields.getOrNull(2)?.toIntOrNull()?.takeIf { source == "en_ext" && it > 0 }
                                 ?: 1000.takeIf { source == "en_ext" || fields[0].matches(Regex("[A-Z]{2}")) }
+                                ?: 1000.takeIf { chatWeight != null && chatWeight >= chatCommonThreshold }
                                 ?: 1.takeIf { fields[0].count { it in 'A'..'Z' || it in 'a'..'z' } >= 4 }
                                 ?: return@forEach
                             for (spelling in listOf(fields[1], fields[0]).distinct()) {
@@ -790,25 +817,10 @@ val prepareChineseDictionaries by tasks.registering {
             "translator:\n  dictionary: cyime_cn_en\n  enable_completion: true\n  enable_sentence: false\n")
         // 中文里英文词与中英混合词的常用度表（95587fddf）：按雾凇中文二字词中位数定 common 门槛，供 candidate_policy.cc 读取。
         run {
-            val lines = englishChatMl.readLines()
-            val scale = lines.first { it.startsWith("#! zh_scale\t") }.substringAfter('\t').trim().toDouble()
-            val twoCharWeights = mutableListOf<Long>()
-            var body = false
-            File(root, "cn_dicts/base.dict.yaml").forEachLine { line ->
-                if (line.trim() == "...") { body = true; return@forEachLine }
-                val f = line.split('\t')
-                if (body && f.size == 3 && f[0].codePointCount(0, f[0].length) == 2 && f[0].all { Character.isIdeographic(it.code) })
-                    f[2].toLongOrNull()?.let { twoCharWeights += it }
-            }
-            check(twoCharWeights.size > 100000) { "base.dict.yaml two-character words missing" }
-            twoCharWeights.sort()
-            val common = twoCharWeights[twoCharWeights.size / 2]
+            val common = chatCommonThreshold
             val weights = linkedMapOf<String, Long>()
+            weights.putAll(chatEnglishWeights)
             fun put(text: String, weight: Long) = weights.merge(text.lowercase(java.util.Locale.ROOT), maxOf(1L, weight), ::maxOf)
-            lines.filter { it.isNotBlank() && !it.startsWith("#") }.forEach { line ->
-                val f = line.split('\t')
-                put(f[0], Math.round(Math.exp(f[1].toDouble() + scale)))
-            }
             mixedWeights.forEach { (text, weight) -> put(text, weight) }
             extraMixed.forEach { put(it[0], maxOf(mixedWeight(it[0]), common)) }
             check((weights["ok"] ?: 0) >= common && (weights["b站"] ?: 0) >= common && (weights["meeting"] ?: common) < common) {

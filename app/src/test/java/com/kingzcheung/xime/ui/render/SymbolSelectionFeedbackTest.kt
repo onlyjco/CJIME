@@ -38,7 +38,7 @@ class SymbolSelectionFeedbackTest {
         key.performTouchInput { down(center); cancel() }
         assertEquals(emptyList<String>(), feedback)
         key.performTouchInput { down(center); up() }
-        assertEquals(listOf("，"), feedback)
+        assertEquals(listOf("_symbol_cell"), feedback)
         assertEquals(listOf("，"), commits)
     }
 }

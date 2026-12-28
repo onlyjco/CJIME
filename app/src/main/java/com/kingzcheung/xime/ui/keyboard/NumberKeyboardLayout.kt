@@ -490,13 +490,13 @@ private fun NumberSymbolRail(
         LazyColumn(state = railState, modifier = Modifier.fillMaxSize().testTag("number-symbol-rail")) {
             itemsIndexed(symbols) { index, symbol ->
                 NumberSymbolKey(text = symbol, onClick = { onKeyPress(symbol) },
-                    onPress = { onKeyPressDown?.invoke(symbol) }, backgroundColor = railSkinBg ?: backgroundColor,
+                    onPress = { onKeyPressDown?.invoke("side_number") }, backgroundColor = railSkinBg ?: backgroundColor,
                     textColor = railTextColor, fontSize = fontSize,
                     modifier = Modifier.fillMaxWidth().height(rowHeight).testTag("number-symbol:$index"))
             }
             item(key = "edit") {
                 SideRailEditItem(SideSymbolTarget.NUMBER, railTextColor, railSkinBg ?: backgroundColor,
-                    iconSize = (fontSize.value * 1.1f).dp, onPress = { onKeyPressDown?.invoke("edit") },
+                    iconSize = (fontSize.value * 1.1f).dp, onPress = { onKeyPressDown?.invoke("side_number") },
                     modifier = Modifier.fillMaxWidth().height(rowHeight).testTag("number-symbols-edit"))
             }
         }

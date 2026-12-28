@@ -537,7 +537,7 @@ private fun StrokeKeyboardContent(
                                 text = symbol,
                                 preserveWidth = customSymbols != null,
                                 onClick = { commitSymbol(symbol) },
-                                onPress = { onKeyPressDown?.invoke(symbol) },
+                                onPress = { onKeyPressDown?.invoke("side_stroke") },
                                 backgroundColor = railSkinBg ?: keyBackgroundColor,
                                 textColor = railTextColor,
                                 fontSize = symbolFontSize,
@@ -546,7 +546,7 @@ private fun StrokeKeyboardContent(
                         }
                         item(key = "edit") {
                             SideRailEditItem(SideSymbolTarget.STROKE, railTextColor, railSkinBg ?: keyBackgroundColor,
-                                iconSize = (symbolFontSize.value * 1.1f).dp, onPress = { onKeyPressDown?.invoke("edit") },
+                                iconSize = (symbolFontSize.value * 1.1f).dp, onPress = { onKeyPressDown?.invoke("side_stroke") },
                                 modifier = Modifier.fillMaxWidth().height(rowHeight).testTag("stroke-side-symbols-edit"))
                         }
                     }

@@ -4129,3 +4129,8 @@ introduce 失败	introduce failed
 拍照识别模型和引擎	OCR model and engine
 正在下载拍照识别模型和引擎…	Downloading OCR model and engine...
 正在下载拍照识别引擎…	Downloading OCR engine...
+顶部工具栏音效	Top toolbar sound
+全布局顶部工具栏按钮独立音色；未设置时跟随默认通用按键音	Dedicated sound for top toolbar buttons across layouts; falls back to default key sound
+剪贴板、候选栏及未单独设置按键的默认兜底音色（剪贴板上屏优先跟随回车键单键音效）	Default fallback sound for clipboard, candidate bar, and unconfigured keys (clipboard commit follows Enter sound first)
+左侧符号栏内容、皮肤与音效	Left symbol rail content, skin, and sound
+编辑符号内容、侧栏皮肤与音效	Edit symbols, rail skin, and sound

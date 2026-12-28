@@ -317,6 +317,7 @@ internal fun CustomKeySoundSettingsPanel(
     val slots = activePack?.slots.orEmpty()
     val keySounds = activePack?.keySounds.orEmpty()
     val standardInfo = slots[com.kingzcheung.xime.settings.CustomKeySoundSlot.STANDARD]
+    val toolbarInfo = keySounds["toolbar"]
     var busy by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var showSaveDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var saveAsClone by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
@@ -348,6 +349,35 @@ internal fun CustomKeySoundSettingsPanel(
                     android.widget.Toast.makeText(
                         context,
                         "已导入默认通用按键音：${info.displayName}",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }.onFailure { err ->
+                    android.widget.Toast.makeText(
+                        context,
+                        err.message ?: "导入音频失败",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
+    }
+
+    val toolbarAudioLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val res = runCatching {
+                com.kingzcheung.xime.settings.CustomKeySoundManager.importKeySoundFromUri(context, "toolbar", uri)
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                busy = false
+                res.onSuccess { info ->
+                    rev++
+                    android.widget.Toast.makeText(
+                        context,
+                        "已导入工具栏音效：${info.displayName}",
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                 }.onFailure { err ->
@@ -718,7 +748,7 @@ internal fun CustomKeySoundSettingsPanel(
                         val dur = standardInfo.durationMs?.let { " / ${it}ms" }.orEmpty()
                         "${standardInfo.displayName} (${kb}KB$dur)"
                     } else {
-                        "剪贴板、工具栏、候选栏及未单独设置按键的默认兜底音色（剪贴板上屏优先跟随回车键单键音效）"
+                        "剪贴板、候选栏及未单独设置按键的默认兜底音色（剪贴板上屏优先跟随回车键单键音效）"
                     }
                     Text(
                         text = detail,
@@ -761,6 +791,62 @@ internal fun CustomKeySoundSettingsPanel(
                             defaultAudioLauncher.launch(com.kingzcheung.xime.settings.CustomKeySoundManager.SUPPORTED_MIME_TYPES)
                         },
                     ) { Text(if (standardInfo != null) "更换" else "选择", fontSize = 12.sp) }
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "顶部工具栏音效",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    val detail = if (toolbarInfo != null) {
+                        val kb = ((toolbarInfo.sizeBytes + 1023L) / 1024L).coerceAtLeast(1L)
+                        val dur = toolbarInfo.durationMs?.let { " / ${it}ms" }.orEmpty()
+                        "${toolbarInfo.displayName} (${kb}KB$dur)"
+                    } else {
+                        "全布局顶部工具栏按钮独立音色；未设置时跟随默认通用按键音"
+                    }
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (toolbarInfo != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (toolbarInfo != null) {
+                        androidx.compose.material3.TextButton(
+                            enabled = !busy,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            onClick = {
+                                previewCustomSoundFile(
+                                    context,
+                                    com.kingzcheung.xime.settings.CustomKeySoundManager.resolveKeySoundFile(context, "toolbar"),
+                                )
+                            },
+                        ) { Text("试听", fontSize = 12.sp) }
+                        androidx.compose.material3.TextButton(
+                            enabled = !busy,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            onClick = {
+                                com.kingzcheung.xime.settings.CustomKeySoundManager.clearKeySound(context, "toolbar")
+                                rev++
+                            },
+                        ) { Text("清除", fontSize = 12.sp) }
+                    }
+                    androidx.compose.material3.OutlinedButton(
+                        enabled = !busy,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        onClick = {
+                            toolbarAudioLauncher.launch(com.kingzcheung.xime.settings.CustomKeySoundManager.SUPPORTED_MIME_TYPES)
+                        },
+                    ) { Text(if (toolbarInfo != null) "更换" else "选择", fontSize = 12.sp) }
                 }
             }
             if (keySounds.isNotEmpty()) {

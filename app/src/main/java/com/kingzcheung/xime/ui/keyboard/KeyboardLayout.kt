@@ -1281,12 +1281,8 @@ fun KeyboardLayout(
                                 }
                             },
                             onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
-                            onPress = {
-                                onKeyPressDown?.invoke(if (tapAction is com.kingzcheung.xime.settings.NumberRowAction.Text) tapAction.text else punctId)
-                            },
-                            onRelease = {
-                                onKeyRelease?.invoke(if (tapAction is com.kingzcheung.xime.settings.NumberRowAction.Text) tapAction.text else punctId)
-                            },
+                            onPress = { onKeyPressDown?.invoke(punctId) },
+                            onRelease = { onKeyRelease?.invoke(punctId) },
                             onLongPressSelect = if (longPress == null) null else { label ->
                                 (callbacks.onCommitExactText ?: onCommitText ?: onKeyPress)(label)
                             },

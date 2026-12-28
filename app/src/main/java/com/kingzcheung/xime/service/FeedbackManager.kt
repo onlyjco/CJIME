@@ -118,7 +118,6 @@ class FeedbackManager(private val context: Context) {
             }
             val perKeySoundId = normKey?.takeIf { it.isNotEmpty() }?.let { k ->
                 soundIds["custom_key:$k"]
-                    ?: if (k.length == 1 && k[0] in '0'..'9') soundIds["custom_key:numrow_$k"] else null
             }
             val roleKeySoundId = if (keyType == "enter" || keyType == "space" || keyType == "delete") {
                 soundIds["custom_key:$keyType"]
@@ -619,7 +618,7 @@ class FeedbackManager(private val context: Context) {
         if (cursorStepHaptic) hapticFeedback(view, type = KeyFeedbackType.CURSOR_STEP)
     }
 
-    fun performKeyPressEffect(keyType: String = "toolbar", view: View) {
+    fun performKeyPressEffect(keyType: String = "candidate", view: View) {
         val type = KeyFeedbackType.fromKey(keyType)
         playKeySound(type.sound, keyId = keyType)
         hapticFeedback(view, type = type)

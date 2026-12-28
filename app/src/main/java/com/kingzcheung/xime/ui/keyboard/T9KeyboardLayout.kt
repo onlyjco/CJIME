@@ -801,7 +801,7 @@ private fun T9LeftRailColumn(
                                 (callbacks.onCommitExactText ?: callbacks.onCommitText ?: onKeyPress)(item)
                             } else commitDirect(item)
                         },
-                        onPress = { onKeyPressDown?.invoke(item) },
+                        onPress = { onKeyPressDown?.invoke("side_t9") },
                         textColor = railTextColor,
                         backgroundColor = railSkinBg ?: keyBackgroundColor,
                         accentColor = accentColor,
@@ -817,7 +817,7 @@ private fun T9LeftRailColumn(
                 }
                 if (!showCandidates) item(key = "edit") {
                     SideRailEditItem(SideSymbolTarget.T9, railTextColor, railSkinBg ?: keyBackgroundColor,
-                        iconSize = (candidateFontSize * 1.1f).dp, onPress = { onKeyPressDown?.invoke("edit") },
+                        iconSize = (candidateFontSize * 1.1f).dp, onPress = { onKeyPressDown?.invoke("side_t9") },
                         modifier = Modifier.fillMaxWidth().height(metrics.rowHeightDp.dp).testTag("t9-side-symbols-edit"))
                 }
             }

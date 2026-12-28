@@ -2958,7 +2958,7 @@ internal fun T9StudioTab(
         else -> active.title
     }
 
-    StudioPanelCard(title = activeStyleLabel, scope = if (isT9SideRail) "左侧符号栏内容与皮肤" else "9 键形态与单键外观") {
+    StudioPanelCard(title = activeStyleLabel, scope = if (isT9SideRail) "左侧符号栏内容、皮肤与音效" else "9 键形态与单键外观") {
         if (activeStyleId != null) {
             ScrollableRowWithHint {
                 SettingsChoiceChip(
@@ -2974,9 +2974,7 @@ internal fun T9StudioTab(
                     onClick = { t9SubTab = 2 },
                     label = { Text(if (isT9SideRail) "侧栏皮肤" else "单键皮肤") },
                 )
-                if (!isT9SideRail) {
-                    SettingsChoiceChip(selected = t9SubTab == 3, onClick = { t9SubTab = 3 }, label = { Text("单键音效") })
-                }
+                SettingsChoiceChip(selected = t9SubTab == 3, onClick = { t9SubTab = 3 }, label = { Text("单键音效") })
             }
         }
         if (activeStyleId != null && !isT9SideRail && t9SubTab == 1) {
@@ -3001,7 +2999,7 @@ internal fun T9StudioTab(
                 skinBrush = it
                 if (it != null) soundBrush = null
             }
-        } else if (activeStyleId != null && !isT9SideRail && t9SubTab == 3) {
+        } else if (activeStyleId != null && t9SubTab == 3) {
             PerKeySoundPanel(context, activeStyleId, activeStyleLabel, soundBrush) {
                 soundBrush = it
                 if (it != null) skinBrush = null
@@ -5381,15 +5379,22 @@ internal fun NumberKeyboardStudioSection(
 
     if (selectedTarget == "side_number") {
         var sideSubTab by rememberSaveable { mutableIntStateOf(0) }
-        StudioPanelCard(title = "数字左侧符号栏", scope = "编辑符号内容或自定义侧栏颜色与贴图", searchKeys = listOf("数字键盘左栏符号")) {
+        StudioPanelCard(title = "数字左侧符号栏", scope = "编辑符号内容、侧栏皮肤与音效", searchKeys = listOf("数字键盘左栏符号")) {
             ScrollableRowWithHint {
                 SettingsChoiceChip(selected = sideSubTab == 0, onClick = { sideSubTab = 0 }, label = { Text("符号编辑") })
                 SettingsChoiceChip(selected = sideSubTab == 1, onClick = { sideSubTab = 1 }, label = { Text("侧栏皮肤") })
+                SettingsChoiceChip(selected = sideSubTab == 2, onClick = { sideSubTab = 2 }, label = { Text("单键音效") })
             }
-            if (sideSubTab == 1) {
-                PerKeySkinPanel(context, "side_number", "数字左侧符号栏", customStyle, isDark, skinBrush) { skinBrush = it }
-            } else {
-                SideSymbolEditor(SideSymbolTarget.NUMBER)
+            when (sideSubTab) {
+                1 -> PerKeySkinPanel(context, "side_number", "数字左侧符号栏", customStyle, isDark, skinBrush) {
+                    skinBrush = it
+                    if (it != null) soundBrush = null
+                }
+                2 -> PerKeySoundPanel(context, "side_number", "数字左侧符号栏", soundBrush) {
+                    soundBrush = it
+                    if (it != null) skinBrush = null
+                }
+                else -> SideSymbolEditor(SideSymbolTarget.NUMBER)
             }
         }
     } else {
@@ -6052,25 +6057,34 @@ internal fun StrokeKeyboardStudioSection(
 
     if (selectedTarget == "side") {
         var strokeSideSubTab by rememberSaveable { mutableIntStateOf(0) }
-        StudioPanelCard(title = "笔画左侧符号栏", scope = "编辑符号内容或自定义侧栏颜色与贴图") {
+        StudioPanelCard(title = "笔画左侧符号栏", scope = "编辑符号内容、侧栏皮肤与音效") {
             ScrollableRowWithHint {
                 SettingsChoiceChip(selected = strokeSideSubTab == 0, onClick = { strokeSideSubTab = 0 }, label = { Text("符号编辑") })
                 SettingsChoiceChip(selected = strokeSideSubTab == 1, onClick = { strokeSideSubTab = 1 }, label = { Text("侧栏皮肤") })
+                SettingsChoiceChip(selected = strokeSideSubTab == 2, onClick = { strokeSideSubTab = 2 }, label = { Text("单键音效") })
             }
-            if (strokeSideSubTab == 1) {
-                PerKeySkinPanel(context, "side_stroke", "笔画左侧符号栏", customStyle, isDark, skinBrush) { skinBrush = it }
-            } else {
-                StudioSwitchRow(
-                    title = "隐藏符号键时左栏向下延伸",
-                    subtitle = "仅在隐藏「!@# 符号」键后生效（九键与笔画共用）；开启后 123 留在底排保持空格居中，关闭则将 123 移入左栏",
-                    checked = inputSettings.nineGridExtendSideRailWhenSymbolHidden,
-                ) { enabled ->
-                    KeyboardInputPreferences.update(context) {
-                        copy(nineGridExtendSideRailWhenSymbolHidden = enabled)
-                    }
+            when (strokeSideSubTab) {
+                1 -> PerKeySkinPanel(context, "side_stroke", "笔画左侧符号栏", customStyle, isDark, skinBrush) {
+                    skinBrush = it
+                    if (it != null) soundBrush = null
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SideSymbolEditor(SideSymbolTarget.STROKE)
+                2 -> PerKeySoundPanel(context, "side_stroke", "笔画左侧符号栏", soundBrush) {
+                    soundBrush = it
+                    if (it != null) skinBrush = null
+                }
+                else -> {
+                    StudioSwitchRow(
+                        title = "隐藏符号键时左栏向下延伸",
+                        subtitle = "仅在隐藏「!@# 符号」键后生效（九键与笔画共用）；开启后 123 留在底排保持空格居中，关闭则将 123 移入左栏",
+                        checked = inputSettings.nineGridExtendSideRailWhenSymbolHidden,
+                    ) { enabled ->
+                        KeyboardInputPreferences.update(context) {
+                            copy(nineGridExtendSideRailWhenSymbolHidden = enabled)
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SideSymbolEditor(SideSymbolTarget.STROKE)
+                }
             }
         }
     } else {

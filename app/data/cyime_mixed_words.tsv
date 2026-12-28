@@ -23,3 +23,18 @@ AI编程	aibiancheng	5000
 AI短剧	aiduanju	5000
 CJIME	cjime	5000
 CJ输入法	cjshurufa	5000
+# 补充常见纯字母文件格式/技术简称（聊天语料中缺失或低于 common 门槛，避免九键沉底或被过滤）
+APK	apk	5000
+ZIP	zip	5000
+RAR	rar	5000
+PNG	png	5000
+DOC	doc	5000
+XLS	xls	5000
+URL	url	5000
+SDK	sdk	5000
+SQL	sql	5000
+CSS	css	5000
+WPS	wps	5000
+DMG	dmg	5000
+GPU	gpu	5000
+UX	ux	5000

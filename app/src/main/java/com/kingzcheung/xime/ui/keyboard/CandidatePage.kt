@@ -553,7 +553,7 @@ private fun CandidatePageContent(
                                         if (isPinyinRail) callbacks.onRailPinyinSelect?.invoke(index)
                                         else callbacks.onCommitText?.invoke(item)
                                     },
-                                    onPress = { callbacks.onKeyPressDown?.invoke(item) },
+                                    onPress = { callbacks.onKeyPressDown?.invoke(if (isPinyinRail) item else "_symbol_cell") },
                                     keyBg = keyBg,
                                     textColor = railKeyFg,
                                     modifier = Modifier.weight(1f),
@@ -603,7 +603,7 @@ private fun CandidatePageContent(
                                             if (isPinyinRail) callbacks.onRailPinyinSelect?.invoke(index)
                                             else callbacks.onCommitText?.invoke(item)
                                         },
-                                        onPress = { callbacks.onKeyPressDown?.invoke(item) },
+                                        onPress = { callbacks.onKeyPressDown?.invoke(if (isPinyinRail) item else "_symbol_cell") },
                                         keyBg = keyBg,
                                         textColor = railKeyFg,
                                         modifier = Modifier.height(itemHeightDp),
@@ -1262,7 +1262,7 @@ private fun SizedExpandedLeftRail(state: CandidatePageState, callbacks: Candidat
                     T9CandidateItem(text = item, onClick = {
                         if (state.railPinyinOptions.isNotEmpty()) callbacks.onRailPinyinSelect?.invoke(index)
                         else callbacks.onCommitText?.invoke(item)
-                    }, onPress = { callbacks.onKeyPressDown?.invoke(item) }, textColor = railKeyFg,
+                    }, onPress = { callbacks.onKeyPressDown?.invoke(if (state.railPinyinOptions.isNotEmpty()) item else "_symbol_cell") }, textColor = railKeyFg,
                         backgroundColor = keyBg, accentColor = state.railAccentColor,
                         fontSize = if (pinyin) pinyinFont else font,
                         isSelected = index == state.railSelectedPinyinIndex,
