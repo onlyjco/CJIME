@@ -184,6 +184,8 @@ class VoiceRecognitionHandler(
         mainHandler.removeCallbacks(finishTimeoutRunnable)
         suppressDuplicateFinal = false
         sessionAbandoned = false
+        // 新会话开始时立刻清掉上一轮残留提示（如“未识别到语音，请重试”），必须在 remoteTyping() 前执行以免误清本次隔空输入提示。
+        dismissVoiceNotice()
         // 先定下这次写进哪个框，下面的隔空输入、光标前文字都按它取。
         onSessionStart()
         inputSession = getState().inputSessionId

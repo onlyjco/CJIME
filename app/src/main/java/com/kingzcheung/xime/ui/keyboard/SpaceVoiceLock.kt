@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
@@ -196,7 +195,6 @@ internal fun SpaceVoiceLockLayer(
     modifier: Modifier = Modifier,
     keyboardBg: Color = surface,
     voiceAmplitudeProvider: () -> Float = { 0f },
-    voiceNotice: String? = null,
     voiceModelLoading: Boolean = false,
 ) {
     if (state == null) return
@@ -231,9 +229,8 @@ internal fun SpaceVoiceLockLayer(
             showModelLoading = false
         }
     }
-    val activeNotice = if (state.holding) {
-        voiceNotice?.takeIf { it.isNotBlank() }
-            ?: if (showModelLoading) com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_NOTICE else null
+    val activeNotice = if (state.holding && showModelLoading) {
+        com.kingzcheung.xime.speech.VOICE_MODEL_LOADING_NOTICE
     } else null
     val noticeStyle = remember { TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp, textAlign = TextAlign.Center) }
     LaunchedEffect(state.holding) {
@@ -306,18 +303,7 @@ internal fun SpaceVoiceLockLayer(
             style = Stroke(width = 1.dp.toPx()),
         )
 
-        // 3. 弧形连接导轨：将三段操作连成统一的拇指指挥带。
-        val arcTrack = Path().apply {
-            moveTo(leftCenter.x, leftCenter.y)
-            quadraticTo(cancelCenter.x, cancelCenter.y - 12.dp.toPx(), rightCenter.x, rightCenter.y)
-        }
-        drawPath(
-            path = arcTrack,
-            color = fg.copy(alpha = 0.10f * scrimAnim),
-            style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round),
-        )
-
-        // 4. 三段弧形翼片：自适应间距，防止窄悬浮键盘上互相重叠。
+        // 3. 三段弧形翼片：自适应间距，防止窄悬浮键盘上互相重叠。
         val spacing = ((rightCenter.x - leftCenter.x) / 2f).coerceAtLeast(metrics.radius * 2f)
         val wingHeight = (metrics.radius * 1.58f).coerceIn(34.dp.toPx(), 46.dp.toPx())
         val maxWingW = metrics.radius * 3.25f
@@ -373,7 +359,7 @@ internal fun SpaceVoiceLockLayer(
             label = if (showLabels) continuousLabel else null,
         )
 
-        // 5. 对称胶囊拾频波纹（有顶部语音弹出提示时直接由提示取代，避免双重提示并保持视线集中）。
+        // 4. 对称胶囊拾频波纹（语音模型加载期间直接由加载提示取代，加载完成自动恢复波纹）。
         val wingBottomY = maxOf(leftCenter.y, cancelCenter.y) + wingHeight / 2f
         val waveSpace = domeApexY - wingBottomY
         if (activeNotice != null && waveSpace >= 16.dp.toPx()) {
