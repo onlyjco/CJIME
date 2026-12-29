@@ -53,8 +53,13 @@ def download(url, path, expected=None):
     temporary = path.with_name(path.name + ".download-" + uuid.uuid4().hex)
     try:
         print("DOWNLOAD " + url, file=sys.stderr, flush=True)
-        with urllib.request.urlopen(url, timeout=120) as response, temporary.open("wb") as output:
-            shutil.copyfileobj(response, output)
+        curl = shutil.which("curl")
+        if curl:
+            subprocess.run([curl, "--http1.1", "-sSL", "--fail", "--retry", "3",
+                            "--connect-timeout", "20", "-o", str(temporary), url], check=True)
+        else:
+            with urllib.request.urlopen(url, timeout=120) as response, temporary.open("wb") as output:
+                shutil.copyfileobj(response, output)
         if expected is not None and sha(temporary) != expected:
             raise ValueError("Downloaded hash mismatch: " + url)
         temporary.replace(path)
@@ -232,7 +237,11 @@ def build(args):
     anchor = "include(Rime)"
     if production.count(anchor) != 1:
         raise ValueError("Production CMake layout changed; review host adaptation")
-    prefix = production[:production.index(anchor)] + 'list(PREPEND CMAKE_MODULE_PATH "${HOST_ADAPTER_DIR}")\n' + anchor
+    prefix = (production[:production.index(anchor)]
+              + 'list(PREPEND CMAKE_MODULE_PATH "${HOST_ADAPTER_DIR}")\n'
+              + 'file(GLOB _cyime_boost_includes LIST_DIRECTORIES true "${CMAKE_SOURCE_DIR}/boost/libs/*/include")\n'
+              + 'include_directories(${_cyime_boost_includes})\n'
+              + anchor)
     tail = (HERE / "host_tail.cmake").read_text(encoding="utf-8")
     (source / "CMakeLists.txt").write_text(prefix + "\n" + tail, encoding="utf-8")
     adapter_hashes = {name: sha(HERE / name) for name in ("build_host.py", "host_tail.cmake", "android/log.h", "FindBoost.cmake",

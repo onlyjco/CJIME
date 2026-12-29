@@ -2,7 +2,10 @@ package com.kingzcheung.xime.rime;
 
 /** Minimal ABI declarations for the installed library; no application classes are loaded. */
 public final class RimeEngine {
-    public native void nativeInitialize(String userDataDir, String sharedDataDir);
+    public void nativeInitialize(String userDataDir, String sharedDataDir) {
+        nativeInitialize(userDataDir, sharedDataDir, "");
+    }
+    public native void nativeInitialize(String userDataDir, String sharedDataDir, String distributionVersion);
     public native boolean nativeStartMaintenance(boolean full);
     public native boolean nativeIsMaintaining();
     public native boolean nativeCreateSession();
