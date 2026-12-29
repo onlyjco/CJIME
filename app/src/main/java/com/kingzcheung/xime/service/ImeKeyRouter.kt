@@ -5415,17 +5415,40 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             if (!stillOnTarget) return TextCommitResult.NO_CONNECTION
         }
         var staleTarget = false
+        // Must run synchronously in the same Main frame as submitText so the candidate bar never lingers while LevelDB learning runs.
+        fun clearUiAfterAcceptedCommit() {
+            discardPendingCandidateCommit()
+            service.sessionController.resetGlideTracking()
+            service.keyboardViewModel.setCandidatePageExpanded(false)
+            service.t9Controller.resetDisplayAfterCommit()
+            service.t9PartialSegments.clear()
+            service.candidateState.value = service.candidateState.value.copy(
+                inputText = "", preeditText = "", pendingEnglishText = "",
+                candidates = emptyList(), candidateComments = emptyList(),
+                candidateActions = emptyList(), expandedCandidates = emptyList(),
+                expandedCandidateActions = emptyList(), expandedCandidatesLoaded = false, isComposing = false,
+                glideUnderlineRanges = emptyList(),
+                hasNextPage = false, hasPrevPage = false, isShowingRecentClipboard = false,
+            )
+            service.uiState.value = service.uiState.value.copy(
+                t9RightCandidateSelectedCount = 0, t9SelectedCandidatePinyin = ""
+            )
+        }
         return pending.deliver(
             submit = { text -> withEditor {
                 if (targetSnapshot != null && !service.isEditorTargetCurrent(targetSnapshot)) {
                     staleTarget = true
                     return@withEditor TextCommitResult.NO_CONNECTION
                 }
-                if (pending.isPrivate) return@withEditor service.submitPrivateText(text, pending.caret)
-                val previousText = service.predictionManager.lastCommittedText
-                val outcome = service.submitText(text, pending.caret)
+                val previousText = if (pending.isPrivate) "" else service.predictionManager.lastCommittedText
+                val outcome = if (pending.isPrivate) {
+                    service.submitPrivateText(text, pending.caret)
+                } else {
+                    service.submitText(text, pending.caret)
+                }
                 if (outcome.accepted) {
-                    if (pending.learnSelection && previousText.isNotEmpty() && service.isChineseMode &&
+                    clearUiAfterAcceptedCommit()
+                    if (!pending.isPrivate && pending.learnSelection && previousText.isNotEmpty() && service.isChineseMode &&
                         SettingsPreferences.isSmartPredictionEnabled(service) && AssociationManager.isInitialized()) {
                         service.predictionManager.recordInputPair(previousText.last().toString(), text, previousText)
                     }
@@ -5452,24 +5475,6 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     FileLogger.w("ImeKeyRouter", "Selected T9 phrase was committed but learning failed (missing captured code or dictionary write failure)")
                 }
                 if (it.t9) service.rimeEngine.clearQueuedT9Composition() else service.rimeEngine.clearQueuedComposition()
-                withEditor {
-                    discardPendingCandidateCommit()
-                    service.sessionController.resetGlideTracking()
-                    service.keyboardViewModel.setCandidatePageExpanded(false)
-                    service.t9Controller.resetDisplayAfterCommit()
-                    service.t9PartialSegments.clear()
-                    service.candidateState.value = service.candidateState.value.copy(
-                        inputText = "", preeditText = "", pendingEnglishText = "",
-                        candidates = emptyList(), candidateComments = emptyList(),
-                        candidateActions = emptyList(), expandedCandidates = emptyList(),
-                        expandedCandidateActions = emptyList(), expandedCandidatesLoaded = false, isComposing = false,
-                        glideUnderlineRanges = emptyList(),
-                        hasNextPage = false, hasPrevPage = false, isShowingRecentClipboard = false,
-                    )
-                    service.uiState.value = service.uiState.value.copy(
-                        t9RightCandidateSelectedCount = 0, t9SelectedCandidatePinyin = ""
-                    )
-                }
             },
         )
     }
