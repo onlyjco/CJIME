@@ -454,6 +454,7 @@ internal fun SavedSkinSlotsCard(
     var saveDialogOpen by remember { mutableStateOf(false) }
     var saveName by remember { mutableStateOf("") }
     var overwriteTarget by remember { mutableStateOf<SavedSkinSlot?>(null) }
+    var pendingOverwriteConfirm by remember { mutableStateOf<Pair<String, SavedSkinSlot>?>(null) }
     var busy by remember { mutableStateOf(false) }
 
     var previewingSlot by remember { mutableStateOf<SavedSkinSlot?>(null) }
@@ -628,6 +629,23 @@ internal fun SavedSkinSlotsCard(
         }
     }
 
+    fun persistSkinSlot(name: String, target: SavedSkinSlot?) {
+        busy = true
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                StudioSkinPackageManager.saveCurrentToSlot(context, customStyle, name, target?.id)
+            }
+            busy = false
+            res.onSuccess {
+                slotsRev++
+                val msg = if (target != null) "已覆盖「${it.name}」" else "已保存到「${it.name}」"
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "保存皮肤位失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     if (saveDialogOpen) {
         AlertDialog(
             onDismissRequest = { if (!busy) saveDialogOpen = false },
@@ -703,25 +721,40 @@ internal fun SavedSkinSlotsCard(
                     enabled = !busy,
                     onClick = {
                         val name = saveName.trim().ifEmpty { "我的皮肤" }
-                        val overwriteId = overwriteTarget?.id
+                        val target = overwriteTarget
                         saveDialogOpen = false
-                        busy = true
-                        scope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                StudioSkinPackageManager.saveCurrentToSlot(context, customStyle, name, overwriteId)
-                            }
-                            busy = false
-                            res.onSuccess {
-                                slotsRev++
-                                Toast.makeText(context, if (overwriteId != null) "已覆盖「${it.name}」" else "已保存到「${it.name}」", Toast.LENGTH_SHORT).show()
-                            }.onFailure { err ->
-                                Toast.makeText(context, err.message ?: "保存皮肤位失败", Toast.LENGTH_SHORT).show()
-                            }
+                        if (target != null) {
+                            // 覆盖已有槽位不可撤销：先弹二次确认，防止切槽/保存时误触丢掉调好的皮肤。
+                            pendingOverwriteConfirm = name to target
+                        } else {
+                            persistSkinSlot(name, null)
                         }
                     },
                 ) { Text(if (overwriteTarget != null) "覆盖保存" else "保存") }
             },
             dismissButton = { TextButton(enabled = !busy, onClick = { saveDialogOpen = false }) { Text("取消") } },
+        )
+    }
+
+    val confirmOverwrite = pendingOverwriteConfirm
+    if (confirmOverwrite != null) {
+        val (newName, targetSlot) = confirmOverwrite
+        AlertDialog(
+            onDismissRequest = { if (!busy) pendingOverwriteConfirm = null },
+            title = { Text("确认覆盖「${targetSlot.name}」？") },
+            text = { Text("当前配色、贴图与圆角将替换该槽位中原有内容，覆盖后无法撤销。") },
+            confirmButton = {
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        pendingOverwriteConfirm = null
+                        persistSkinSlot(newName, targetSlot)
+                    },
+                ) { Text("确认覆盖") }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { pendingOverwriteConfirm = null }) { Text("取消") }
+            },
         )
     }
 
