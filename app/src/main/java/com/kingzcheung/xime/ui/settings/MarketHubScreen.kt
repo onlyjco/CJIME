@@ -701,10 +701,10 @@ private fun ModelTrailingButton(
     onDownload: () -> Unit,
 ) {
     val downloadState = item.downloadState
-    val switchingVersion = item.isDownloaded &&
-        selectedVersion.isNotEmpty() &&
-        item.installedVersion != null &&
-        selectedVersion != item.installedVersion
+    val cachedSelected = selectedVersion.isNotEmpty() && selectedVersion in item.cachedVersions
+    val switchingVersion = selectedVersion.isNotEmpty() &&
+        ((item.isDownloaded && item.installedVersion != null && selectedVersion != item.installedVersion) ||
+            (!item.isDownloaded && cachedSelected))
     when {
         downloadState is ModelDownloadState.Downloading -> {
             Column(
@@ -731,7 +731,7 @@ private fun ModelTrailingButton(
             }
         }
         switchingVersion || (item.isDownloaded && item.hasUpdate) -> {
-            val actionLabel = if (item.hasUpdate && selectedVersion == item.model.resolvedVersion()?.version) "更新" else "切换"
+            val actionLabel = if (item.isDownloaded && item.hasUpdate && selectedVersion == item.model.resolvedVersion()?.version) "更新" else "切换"
             Column(horizontalAlignment = Alignment.End) {
                 Button(
                     onClick = onDownload,
@@ -746,12 +746,14 @@ private fun ModelTrailingButton(
                     Spacer(Modifier.width(4.dp))
                     Text(actionLabel)
                 }
-                Text(
-                    "已装 ${item.installedVersion.orEmpty()}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+                if (item.isDownloaded) {
+                    Text(
+                        "已装 ${item.installedVersion.orEmpty()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
         }
         item.isDownloaded -> Text(
@@ -1674,7 +1676,10 @@ private fun ModelVersionDownloadButton(
             ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
         ) {
-            Text(if (item.isDownloaded) "切换" else "下载", style = MaterialTheme.typography.labelSmall)
+            Text(
+                if (item.isDownloaded || version.version in item.cachedVersions) "切换" else "下载",
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
     }
 }

@@ -34,6 +34,8 @@ data class ModelItemState(
     val isPinnedVersion: Boolean = false,
     /** 当前正在下载中的目标版本号（供详情页精确显示对应版本进度）。 */
     val downloadingVersion: String? = null,
+    /** 候选模型缓存目录中已完整下载、可直接离线切换的版本号集合。 */
+    val cachedVersions: Set<String> = emptySet(),
 ) {
     /** 是否已有更新：已下载且本地版本 != 索引默认版本，且未固定在有效平行版本上。 */
     val hasUpdate: Boolean
@@ -161,6 +163,7 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
             val pinned = installedVer != null && withContext(Dispatchers.IO) {
                 com.kingzcheung.xime.model.ModelAutoUpdater.pinnedVersion(context, model.id) == installedVer
             }
+            val cached = withContext(Dispatchers.IO) { ModelManager.cachedVersionsOf(context, model) }
             ModelItemState(
                 model = model,
                 isDownloaded = downloaded,
@@ -168,6 +171,7 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                 installedVersion = installedVer,
                 isPinnedVersion = pinned,
                 downloadingVersion = sharedDownloadingVersions.value[model.id],
+                cachedVersions = cached,
                 downloadState = ModelManager.downloadStates.value[model.id]
                     ?.takeUnless { it is ModelDownloadState.Complete } ?: ModelDownloadState.Idle,
             )
@@ -272,6 +276,7 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                         sharedSelectedVersions.update { it + (modelId to actualVersion) }
                     }
                 }
+                val cached = withContext(Dispatchers.IO) { ModelManager.cachedVersionsOf(context, targetItem.model) }
                 val currentIdx = _uiState.value.models.indexOfFirst { it.model.id == modelId }
                 if (currentIdx >= 0) {
                     updateModelState(currentIdx) {
@@ -281,6 +286,7 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                             installedVersion = actualVersion,
                             isPinnedVersion = pinned,
                             downloadingVersion = null,
+                            cachedVersions = cached,
                             downloadState = ModelDownloadState.Idle,
                         )
                     }
@@ -307,7 +313,7 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                 val index = _uiState.value.models.indexOfFirst { it.model.id == modelId }
                 if (index >= 0) {
                     updateModelState(index) {
-                        it.copy(isDownloaded = false, diskSize = 0, installedVersion = null, isPinnedVersion = false)
+                        it.copy(isDownloaded = false, diskSize = 0, installedVersion = null, isPinnedVersion = false, cachedVersions = emptySet())
                     }
                 }
                 sharedSelectedVersions.update { it - modelId }

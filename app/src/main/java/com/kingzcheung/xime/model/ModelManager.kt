@@ -149,6 +149,13 @@ object ModelManager {
         return installedModelVersion(dir, model, MarketVersionStore.getModelVersion(context, model.id))
     }
 
+    /** 候选模型缓存目录中已完整下载（可直接离线切换、无需重下）的版本号集合。 */
+    fun cachedVersionsOf(context: Context, model: ModelInfo): Set<String> {
+        if (model.category != ModelCategory.CANDIDATE) return emptySet()
+        val cacheDir = ModelStorage.getModelDir(context, model.id).takeIf { it.isDirectory } ?: return emptySet()
+        return model.versions.filter { hasDownloadedModelFiles(cacheDir, it) }.mapTo(mutableSetOf()) { it.version }
+    }
+
     fun getModelStorageDir(context: Context, model: ModelInfo): File? {
         // A downloaded candidate cache is not installed until Rime can actually read it.
         if (model.category == ModelCategory.CANDIDATE) return CandidateModelAssets.existingDirectory(context, model)
