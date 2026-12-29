@@ -149,7 +149,7 @@ t9:
   model_sentences_rime_weight: 0.15
   reading_table: cyime_readings
   sentence_model: t9_rerank
-  sentence_weight: 2.05
+  sentence_weight: 1.0
   sentence_margin: 1.15
   sentence_min_syllables: 4
   sentence_max_candidates: 24

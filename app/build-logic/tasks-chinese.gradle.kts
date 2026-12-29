@@ -1028,7 +1028,7 @@ val prepareChineseDictionaries by tasks.registering {
             "  learned_evidence_prior: 3000\n  learned_code_prior: 10\n  learned_evidence_share: 0.5\n" +
             // 2026-12-04 停顿后让词组模型自己再拼句（991ccf21d），2026-12-11 接入树注意力 KV 神经重排（92728fdc9）：只在停顿后算一次，每键候选与耗时不变。
             "  model_sentences: 16\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n  reading_table: cyime_readings\n" +
-            "  sentence_model: t9_rerank\n  sentence_weight: 2.05\n  sentence_margin: 1.15\n  sentence_min_syllables: 4\n  sentence_max_candidates: 24\n  sentence_use_context: true\n" +
+            "  sentence_model: t9_rerank\n  sentence_weight: 1.0\n  sentence_margin: 1.15\n  sentence_min_syllables: 4\n  sentence_max_candidates: 24\n  sentence_use_context: true\n" +
             "  pause_eos_weight: 1\n" +
             // tail_correction_margin: a slip in the last syllable (nihso 你好, jintisn 今天, xiexir 谢谢) leads the typed
             // abbreviations when the corrected sentence beats them by this margin (ln units; ln 20 like the other typo gates).
@@ -1316,7 +1316,7 @@ val prepareChineseDictionaries by tasks.registering {
                     "  ngram_sentence_start: false\n  rescore_rime_weight: 0.15\n  near_homophone_penalty: 3.0\n" +
                     "  menu_sentences: 2\n  menu_sentence_margin: 1.8\n  menu_prefixes: 3\n" +
                     "  model_sentences: 16\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n" +
-                    "  sentence_model: t9_rerank\n  sentence_weight: 2.05\n  sentence_margin: 1.15\n  sentence_min_syllables: 4\n  sentence_max_candidates: 24\n  sentence_use_context: true\n" +
+                    "  sentence_model: t9_rerank\n  sentence_weight: 1.0\n  sentence_margin: 1.15\n  sentence_min_syllables: 4\n  sentence_max_candidates: 24\n  sentence_use_context: true\n" +
                     "  pause_eos_weight: 1\n" +
                     "  joint_requires_ngram: true\n  source_budget: 16\n  pool_budget: 16\n" +
                     "  dictionary_beam: 64\n  sentence_beam: 8\n  result_budget: 12\n" +

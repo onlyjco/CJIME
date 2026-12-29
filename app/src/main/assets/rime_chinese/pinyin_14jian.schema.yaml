@@ -283,7 +283,7 @@ t9:
   model_sentences_on_pause: true
   model_sentences_rime_weight: 0.15
   sentence_model: t9_rerank
-  sentence_weight: 2.05
+  sentence_weight: 1.0
   sentence_margin: 1.40
   sentence_min_syllables: 4
   sentence_max_candidates: 24
