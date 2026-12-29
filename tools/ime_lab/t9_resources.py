@@ -7,7 +7,7 @@ from pathlib import Path
 import zipfile
 
 
-def resource_files(repo, t9_ngram=None):
+def resource_files(repo, t9_ngram=None, t9_rerank=None, t9_rerank_vocab=None):
     repo = Path(repo)
     base = repo / "app/src/main/assets"
     generated = repo / "app/build/generated"
@@ -53,6 +53,17 @@ def resource_files(repo, t9_ngram=None):
         if not t9_ngram.is_file():
             raise ValueError("Word model not found: " + str(t9_ngram))
         targets["t9_ngram.lm"] = ("assets/rime_chinese/t9_ngram.lm", t9_ngram)
+    if (t9_rerank is None) != (t9_rerank_vocab is None):
+        raise ValueError("Provide both --t9-rerank and --t9-rerank-vocab together")
+    if t9_rerank is not None:
+        t9_rerank = Path(t9_rerank)
+        t9_rerank_vocab = Path(t9_rerank_vocab)
+        if not t9_rerank.is_file():
+            raise ValueError("Rerank model not found: " + str(t9_rerank))
+        if not t9_rerank_vocab.is_file():
+            raise ValueError("Rerank vocab not found: " + str(t9_rerank_vocab))
+        targets["t9_rerank.onnx"] = ("assets/rime_chinese/t9_rerank.onnx", t9_rerank)
+        targets["t9_rerank.vocab"] = ("assets/rime_chinese/t9_rerank.vocab", t9_rerank_vocab)
     for destination, (entry, path) in targets.items():
         files[entry] = (path, destination)
     return files
@@ -66,7 +77,7 @@ def file_digest(path):
     return value.hexdigest()
 
 
-def snapshot_resources(repo, output, t9_ngram=None):
+def snapshot_resources(repo, output, t9_ngram=None, t9_rerank=None, t9_rerank_vocab=None):
     """Write a deterministic ZIP from exact bytes read, recording every source hash."""
     output = Path(output)
     sidecar = output.with_suffix(".json")
@@ -75,7 +86,7 @@ def snapshot_resources(repo, output, t9_ngram=None):
     for path in (output, sidecar):
         if path.exists():
             raise ValueError("Resource snapshot already exists: " + str(path))
-    files = resource_files(repo, t9_ngram)
+    files = resource_files(repo, t9_ngram, t9_rerank, t9_rerank_vocab)
     records, manifest, captured = [], [], []
     with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
         for entry, (path, destination) in sorted(files.items()):

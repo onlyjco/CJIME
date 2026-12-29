@@ -201,7 +201,8 @@ def run_host(args):
                    "--variant", variant, "--schema", schema]
         if schema_patch:
             command.extend(["--schema-patch", schema_patch])
-        for key in ("baseline", "assertions", "user_dict", "engine_from", "schema_patch_file"):
+        for key in ("baseline", "assertions", "user_dict", "engine_from", "schema_patch_file",
+                    "t9_ngram", "t9_rerank", "t9_rerank_vocab"):
             if getattr(args, key, None):
                 command.extend(["--" + key.replace("_", "-"), linux_path(getattr(args, key))])
         if args.host_cache:
@@ -277,7 +278,12 @@ def run_host(args):
                 raise ValueError("Host build source inventory differs from its fingerprint")
             shutil.copyfile(source_files, output / "source-files.json")
             print("Snapshotting the existing dictionaries, configuration and scoring model.", flush=True)
-            resource_info = snapshot_resources(REPO, resources, getattr(args, "t9_ngram", None))
+            resource_info = snapshot_resources(
+                REPO, resources,
+                getattr(args, "t9_ngram", None),
+                getattr(args, "t9_rerank", None),
+                getattr(args, "t9_rerank_vocab", None),
+            )
         manifest["engine"] = dict(source="host-source-build", resource_type="resource_zip",
                                   resources_sha256=resource_info["sha256"], apk_sha256=resource_info["sha256"],
                                   libraries=libraries, build_manifest_sha256=file_digest(output / "engine-build.json"))
@@ -404,6 +410,10 @@ def add_arguments(parser):
     parser.add_argument("--t9-ngram", type=Path,
                         help="Word model (t9_ngram.lm) to replay instead of the one in app/build/generated/t9-ngram; "
                              "its hash is recorded in resources.json")
+    parser.add_argument("--t9-rerank", type=Path,
+                        help="Optional KV neural reranker (t9_rerank.onnx) to replay; requires --t9-rerank-vocab")
+    parser.add_argument("--t9-rerank-vocab", type=Path,
+                        help="Vocabulary file (t9_rerank.vocab) paired with --t9-rerank")
     parser.add_argument("--engine-from", type=Path,
                         help="Replay the engine and resources of an earlier complete host run instead of building "
                              "the current source; used to interleave baseline and candidate runs in one timing session")
