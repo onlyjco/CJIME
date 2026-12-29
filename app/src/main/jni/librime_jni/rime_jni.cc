@@ -2490,9 +2490,12 @@ public:
             userDictionary->CommitPendingTransaction();
             forgotten = cyime::learning::ForgetPhrase(*userDictionary, *dictionary, *phrase);
             const std::string& rawInput = context->input();
-            if (segment.end > segment.start && segment.end - segment.start == 1 &&
-                segment.end <= rawInput.size() && cyime::IsSingleAbbrevKey(rawInput[segment.start])) {
-                forgotten = userDictionary->ForgetAbbrev(rawInput[segment.start], phrase->text()) || forgotten;
+            const size_t segLen = segment.end > segment.start ? segment.end - segment.start : 0;
+            if ((segLen == 1 || segLen == 2) && segment.end <= rawInput.size()) {
+                const std::string segKey = rawInput.substr(segment.start, segLen);
+                if (cyime::IsTrackedAbbrevKey(segKey)) {
+                    forgotten = userDictionary->ForgetAbbrev(segKey, phrase->text()) || forgotten;
+                }
             }
             // Committing a phrase also credits each of its words (records without commits of their own).
             // Those rank the words up and build the same sentence again in its place, so the forget looked

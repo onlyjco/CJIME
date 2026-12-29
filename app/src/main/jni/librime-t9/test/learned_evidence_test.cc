@@ -236,6 +236,21 @@ TEST(LearnedEvidence, SingleAbbrevKeyFilter) {
   EXPECT_FALSE(cyime::IsSingleAbbrevKey(std::string("")));
   EXPECT_FALSE(cyime::IsSingleAbbrevKey(std::string("ha")));
   EXPECT_FALSE(cyime::IsSingleAbbrevKey(std::string("www")));
+
+  EXPECT_TRUE(cyime::IsTwoCharInitialsKey(std::string("dy")));
+  EXPECT_TRUE(cyime::IsTwoCharInitialsKey(std::string("wm")));
+  EXPECT_TRUE(cyime::IsTwoCharInitialsKey(std::string("js")));
+  EXPECT_FALSE(cyime::IsTwoCharInitialsKey(std::string("d")));
+  EXPECT_FALSE(cyime::IsTwoCharInitialsKey(std::string("www")));
+  EXPECT_FALSE(cyime::IsTwoCharInitialsKey(std::string("di")));
+  EXPECT_FALSE(cyime::IsTwoCharInitialsKey(std::string("he")));
+  EXPECT_FALSE(cyime::IsTwoCharInitialsKey(std::string("wo")));
+  EXPECT_FALSE(cyime::IsTwoCharInitialsKey(std::string("DY")));
+  EXPECT_FALSE(cyime::IsTwoCharInitialsKey(std::string("94")));
+  EXPECT_TRUE(cyime::IsTrackedAbbrevKey(std::string("h")));
+  EXPECT_TRUE(cyime::IsTrackedAbbrevKey(std::string("G")));
+  EXPECT_TRUE(cyime::IsTrackedAbbrevKey(std::string("dy")));
+  EXPECT_FALSE(cyime::IsTrackedAbbrevKey(std::string("di")));
 }
 
 TEST(LearnedEvidence, SingleAbbrevCodeWeightBalancesResponsivenessAndSafety) {

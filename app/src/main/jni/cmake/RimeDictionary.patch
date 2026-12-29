@@ -2307,7 +2307,7 @@ index 6740e993..3a49ee0a 100644
  
  /**
 diff --git a/src/rime/dict/user_dictionary.cc b/src/rime/dict/user_dictionary.cc
-index 953c59cf..9ff506ea 100644
+index 953c59cf..a1337588 100644
 --- a/src/rime/dict/user_dictionary.cc
 +++ b/src/rime/dict/user_dictionary.cc
 @@ -7,9 +7,12 @@
@@ -2338,7 +2338,7 @@ index 953c59cf..9ff506ea 100644
    string value;
 +  // CyIME: set when learned words weigh as the dictionary's word with their picks added (learned_evidence.h).
 +  UserDictionary* evidence = nullptr;
-+  char abbrev_key = 0;
++  string abbrev_key;
 +  double abbrev_sum = 0.0;
 +  hash_map<string, double> abbrev_evidence;
  
@@ -2360,13 +2360,14 @@ index 953c59cf..9ff506ea 100644
    string full_code;
    auto e = UserDictionary::CreateDictEntry(
        key, value, present_tick, credibility.back(), quality_len.back(),
-@@ -98,11 +109,99 @@ void DfsState::RecruitEntry(size_t pos,
+@@ -98,11 +109,100 @@ void DfsState::RecruitEntry(size_t pos,
      } else {
        e->code = code;
      }
 +    if (evidence) {
 +      double abbrev_pick = 0.0;
-+      if (abbrev_key != 0 && abbrev_sum > 0 && e->code.size() == 1) {
++      if (!abbrev_key.empty() && abbrev_sum > 0 && e->code.size() == abbrev_key.size() &&
++          (abbrev_key.size() == 1 || e->quality_len <= 1e-6)) {
 +        const auto found = abbrev_evidence.find(e->text);
 +        if (found != abbrev_evidence.end())
 +          abbrev_pick = found->second;
@@ -2460,7 +2461,7 @@ index 953c59cf..9ff506ea 100644
  // UserDictEntryIterator members
  
  void UserDictEntryIterator::Add(an<DictEntry>&& entry) {
-@@ -126,6 +225,24 @@ void UserDictEntryIterator::AddFilter(DictEntryFilter filter) {
+@@ -126,6 +226,24 @@ void UserDictEntryIterator::AddFilter(DictEntryFilter filter) {
    }
  }
  
@@ -2485,7 +2486,7 @@ index 953c59cf..9ff506ea 100644
  an<DictEntry> UserDictEntryIterator::Peek() {
    if (exhausted()) {
      return nullptr;
-@@ -170,6 +287,7 @@ void UserDictionary::Attach(const an<Table>& table, const an<Prism>& prism) {
+@@ -170,6 +288,7 @@ void UserDictionary::Attach(const an<Table>& table, const an<Prism>& prism) {
  }
  
  bool UserDictionary::Load() {
@@ -2493,7 +2494,7 @@ index 953c59cf..9ff506ea 100644
    if (!db_ || db_->disabled())
      return false;
    if (!db_->loaded() && !db_->Open()) {
-@@ -182,6 +300,7 @@ bool UserDictionary::Load() {
+@@ -182,6 +301,7 @@ bool UserDictionary::Load() {
      }
      return false;
    }
@@ -2501,7 +2502,7 @@ index 953c59cf..9ff506ea 100644
    return FetchTickCount() || Initialize();
  }
  
-@@ -220,7 +339,8 @@ void UserDictionary::DfsLookup(const SyllableGraph& syll_graph,
+@@ -220,7 +340,8 @@ void UserDictionary::DfsLookup(const SyllableGraph& syll_graph,
                                 size_t current_pos,
                                 const string& current_prefix,
                                 DfsState* state) {
@@ -2511,7 +2512,7 @@ index 953c59cf..9ff506ea 100644
    if (index == syll_graph.indices.end()) {
      return;
    }
-@@ -235,12 +355,38 @@ void UserDictionary::DfsLookup(const SyllableGraph& syll_graph,
+@@ -235,12 +356,38 @@ void UserDictionary::DfsLookup(const SyllableGraph& syll_graph,
        state->code.pop_back();
      }
      BOOST_SCOPE_EXIT_END
@@ -2528,7 +2529,7 @@ index 953c59cf..9ff506ea 100644
 +    const string& syllable = SyllableSpelling(spelling.first);
 +    if (syllable.empty()) {
 +      LOG(ERROR) << "Error translating syllable_id '" << spelling.first << "'.";
-       continue;
++      continue;
 +    }
 +    prefix.assign(current_prefix);
 +    prefix += syllable;
@@ -2537,7 +2538,7 @@ index 953c59cf..9ff506ea 100644
 +    if (known == kPrefixUnknown)
 +      RememberPrefix(state->code, present);
 +    if (!present)
-+      continue;
+       continue;
 +    bool typed_taken = false;
      for (size_t i = 0; i < spelling.second.size(); ++i) {
        auto props = spelling.second[i];
@@ -2552,7 +2553,7 @@ index 953c59cf..9ff506ea 100644
        state->credibility.push_back(state->credibility.back() +
                                     props->credibility);
        size_t end_pos = props->end_pos;
-@@ -256,6 +402,9 @@ void UserDictionary::DfsLookup(const SyllableGraph& syll_graph,
+@@ -256,6 +403,9 @@ void UserDictionary::DfsLookup(const SyllableGraph& syll_graph,
        }
        BOOST_SCOPE_EXIT_END
        DLOG(INFO) << "edge: [" << current_pos << ", " << end_pos << ")";
@@ -2562,7 +2563,7 @@ index 953c59cf..9ff506ea 100644
        if (prefix != state->key) {  // 'a b c |d ' > 'a b c \tabracadabra'
          DLOG(INFO) << "forward scanning for '" << prefix << "'.";
          if (!state->ForwardScan(prefix))  // reached the end of db
-@@ -268,6 +417,7 @@ void UserDictionary::DfsLookup(const SyllableGraph& syll_graph,
+@@ -268,6 +418,7 @@ void UserDictionary::DfsLookup(const SyllableGraph& syll_graph,
          if (!state->NextEntry())  // reached the end of db
            break;
        }
@@ -2570,7 +2571,7 @@ index 953c59cf..9ff506ea 100644
        auto next_index = syll_graph.indices.find(end_pos);
        if (next_index == syll_graph.indices.end()) {
          // reached the end of input, predict word if requested
-@@ -308,6 +458,84 @@ void UserDictionary::DfsLookup(const SyllableGraph& syll_graph,
+@@ -308,6 +459,84 @@ void UserDictionary::DfsLookup(const SyllableGraph& syll_graph,
    }
  }
  
@@ -2655,7 +2656,7 @@ index 953c59cf..9ff506ea 100644
  static an<UserDictEntryCollector> collect(
      hash_map<int, DictEntryList>* source) {
    auto result = New<UserDictEntryCollector>();
-@@ -317,31 +545,95 @@ static an<UserDictEntryCollector> collect(
+@@ -317,31 +546,130 @@ static an<UserDictEntryCollector> collect(
    return result;
  }
  
@@ -2701,8 +2702,8 @@ index 953c59cf..9ff506ea 100644
 -  state.accessor->Jump(" ");  // skip metadata
 +  if (evidence_prior_ > 0) {
 +    state.evidence = this;
-+    if (evidence_code_prior_ > 0 && start_pos == 0 && cyime::IsSingleAbbrevKey(raw_input)) {
-+      const string abbrev_prefix = string("~") + raw_input[0] + " \t";
++    if (evidence_code_prior_ > 0 && start_pos == 0 && cyime::IsTrackedAbbrevKey(raw_input)) {
++      const string abbrev_prefix = "~" + raw_input + " \t";
 +      if (auto abbrev_accessor = db_->Query(abbrev_prefix)) {
 +        string key, value;
 +        while (abbrev_accessor->GetNextRecord(&key, &value)) {
@@ -2720,19 +2721,54 @@ index 953c59cf..9ff506ea 100644
 +        const auto at_zero = syll_graph.indices.find(0);
 +        if (at_zero != syll_graph.indices.end()) {
 +          double total = 0.0;
-+          Code single;
-+          single.resize(1);
-+          for (const auto& entry : at_zero->second) {
-+            const bool typed = std::any_of(
-+                entry.second.begin(), entry.second.end(),
-+                [](const SpellingProperties* props) { return props && !props->is_correction; });
-+            if (!typed)
-+              continue;
-+            single[0] = entry.first;
-+            total += SystemCodeSum(single);
++          if (raw_input.size() == 1) {
++            Code single;
++            single.resize(1);
++            for (const auto& entry : at_zero->second) {
++              const bool typed = std::any_of(
++                  entry.second.begin(), entry.second.end(),
++                  [](const SpellingProperties* props) { return props && !props->is_correction; });
++              if (!typed)
++                continue;
++              single[0] = entry.first;
++              total += SystemCodeSum(single);
++            }
++          } else {
++            const auto at_one = syll_graph.indices.find(1);
++            if (at_one != syll_graph.indices.end()) {
++              vector<SyllableId> firsts;
++              for (const auto& entry : at_zero->second) {
++                const bool typed_to_one = std::any_of(
++                    entry.second.begin(), entry.second.end(),
++                    [](const SpellingProperties* props) {
++                      return props && !props->is_correction && props->end_pos == 1;
++                    });
++                if (typed_to_one)
++                  firsts.push_back(entry.first);
++              }
++              vector<SyllableId> seconds;
++              for (const auto& entry : at_one->second) {
++                const bool typed_to_two = std::any_of(
++                    entry.second.begin(), entry.second.end(),
++                    [](const SpellingProperties* props) {
++                      return props && !props->is_correction && props->end_pos == 2;
++                    });
++                if (typed_to_two)
++                  seconds.push_back(entry.first);
++              }
++              Code pair;
++              pair.resize(2);
++              for (SyllableId a : firsts) {
++                pair[0] = a;
++                for (SyllableId b : seconds) {
++                  pair[1] = b;
++                  total += SystemCodeSum(pair);
++                }
++              }
++            }
 +          }
 +          if (total > 0.0) {
-+            state.abbrev_key = raw_input[0];
++            state.abbrev_key = raw_input;
 +            state.abbrev_sum = total;
 +          }
 +        }
@@ -2757,7 +2793,7 @@ index 953c59cf..9ff506ea 100644
    for (auto& v : state.query_result) {
      auto& entries = v.second;
      entries.Sort();
-@@ -368,6 +660,9 @@ size_t UserDictionary::LookupWords(UserDictEntryIterator* result,
+@@ -368,6 +696,9 @@ size_t UserDictionary::LookupWords(UserDictEntryIterator* result,
                                     bool predictive,
                                     size_t limit,
                                     string* resume_key) {
@@ -2767,7 +2803,7 @@ index 953c59cf..9ff506ea 100644
    TickCount present_tick = tick_ + 1;
    size_t len = input.length();
    size_t start = result->cache_size();
-@@ -430,13 +725,180 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry, int commits) {
+@@ -430,13 +761,189 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry, int commits) {
    return UpdateEntry(entry, commits, "");
  }
  
@@ -2787,7 +2823,8 @@ index 953c59cf..9ff506ea 100644
 +    UserDbValue v(value);
 +    if (v.commits <= 0)
 +      continue;
-+    if (tab == 3 && key[0] == '~' && cyime::IsSingleAbbrevKey(key[1]) && key[2] == ' ')
++    if ((tab == 3 || tab == 4) && key[0] == '~' && key[tab - 1] == ' ' &&
++        cyime::IsTrackedAbbrevKey(key.substr(1, tab - 2)))
 +      abbrev_found.emplace_back(key, v);
 +    else
 +      found.emplace_back(key, v);
@@ -2832,10 +2869,10 @@ index 953c59cf..9ff506ea 100644
 +  return taken > 0 ? taken : abbrev_taken;
 +}
 +
-+bool UserDictionary::UpdateAbbrevEntry(char key, const string& text, int commits) {
-+  if (!db_ || !cyime::IsSingleAbbrevKey(key) || text.empty() || commits <= 0)
++bool UserDictionary::UpdateAbbrevEntry(const string& key, const string& text, int commits) {
++  if (!db_ || !cyime::IsTrackedAbbrevKey(key) || text.empty() || commits <= 0)
 +    return false;
-+  const string db_key = string("~") + key + " \t" + text;
++  const string db_key = "~" + key + " \t" + text;
 +  string value;
 +  UserDbValue v;
 +  if (db_->Fetch(db_key, &value)) {
@@ -2857,15 +2894,23 @@ index 953c59cf..9ff506ea 100644
 +  return true;
 +}
 +
-+bool UserDictionary::ForgetAbbrev(char key, const string& text) {
-+  if (!db_ || !cyime::IsSingleAbbrevKey(key) || text.empty())
++bool UserDictionary::UpdateAbbrevEntry(char key, const string& text, int commits) {
++  return UpdateAbbrevEntry(string(1, key), text, commits);
++}
++
++bool UserDictionary::ForgetAbbrev(const string& key, const string& text) {
++  if (!db_ || !cyime::IsTrackedAbbrevKey(key) || text.empty())
 +    return false;
-+  const string db_key = string("~") + key + " \t" + text;
++  const string db_key = "~" + key + " \t" + text;
 +  string value;
 +  if (!db_->Fetch(db_key, &value) || !db_->Erase(db_key))
 +    return false;
 +  T9InvalidateUserDictionary();
 +  return true;
++}
++
++bool UserDictionary::ForgetAbbrev(char key, const string& text) {
++  return ForgetAbbrev(string(1, key), text);
 +}
 +
 +bool UserDictionary::Forget(const DictEntry& entry) {
@@ -2948,7 +2993,7 @@ index 953c59cf..9ff506ea 100644
    string value;
    UserDbValue v;
    if (db_->Fetch(key, &value)) {
-@@ -448,23 +910,41 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry,
+@@ -448,23 +955,41 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry,
      key.insert(0, new_entry_prefix);
    }
    if (commits > 0) {
@@ -2992,7 +3037,7 @@ index 953c59cf..9ff506ea 100644
    tick_ += increment;
    try {
      return db_->MetaUpdate("/tick", std::to_string(tick_));
-@@ -506,6 +986,7 @@ bool UserDictionary::RevertRecentTransaction() {
+@@ -506,6 +1031,7 @@ bool UserDictionary::RevertRecentTransaction() {
      return false;
    if (time(NULL) - transaction_time_ > 3 /*seconds*/)
      return false;
@@ -3000,7 +3045,7 @@ index 953c59cf..9ff506ea 100644
    return db->AbortTransaction();
  }
  
-@@ -522,10 +1003,7 @@ bool UserDictionary::TranslateCodeToString(const Code& code, string* result) {
+@@ -522,10 +1048,7 @@ bool UserDictionary::TranslateCodeToString(const Code& code, string* result) {
      return false;
    result->clear();
    for (const SyllableId& syllable_id : code) {
@@ -3012,7 +3057,7 @@ index 953c59cf..9ff506ea 100644
      if (spelling.empty()) {
        LOG(ERROR) << "Error translating syllable_id '" << syllable_id << "'.";
        result->clear();
-@@ -569,6 +1047,7 @@ an<DictEntry> UserDictionary::CreateDictEntry(const string& key,
+@@ -569,6 +1092,7 @@ an<DictEntry> UserDictionary::CreateDictEntry(const string& key,
    double weight = algo::formula_p(0, (double)v.commits / present_tick,
                                    (double)present_tick, v.dee);
    e->weight = log(weight > 0 ? weight : DBL_EPSILON) + credibility;
@@ -3021,7 +3066,7 @@ index 953c59cf..9ff506ea 100644
    if (full_code) {
      *full_code = key.substr(0, separator_pos);
 diff --git a/src/rime/dict/user_dictionary.h b/src/rime/dict/user_dictionary.h
-index 7886e494..7e29be97 100644
+index 7886e494..ee85307c 100644
 --- a/src/rime/dict/user_dictionary.h
 +++ b/src/rime/dict/user_dictionary.h
 @@ -24,6 +24,7 @@ class UserDictEntryIterator : public DictEntryFilterBinder {
@@ -3059,7 +3104,7 @@ index 7886e494..7e29be97 100644
    size_t LookupWords(UserDictEntryIterator* result,
                       const string& input,
                       bool predictive,
-@@ -71,6 +83,36 @@ class UserDictionary : public Class<UserDictionary, const Ticket&> {
+@@ -71,6 +83,38 @@ class UserDictionary : public Class<UserDictionary, const Ticket&> {
    bool UpdateEntry(const DictEntry& entry,
                     int commits,
                     const string& new_entry_prefix);
@@ -3078,8 +3123,10 @@ index 7886e494..7e29be97 100644
 +                     double credibility,
 +                     double abbrev_evidence = 0.0,
 +                     double abbrev_sum = 0.0);
-+  // CyIME (learned_evidence.h): single-key abbreviation pick tracking stored as `~<key> \t<text>` in the same db.
++  // CyIME (learned_evidence.h): explicit single-key or two-letter pure-initials pick tracking stored as `~<key> \t<text>`.
++  bool UpdateAbbrevEntry(const string& key, const string& text, int commits);
 +  bool UpdateAbbrevEntry(char key, const string& text, int commits);
++  bool ForgetAbbrev(const string& key, const string& text);
 +  bool ForgetAbbrev(char key, const string& text);
 +  // CyIME: takes back `commits` learned commits of `text` (any code), newest entries first, as if those commits had
 +  // not happened; an entry left with none is marked deleted (back to the dictionary's own rank). Returns the number
@@ -3096,7 +3143,7 @@ index 7886e494..7e29be97 100644
    bool UpdateTickCount(TickCount increment);
  
    bool NewTransaction();
-@@ -95,6 +137,16 @@ class UserDictionary : public Class<UserDictionary, const Ticket&> {
+@@ -95,6 +139,16 @@ class UserDictionary : public Class<UserDictionary, const Ticket&> {
                   size_t current_pos,
                   const string& current_prefix,
                   DfsState* state);
@@ -3113,7 +3160,7 @@ index 7886e494..7e29be97 100644
  
   private:
    string name_;
-@@ -105,6 +157,21 @@ class UserDictionary : public Class<UserDictionary, const Ticket&> {
+@@ -105,6 +159,21 @@ class UserDictionary : public Class<UserDictionary, const Ticket&> {
    hash_map<SyllableId, string> rev_syllabary_;
    TickCount tick_ = 0;
    time_t transaction_time_ = 0;
@@ -3214,7 +3261,7 @@ index 4a54f64c..5f9010e2 100644
    auto c_formatter = Formatter::Require("shape_formatter");
    if (c_formatter) {
 diff --git a/src/rime/gear/memory.cc b/src/rime/gear/memory.cc
-index 9da80fa9..4c8a84a8 100644
+index 9da80fa9..6606ac43 100644
 --- a/src/rime/gear/memory.cc
 +++ b/src/rime/gear/memory.cc
 @@ -16,6 +16,7 @@
@@ -3237,7 +3284,7 @@ index 9da80fa9..4c8a84a8 100644
      }
    }
  
-@@ -128,11 +131,27 @@ bool Memory::ProcessSegmentOnCommit(CommitEntry& commit_entry,
+@@ -128,11 +131,33 @@ bool Memory::ProcessSegmentOnCommit(CommitEntry& commit_entry,
  void Memory::OnCommit(Context* ctx) {
    if (!user_dict_ || user_dict_->readonly())
      return;
@@ -3248,13 +3295,19 @@ index 9da80fa9..4c8a84a8 100644
    CommitEntry commit_entry(this);
 +  const bool track_abbrev = user_dict_->evidence_prior() > 0 && user_dict_->evidence_code_prior() > 0;
 +  const string raw_input = ctx ? ctx->input() : string();
-+  vector<std::pair<char, string>> abbrev_picks;
++  vector<std::pair<string, string>> abbrev_picks;
    for (auto& seg : ctx->composition()) {
-+    if (track_abbrev && seg.end > seg.start && seg.end - seg.start == 1 &&
-+        seg.end <= raw_input.size() && cyime::IsSingleAbbrevKey(raw_input[seg.start])) {
-+      auto phrase = As<Phrase>(Candidate::GetGenuineCandidate(seg.GetSelectedCandidate()));
-+      if (Language::intelligible(phrase, this) && phrase->code().size() == 1 && !phrase->text().empty()) {
-+        abbrev_picks.emplace_back(raw_input[seg.start], phrase->text());
++    const size_t seg_len = seg.end > seg.start ? seg.end - seg.start : 0;
++    if (track_abbrev && (seg_len == 1 || seg_len == 2) && seg.end <= raw_input.size()) {
++      const string seg_key = raw_input.substr(seg.start, seg_len);
++      if (cyime::IsTrackedAbbrevKey(seg_key)) {
++        auto phrase = As<Phrase>(Candidate::GetGenuineCandidate(seg.GetSelectedCandidate()));
++        if (Language::intelligible(phrase, this) && !phrase->entry().IsPredictiveMatch() &&
++            phrase->code().size() == seg_len &&
++            (seg_len == 1 || phrase->entry().quality_len <= 1e-6) &&
++            !phrase->text().empty()) {
++          abbrev_picks.emplace_back(seg_key, phrase->text());
++        }
 +      }
 +    }
      ProcessSegmentOnCommit(commit_entry, seg);

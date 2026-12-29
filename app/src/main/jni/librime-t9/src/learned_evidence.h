@@ -104,6 +104,21 @@ inline bool IsSingleAbbrevKey(const std::string& raw) {
   return raw.size() == 1 && IsSingleAbbrevKey(raw[0]);
 }
 
+// Two-letter lowercase pure-initials input (e.g. `dy -> 抖音`, `wm -> 我们`): excludes vowels so normal
+// 2-letter syllables (`ni`, `he`, `wo`, `ai`) are never treated as initials pools.
+inline bool IsTwoCharInitialsKey(const std::string& raw) {
+  if (raw.size() != 2) return false;
+  for (char c : raw) {
+    if (c < 'a' || c > 'z') return false;
+    if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'v') return false;
+  }
+  return true;
+}
+
+inline bool IsTrackedAbbrevKey(const std::string& raw) {
+  return IsSingleAbbrevKey(raw) || IsTwoCharInitialsKey(raw);
+}
+
 // ln P(word) among the words of a single-key abbreviation input: full-code picks still scale by `code_sum / code_prior`
 // while picks made directly via the single key scale by `key_sum / abbrev_prior`. `abbrev_evidence` is clamped to
 // `total_evidence` so picks made via the single key are never counted twice.
