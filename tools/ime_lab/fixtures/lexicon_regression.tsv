@@ -1490,3 +1490,5 @@ xmeix-9-zuomeizuo	9	986634986	做没做	1	user	2026-11-25	九键：原有 x没x 
 xmeix-9-dameida	9	3263432	打没打	1	user	2026-11-25	九键：原有 x没x 仍排第一（同键新词次数少，排在它下面）
 xmeix-9-kanmeikan	9	526634526	看没看	1	user	2026-11-25	九键：原有 x没x 仍排第一（同键新词次数少，排在它下面）
 pause-anjianjiupian	26	anjianjiupian	按键纠偏	1	user	2026-12-28	停顿后神经重排误翻为安检就偏（原反馈截图为小鹤双拼 an'jm'jq'pm）
+polyphone-zenmehuanxing	26	zenmehuanxing	怎么唤醒	1	user	2026-12-30	score_text 跨组件误合并 [怎么, 还(huan), 行(xing)] 为 还行(hai xing)（原反馈为首道双拼 zkmehtxg）
+polyphone-zenmehaixing	26	zenmehaixing	怎么还行	1	对照	2026-12-30	怎么还行 正向读音对照，不得被跨词读音校验误伤

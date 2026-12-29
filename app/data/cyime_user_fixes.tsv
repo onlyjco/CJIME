@@ -382,3 +382,7 @@
 消费券	xiao fei quan	3000
 折价券	zhe jia quan	500
 厮打	si da	896
+# 高频口语双读补齐（8105 已收单字 zhei/dei，但 base.dict 未收对应双字词；补齐后避免跨词读音校验误伤，且权重低于主读音）
+这个	zhei ge	200000
+这么	zhei me	200000
+觉得	jue dei	200000

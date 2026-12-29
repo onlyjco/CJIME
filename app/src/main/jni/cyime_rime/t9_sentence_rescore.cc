@@ -20,6 +20,7 @@
 
 #include <learned_evidence.h>
 #include <rime/dict/dictionary.h>
+#include <rime/dict/table.h>
 #include <rime/dict/user_dictionary.h>
 #include <rime/gear/poet.h>
 #include <rime/gear/script_translator.h>
@@ -1164,15 +1165,138 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
     // last-word states per position carries the chain. A single unigram-chosen split read 他也会来的 as
     // 他也|会|来|的 (-26.4) against 他也|回来|的 (-25.4); its best split 他|也会|来|的 (-20.75) still trails
     // 他也|回来的 (-20.69), but the text's other readings add up (-20.56 against -20.67).
-    auto score_text = [&](const Sentence& sentence, bool with_context) {
-      const string& text = sentence.text();
+    auto char_offsets_of = [](const string& text) {
       vector<size_t> at{0};
       for (size_t i = 0; i < text.size();) {
         const unsigned char c = static_cast<unsigned char>(text[i]);
         i += c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
         at.push_back(std::min(i, text.size()));
       }
+      return at;
+    };
+    Dictionary* const score_dict =
+        (q.translator && q.translator->dict() && !q.translator->dict()->tables().empty())
+            ? q.translator->dict()
+            : nullptr;
+    // 跨 Rime 组件合并的多字词必须在系统词表中存在对应读音，避免多音字跨界误拼
+    // （如 [怎么, 还(huan), 行(xing)] 被 raw text DP 误合为 "还行"(hai xing)）。
+    thread_local std::unordered_map<string, bool> cross_merge_cache;
+    thread_local const Table* cross_merge_table = nullptr;
+    thread_local size_t cross_merge_table_count = 0;
+    if (score_dict) {
+      const Table* primary = score_dict->primary_table().get();
+      const size_t table_count = score_dict->tables().size();
+      if (cross_merge_table != primary || cross_merge_table_count != table_count ||
+          cross_merge_cache.size() > 8192) {
+        cross_merge_cache.clear();
+        cross_merge_table = primary;
+        cross_merge_table_count = table_count;
+      }
+    }
+    auto cross_merge_allowed = [&](const string& word, const vector<int>& char_syl,
+                                   size_t start, size_t end) -> bool {
+      if (!score_dict) return true;
+      for (size_t k = start; k < end; ++k) {
+        if (char_syl[k] < 0) return true;
+      }
+      string cache_key;
+      cache_key.reserve(word.size() + 1 + (end - start) * sizeof(int32_t));
+      cache_key.append(word);
+      cache_key.push_back('\0');
+      for (size_t k = start; k < end; ++k) {
+        const int32_t sid = static_cast<int32_t>(char_syl[k]);
+        cache_key.append(reinterpret_cast<const char*>(&sid), sizeof(sid));
+      }
+      const auto cached = cross_merge_cache.find(cache_key);
+      if (cached != cross_merge_cache.end()) return cached->second;
+      Code sub_code;
+      sub_code.reserve(end - start);
+      for (size_t k = start; k < end; ++k) sub_code.push_back(char_syl[k]);
+      bool found = false;
+      for (const auto& table : score_dict->tables()) {
+        if (!table) continue;
+        TableAccessor acc = table->QueryPhrases(sub_code);
+        for (; !acc.exhausted(); acc.Next()) {
+          const auto* entry = acc.entry();
+          if (!entry) continue;
+          if (sub_code.size() > Code::kIndexCodeMaxLength && acc.code() != sub_code) continue;
+          if (table->GetEntryText(*entry) == word) {
+            found = true;
+            break;
+          }
+        }
+        if (found) break;
+      }
+      cross_merge_cache.emplace(std::move(cache_key), found);
+      return found;
+    };
+    auto extract_sentence_alignment = [&](const Sentence& sentence, const vector<size_t>& at,
+                                          vector<int>* char_syl, vector<size_t>* char_comp) {
       const size_t n = at.size() - 1;
+      char_syl->assign(n, -1);
+      char_comp->assign(n, std::numeric_limits<size_t>::max());
+      size_t byte = 0;
+      size_t ci = 0;
+      for (const auto& word : sentence.components()) {
+        const size_t from = byte;
+        byte += word.text.size();
+        const auto first = std::lower_bound(at.begin(), at.end(), from);
+        const auto last = std::lower_bound(at.begin(), at.end(), byte);
+        if (first != at.end() && last != at.end() && *first == from && *last == byte) {
+          const size_t cs = static_cast<size_t>(first - at.begin());
+          const size_t ce = static_cast<size_t>(last - at.begin());
+          for (size_t k = cs; k < ce; ++k) (*char_comp)[k] = ci;
+          if (word.code.size() == ce - cs) {
+            for (size_t j = 0; j < ce - cs; ++j) (*char_syl)[cs + j] = word.code[j];
+          }
+        }
+        ++ci;
+      }
+    };
+    auto has_blocked_cross_merge = [&](const Sentence& sentence) -> bool {
+      if (!score_dict) return false;
+      const string& text = sentence.text();
+      const auto at = char_offsets_of(text);
+      const size_t n = at.size() - 1;
+      vector<int> char_syl;
+      vector<size_t> char_comp;
+      extract_sentence_alignment(sentence, at, &char_syl, &char_comp);
+      string sub;
+      sub.reserve(32);
+      for (size_t end = 2; end <= n; ++end) {
+        const size_t start_min = end > 8 ? end - 8 : 0;
+        for (size_t start = start_min; start + 1 < end; ++start) {
+          if (char_comp[start] == char_comp[end - 1]) continue;
+          sub.assign(text, at[start], at[end] - at[start]);
+          if (word_id(sub) == ::T9NgramModel::kUnseen) continue;
+          if (!cross_merge_allowed(sub, char_syl, start, end)) return true;
+        }
+      }
+      return false;
+    };
+    auto score_text = [&](const Sentence& sentence, bool with_context) {
+      const string& text = sentence.text();
+      const vector<size_t> at = char_offsets_of(text);
+      const size_t n = at.size() - 1;
+      vector<int> char_syl;
+      vector<size_t> char_comp;
+      vector<uint64_t> syl_hash;
+      if (score_dict) {
+        extract_sentence_alignment(sentence, at, &char_syl, &char_comp);
+        syl_hash.assign(n + 1, 14695981039346656037ULL);
+        for (size_t i = 0; i < n; ++i) {
+          const uint64_t v = static_cast<uint32_t>(char_syl[i]);
+          syl_hash[i + 1] = (syl_hash[i] ^ v) * 1099511628211ULL;
+        }
+      }
+      auto make_prefix_key = [&](size_t len, string* out) {
+        out->assign(text, 0, at[len]);
+        if (!syl_hash.empty()) {
+          out->push_back('\x01');
+          const uint64_t h = syl_hash[len];
+          out->append(reinterpret_cast<const char*>(&h), sizeof(h));
+        }
+      };
       // The word model has no Latin letters, so a mixed word (B站, C盘, AI) would be scored as an unseen
       // letter and the sentence lose to any Han reading (不站上面的视频). Such a word is scored once whole, by
       // its dictionary weight (ln of its frequency, as Rime weighs it) brought to the model's scale, besides the
@@ -1251,8 +1375,9 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       states[0].push_back(with_context ? State{0, ctx_prev2, ctx_prev1, true} : State{0, root, root, false});
       size_t first = 1;
       string prefix;
+      prefix.reserve(text.size() + 10);
       for (; keep && first <= n; ++first) {
-        prefix.assign(text, 0, at[first]);
+        make_prefix_key(first, &prefix);
         const auto known = active_kept.find(prefix);
         if (known == active_kept.end()) break;
         states[first] = known->second;
@@ -1269,6 +1394,9 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
               ? std::find_if(wholes.begin(), wholes.end(), [&](const Whole& w) { return w.start == start && w.end == end; })
               : wholes.end();
           if (id == ::T9NgramModel::kUnseen && end - start > 1 && whole == wholes.end()) continue;
+          if (score_dict && id != ::T9NgramModel::kUnseen && end - start > 1 &&
+              char_comp[start] != char_comp[end - 1] &&
+              !cross_merge_allowed(sub, char_syl, start, end)) continue;
           double personal_word_boost = 0.0;
           if (!personal_counts.empty() && end - start >= 2 && end - start <= 4) {
             const auto found = personal_counts.find(sub);
@@ -1293,7 +1421,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
           }
         }
         if (keep) {
-          prefix.assign(text, 0, at[end]);
+          make_prefix_key(end, &prefix);
           active_kept.emplace(prefix, here);
         }
       }
@@ -1615,9 +1743,10 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         if (nchars < min_c || nchars > 36) return false;
         if (nchars == 4 && s->components().size() < 2) return false;
         const bool learned_out = !(q.translator && q.translator->learned_evidence());
-        return std::none_of(s->components().begin(), s->components().end(), [&](const DictEntry& w) {
+        if (std::any_of(s->components().begin(), s->components().end(), [&](const DictEntry& w) {
           return (learned_out && w.commit_count > 0) || w.IsPredictiveMatch();
-        });
+        })) return false;
+        return !has_blocked_cross_merge(*s);
       };
       if (kv_ok(incumbent) && std::isfinite(incumbent_score)) {
         struct Cand { double eng_score; an<Sentence> sent; bool from_near; };

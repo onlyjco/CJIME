@@ -345,7 +345,11 @@ val prepareChineseDictionaries by tasks.registering {
         // 汉字词模型不区分读音，高权书面异读进入整句图后会借高频主读音词频抢掉常见同音词（如「在编译了」变「在便宜了」）。
         // 仅按 text+code 精准封顶到略低于 near_homophone 阈值（15831 / e^3.5 ≈ 478），单打 bn'yi 仍保留在第一页，
         // 对 pian yi、便宜行事/便宜从事与联想零影响。
-        val rareHeteronymCaps = mapOf("便宜\tbian yi" to 400)
+        val rareHeteronymCaps = mapOf(
+            "便宜\tbian yi" to 400,
+            // 怎么还 主读 zen me hai（79449），上游将同一高权复制给罕见读音 zen me huan，导致「怎么唤醒」停顿后借高权翻成「怎么还醒」。
+            "怎么还\tzen me huan" to 400,
+        )
         val domainPresent = mutableSetOf<String>()
         for (name in listOf("base", "ext", "tencent")) {
             val dict = File(root, "cn_dicts/$name.dict.yaml")
