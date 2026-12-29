@@ -435,7 +435,7 @@ internal fun CandidateSettingsPanel(
     StudioSwitchRow("联想时展开键改为取消联想", "处于联想状态时，右上角展开按钮改为关闭联想", assocExpandCancel) {
         SettingsPreferences.setAssociationExpandAsCancel(context, it)
     }
-    StudioSwitchRow("候选差异字高亮", "长句替代候选与首选仅差 1 到 2 字时高亮标出差异字，方便快速扫读", diffHighlight) {
+    StudioSwitchRow("候选差异字高亮", "长句替代候选需与首选等长且仅差 1 到 2 字时高亮标出差异字，方便快速扫读", diffHighlight) {
         SettingsPreferences.setShowCandidateDiffHighlight(context, it)
     }
     StudioSwitchRow(
