@@ -541,6 +541,54 @@ class CalculatorEngineTest {
     @Test
     fun `evaluate 连续运算 1+2+3+4=10`() = assertEvaluate("1+2+3+4", "10")
 
+    // ===================== 百分号测试 =====================
+
+    @Test
+    fun `evaluate 百分号语义`() {
+        assertEvaluate("50%", "0.5")
+        assertEvaluate("12.5%", "0.125")
+        assertEvaluate("100*20%", "20")
+        assertEvaluate("100/20%", "500")
+        assertEvaluate("100+10%", "110")
+        assertEvaluate("100-15%", "85")
+        assertEvaluate("200+50+10%", "275")
+        assertEvaluate("(100+10%)*2", "220")
+        assertEvaluate("(10+20)%", "0.3")
+        assertEvaluate("100+(50-10%)", "145")
+        assertEvaluate("100+2*10%", "100.2")
+        assertEvaluate("100+10%+10%", "121")
+        assertEvaluate("-10%", "-0.1")
+        assertEvaluate("50%+50%", "0.75")
+        assertNull(CalculatorEngine().evaluate("50%%"))
+        assertNull(CalculatorEngine().evaluate("50%2"))
+        assertNull(CalculatorEngine().evaluate("%"))
+    }
+
+    @Test
+    fun `状态机支持半角和全角百分号及退格重算`() {
+        val engine = CalculatorEngine()
+        assertTrue(engine.resume("50%"))
+        assertTrue(engine.isActive())
+        assertEquals("50% = 0.5", engine.getCandidate())
+        assertEquals("0.5", engine.getResult())
+
+        assertTrue(CalculatorEngine.isCalculatorKey("%"))
+        assertTrue(CalculatorEngine.isCalculatorKey("％"))
+        assertTrue(engine.resume("200+10%"))
+        assertEquals("200+10% = 220", engine.getCandidate())
+        assertFalse(engine.handlePercent("%")) // 禁止连续 %
+        assertFalse(engine.handleDigit("2"))   // 禁止 % 后直接接数字
+        assertTrue(engine.handleDelete())
+        assertEquals("200+10 = 210", engine.getCandidate())
+
+        assertTrue(engine.resume("100-15％"))
+        assertEquals("100-15％ = 85", engine.getCandidate())
+        assertEquals("100-15％=85", engine.getFormulaResult())
+        assertEquals("100+10%", CalculatorEngine.trailingExpression("价格100+10%"))
+        assertEquals("", CalculatorEngine.trailingExpression("a50%"))
+        assertEquals("50", CalculatorEngine.trailingExpression("%50"))
+    }
+
     // ===================== 辅助方法 =====================
 
     private fun assertCalculate(left: String, op: String, right: String, expected: String) {

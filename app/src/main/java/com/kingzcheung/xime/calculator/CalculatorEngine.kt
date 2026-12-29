@@ -41,12 +41,19 @@ class CalculatorEngine {
             else -> null
         }
 
-        /** 一个按键是不是算式里的字：数字、小数点、运算符或半/全角圆括号。 */
+        /** 半角与全角百分号。 */
+        fun percentOf(c: Char): Char? = when (c) {
+            '%', '％' -> '%'
+            else -> null
+        }
+
+        /** 一个按键是不是算式里的字：数字、小数点、运算符、百分号或半/全角圆括号。 */
         fun isCalculatorKey(key: String): Boolean =
             key.length == 1 && (
                 digitOf(key[0]) != null ||
                     operatorOf(key[0]) != null ||
-                    parenthesisOf(key[0]) != null
+                    parenthesisOf(key[0]) != null ||
+                    percentOf(key[0]) != null
                 )
 
         /**
@@ -67,17 +74,76 @@ class CalculatorEngine {
 
         /** 换成 exp4j 认的写法。 */
         fun normalized(expression: String): String =
-            expression.map { digitOf(it) ?: operatorOf(it) ?: parenthesisOf(it) ?: it }.joinToString("")
+            expression.map { digitOf(it) ?: operatorOf(it) ?: parenthesisOf(it) ?: percentOf(it) ?: it }.joinToString("")
+
+        /**
+         * 将百分号改写为 exp4j 可执行的算术表达式（避免 exp4j 把 `%` 当取余）：
+         * - 单独或乘除右侧：`50%` -> `(50/100)`，`100*20%` -> `100*(20/100)`，`100/20%` -> `100/(20/100)`
+         * - 加减右侧（二元）：`100+10%` -> `((100)*(1+(10/100)))`，`100-15%` -> `((100)*(1-(15/100)))`
+         * - 一元负号：`-10%` -> `-(10/100)`
+         */
+        internal fun expandPercentages(expression: String): String {
+            if (!expression.contains('%')) return expression
+            val stack = ArrayDeque<Pair<StringBuilder, Int>>()
+            stack.addLast(StringBuilder() to 0)
+            var prevIsNumber = false
+            for (c in expression) {
+                val (buf, atomStart) = stack.removeLast()
+                when {
+                    c == '(' -> {
+                        stack.addLast(buf to atomStart)
+                        stack.addLast(StringBuilder() to 0)
+                        prevIsNumber = false
+                    }
+                    c == ')' -> {
+                        if (stack.isEmpty()) return expression
+                        val (parent, _) = stack.removeLast()
+                        val groupStart = parent.length
+                        parent.append('(').append(buf).append(')')
+                        stack.addLast(parent to groupStart)
+                        prevIsNumber = false
+                    }
+                    c == '%' -> {
+                        if (atomStart < 0 || atomStart >= buf.length) return expression
+                        val term = buf.substring(atomStart)
+                        val opIdx = atomStart - 1
+                        if (opIdx > 0 && (buf[opIdx] == '+' || buf[opIdx] == '-')) {
+                            val op = buf[opIdx]
+                            val lhs = buf.substring(0, opIdx)
+                            buf.clear()
+                            buf.append("((").append(lhs).append(")*(1").append(op).append('(').append(term).append("/100)))")
+                        } else {
+                            buf.delete(atomStart, buf.length)
+                            buf.append('(').append(term).append("/100)")
+                        }
+                        stack.addLast(buf to -1)
+                        prevIsNumber = false
+                    }
+                    c in '0'..'9' || c == '.' -> {
+                        val nextStart = if (prevIsNumber) atomStart else buf.length
+                        buf.append(c)
+                        stack.addLast(buf to nextStart)
+                        prevIsNumber = true
+                    }
+                    else -> {
+                        buf.append(c)
+                        stack.addLast(buf to -1)
+                        prevIsNumber = false
+                    }
+                }
+            }
+            return if (stack.size == 1) stack.last().first.toString() else expression
+        }
 
         /**
          * 光标前最后一段算式（用户 11-13：算式断一会再接着打，要能和前面的接上）。
-         * 从末尾往前取数字、小数点、运算符与圆括号，去掉开头多余的运算符与右括号；
+         * 从末尾往前取数字、小数点、运算符、百分号与圆括号，去掉开头多余的运算符、百分号与右括号；
          * 紧挨着字母、@、下划线、冒号的不算（abc12、v1.2、10:30、foo(1+2)）。取不到返回空串。
          */
         fun trailingExpression(before: String): String {
             var start = before.length
             while (start > 0 && before[start - 1].let {
-                    digitOf(it) != null || operatorOf(it) != null || parenthesisOf(it) != null
+                    digitOf(it) != null || operatorOf(it) != null || parenthesisOf(it) != null || percentOf(it) != null
                 }
             ) {
                 start--
@@ -85,7 +151,7 @@ class CalculatorEngine {
             val prev = before.getOrNull(start - 1)
             if (prev != null && (prev.isLetter() && prev.code < 0x2E80 || prev in "@_:＠＿：")) return ""
             var tail = before.substring(start)
-            tail = tail.dropWhile { operatorOf(it) != null || parenthesisOf(it) == ')' }
+            tail = tail.dropWhile { operatorOf(it) != null || parenthesisOf(it) == ')' || percentOf(it) != null }
             return if (tail.any { digitOf(it).let { d -> d != null && d != '.' } }) tail else ""
         }
     }
@@ -117,13 +183,14 @@ class CalculatorEngine {
         if (rawInput.isEmpty()) return false
         var depth = 0
         var hasBinaryOperator = false
-        var prevKind = 0 // 0=start, 1=digit, 2=op, 3=open, 4=close
+        var hasPercent = false
+        var prevKind = 0 // 0=start, 1=digit, 2=op, 3=open, 4=close, 5=percent
         var numHasDigit = false
         var numHasDot = false
         for (c in rawInput) {
             val d = digitOf(c)
             if (d != null) {
-                if (prevKind == 4) return false
+                if (prevKind == 4 || prevKind == 5) return false
                 if (d == '.') {
                     if (numHasDot) return false
                     numHasDot = true
@@ -140,7 +207,7 @@ class CalculatorEngine {
             val o = operatorOf(c)
             if (o != null) {
                 when (prevKind) {
-                    1, 4 -> hasBinaryOperator = true
+                    1, 4, 5 -> hasBinaryOperator = true
                     3 -> if (o != '-') return false // 仅允许左括号后一元负号，如 (-5+2)
                     else -> return false
                 }
@@ -148,14 +215,22 @@ class CalculatorEngine {
                 continue
             }
 
+            if (percentOf(c) != null) {
+                if (prevKind != 1 && prevKind != 4) return false
+                hasPercent = true
+                prevKind = 5
+                continue
+            }
+
             val p = parenthesisOf(c)
             if (p == '(') {
+                if (prevKind == 5) return false
                 depth++
                 prevKind = 3
                 continue
             }
             if (p == ')') {
-                if (depth <= 0 || (prevKind != 1 && prevKind != 4)) return false
+                if (depth <= 0 || (prevKind != 1 && prevKind != 4 && prevKind != 5)) return false
                 depth--
                 prevKind = 4
                 continue
@@ -163,7 +238,7 @@ class CalculatorEngine {
             return false
         }
         if (prevKind == 1 && !numHasDigit) return false
-        return depth == 0 && hasBinaryOperator && (prevKind == 1 || prevKind == 4)
+        return depth == 0 && (hasBinaryOperator || hasPercent) && (prevKind == 1 || prevKind == 4 || prevKind == 5)
     }
 
     fun getResult(): String {
@@ -193,12 +268,13 @@ class CalculatorEngine {
         rawInput = ""
     }
 
-    /** 统一处理单个计算器按键（数字、小数点、运算符或半/全角圆括号）。 */
+    /** 统一处理单个计算器按键（数字、小数点、运算符、百分号或半/全角圆括号）。 */
     fun handleKey(key: String): Boolean {
         val c = key.singleOrNull() ?: return false
         return when {
             digitOf(c) != null -> handleDigit(key)
             operatorOf(c) != null -> handleOperator(key)
+            percentOf(c) != null -> handlePercent(key)
             parenthesisOf(c) != null -> handleParenthesis(key)
             else -> false
         }
@@ -207,7 +283,8 @@ class CalculatorEngine {
     fun handleDigit(key: String): Boolean {
         // 全角数字照原样记进 rawInput（和屏幕上的对得上），算的时候换成半角。
         val d = key.singleOrNull()?.let { digitOf(it) } ?: return false
-        if (rawInput.lastOrNull()?.let { parenthesisOf(it) } == ')') return false
+        val last = rawInput.lastOrNull()
+        if (last != null && (parenthesisOf(last) == ')' || percentOf(last) != null)) return false
         if (d == '.' && trailingNumberSlice().any { digitOf(it) == '.' }) return false
         rawInput += key
         return isActive()
@@ -219,7 +296,7 @@ class CalculatorEngine {
         val last = rawInput.last()
         val allowed = when {
             digitOf(last) != null -> trailingNumberHasDigit()
-            parenthesisOf(last) == ')' -> true
+            parenthesisOf(last) == ')' || percentOf(last) != null -> true
             parenthesisOf(last) == '(' -> o == '-'
             else -> false
         }
@@ -228,16 +305,26 @@ class CalculatorEngine {
         return false
     }
 
+    fun handlePercent(percent: String): Boolean {
+        if (percent.singleOrNull()?.let { percentOf(it) } == null) return false
+        val last = rawInput.lastOrNull() ?: return false
+        val allowed = (digitOf(last) != null && trailingNumberHasDigit()) || parenthesisOf(last) == ')'
+        if (!allowed) return false
+        rawInput += percent
+        return isActive()
+    }
+
     fun handleParenthesis(paren: String): Boolean {
         val p = paren.singleOrNull()?.let { parenthesisOf(it) } ?: return false
         val last = rawInput.lastOrNull()
         if (p == '(') {
-            if (last != null && digitOf(last) != null && !trailingNumberHasDigit()) return false
+            if (last != null && ((digitOf(last) != null && !trailingNumberHasDigit()) || percentOf(last) != null)) return false
             rawInput += paren
             return false
         }
         if (openParenDepth() <= 0 || last == null) return false
-        val canClose = (digitOf(last) != null && trailingNumberHasDigit()) || parenthesisOf(last) == ')'
+        val canClose = (digitOf(last) != null && trailingNumberHasDigit()) ||
+            parenthesisOf(last) == ')' || percentOf(last) != null
         if (!canClose) return false
         rawInput += paren
         return isActive()
@@ -286,8 +373,10 @@ class CalculatorEngine {
         // 过滤连续运算符等 exp4j 容忍但非法输入
         if (expression.matches(Regex(".*[+\\-*/]{2,}.*")) &&
             !expression.matches(Regex(".*[eE].*"))) return null
+        if (expression.contains('%') && expression.matches(Regex(".*%\\s*[%0-9.(].*"))) return null
+        val prepared = expandPercentages(expression)
         return try {
-            val raw = ExpressionBuilder(expression).build().evaluate()
+            val raw = ExpressionBuilder(prepared).build().evaluate()
             if (raw.isInfinite() || raw.isNaN()) return null
             // 四舍五入到 10 位消除浮点误差
             val bd = BigDecimal(raw).setScale(10, RoundingMode.HALF_UP).stripTrailingZeros()
