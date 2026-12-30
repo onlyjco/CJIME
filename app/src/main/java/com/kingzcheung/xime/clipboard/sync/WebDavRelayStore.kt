@@ -30,6 +30,8 @@ class WebDavRelayStore(
     user: String,
     password: String,
     private val client: OkHttpClient = defaultClient,
+    subfolder: String = "clip",
+    private val maxFileBytes: Int = RelayEnvelope.MAX_FILE_BYTES,
 ) : RelayStore {
     private val folder: HttpUrl
     private val authorization = Credentials.basic(user, password, Charsets.UTF_8)
@@ -39,8 +41,12 @@ class WebDavRelayStore(
             ?: throw IllegalArgumentException("请填网盘的 WebDAV 地址，公网地址须以 https:// 开头。")
         if (!isAllowedRelayUrl(base))
             throw IllegalArgumentException("公网网盘地址须以 https:// 开头（局域网地址允许 http://）。")
+        val normalizedFolder = subfolder.trim().ifEmpty { "clip" }
+        require('/' !in normalizedFolder && '\\' !in normalizedFolder && normalizedFolder != "." && normalizedFolder != "..") {
+            "无效的同步子目录"
+        }
         val group = UUID.fromString(groupId).toString()
-        folder = base.newBuilder().addPathSegment("CyIME-Sync").addPathSegment(group).addPathSegment("clip").addPathSegment("").build()
+        folder = base.newBuilder().addPathSegment("CyIME-Sync").addPathSegment(group).addPathSegment(normalizedFolder).addPathSegment("").build()
     }
 
     private fun request(url: HttpUrl) = Request.Builder().url(url).header("Authorization", authorization)
@@ -125,7 +131,7 @@ class WebDavRelayStore(
     override suspend fun get(deviceId: String): ByteArray? = call(request(file(deviceId)).get().build()) { response ->
         if (response.code == 404) return@call null
         ensure(response, "下载")
-        readBounded(response, RelayEnvelope.MAX_FILE_BYTES)
+        readBounded(response, maxFileBytes)
     }
 
     internal val folderUrl: String get() = folder.toString()

@@ -83,6 +83,31 @@ object ClipboardRelayChannel {
         _configured.value = isConfigured()
         _enabled.value = prefs.getBoolean(KEY_ENABLED, false) && _configured.value
         if (_enabled.value) _status.value = "已开启，等打开键盘时连接网盘"
+        FavoritesSyncChannel.initialize(appContext)
+    }
+
+    internal data class RelaySessionParams(
+        val url: String,
+        val user: String,
+        val password: String,
+        val groupId: String,
+        val key: ByteArray,
+        val deviceId: String,
+    )
+
+    internal fun localDeviceId(context: Context): String {
+        initialize(context)
+        return deviceId()
+    }
+
+    internal fun relayParams(context: Context): RelaySessionParams? {
+        initialize(context)
+        if (!_enabled.value) return null
+        val key = openKey() ?: return null
+        val account = WebDav.config(appContext).takeIf { it.configured && it.password.isNotEmpty() } ?: return null
+        val group = prefs.getString(KEY_GROUP, "").orEmpty().takeIf { it.isNotEmpty() } ?: return null
+        if (!WebDavRelayStore.isAllowedRelayAddress(account.url)) return null
+        return RelaySessionParams(account.url, account.user, account.password, group, key, deviceId())
     }
 
     /** 供同步桥接启动判断：即便没有局域网配对电脑，只要已配置并开启网盘中转，也应启动同步桥接。 */
@@ -148,8 +173,12 @@ object ClipboardRelayChannel {
             val editor = prefs.edit().putString(KEY_GROUP, group)
                 .putString(KEY_KEY, SecureValueCipher.encrypt(Base64.getEncoder().encodeToString(key)))
                 .putBoolean(KEY_ENABLED, true)
-            // 换了组：之前见过的序号不算数，从头看。
-            if (!sameGroup) editor.putLong(KEY_SEEN, 0)
+            // 换了组：之前见过的序号与常用语 ETag 缓存不算数，从头看。
+            if (!sameGroup) {
+                editor.putLong(KEY_SEEN, 0)
+                    .remove("favorites_versions_json")
+                    .remove("favorites_last_digest")
+            }
             editor.apply()
             deviceId()
             _configured.value = true
@@ -158,6 +187,7 @@ object ClipboardRelayChannel {
             retryAt = Long.MIN_VALUE
         }
         succeed("已连接网盘")
+        FavoritesSyncChannel.reconfigure(context)
         onEnabledStateChanged?.invoke()
         if (visible) pollSoon(force = true)
     }
@@ -180,6 +210,7 @@ object ClipboardRelayChannel {
                 }
             }
             onEnabledStateChanged?.invoke()
+            FavoritesSyncChannel.reconfigure(context)
             if (_enabled.value && sync != null && visible) pollSoon(force = true)
         }
     }
@@ -198,6 +229,7 @@ object ClipboardRelayChannel {
             resetUploadScope()
             _status.value = "未开启"; _failed.value = false
         }
+        FavoritesSyncChannel.setEnabled(context, _enabled.value)
         onEnabledStateChanged?.invoke()
     }
 
@@ -206,6 +238,7 @@ object ClipboardRelayChannel {
         initialize(context)
         clipboard = manager
         sync = if (_enabled.value) createSync() else null
+        FavoritesSyncChannel.attach(appContext)
         if (_enabled.value && sync == null) fail("网盘同步的密码或密钥读不出来，请重新填写。")
     }
 
@@ -213,12 +246,14 @@ object ClipboardRelayChannel {
         clipboard = null; sync = null; visible = false
         stopPollLoop()
         resetUploadScope()
+        FavoritesSyncChannel.detach()
     }
 
     fun setKeyboardVisible(shown: Boolean) {
         visible = shown
         if (!shown) { stopPollLoop(); return }
         if (!_enabled.value || sync == null || loop?.isActive == true) return
+        FavoritesSyncChannel.pollIfDue()
         loop = scope.launch {
             val now = SystemClock.elapsedRealtime()
             if (lastPollAt != Long.MIN_VALUE && now - lastPollAt < SHOW_THROTTLE_MS)

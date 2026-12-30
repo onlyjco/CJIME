@@ -11,7 +11,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import com.kingzcheung.xime.clipboard.sync.FavoritesSnapshot
+import com.kingzcheung.xime.clipboard.sync.SyncedFavoriteEntry
+import com.kingzcheung.xime.clipboard.sync.mergeFavoritesSnapshots
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -31,6 +35,172 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
 
     private val _pinnedKeys = MutableStateFlow<Set<String>>(emptySet())
     val pinnedKeys: StateFlow<Set<String>> = _pinnedKeys.asStateFlow()
+
+    /** 本地文字常用语的跨设备同步元数据（仅内存与 clipboard_favorites 偏好保存，不改变 ClipboardItem 接口）。 */
+    private data class SyncMeta(val syncId: String, val updatedAt: Long, val updatedBy: String)
+    private val syncMetaById = HashMap<Long, SyncMeta>()
+    private val syncTombstones = LinkedHashMap<String, SyncedFavoriteEntry>()
+    private var orderUpdatedAt: Long = 0L
+    private var orderUpdatedBy: String = ""
+
+    @Volatile
+    var onLocalTextFavoritesChanged: (() -> Unit)? = null
+
+    @Volatile
+    var localDeviceIdProvider: () -> String = { "local" }
+
+    private fun currentDeviceId(): String = runCatching { localDeviceIdProvider() }.getOrDefault("local").ifBlank { "local" }
+
+    private fun ensureSyncMetaLocked(item: ClipboardItem): Pair<SyncMeta, Boolean> {
+        syncMetaById[item.id]?.let { return it to false }
+        val created = SyncMeta(UUID.randomUUID().toString(), item.timestamp.coerceAtLeast(0L), currentDeviceId())
+        syncMetaById[item.id] = created
+        return created to true
+    }
+
+    private fun recordTombstoneLocked(item: ClipboardItem, now: Long, deviceId: String) {
+        val (meta, _) = ensureSyncMetaLocked(item)
+        syncTombstones[meta.syncId] = SyncedFavoriteEntry(
+            syncId = meta.syncId,
+            text = "",
+            deleted = true,
+            updatedAt = now,
+            updatedBy = deviceId,
+            timestamp = item.timestamp.coerceAtLeast(0L),
+        )
+        syncMetaById.remove(item.id)
+    }
+
+    private fun buildSnapshotLocked(nowMs: Long = System.currentTimeMillis()): Pair<FavoritesSnapshot, Boolean> {
+        val pinned = _pinnedKeys.value
+        val entries = ArrayList<SyncedFavoriteEntry>()
+        val order = ArrayList<String>()
+        var assignedNewId = false
+        for (card in _items.value) {
+            if (card !is ClipboardCard.Text) continue
+            val (meta, created) = ensureSyncMetaLocked(card.item)
+            if (created) assignedNewId = true
+            order.add(meta.syncId)
+            entries.add(
+                SyncedFavoriteEntry(
+                    syncId = meta.syncId,
+                    text = card.item.text,
+                    title = card.item.title,
+                    code = card.item.code,
+                    pinned = card.key in pinned,
+                    deleted = false,
+                    updatedAt = meta.updatedAt,
+                    updatedBy = meta.updatedBy,
+                    timestamp = card.item.timestamp.coerceAtLeast(0L),
+                ),
+            )
+        }
+        val keptTombstones = syncTombstones.values.filter { entry ->
+            entry.updatedAt == 0L || nowMs - entry.updatedAt <= com.kingzcheung.xime.clipboard.sync.FAVORITES_TOMBSTONE_RETENTION_MS
+        }
+        entries.addAll(keptTombstones)
+        val snapshot = FavoritesSnapshot(
+            version = 1,
+            orderUpdatedAt = orderUpdatedAt,
+            orderUpdatedBy = orderUpdatedBy,
+            order = order,
+            items = entries.sortedBy { it.syncId },
+        )
+        return snapshot to assignedNewId
+    }
+
+    /** 导出文字常用语同步快照；若老条目首次分配了 syncId，则顺带落盘固定该 UUID 防止重启后漂移。 */
+    fun exportSyncSnapshot(nowMs: Long = System.currentTimeMillis()): FavoritesSnapshot = synchronized(lock) {
+        val (snapshot, assignedNewId) = buildSnapshotLocked(nowMs)
+        if (assignedNewId) {
+            persistAndPublishLocked(_items.value, _pinnedKeys.value)
+        }
+        snapshot
+    }
+
+    /** 将远端合并结果再次与最新本地状态做锁内合并，避免网络请求期间并发本地编辑被覆盖。不会回触发上传回调。 */
+    fun applyRemoteSyncSnapshot(remote: FavoritesSnapshot, nowMs: Long = System.currentTimeMillis()): Boolean = synchronized(lock) {
+        val (localSnapshot, _) = buildSnapshotLocked(nowMs)
+        val merged = mergeFavoritesSnapshots(localSnapshot, listOf(remote), nowMs)
+        if (!merged.changed) return@synchronized false
+
+        val existingTextBySyncId = HashMap<String, ClipboardCard.Text>()
+        val existingTextByBody = HashMap<String, ClipboardCard.Text>()
+        for (card in _items.value) {
+            if (card !is ClipboardCard.Text) continue
+            syncMetaById[card.item.id]?.let { existingTextBySyncId[it.syncId] = card }
+            existingTextByBody.putIfAbsent(card.item.text, card)
+        }
+        val liveBySyncId = merged.snapshot.liveItems.associateBy { it.syncId }
+        val nextTextCards = ArrayList<ClipboardCard.Text>(liveBySyncId.size)
+        val nextPins = _pinnedKeys.value.toMutableSet()
+        // 先移除旧文字项置顶标记，下面按合并后的 pinned 重建；图片置顶原样保留。
+        _items.value.filterIsInstance<ClipboardCard.Text>().forEach { nextPins.remove(it.key) }
+
+        val prevMeta = HashMap(syncMetaById)
+        val prevTombstones = HashMap(syncTombstones)
+        val prevOrderAt = orderUpdatedAt
+        val prevOrderBy = orderUpdatedBy
+
+        val nextMeta = HashMap<Long, SyncMeta>()
+        val reservedIds = HashSet<Long>()
+        val orderedIds = merged.snapshot.order.filter { it in liveBySyncId } +
+            liveBySyncId.keys.filter { it !in merged.snapshot.order }
+
+        for (syncId in orderedIds) {
+            val entry = liveBySyncId[syncId] ?: continue
+            val existing = existingTextBySyncId[syncId] ?: existingTextByBody[entry.text]
+            val id = if (existing != null && reservedIds.add(existing.item.id)) {
+                existing.item.id
+            } else {
+                var candidate = allocateIdLocked()
+                while (!reservedIds.add(candidate)) candidate = allocateIdLocked()
+                candidate
+            }
+            val card = ClipboardCard.Text(
+                ClipboardItem(
+                    id = id,
+                    text = entry.text,
+                    code = entry.code,
+                    isPinned = false,
+                    timestamp = if (entry.timestamp > 0L) entry.timestamp else entry.updatedAt.coerceAtLeast(nowMs),
+                    sensitive = false,
+                    title = normalizeFavoriteTitle(entry.title),
+                ),
+            )
+            nextTextCards.add(card)
+            nextMeta[id] = SyncMeta(entry.syncId, entry.updatedAt, entry.updatedBy)
+            if (entry.pinned) nextPins.add(card.key)
+        }
+
+        // 图片常用语不参与文字同步，保持原位置留在文字列表后。
+        val existingImages = _items.value.filterIsInstance<ClipboardCard.Image>()
+        val nextList = ArrayList<ClipboardCard>(nextTextCards.size + existingImages.size)
+        nextList.addAll(nextTextCards)
+        nextList.addAll(existingImages)
+
+        syncMetaById.clear()
+        syncMetaById.putAll(nextMeta)
+        syncTombstones.clear()
+        merged.snapshot.items.filter { it.deleted }.forEach { syncTombstones[it.syncId] = it }
+        orderUpdatedAt = merged.snapshot.orderUpdatedAt
+        orderUpdatedBy = merged.snapshot.orderUpdatedBy
+
+        val committed = persistAndPublishLocked(nextList, nextPins)
+        if (!committed) {
+            syncMetaById.clear()
+            syncMetaById.putAll(prevMeta)
+            syncTombstones.clear()
+            syncTombstones.putAll(prevTombstones)
+            orderUpdatedAt = prevOrderAt
+            orderUpdatedBy = prevOrderBy
+        }
+        committed
+    }
+
+    private fun notifyLocalChanged() {
+        onLocalTextFavoritesChanged?.invoke()
+    }
 
     @Volatile
     private var searchInFavorites: Boolean = false
@@ -81,6 +251,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             var existing = 0
             var changed = false
             val now = System.currentTimeMillis()
+            val devId = currentDeviceId()
             for (clip in clips) {
                 if (clip.text.isEmpty()) continue
                 val trimmedCode = clip.code.trim()
@@ -91,39 +262,48 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                     val old = current[idx] as ClipboardCard.Text
                     val fillCode = old.item.code.isEmpty() && trimmedCode.isNotEmpty()
                     val fillTitle = old.item.title.isEmpty() && trimmedTitle.isNotEmpty()
-                    if (fillCode || fillTitle) {
-                        current[idx] = ClipboardCard.Text(
-                            old.item.copy(
-                                code = if (fillCode) trimmedCode else old.item.code,
-                                title = if (fillTitle) trimmedTitle else old.item.title,
+                    val addPin = clip.pinned && nextPins.add(old.key)
+                    if (fillCode || fillTitle || addPin) {
+                        val (meta, _) = ensureSyncMetaLocked(old.item)
+                        syncMetaById[old.item.id] = meta.copy(updatedAt = now, updatedBy = devId)
+                        if (fillCode || fillTitle) {
+                            current[idx] = ClipboardCard.Text(
+                                old.item.copy(
+                                    code = if (fillCode) trimmedCode else old.item.code,
+                                    title = if (fillTitle) trimmedTitle else old.item.title,
+                                ),
                             )
-                        )
-                        changed = true
-                    }
-                    if (clip.pinned && nextPins.add(old.key)) {
+                        }
                         changed = true
                     }
                 } else {
                     val id = allocateIdLocked()
+                    val ts = if (clip.timestamp > 0L) clip.timestamp else now
                     val card = ClipboardCard.Text(
                         ClipboardItem(
                             id = id,
                             text = clip.text,
                             code = trimmedCode,
                             isPinned = false,
-                            timestamp = if (clip.timestamp > 0L) clip.timestamp else now,
+                            timestamp = ts,
                             sensitive = false,
                             title = trimmedTitle,
                         ),
                     )
+                    syncMetaById[id] = SyncMeta(UUID.randomUUID().toString(), now, devId)
                     current.add(card)
                     if (clip.pinned) nextPins.add(card.key)
                     added++
                     changed = true
                 }
             }
-            if (changed && !persistAndPublishLocked(current, nextPins)) {
-                error("写入常用语失败")
+            if (changed) {
+                orderUpdatedAt = now
+                orderUpdatedBy = devId
+                if (!persistAndPublishLocked(current, nextPins)) {
+                    error("写入常用语失败")
+                }
+                notifyLocalChanged()
             }
             added to existing
         }
@@ -146,11 +326,14 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         val trimmedCode = code.trim()
         val trimmedTitle = normalizeFavoriteTitle(title)
         val now = System.currentTimeMillis()
+        val devId = currentDeviceId()
         return synchronized(lock) {
             val current = _items.value.toMutableList()
             val existingIndex = current.indexOfFirst { it is ClipboardCard.Text && it.item.text == text }
             if (existingIndex >= 0) {
                 val old = current[existingIndex] as ClipboardCard.Text
+                val (meta, _) = ensureSyncMetaLocked(old.item)
+                syncMetaById[old.item.id] = meta.copy(updatedAt = now, updatedBy = devId)
                 val updated = ClipboardCard.Text(
                     old.item.copy(
                         code = trimmedCode.ifEmpty { old.item.code },
@@ -164,6 +347,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                 current.add(0, updated)
             } else {
                 val id = allocateIdLocked()
+                syncMetaById[id] = SyncMeta(UUID.randomUUID().toString(), now, devId)
                 current.add(
                     0,
                     ClipboardCard.Text(
@@ -179,8 +363,12 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                     )
                 )
             }
-            if (persistAndPublishLocked(current, _pinnedKeys.value)) ClipboardDraftSaveResult.SAVED
-            else ClipboardDraftSaveResult.FAILED
+            orderUpdatedAt = now
+            orderUpdatedBy = devId
+            if (persistAndPublishLocked(current, _pinnedKeys.value)) {
+                notifyLocalChanged()
+                ClipboardDraftSaveResult.SAVED
+            } else ClipboardDraftSaveResult.FAILED
         }
     }
 
@@ -194,6 +382,7 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
     private fun updateTextLocked(id: Long, newText: String, newCode: String? = null, newTitle: String? = null): ClipboardDraftSaveResult {
         if (newText.isEmpty()) return ClipboardDraftSaveResult.EMPTY_TEXT
         val now = System.currentTimeMillis()
+        val devId = currentDeviceId()
         return synchronized(lock) {
             val current = _items.value.toMutableList()
             val index = current.indexOfFirst { it is ClipboardCard.Text && it.item.id == id }
@@ -217,16 +406,22 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                 )
             )
             current[index] = updated
-            // 若编辑成另一条已收藏文本，合并保留一条（被合并记录如已固定，保留固定）。
-            val duplicatePinned = current.withIndex().any { (i, entry) ->
-                i != index && entry is ClipboardCard.Text && entry.item.text == newText && entry.key in _pinnedKeys.value
-            }
+            // 若编辑成另一条已收藏文本，合并保留一条（被合并记录如已固定，保留固定，并为被合并记录写墓碑）。
+            val duplicateCards = current.withIndex().filter { (i, entry) ->
+                i != index && entry is ClipboardCard.Text && entry.item.text == newText
+            }.map { it.value as ClipboardCard.Text }
+            val duplicatePinned = duplicateCards.any { it.key in _pinnedKeys.value }
             val deduplicated = current.filterIndexed { i, entry ->
                 i == index || entry !is ClipboardCard.Text || entry.item.text != newText
             }
+            val (meta, _) = ensureSyncMetaLocked(old.item)
+            syncMetaById[id] = meta.copy(updatedAt = now, updatedBy = devId)
+            duplicateCards.forEach { dup -> recordTombstoneLocked(dup.item, now, devId) }
             val nextPins = if (duplicatePinned) _pinnedKeys.value + updated.key else _pinnedKeys.value
-            if (persistAndPublishLocked(deduplicated, nextPins)) ClipboardDraftSaveResult.SAVED
-            else ClipboardDraftSaveResult.FAILED
+            if (persistAndPublishLocked(deduplicated, nextPins)) {
+                notifyLocalChanged()
+                ClipboardDraftSaveResult.SAVED
+            } else ClipboardDraftSaveResult.FAILED
         }
     }
 
@@ -263,7 +458,23 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         synchronized(lock) {
             val validKeys = _items.value.mapTo(mutableSetOf()) { it.key }
             val filtered = updated.intersect(validKeys)
-            if (prefs.edit().putStringSet(KEY_PINNED, filtered).commit()) {
+            val prevPins = _pinnedKeys.value
+            val changedKeys = (prevPins - filtered) + (filtered - prevPins)
+            var textChanged = false
+            if (changedKeys.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val devId = currentDeviceId()
+                _items.value.filterIsInstance<ClipboardCard.Text>().forEach { card ->
+                    if (card.key in changedKeys) {
+                        val (meta, _) = ensureSyncMetaLocked(card.item)
+                        syncMetaById[card.item.id] = meta.copy(updatedAt = now, updatedBy = devId)
+                        textChanged = true
+                    }
+                }
+            }
+            if (textChanged) {
+                if (persistAndPublishLocked(_items.value, filtered)) notifyLocalChanged()
+            } else if (prefs.edit().putStringSet(KEY_PINNED, filtered).commit()) {
                 _pinnedKeys.value = filtered
                 triggerIndex = buildFavoriteTriggerIndex(_items.value, filtered)
             }
@@ -287,7 +498,12 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                 if (key !in validKeys) return@synchronized
                 val current = _pinnedKeys.value.intersect(validKeys)
                 val next = if (key in current) current - key else current + key
-                if (prefs.edit().putStringSet(KEY_PINNED, next).commit()) {
+                val textCard = _items.value.firstOrNull { it.key == key } as? ClipboardCard.Text
+                if (textCard != null) {
+                    val (meta, _) = ensureSyncMetaLocked(textCard.item)
+                    syncMetaById[textCard.item.id] = meta.copy(updatedAt = System.currentTimeMillis(), updatedBy = currentDeviceId())
+                    if (persistAndPublishLocked(_items.value, next)) notifyLocalChanged()
+                } else if (prefs.edit().putStringSet(KEY_PINNED, next).commit()) {
                     _pinnedKeys.value = next
                     triggerIndex = buildFavoriteTriggerIndex(_items.value, next)
                 }
@@ -319,7 +535,9 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
             val iterator = orderedPresent.iterator()
             val updated = current.map { card -> if (card.key in movedKeys) iterator.next() else card }
             if (updated != current) {
-                persistAndPublishLocked(updated, _pinnedKeys.value)
+                orderUpdatedAt = System.currentTimeMillis()
+                orderUpdatedBy = currentDeviceId()
+                if (persistAndPublishLocked(updated, _pinnedKeys.value)) notifyLocalChanged()
             }
         }
     }
@@ -334,9 +552,17 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                     else -> false
                 }
             }
-            if (remaining.size != current.size && persistAndPublishLocked(remaining, _pinnedKeys.value)) {
-                current.filter { it !in remaining }.filterIsInstance<ClipboardCard.Image>().forEach {
-                    deleteOwnedFavoriteFile(it.item.uri)
+            val removed = current.filter { it !in remaining }
+            if (removed.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val devId = currentDeviceId()
+                val removedTexts = removed.filterIsInstance<ClipboardCard.Text>()
+                removedTexts.forEach { recordTombstoneLocked(it.item, now, devId) }
+                if (persistAndPublishLocked(remaining, _pinnedKeys.value)) {
+                    removed.filterIsInstance<ClipboardCard.Image>().forEach {
+                        deleteOwnedFavoriteFile(it.item.uri)
+                    }
+                    if (removedTexts.isNotEmpty()) notifyLocalChanged()
                 }
             }
         }
@@ -348,9 +574,17 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         synchronized(lock) {
             val current = _items.value
             val remaining = current.filterNot { it.key in keys }
-            if (remaining.size != current.size && persistAndPublishLocked(remaining, _pinnedKeys.value)) {
-                current.filter { it.key in keys }.filterIsInstance<ClipboardCard.Image>().forEach {
-                    deleteOwnedFavoriteFile(it.item.uri)
+            val removed = current.filter { it.key in keys }
+            if (removed.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val devId = currentDeviceId()
+                val removedTexts = removed.filterIsInstance<ClipboardCard.Text>()
+                removedTexts.forEach { recordTombstoneLocked(it.item, now, devId) }
+                if (persistAndPublishLocked(remaining, _pinnedKeys.value)) {
+                    removed.filterIsInstance<ClipboardCard.Image>().forEach {
+                        deleteOwnedFavoriteFile(it.item.uri)
+                    }
+                    if (removedTexts.isNotEmpty()) notifyLocalChanged()
                 }
             }
         }
@@ -536,6 +770,21 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
     }
 
     private fun load() {
+        syncMetaById.clear()
+        syncTombstones.clear()
+        orderUpdatedAt = prefs.getLong(KEY_ORDER_UPDATED_AT, 0L).coerceAtLeast(0L)
+        orderUpdatedBy = prefs.getString(KEY_ORDER_UPDATED_BY, "").orEmpty()
+        prefs.getString(KEY_TOMBSTONES, null)?.takeIf { it.isNotEmpty() }?.let { rawTombstones ->
+            runCatching {
+                val arr = JSONArray(rawTombstones)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    SyncedFavoriteEntry.fromJson(obj)?.takeIf { it.deleted }?.let { entry ->
+                        syncTombstones[entry.syncId] = entry
+                    }
+                }
+            }
+        }
         val raw = prefs.getString(KEY_ITEMS, null)
         val parsed = if (raw.isNullOrEmpty()) emptyList() else runCatching {
             val array = JSONArray(raw)
@@ -552,6 +801,14 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                             maxAbsId = maxOf(maxAbsId, -id)
                             val text = obj.optString("text", "")
                             if (text.isNotEmpty()) {
+                                val syncId = obj.optString("syncId", "").trim()
+                                if (syncId.isNotEmpty()) {
+                                    syncMetaById[id] = SyncMeta(
+                                        syncId = syncId,
+                                        updatedAt = obj.optLong("updatedAt", timestamp).coerceAtLeast(0L),
+                                        updatedBy = obj.optString("updatedBy", ""),
+                                    )
+                                }
                                 add(
                                     ClipboardCard.Text(
                                         ClipboardItem(
@@ -627,14 +884,19 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         return if (local.isFile) android.net.Uri.fromFile(local).toString() else rawUri
     }
 
-    /** 一次编码条目与置顶集合并在同一批 commit 确认落盘后才发布内存快照，消除双 apply 撕裂。 */
+    /** 一次编码条目、同步元数据与置顶集合并在同一批 commit 确认落盘后才发布内存快照，消除撕裂。 */
     private fun persistAndPublishLocked(list: List<ClipboardCard>, desiredPins: Set<String>): Boolean {
         val validKeys = list.mapTo(mutableSetOf()) { it.key }
         val filteredPins = desiredPins.intersect(validKeys)
         val encoded = encodeItemsJson(list)
+        val tombstoneArr = JSONArray()
+        syncTombstones.values.forEach { tombstoneArr.put(it.toJson()) }
         val committed = prefs.edit()
             .putString(KEY_ITEMS, encoded)
             .putStringSet(KEY_PINNED, filteredPins)
+            .putString(KEY_TOMBSTONES, tombstoneArr.toString())
+            .putLong(KEY_ORDER_UPDATED_AT, orderUpdatedAt)
+            .putString(KEY_ORDER_UPDATED_BY, orderUpdatedBy)
             .commit()
         if (!committed) return false
         _items.value = list
@@ -656,6 +918,11 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
                     obj.put("code", card.item.code)
                     if (card.item.title.isNotEmpty()) obj.put("title", card.item.title)
                     obj.put("timestamp", card.item.timestamp)
+                    syncMetaById[card.item.id]?.let { meta ->
+                        obj.put("syncId", meta.syncId)
+                        obj.put("updatedAt", meta.updatedAt)
+                        if (meta.updatedBy.isNotEmpty()) obj.put("updatedBy", meta.updatedBy)
+                    }
                 }
                 is ClipboardCard.Image -> {
                     obj.put("type", TYPE_IMAGE)
@@ -676,6 +943,9 @@ internal class ClipboardFavoriteStore private constructor(private val context: C
         private const val PREFS_NAME = "clipboard_favorites"
         private const val KEY_ITEMS = "items_json"
         private const val KEY_PINNED = "pinned_keys"
+        private const val KEY_TOMBSTONES = "sync_tombstones_json"
+        private const val KEY_ORDER_UPDATED_AT = "sync_order_updated_at"
+        private const val KEY_ORDER_UPDATED_BY = "sync_order_updated_by"
         private const val TYPE_TEXT = "text"
         private const val TYPE_IMAGE = "image"
         private const val FAVORITE_IMAGES_DIR = "clipboard_favorites"

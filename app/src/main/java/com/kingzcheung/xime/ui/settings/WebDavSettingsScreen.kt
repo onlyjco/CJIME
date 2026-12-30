@@ -218,8 +218,8 @@ fun WebDavSettingsContent(
             SettingsSection(title = "剪贴板云同步", content = {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        if (relayEnabled) "当前状态：$relayStatus（仅同步最新复制的 1 条文本，不含常用语、历史列表的删除、固定与排序位置）"
-                        else "已填好上方网盘账号后，可开启剪贴板跨网络同步（无需连接电脑也能云同步；仅同步最新复制的 1 条文本，不含常用语、历史列表的删除、固定与排序位置）。",
+                        if (relayEnabled) "当前状态：$relayStatus（同步最新复制的 1 条文本与文字常用语，不含图片常用语及历史列表的删除、固定与排序）"
+                        else "已填好上方网盘账号后，可开启剪贴板与文字常用语跨网络同步（无需连接电脑也能云同步；不含图片常用语及剪贴板历史列表）。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kingzcheung.xime.clipboard.sync.ClipboardRelayChannel
+import com.kingzcheung.xime.clipboard.sync.FavoritesSyncChannel
 import com.kingzcheung.xime.clipboard.sync.RelayFailure
 import com.kingzcheung.xime.clipboard.sync.WindowsDevices
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -31,6 +32,7 @@ import kotlinx.coroutines.launch
  * 加密文件同步复制的文字。和上面的「同步剪贴板」一起工作：开这里会一并打开同步剪贴板。
  * 网盘账号只在「WebDAV 同步与备份」填一处（11-27），这里只选新建还是加入（同步码）。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ClipboardRelayPanel(onOpenWebDav: () -> Unit = {}) {
     val context = LocalContext.current
@@ -40,7 +42,10 @@ fun ClipboardRelayPanel(onOpenWebDav: () -> Unit = {}) {
     val configured by ClipboardRelayChannel.configured.collectAsState()
     val status by ClipboardRelayChannel.status.collectAsState()
     val failed by ClipboardRelayChannel.failed.collectAsState()
+    val favoritesStatus by FavoritesSyncChannel.status.collectAsState()
+    val favoritesFailed by FavoritesSyncChannel.failed.collectAsState()
     val scanned by ClipboardRelayChannel.scannedCode.collectAsState()
+    var syncingFavorites by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     // 从「WebDAV 同步与备份」回来或偏好写入后实时刷新账号，避免停留在返回前的旧状态。
     var account by remember { mutableStateOf(WebDav.config(context)) }
@@ -78,7 +83,7 @@ fun ClipboardRelayPanel(onOpenWebDav: () -> Unit = {}) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("通过网盘同步")
-                    Text("不在同一个 Wi-Fi 时，经你自己的网盘（WebDAV）同步，内容加密后才上传。",
+                    Text("不在同一个 Wi-Fi 时，经你自己的网盘（WebDAV）端到端加密同步最新剪贴板与文字常用语（不含图片常用语与剪贴板历史）。",
                         style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = enabled || editing, modifier = Modifier.testTag("relay-switch"), onCheckedChange = { on ->
@@ -126,9 +131,29 @@ fun ClipboardRelayPanel(onOpenWebDav: () -> Unit = {}) {
             } else if (enabled) {
                 Text(status, style = MaterialTheme.typography.bodyMedium,
                     color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                Text("打开键盘时取一次，键盘开着时每 30 秒取一次；复制时上传。", style = MaterialTheme.typography.bodySmall,
+                Text("常用语：$favoritesStatus", style = MaterialTheme.typography.bodySmall,
+                    color = if (favoritesFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("relay-favorites-status"))
+                Text("剪贴板打开键盘时取一次、键盘开着每 30 秒取一次；文字常用语改动后自动上传，打开键盘每 5 分钟按 ETag 增量拉取。",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        enabled = !syncingFavorites,
+                        onClick = {
+                            syncingFavorites = true
+                            scope.launch {
+                                try {
+                                    FavoritesSyncChannel.syncNow(context)
+                                } catch (_: Exception) {
+                                    // 具体失败原因已写入 favoritesStatus
+                                } finally {
+                                    syncingFavorites = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("relay-sync-favorites"),
+                    ) { Text(if (syncingFavorites) "同步中…" else "同步常用语") }
                     TextButton(onClick = { showCode = ClipboardRelayChannel.code() }, modifier = Modifier.testTag("relay-show-code")) { Text("显示同步码") }
                     TextButton(onClick = onOpenWebDav) { Text("修改网盘账号") }
                 }
