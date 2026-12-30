@@ -238,9 +238,11 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
       for (const auto& path : paths) texts.push_back(preceding + path.sentence.text());
     }
     vector<double> neural;
-    const string kv_ctx = (kv && o.t9_sentence_use_context_)
+    // 九键仍只读到首个非汉字为止；字母布局（26 键/双拼/14 键）在 ExtractTrailingHanContext 中跨标点读取。
+    const string given = (kv && o.t9_sentence_use_context_)
         ? (!o.t9_left_context_.empty() ? o.t9_left_context_ : preceding)
         : string();
+    const string kv_ctx = is_numeric_input(input) ? T9TrailingHanContext(given) : given;
     const bool ready = o.t9_joint_ && T9RequestSentenceScores(o.t9_sentence_model_, kv_ctx, texts, &neural);
     const bool apply = T9RefiningSentences() && ready && !texts.empty() && neural.size() == texts.size() &&
         (!kv ? std::all_of(neural.begin(), neural.end(), [](double n) { return std::isfinite(n); })

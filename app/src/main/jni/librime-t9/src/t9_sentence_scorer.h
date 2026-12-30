@@ -10,6 +10,8 @@ inline bool T9UsesKvScorer(const std::string& model) {
 }
 // Fast cached file-existence check (<50 ns after first lookup; auto-invalidates on model reload).
 bool T9SentenceModelAvailable(const std::string& model);
+// Keep only contiguous trailing Han characters before the cursor (nine-key stops at punctuation).
+std::string T9TrailingHanContext(const std::string& raw);
 // Inference owns no Rime objects. Requests coalesce to the latest text batch.
 bool T9RequestSentenceScores(const std::string& model, const std::string& left_context,
                              const std::vector<std::string>& texts, std::vector<double>* scores);

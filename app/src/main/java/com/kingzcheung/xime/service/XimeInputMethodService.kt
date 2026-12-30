@@ -6568,7 +6568,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     internal fun t9LeftContext(): String? =
         if (uiState.value.inputTarget.isInternal || candidateState.value.inputText.isNotEmpty() || t9PartialSegments.isNotEmpty() || isSecretEditor()) null
-        else runCatching { currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
+        else runCatching { currentInputConnection?.getTextBeforeCursor(48, 0)?.toString() }.getOrNull()
 
     internal fun handleT9RightCommitUndone(count: Int) {
         if (!uiState.value.inputTarget.isInternal &&

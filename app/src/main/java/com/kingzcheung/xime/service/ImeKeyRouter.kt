@@ -3899,14 +3899,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 wordsAutoCapped = wordsSentenceCap
                                 service.rimeEngine.setOption("_cyime_autocap", wordsSentenceCap)
                             }
-                            // 26 键/双拼/14 键中文起新输入时传入光标前最多 16 字，让整句词组模型重排参考前文语境。
+                            // 26 键/双拼/14 键中文起新输入时传入光标前最多 48 字，让整句词组模型重排参考前文语境。
                             if (preInput.isEmpty() && isChinese && !state.isAsciiMode && !isT9Schema(state.currentSchemaId)) {
                                 val lctxT0 = if (KeyLatencyProbe.enabled) System.nanoTime() else 0L
                                 var lctxHit: Boolean? = null
                                 val leftCtx = withEditor {
                                     if (service.isSecretEditor()) null
                                     else {
-                                        val read = readLeftContextForFirstKey(service, 16)
+                                        val read = readLeftContextForFirstKey(service, 48)
                                         if (lctxT0 != 0L) lctxHit = TrackedInputConnection.consumeLastBeforeCursorHit()
                                         read
                                     }

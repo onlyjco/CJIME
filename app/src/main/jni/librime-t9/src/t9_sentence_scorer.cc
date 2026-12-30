@@ -29,19 +29,38 @@
 namespace rime {
 namespace {
 
-std::string ExtractTrailingHanContext(const std::string& raw, size_t max_chars = 16) {
+constexpr size_t kFieldChars = 48;
+
+inline bool IsHanCode(uint32_t c) {
+  return (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) || c == 0x3007;
+}
+
+// 从光标前最多 max_chars 个字符里提取汉字，跨过标点/空格等非汉字，遇换行停止。
+// 九键调用方会在上游先用 T9TrailingHanContext 截到首个非汉字为止（避开 17MB 模型逗号后回退）。
+std::string ExtractTrailingHanContext(const std::string& raw, size_t max_chars = kFieldChars) {
   if (raw.empty()) return {};
   const std::string text = (raw[0] == '\x1e') ? raw.substr(1) : raw;
   auto run = text.end();
   size_t chars = 0;
+  size_t total_bytes = 0;
+  std::vector<std::pair<std::string::const_iterator, std::string::const_iterator>> parts;
+  parts.reserve(max_chars);
   while (chars < max_chars && run != text.begin()) {
     auto at = run;
     const uint32_t c = utf8::prior(at, text.begin());
-    if (!((c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) || c == 0x3007)) break;
+    const bool han = IsHanCode(c);
+    if (!han && (c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029)) break;
+    if (han) {
+      parts.emplace_back(at, run);
+      total_bytes += static_cast<size_t>(run - at);
+    }
     run = at;
     ++chars;
   }
-  return std::string(run, text.end());
+  std::string joined;
+  joined.reserve(total_bytes);
+  for (auto it = parts.rbegin(); it != parts.rend(); ++it) joined.append(it->first, it->second);
+  return joined;
 }
 
 int DebounceMs() {
@@ -106,7 +125,7 @@ struct SentenceScorer {
     std::vector<int32_t> parents;
     std::map<std::pair<int32_t, int64_t>, int32_t> children;
 
-    const std::string ctx = ExtractTrailingHanContext(left_context, 16);
+    const std::string ctx = ExtractTrailingHanContext(left_context);
     int32_t cur = -1;
     int64_t prev_tok = 1;  // <s>
     int64_t depth = 0;
@@ -447,6 +466,19 @@ bool T9SentenceModelAvailable(const std::string& model) {
   } catch (...) {
     return false;
   }
+}
+
+std::string T9TrailingHanContext(const std::string& raw) {
+  if (raw.empty()) return raw;
+  const size_t start = raw[0] == '\x1e' ? 1 : 0;
+  auto run = raw.end();
+  const auto limit = raw.begin() + static_cast<std::ptrdiff_t>(start);
+  while (run != limit) {
+    auto at = run;
+    if (!IsHanCode(utf8::prior(at, limit))) break;
+    run = at;
+  }
+  return raw.substr(0, start) + std::string(run, raw.end());
 }
 
 bool T9RequestSentenceScores(const std::string& model, const std::string& left_context,
