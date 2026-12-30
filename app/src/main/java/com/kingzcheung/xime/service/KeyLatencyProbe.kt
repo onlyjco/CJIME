@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.ViewTreeObserver
 import android.view.Window
 import com.kingzcheung.xime.platform.AndroidPlatform
+import com.kingzcheung.xime.rime.KeySpeculationMeter
 
 /**
  * 触摸到候选画完一帧的分段计时，默认关闭。
@@ -48,6 +49,8 @@ internal object KeyLatencyProbe {
         var cpuNanos = -1L
         var minorFaults = -1L
         var majorFaults = -1L
+        // 按下就开始算：抬手这一键取到先算的结果（hit）、对不上撤掉重算（miss）、没先算（none）。
+        var spec = "none"
         // fired, started, posted, handed, applied, composed, drawn, frame vsync
         val t = LongArray(8)
     }
@@ -138,9 +141,12 @@ internal object KeyLatencyProbe {
     }
 
     /** 队列开始执行这次按键。 */
-    fun started() = advanceFirst(FIRED, STARTED, 1) {
-        it.cpuStart = android.os.Debug.threadCpuTimeNanos()
-        it.faultStart = threadFaults() ?: LongArray(2) { -1L }
+    fun started() {
+        KeySpeculationMeter.clear()
+        advanceFirst(FIRED, STARTED, 1) {
+            it.cpuStart = android.os.Debug.threadCpuTimeNanos()
+            it.faultStart = threadFaults() ?: LongArray(2) { -1L }
+        }
     }
 
     /** 本线程的 [次缺页, 主缺页]（/proc/thread-self/stat 第 10、12 项）；读不到为 null。 */
@@ -183,6 +189,7 @@ internal object KeyLatencyProbe {
 
     /** 后台把结果投给主线程；同一按键多次投递取最后一次。 */
     fun posted(compositionLength: Int) {
+        val spec = KeySpeculationMeter.take()
         if (!enabled) return
         val meter = com.kingzcheung.xime.rime.EngineTimeMeter.current.get()
         val engine = meter?.get(0) ?: 0L
@@ -199,6 +206,7 @@ internal object KeyLatencyProbe {
             probe.engineNanos = engine
             probe.lockWaitNanos = lockWait
             probe.lockCount = locks
+            if (spec != "none") probe.spec = spec
             // 同一线程开始、结束才有意义；九键等走别的线程时记 -1。
             if (probe.cpuStart > 0 && cpu >= probe.cpuStart) probe.cpuNanos = cpu - probe.cpuStart
             if (faults != null && probe.faultStart[0] >= 0) {
@@ -255,7 +263,7 @@ internal object KeyLatencyProbe {
                     "handoff=${us(t[3] - t[2])} apply=${us(t[4] - t[3])} " +
                     "vsyncwait=${us(frameStart - t[4])} recompose=${us(t[5] - frameStart)} " +
                     "layoutdraw=${us(t[6] - t[5])} render=${us(done - t[6])} gpu=${us(gpu)} " +
-                    "total=${us(done - probe.touchEvent)} dropped=$dropped"
+                    "total=${us(done - probe.touchEvent)} spec=${probe.spec} dropped=$dropped"
             }
         }
         lines.forEach { Log.d(TAG, it) }

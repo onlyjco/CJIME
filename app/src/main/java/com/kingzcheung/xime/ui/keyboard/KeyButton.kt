@@ -670,6 +670,11 @@ fun SwipeableKeyButton(
                 )
             } else null
         },
+        onPressWithSample = { sample ->
+            com.kingzcheung.xime.keyboard.TapSpatialBridge.withPendingSample(
+                sample as? com.kingzcheung.xime.keyboard.TapKeySample,
+            ) { effectiveActions.onPress() }
+        },
         onTapWithSample = { sample ->
             com.kingzcheung.xime.keyboard.TapSpatialBridge.withPendingSample(
                 sample as? com.kingzcheung.xime.keyboard.TapKeySample,
@@ -745,6 +750,7 @@ fun SwipeableKeyButton(
         if (ctrlShortcutLetter != null) shiftTargets?.putCtrl(shiftToken, ctrlShortcutLetter, dragBounds)
         else if (shiftLetters != null) shiftTargets?.put(shiftToken, shiftLetters, dragBounds) { uppercase ->
             currentActions.onPress()
+            com.kingzcheung.xime.ui.keyboard.KeyPressOrder.clearWhenNextOldest()
             try { currentLetterSelection?.invoke(uppercase) ?: currentActions.onTap() }
             finally { currentActions.onRelease() }
         } else shiftTargets?.remove(shiftToken)
@@ -758,6 +764,7 @@ fun SwipeableKeyButton(
     androidx.compose.runtime.SideEffect {
         if (slideTaps && dragBounds != Rect.Zero) shiftTargets?.putSlideTap(slideToken, dragBounds) {
             currentActions.onPress()
+            com.kingzcheung.xime.ui.keyboard.KeyPressOrder.clearWhenNextOldest()
             try { currentActions.onTap() } finally { currentActions.onRelease() }
         } else shiftTargets?.removeSlideTap(slideToken)
     }

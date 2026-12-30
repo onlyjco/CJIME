@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 按下的先后队列本身：谁要生效，比它早按下的先结算；结算过、结束了的不再动。 */
@@ -73,5 +74,56 @@ class KeyPressOrderTest {
         assertEquals("a", out.toString())
         KeyPressOrder.end(a); KeyPressOrder.end(c)
         assertEquals(0, KeyPressOrder.pendingCount)
+    }
+
+    private fun down(name: String): KeyPressOrder.Press {
+        if (!KeyPressOrder.whenOlderSettled { out.append("($name)") }) out.append("[$name]")
+        return press(name)
+    }
+
+    /** 交叠连打：前一键结束了才轮到后一键先算，只叫一次。 */
+    @Test fun overlappedPressIsToldOnceTheOlderOneIsDone() {
+        val a = down("a")
+        assertEquals("前面没有键：当场就做", "[a]", out.toString())
+        val b = down("b")
+        KeyPressOrder.settleOlderThan(a)
+        assertEquals("a 自己的动作还没做，不能抢在它前面", "[a]", out.toString())
+        KeyPressOrder.end(a)
+        assertEquals("[a](b)", out.toString())
+        KeyPressOrder.settleOlderThan(b); KeyPressOrder.end(b)
+        assertEquals("[a](b)", out.toString())
+    }
+
+    @Test fun withThreeFingersOnlyTheLastOneLeftIsTold() {
+        val a = down("a"); val b = down("b"); val c = down("c")
+        KeyPressOrder.end(a)
+        assertEquals("b、c 都还按着，先不算", "[a]", out.toString())
+        KeyPressOrder.end(b)
+        assertEquals("[a](c)", out.toString())
+        KeyPressOrder.end(c)
+        assertEquals("[a](c)", out.toString())
+    }
+
+    /** 后一键先抬手：前一键提前出字，后一键接着出；手指还压着的前一键不挡下一键。 */
+    @Test fun keySettledEarlyDoesNotHoldBackTheNextOne() {
+        val a = down("a"); val b = down("b")
+        KeyPressOrder.settleOlderThan(b); KeyPressOrder.end(b)
+        assertEquals("[a]a", out.toString())
+        val c = down("c")
+        assertEquals("[a]a[c]", out.toString())
+        KeyPressOrder.end(a); KeyPressOrder.end(c)
+        assertEquals("[a]a[c]", out.toString())
+        assertEquals(0, KeyPressOrder.pendingCount)
+    }
+
+    /** 不会紧跟 begin 的合成按下清掉临时回调后，不影响下一次真实按下。 */
+    @Test fun clearedDeferredActionDoesNotLeakToNextPress() {
+        val a = down("a")
+        assertTrue(KeyPressOrder.whenOlderSettled { out.append("(ghost)") })
+        KeyPressOrder.clearWhenNextOldest()
+        val b = press("b")
+        KeyPressOrder.end(a)
+        KeyPressOrder.end(b)
+        assertEquals("[a]", out.toString())
     }
 }

@@ -14,18 +14,52 @@ internal object KeyPressOrder {
     /** 一次还没结算的按下。[settleNow] 让它现在就按点按生效；已经不是点按、或者已经生效过时什么都不做。 */
     class Press internal constructor(private val settleNow: () -> Unit) {
         internal var ended = false
+        internal var whenOldest: (() -> Unit)? = null
         internal fun settle() { if (!ended) settleNow() }
     }
 
     private val pending = ArrayList<Press>(4)
 
+    /** 按下回调里登记、等紧跟着的 [begin] 领走的那件事。 */
+    private var whenNextOldest: (() -> Unit)? = null
+
+    /**
+     * 按下回调里调（在这一下的 [begin] 之前）：比这一下早按的键都结算完、只剩这一下还按着时，叫一次 [action]。
+     * 前面没有还没结算的键时返回 false、什么都不登记，调用方当场做就行。
+     */
+    fun whenOlderSettled(action: () -> Unit): Boolean {
+        whenNextOldest = null
+        if (pending.isEmpty()) return false
+        whenNextOldest = action
+        return true
+    }
+
+    /** 不会紧跟 [begin] 的合成按下路径（如滑到即放）调完后清掉临时回调，避免误挂到下一次按下。 */
+    fun clearWhenNextOldest() {
+        whenNextOldest = null
+    }
+
+    /** 前一个键的动作做完了：轮到唯一剩下的按下。几根手指都还没结算时先不叫，免得算了又被冲掉。 */
+    private fun tellOldest() {
+        val press = pending.singleOrNull() ?: return
+        val action = press.whenOldest ?: return
+        press.whenOldest = null
+        action()
+    }
+
     /** 手指按下：排到最后。这次按下结束时（生效没生效都算）必须调 [end]。 */
-    fun begin(settleNow: () -> Unit): Press = Press(settleNow).also { pending.add(it) }
+    fun begin(settleNow: () -> Unit): Press = Press(settleNow).also {
+        it.whenOldest = whenNextOldest
+        whenNextOldest = null
+        pending.add(it)
+    }
 
     /** 这次按下结束了：出队，之后不会再被结算。 */
     fun end(press: Press) {
         press.ended = true
+        press.whenOldest = null
         pending.remove(press)
+        tellOldest()
     }
 
     /** [press] 要生效了：它自己出队，比它早按下的先结算（按按下的先后）。之后仍要调 [end]。 */

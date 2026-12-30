@@ -172,7 +172,11 @@ class RimeEngine {
      */
     private val sessionGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile private var schemaAppliedGeneration = -1L
-    private fun sessionReplaced() { sessionGeneration.incrementAndGet() }
+    private fun sessionReplaced() {
+        sessionGeneration.incrementAndGet()
+        appliedNeighbors = ""
+        appliedTapSpatial = ""
+    }
 
     /** 当前会话已完整切过方案时返回它的代号；没有会话、或会话之后被换过时返回 null。 */
     internal fun liveSchemaGeneration(): Long? {
@@ -217,7 +221,7 @@ class RimeEngine {
         auxCode?.takeIf { it.first == schemaId && it.second == sessionGeneration.get() }?.third == true
 
     /** 按键队列里先读一次当前方案的字母表，屏幕键盘线程随后可以不加锁地查 [spellerAlphabetHas]。 */
-    internal fun warmSpellerAlphabet() { locked { mergedSpellerAlphabet() } }
+    internal fun warmSpellerAlphabet() { locked(keepSpeculation = true) { mergedSpellerAlphabet() } }
 
     /**
      * 不加锁：当前方案（[schemaId]）的 speller/alphabet 里有没有 [c]。还没读过（刚部署、刚重载）时返回 false，
@@ -236,7 +240,7 @@ class RimeEngine {
     internal fun spellerAlphabetKnown(schemaId: String): Boolean = mergedAlphabet?.first == schemaId &&
         auxCode?.let { it.first == schemaId && it.second == sessionGeneration.get() } == true
 
-    internal fun mergedLetterKeyCode(letter: Char): Int = locked {
+    internal fun mergedLetterKeyCode(letter: Char): Int = locked(keepSpeculation = true) {
         // An intentionally customized old schema must remain usable and must not be overwritten.
         if (letter.uppercaseChar() in mergedSpellerAlphabet()) letter.uppercaseChar().code else letter.lowercaseChar().code
     }
@@ -245,12 +249,13 @@ class RimeEngine {
      * 管理路径（初始化/部署/会话创建/方案切换等）：阻塞等待锁。
      * 这类调用在后台线程执行，等待部署/编译完成是预期行为。
      */
-    private inline fun <T> locked(block: () -> T): T {
+    private inline fun <T> locked(keepSpeculation: Boolean = false, block: () -> T): T {
         val requested = System.nanoTime()
         rimeLock.lock()
         val acquired = System.nanoTime()
         try {
             RimeCommandContext.check()
+            if (!keepSpeculation) settleSpeculation()
             return block()
         } finally {
             // 可重入锁嵌套时只记最外层，避免同一段原生时间重复计入。
@@ -275,14 +280,15 @@ class RimeEngine {
      * [defaultValue] 而不等待，避免主线程 UI（updateUI → getComposition 等）
      * 被 20+ 秒的部署阻塞导致 ANR。拿不到锁时不进入 native，并发安全。
      */
-    private inline fun <T> tryLocked(defaultValue: T, block: () -> T): T {
+    private inline fun <T> tryLocked(defaultValue: T, keepSpeculation: Boolean = false, block: () -> T): T {
         // Queued input must wait for ownership rather than interpreting 'busy'
         // as an empty result. Unqueued UI probes keep their nonblocking contract.
         if (RimeCommandContext.validity.get() != null &&
-            android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return locked(block)
+            android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return locked(keepSpeculation, block)
         if (!rimeLock.tryLock()) return defaultValue
         try {
             RimeCommandContext.check()
+            if (!keepSpeculation) settleSpeculation()
             return block()
         } finally {
             rimeLock.unlock()
@@ -291,6 +297,75 @@ class RimeEngine {
 
     private val candidateRevision = java.util.concurrent.atomic.AtomicLong(1L)
     private val candidateRefinements = CandidateRefinements()
+
+    /** 按下时先算的那一键，见 [KeySpeculation]。只在锁内用。 */
+    private val keySpeculation = KeySpeculation(object : KeySpeculation.Ops<RimeProcessResult> {
+        override fun input(): String = nativeGetInput().orEmpty()
+        override fun process(keycode: Int): RimeProcessResult = nativeProcessKeyAndGetResult(keycode, 0)
+        override fun processed(result: RimeProcessResult): Boolean = result.processed
+        override fun committed(result: RimeProcessResult): String = result.committedText
+        override fun restore(input: String): Boolean {
+            if (!nativeHasSession()) return false
+            nativeSetInput(input)
+            return nativeGetInput().orEmpty() == input
+        }
+        override fun revision(): Long = candidateRevision.get()
+        override fun report(event: String) = FileLogger.w("KeySpeculation", event)
+    })
+
+    /** 最近一次写进引擎的邻键表与触点空间证据（锁内读写）；与抬手时不一致就不取用先算结果。 */
+    private var appliedNeighbors = ""
+    private var appliedTapSpatial = ""
+
+    private fun speculationTag(neighbors: String, tapSpatial: String, leftContext: String?): String =
+        "$neighbors\u0000$tapSpatial\u0000${leftContext.orEmpty()}"
+
+    /** 有先算的键挂着时撤掉（会话没了就直接丢）。进锁的操作默认都先调它，见 [locked]。 */
+    private fun settleSpeculation() {
+        if (!keySpeculation.hasPending) return
+        if (nativeHasSession()) {
+            keySpeculation.revert(if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) "main" else "worker")
+        } else keySpeculation.drop()
+    }
+
+    /**
+     * 字母键按下时调用（按键队列线程）：仅在已有编码、光标在末尾、无已选段、第一页时
+     * 把这个键先送进引擎，结果留给抬手时的 [processQueuedKeyAndGetResult]。
+     */
+    @androidx.annotation.WorkerThread
+    internal fun speculateKey(
+        keycode: Int,
+        schemaId: String,
+        neighbors: String,
+        tapSpatialFor: ((String) -> String)? = null,
+    ): Boolean {
+        if (!isInitialized) return false
+        return locked {
+            if (!nativeHasSession() || nativeIsMaintaining() || nativeIsAsciiMode() ||
+                nativeGetCurrentSchema() != schemaId ||
+                !nativeT9GetRemainingDigits().isNullOrEmpty() || nativeHasPrevPage()) return@locked false
+            val snapshot = nativePinyinEditSnapshot()
+            val input = snapshot.getOrNull(0) ?: return@locked false
+            // 仅在已有编码时先算：首键抬手时需经 IPC 读 leftContext，且长句续打时收益最大。
+            if (input.isEmpty()) return@locked false
+            // 光标在末尾、没有已选定的段、没手动选过音节：这时恢复成按下前的编码能撤得干净。
+            if (snapshot.getOrNull(1)?.toIntOrNull() != input.length || snapshot.getOrNull(2) != "0") return@locked false
+            if (nativePinyinSyllablesChosen() != 0) return@locked false
+            val prevTapSpatial = appliedTapSpatial
+            val tapSpatial = tapSpatialFor?.invoke(input).orEmpty()
+            nativeSetNeighborMap(neighbors)
+            appliedNeighbors = neighbors
+            nativeSetTapSpatial(tapSpatial)
+            appliedTapSpatial = tapSpatial
+            val tag = speculationTag(neighbors, tapSpatial, t9LeftContext)
+            val started = keySpeculation.begin(keycode, tag)
+            if (!started && tapSpatial != prevTapSpatial) {
+                nativeSetTapSpatial(prevTapSpatial)
+                appliedTapSpatial = prevTapSpatial
+            }
+            started
+        }
+    }
 
     /** Only a tap may use this hint, and it must still verify the candidate in the new menu. */
     internal fun refinedRevision(revision: Long): Long? =
@@ -559,7 +634,8 @@ class RimeEngine {
 
     fun getCurrentSchema(): String {
         if (!nativeHasSession()) return ""
-        return tryLocked("") {
+        // 方案不随先算的字母变：不撤先算的键。
+        return tryLocked("", keepSpeculation = true) {
             nativeGetCurrentSchema() ?: ""
         }
     }
@@ -585,7 +661,18 @@ class RimeEngine {
 
     /** 后台按键队列必须等待引擎锁，不能把短暂繁忙伪装成未处理并直接上屏字母。 */
     @androidx.annotation.WorkerThread
-    fun processQueuedKeyAndGetResult(keycode: Int, mask: Int): RimeProcessResult = locked {
+    fun processQueuedKeyAndGetResult(keycode: Int, mask: Int): RimeProcessResult = locked(keepSpeculation = true) {
+        if (keySpeculation.hasPending) {
+            val ready = if (nativeHasSession()) {
+                keySpeculation.take(keycode, mask, speculationTag(appliedNeighbors, appliedTapSpatial, t9LeftContext))
+            } else {
+                keySpeculation.drop()
+                null
+            }
+            KeySpeculationMeter.outcome.set(if (ready != null) "hit" else "miss")
+            // 取用先算的结果才算这次修改：和照常处理一样先加版本号再读显示用的编码。
+            if (ready != null) return@locked candidateRevision.incrementAndGet().let { withDisplayPreedit(ready) }
+        }
         processKeyAndGetResult(keycode, mask)
     }
 
@@ -599,10 +686,19 @@ class RimeEngine {
     )
 
     /** Called on the serial input executor; properties affect the next native query only. */
-    internal fun setNeighborMap(encoded: String) = locked { nativeSetNeighborMap(encoded) }
+    internal fun setNeighborMap(encoded: String) = locked(keepSpeculation = true) {
+        // 和先算时用的同一张表：属性没变，先算的结果仍然作数；换了表才撤掉。
+        if (encoded != appliedNeighbors) settleSpeculation()
+        nativeSetNeighborMap(encoded)
+        appliedNeighbors = encoded
+    }
 
     /** Called on the serial input executor; stateless per-key tap spatial evidence for the next query. */
-    internal fun setTapSpatial(encoded: String) = locked { nativeSetTapSpatial(encoded) }
+    internal fun setTapSpatial(encoded: String) = locked(keepSpeculation = true) {
+        if (encoded != appliedTapSpatial) settleSpeculation()
+        nativeSetTapSpatial(encoded)
+        appliedTapSpatial = encoded
+    }
 
     /** 直接辅助码表（空数组表示关闭），由引擎通过 cyime_aux_auto 复用。 */
     internal fun setAuxAuto(table: ByteArray) = locked { nativeSetAuxAuto(table) }
@@ -1194,7 +1290,8 @@ class RimeEngine {
     }
 
     fun isAsciiMode(): Boolean {
-        return tryLocked(false) {
+        // 中英状态不随先算的字母变：不撤先算的键。
+        return tryLocked(false, keepSpeculation = true) {
             if (!nativeHasSession() && !createSession()) return@tryLocked false
             nativeIsAsciiMode()
         }
@@ -2033,9 +2130,10 @@ class RimeEngine {
 
     /** 26 键/双拼/14 键起新输入时传入光标前文，供整句词组模型重排参考。 */
     @androidx.annotation.WorkerThread
-    internal fun setLeftContext(leftContext: String?) = locked {
+    internal fun setLeftContext(leftContext: String?) = locked(keepSpeculation = true) {
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked
         if (leftContext != t9LeftContext) {
+            settleSpeculation()
             t9LeftContext = leftContext
             nativeSetT9LeftContext(leftContext)
         }
@@ -2359,9 +2457,9 @@ class RimeEngine {
     }
 
     @androidx.annotation.WorkerThread
-    internal fun readQueuedInput(): String? = locked {
+    internal fun readQueuedInput(): String? = locked(keepSpeculation = true) {
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) null
-        else nativeGetInput().orEmpty()
+        else keySpeculation.pendingBefore ?: nativeGetInput().orEmpty()
     }
 
     @androidx.annotation.WorkerThread

@@ -178,6 +178,17 @@ class TapSpatialBuffer {
         }
 
     /**
+     * 只读预览：在不修改 [rawInput]/[slots] 的前提下，预测按当前引擎输入 [currentInput] 追加 [ch] 后的空间协议串。
+     * 供按下预计算（key speculation）与抬手 `prepareForAppend` 生成逐字节一致的编码串。
+     */
+    fun previewForAppend(currentInput: String, ch: Char, sample: TapKeySample?): String {
+        val nextSlots = alignSlots(currentInput, rawInput, slots)
+        val validSample = sample?.takeIf { it.typedKey == ch.lowercaseChar() }
+        nextSlots.add(validSample)
+        return TapSpatialModel.serialize(currentInput + ch, nextSlots)
+    }
+
+    /**
      * 在 `process_key` 之前调用：基于当前引擎确认过的 [currentInput] 预测追加 [ch] 后的 raw input，
      * 返回应写入 Rime `_cyime_tap_spatial` 的协议串。
      * 若 [currentInput] 与上次记录不一致，先按可验证前缀对齐，避免旧样本错位。
@@ -210,6 +221,21 @@ class TapSpatialBuffer {
      * - 末尾追加 -> 新字节补 null（无样本）；
      * - 其他任何改写（等长替换、中间插入、整串重设）-> 全部置空，只保留长度结构。
      */
+    private fun alignSlots(target: String, baseRaw: String, baseSlots: List<TapKeySample?>): ArrayList<TapKeySample?> {
+        if (target.isEmpty()) return ArrayList()
+        if (target == baseRaw) return ArrayList(baseSlots)
+        return when {
+            baseRaw.startsWith(target) -> ArrayList(baseSlots.subList(0, target.length))
+            target.startsWith(baseRaw) -> ArrayList<TapKeySample?>(target.length).apply {
+                addAll(baseSlots)
+                repeat(target.length - baseRaw.length) { add(null) }
+            }
+            else -> ArrayList<TapKeySample?>(target.length).apply {
+                repeat(target.length) { add(null) }
+            }
+        }
+    }
+
     fun reconcile(actualInput: String): String {
         if (actualInput.isEmpty()) {
             clear()
@@ -218,24 +244,10 @@ class TapSpatialBuffer {
         if (actualInput == rawInput) {
             return serialize()
         }
-        when {
-            rawInput.startsWith(actualInput) -> {
-                rawInput = actualInput
-                while (slots.size > actualInput.length) {
-                    slots.removeAt(slots.lastIndex)
-                }
-            }
-            actualInput.startsWith(rawInput) -> {
-                val added = actualInput.length - rawInput.length
-                rawInput = actualInput
-                repeat(added) { slots.add(null) }
-            }
-            else -> {
-                rawInput = actualInput
-                slots.clear()
-                repeat(actualInput.length) { slots.add(null) }
-            }
-        }
+        val aligned = alignSlots(actualInput, rawInput, slots)
+        rawInput = actualInput
+        slots.clear()
+        slots.addAll(aligned)
         return serialize()
     }
 
@@ -258,6 +270,9 @@ object TapSpatialBridge {
             pending.set(previous)
         }
     }
+
+    /** 只读窥探当前同步调用栈上的按下点样本，不消费（供按下预计算读取）。 */
+    fun peekPendingSample(): TapKeySample? = pending.get()
 
     fun consumePendingSample(): TapKeySample? {
         val sample = pending.get()

@@ -2331,6 +2331,73 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         return service.rimeEngine.spellerAlphabetHas(state.currentSchemaId, upper) || schemeLeadKey(upper)
     }
 
+    /**
+     * 屏幕字母键按下（主线程，[ImeKeyboardCallbacks] 的按下回调）：按下就开始算、抬手才显示。
+     * 正常续打拼音、双拼、合键时先把这个字母排进按键队列送进引擎，抬手确认是点按后直接取先算好的结果。
+     * 前一个键还没出字（两只拇指交叠连打）时先登记回调，等前一键结束且只剩本键按着时再算。
+     * 关掉（量延迟对比用）：adb shell setprop log.tag.CyIMENoSpec DEBUG。
+     */
+    internal fun speculateKeyDown(key: String) {
+        if (android.util.Log.isLoggable("CyIMENoSpec", android.util.Log.DEBUG)) return
+        // 在同步按下调用栈内先捕获空间样本；交叠连打延后回调时该栈已退出。
+        val downSample = com.kingzcheung.xime.keyboard.TapSpatialBridge.peekPendingSample()
+        if (com.kingzcheung.xime.ui.keyboard.KeyPressOrder.whenOlderSettled { speculatePressedKey(key, downSample) }) return
+        speculatePressedKey(key, downSample)
+    }
+
+    private fun speculatePressedKey(key: String, tapSample: com.kingzcheung.xime.keyboard.TapKeySample?) {
+        val state = service.uiState.value
+        val profile = state.inputProfile
+        if (state.isAsciiMode || state.toolPanelInputFocused || state.showQuickSendForm || usesDirectFieldInput ||
+            hasPendingCandidateCommit || submittingGlide || service.lastClearedComposition != null ||
+            englishAutoSpace.isArmed || service.t9PartialSegments.isNotEmpty()) return
+        if (profile.scheme != com.kingzcheung.xime.settings.InputScheme.PINYIN &&
+            profile.scheme != com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN) return
+        val mergedLayout = profile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.MERGED
+        if (!mergedLayout && profile.layout.kind != com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC) return
+        val activeMergedGroups = com.kingzcheung.xime.rime.MergedLetterInput.activeGroupsFor(
+            profile.layout,
+            state.currentSchemaId,
+        )
+        val mergedKey = com.kingzcheung.xime.rime.MergedLetterInput.isGroup(
+            key,
+            activeMergedGroups.isNotEmpty(),
+            activeMergedGroups,
+        )
+        val letter = when {
+            mergedKey -> key[0]
+            key.length == 1 && key[0] in 'a'..'z' -> key[0]
+            else -> return
+        }
+        if (service.keyboardViewModel.shiftMode.value.isShifted) return
+        if (service.keyboardViewModel.keyboardState.value !is KeyboardLayoutState.Chinese) return
+        if (service.compositionEditHost.isInterceptingKeys) return
+        val candidates = service.candidateState.value
+        // 仅在已有拼音编码时先算：首键抬手时需经 IPC 读光标前文，长句续打收益最大；
+        // 翻过页、候选焦点、英文待上屏、Unicode 码、光标在拼音中间时也不先算，避免撤回对不上当时的状态。
+        if (candidates.inputText.isEmpty() || candidates.pendingEnglishText.isNotEmpty() ||
+            candidates.hasPrevPage || candidates.candidateFocus != null ||
+            candidates.inputText.firstOrNull() == 'U' || service.hasInlinePinyinCaretInside()) return
+        val admission = service.inputReadiness.ticket() ?: return
+        val schemaId = state.currentSchemaId
+        val geometry = letterNeighbors
+        val neighbors = if (geometry.first == schemaId) geometry.second else ""
+        val tapSpatialEligible = neighbors.isNotEmpty() && !mergedKey
+        val targetSnapshot = service.captureEditorTargetSnapshot()
+        commandOwner(admission, targetSnapshot).runInline {
+            service.inputCommands.submit(InputCommandOwner.requireOwner().context(), kind = "key_spec") spec@{
+                InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
+                if (!service.inputReadiness.accepts(admission) || hasPendingCandidateCommit ||
+                    service.uiState.value.currentSchemaId != schemaId) return@spec
+                val code = if (mergedKey) service.rimeEngine.mergedLetterKeyCode(letter) else letter.code
+                val tapSpatialFor: ((String) -> String)? = if (tapSpatialEligible) {
+                    { currentInput -> tapSpatialBuffer.previewForAppend(currentInput, letter, tapSample) }
+                } else null
+                service.rimeEngine.speculateKey(code, schemaId, neighbors, tapSpatialFor)
+            }
+        }
+    }
+
     internal fun handleKeyPress(key: String, isShifted: Boolean, hardwarePageDirection: Int = 0,
         languageSwitchMode: com.kingzcheung.xime.settings.LanguageSwitchMode? = null,
         hardwareEvent: KeyEvent? = null, mergedKey: Boolean = false,

@@ -114,6 +114,13 @@ class TapSpatialModelTest {
         assertNull(buf.slotAt(0))
         assertNull(buf.slotAt(1))
 
+        // 只读 previewForAppend 与 prepareForAppend 逐字节一致，且不改动缓冲状态
+        buf.prepareForAppend("", 'w', rightW)
+        val preview = buf.previewForAppend("w", 'w', centerW)
+        assertEquals("w", buf.currentRawInput())
+        assertNull(buf.slotAt(1))
+        assertEquals(preview, buf.prepareForAppend("w", 'w', centerW))
+
         // 空串清空
         buf.prepareForAppend("", 'w', rightW)
         assertEquals("", buf.reconcile(""))
@@ -124,10 +131,13 @@ class TapSpatialModelTest {
         val sample1 = TapKeySample('w', mapOf('e' to 4, 'a' to 99))
         val sample2 = TapKeySample('i', mapOf('u' to 10, 'o' to 95))
 
+        assertNull(TapSpatialBridge.peekPendingSample())
         assertNull(TapSpatialBridge.consumePendingSample())
         TapSpatialBridge.withPendingSample(sample1) {
+            assertEquals(sample1, TapSpatialBridge.peekPendingSample())
             assertEquals(sample1, TapSpatialBridge.consumePendingSample())
             // 同一同步栈二次消费返回 null（至多交付一次）
+            assertNull(TapSpatialBridge.peekPendingSample())
             assertNull(TapSpatialBridge.consumePendingSample())
         }
         assertNull(TapSpatialBridge.consumePendingSample())

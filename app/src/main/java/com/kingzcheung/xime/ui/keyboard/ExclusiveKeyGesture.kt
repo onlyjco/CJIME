@@ -76,6 +76,7 @@ internal data class KeyGestureActions(
     val slideCancel: () -> Unit = {},
     /** 按下（down）瞬间对原始按下点取样，返回不可变空间样本；仅真实确认点按本键时经 [onTapWithSample] 交付一次。 */
     val onDownSample: ((Offset) -> Any?)? = null,
+    val onPressWithSample: ((Any?) -> Unit)? = null,
     val onTapWithSample: ((Any?) -> Unit)? = null,
 )
 
@@ -145,7 +146,7 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         val swipeThreshold = actions.verticalThresholdDp.dp.toPx()
         val horizontalThreshold = actions.horizontalThresholdDp.dp.toPx()
         down.consume()
-        actions.onPress()
+        actions.onPressWithSample?.invoke(downSample) ?: actions.onPress()
         actions.onPreview(SwipeState(isPressed = true, pressedText = actions.text))
         var longPressed = false
         var released = false
