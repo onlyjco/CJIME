@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -54,12 +55,44 @@ import kotlin.math.roundToInt
 /** 布局、方案两行卡片的横向位置。 */
 internal class ChoiceRowScroll(val list: LazyListState)
 
+/**
+ * 纯函数：判断选中卡片是否需要横向滚动（避免全都在视口内时点第 2 张卡片仍跳动左对齐）。
+ * 返回：
+ * - `null`：已完整可见或视口未测量，不滚动；
+ * - 正数：向右滚 `delta` 像素使其右边缘刚对齐视口；
+ * - `Int.MIN_VALUE`：需 `scrollToItem(selectedIndex)`。
+ */
+internal fun choiceRowScrollPlan(
+    selectedIndex: Int,
+    viewportStart: Int,
+    viewportEnd: Int,
+    visibleItemOffset: Int?,
+    visibleItemSize: Int?,
+): Int? {
+    if (selectedIndex < 0 || viewportEnd <= viewportStart) return null
+    if (visibleItemOffset != null && visibleItemSize != null) {
+        if (visibleItemOffset >= viewportStart && visibleItemOffset + visibleItemSize <= viewportEnd) return null
+        if (visibleItemOffset < viewportStart) return Int.MIN_VALUE
+        return visibleItemOffset + visibleItemSize - viewportEnd
+    }
+    return Int.MIN_VALUE
+}
+
 @Composable
 internal fun rememberChoiceRowScroll(selectedIndex: Int, items: Any?): ChoiceRowScroll {
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex.coerceAtLeast(0))
+    // 只有选中项靠后（>= 3）时才从该位置起步，避免 2~3 张一屏放得下却把第 0 张顶出左边界。
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = if (selectedIndex >= 3) selectedIndex else 0)
     val scroll = remember(list) { ChoiceRowScroll(list) }
     LaunchedEffect(selectedIndex, items) {
-        if (selectedIndex >= 0) list.scrollToItem(selectedIndex)
+        if (selectedIndex < 0) return@LaunchedEffect
+        val info = list.layoutInfo
+        if (info.visibleItemsInfo.isEmpty()) return@LaunchedEffect
+        val target = info.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
+        when (val plan = choiceRowScrollPlan(selectedIndex, info.viewportStartOffset, info.viewportEndOffset, target?.offset, target?.size)) {
+            null -> Unit
+            Int.MIN_VALUE -> list.scrollToItem(selectedIndex)
+            else -> list.scrollBy(plan.toFloat())
+        }
     }
     return scroll
 }
@@ -261,7 +294,6 @@ internal fun ChoiceCornerBadge(
     contentColor: Color,
     accentColor: Color,
     modifier: Modifier = Modifier,
-    circleCheck: Boolean = true,
 ) {
     when (badge) {
         ChoiceCardBadge.NONE -> Unit

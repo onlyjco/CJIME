@@ -125,12 +125,15 @@ internal fun InputProfileSelectors(
             containerColor = containerColor,
             contentColor = contentColor,
             accentColor = accentColor,
-            unavailableIds = switches.filterValues { it != null && !it.keepsScheme && !it.fromMemory }.keys,
+            // 设置页已经用「未启用」卡片明确区分启停，已启用的布局不再因为不含当前方案而变灰。
+            unavailableIds = if (inlineEnabled) emptySet()
+            else switches.filterValues { it != null && !it.keepsScheme && !it.fromMemory }.keys,
             disabledIds = disabledLayoutIds,
             editMode = layoutEditMode,
             onToggleEditMode = if (inlineEnabled) ({
-                layoutEditMode = !layoutEditMode
-                if (!layoutEditMode && allDisabledLayouts.isEmpty()) layoutsDisabledExpanded = false
+                val next = !layoutEditMode
+                layoutEditMode = next
+                if (!next) layoutsDisabledExpanded = false
             }) else null,
             removableIds = removableLayoutIds,
             onRemove = if (inlineEnabled && onDisableSchema != null) ({ id ->
@@ -176,8 +179,9 @@ internal fun InputProfileSelectors(
             disabledIds = disabledSchemeIds,
             editMode = schemeEditMode,
             onToggleEditMode = if (inlineEnabled) ({
-                schemeEditMode = !schemeEditMode
-                if (!schemeEditMode && allDisabledSchemes.isEmpty()) schemesDisabledExpanded = false
+                val next = !schemeEditMode
+                schemeEditMode = next
+                if (!next) schemesDisabledExpanded = false
             }) else null,
             removableIds = removableSchemeIds,
             onRemove = if (inlineEnabled && onDisableSchema != null) ({ id ->
@@ -371,20 +375,56 @@ private fun SchemeTextCard(label: String, preview: String, chosen: Boolean, tag:
         shape = RoundedCornerShape(14.dp),
         border = borderStroke,
         color = fill) {
-        Box(Modifier.then(if (liquid) Modifier.liquidGlassEdge(14.dp) else Modifier)
+        val interactive = Modifier.then(if (liquid) Modifier.liquidGlassEdge(14.dp) else Modifier)
             .then(if (width != null) Modifier.width(width) else Modifier)
-            .then(if (height != null) Modifier.height(height) else Modifier.heightIn(min = 48.dp)).testTag(tag)
+            .then(if (height != null) Modifier.height(height) else Modifier.heightIn(min = 62.dp))
+            .testTag(tag)
             .then(if (isAction || disabled || editMode) Modifier.clickable(role = Role.Button, onClick = onClick)
                 else Modifier.selectable(chosen, role = Role.RadioButton, onClick = onClick))
-            .padding(horizontal = 10.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-            val endPad = if (badge == ChoiceCardBadge.IN_USE) 28.dp else if (badge == ChoiceCardBadge.ADD || badge == ChoiceCardBadge.REMOVE) 16.dp else 6.dp
-            Column(Modifier.padding(start = 6.dp, end = endPad), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (isAction) Icon(actionIcon, null, Modifier.size(16.dp), tint = contentColor.copy(alpha = .75f))
-                else Text(preview, style = MaterialTheme.typography.labelSmall, color = contentColor.copy(alpha = .75f),
-                    textAlign = TextAlign.Center, maxLines = 1)
-                Text(label, style = MaterialTheme.typography.bodyMedium, color = contentColor, textAlign = TextAlign.Center, maxLines = 1)
+        if (height == null && !isAction) {
+            // 设置页：角标独占顶行右侧槽位，预览编码与方案名严格居中在其下方，物理上避免任何重叠。
+            Column(
+                modifier = interactive.padding(horizontal = 10.dp, vertical = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(18.dp),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    ChoiceCornerBadge(badge, containerColor, contentColor, accentColor)
+                }
+                Text(
+                    preview,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor.copy(alpha = .75f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
+                Text(
+                    label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = contentColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
             }
-            ChoiceCornerBadge(badge, containerColor, contentColor, accentColor, Modifier.align(Alignment.TopEnd))
+        } else {
+            Box(
+                modifier = interactive.padding(horizontal = 10.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val sidePad = if (!isAction && badge != ChoiceCardBadge.NONE) 14.dp else 6.dp
+                Column(Modifier.padding(horizontal = sidePad), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (isAction) Icon(actionIcon, null, Modifier.size(16.dp), tint = contentColor.copy(alpha = .75f))
+                    else Text(preview, style = MaterialTheme.typography.labelSmall, color = contentColor.copy(alpha = .75f),
+                        textAlign = TextAlign.Center, maxLines = 1)
+                    Text(label, style = MaterialTheme.typography.bodyMedium, color = contentColor, textAlign = TextAlign.Center, maxLines = 1)
+                }
+                if (!isAction) {
+                    ChoiceCornerBadge(badge, containerColor, contentColor, accentColor, Modifier.align(Alignment.TopEnd))
+                }
+            }
         }
     }
 }
