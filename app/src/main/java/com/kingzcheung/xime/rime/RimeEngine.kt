@@ -865,10 +865,12 @@ class RimeEngine {
     /** For destructive routing: null means busy/unavailable, never an empty composition. */
     internal fun compositionActiveForDeletion(): Boolean? {
         if (!isInitialized) return null
-        return tryLocked<Boolean?>(null) {
+        // 只读探测：不撤回挂着的预计算，对外仍按按下前的编码判断是否在组词。
+        return tryLocked<Boolean?>(null, keepSpeculation = true) {
             if (nativeIsMaintaining()) null
             else if (!nativeHasSession()) false
-            else !nativeGetInput().isNullOrEmpty() || !nativeT9GetRemainingDigits().isNullOrEmpty()
+            else (keySpeculation.pendingBefore ?: nativeGetInput().orEmpty()).isNotEmpty() ||
+                !nativeT9GetRemainingDigits().isNullOrEmpty()
         }
     }
 
