@@ -55,6 +55,7 @@ engine:
   # 希腊字母按拼音编码认，注音的大千键码对不上，不接。
   filters:
     - cyime_datetime
+    - simplifier@cyime_emoji_all
     - simplifier@emoji
     - simplifier@cyime_symbols
     - simplifier@zh_tw
@@ -179,6 +180,11 @@ zhuyin_simplified:
 emoji:
   option_name: emoji
   opencc_config: emoji.json
+  inherit_comment: false
+
+cyime_emoji_all:
+  option_name: cyime_emoji_all
+  opencc_config: cyime_emoji_all.json
   inherit_comment: false
 
 cyime_symbols:

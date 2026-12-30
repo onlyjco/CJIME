@@ -59,6 +59,7 @@ private val SETTING_SWITCHES = setOf("traditionalization", "emoji")
 internal val CANDIDATE_OPTION_PREF_KEYS: Set<String> = setOf(
     com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY,
     com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CANDIDATE_EMOJI_KEY,
+    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CANDIDATE_ALL_EMOJI_KEY,
     com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DATETIME_CANDIDATES_KEY,
     com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.SYMBOL_NAMES_KEY,
     com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.GREEK_LETTERS_KEY,
@@ -1121,7 +1122,9 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 add("zhuyin_simplified" to !traditional) // 注音也跟「繁体输出」：关时转简体。
             }
             add("_cyime_datetime_off" to !prefs.getBoolean(KeyboardInputPreferences.DATETIME_CANDIDATES_KEY, true))
-            add("emoji" to prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, false))
+            val showEmoji = prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, false)
+            add("emoji" to showEmoji)
+            add("cyime_emoji_all" to (showEmoji && prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_ALL_EMOJI_KEY, false)))
             add("cyime_symbol_names" to prefs.getBoolean(KeyboardInputPreferences.SYMBOL_NAMES_KEY, true))
             add("cyime_greek_letters" to prefs.getBoolean(KeyboardInputPreferences.GREEK_LETTERS_KEY, false))
             val cylmAlternative = prefs.getBoolean(KeyboardInputPreferences.CYLM_LONG_ALTERNATIVE_KEY, false)

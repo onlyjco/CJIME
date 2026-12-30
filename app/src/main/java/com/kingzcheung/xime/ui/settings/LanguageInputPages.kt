@@ -171,6 +171,11 @@ private fun ChineseOutputSection() {
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.EMOJI)
         CandidateExtraLegend("candidate-emoji-legend", "kaixin", listOf("开心"), "😄", input.candidateEmoji)
         HorizontalDivider()
+        SettingsToggleItem(Icons.TwoTone.EmojiEmotions, "候选显示全部表情",
+            "包含非常用及更多表情（如 🦌、🕴）；关闭时只出常用表情",
+            checked = input.candidateAllEmoji, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(candidateAllEmoji = it) } },
+            lockMessage = if (input.candidateEmoji) null else "要先打开「候选里显示表情」")
+        HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.Functions, "打符号名出符号",
             "打符号的名字时多给一个符号，如 加号 +、摄氏度 ℃、平方 ²、约等于 ≈",
             checked = input.symbolNames, onCheckedChange = { com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.update(context) { copy(symbolNames = it) } },

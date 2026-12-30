@@ -57,6 +57,24 @@ class CandidateEmojiSchemaTest {
         assertTrue(rows.getValue("开心").contains("😄") && rows.getValue("点赞").contains("👍"))
         assertTrue(rows.getValue("捂脸").isNotEmpty())
         assertTrue(File(root, "emoji.txt").readLines().any { it.startsWith("悬浮\t") })
+        val allConfig = File(root, "cyime_emoji_all.json").readText()
+        assertTrue(allConfig.contains("\"file\": \"emoji.txt\"") && !allConfig.contains("others.txt"))
+        val ice = File("build/generated/chinese-assets/rime_ice")
+        for (name in listOf("rime_ice", "double_pinyin_flypy")) {
+            val text = File(ice, "$name.schema.yaml").readText().replace("\r\n", "\n")
+            val allIdx = text.indexOf("    - simplifier@cyime_emoji_all\n")
+            val commonIdx = text.indexOf("    - simplifier@emoji")
+            assertTrue(name, allIdx >= 0 && allIdx < commonIdx)
+            assertTrue(name, text.contains("\ncyime_emoji_all:\n  option_name: cyime_emoji_all\n  opencc_config: cyime_emoji_all.json\n"))
+        }
+        for (name in listOf("t9_pinyin", "pinyin_14jian", "double_pinyin_flypy_14jian", "cyime_zhuyin",
+            "wubi86", "wubi86_pinyin", "wubi86_trad", "wubi86_trad_pinyin", "wubi98")) {
+            val text = File(chinese, "$name.schema.yaml").readText().replace("\r\n", "\n")
+            val allIdx = text.indexOf("    - simplifier@cyime_emoji_all\n")
+            val commonIdx = text.indexOf("    - simplifier@emoji\n")
+            assertTrue(name, allIdx >= 0 && allIdx < commonIdx)
+            assertTrue(name, text.contains("\ncyime_emoji_all:\n  option_name: cyime_emoji_all\n  opencc_config: cyime_emoji_all.json\n"))
+        }
         // 中文常用方框汉字（6 个精简白名单）放行进入候选表情表，不污染「有/无/月/指/得」。
         assertTrue(rows.getValue("可").contains("🉑") && rows.getValue("可以").contains("🉑"))
         assertTrue(rows.getValue("禁止").contains("🈲"))

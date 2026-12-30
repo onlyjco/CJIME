@@ -234,6 +234,7 @@ class CandidateOptionsCacheTest {
         val expectedKeys = setOf(
             KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY,
             KeyboardInputPreferences.CANDIDATE_EMOJI_KEY,
+            KeyboardInputPreferences.CANDIDATE_ALL_EMOJI_KEY,
             KeyboardInputPreferences.DATETIME_CANDIDATES_KEY,
             KeyboardInputPreferences.SYMBOL_NAMES_KEY,
             KeyboardInputPreferences.GREEK_LETTERS_KEY,

@@ -285,6 +285,7 @@ data class DoublePinyinScheme(
             |    - t9_filter
             |    - lua_filter@*cyime_en_memory
             |    - cyime_datetime
+            |    - simplifier@cyime_emoji_all
             |    - simplifier@emoji
             |    - simplifier@cyime_symbols
             |    - lua_filter@*cyime_greek_letters
@@ -348,6 +349,11 @@ data class DoublePinyinScheme(
             |emoji:
             |  option_name: emoji
             |  opencc_config: emoji.json
+            |  inherit_comment: false
+            |
+            |cyime_emoji_all:
+            |  option_name: cyime_emoji_all
+            |  opencc_config: cyime_emoji_all.json
             |  inherit_comment: false
             |
             |cyime_symbols:

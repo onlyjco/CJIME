@@ -154,6 +154,14 @@ val prepareChineseDictionaries by tasks.registering {
               "conversion_chain": [ { "dict": { "type": "text", "file": "cyime_emoji.txt" } } ]
             }
         """.trimIndent() + "\n")
+        // 「候选显示全部表情」开着时（默认关，Rime 选项 cyime_emoji_all）读全量 emoji.txt（与表情面板搜索共用，零额外体积）。
+        File(root, "opencc/cyime_emoji_all.json").writeText("""
+            {
+              "name": "Chinese to Emoji (CyIME: all emoji)",
+              "segmentation": { "type": "mmseg", "dict": { "type": "text", "file": "emoji.txt" } },
+              "conversion_chain": [ { "dict": { "type": "text", "file": "emoji.txt" } } ]
+            }
+        """.trimIndent() + "\n")
         val emojiTable = File(root, "opencc/emoji.txt")
         fun isEmoji(value: String) = value.codePoints().anyMatch {
             it >= 0x1F000 || it in 0x2190..0x2BFF || it == 0xFE0F || it == 0x3030 || it == 0x303D || it == 0x3297 || it == 0x3299
@@ -865,6 +873,12 @@ val prepareChineseDictionaries by tasks.registering {
         fun withDatetimeHints(schema: String) = schema.replace("\n    - simplifier@traditionalize",
             "\n    - cyime_datetime\n    - simplifier@traditionalize")
             .also { check(it.split("\n    - cyime_datetime\n").size == 2) { "Upstream traditionalize filter changed" } }
+        // 候选显示全部表情 (default off, Rime option cyime_emoji_all): placed right before simplifier@emoji so common
+        // emoji stay first when both are enabled, while uncommon emoji from emoji.txt still appear.
+        fun withAllEmoji(schema: String) = schema.replace("\n    - simplifier@emoji",
+            "\n    - simplifier@cyime_emoji_all\n    - simplifier@emoji")
+            .also { check(it.split("\n    - simplifier@cyime_emoji_all\n").size == 2) { "Upstream emoji filter changed" } } +
+            "\ncyime_emoji_all:\n  option_name: cyime_emoji_all\n  opencc_config: cyime_emoji_all.json\n  inherit_comment: false\n"
         // 打符号名出符号 (default off, Rime option cyime_symbol_names): 加号 is followed by +, 问号 by ？ and ?.
         // Table assets/rime_chinese/opencc/cyime_symbols.json, shared with the nine-key and 14-key schemas; after
         // the emoji filter so the symbols come right after the word, before traditionalize like datetime.
@@ -994,7 +1008,7 @@ val prepareChineseDictionaries by tasks.registering {
                 // A mixed word's syllable (B站 = Bzhan, cyime_mixed above) is typed in lowercase.
                 "    - abbrev/^(.*[A-Z].*)\$/\\L\$1/\n")
             .also { check(it.split(vuRule).size == 2) { "Upstream v/u spelling rules changed" } }
-            .let { withUserPhraseForms(withGreekLetters(withSymbolNames(withDatetimeHints(it)))) } +
+            .let { withAllEmoji(withUserPhraseForms(withGreekLetters(withSymbolNames(withDatetimeHints(it))))) } +
             "\ncyime:\n  candidate_policy: true\n" +
             // 26-key ranking by the nine-key word n-gram model (docs/development/pinyin26-word-model-20261018.md):
             // same decoder and model file; initials are not penalized (a letter names its initial, unlike a
@@ -1302,7 +1316,7 @@ val prepareChineseDictionaries by tasks.registering {
             }
             .flatMap { if (it.contains("- lua_filter@*autocap_filter")) sequenceOf(it, "    - lua_filter@*cyime_acronym_filter", "    - lua_filter@*cyime_en_memory") else sequenceOf(it) }
             .joinToString("\n")
-            .let { withUserPhraseForms(withGreekLetters(withSymbolNames(withDatetimeHints(it)))) }
+            .let { withAllEmoji(withUserPhraseForms(withGreekLetters(withSymbolNames(withDatetimeHints(it))))) }
             // 生僻字 also for double pinyin (GitHub #72, same default-off switch): the Lua translator maps the two keys
             // through this scheme's preedit_format; DoublePinyinScheme copies both lines into every generated scheme.
             .let { schema ->

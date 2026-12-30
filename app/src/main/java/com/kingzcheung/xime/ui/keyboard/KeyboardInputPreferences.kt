@@ -251,6 +251,8 @@ data class KeyboardInputPreferences(
     val addressFieldsEnglish: Boolean = true,
     /** 中文候选在词后面多出对应表情（开心 😄），默认关；Rime 选项 emoji，表情表 opencc/emoji.json（雾凇）。 */
     val candidateEmoji: Boolean = false,
+    /** 候选显示全部表情（默认关）：关闭时只出常用表情（cyime_emoji.txt）；开启后复用全量 emoji.txt（零额外体积）。 */
+    val candidateAllEmoji: Boolean = false,
     /** 打符号名出符号（加号 +、摄氏度 ℃、度 °、平方 ²、西塔 θ），默认开（B 站 11-18：用户以为这些打不出来）；
      *  Rime 选项 cyime_symbol_names，符号表 assets/rime_chinese/opencc/cyime_symbols.txt。只在候选整词等于符号名时追加，不挪原词。 */
     val symbolNames: Boolean = true,
@@ -515,6 +517,8 @@ data class KeyboardInputPreferences(
         const val SYMBOL_SWIPE_DP_KEY = "symbol_swipe_dp"
         /** 候选里显示表情开关；同繁体输出，输入法按键前读它（ImeKeyRouter）。 */
         const val CANDIDATE_EMOJI_KEY = "candidate_emoji"
+        /** 候选显示全部表情开关；需同时开启 [CANDIDATE_EMOJI_KEY]，写 Rime 选项 cyime_emoji_all。 */
+        const val CANDIDATE_ALL_EMOJI_KEY = "candidate_all_emoji"
         /** 打符号名出符号开关；同表情，输入法按键前读它（ImeKeyRouter），写 Rime 选项 cyime_symbol_names。
          *  默认由关改开（11-18）只改读不到时的默认：存过的值（包括 save() 顺手写下的旧默认 false）一律照旧，不把关掉的翻回开。 */
         const val SYMBOL_NAMES_KEY = "symbol_name_candidates"
@@ -596,7 +600,7 @@ data class KeyboardInputPreferences(
                 com.kingzcheung.xime.settings.LetterSwipeBindings.ENGLISH,
                 com.kingzcheung.xime.settings.LetterSwipeBindings.T9,
                 SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, SettingsPreferences.KEY_ZHUYIN_STAGGERED_LAYOUT, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, CHINESE_GLIDE_KEY, "personal_chinese_glide_learning", DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
-                "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, CHINESE_ENGLISH_CANDIDATES_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", EMOJI_SIZE_SCALE_KEY, CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
+                "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, CHINESE_ENGLISH_CANDIDATES_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, CANDIDATE_ALL_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", EMOJI_SIZE_SCALE_KEY, CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
                 JAPANESE_KANJI_KEY, KOREAN_HANJA_KEY, CANTONESE_CHARACTERS_KEY,
                 "fourteen_letter_swipe", "fourteen_letter_swipe_dp", SYMBOL_SWIPE_DP_KEY, "reverse_symbol_swipe", CLEAR_ALL_WHILE_COMPOSING_KEY, CLEAR_BEFORE_CURSOR_ONLY_KEY, SWIPE_DISTANCE_DELETE_KEY, com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, REVERSE_DELETE_SWIPE_KEY, DELETE_SWIPE_TOP_KEY, DELETE_SWIPE_BOTTOM_KEY, ENTER_SWIPE_TOP_KEY, ENTER_SWIPE_BOTTOM_KEY, CLEAR_SWIPE_PERCENT_KEY, "shift_syllable_split", SHIFT_TAP_LOCKS_KEY, "flick_direction_disc_v2",
                 "glide_typing_v2", "letter_long_press_menu", LETTER_LONG_PRESS_MENU_V2_KEY, LETTER_LONG_PRESS_DEFAULT_KEY, LETTER_LONG_PRESS_HIDE_VOWEL_ACCENTS_KEY, "t9_flick_letters", "t9_glide_typing", "language_key_hold_seconds", "language_key_hold_seconds_v2", LANGUAGE_KEY_IME_PICKER_KEY, LANGUAGE_KEY_ON_LEFT_KEY, SYMBOL_KEY_CTRL_ENABLED_KEY, NUMBER_KEY_CTRL_ENABLED_KEY, "symbol_key_hold_seconds", com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY, com.kingzcheung.xime.keyboard.CtrlShortcuts.T9_OVERRIDES_PREF_KEY, "t9_candidate_drag_percent", T9_MERGE_ZERO_ENTER_KEY, NINE_GRID_EXTEND_SIDE_RAIL_WHEN_SYMBOL_HIDDEN_KEY, STROKE_MERGE_ZERO_ENTER_KEY,
@@ -718,6 +722,7 @@ data class KeyboardInputPreferences(
             ifChanged(before.emailSuffixes, after.emailSuffixes) { editor.putBoolean(EMAIL_SUFFIXES_KEY, it) }
             ifChanged(before.addressFieldsEnglish, after.addressFieldsEnglish) { editor.putBoolean(ADDRESS_FIELDS_ENGLISH_KEY, it) }
             ifChanged(before.candidateEmoji, after.candidateEmoji) { editor.putBoolean(CANDIDATE_EMOJI_KEY, it) }
+            ifChanged(before.candidateAllEmoji, after.candidateAllEmoji) { editor.putBoolean(CANDIDATE_ALL_EMOJI_KEY, it) }
             ifChanged(before.symbolNames, after.symbolNames) { editor.putBoolean(SYMBOL_NAMES_KEY, it) }
             ifChanged(before.greekLetters, after.greekLetters) { editor.putBoolean(GREEK_LETTERS_KEY, it) }
             ifChanged(before.cylmLongAlternative, after.cylmLongAlternative) { editor.putBoolean(CYLM_LONG_ALTERNATIVE_KEY, it) }
@@ -969,6 +974,7 @@ data class KeyboardInputPreferences(
                 emailSuffixes = prefs.getBoolean(EMAIL_SUFFIXES_KEY, true),
                 addressFieldsEnglish = prefs.getBoolean(ADDRESS_FIELDS_ENGLISH_KEY, true),
                 candidateEmoji = prefs.getBoolean(CANDIDATE_EMOJI_KEY, false),
+                candidateAllEmoji = prefs.getBoolean(CANDIDATE_ALL_EMOJI_KEY, false),
                 symbolNames = prefs.getBoolean(SYMBOL_NAMES_KEY, true),
                 greekLetters = prefs.getBoolean(GREEK_LETTERS_KEY, false),
                 cylmLongAlternative = prefs.getBoolean(CYLM_LONG_ALTERNATIVE_KEY, false),
