@@ -37,34 +37,50 @@ internal fun InputProfileSelectors(
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     onManage: (() -> Unit)? = null,
+    onSwitchLayout: ((SchemaInfo, String) -> Unit)? = null,
     onSelect: (SchemaInfo) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val profile = selected.profile
-    val schemes = InputProfileSelection.schemeEntries(entries, selected)
+    val schemes = InputProfileSelection.schemesForLayout(entries, profile.language, profile.layout.id)
+    val otherLabels = InputProfileSelection.otherLayoutSchemeLabels(entries, profile.language, profile.layout.id)
     val layouts = InputProfileSelection.languageLayouts(entries, selected)
-    val switches = layouts.associate { it.id to InputProfileSelection.switchLayout(entries, selected, it.id) }
+    val rememberedByLayout = remember(context, selected.schemaId, layouts) {
+        InputModes.layoutProfiles(context, profile.language, layouts.map { it.id })
+    }
+    val switches = layouts.associate {
+        it.id to InputProfileSelection.switchLayout(entries, selected, it.id, entries, rememberedByLayout)
+    }
     Column(modifier.fillMaxWidth().testTag("profile-settings-selectors")) {
         LayoutPreviewChoices(layouts, profile.language, profile.layout.id, "layout-choice:${profile.language.id}",
             containerColor = containerColor, contentColor = contentColor, accentColor = accentColor,
-            unavailableIds = switches.filterValues { it?.keepsScheme == false }.keys) { id ->
-            // 与键盘里的选择面板一致：没有当前方案的布局标灰，点了换成它有的方案并提示。
+            unavailableIds = switches.filterValues { it != null && !it.keepsScheme && !it.fromMemory }.keys) { id ->
+            // 与键盘里的选择面板一致：优先恢复该布局上次显式选过的方案；无记忆时尽量保持当前方案，既无记忆也无当前方案才回退并提示。
             switches[id]?.let { switch ->
-                if (!switch.keepsScheme) layouts.firstOrNull { it.id == id }?.let { layout ->
+                if (!switch.keepsScheme && !switch.fromMemory) layouts.firstOrNull { it.id == id }?.let { layout ->
                     com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, InputProfileSelection.switchHint(layout, selected, switch.entry),
                         android.widget.Toast.LENGTH_LONG).show()
                 }
                 LetterLayouts.selectFor(context, switch.entry, id)
-                onSelect(switch.entry)
+                if (onSwitchLayout != null) onSwitchLayout(switch.entry, id) else onSelect(switch.entry)
             }
         }
-        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = contentColor.copy(alpha = .15f))
+        HorizontalDivider(Modifier.padding(vertical = 6.dp), color = contentColor.copy(alpha = .15f))
         ProfileChoiceRow("方案", "scheme-choice:${profile.language.id}",
             schemes.map { it.schemaId to it.schemeLabel }, selected.schemaId,
             previews = schemes.associate { it.schemaId to InputProfiles.schemePreview(it.profile) },
             containerColor = containerColor, contentColor = contentColor, accentColor = accentColor,
             onManage = onManage) { id ->
             schemes.firstOrNull { it.schemaId == id }?.let(onSelect)
+        }
+        if (otherLabels.isNotEmpty()) {
+            val preview = otherLabels.take(4).joinToString("、") + if (otherLabels.size > 4) "等" else ""
+            Text(
+                "其他布局还含：$preview（先切上方布局即可选择）",
+                style = MaterialTheme.typography.bodySmall,
+                color = contentColor.copy(alpha = 0.7f),
+                modifier = Modifier.padding(top = 6.dp).testTag("scheme-other-layouts-hint:${profile.language.id}"),
+            )
         }
     }
 }

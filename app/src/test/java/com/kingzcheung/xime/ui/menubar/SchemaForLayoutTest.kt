@@ -73,6 +73,29 @@ class SchemaForLayoutTest {
         assertTrue("t9" in layouts && "qwerty_14" in layouts && InputLayout.QWERTY.id in layouts)
     }
 
+    @Test fun schemesForLayoutFiltersOutOtherLayoutOnlySchemesAndRestoresMemory() {
+        val list = entries + extra
+        val t9Schemes = InputProfileSelection.schemesForLayout(list, InputLanguage.CHINESE, InputLayout.T9.id)
+        assertEquals(listOf("t9_pinyin"), t9Schemes.map { it.schemaId })
+        val otherLabels = InputProfileSelection.otherLayoutSchemeLabels(list, InputLanguage.CHINESE, InputLayout.T9.id)
+        assertTrue(otherLabels.toString(), "wubi86" in otherLabels && "拼音" !in otherLabels && "rime_ice" !in otherLabels)
+
+        // 26键五笔 ↔ 九键拼音：各自记住后切换不标灰、不丢失五笔。
+        val memory = mapOf(InputLayout.QWERTY.id to "wubi86", InputLayout.T9.id to "t9_pinyin")
+        val toT9 = InputProfileSelection.switchLayout(list, entry("wubi86"), InputLayout.T9.id, list, memory)!!
+        assertEquals("t9_pinyin", toT9.entry.schemaId)
+        assertFalse(toT9.keepsScheme)
+        assertTrue(toT9.fromMemory)
+        val backTo26 = InputProfileSelection.switchLayout(list, entry("t9_pinyin"), InputLayout.QWERTY.id, list, memory)!!
+        assertEquals("wubi86", backTo26.entry.schemaId)
+        assertFalse(backTo26.keepsScheme)
+        assertTrue(backTo26.fromMemory)
+        // 没有记忆的新布局仍优先跟随当前方案变体。
+        val to14 = InputProfileSelection.switchLayout(list, entry("double_pinyin_flypy"), InputLayout.MERGED14.id, list, memory)!!
+        assertEquals("double_pinyin_flypy_14jian", to14.entry.schemaId)
+        assertTrue(to14.keepsScheme)
+    }
+
     /** English stays on its own entry when a Chinese letter layout is tapped. */
     @Test fun letterLayoutKeepsEnglishEntry() {
         val all = entries + listOf("pinyin_cyletix10", "pinyin_colemak").map { SchemaInfo(it, it, "", "", "") } +

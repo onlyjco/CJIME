@@ -32,6 +32,36 @@ object InputProfileSelection {
             }
         }.distinctBy { it.schemaId }
 
+    /** 当前布局下实际可用的方案条目（不再混入其他布局独有的方案）。 */
+    fun schemesForLayout(
+        entries: List<SchemaInfo>,
+        language: InputLanguage,
+        layoutId: String,
+        all: List<SchemaInfo> = entries,
+    ): List<SchemaInfo> = entries.filter {
+        it.profile.mode == InputMode.KEYBOARD &&
+            it.profile.language == language &&
+            offers(it, layoutId, all)
+    }.distinctBy { it.schemaId }
+
+    /** 其他布局独有、当前布局不可用的方案名（去重并剔除当前布局已有的同名方案，用于提示用户先切换布局再选）。 */
+    fun otherLayoutSchemeLabels(
+        entries: List<SchemaInfo>,
+        language: InputLanguage,
+        layoutId: String,
+        all: List<SchemaInfo> = entries,
+    ): List<String> {
+        val currentEntries = schemesForLayout(entries, language, layoutId, all)
+        val currentIds = currentEntries.mapTo(HashSet()) { it.schemaId }
+        val currentLabels = currentEntries.mapTo(HashSet()) { it.schemeLabel }
+        return entries.filter {
+            it.profile.mode == InputMode.KEYBOARD &&
+                it.profile.language == language &&
+                it.schemaId !in currentIds &&
+                it.schemeLabel !in currentLabels
+        }.map { it.schemeLabel }.distinct()
+    }
+
     fun layouts(entries: List<SchemaInfo>, current: SchemaInfo): List<InputLayout> = entries
         .filter { it.profile.language == current.profile.language && it.profile.scheme == current.profile.scheme &&
             it.profile.mode == InputMode.KEYBOARD }
@@ -75,14 +105,29 @@ object InputProfileSelection {
         a.profile.language == InputLanguage.JAPANESE && b.profile.language == InputLanguage.JAPANESE &&
             a.profile.scheme in JAPANESE_KANA_SCHEMES && b.profile.scheme in JAPANESE_KANA_SCHEMES
 
-    /** 换到某布局后用的条目；[keepsScheme] 为假表示这个布局没有当前方案，只能换成它有的方案。 */
-    data class LayoutSwitch(val entry: SchemaInfo, val keepsScheme: Boolean)
+    /** 换到某布局后用的条目；[keepsScheme] 为假且 [fromMemory] 为假表示既无记忆也无当前方案，只能换成它有的方案。 */
+    data class LayoutSwitch(val entry: SchemaInfo, val keepsScheme: Boolean, val fromMemory: Boolean = false)
 
-    /** 点布局即切换：优先保持当前方案（含变体），没有时取同类编码，再没有取排在最前的方案。 */
-    fun switchLayout(entries: List<SchemaInfo>, current: SchemaInfo, layoutId: String,
-        all: List<SchemaInfo> = entries): LayoutSwitch? {
-        val offering = entries.filter { it.profile.mode == InputMode.KEYBOARD &&
-            it.profile.language == current.profile.language && offers(it, layoutId, all) }
+    /** 点布局即切换：优先恢复该布局上次显式选择的方案，其次保持当前方案（含变体），再没有取同类编码或排在最前的方案。 */
+    fun switchLayout(
+        entries: List<SchemaInfo>,
+        current: SchemaInfo,
+        layoutId: String,
+        all: List<SchemaInfo> = entries,
+        rememberedByLayout: Map<String, String> = emptyMap(),
+    ): LayoutSwitch? {
+        val offering = entries.filter {
+            it.profile.mode == InputMode.KEYBOARD &&
+                it.profile.language == current.profile.language &&
+                offers(it, layoutId, all)
+        }
+        val rememberedId = rememberedByLayout[layoutId]
+        if (rememberedId != null) {
+            offering.firstOrNull { it.schemaId == rememberedId }?.let {
+                val kept = it.schemaId == current.schemaId || sameScheme(it, current) || japaneseKanaPair(it, current)
+                return LayoutSwitch(it, keepsScheme = kept, fromMemory = !kept)
+            }
+        }
         (offering.firstOrNull { it.schemaId == current.schemaId }
             ?: offering.firstOrNull { sameScheme(it, current) }
             ?: offering.firstOrNull { japaneseKanaPair(it, current) })

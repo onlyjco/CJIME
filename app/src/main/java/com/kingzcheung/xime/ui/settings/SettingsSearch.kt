@@ -200,7 +200,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         page("WebDAV 同步与备份", backup, SettingsRoutes.WebDav, "WebDAV 坚果云 网盘 云端 云备份 云同步 上传备份 定时备份 自动备份 剪贴板同步 Nextcloud 群晖"),
         page("关于 CJ输入法", system, SettingsRoutes.About, "CJIME 版本 开发者 联系 许可 检查更新 最新版本 源代码 更新内容", anchor = "关于"),
         // 输入 › 语言与方案
-        SettingsSearchEntry("语言键切换方式", languages, "languages", "语言键 切换语言 中英切换 循环切换 指定语言 英文 地球键 点按语言键"),
+        SettingsSearchEntry("语言键切换方式", gestures, gesturePage, "语言键 切换语言 中英切换 循环切换 指定语言 英文 地球键 点按语言键", anchor = "语言键切换方式", section = "删除、回车、Shift 与语言键"),
         SettingsSearchEntry("全拼长句备选", chinesePath, chinese, "长句 备选 整句 候选 模型 cylm 全拼", section = "中文输出"),
         SettingsSearchEntry("繁体输出", chinesePath, chinese, "繁体 繁體 正体 简繁 简繁切换 简体 台湾 转换 注音简体 注音繁体 注音转简体 大千 ㄅㄆㄇ"),
         SettingsSearchEntry("生僻字", chinesePath, chinese, "生僻字 罕用字 缺字 打不出 大字表 扩展字 字库 冷僻字"),
@@ -224,7 +224,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("交错排列注音键盘", chinesePath, chinese, "注音 大千 交错 直列 10列 11列 排列 布局 Gboard ㄅㄆㄇ ㄦ", section = "注音"),
         page("中文输入", languages, chinese, "中文 拼音 繁体 生僻字 日文汉字 韩文汉字 粤语字 时间日期 表情 符号名 希腊字母 纠错 模糊音 候选"),
         page("英文输入", languages, english, "英文 英语 网址 邮箱 自动空格 空格 邮箱后缀"),
-        SettingsSearchEntry("导入方案", languages, "languages", "导入 导入方案 rime 方案文件 压缩包 zip yaml 外部方案 第三方方案 自定义方案 万象 雾凇 白霜 怎么导入 导入在哪"),
+        SettingsSearchEntry("导入方案", languages, "languages", "导入 导入方案 rime 方案文件 压缩包 zip yaml 外部方案 第三方方案 自定义方案 万象 雾凇 白霜 怎么导入 导入在哪", anchor = "导入方案"),
         page("已安装的方案", languages, SettingsRoutes.Schema, "下载 导入 启停 方案 部署 输入资源 排序 方案资源 启用14键 中文14键"),
         SettingsSearchEntry("Rime 配置文件", languages, SettingsRoutes.Schema, "rime 配置文件 yaml 高级 编辑 查看 源码 custom", anchor = "Rime 配置文件"),
         SettingsSearchEntry("外部方案配置", languages, SettingsRoutes.Schema, "外部方案 导入方案 配置 万象 雾凇 白霜 直接辅助 间接辅助 方案自带开关 键盘联动 方案语言", anchor = "已安装的方案"),

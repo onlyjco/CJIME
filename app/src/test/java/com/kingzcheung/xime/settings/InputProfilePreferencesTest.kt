@@ -36,4 +36,28 @@ class InputProfilePreferencesTest {
             selectedProfiles = InputModes.selectedProfiles(context))
         assertEquals("double_pinyin_flypy", currentLanguageMenu.first { it.language == InputLanguage.CHINESE }.schemaId)
     }
+
+    @Test fun `per-layout memory stores explicit selections and ignores passive layout fallback`() {
+        val context = mock<Context>()
+        val prefs = mock<SharedPreferences>()
+        val editor = mock<SharedPreferences.Editor>()
+        val values = mutableMapOf<String, String>()
+        whenever(context.getSharedPreferences(any(), any())).thenReturn(prefs)
+        whenever(prefs.getString(any(), anyOrNull())).thenAnswer { values[it.getArgument<String>(0)] ?: it.getArgument<String?>(1) }
+        whenever(prefs.edit()).thenReturn(editor)
+        whenever(editor.putString(any(), anyOrNull())).thenAnswer {
+            val value = it.getArgument<String?>(1)
+            if (value != null) values[it.getArgument(0)] = value
+            editor
+        }
+        InputModes.selectProfile(context, SchemaInfo("wubi86", "五笔", "", "", ""))
+        InputModes.selectProfile(context, SchemaInfo("t9_pinyin", "九键", "", "", ""), rememberLayout = false)
+        val map = InputModes.layoutProfiles(context, InputLanguage.CHINESE, listOf(InputLayout.QWERTY.id, InputLayout.T9.id))
+        assertEquals(mapOf(InputLayout.QWERTY.id to "wubi86"), map)
+        InputModes.selectProfile(context, SchemaInfo("t9_pinyin", "九键", "", "", ""), rememberLayout = true)
+        assertEquals(
+            mapOf(InputLayout.QWERTY.id to "wubi86", InputLayout.T9.id to "t9_pinyin"),
+            InputModes.layoutProfiles(context, InputLanguage.CHINESE, listOf(InputLayout.QWERTY.id, InputLayout.T9.id)),
+        )
+    }
 }

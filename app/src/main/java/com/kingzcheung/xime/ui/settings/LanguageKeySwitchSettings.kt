@@ -30,6 +30,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
+internal fun LanguageKeySwitchHost() {
+    val context = LocalContext.current
+    var reloadTick by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { reloadTick++ }
+    val state by produceState(Triple(emptyList<SchemaInfo>(), emptyList<InputLanguage>(), ""), context, reloadTick) {
+        value = withContext(Dispatchers.IO) {
+            val enabled = com.kingzcheung.xime.settings.SchemaManager.keyboardMenuSchemas(context)
+            val ordered = com.kingzcheung.xime.settings.InputModes.languageOrder(context)
+            val current = com.kingzcheung.xime.settings.SettingsPreferences.getCurrentSchema(context)
+            Triple(enabled, ordered, current)
+        }
+    }
+    LanguageKeySwitchSettings(state.first, state.second, state.third)
+}
+
+@Composable
 internal fun LanguageKeySwitchSettings(
     schemas: List<SchemaInfo>,
     languageOrder: List<InputLanguage>,

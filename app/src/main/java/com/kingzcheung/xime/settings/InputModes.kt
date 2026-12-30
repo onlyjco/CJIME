@@ -154,13 +154,39 @@ object InputModes {
         }
     }
 
-    /** Explicit product choice; passive session persistence must not overwrite this selection. */
-    fun selectProfile(context: Context, entry: SchemaInfo) = selectProfile(context, entry.schemaId, entry.profile.language)
+    private fun layoutProfileKey(language: InputLanguage, layoutId: String): String =
+        "selected_layout_profile_${language.id}_$layoutId"
 
-    fun selectProfile(context: Context, schemaId: String, language: InputLanguage = languageOf(schemaId)) {
+    fun layoutProfiles(context: Context, language: InputLanguage, layoutIds: Collection<String>): Map<String, String> {
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        return layoutIds.mapNotNull { id ->
+            prefs.getString(layoutProfileKey(language, id), null)?.let { id to it }
+        }.toMap()
+    }
+
+    /** Explicit product choice; passive session persistence must not overwrite this selection. */
+    fun selectProfile(
+        context: Context,
+        entry: SchemaInfo,
+        rememberLayout: Boolean = true,
+        layoutId: String = entry.profile.layout.id,
+    ) = selectProfile(context, entry.schemaId, entry.profile.language, rememberLayout = rememberLayout, layoutId = layoutId)
+
+    fun selectProfile(
+        context: Context,
+        schemaId: String,
+        language: InputLanguage = languageOf(schemaId),
+        rememberLayout: Boolean = true,
+        layoutId: String? = null,
+    ) {
         OrientationLayouts.record(context, language, schemaId, rememberedModes(context)[language])
-        SettingsPreferences.getPrefsPublic(context).edit()
-            .putString("selected_input_profile_${language.id}", schemaId).apply()
+        val editor = SettingsPreferences.getPrefsPublic(context).edit()
+            .putString("selected_input_profile_${language.id}", schemaId)
+        if (rememberLayout) {
+            val targetLayout = layoutId ?: InputProfiles.describe(schemaId).layout.id
+            editor.putString(layoutProfileKey(language, targetLayout), schemaId)
+        }
+        editor.apply()
     }
 
     fun rememberMode(context: Context, schemaId: String, language: InputLanguage = languageOf(schemaId)) {

@@ -60,10 +60,15 @@ fun SchemaListView(
         } else {
             val menu = LayoutMenuPreferences.observe(current.profile.language)
             val layouts = menu.shown(menu.ordered(InputProfileSelection.layoutRow(entries, all)))
-            val switches = layouts.associate { it.id to InputProfileSelection.switchLayout(entries, current, it.id, all) }
+            val rememberedByLayout = remember(context, currentSchemaId, layouts) {
+                InputModes.layoutProfiles(context, current.profile.language, layouts.map { it.id })
+            }
+            val switches = layouts.associate {
+                it.id to InputProfileSelection.switchLayout(entries, current, it.id, all, rememberedByLayout)
+            }
             LayoutPreviewChoices(layouts, current.profile.language, layoutId,
                 "profile-layout-list", itemTagPrefix = "panel-layout:",
-                unavailableIds = switches.filterValues { it?.keepsScheme == false }.keys,
+                unavailableIds = switches.filterValues { it != null && !it.keepsScheme && !it.fromMemory }.keys,
                 rowHeight = layoutHeight,
                 onManage = {
                     context.startActivity(Intent(context, com.kingzcheung.xime.CustomLayoutActivity::class.java)
@@ -72,11 +77,9 @@ fun SchemaListView(
                 },
                 containerColor = keyBgColor, contentColor = keyTextColor, accentColor = accentColor) { id ->
                 layoutId = id
-                // This is an explicit combination choice, not a layout rebind: one tap switches,
-                // keeping the current scheme when the layout offers it (拼音 26 → 拼音 14).
-                // 布局没有当前方案（小鹤双拼 → 九键）时照样切换，但要说出换成了什么方案。
+                // 优先恢复该布局上次显式选过的方案；无记忆时尽量保持当前方案，既无记忆也无当前方案才回退并提示。
                 switches[id]?.let { switch ->
-                    if (!switch.keepsScheme) layouts.firstOrNull { it.id == id }?.let { layout ->
+                    if (!switch.keepsScheme && !switch.fromMemory) layouts.firstOrNull { it.id == id }?.let { layout ->
                         android.widget.Toast.makeText(context, InputProfileSelection.switchHint(layout, current, switch.entry),
                             android.widget.Toast.LENGTH_LONG).show()
                     }
@@ -96,7 +99,10 @@ fun SchemaListView(
                     // 只会把旧页面拉到前面、收不到 onNewIntent，看起来就是点了没反应；和齿轮、长按菜单走同一个入口。
                     context.startActivity(com.kingzcheung.xime.service.settingsActivityIntent(context,
                         com.kingzcheung.xime.ui.settings.SettingsRoutes.Schema))
-                }, onSelect = onSelectSchema)
+                }, onSelect = { id ->
+                    InputModes.selectProfile(context, id, current.profile.language, layoutId = layoutId)
+                    onSelectSchema(id)
+                })
         }
     }
     }

@@ -1733,6 +1733,7 @@ private fun KeyboardFunctionTabBody(
                 ) {
                     KeyboardInputPreferences.update(context) { copy(languageKeyImePicker = it) }
                 }
+                LanguageKeySwitchHost()
                 StudioSliderRow(
                     title = "长按语言键触发时长",
                     valueLabel = "${"%.2f".format(inputSettings.languageMenuHoldSeconds)} 秒",
