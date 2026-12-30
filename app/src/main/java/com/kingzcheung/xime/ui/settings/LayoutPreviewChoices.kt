@@ -243,14 +243,10 @@ internal fun ChoiceSectionHeader(
     accentColor: Color,
     disabledCount: Int = 0,
 ) {
-    val label = when {
-        editMode -> "完成"
-        disabledCount > 0 -> "管理（${disabledCount}项未启用）"
-        else -> "管理"
-    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             title,
@@ -258,18 +254,30 @@ internal fun ChoiceSectionHeader(
             color = contentColor.copy(alpha = 0.85f),
             modifier = Modifier.weight(1f),
         )
+        if (!editMode && disabledCount > 0) {
+            Text(
+                "${disabledCount}项未启用",
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor.copy(alpha = 0.56f),
+                maxLines = 1,
+            )
+        }
         Surface(
             onClick = onToggleEditMode,
             shape = RoundedCornerShape(999.dp),
-            color = if (editMode) accentColor.copy(alpha = 0.14f) else Color.Transparent,
+            color = if (editMode) accentColor.copy(alpha = 0.16f) else contentColor.copy(alpha = 0.08f),
+            border = BorderStroke(
+                1.dp,
+                if (editMode) accentColor.copy(alpha = 0.45f) else contentColor.copy(alpha = 0.18f),
+            ),
             modifier = Modifier.testTag(editTag),
         ) {
             Text(
-                label,
+                if (editMode) "完成" else "管理",
                 style = MaterialTheme.typography.labelMedium,
-                color = if (editMode) accentColor else contentColor.copy(alpha = 0.72f),
+                color = if (editMode) accentColor else contentColor.copy(alpha = 0.88f),
                 maxLines = 1,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
     }
