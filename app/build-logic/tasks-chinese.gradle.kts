@@ -171,8 +171,8 @@ val prepareChineseDictionaries by tasks.registering {
         check(droppedSymbols in 1..100) { "Upstream emoji table changed: $droppedSymbols non-emoji values" }
         // 候选里只出常用表情：按 Unicode 公开的表情使用频率（data/emoji_frequency_unicode.tsv）统一定门槛，
         // 只留第 0–10 档（中位数以上）；肤色、性别、男女职业合并到同一表情上。
-        // 频率表偏全球/欧美语料，额外精简放行中文聊天常用的 6 个方框汉字与常见动物「🦌」（不放宽全局档位，也不纳入「有/无/月/指/得」以免污染高频单字）。
-        val zhCommonKeep = setOf("🉑", "🈲", "🈴", "🈳", "🈵", "㊙", "🦌")
+        // 频率表偏全球/欧美语料，额外精简放行中文聊天常用的 6 个方框汉字（不放宽全局档位，也不纳入「有/无/月/指/得」以免污染高频单字）。
+        val zhSquareKeep = setOf("🉑", "🈲", "🈴", "🈳", "🈵", "㊙")
         fun isFlagEmoji(plain: String): Boolean {
             val cps = plain.codePoints().toArray()
             if (cps.size == 2 && cps[0] in 0x1F1E6..0x1F1FF && cps[1] in 0x1F1E6..0x1F1FF) return true
@@ -208,7 +208,7 @@ val prepareChineseDictionaries by tasks.registering {
                 val plain = plainEmoji(emoji)
                 val tier = usage(emoji)
                 // 国旗/子地区旗全量放行（零单字污染）；旧频率表未收录的新版表情（tier == null）默认放行，避免误杀 🧧🧋🥰🥹 等高频新表情。
-                plain in zhCommonKeep || isFlagEmoji(plain) || tier == null || tier <= 10
+                plain in zhSquareKeep || isFlagEmoji(plain) || tier == null || tier <= 10
             }
             if (common.isEmpty()) null else line.substring(0, tab + 1) + (values.take(1) + common).joinToString(" ")
         }.also { commonRows = it.size }.joinToString("\n", postfix = "\n"))
