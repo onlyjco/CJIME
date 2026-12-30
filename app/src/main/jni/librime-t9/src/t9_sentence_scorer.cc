@@ -1,6 +1,7 @@
 #ifndef T9_ALGO_ONLY_BUILD
 #include "t9_sentence_scorer.h"
 #include "t9_ngram_model.h"
+#include "t9_rerank_model.h"
 #include <rime/resource.h>
 #include <rime/service.h>
 #include <onnxruntime_cxx_api.h>
@@ -74,8 +75,11 @@ int DebounceMs() {
   return configured;
 }
 
-// One shared CPU ORT session across sync (letter-layout pause) and async (T9 pause) paths.
+// One shared CPU model across sync (letter-layout pause) and async (T9 pause) paths.
+// The rerank model uses cyime::T9RerankModel (8-bit, KV prefix cache, ARM SDOT/SMMLA / x86 AVX2);
+// ONNX Runtime remains the fallback for unsupported files or x86 CPUs without AVX2.
 struct SentenceScorer {
+  std::unique_ptr<cyime::T9RerankModel> own;
   Ort::Env environment{ORT_LOGGING_LEVEL_ERROR, "CyIME-T9"};
   Ort::Session session{nullptr};
   Ort::MemoryInfo memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
@@ -83,6 +87,15 @@ struct SentenceScorer {
   std::unordered_map<std::string, double> scores;
   bool kv = false;
   int64_t past_layers = 6, past_heads = 6, past_head_dim = 64;
+
+  static bool UseOwn() {
+#if defined(CYIME_T9_WORK_COUNTERS)
+    static const bool runtime = std::getenv("CYIME_RERANK_ONNXRUNTIME") != nullptr;
+    return !runtime;
+#else
+    return true;
+#endif
+  }
 
   explicit SentenceScorer(const path& model, const path& vocab) {
     std::ifstream input(vocab);
@@ -97,6 +110,15 @@ struct SentenceScorer {
     if (kv ? (id != 8000 || vocabulary.size() != 8000 || vocabulary.at("<s>") != 1 ||
               vocabulary.at("<unk>") != 3) : (id != 21128 || vocabulary.at("[MASK]") != 103))
       throw std::runtime_error("invalid T9 sentence vocabulary");
+    if (kv && UseOwn()) {
+      try {
+        own = cyime::T9RerankModel::Load(model);
+      } catch (const std::exception& error) {
+        LOG(ERROR) << "T9 rerank model not read, ONNX Runtime does it: " << error.what();
+      }
+    }
+    if (own && own->vocabulary() == vocabulary.size() && own->places() >= 126) return;
+    own.reset();
     Ort::SessionOptions options;
     const int threads = kv ? 2 : 1;
     options.SetIntraOpNumThreads(threads);
@@ -118,9 +140,31 @@ struct SentenceScorer {
     }
   }
 
+  std::vector<int32_t> Tokens(const std::string& text) const {
+    std::vector<int32_t> tokens;
+    for (auto p = text.begin(); p != text.end();) {
+      const auto begin = p;
+      utf8::next(p, text.end());
+      const auto it = vocabulary.find(std::string(begin, p));
+      tokens.push_back(it == vocabulary.end() ? 3 : static_cast<int32_t>(it->second));
+    }
+    return tokens;
+  }
+
   // Tree-Attention deduplicated KV scoring over optional Han context + N-best candidates.
   // Shared context and shared candidate prefixes execute once; no branch attends to sibling branches.
   std::vector<double> ScoreKv(const std::string& left_context, const std::vector<std::string>& texts) {
+    if (own) {
+      const auto context = Tokens(ExtractTrailingHanContext(left_context));
+      std::vector<std::vector<int32_t>> token_texts;
+      token_texts.reserve(texts.size());
+      for (const auto& text : texts) {
+        auto t = Tokens(text);
+        if (t.size() < 4 || t.size() > 36 || context.size() + t.size() >= 126) t.clear();
+        token_texts.push_back(std::move(t));
+      }
+      return own->Score(context, token_texts);
+    }
     std::vector<int64_t> ids, positions, targets;
     std::vector<int32_t> parents;
     std::map<std::pair<int32_t, int64_t>, int32_t> children;
@@ -543,8 +587,14 @@ void T9ReleaseSentenceScorer() {
 void T9SetGrammarStatus(bool loaded) { grammar_loaded = loaded; }
 bool T9SentenceScorerReady() { return (scorer && scorer->Loaded()) || SharedScorer().instance != nullptr; }
 std::string T9ScoringStatus() {
-  return std::string("grammar=") + (grammar_loaded ? "ready" : "unavailable") +
+  std::string status = std::string("grammar=") + (grammar_loaded ? "ready" : "unavailable") +
       ";sentence=" + (scorer ? scorer->Status() : (SharedScorer().instance ? "ready" : "not_requested"));
+  auto& holder = SharedScorer();
+  std::unique_lock<std::mutex> lock(holder.infer_mutex, std::try_to_lock);
+  if (lock.owns_lock() && holder.instance && holder.instance->kv) {
+    status += holder.instance->own ? ";rerank=own" : ";rerank=onnx";
+  }
+  return status;
 }
 }  // namespace rime
 #endif
