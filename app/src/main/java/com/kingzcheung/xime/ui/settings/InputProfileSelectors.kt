@@ -16,11 +16,14 @@ import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextAlign
@@ -38,23 +41,48 @@ internal fun InputProfileSelectors(
     accentColor: Color = MaterialTheme.colorScheme.primary,
     onManage: (() -> Unit)? = null,
     onSwitchLayout: ((SchemaInfo, String) -> Unit)? = null,
+    disabledEntries: List<SchemaInfo> = emptyList(),
+    onEnableDisabled: ((SchemaInfo) -> Unit)? = null,
     onSelect: (SchemaInfo) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val profile = selected.profile
-    val schemes = InputProfileSelection.schemesForLayout(entries, profile.language, profile.layout.id)
+    val combinedEntries = if (disabledEntries.isEmpty()) entries else (entries + disabledEntries).distinctBy { it.schemaId }
+    val enabledSchemes = InputProfileSelection.schemesForLayout(entries, profile.language, profile.layout.id)
+    val enabledSchemeIds = enabledSchemes.mapTo(HashSet()) { it.schemaId }
+    val disabledSchemes = if (onEnableDisabled != null && disabledEntries.isNotEmpty()) {
+        InputProfileSelection.schemesForLayout(disabledEntries, profile.language, profile.layout.id, combinedEntries)
+            .filter { it.schemaId !in enabledSchemeIds }
+    } else emptyList()
+    val schemes = enabledSchemes + disabledSchemes
+    val disabledSchemeIds = disabledSchemes.mapTo(HashSet()) { it.schemaId }
     val otherLabels = InputProfileSelection.otherLayoutSchemeLabels(entries, profile.language, profile.layout.id)
-    val layouts = InputProfileSelection.languageLayouts(entries, selected)
-    val rememberedByLayout = remember(context, selected.schemaId, layouts) {
-        InputModes.layoutProfiles(context, profile.language, layouts.map { it.id })
+    val enabledLayouts = InputProfileSelection.languageLayouts(entries, selected)
+    val enabledLayoutIds = enabledLayouts.mapTo(HashSet()) { it.id }
+    val disabledLayoutGroup = if (onEnableDisabled != null && disabledEntries.isNotEmpty()) {
+        disabledEntries.filter { it.profile.language == profile.language && it.profile.mode == InputMode.KEYBOARD }
+    } else emptyList()
+    val extraDisabledLayouts = if (disabledLayoutGroup.isNotEmpty()) {
+        InputProfileSelection.layoutRow(disabledLayoutGroup, combinedEntries).filter { it.id !in enabledLayoutIds }
+    } else emptyList()
+    val layouts = enabledLayouts + extraDisabledLayouts
+    val disabledLayoutIds = extraDisabledLayouts.mapTo(HashSet()) { it.id }
+    val rememberedByLayout = remember(context, selected.schemaId, enabledLayouts) {
+        InputModes.layoutProfiles(context, profile.language, enabledLayouts.map { it.id })
     }
-    val switches = layouts.associate {
+    val switches = enabledLayouts.associate {
         it.id to InputProfileSelection.switchLayout(entries, selected, it.id, entries, rememberedByLayout)
     }
     Column(modifier.fillMaxWidth().testTag("profile-settings-selectors")) {
         LayoutPreviewChoices(layouts, profile.language, profile.layout.id, "layout-choice:${profile.language.id}",
             containerColor = containerColor, contentColor = contentColor, accentColor = accentColor,
-            unavailableIds = switches.filterValues { it != null && !it.keepsScheme && !it.fromMemory }.keys) { id ->
+            unavailableIds = switches.filterValues { it != null && !it.keepsScheme && !it.fromMemory }.keys,
+            disabledIds = disabledLayoutIds) { id ->
+            if (id in disabledLayoutIds) {
+                disabledLayoutGroup.firstOrNull { InputProfileSelection.offers(it, id, combinedEntries) }
+                    ?.let { onEnableDisabled?.invoke(it) }
+                return@LayoutPreviewChoices
+            }
             // 与键盘里的选择面板一致：优先恢复该布局上次显式选过的方案；无记忆时尽量保持当前方案，既无记忆也无当前方案才回退并提示。
             switches[id]?.let { switch ->
                 if (!switch.keepsScheme && !switch.fromMemory) layouts.firstOrNull { it.id == id }?.let { layout ->
@@ -68,9 +96,16 @@ internal fun InputProfileSelectors(
         HorizontalDivider(Modifier.padding(vertical = 6.dp), color = contentColor.copy(alpha = .15f))
         ProfileChoiceRow("方案", "scheme-choice:${profile.language.id}",
             schemes.map { it.schemaId to it.schemeLabel }, selected.schemaId,
-            previews = schemes.associate { it.schemaId to InputProfiles.schemePreview(it.profile) },
+            previews = schemes.associate {
+                it.schemaId to if (it.schemaId in disabledSchemeIds) "未启用" else InputProfiles.schemePreview(it.profile)
+            },
             containerColor = containerColor, contentColor = contentColor, accentColor = accentColor,
+            disabledIds = disabledSchemeIds,
             onManage = onManage) { id ->
+            if (id in disabledSchemeIds) {
+                disabledSchemes.firstOrNull { it.schemaId == id }?.let { onEnableDisabled?.invoke(it) }
+                return@ProfileChoiceRow
+            }
             schemes.firstOrNull { it.schemaId == id }?.let(onSelect)
         }
         if (otherLabels.isNotEmpty()) {
@@ -102,6 +137,7 @@ internal fun ProfileChoiceRow(
     containerColor: Color, contentColor: Color, accentColor: Color,
     previews: Map<String, String> = emptyMap(), onManage: (() -> Unit)? = null,
     rowHeight: Dp? = null,
+    disabledIds: Set<String> = emptySet(),
     onSelect: (String) -> Unit,
 ) {
     val scroll = rememberChoiceRowScroll(choices.indexOfFirst { it.first == selectedId }, choices)
@@ -122,7 +158,8 @@ internal fun ProfileChoiceRow(
             horizontalArrangement = Arrangement.spacedBy(ChoiceRowSpacing)) {
             items(choices, key = { it.first }) { (id, label) ->
                 SchemeTextCard(label, previews[id].orEmpty(), id == selectedId, "$itemTagPrefix$id",
-                    containerColor, contentColor, accentColor, width = cardWidth, height = rowHeight, onClick = { onSelect(id) })
+                    containerColor, contentColor, accentColor, disabled = id in disabledIds,
+                    width = cardWidth, height = rowHeight, onClick = { onSelect(id) })
             }
             if (onManage != null) item(key = "scheme-management") {
                 SchemeTextCard("方案管理", "", false, "profile-scheme-management",
@@ -137,17 +174,20 @@ internal fun ProfileChoiceRow(
 @Composable
 private fun SchemeTextCard(label: String, preview: String, chosen: Boolean, tag: String,
     containerColor: Color, contentColor: Color, accentColor: Color, isAction: Boolean = false,
+    disabled: Boolean = false,
     width: Dp? = null, height: Dp? = null, onClick: () -> Unit) {
     // 键盘里的选择面板开着液态玻璃：没选中的卡片把灰描边换成按键同款细亮边；选中的强调色描边不变。
     val liquid = !chosen && com.kingzcheung.xime.ui.theme.LiquidGlass.surfacesOn()
-    Surface(shape = RoundedCornerShape(14.dp),
+    Surface(
+        modifier = if (disabled) Modifier.alpha(.58f).semantics { stateDescription = "未启用，点按启用" } else Modifier,
+        shape = RoundedCornerShape(14.dp),
         border = if (liquid) null else
             BorderStroke(if (chosen) 1.5.dp else 1.dp, if (chosen) accentColor else contentColor.copy(alpha = idleBorderAlpha(containerColor))),
         color = if (chosen) chosenFill(containerColor, accentColor) else containerColor) {
         Box(Modifier.then(if (liquid) Modifier.liquidGlassEdge(14.dp) else Modifier)
             .then(if (width != null) Modifier.width(width) else Modifier)
             .then(if (height != null) Modifier.height(height) else Modifier.heightIn(min = 48.dp)).testTag(tag)
-            .then(if (isAction) Modifier.clickable(role = Role.Button, onClick = onClick)
+            .then(if (isAction || disabled) Modifier.clickable(role = Role.Button, onClick = onClick)
                 else Modifier.selectable(chosen, role = Role.RadioButton, onClick = onClick))
             .padding(horizontal = 10.dp, vertical = 3.dp), contentAlignment = Alignment.Center) {
             Column(Modifier.padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {

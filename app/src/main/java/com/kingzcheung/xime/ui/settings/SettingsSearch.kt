@@ -224,7 +224,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("交错排列注音键盘", chinesePath, chinese, "注音 大千 交错 直列 10列 11列 排列 布局 Gboard ㄅㄆㄇ ㄦ", section = "注音"),
         page("中文输入", languages, chinese, "中文 拼音 繁体 生僻字 日文汉字 韩文汉字 粤语字 时间日期 表情 符号名 希腊字母 纠错 模糊音 候选"),
         page("英文输入", languages, english, "英文 英语 网址 邮箱 自动空格 空格 邮箱后缀"),
-        SettingsSearchEntry("导入方案", languages, "languages", "导入 导入方案 rime 方案文件 压缩包 zip yaml 外部方案 第三方方案 自定义方案 万象 雾凇 白霜 怎么导入 导入在哪", anchor = "导入方案"),
+        SettingsSearchEntry("导入方案", "$languages › 已安装的方案", SettingsRoutes.SchemaImport, "导入 导入方案 rime 方案文件 压缩包 zip yaml 外部方案 第三方方案 自定义方案 万象 雾凇 白霜 怎么导入 导入在哪", anchor = "已安装的方案"),
         page("已安装的方案", languages, SettingsRoutes.Schema, "下载 导入 启停 方案 部署 输入资源 排序 方案资源 启用14键 中文14键"),
         SettingsSearchEntry("Rime 配置文件", languages, SettingsRoutes.Schema, "rime 配置文件 yaml 高级 编辑 查看 源码 custom", anchor = "Rime 配置文件"),
         SettingsSearchEntry("外部方案配置", languages, SettingsRoutes.Schema, "外部方案 导入方案 配置 万象 雾凇 白霜 直接辅助 间接辅助 方案自带开关 键盘联动 方案语言", anchor = "已安装的方案"),

@@ -74,6 +74,8 @@ internal fun LayoutPreviewChoices(
     onManage: (() -> Unit)? = null,
     /** 没有当前方案的布局：标灰，仍可点（点了换方案，由调用方提示）。 */
     unavailableIds: Set<String> = emptySet(),
+    /** 已安装但未启用的布局：半透明展示并标「未启用」，点按由调用方引导启用。 */
+    disabledIds: Set<String> = emptySet(),
     onSelect: (String) -> Unit,
 ) {
     val revision by KeysConfigHelper.configVersion.collectAsState()
@@ -116,7 +118,8 @@ internal fun LayoutPreviewChoices(
                     val widthOf = custom?.let { l -> { key: String -> l.widthOf(key) } }
                     PreviewChoiceCard(layout.displayName, chosen, width, previewHeight,
                         containerColor, contentColor, accentColor, "$itemTagPrefix${layout.id}", { onSelect(layout.id) },
-                        unavailable = layout.id in unavailableIds) {
+                        unavailable = layout.id in unavailableIds,
+                        disabled = layout.id in disabledIds) {
                                 if (rows.isEmpty()) Icon(Icons.Outlined.Keyboard, "${layout.displayName}布局", tint = contentColor)
                                 else MiniatureKeyboard(rows, layout.kind in setOf(LayoutKind.ALPHABETIC, LayoutKind.MERGED, LayoutKind.ZHUYIN),
                                     contentColor, Modifier.testTag("layout-preview:${layout.id}"), fillKeys = !containerColor.isNearBlack(),
@@ -140,18 +143,38 @@ internal fun LayoutPreviewChoices(
 internal fun PreviewChoiceCard(label: String, chosen: Boolean, width: Dp, previewHeight: Dp,
     containerColor: Color, contentColor: Color, accentColor: Color, tag: String,
     onSelect: () -> Unit, isAction: Boolean = false, unavailable: Boolean = false,
+    disabled: Boolean = false,
     preview: @Composable BoxScope.() -> Unit) {
     // 同方案卡片：键盘里开着液态玻璃时，没选中的卡片用细亮边代替灰描边。
     val liquid = !chosen && com.kingzcheung.xime.ui.theme.LiquidGlass.surfacesOn()
-    Surface(modifier = if (unavailable) Modifier.alpha(.4f).semantics { stateDescription = "没有当前方案" } else Modifier,
+    val cardModifier = when {
+        disabled -> Modifier.alpha(.58f).semantics { stateDescription = "未启用，点按启用" }
+        unavailable -> Modifier.alpha(.4f).semantics { stateDescription = "没有当前方案" }
+        else -> Modifier
+    }
+    Surface(modifier = cardModifier,
         shape = RoundedCornerShape(14.dp), color = containerColor,
         border = if (liquid) null else BorderStroke(if (chosen) 1.5.dp else 1.dp,
             if (chosen) accentColor else contentColor.copy(alpha = idleBorderAlpha(containerColor)))) {
-        Column(Modifier.then(if (liquid) Modifier.liquidGlassEdge(14.dp) else Modifier).width(width).testTag(tag).then(if (isAction) Modifier.clickable(role = Role.Button, onClick = onSelect)
+        Column(Modifier.then(if (liquid) Modifier.liquidGlassEdge(14.dp) else Modifier).width(width).testTag(tag).then(if (isAction || disabled) Modifier.clickable(role = Role.Button, onClick = onSelect)
             else Modifier.selectable(chosen, role = Role.RadioButton, onClick = onSelect))) {
             Box(Modifier.fillMaxWidth().height(previewHeight).padding(4.dp), contentAlignment = Alignment.Center) {
                 preview()
                 if (chosen) Icon(Icons.Default.CheckCircle, "已选中", Modifier.align(Alignment.TopEnd).size(14.dp), tint = accentColor)
+                if (disabled && !chosen) Surface(
+                    modifier = Modifier.align(Alignment.TopEnd),
+                    shape = RoundedCornerShape(6.dp),
+                    color = containerColor.copy(alpha = 0.92f),
+                    border = BorderStroke(0.5.dp, contentColor.copy(alpha = 0.25f)),
+                ) {
+                    Text(
+                        "未启用",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
             }
             HorizontalDivider(Modifier.testTag("$tag:divider"), color = contentColor.copy(alpha = .22f))
             Row(Modifier.fillMaxWidth()

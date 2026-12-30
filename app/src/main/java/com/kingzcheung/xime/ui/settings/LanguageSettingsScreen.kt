@@ -15,7 +15,6 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.twotone.Abc
-import androidx.compose.material.icons.twotone.Download
 import androidx.compose.material.icons.twotone.Inventory
 import androidx.compose.material.icons.twotone.Translate
 import androidx.compose.material.icons.twotone.Tune
@@ -49,7 +48,6 @@ fun LanguageSettingsContent(
     onOpenDoublePinyin: () -> Unit = {},
     onOpenChineseInput: () -> Unit = {},
     onOpenEnglishInput: () -> Unit = {},
-    onImportSchema: () -> Unit = {},
     onConfigureExternalSchema: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -63,15 +61,30 @@ fun LanguageSettingsContent(
     var autoExpandedOnce by rememberSaveable { mutableStateOf(false) }
     var showManageLanguagesDialog by rememberSaveable { mutableStateOf(false) }
     var showUnlabeledDialog by rememberSaveable { mutableStateOf(false) }
+    var managingLanguageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingEnableSchema by remember { mutableStateOf<SchemaInfo?>(null) }
     var lastSaved by remember { mutableStateOf<Pair<InputLanguage, String>?>(null) }
     val profilesModel: com.kingzcheung.xime.viewmodel.SchemaSettingsViewModel =
         androidx.lifecycle.viewmodel.compose.viewModel()
     val profilesState by profilesModel.uiState.collectAsState()
     var remembered by remember { mutableStateOf(InputModes.rememberedModes(context)) }
+    val installedIds = profilesState.allSchemas.mapTo(HashSet()) { it.schemaId }
+    val toggleableMeta = profilesState.allSchemas.filter {
+        CyimeInputDefaults.hasIndependentToggle(it.schemaId, installedIds)
+    }
+    val allOrderedProfiles = InputModes.ordered(
+        context,
+        toggleableMeta.map { it.toSchemaInfo() },
+    )
+    val enabledSet = profilesState.enabledSchemas.toSet()
     val availableProfiles = InputModes.ordered(
         context,
-        profilesState.allSchemas.filter { it.schemaId in profilesState.enabledSchemas }.map { it.toSchemaInfo() },
+        profilesState.allSchemas.filter { it.schemaId in enabledSet }.map { it.toSchemaInfo() },
     )
+    val disabledInlineProfiles = allOrderedProfiles.filter {
+        it.schemaId !in enabledSet && it.schemaId != InputModes.ENGLISH &&
+            it.schemaId in CyimeInputDefaults.listedWhenOff
+    }
     val currentExternalTargetId = ExternalSchemaConfigManager.resolveTargetSchemaId(profilesState.currentSchema)
     var externalConfigTick by remember { mutableIntStateOf(0) }
     val configurableExternalSchemas by produceState<List<ExternalSchemaConfigManager.ExternalSchemaSummary>>(
@@ -277,6 +290,8 @@ fun LanguageSettingsContent(
                                     onSwitchLayout = { entry, layoutId ->
                                         applySelection(entry, rememberLayout = false, layoutId = layoutId)
                                     },
+                                    disabledEntries = disabledInlineProfiles,
+                                    onEnableDisabled = { entry -> pendingEnableSchema = entry },
                                     onSelect = { entry ->
                                         applySelection(entry, rememberLayout = true)
                                     },
@@ -291,11 +306,24 @@ fun LanguageSettingsContent(
                                     )
                                 }
                             }
-                            if (language == InputLanguage.CHINESE) {
+                            val langToggleable = allOrderedProfiles.filter { it.profile.language == language }
+                            if (langToggleable.isNotEmpty()) {
+                                val langEnabledCount = langToggleable.count { it.schemaId == InputModes.ENGLISH || it.schemaId in enabledSet }
                                 HorizontalDivider(
                                     Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                                 )
+                                SettingsItem(
+                                    Icons.TwoTone.Tune,
+                                    "管理${language.displayName}布局与方案",
+                                    "已启用 $langEnabledCount / ${langToggleable.size} 项，开关实时自动应用",
+                                    onClick = { managingLanguageId = language.id },
+                                    showArrow = true,
+                                    searchKey = "管理${language.displayName}布局与方案",
+                                )
+                            }
+                            if (language == InputLanguage.CHINESE) {
+                                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                                 SettingsItem(
                                     Icons.TwoTone.Translate,
                                     "中文输入",
@@ -333,10 +361,7 @@ fun LanguageSettingsContent(
                                     )
                                 }
                             } else if (language == InputLanguage.ENGLISH) {
-                                HorizontalDivider(
-                                    Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                )
+                                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                                 SettingsItem(
                                     Icons.TwoTone.Abc,
                                     "英文输入",
@@ -382,18 +407,9 @@ fun LanguageSettingsContent(
                 Spacer(Modifier.height(4.dp))
                 SettingsSection(title = "方案管理") {
                     SettingsItem(
-                        Icons.TwoTone.Download,
-                        "导入方案",
-                        "选 Rime 方案、小语种方案包或压缩包导入",
-                        onClick = onImportSchema,
-                        showArrow = true,
-                        searchKey = "导入方案",
-                    )
-                    HorizontalDivider()
-                    SettingsItem(
                         Icons.TwoTone.Inventory,
                         "已安装的方案",
-                        "启用、停用和排序语言、方案与布局的组合",
+                        "跨语言排序、导入与卸载方案包、查看部署状态",
                         onClick = onOpenSchemaResources,
                         showArrow = true,
                         searchKey = "已安装的方案",
@@ -413,6 +429,114 @@ fun LanguageSettingsContent(
                 }
             }
             item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+
+    pendingEnableSchema?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingEnableSchema = null },
+            title = { Text("启用「${target.selectionLabel}」？") },
+            text = {
+                val extraNote = if (target.schemaId == "pinyin_14jian") {
+                    "\n\n启用后，已开启的双拼方案（如首道、小鹤）也会自动生成 14 键版本。"
+                } else ""
+                Text("启用后将自动应用并出现在「${target.profile.language.displayName}」的布局/方案列表中。$extraNote")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val meta = profilesState.allSchemas.firstOrNull { it.schemaId == target.schemaId }
+                    if (meta != null && meta.schemaId !in enabledSet) {
+                        profilesModel.toggleSchema(meta)
+                        lastSaved = target.profile.language to "已启用「${target.selectionLabel}」，正在自动应用"
+                    }
+                    pendingEnableSchema = null
+                }) { Text("启用") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingEnableSchema = null }) { Text("取消") }
+            },
+        )
+    }
+
+    managingLanguageId?.let { langId ->
+        val language = InputLanguage.fromId(langId)
+        if (language != null) {
+            val grouped = allOrderedProfiles
+                .filter { it.profile.language == language }
+                .groupBy { it.profile.layout.displayName }
+            AlertDialog(
+                onDismissRequest = { managingLanguageId = null },
+                title = { Text("管理${language.displayName}布局与方案") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(
+                            "开关变更后自动应用。关闭某布局会影响依赖它的双拼变体（如关闭 14键）。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                        grouped.entries.forEachIndexed { gIdx, (layoutName, groupItems) ->
+                            if (gIdx > 0) Spacer(Modifier.height(10.dp))
+                            Text(
+                                layoutName,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                            groupItems.forEachIndexed { idx, info ->
+                                val isDirectEnglish = info.schemaId == InputModes.ENGLISH
+                                val checked = isDirectEnglish || info.schemaId in enabledSet
+                                val meta = profilesState.allSchemas.firstOrNull { it.schemaId == info.schemaId }
+                                val problem = profilesState.schemaProblems[info.schemaId]
+                                if (idx > 0) HorizontalDivider()
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .toggleable(checked, enabled = !isDirectEnglish && meta != null, role = Role.Switch) {
+                                            if (!isDirectEnglish && meta != null) {
+                                                profilesModel.toggleSchema(meta)
+                                            }
+                                        }
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(info.schemeLabel, style = MaterialTheme.typography.bodyLarge)
+                                        val sub = when {
+                                            isDirectEnglish -> "内置英文模式，始终启用"
+                                            problem != null -> problem
+                                            else -> info.resourceLabel
+                                        }
+                                        Text(
+                                            sub,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (problem != null) MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (isDirectEnglish) {
+                                        Text(
+                                            "始终启用",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    } else {
+                                        Switch(
+                                            checked = checked,
+                                            onCheckedChange = null,
+                                            colors = settingsSwitchColors(),
+                                            modifier = Modifier.testTag("language-schema-toggle:${info.schemaId}"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { managingLanguageId = null }) { Text("完成") }
+                },
+            )
         }
     }
 
