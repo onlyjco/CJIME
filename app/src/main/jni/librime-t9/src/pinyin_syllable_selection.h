@@ -308,6 +308,10 @@ inline bool ConstrainGraph(rime::SyllableGraph* graph, size_t start, size_t end,
                        target->second.type == rime::kCompletion))))) return false;
   auto chosen = target->second;
   chosen.ambiguous_source_positions.clear();
+  if (chosen.is_correction) {
+    chosen.is_correction = false;
+    chosen.credibility = 0.0;
+  }
   // #573: the 模糊音 equivalents still on these keys, ranked after the chosen reading.
   std::vector<std::pair<rime::SyllableId, rime::EdgeProperties>> equivalents;
   for (const auto id : fuzzy) {
@@ -628,7 +632,15 @@ inline std::vector<Option> OptionsAt(rime::Context* context, rime::Schema* schem
   // The schemas always enable correction; the keyboard switch only decides whether
   // a neighbor map is sent (cyime_neighbors), so skip the extra graph when it is empty.
   bool correction = false;
-  if (engine && !context->get_property("cyime_neighbors").empty() &&
+  bool has_neighbors = !context->get_property("cyime_neighbors").empty();
+  if (!has_neighbors && !context->get_option("_cyime_merged_neighbor_off")) {
+    std::string merged_nb, merged_opt;
+    if (schema->config()->GetString("translator/cyime_merged_key_neighbors", &merged_nb) && !merged_nb.empty()) {
+      has_neighbors = !schema->config()->GetString("translator/cyime_merged_neighbor_option", &merged_opt) ||
+                      merged_opt.empty() || context->get_option(merged_opt);
+    }
+  }
+  if (engine && has_neighbors &&
       schema->config()->GetBool("translator/enable_correction", &correction) && correction) {
     auto component = rime::Corrector::Require("corrector");
     std::unique_ptr<rime::Corrector> corrector(component
