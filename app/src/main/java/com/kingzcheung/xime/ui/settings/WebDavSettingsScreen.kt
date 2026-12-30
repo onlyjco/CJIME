@@ -218,7 +218,8 @@ fun WebDavSettingsContent(
             SettingsSection(title = "剪贴板云同步", content = {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        if (relayEnabled) "当前状态：$relayStatus" else "已填好上方网盘账号后，可开启剪贴板跨网络同步（无需连接电脑也能云同步）。",
+                        if (relayEnabled) "当前状态：$relayStatus（仅同步最新复制的 1 条文本，不含历史列表的删除、固定与排序位置）"
+                        else "已填好上方网盘账号后，可开启剪贴板跨网络同步（无需连接电脑也能云同步；仅同步最新复制的 1 条文本，不含历史列表的删除、固定与排序位置）。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -267,7 +268,7 @@ fun WebDavSettingsContent(
                     onCheckedChange = { includeClipboardHistory = it; BackupChoices.setIncludeClipboardHistory(context, it) },
                 )
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("与「整机备份与恢复」共用上方开关，放在网盘「${folder.ifBlank { WebDav.DEFAULT_FOLDER }}/backups」里；不含账号密码与在线语音 API 密钥，恢复时可再次按需勾选。",
+                    Text("与「整机备份与恢复」共用上方开关，放在网盘「${folder.ifBlank { WebDav.DEFAULT_FOLDER }}/backups」里；不含账号密码与在线语音 API 密钥，恢复时可再次按需勾选。云端备份为整包快照，不会自动双向合并两台设备的修改或删除。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(enabled = configured && busy == null, modifier = Modifier.weight(1f).testTag("webdav-upload"), onClick = {
