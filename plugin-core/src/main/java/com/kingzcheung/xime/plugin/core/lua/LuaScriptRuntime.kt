@@ -36,7 +36,9 @@ import kotlinx.coroutines.launch
  * ## 沙箱与隔离
  * - **一个插件一个 state**：每个 [LuaScriptRuntime] 持有独立的 `Globals`（独立 Lua 状态），
  *   插件间全局环境（`_G` 变量）、`require` 模块缓存完全隔离；一个插件的脚本错误不影响其他插件。
- * - **危险库剥离**：不加载 io/os，剥离 luajava（Java 反射）、loadfile/dofile（任意文件加载）
+ * - **白名单标准库**（[LuaSandbox]）：只装 string/table/math/bit32/coroutine 和基础函数；
+ *   不装 io/os/luajava/debug，移除 package/loadstring/loadfile/dofile，load 仅允许文本模式 "t"，
+ *   字符串方法表改为宿主私有防止跨插件污染
  * - **受限 require**：只能从插件包 libs/ 目录加载 .lua 模块，禁止路径穿越与 Java 类
  * - **宿主白名单 API**：仅注入 `host`（见 [LuaHostApi]）：config/log/resource
  */
@@ -484,10 +486,9 @@ class LuaScriptRuntime(
     }
 
     private fun buildSandbox(): Globals {
-        // JsePlatform 自动配置 compiler 与 loader；随后剥离全部危险库
-        val g = org.luaj.vm2.lib.jse.JsePlatform.standardGlobals()
-        // Keep the instruction hook private: plugins must not replace/disable it.
-        g.load(object : org.luaj.vm2.lib.DebugLib() {
+        // 白名单构造：只有纯计算的标准库，并保留 SEC-05 的 package/loadstring 移除与显式模式拒绝。
+        // 执行预算钩子由宿主私有持有：插件拿不到 debug 表，不能替换或关掉它。
+        val g = LuaSandbox.newGlobals(object : org.luaj.vm2.lib.DebugLib() {
             private var instructions = 0
             override fun onInstruction(pc: Int, v: Varargs?, top: Int) {
                 if (++instructions and 1023 == 0) {
@@ -498,36 +499,6 @@ class LuaScriptRuntime(
             override fun onCall(c: org.luaj.vm2.LuaClosure?, args: Varargs?, stack: Array<LuaValue>?) {}
             override fun onReturn() {}
         })
-        g.get("package").get("loaded").set("debug", LuaValue.NIL)
-        // SEC-05: 初始化清理完成后移除全局 package，禁止插件访问 package.loaded/loadlib 等能力
-        g.set("package", LuaValue.NIL)
-        // SEC-05: 全局 load 默认模式为 "bt"，收紧为仅允许文本模式 "t"，并确保 loadstring 不可用
-        val rawLoad = g.get("load")
-        g.set("loadstring", LuaValue.NIL)
-        g.set("load", luaFunction { args ->
-            val modeArg = args.arg(3)
-            if (!modeArg.isnil()) {
-                val mode = modeArg.checkjstring()
-                if (mode != "t") {
-                    throw LuaError("load only allows text mode 't', got '$mode'")
-                }
-            }
-            val forwarded = if (args.narg() >= 4 && !args.isnil(4)) {
-                arrayOf(args.arg(1), args.arg(2), LuaValue.valueOf("t"), args.arg(4))
-            } else {
-                arrayOf(args.arg(1), args.arg(2), LuaValue.valueOf("t"))
-            }
-            rawLoad.invoke(LuaValue.varargsOf(forwarded))
-        })
-
-        // 危险库剥离：io/os（文件与系统调用）、luajava（Java 反射）、loadfile/dofile（任意文件加载）、
-        // debug（getregistry/getmetatable 可篡改宿主注入表与注册表，扩大攻击面）
-        g.set("os", LuaValue.NIL)
-        g.set("io", LuaValue.NIL)
-        g.set("luajava", LuaValue.NIL)
-        g.set("loadfile", LuaValue.NIL)
-        g.set("dofile", LuaValue.NIL)
-        g.set("debug", LuaValue.NIL)
 
         g.set("print", luaFunction { args ->
             api.log(args.tojstring())
