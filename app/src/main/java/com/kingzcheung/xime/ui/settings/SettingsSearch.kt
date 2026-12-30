@@ -304,6 +304,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("中文滑行", glidePath, glide, "滑行 划词 中文滑行 拼音滑行 双拼滑行 手势输入 26键 swype 中文滑行输入"),
         SettingsSearchEntry("九键滑行", glidePath, glide, "九宫格 九鍵 九键 滑行 连划 滑动拼音 连续输入 手势 九键滑行输入"),
         SettingsSearchEntry("逐字删除中文滑行", glidePath, glide, "滑行 划词 删除 退格 拼音 音节 中文"),
+        SettingsSearchEntry("连滑自动上屏前词", glidePath, glide, "滑行 划词 连续滑行 自动上屏 前词 直接上屏 中文 Gboard"),
         SettingsSearchEntry("滑行时实时显示词", glidePath, glide, "滑行 实时 预览 显示 抬手 gboard 划词 swype"),
         SettingsSearchEntry("空格两侧的标点", qwertyPath, keysQwerty, "逗号键 句号键 空格 标点 全角 半角 宽度 日语 顿号 自定义 点按功能 快捷功能 启动应用"),
         SettingsSearchEntry("空格左侧逗号键", qwertyPath, keysQwerty, "逗号 空格 加宽 标点"),

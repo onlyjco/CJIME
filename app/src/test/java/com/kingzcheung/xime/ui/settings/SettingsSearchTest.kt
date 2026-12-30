@@ -92,7 +92,7 @@ class SettingsSearchTest {
         val expectedRoute = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function:glide")
         assertEquals("滑行输入", found.first().title)
         assertEquals(expectedRoute, found.first().target)
-        for (title in listOf("英文滑行", "中文滑行", "九键滑行", "滑行时实时显示词", "逐字删除中文滑行")) {
+        for (title in listOf("英文滑行", "中文滑行", "九键滑行", "滑行时实时显示词", "逐字删除中文滑行", "连滑自动上屏前词")) {
             val entry = found.single { it.title == title }
             assertEquals(title, expectedRoute, entry.target)
             assertEquals(title, "输入 › 主键盘按键区 › 滑行输入", entry.path)

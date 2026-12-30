@@ -250,6 +250,36 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 若当前处于局部修改确认后的待上屏锁定态（关闭编码显示模式），且引擎版本未变化，
      * 则先将已固定好的整句完整上屏，释放干净的组合态供接下来的新编码输入使用。
      */
+    /**
+     * 「连滑自动上屏前词」开启时，在下一笔中文滑行入引擎前把当前首选候选直接上屏；
+     * 返回是否已完整上屏并释放干净组词态。若宿主拒绝上屏，调用方会通过 [hasPendingCandidateCommit] 中止新滑行。
+     */
+    internal suspend fun commitCurrentCompositionForNextGlide(sessionId: Long, schemaId: String): Boolean {
+        if (hasPendingCandidateCommit || service.uiState.value.isAsciiMode ||
+            service.uiState.value.inputSessionId != sessionId ||
+            service.uiState.value.currentSchemaId != schemaId ||
+            service.uiState.value.inputTarget.isInternal) return false
+        val latest = service.rimeEngine.readQueuedResult() ?: return false
+        if (latest.inputText.isEmpty() || latest.candidates.isEmpty()) return false
+        val selection = service.rimeEngine.selectCandidateAtRevision(0, latest.engineRevision) ?: return false
+        if (selection.committedText.isEmpty()) {
+            sendTransformedResult(selection)
+            return false
+        }
+        clearTapSpatial()
+        service.candidateTransform.glideAlternatives.clear()
+        discardPreviousAssociations()
+        val commitResult = deliverCandidateCommit(
+            PendingCandidateCommit(InputCommandOwner.requireOwner(), selection.committedText, t9 = false)
+        )
+        if (!commitResult.accepted) return false
+        if (selection.inputText.isNotEmpty()) {
+            sendTransformedResult(selection)
+            return false
+        }
+        return true
+    }
+
     internal suspend fun commitConfirmedSentenceEditIfNeeded(sessionId: Long, schemaId: String): Boolean {
         val confirmed = confirmedSentenceEdit ?: return false
         val currentRevision = service.rimeEngine.currentCandidateRevision()
@@ -1836,6 +1866,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         postRimeJob("glide_rerank") {
             val autoCommitted = if (!inSentenceEditAtDispatch && !service.uiState.value.isAsciiMode && preeditHidden) {
                 commitConfirmedSentenceEditIfNeeded(sessionId, schemaId)
+            } else if (!inSentenceEditAtDispatch && !service.uiState.value.isAsciiMode &&
+                SettingsPreferences.getPrefsPublic(service).getBoolean(
+                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_GLIDE_AUTO_COMMIT_KEY, false
+                )
+            ) {
+                commitCurrentCompositionForNextGlide(sessionId, schemaId)
             } else {
                 if (!inSentenceEditAtDispatch && !service.uiState.value.isAsciiMode) {
                     continueConfirmedSentenceEditIfNeeded(sessionId, schemaId)
@@ -1853,6 +1889,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 autoCommitted -> service.predictionManager.lastCommittedText
                 confirmedPrefix.isNotEmpty() -> (dispatch.leftContext + confirmedPrefix).takeLast(32)
                 else -> dispatch.leftContext
+            }
+            if (autoCommitted && !service.isSecretEditor()) {
+                service.rimeEngine.setLeftContext(effectiveLeftContext?.takeIf { it.isNotEmpty() })
             }
             val revision = service.rimeEngine.glidePreviewRevision()
             val lm = com.kingzcheung.xime.glide.ChineseGlideContext.model(service.filesDir)

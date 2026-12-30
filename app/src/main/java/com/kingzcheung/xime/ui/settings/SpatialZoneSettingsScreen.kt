@@ -1818,6 +1818,19 @@ private fun KeyboardFunctionTabBody(
                 StudioSwitchRow("逐字删除中文滑行", "按退格一次只删掉滑行输入的一个字", inputSettings.deleteChineseGlideCharacter) {
                     KeyboardInputPreferences.update(context) { copy(deleteChineseGlideCharacter = it) }
                 }
+                StudioSwitchRow(
+                    title = "连滑自动上屏前词",
+                    subtitle = if (inputSettings.chineseGlideTyping) {
+                        "再滑新词时先把当前首选候选直接上屏；关闭时拼到当前拼音一起组句"
+                    } else {
+                        "需先开启「中文 26 键滑行输入」"
+                    },
+                    checked = inputSettings.chineseGlideAutoCommit,
+                    enabled = inputSettings.chineseGlideTyping,
+                    searchAliases = listOf("连续滑行上屏", "滑行自动上屏"),
+                ) {
+                    KeyboardInputPreferences.update(context) { copy(chineseGlideAutoCommit = it) }
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 StudioJumpLinkRow(
                     title = "第三方方案滑行编码",
