@@ -113,7 +113,7 @@ fun DoublePinyinSettingsContent(
                     .mapKeys { (id, _) -> SchemaManager.getSchemaDisplayName(context, id) ?: id }
             }
             message = when {
-                !usable -> "没有应用成功，原因见「已安装的方案」"
+                !usable -> "没有应用成功，原因见「方案管理」"
                 problems.isNotEmpty() -> problems.entries.joinToString("；") { (name, reason) -> "${name}没生效：$reason" }
                 shown.isNotEmpty() -> "已应用，可在「语言与方案」的方案一栏选择"
                 else -> "已应用"
@@ -169,8 +169,8 @@ fun DoublePinyinSettingsContent(
                             DoublePinyinKeyMap(scheme)
                             // 九键没有分号键：ing 在分号上的方案（微软双拼）分号和 L 同在 5 键。
                             // 自带键盘的乱序十七只有 17 键这一种，没有九键版本。
-                            listOfNotNull(Triple(scheme.id, "启用此双拼", "同步到「已安装的方案」，开启后可在「语言与方案」中选用"),
-                                Triple(DoublePinyinScheme.t9Id(scheme.id), "启用九键双拼", "在九键上用${scheme.name}（同步到「已安装的方案」）").takeIf { scheme.ownLayout == null }
+                            listOfNotNull(Triple(scheme.id, "启用此双拼", "同步到「方案管理」，开启后可在「语言与方案」中选用"),
+                                Triple(DoublePinyinScheme.t9Id(scheme.id), "启用九键双拼", "在九键上用${scheme.name}（同步到「方案管理」）").takeIf { scheme.ownLayout == null }
                             ).forEach { (id, title, subtitle) ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
@@ -185,7 +185,7 @@ fun DoublePinyinSettingsContent(
                                                 runCatching { withContext(Dispatchers.IO) {
                                                     DoublePinyinSchemes.setEnabled(context, id, on)
                                                     SchemaManager.getEnabledSchemas(context).toSet()
-                                                } }.onSuccess { enabled = it; message = if (on) "已启用并同步，正在应用" else "已停用，已同步到「已安装的方案」" }
+                                                } }.onSuccess { enabled = it; message = if (on) "已启用并同步，正在应用" else "已停用，已同步到「方案管理」" }
                                                     .onFailure { message = "设置失败：${it.message}" }
                                                 busy = false
                                             }

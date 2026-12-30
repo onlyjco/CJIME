@@ -57,7 +57,7 @@
 麦克风权限之前被拒绝过，请在设置的「权限」里允许麦克风	Microphone permission was denied before. Please allow the microphone under Permissions in system settings
 麦克风权限已授权	Microphone permission granted
 麦克风权限被拒绝，无法使用语音输入	Microphone permission denied; voice input can't be used
-{0}：到「已安装的方案」页确认	{0}: check it on the “Installed schemes” page
+{0}：到「方案管理」页确认	{0}: check it on the “Scheme management” page
 插件「{0}」安装成功	Plugin “{0}” installed
 导入失败：{0}	Import failed: {0}
 不支持的文件类型	Unsupported file type
@@ -200,7 +200,7 @@ CJIME 电脑	CJIME computer
 点半	=
 零一二三四五六七八九	=
 私人释义补充包加载失败：{0}	Private glossary add-on failed to load: {0}
-当前方案未标注语言，请在「已安装的方案」里给它选语言后再手写	The current scheme has no language set. Choose its language in “Installed schemes” before using handwriting
+当前方案未标注语言，请在「方案管理」里给它选语言后再手写	The current scheme has no language set. Choose its language in “Scheme management” before using handwriting
 暂不支持{0}手写，请先切换到中文	{0} handwriting isn't supported yet. Please switch to Chinese first
 手写读音表加载失败：{0}	Handwriting reading table failed to load: {0}
 随机	Random
@@ -334,7 +334,7 @@ Zipformer · 中文	Zipformer · Chinese
 下载失败	Download failed
 九键双拼没打开：{0}	9-key Shuangpin not turned on: {0}
 双拼没打开：{0}	Shuangpin not turned on: {0}
-方案没部署成功；到 设置 → 已安装的方案 点「重新部署(修复)」。	Scheme deployment failed. Go to Settings → Installed schemes and tap “Redeploy (repair)”.
+方案没部署成功；到 设置 → 方案管理 点「重新部署(修复)」。	Scheme deployment failed. Go to Settings → Scheme management and tap “Redeploy (repair)”.
 「字幕」插件没装上，可以在 设置 → 扩展 → 插件 里装。	The Captions plugin wasn't installed. You can install it in Settings → Extensions → Plugins.
 桌面「字幕」图标没改成，可以在 设置 → 扩展 → 插件 → 字幕 里开关。	The home-screen Captions icon wasn't changed. You can toggle it in Settings → Extensions → Plugins → Captions.
 26 键	QWERTY
@@ -574,10 +574,10 @@ WS 连接失败	WS connection failed
 部署失败：没有启用的输入方案	Deploy failed: no input scheme enabled
 部署失败：输入引擎没有建好会话	Deploy failed: the input engine didn't create a session
 这些方案没有编译成功，暂时不能用：{0}。其他方案正常；	These schemes didn't compile and can't be used for now: {0}. Other schemes work;
-可在「已安装的方案」点「重新部署(修复)」重试。	 tap “Redeploy (repair)” in “Installed schemes” to retry.
-可在「已安装的方案」停用或卸载它们。	 you can disable or uninstall them in “Installed schemes”.
+可在「方案管理」点「重新部署(修复)」重试。	 tap “Redeploy (repair)” in “Scheme management” to retry.
+可在「方案管理」停用或卸载它们。	 you can disable or uninstall them in “Scheme management”.
 部署失败：{0}。	Deploy failed: {0}.
-手机剩余空间只有 {0} MB，词库编译可能写不下，请先清理空间再到「已安装的方案」点「重新部署(修复)」。	Only {0} MB free on the phone, which may not be enough to compile the dictionary. Free up space, then tap “Redeploy (repair)” in “Installed schemes”.
+手机剩余空间只有 {0} MB，词库编译可能写不下，请先清理空间再到「方案管理」点「重新部署(修复)」。	Only {0} MB free on the phone, which may not be enough to compile the dictionary. Free up space, then tap “Redeploy (repair)” in “Scheme management”.
 部署失败：{0}	Deploy failed: {0}
 词库编译失败，已保留待应用选择	Dictionary compile failed; kept for you to choose later
 部署失败：输入引擎未初始化	Deploy failed: input engine not initialized
@@ -630,15 +630,15 @@ candidate_transform(T9) 连续失败 {0} 次，禁用当前实例的变换；重
 方案部署失败	Scheme deploy failed
 无法恢复当前输入方案	Can't restore the current input scheme
 布局已应用，可从中文输入模式选择	Layout applied; choose it from Chinese input mode
-已保存，但应用失败：{0}；可在「已安装的方案」点「重新部署(修复)」重试	Saved, but applying failed: {0}. Tap “Redeploy (repair)” in “Installed schemes” to retry
+已保存，但应用失败：{0}；可在「方案管理」点「重新部署(修复)」重试	Saved, but applying failed: {0}. Tap “Redeploy (repair)” in “Scheme management” to retry
 方案部署中...	Deploying schemes...
 方案部署失败，输入会话未就绪	Scheme deploy failed; input session not ready
 方案部署完成	Schemes deployed
-方案部署完成，有方案没编译成功，详情见「已安装的方案」	Schemes deployed, but some didn't compile. See “Installed schemes” for details
-方案部署失败，到「已安装的方案」点「重新部署(修复)」可看原因	Scheme deploy failed. Tap “Redeploy (repair)” in “Installed schemes” to see why
+方案部署完成，有方案没编译成功，详情见「方案管理」	Schemes deployed, but some didn't compile. See “Scheme management” for details
+方案部署失败，到「方案管理」点「重新部署(修复)」可看原因	Scheme deploy failed. Tap “Redeploy (repair)” in “Scheme management” to see why
 当前输入框不支持粘贴纯文本	This field doesn't support pasting plain text
 词库部署中，请稍后再切换方案	Dictionary deploying; switch schemes a bit later
-方案还没应用好，请稍等再试；一直不行到「已安装的方案」点「重新部署(修复)」	The scheme isn't applied yet; wait and try again. If it keeps failing, tap “Redeploy (repair)” in “Installed schemes”
+方案还没应用好，请稍等再试；一直不行到「方案管理」点「重新部署(修复)」	The scheme isn't applied yet; wait and try again. If it keeps failing, tap “Redeploy (repair)” in “Scheme management”
 已切换输入方案	Input scheme switched
 正在下载 {0}...	Downloading {0}...
 {0} 下载成功，正在应用	{0} downloaded, applying
@@ -1166,7 +1166,7 @@ zhuan 也出“装”，zhuang 也出“专”	zhuan also gives “装”, zhuan
 CJ输入法 内置目录(远程索引暂不可用)	CJIME built-in catalog (remote index unavailable)
 当前语音后端尚未声明{0}支持，请使用本地多语言模型	The current voice backend doesn't declare {0} support yet; please use the local multilingual model
 所选{0}语音模型尚未完整下载，请在模型管理中下载	The selected {0} voice model isn't fully downloaded; download it in model management
-当前方案未标注语言，请在「已安装的方案」里给它选语言	The current scheme has no language set; choose its language in “Installed schemes”
+当前方案未标注语言，请在「方案管理」里给它选语言	The current scheme has no language set; choose its language in “Scheme management”
 暂时没有{0}语音识别	No {0} speech recognition yet
 Zipformer 架构，适合实时语音识别，int8 量化	Zipformer architecture for real-time speech recognition, int8 quantized
 所选模型不支持{0}语音	The selected model doesn't support {0} speech
@@ -1770,7 +1770,7 @@ Gboard 导出的个人词库，或每行「短语 Tab 编码」的文本	A Gboar
 词库	Dictionary
 贡献	Contribute
 辅助码	Auxiliary code
-没有应用成功，原因见「已安装的方案」	Not applied; see “Installed schemes” for the reason
+没有应用成功，原因见「方案管理」	Not applied; see “Scheme management” for the reason
 {0}没生效：{1}	{0} didn't take effect: {1}
 已应用，可在「语言与方案」的方案一栏选择	Applied; choose it in the scheme row of “Languages & schemes”
 已应用	Applied
@@ -2185,6 +2185,7 @@ settings-fold:语言键切换方式	=
 已设为{0}，切到这个方案时生效	Set to {0}; takes effect when you switch to this scheme
 选 Rime 方案文件或压缩包导入	Pick a Rime scheme file or archive to import
 已安装的方案	Installed schemes
+方案管理	Scheme management
 启用、停用和排序语言、方案与布局的组合	Enable, disable and order combinations of language, scheme and layout
 输入设置	Input settings
 繁体、生僻字、拼音纠错、模糊音	Traditional, rare characters, pinyin correction, fuzzy pinyin
@@ -3330,7 +3331,7 @@ CJIME 内置资源	CJIME built-in resources
 刷新失败：{0}	Refresh failed: {0}
 有其他方案正在下载，请稍候	Another scheme is downloading; please wait
 sha256 校验不通过，文件可能不完整，请重新下载	sha256 check failed; the file may be incomplete. Please download again
-已下载「{0}」但没装上：{1}。可到「已安装的方案」页重新安装	Downloaded “{0}” but it wasn't installed: {1}. You can reinstall it on the “Installed schemes” page
+已下载「{0}」但没装上：{1}。可到「方案管理」页重新安装	Downloaded “{0}” but it wasn't installed: {1}. You can reinstall it on the “Scheme management” page
 \n依赖未完整：{0}	\nDependencies incomplete: {0}
 有其他方案正在操作，请稍候	Another scheme operation is in progress; please wait
 下载校验失败，文件可能不完整	Download verification failed; the file may be incomplete

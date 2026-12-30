@@ -216,7 +216,7 @@ class SchemaMarketViewModel(application: Application) : AndroidViewModel(applica
                     "sha256 校验不通过，文件可能不完整，请重新下载"
                 !result.success -> result.failureReason ?: "下载失败"
                 install?.success != true ->
-                    "已下载「${item.scheme.name}」但没装上：${install?.failureReason ?: "未知原因"}。可到「已安装的方案」页重新安装"
+                    "已下载「${item.scheme.name}」但没装上：${install?.failureReason ?: "未知原因"}。可到「方案管理」页重新安装"
                 else -> buildString {
                     append("已安装「${item.scheme.name}」，正在应用，稍等就能在键盘上用")
                     val deps = install?.unresolvedDeps.orEmpty()

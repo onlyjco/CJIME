@@ -293,7 +293,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
                     prefs.edit().putString(com.kingzcheung.xime.settings.CustomKeyboardLayouts.STATUS, "布局已应用，可从中文输入模式选择").apply()
                 }
             } catch (e: Exception) {
-                prefs.edit().putString(com.kingzcheung.xime.settings.CustomKeyboardLayouts.STATUS, "已保存，但应用失败：${e.message}；可在「已安装的方案」点「重新部署(修复)」重试").apply()
+                prefs.edit().putString(com.kingzcheung.xime.settings.CustomKeyboardLayouts.STATUS, "已保存，但应用失败：${e.message}；可在「方案管理」点「重新部署(修复)」重试").apply()
             }
         }
     }
@@ -362,13 +362,13 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
                     )
                     service.updateUI()
                     android.widget.Toast.makeText(service, if (problem.isEmpty()) "方案部署完成"
-                        else "方案部署完成，有方案没编译成功，详情见「已安装的方案」", android.widget.Toast.LENGTH_LONG).show()
+                        else "方案部署完成，有方案没编译成功，详情见「方案管理」", android.widget.Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
                 FileLogger.e(XimeInputMethodService.TAG, "Failed to reload config", e)
                 if (RimeConfigHelper.deploymentProblem(service).isEmpty()) RimeConfigHelper.recordFailure(service, e)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(service, "方案部署失败，到「已安装的方案」点「重新部署(修复)」可看原因", Toast.LENGTH_LONG).show()
+                    Toast.makeText(service, "方案部署失败，到「方案管理」点「重新部署(修复)」可看原因", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -1375,8 +1375,8 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
                         when {
                             preparing -> holdUntilPrepared(schemaId)
                             fromPending -> failPending(schemaId, RimeConfigHelper.deploymentProblem(service)
-                                .ifEmpty { "方案还没应用好" } + "；一直不行到「已安装的方案」点「重新部署(修复)」")
-                            else -> Toast.makeText(service, "方案还没应用好，请稍等再试；一直不行到「已安装的方案」点「重新部署(修复)」",
+                                .ifEmpty { "方案还没应用好" } + "；一直不行到「方案管理」点「重新部署(修复)」")
+                            else -> Toast.makeText(service, "方案还没应用好，请稍等再试；一直不行到「方案管理」点「重新部署(修复)」",
                                 Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -1474,7 +1474,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
     internal fun deploymentFinished(usable: Boolean) {
         val id = pendingSchema ?: return
         if (!usable) failPending(id, RimeConfigHelper.deploymentProblem(service).ifEmpty { "部署没成功" } +
-            "；可到「已安装的方案」点「重新部署(修复)」")
+            "；可到「方案管理」点「重新部署(修复)」")
         else if (deploymentRevision() == pendingRevision && service.inputReadiness.ticket() != null) resumePendingSwitch()
     }
 

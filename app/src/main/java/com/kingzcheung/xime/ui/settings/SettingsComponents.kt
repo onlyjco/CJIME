@@ -1323,7 +1323,7 @@ internal fun DeploymentStatusBanner(
                 if (doneMessage.value?.first == true) doneMessage.value = null
             } else {
                 val reason = com.kingzcheung.xime.rime.RimeConfigHelper.deploymentProblem(context).orEmpty()
-                doneMessage.value = false to if (reason.isNotBlank()) "方案应用未完全生效：$reason" else "方案应用遇到问题，可在「已安装的方案」重试部署"
+                doneMessage.value = false to if (reason.isNotBlank()) "方案应用未完全生效：$reason" else "方案应用遇到问题，可在「方案管理」重试部署"
             }
         }
     }

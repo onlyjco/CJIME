@@ -447,8 +447,8 @@ class MainActivity : ComponentActivity() {
             when (val result = ImportManager.import(this@MainActivity, uri, allowFileUri = false)) {
                 is ImportManager.ImportResult.Content -> {
                     launch(Dispatchers.Main) {
-                        // 同名文件确认在「已安装的方案」页；装好的方案由 ImportManager 自动应用（#340）。
-                        val msg = if (result.pendingPackageId != null) "${result.message}：到「已安装的方案」页确认"
+                        // 同名文件确认在「方案管理」页；装好的方案由 ImportManager 自动应用（#340）。
+                        val msg = if (result.pendingPackageId != null) "${result.message}：到「方案管理」页确认"
                             else result.message
                         com.kingzcheung.xime.ui.i18n.UiToast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                     }

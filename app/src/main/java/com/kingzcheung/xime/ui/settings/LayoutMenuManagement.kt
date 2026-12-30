@@ -108,7 +108,7 @@ internal fun LayoutMenuManagement(initialLanguage: InputLanguage?, layoutStatus:
                     else -> "开着的布局显示在切换栏，长按拖动排序。"
                 })
                 TextButton(onClick = { context.startActivity(settingsActivityIntent(context, SettingsRoutes.Schema)) }) {
-                    Text("已安装的方案")
+                    Text("方案管理")
                 }
             }
             item {

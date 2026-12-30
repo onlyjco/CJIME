@@ -303,7 +303,7 @@ object RimeConfigHelper {
         FileLogger.w(TAG, "Deployment problems: $broken, current=$current, fallback=$fallback, " +
             "free=${context.filesDir.usableSpace / (1L shl 20)}MB")
         val message = if (usable) "这些方案没有编译成功，暂时不能用：$names。其他方案正常；" +
-            (if (broken.keys.any { isAppSchema(context, it) }) "可在「已安装的方案」点「重新部署(修复)」重试。" else "可在「已安装的方案」停用或卸载它们。") +
+            (if (broken.keys.any { isAppSchema(context, it) }) "可在「方案管理」点「重新部署(修复)」重试。" else "可在「方案管理」停用或卸载它们。") +
             storageHint(context)
             else "部署失败：$names。" + storageHint(context)
         return recordProblem(context, message, usable)
@@ -338,7 +338,7 @@ object RimeConfigHelper {
     /** 剩余空间太少时词库编译会写不完（部署每次都失败、有些字打不出来），提示里带上。 */
     private fun storageHint(context: Context): String {
         val freeMb = context.filesDir.usableSpace / (1L shl 20)
-        return if (freeMb < LOW_STORAGE_MB) "手机剩余空间只有 $freeMb MB，词库编译可能写不下，请先清理空间再到「已安装的方案」点「重新部署(修复)」。" else ""
+        return if (freeMb < LOW_STORAGE_MB) "手机剩余空间只有 $freeMb MB，词库编译可能写不下，请先清理空间再到「方案管理」点「重新部署(修复)」。" else ""
     }
     private const val LOW_STORAGE_MB = 300L
 
