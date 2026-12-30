@@ -53,8 +53,6 @@ internal fun InputProfileSelectors(
     val langKey = profile.language.id
     var layoutEditMode by rememberSaveable(langKey) { mutableStateOf(false) }
     var schemeEditMode by rememberSaveable(langKey) { mutableStateOf(false) }
-    var layoutsDisabledExpanded by rememberSaveable(langKey) { mutableStateOf(false) }
-    var schemesDisabledExpanded by rememberSaveable(langKey) { mutableStateOf(false) }
 
     val inlineEnabled = enableInlineManagement && onEnableDisabled != null
     val combinedEntries = if (disabledEntries.isEmpty()) entries else (entries + disabledEntries).distinctBy { it.schemaId }
@@ -69,8 +67,7 @@ internal fun InputProfileSelectors(
         InputProfileSelection.schemesForLayout(disabledEntries, profile.language, profile.layout.id, combinedEntries)
             .filter { it.schemaId !in enabledSchemeIds }
     } else emptyList()
-    val showDisabledSchemes = inlineEnabled && (schemesDisabledExpanded || schemeEditMode)
-    val schemes = if (showDisabledSchemes) enabledSchemes + allDisabledSchemes else enabledSchemes
+    val schemes = if (inlineEnabled && schemeEditMode) enabledSchemes + allDisabledSchemes else enabledSchemes
     val disabledSchemeIds = allDisabledSchemes.mapTo(HashSet()) { it.schemaId }
     val removableSchemeIds = if (schemeEditMode && onDisableSchema != null && enabledNonEnglishCount > 1) {
         enabledSchemes.filter {
@@ -89,8 +86,7 @@ internal fun InputProfileSelectors(
     val allDisabledLayouts = if (disabledLayoutGroup.isNotEmpty()) {
         InputProfileSelection.layoutRow(disabledLayoutGroup, combinedEntries).filter { it.id !in enabledLayoutIds }
     } else emptyList()
-    val showDisabledLayouts = inlineEnabled && (layoutsDisabledExpanded || layoutEditMode)
-    val layouts = if (showDisabledLayouts) enabledLayouts + allDisabledLayouts else enabledLayouts
+    val layouts = if (inlineEnabled && layoutEditMode) enabledLayouts + allDisabledLayouts else enabledLayouts
     val disabledLayoutIds = allDisabledLayouts.mapTo(HashSet()) { it.id }
     // 每个已启用非当前布局，仅当其原生独立开关条目恰为 1 个时允许在编辑态直接点 × 关闭，避免误删多个双拼方案。
     val layoutRootById = remember(entries, profile.language, installedIds) {
@@ -128,11 +124,7 @@ internal fun InputProfileSelectors(
             else switches.filterValues { it != null && !it.keepsScheme && !it.fromMemory }.keys,
             disabledIds = disabledLayoutIds,
             editMode = layoutEditMode,
-            onToggleEditMode = if (inlineEnabled) ({
-                val next = !layoutEditMode
-                layoutEditMode = next
-                if (!next) layoutsDisabledExpanded = false
-            }) else null,
+            onToggleEditMode = if (inlineEnabled) ({ layoutEditMode = !layoutEditMode }) else null,
             removableIds = removableLayoutIds,
             onRemove = if (inlineEnabled && onDisableSchema != null) ({ id ->
                 layoutRootById[id]?.let(onDisableSchema)
@@ -141,11 +133,7 @@ internal fun InputProfileSelectors(
                 val layoutName = enabledLayouts.firstOrNull { it.id == id }?.displayName ?: id
                 onRemoveBlocked?.invoke("「$layoutName」包含多个已启用方案，请切换到该布局后在方案行逐个关闭")
             }) else null,
-            hiddenDisabledCount = if (!layoutEditMode) allDisabledLayouts.size else 0,
-            disabledExpanded = layoutsDisabledExpanded,
-            onToggleDisabledExpanded = if (inlineEnabled && !layoutEditMode && allDisabledLayouts.isNotEmpty()) ({
-                layoutsDisabledExpanded = !layoutsDisabledExpanded
-            }) else null,
+            disabledCount = allDisabledLayouts.size,
         ) { id ->
             if (id in disabledLayoutIds) {
                 disabledLayoutGroup.firstOrNull { InputProfileSelection.offers(it, id, combinedEntries) }
@@ -176,11 +164,7 @@ internal fun InputProfileSelectors(
             accentColor = accentColor,
             disabledIds = disabledSchemeIds,
             editMode = schemeEditMode,
-            onToggleEditMode = if (inlineEnabled) ({
-                val next = !schemeEditMode
-                schemeEditMode = next
-                if (!next) schemesDisabledExpanded = false
-            }) else null,
+            onToggleEditMode = if (inlineEnabled) ({ schemeEditMode = !schemeEditMode }) else null,
             removableIds = removableSchemeIds,
             onRemove = if (inlineEnabled && onDisableSchema != null) ({ id ->
                 enabledSchemes.firstOrNull { it.schemaId == id }?.let(onDisableSchema)
@@ -196,11 +180,7 @@ internal fun InputProfileSelectors(
                 }
                 if (message != null) onRemoveBlocked?.invoke(message)
             }) else null,
-            hiddenDisabledCount = if (!schemeEditMode) allDisabledSchemes.size else 0,
-            disabledExpanded = schemesDisabledExpanded,
-            onToggleDisabledExpanded = if (inlineEnabled && !schemeEditMode && allDisabledSchemes.isNotEmpty()) ({
-                schemesDisabledExpanded = !schemesDisabledExpanded
-            }) else null,
+            disabledCount = allDisabledSchemes.size,
             onManage = onManage,
         ) { id ->
             if (id in disabledSchemeIds) {
@@ -244,9 +224,7 @@ internal fun ProfileChoiceRow(
     removableIds: Set<String> = emptySet(),
     onRemove: ((String) -> Unit)? = null,
     onRemoveBlocked: ((String) -> Unit)? = null,
-    hiddenDisabledCount: Int = 0,
-    disabledExpanded: Boolean = false,
-    onToggleDisabledExpanded: (() -> Unit)? = null,
+    disabledCount: Int = 0,
     onSelect: (String) -> Unit,
 ) {
     val scroll = rememberChoiceRowScroll(choices.indexOfFirst { it.first == selectedId }, choices)
@@ -262,10 +240,7 @@ internal fun ProfileChoiceRow(
                 onToggleEditMode = onToggleEditMode,
                 contentColor = contentColor,
                 accentColor = accentColor,
-                hiddenDisabledCount = hiddenDisabledCount,
-                disabledExpanded = disabledExpanded,
-                disabledToggleTag = "$tag:toggle-disabled",
-                onToggleDisabledExpanded = onToggleDisabledExpanded,
+                disabledCount = disabledCount,
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -346,22 +321,16 @@ private fun SchemeTextCard(label: String, preview: String, chosen: Boolean, tag:
     disabled: Boolean = false,
     badge: ChoiceCardBadge = if (chosen) ChoiceCardBadge.SELECTED else ChoiceCardBadge.NONE,
     editMode: Boolean = false,
-    dashedOutline: Boolean = false,
     width: Dp? = null, height: Dp? = null, stackedBadge: Boolean = false, onClick: () -> Unit) {
     // 键盘里的选择面板开着液态玻璃：没选中的卡片把灰描边换成按键同款细亮边；选中的强调色描边不变。
-    val liquid = !chosen && !dashedOutline && com.kingzcheung.xime.ui.theme.LiquidGlass.surfacesOn()
+    val liquid = !chosen && com.kingzcheung.xime.ui.theme.LiquidGlass.surfacesOn()
     val borderStroke = when {
         liquid -> null
         chosen -> BorderStroke(1.5.dp, accentColor)
         badge == ChoiceCardBadge.REMOVE -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
-        dashedOutline -> BorderStroke(1.dp, contentColor.copy(alpha = 0.24f))
         else -> BorderStroke(1.dp, contentColor.copy(alpha = idleBorderAlpha(containerColor)))
     }
-    val fill = when {
-        chosen -> chosenFill(containerColor, accentColor)
-        dashedOutline -> containerColor.copy(alpha = 0.55f)
-        else -> containerColor
-    }
+    val fill = if (chosen) chosenFill(containerColor, accentColor) else containerColor
     Surface(
         modifier = if (disabled) Modifier.alpha(if (editMode) .72f else .58f).semantics { stateDescription = "未启用，点按启用" } else Modifier,
         shape = RoundedCornerShape(14.dp),

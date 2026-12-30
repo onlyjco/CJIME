@@ -18,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
@@ -118,12 +117,10 @@ internal fun LayoutPreviewChoices(
     /** 可在编辑态点击右上角 × 关闭的布局 ID。 */
     removableIds: Set<String> = emptySet(),
     onRemove: ((String) -> Unit)? = null,
-    /** 折叠的未启用数量与原地展开/收起回调。 */
-    hiddenDisabledCount: Int = 0,
-    disabledExpanded: Boolean = false,
-    onToggleDisabledExpanded: (() -> Unit)? = null,
     /** 编辑态下不可直接关闭但被点按时（如含多个启用方案的 26 键）回调提示。 */
     onRemoveBlocked: ((String) -> Unit)? = null,
+    /** 当前行尚未启用的项数，用于行头单一按钮提示「管理（N项未启用）」。 */
+    disabledCount: Int = 0,
     onSelect: (String) -> Unit,
 ) {
     val revision by KeysConfigHelper.configVersion.collectAsState()
@@ -144,10 +141,7 @@ internal fun LayoutPreviewChoices(
                 onToggleEditMode = onToggleEditMode,
                 contentColor = contentColor,
                 accentColor = accentColor,
-                hiddenDisabledCount = hiddenDisabledCount,
-                disabledExpanded = disabledExpanded,
-                disabledToggleTag = "$tag:toggle-disabled",
-                onToggleDisabledExpanded = onToggleDisabledExpanded,
+                disabledCount = disabledCount,
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -237,7 +231,7 @@ internal fun LayoutPreviewChoices(
     }
 }
 
-internal enum class ChoiceCardBadge { NONE, SELECTED, DISABLED, ADD, REMOVE, IN_USE }
+internal enum class ChoiceCardBadge { NONE, SELECTED, ADD, REMOVE, IN_USE }
 
 @Composable
 internal fun ChoiceSectionHeader(
@@ -247,15 +241,16 @@ internal fun ChoiceSectionHeader(
     onToggleEditMode: () -> Unit,
     contentColor: Color,
     accentColor: Color,
-    hiddenDisabledCount: Int = 0,
-    disabledExpanded: Boolean = false,
-    disabledToggleTag: String = "",
-    onToggleDisabledExpanded: (() -> Unit)? = null,
+    disabledCount: Int = 0,
 ) {
+    val label = when {
+        editMode -> "完成"
+        disabledCount > 0 -> "管理（${disabledCount}项未启用）"
+        else -> "管理"
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             title,
@@ -263,32 +258,6 @@ internal fun ChoiceSectionHeader(
             color = contentColor.copy(alpha = 0.85f),
             modifier = Modifier.weight(1f),
         )
-        if (!editMode && onToggleDisabledExpanded != null && (hiddenDisabledCount > 0 || disabledExpanded)) {
-            Surface(
-                onClick = onToggleDisabledExpanded,
-                shape = RoundedCornerShape(999.dp),
-                color = if (disabledExpanded) accentColor.copy(alpha = 0.12f) else Color.Transparent,
-                modifier = if (disabledToggleTag.isNotEmpty()) Modifier.testTag(disabledToggleTag) else Modifier,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        if (disabledExpanded) "收起未启用" else "未启用($hiddenDisabledCount)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (disabledExpanded) accentColor else contentColor.copy(alpha = 0.72f),
-                    )
-                    Icon(
-                        if (disabledExpanded) Icons.Default.ExpandLess else Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = if (disabledExpanded) accentColor else contentColor.copy(alpha = 0.72f),
-                    )
-                }
-            }
-        }
         Surface(
             onClick = onToggleEditMode,
             shape = RoundedCornerShape(999.dp),
@@ -296,9 +265,10 @@ internal fun ChoiceSectionHeader(
             modifier = Modifier.testTag(editTag),
         ) {
             Text(
-                if (editMode) "完成" else "管理",
+                label,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (editMode) accentColor else contentColor.copy(alpha = 0.72f),
+                maxLines = 1,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             )
         }
@@ -321,20 +291,6 @@ internal fun ChoiceCornerBadge(
             modifier.size(14.dp),
             tint = accentColor,
         )
-        ChoiceCardBadge.DISABLED -> Surface(
-            modifier = modifier,
-            shape = RoundedCornerShape(6.dp),
-            color = containerColor.copy(alpha = 0.92f),
-            border = BorderStroke(0.5.dp, contentColor.copy(alpha = 0.25f)),
-        ) {
-            Text(
-                "未启用",
-                style = MaterialTheme.typography.labelSmall,
-                color = contentColor.copy(alpha = 0.85f),
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-            )
-        }
         ChoiceCardBadge.ADD -> Surface(
             modifier = modifier.size(18.dp),
             shape = RoundedCornerShape(999.dp),
@@ -374,12 +330,11 @@ internal fun PreviewChoiceCard(label: String, chosen: Boolean, width: Dp, previe
     containerColor: Color, contentColor: Color, accentColor: Color, tag: String,
     onSelect: () -> Unit, isAction: Boolean = false, unavailable: Boolean = false,
     disabled: Boolean = false,
-    badge: ChoiceCardBadge = if (chosen) ChoiceCardBadge.SELECTED else if (disabled) ChoiceCardBadge.DISABLED else ChoiceCardBadge.NONE,
+    badge: ChoiceCardBadge = if (chosen) ChoiceCardBadge.SELECTED else if (disabled) ChoiceCardBadge.ADD else ChoiceCardBadge.NONE,
     editMode: Boolean = false,
-    dashedOutline: Boolean = false,
     preview: @Composable BoxScope.() -> Unit) {
     // 同方案卡片：键盘里开着液态玻璃时，没选中的卡片用细亮边代替灰描边。
-    val liquid = !chosen && !dashedOutline && com.kingzcheung.xime.ui.theme.LiquidGlass.surfacesOn()
+    val liquid = !chosen && com.kingzcheung.xime.ui.theme.LiquidGlass.surfacesOn()
     val cardModifier = when {
         disabled -> Modifier.alpha(if (editMode) .72f else .58f).semantics { stateDescription = "未启用，点按启用" }
         unavailable -> Modifier.alpha(.4f).semantics { stateDescription = "没有当前方案" }
@@ -389,12 +344,10 @@ internal fun PreviewChoiceCard(label: String, chosen: Boolean, width: Dp, previe
         liquid -> null
         chosen -> BorderStroke(1.5.dp, accentColor)
         badge == ChoiceCardBadge.REMOVE -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
-        dashedOutline -> BorderStroke(1.dp, contentColor.copy(alpha = 0.24f))
         else -> BorderStroke(1.dp, contentColor.copy(alpha = idleBorderAlpha(containerColor)))
     }
-    val fill = if (dashedOutline) containerColor.copy(alpha = 0.55f) else containerColor
     Surface(modifier = cardModifier,
-        shape = RoundedCornerShape(14.dp), color = fill,
+        shape = RoundedCornerShape(14.dp), color = containerColor,
         border = borderStroke) {
         Column(Modifier.then(if (liquid) Modifier.liquidGlassEdge(14.dp) else Modifier).width(width).testTag(tag).then(
             if (isAction || disabled || editMode) Modifier.clickable(role = Role.Button, onClick = onSelect)
