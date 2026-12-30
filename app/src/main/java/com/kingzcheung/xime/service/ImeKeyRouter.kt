@@ -254,6 +254,29 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 「连滑自动上屏前词」开启时，在下一笔中文滑行入引擎前把当前首选候选直接上屏；
      * 返回是否已完整上屏并释放干净组词态。若宿主拒绝上屏，调用方会通过 [hasPendingCandidateCommit] 中止新滑行。
      */
+    /**
+     * 「连滑自动上屏前词」开启时，下一笔滑行刚被接管（手指刚滑出）就立即提交上一笔首选候选，
+     * 无需等用户滑完下一个词才上屏；与抬手后的 [dispatchChineseGlide] 共用串行 [postRimeJob] 队列，避免竞争与重复上屏。
+     */
+    internal fun prepareChineseGlideStart() {
+        if (hasPendingCandidateCommit || service.uiState.value.isAsciiMode ||
+            service.uiState.value.isRadicalLookupMode ||
+            service.compositionEditHost.isInSentenceEdit ||
+            isPreeditHiddenForConfirmedSentenceEdit() ||
+            !SettingsPreferences.getPrefsPublic(service).getBoolean(
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_GLIDE_AUTO_COMMIT_KEY, false
+            )
+        ) return
+        val sessionId = service.uiState.value.inputSessionId
+        val schemaId = service.uiState.value.currentSchemaId
+        postRimeJob("glide_auto_commit_start") {
+            if (commitCurrentCompositionForNextGlide(sessionId, schemaId) && !service.isSecretEditor()) {
+                val committed = service.predictionManager.lastCommittedText
+                service.rimeEngine.setLeftContext(committed.takeIf { it.isNotEmpty() })
+            }
+        }
+    }
+
     internal suspend fun commitCurrentCompositionForNextGlide(sessionId: Long, schemaId: String): Boolean {
         if (hasPendingCandidateCommit || service.uiState.value.isAsciiMode ||
             service.uiState.value.inputSessionId != sessionId ||

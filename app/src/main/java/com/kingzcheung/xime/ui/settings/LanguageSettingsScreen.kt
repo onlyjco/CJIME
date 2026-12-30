@@ -58,7 +58,8 @@ fun LanguageSettingsContent(
     var languages by remember { mutableStateOf(LanguagePreferences.enabled(context)) }
     var orderedLanguages by remember { mutableStateOf(InputModes.languageOrder(context)) }
     var saving by remember { mutableStateOf(false) }
-    var expandedLanguage by remember { mutableStateOf<InputLanguage?>(null) }
+    var expandedLanguageId by rememberSaveable { mutableStateOf<String?>(null) }
+    val expandedLanguage = expandedLanguageId?.let { InputLanguage.fromId(it) }
     var autoExpandedOnce by rememberSaveable { mutableStateOf(false) }
     var showManageLanguagesDialog by rememberSaveable { mutableStateOf(false) }
     var showUnlabeledDialog by rememberSaveable { mutableStateOf(false) }
@@ -96,15 +97,15 @@ fun LanguageSettingsContent(
         val keys = searchRequest?.keys ?: return@LaunchedEffect
         when {
             keys.any { it == "中文输入" || it == "双拼方案" || it == "外部方案配置" } ->
-                expandedLanguage = InputLanguage.CHINESE
+                expandedLanguageId = InputLanguage.CHINESE.id
             "英文输入" in keys ->
-                expandedLanguage = InputLanguage.ENGLISH
+                expandedLanguageId = InputLanguage.ENGLISH.id
         }
     }
     LaunchedEffect(availableProfiles, orderedLanguages, profilesState.currentSchema) {
         if (!autoExpandedOnce && searchRequest == null && orderedLanguages.isNotEmpty() && availableProfiles.isNotEmpty()) {
             val activeLang = InputModes.languageOf(profilesState.currentSchema, availableProfiles)
-            expandedLanguage = activeLang.takeIf { it in languages } ?: orderedLanguages.firstOrNull()
+            expandedLanguageId = (activeLang.takeIf { it in languages } ?: orderedLanguages.firstOrNull())?.id
             autoExpandedOnce = true
         }
     }
@@ -204,7 +205,7 @@ fun LanguageSettingsContent(
                         Row(
                             Modifier.fillMaxWidth()
                                 .heightIn(min = 68.dp)
-                                .clickable { expandedLanguage = if (expanded) null else language }
+                                .clickable { expandedLanguageId = if (expanded) null else language.id }
                                 .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -227,7 +228,7 @@ fun LanguageSettingsContent(
                                 )
                             }
                             IconButton(
-                                onClick = { expandedLanguage = if (expanded) null else language },
+                                onClick = { expandedLanguageId = if (expanded) null else language.id },
                                 modifier = Modifier.testTag("language-expand:${language.id}"),
                             ) {
                                 Icon(
@@ -439,7 +440,7 @@ fun LanguageSettingsContent(
                                             languages = LanguagePreferences.enabled(context)
                                             orderedLanguages = InputModes.languageOrder(context)
                                             profilesModel.refresh()
-                                            if (enabled) expandedLanguage = language
+                                            if (enabled) expandedLanguageId = language.id
                                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                             throw cancelled
                                         } finally {

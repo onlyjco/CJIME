@@ -726,8 +726,18 @@ fun KeyboardLayout(
                 shiftSlideTargets.track(coordinates, dragSpace)
             }
             // 轨迹原点与键位同用键盘卡片坐标（未旋转时与 boundsInRoot 相同），旋转的悬浮键盘滑行落在手指下的键。
-            .glideTyping(glideEnabled, geometry, { shiftSlideTargets.keyboardBounds.topLeft }, glideTrail, onGlideTrace, onGlideProgress,
-                onEnd = { glidePreview.stop(); callbacks.onGlidePreviewEnd?.invoke() })
+            .glideTyping(
+                glideEnabled,
+                geometry,
+                { shiftSlideTargets.keyboardBounds.topLeft },
+                glideTrail,
+                onGlideTrace,
+                onGlideProgress,
+                onEnd = { glidePreview.stop(); callbacks.onGlidePreviewEnd?.invoke() },
+                onClaimed = if (chineseGlide && glidePrefs.chineseGlideAutoCommit && !uiState.isRadicalLookupMode) {
+                    callbacks.onChineseGlideStart
+                } else null,
+            )
 
     ) {
         // 最先画 = 在所有键帽底下，只从键缝里露出来。

@@ -109,6 +109,7 @@ internal fun rememberImeKeyboardCallbacks(
             onGlideWord = service.keyRouter::commitGlideWord,
             onGlideCode = service.keyRouter::typeGlideCode,
             onGlideCandidates = service.keyRouter::dispatchChineseGlide,
+            onChineseGlideStart = service.keyRouter::prepareChineseGlideStart,
             onT9GlideAlternatives = { digits, words ->
                 val state = service.uiState.value
                 val added = (digits.length - service.candidateState.value.inputText.count { it.isLetterOrDigit() }).coerceAtLeast(0)

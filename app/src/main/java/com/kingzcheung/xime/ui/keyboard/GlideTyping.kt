@@ -161,11 +161,14 @@ internal fun Modifier.glideTyping(
     /** 确认为滑行后手指每移动一批调用一次（实时预览用），参数取当前整条轨迹（根坐标+时间戳），只能在主线程调用。 */
     onProgress: ((points: () -> Triple<FloatArray, FloatArray, LongArray>) -> Unit)? = null,
     onEnd: (() -> Unit)? = null,
+    /** 刚确认接管为滑行时调用一次（早于抬手，用于「连滑自动上屏前词」立即提交上一笔候选）。 */
+    onClaimed: (() -> Unit)? = null,
 ): Modifier {
     // 回调每次重组都会换新，不能作为 pointerInput 的 key，否则正在进行的滑行会被打断。
     val currentOnTrace by rememberUpdatedState(onTrace)
     val currentOnProgress by rememberUpdatedState(onProgress)
     val currentOnEnd by rememberUpdatedState(onEnd)
+    val currentOnClaimed by rememberUpdatedState(onClaimed)
     val currentOrigin by rememberUpdatedState(rootOrigin)
     val holdMs by rememberUpdatedState(LocalKeyboardInputPreferences.current.glideHoldMs)
     if (!enabled || letterGeometry == null) return this
@@ -222,7 +225,10 @@ internal fun Modifier.glideTyping(
                         break
                     }
                     if (tracker.claimed) {
-                        if (trail.points.isEmpty()) trail.startGesture()
+                        if (trail.points.isEmpty()) {
+                            trail.startGesture()
+                            currentOnClaimed?.invoke()
+                        }
                         change.consume()
                         trail.updateFrom(local)
                         currentOnProgress?.invoke { Triple(tracker.xs(), tracker.ys(), tracker.ts()) }

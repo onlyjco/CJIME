@@ -95,10 +95,15 @@ internal fun LayoutPreviewChoices(
             val labelHeight = with(LocalDensity.current) { MaterialTheme.typography.labelLarge.lineHeight.toDp() } + 4.dp
             val previewHeight = rowHeight?.let { (it - labelHeight - 1.dp).coerceAtLeast(24.dp) }
                 ?: (distributedWidth * .42f).coerceIn(32.dp, previewHeightLimit.coerceAtLeast(32.dp))
-            // A tall row needs wider preview cards, not vertically stretched keyboard keys.
-            val width = if (rowHeight == null) distributedWidth else
+            // 设置页（rowHeight == null）卡片收窄到 ~86dp，确保 26键、九键、14键 同屏可见，避免 14键 被横向裁出屏幕。
+            val width = if (rowHeight == null) {
+                if (layouts.size >= 3) distributedWidth.coerceAtMost(
+                    ((maxWidth - ChoiceRowSpacing * 2) / 3).coerceAtLeast(minOf(82.dp * fontScale, maxWidth))
+                ) else distributedWidth
+            } else {
                 (((previewHeight.value - 8f) * 2.15f + 8f).roundToInt().dp)
                     .coerceIn(minOf(112.dp * fontScale, maxWidth), maxWidth)
+            }
             val actionWidth = if (rowHeight == null) managementWidth else
                 minOf(managementWidth, (width * .72f).coerceAtLeast(minOf(92.dp * fontScale, maxWidth)))
             LazyRow(Modifier.fillMaxWidth().wheelScroll(list).testTag("$tag:list"), state = list,
