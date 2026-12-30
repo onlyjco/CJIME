@@ -308,6 +308,107 @@ class EditLookup : public Engine {
   the<EditLookup> taps_;
 };
 
+bool IsContextHanCodepoint(uint32_t cp) {
+  return (cp >= 0x3400 && cp <= 0x4dbf) || (cp >= 0x4e00 && cp <= 0x9fff) || cp == 0x3007;
+}
+
+// Extracts up to kMaxChars contiguous trailing Han characters right before the cursor.
+// Returns empty when the text ends on whitespace, punctuation, newline, or ASCII.
+std::string TrailingContextHanRun(const std::string& raw, bool* bounded) {
+  if (bounded) *bounded = false;
+  if (raw.empty()) return {};
+  const bool has_marker = raw[0] == '\x1e';
+  const size_t start = has_marker ? 1 : 0;
+  if (start >= raw.size()) return {};
+  const auto limit = raw.begin() + static_cast<std::ptrdiff_t>(start);
+  auto run = raw.end();
+  size_t count = 0;
+  bool hit_non_han = false;
+  while (run != limit && count < 16) {
+    auto at = run;
+    const uint32_t cp = utf8::prior(at, limit);
+    if (!IsContextHanCodepoint(cp)) { hit_non_han = true; break; }
+    run = at;
+    ++count;
+  }
+  if (count == 0) return {};
+  if (bounded) *bounded = hit_non_han || (has_marker && run == limit);
+  return std::string(run, raw.end());
+}
+
+// Word-joined n-gram context reranker for exact 1-2 character words (e.g. 如+guo -> 果, ""+guo -> 过).
+// Because word-based n-gram models store compounds like 如果 / 这个 / 昨晚 as single tokens, we join the
+// trailing model token of the context with each candidate and require BOTH the joined score and the
+// context gain (joined - unigram) to beat the first candidate by kContextWordMargin.
+size_t PickContextWordWinner(const T9NgramModel& model, const std::string& raw_left_context,
+                             const std::vector<std::string>& words, double margin = 2.0) {
+  if (words.size() < 2) return 0;
+  bool bounded = false;
+  const std::string han_run = TrailingContextHanRun(raw_left_context, &bounded);
+  if (han_run.empty()) return 0;
+  std::vector<int32_t> ctx_ids;
+  model.Decompose(han_run, &ctx_ids);
+  if (ctx_ids.empty()) return 0;
+  std::vector<size_t> char_starts;
+  for (size_t i = 0; i < han_run.size();) {
+    char_starts.push_back(i);
+    const unsigned char b = static_cast<unsigned char>(han_run[i]);
+    i += b < 0x80 ? 1 : (b & 0xE0) == 0xC0 ? 2 : (b & 0xF0) == 0xE0 ? 3 : 4;
+  }
+  size_t tail_start = char_starts.back();
+  const int32_t last_id = ctx_ids.back();
+  if (last_id != T9NgramModel::kUnseen) {
+    for (size_t back = 1; back <= char_starts.size() && back <= 6; ++back) {
+      const size_t st = char_starts[char_starts.size() - back];
+      if (model.Id(han_run.data() + st, han_run.size() - st) == last_id) {
+        tail_start = st;
+        break;
+      }
+    }
+  }
+  const std::string tail = han_run.substr(tail_start);
+  int32_t prev2 = T9NgramModel::kUnseen;
+  int32_t prev1 = T9NgramModel::kUnseen;
+  bool is_first = false;
+  if (ctx_ids.size() >= 3) {
+    prev2 = ctx_ids[ctx_ids.size() - 3];
+    prev1 = ctx_ids[ctx_ids.size() - 2];
+  } else if (ctx_ids.size() == 2) {
+    prev2 = bounded ? model.Bos() : T9NgramModel::kUnseen;
+    prev1 = ctx_ids[0];
+  } else {
+    is_first = true;
+  }
+  auto has_unseen = [](const std::vector<int32_t>& ids) {
+    return ids.empty() || std::find(ids.begin(), ids.end(), T9NgramModel::kUnseen) != ids.end();
+  };
+  std::vector<int32_t> parts;
+  model.Decompose(words.front(), &parts);
+  if (has_unseen(parts)) return 0;
+  const double base0 = model.Chain(T9NgramModel::kUnseen, T9NgramModel::kUnseen, true, false, parts, nullptr, nullptr);
+  model.Decompose(tail + words.front(), &parts);
+  const double full0 = model.Chain(prev2, prev1, is_first, bounded, parts, nullptr, nullptr);
+  size_t best_index = 0;
+  double best_full = full0;
+  double best_base = base0;
+  for (size_t i = 1; i < words.size(); ++i) {
+    model.Decompose(words[i], &parts);
+    if (has_unseen(parts)) continue;
+    const double base_i = model.Chain(T9NgramModel::kUnseen, T9NgramModel::kUnseen, true, false, parts, nullptr, nullptr);
+    model.Decompose(tail + words[i], &parts);
+    const double full_i = model.Chain(prev2, prev1, is_first, bounded, parts, nullptr, nullptr);
+    if (full_i > best_full) {
+      best_full = full_i;
+      best_base = base_i;
+      best_index = i;
+    }
+  }
+  if (best_index == 0) return 0;
+  const double full_gain = best_full - full0;
+  const double base_gain = best_base - base0;
+  return (full_gain > margin && (full_gain - base_gain) > margin) ? best_index : 0;
+}
+
 class PolicyTranslation : public Translation {
  public:
   PolicyTranslation(an<Translation> source, const std::string& input, bool numeric, Translator* omission,
@@ -326,7 +427,9 @@ class PolicyTranslation : public Translation {
                     bool common_english_only = false,
                     bool hide_all_english = false,
                     bool reading_chosen = false,
-                    bool auto_aux = false)
+                    bool auto_aux = false,
+                    const T9NgramModel* context_model = nullptr,
+                    const std::string& left_context = std::string())
       : source_(source), end_(input.size()), seg_start_(std::min(seg_start, input.size())),
         seg_input_(seg_start_ < input.size() ? input.substr(seg_start_) : std::string()),
         numeric_(numeric), drop_corrections_(drop_corrections),
@@ -1182,6 +1285,45 @@ class PolicyTranslation : public Translation {
         omission_inserted = true;
       }
     }
+    if (context_model && !left_context.empty() && head_.size() >= 2) {
+      constexpr size_t kContextReadLimit = 24;
+      constexpr size_t kContextWordLimit = 12;
+      constexpr size_t kMaxContextWordChars = 2;
+      size_t first_chars = 0;
+      std::vector<size_t> ctx_slots;
+      std::vector<std::string> ctx_words;
+      ctx_slots.reserve(kContextWordLimit);
+      ctx_words.reserve(kContextWordLimit);
+      for (size_t i = 0; i < std::min(kContextReadLimit, head_.size()) && ctx_words.size() < kContextWordLimit; ++i) {
+        const auto& c = head_[i];
+        if (c->type() == "cyime_omission" || c->type() == "cyime_spelling_edit") {
+          if (i == 0) break;
+          continue;
+        }
+        const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
+        const bool eligible_type = p && !As<Sentence>(p) &&
+            (p->type() == "phrase" || p->type() == "user_phrase") &&
+            p->start() == seg_start_ && p->end() == end_ &&
+            !Corrected(p) && !p->fuzzy_spelling() &&
+            p->is_exact_match() && p->spelt_in_full();
+        const size_t char_count = eligible_type ? HanCharacters(p->text()).size() : 0;
+        const bool fits = eligible_type && char_count >= 1 && char_count <= kMaxContextWordChars &&
+            p->code().size() == char_count && (!first_chars || char_count == first_chars);
+        if (!fits) {
+          if (i == 0) break;
+          continue;
+        }
+        if (i == 0) first_chars = char_count;
+        if (std::find(ctx_words.begin(), ctx_words.end(), p->text()) != ctx_words.end()) continue;
+        ctx_slots.push_back(i);
+        ctx_words.push_back(p->text());
+      }
+      const size_t winner = PickContextWordWinner(*context_model, left_context, ctx_words);
+      if (winner > 0 && ctx_slots[winner] > 0 && ctx_slots[winner] < head_.size()) {
+        std::rotate(head_.begin(), head_.begin() + ctx_slots[winner], head_.begin() + ctx_slots[winner] + 1);
+        KeepFixedOrder();
+      }
+    }
     for (const auto& [index, cand] : kept) {
       const auto now = std::find(head_.begin(), head_.end(), cand);
       if (now != head_.end() && static_cast<size_t>(now - head_.begin()) > index)
@@ -1492,8 +1634,10 @@ class CandidatePolicy : public Filter {
     // finds unlikely. Without the option or the model file every edited reading is offered.
     string model;
     // The pause prism's completions (TailCompletion) are weighed by the model too.
+    bool want_context_words = false;
+    engine_->schema()->config()->GetBool("t9/sentence_rescore", &want_context_words);
     if ((engine_->schema()->config()->GetDouble("t9/digit_edit_margin", &edit_margin_) || pause_gate_ ||
-         !omission_id_.empty()) &&
+         !omission_id_.empty() || want_context_words) &&
         engine_->schema()->config()->GetString("t9/ngram_model", &model) && !model.empty()) {
       const ResourceType type{"t9_ngram", "", ".lm"};
       the<ResourceResolver> resolver(Service::instance().CreateResourceResolver(type));
@@ -1634,6 +1778,19 @@ class CandidatePolicy : public Filter {
     const bool common_english_only = !hide_all_english && !allow_all_english && !english_weights.empty();
     const bool reading_chosen = !numeric && pinyin_selection::HasActiveSelection(*engine_->context(), engine_->schema());
     const bool auto_aux = !engine_->context()->get_property("cyime_aux_auto").empty();
+    std::string left_context;
+    if (edit_model_ && at_end && !reading_chosen && !auto_aux &&
+        engine_->context()->get_property("cyime_aux").empty()) {
+      const auto raw_left = engine_->context()->get_property("cyime_left_context");
+      const bool has_marker = !raw_left.empty() && raw_left[0] == '\x1e';
+      std::string combined = has_marker ? raw_left.substr(1) : std::string();
+      for (size_t i = 0; i + 1 < comp.size(); ++i) {
+        if (auto selected = comp[i].GetSelectedCandidate()) combined += selected->text();
+      }
+      if (!combined.empty()) {
+        left_context = has_marker ? (std::string(1, '\x1e') + combined) : combined;
+      }
+    }
     return New<PolicyTranslation>(source, input, numeric, omission,
                                   edits, idle && numeric ? pending_digit_edit : nullptr,
                                   whole || tail ? &particles_ : nullptr, tail ? comp.back().start : 0, short_letters,
@@ -1643,7 +1800,8 @@ class CandidatePolicy : public Filter {
                                   spatial_prism ? spatial_table : nullptr,
                                   spatial_prism ? spatial_neighbors : nullptr,
                                   spatial_prism, spatial_delimiters_, seg_start,
-                                  common_english_only, hide_all_english, reading_chosen, auto_aux);
+                                  common_english_only, hide_all_english, reading_chosen, auto_aux,
+                                  edit_model_.get(), left_context);
   }
  private:
   Prism* SpatialPrism() {
