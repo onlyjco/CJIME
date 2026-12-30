@@ -111,7 +111,7 @@ internal fun davStatusMessage(status: Int): String = when (status) {
     409 -> "服务器上的文件夹建不了（HTTP 409）"
     413 -> "文件太大，服务器不收（HTTP 413）"
     507 -> "网盘空间满了（HTTP 507）"
-    503 -> "服务器限流：请求太频繁，坚果云免费版每 30 分钟限 600 次，等几分钟再试（HTTP 503）"
+    503 -> "服务器限流：请求太频繁（如坚果云免费版每 30 分钟限 600 次），等几分钟再试（HTTP 503）"
     else -> "服务器返回 HTTP $status"
 }
 
@@ -224,7 +224,7 @@ internal class WebDavClient(private val config: WebDav.Config, private val http:
 
     /** 连接测试：能列出（或还没有）CyIME 文件夹，账号就对。 */
     fun test(): String? = try {
-        if (!config.configured) "先填服务器地址（以 https:// 开头）"
+        if (!config.configured) "先填服务器地址（公网用 https://，局域网可用 http://）"
         else {
             val response = request("PROPFIND", config.resolve(""), PROPFIND_BODY.toByteArray(),
                 "application/xml; charset=utf-8", mapOf("Depth" to "0"))

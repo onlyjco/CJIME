@@ -179,7 +179,7 @@ fun WebDavSettingsContent(
         ) {
             SettingsSection(title = "服务器", content = {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("坚果云：地址填 ${WebDav.JIANGUOYUN_URL}，账号是登录邮箱，密码在坚果云网页「账户信息 › 安全选项 › 第三方应用管理」里生成，不是登录密码。",
+                    Text("支持任何标准 WebDAV 服务器（坚果云、Nextcloud、群晖、Alist 等）；公网须用 https://，局域网可用 http://。以坚果云为例：地址填 ${WebDav.JIANGUOYUN_URL}，账号是登录邮箱，密码在网页「账户信息 › 安全选项 › 第三方应用管理」里生成。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth().testTag("webdav-url"),
                         label = { Text("服务器地址") }, singleLine = true,
@@ -188,7 +188,7 @@ fun WebDavSettingsContent(
                         label = { Text("账号") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                     OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().testTag("webdav-password"),
-                        label = { Text("应用密码") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("密码 / 应用密码") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                     OutlinedTextField(folder, { folder = it }, Modifier.fillMaxWidth().testTag("webdav-folder"),
                         label = { Text("网盘里的文件夹") }, singleLine = true)
