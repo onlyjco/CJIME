@@ -57,7 +57,7 @@ object AssociationManager {
         try {
             val fusedCandidates = engine.fuseCandidates(contextText, afterWholeWord)
             
-            usableCandidates(fusedCandidates).take(topK)
+            withSentenceFinalQuestionMark(contextText, usableCandidates(fusedCandidates)).take(topK)
             
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
         } catch (e: Exception) {
@@ -76,6 +76,29 @@ object AssociationManager {
             (text.length == 1 && text[0].let { c -> c in 'a'..'z' || c in 'A'..'Z' }) ||
                 text.codePoints().allMatch { Character.isWhitespace(it) || isPunctuation(it) }
         }
+
+    /**
+     * 句尾疑问语气词的保守问号联想（不放开 [usableCandidates] 对任意学来标点的拦截）：
+     * 仅「吗」后把「？」置顶，「呢」后放在非首位（已有普通联想词时排第 2）；其他疑问代词（谁/哪/什么/怎么等）不自动插问号。
+     */
+    internal fun withSentenceFinalQuestionMark(
+        contextText: String,
+        candidates: List<AssociationCandidate>,
+    ): List<AssociationCandidate> {
+        val targetIndex = when {
+            contextText.endsWith("吗") -> 0
+            contextText.endsWith("呢") -> 1
+            else -> return candidates
+        }
+        val filtered = candidates.filterNot { it.text == "？" }
+        val insertAt = targetIndex.coerceAtMost(filtered.size)
+        val score = maxOf(filtered.firstOrNull()?.score ?: 0f, 0.5f)
+        return buildList(filtered.size + 1) {
+            addAll(filtered.subList(0, insertAt))
+            add(AssociationCandidate("？", score))
+            addAll(filtered.subList(insertAt, filtered.size))
+        }
+    }
 
     private fun isPunctuation(codePoint: Int): Boolean = when (Character.getType(codePoint).toByte()) {
         Character.CONNECTOR_PUNCTUATION, Character.DASH_PUNCTUATION, Character.START_PUNCTUATION,
