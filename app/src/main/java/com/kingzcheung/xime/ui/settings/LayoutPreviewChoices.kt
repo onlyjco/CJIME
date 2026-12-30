@@ -134,8 +134,7 @@ internal fun LayoutPreviewChoices(
     val list = scroll.list
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val showHeaderBar = rowHeight == null && onToggleEditMode != null
-    val hasTrailingAction = onManage != null || onToggleDisabledExpanded != null
-    val totalSlots = layouts.size + if (hasTrailingAction) 1 else 0
+    val hasTrailingAction = onManage != null
     Column(modifier.fillMaxWidth().testTag(tag), verticalArrangement = Arrangement.spacedBy(if (showHeaderBar) 6.dp else 0.dp)) {
         if (showHeaderBar) {
             ChoiceSectionHeader(
@@ -145,6 +144,10 @@ internal fun LayoutPreviewChoices(
                 onToggleEditMode = onToggleEditMode,
                 contentColor = contentColor,
                 accentColor = accentColor,
+                hiddenDisabledCount = hiddenDisabledCount,
+                disabledExpanded = disabledExpanded,
+                disabledToggleTag = "$tag:toggle-disabled",
+                onToggleDisabledExpanded = onToggleDisabledExpanded,
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -156,36 +159,45 @@ internal fun LayoutPreviewChoices(
             }
             BoxWithConstraints(Modifier.weight(1f)) {
                 val (distributedWidth, managementWidth) = profileCardWidths(maxWidth, layouts.size, hasTrailingAction, fontScale)
+                val fixedSlotWidth = ((maxWidth - ChoiceRowSpacing * 2) / 3).coerceAtLeast(minOf(82.dp * fontScale, maxWidth))
+                // 设置页（showHeaderBar）固定按 3 槽计算宽高，避免只有 26 键时点「管理」展开后卡片突然收窄跳动。
+                val width = when {
+                    rowHeight == null && showHeaderBar -> fixedSlotWidth
+                    rowHeight == null -> distributedWidth
+                    else -> {
+                        val labelHeight = with(LocalDensity.current) { MaterialTheme.typography.labelLarge.lineHeight.toDp() } + 4.dp
+                        val preview = (rowHeight - labelHeight - 1.dp).coerceAtLeast(24.dp)
+                        (((preview.value - 8f) * 2.15f + 8f).roundToInt().dp)
+                            .coerceIn(minOf(112.dp * fontScale, maxWidth), maxWidth)
+                    }
+                }
                 // In a short IME the scheme row must remain visible too. Shrink only
                 // the miniature, never the name or the scheme's touch target.
                 val labelHeight = with(LocalDensity.current) { MaterialTheme.typography.labelLarge.lineHeight.toDp() } + 4.dp
-                val previewHeight = rowHeight?.let { (it - labelHeight - 1.dp).coerceAtLeast(24.dp) }
-                    ?: (distributedWidth * .42f).coerceIn(32.dp, previewHeightLimit.coerceAtLeast(32.dp))
-                // 设置页（rowHeight == null）卡片收窄到 ~86dp，确保 26键、九键、14键 / 未启用 同屏可见。
-                val width = if (rowHeight == null) {
-                    if (totalSlots >= 3) distributedWidth.coerceAtMost(
-                        ((maxWidth - ChoiceRowSpacing * 2) / 3).coerceAtLeast(minOf(82.dp * fontScale, maxWidth))
-                    ) else distributedWidth
-                } else {
-                    (((previewHeight.value - 8f) * 2.15f + 8f).roundToInt().dp)
-                        .coerceIn(minOf(112.dp * fontScale, maxWidth), maxWidth)
+                val previewHeight = when {
+                    rowHeight != null -> (rowHeight - labelHeight - 1.dp).coerceAtLeast(24.dp)
+                    showHeaderBar -> (fixedSlotWidth * .42f).coerceIn(32.dp, previewHeightLimit.coerceAtLeast(32.dp))
+                    else -> (distributedWidth * .42f).coerceIn(32.dp, previewHeightLimit.coerceAtLeast(32.dp))
                 }
                 val actionWidth = if (rowHeight == null) {
-                    if (onToggleDisabledExpanded != null) width else managementWidth
+                    if (showHeaderBar) width else managementWidth
                 } else {
                     minOf(managementWidth, (width * .72f).coerceAtLeast(minOf(92.dp * fontScale, maxWidth)))
                 }
-                LazyRow(Modifier.fillMaxWidth().wheelScroll(list).testTag("$tag:list"), state = list,
-                    horizontalArrangement = Arrangement.spacedBy(ChoiceRowSpacing)) {
+                LazyRow(
+                    Modifier.fillMaxWidth().wheelScroll(list).testTag("$tag:list"),
+                    state = list,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ChoiceRowSpacing),
+                ) {
                     items(layouts, key = { it.id }) { layout ->
                         val chosen = layout.id == selectedId
                         val isDisabled = layout.id in disabledIds
                         val canRemove = editMode && !isDisabled && layout.id in removableIds && onRemove != null
                         val badge = when {
-                            editMode && isDisabled -> ChoiceCardBadge.ADD
+                            isDisabled -> ChoiceCardBadge.ADD
                             canRemove -> ChoiceCardBadge.REMOVE
                             editMode && chosen -> ChoiceCardBadge.IN_USE
-                            isDisabled -> ChoiceCardBadge.DISABLED
                             chosen -> ChoiceCardBadge.SELECTED
                             else -> ChoiceCardBadge.NONE
                         }
@@ -213,31 +225,6 @@ internal fun LayoutPreviewChoices(
                                         widthOf = widthOf)
                         }
                     }
-                    if (onToggleDisabledExpanded != null && (hiddenDisabledCount > 0 || disabledExpanded)) {
-                        item(key = "layout-disabled-toggle") {
-                            val label = if (disabledExpanded) "收起" else "未启用($hiddenDisabledCount)"
-                            PreviewChoiceCard(
-                                label = label,
-                                chosen = false,
-                                width = actionWidth,
-                                previewHeight = previewHeight,
-                                containerColor = containerColor,
-                                contentColor = contentColor,
-                                accentColor = accentColor,
-                                tag = "$tag:toggle-disabled",
-                                onSelect = onToggleDisabledExpanded,
-                                isAction = true,
-                                dashedOutline = true,
-                            ) {
-                                Icon(
-                                    if (disabledExpanded) Icons.Default.ExpandLess else Icons.Default.Add,
-                                    contentDescription = label,
-                                    modifier = Modifier.size(22.dp),
-                                    tint = contentColor.copy(alpha = 0.78f),
-                                )
-                            }
-                        }
-                    }
                     if (onManage != null) item(key = "layout-management") {
                         PreviewChoiceCard("布局管理", false, actionWidth, previewHeight, containerColor, contentColor,
                             accentColor, "profile-layout-management", onManage, isAction = true) {
@@ -260,10 +247,15 @@ internal fun ChoiceSectionHeader(
     onToggleEditMode: () -> Unit,
     contentColor: Color,
     accentColor: Color,
+    hiddenDisabledCount: Int = 0,
+    disabledExpanded: Boolean = false,
+    disabledToggleTag: String = "",
+    onToggleDisabledExpanded: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             title,
@@ -271,6 +263,32 @@ internal fun ChoiceSectionHeader(
             color = contentColor.copy(alpha = 0.85f),
             modifier = Modifier.weight(1f),
         )
+        if (!editMode && onToggleDisabledExpanded != null && (hiddenDisabledCount > 0 || disabledExpanded)) {
+            Surface(
+                onClick = onToggleDisabledExpanded,
+                shape = RoundedCornerShape(999.dp),
+                color = if (disabledExpanded) accentColor.copy(alpha = 0.12f) else Color.Transparent,
+                modifier = if (disabledToggleTag.isNotEmpty()) Modifier.testTag(disabledToggleTag) else Modifier,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        if (disabledExpanded) "收起未启用" else "未启用($hiddenDisabledCount)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (disabledExpanded) accentColor else contentColor.copy(alpha = 0.72f),
+                    )
+                    Icon(
+                        if (disabledExpanded) Icons.Default.ExpandLess else Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = if (disabledExpanded) accentColor else contentColor.copy(alpha = 0.72f),
+                    )
+                }
+            }
+        }
         Surface(
             onClick = onToggleEditMode,
             shape = RoundedCornerShape(999.dp),

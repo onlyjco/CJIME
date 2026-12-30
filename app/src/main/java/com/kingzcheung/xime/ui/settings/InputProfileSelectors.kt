@@ -9,8 +9,6 @@ import com.kingzcheung.xime.ui.common.wheelScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import com.kingzcheung.xime.ui.i18n.Text
@@ -45,7 +43,7 @@ internal fun InputProfileSelectors(
     onSwitchLayout: ((SchemaInfo, String) -> Unit)? = null,
     disabledEntries: List<SchemaInfo> = emptyList(),
     enableInlineManagement: Boolean = false,
-    onEnableDisabled: ((SchemaInfo, Boolean) -> Unit)? = null,
+    onEnableDisabled: ((SchemaInfo) -> Unit)? = null,
     onDisableSchema: ((SchemaInfo) -> Unit)? = null,
     onRemoveBlocked: ((String) -> Unit)? = null,
     onSelect: (SchemaInfo) -> Unit,
@@ -151,7 +149,7 @@ internal fun InputProfileSelectors(
         ) { id ->
             if (id in disabledLayoutIds) {
                 disabledLayoutGroup.firstOrNull { InputProfileSelection.offers(it, id, combinedEntries) }
-                    ?.let { onEnableDisabled?.invoke(it, layoutEditMode) }
+                    ?.let { onEnableDisabled?.invoke(it) }
                 return@LayoutPreviewChoices
             }
             // 与键盘里的选择面板一致：优先恢复该布局上次显式选过的方案；无记忆时尽量保持当前方案，既无记忆也无当前方案才回退并提示。
@@ -206,7 +204,7 @@ internal fun InputProfileSelectors(
             onManage = onManage,
         ) { id ->
             if (id in disabledSchemeIds) {
-                allDisabledSchemes.firstOrNull { it.schemaId == id }?.let { onEnableDisabled?.invoke(it, schemeEditMode) }
+                allDisabledSchemes.firstOrNull { it.schemaId == id }?.let { onEnableDisabled?.invoke(it) }
                 return@ProfileChoiceRow
             }
             schemes.firstOrNull { it.schemaId == id }?.let(onSelect)
@@ -254,7 +252,7 @@ internal fun ProfileChoiceRow(
     val scroll = rememberChoiceRowScroll(choices.indexOfFirst { it.first == selectedId }, choices)
     val list = scroll.list
     val showHeaderBar = rowHeight == null && onToggleEditMode != null
-    val hasTrailingAction = onManage != null || onToggleDisabledExpanded != null
+    val hasTrailingAction = onManage != null
     Column(modifier.fillMaxWidth().testTag(tag), verticalArrangement = Arrangement.spacedBy(if (showHeaderBar) 6.dp else 0.dp)) {
         if (showHeaderBar) {
             ChoiceSectionHeader(
@@ -264,6 +262,10 @@ internal fun ProfileChoiceRow(
                 onToggleEditMode = onToggleEditMode,
                 contentColor = contentColor,
                 accentColor = accentColor,
+                hiddenDisabledCount = hiddenDisabledCount,
+                disabledExpanded = disabledExpanded,
+                disabledToggleTag = "$tag:toggle-disabled",
+                onToggleDisabledExpanded = onToggleDisabledExpanded,
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -274,23 +276,32 @@ internal fun ProfileChoiceRow(
                     style = MaterialTheme.typography.labelMedium, maxLines = if (rowHeight != null) 2 else 1)
             }
             BoxWithConstraints(Modifier.weight(1f)) {
-                val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                val density = LocalDensity.current
+                val fontScale = density.fontScale.coerceAtLeast(1f)
                 val widths = profileCardWidths(maxWidth, choices.size, hasTrailingAction, fontScale)
                 val cardWidth = if (rowHeight != null) (widths.first.value * .75f).roundToInt().dp
                     .coerceAtLeast(minOf(112.dp * fontScale, maxWidth)) else null
                 val managementWidth = if (rowHeight != null) (widths.second.value * .75f).roundToInt().dp
                     .coerceAtLeast(minOf(88.dp * fontScale, maxWidth)) else null
-                LazyRow(Modifier.fillMaxWidth().wheelScroll(list).testTag("$tag:list"), state = list,
-                    horizontalArrangement = Arrangement.spacedBy(ChoiceRowSpacing)) {
+                // 设置页所有方案卡（含未启用、+未启用、收起）共用同一精确高度，跟随系统字体缩放且顶底严格对齐。
+                val unifiedHeight = rowHeight ?: with(density) {
+                    18.dp + MaterialTheme.typography.labelSmall.lineHeight.toDp() +
+                        MaterialTheme.typography.bodyMedium.lineHeight.toDp() + 14.dp
+                }
+                LazyRow(
+                    Modifier.fillMaxWidth().wheelScroll(list).testTag("$tag:list"),
+                    state = list,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ChoiceRowSpacing),
+                ) {
                     items(choices, key = { it.first }) { (id, label) ->
                         val chosen = id == selectedId
                         val isDisabled = id in disabledIds
                         val canRemove = editMode && !isDisabled && id in removableIds && onRemove != null
                         val badge = when {
-                            editMode && isDisabled -> ChoiceCardBadge.ADD
+                            isDisabled -> ChoiceCardBadge.ADD
                             canRemove -> ChoiceCardBadge.REMOVE
                             editMode && chosen -> ChoiceCardBadge.IN_USE
-                            isDisabled -> ChoiceCardBadge.NONE
                             chosen -> ChoiceCardBadge.SELECTED
                             else -> ChoiceCardBadge.NONE
                         }
@@ -312,34 +323,16 @@ internal fun ProfileChoiceRow(
                             badge = badge,
                             editMode = editMode,
                             width = cardWidth,
-                            height = rowHeight,
+                            height = unifiedHeight,
+                            stackedBadge = rowHeight == null,
                             onClick = cardClick,
                         )
-                    }
-                    if (onToggleDisabledExpanded != null && (hiddenDisabledCount > 0 || disabledExpanded)) {
-                        item(key = "scheme-disabled-toggle") {
-                            val label = if (disabledExpanded) "收起" else "未启用($hiddenDisabledCount)"
-                            SchemeTextCard(
-                                label = label,
-                                preview = "",
-                                chosen = false,
-                                tag = "$tag:toggle-disabled",
-                                containerColor = containerColor,
-                                contentColor = contentColor,
-                                accentColor = accentColor,
-                                isAction = true,
-                                dashedOutline = true,
-                                actionIcon = if (disabledExpanded) Icons.Default.ExpandLess else Icons.Default.Add,
-                                width = null,
-                                height = rowHeight,
-                                onClick = onToggleDisabledExpanded,
-                            )
-                        }
                     }
                     if (onManage != null) item(key = "scheme-management") {
                         SchemeTextCard("方案管理", "", false, "profile-scheme-management",
                             containerColor, contentColor, accentColor, isAction = true,
-                            width = managementWidth, height = rowHeight, onClick = onManage)
+                            width = managementWidth, height = unifiedHeight,
+                            stackedBadge = rowHeight == null, onClick = onManage)
                     }
                 }
             }
@@ -354,8 +347,7 @@ private fun SchemeTextCard(label: String, preview: String, chosen: Boolean, tag:
     badge: ChoiceCardBadge = if (chosen) ChoiceCardBadge.SELECTED else ChoiceCardBadge.NONE,
     editMode: Boolean = false,
     dashedOutline: Boolean = false,
-    actionIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Outlined.Settings,
-    width: Dp? = null, height: Dp? = null, onClick: () -> Unit) {
+    width: Dp? = null, height: Dp? = null, stackedBadge: Boolean = false, onClick: () -> Unit) {
     // 键盘里的选择面板开着液态玻璃：没选中的卡片把灰描边换成按键同款细亮边；选中的强调色描边不变。
     val liquid = !chosen && !dashedOutline && com.kingzcheung.xime.ui.theme.LiquidGlass.surfacesOn()
     val borderStroke = when {
@@ -376,12 +368,12 @@ private fun SchemeTextCard(label: String, preview: String, chosen: Boolean, tag:
         border = borderStroke,
         color = fill) {
         val interactive = Modifier.then(if (liquid) Modifier.liquidGlassEdge(14.dp) else Modifier)
-            .then(if (width != null) Modifier.width(width) else Modifier)
+            .then(if (width != null) Modifier.width(width) else if (isAction) Modifier.widthIn(min = 72.dp) else Modifier)
             .then(if (height != null) Modifier.height(height) else Modifier.heightIn(min = 62.dp))
             .testTag(tag)
             .then(if (isAction || disabled || editMode) Modifier.clickable(role = Role.Button, onClick = onClick)
                 else Modifier.selectable(chosen, role = Role.RadioButton, onClick = onClick))
-        if (height == null && !isAction) {
+        if (stackedBadge && !isAction) {
             // 设置页：角标独占顶行右侧槽位，预览编码与方案名严格居中在其下方，物理上避免任何重叠。
             Column(
                 modifier = interactive.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -416,7 +408,7 @@ private fun SchemeTextCard(label: String, preview: String, chosen: Boolean, tag:
             ) {
                 val sidePad = if (!isAction && badge != ChoiceCardBadge.NONE) 14.dp else 6.dp
                 Column(Modifier.padding(horizontal = sidePad), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (isAction) Icon(actionIcon, null, Modifier.size(16.dp), tint = contentColor.copy(alpha = .75f))
+                    if (isAction) Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp), tint = contentColor.copy(alpha = .75f))
                     else Text(preview, style = MaterialTheme.typography.labelSmall, color = contentColor.copy(alpha = .75f),
                         textAlign = TextAlign.Center, maxLines = 1)
                     Text(label, style = MaterialTheme.typography.bodyMedium, color = contentColor, textAlign = TextAlign.Center, maxLines = 1)

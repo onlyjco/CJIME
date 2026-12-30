@@ -290,15 +290,15 @@ fun LanguageSettingsContent(
                                     },
                                     disabledEntries = disabledInlineProfiles,
                                     enableInlineManagement = true,
-                                    onEnableDisabled = { entry, inEditMode ->
-                                        if (inEditMode) {
+                                    onEnableDisabled = { entry ->
+                                        if (entry.schemaId == "pinyin_14jian") {
+                                            pendingEnableSchema = entry
+                                        } else {
                                             val meta = profilesState.allSchemas.firstOrNull { it.schemaId == entry.schemaId }
                                             if (meta != null && meta.schemaId !in enabledSet) {
                                                 profilesModel.toggleSchema(meta)
                                                 lastSaved = language to "已启用「${entry.selectionLabel}」，正在自动应用"
                                             }
-                                        } else {
-                                            pendingEnableSchema = entry
                                         }
                                     },
                                     onDisableSchema = { entry ->
