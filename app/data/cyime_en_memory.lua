@@ -366,8 +366,12 @@ local function init(env)
             undemote(text)
         end
         if #text >= 2 and #text <= 40 and text:match("^%a+$") and text:find("%u") and #input >= 2 and input:match("^%a+$") and text:lower():sub(1, #input) == input:lower() then
-            remember(text)
-            bump_freq(text)
+            -- 大写字母已经直接上屏、这里只是后半截（如 P 后面的 ayPal）：不是一个词，不写入个人记忆也不计频。
+            local before = ctx:get_property("cyime_left_context") or ""
+            if not (before:match("%u$") and not before:match("%w%u$") and text:match("^%l")) then
+                remember(text)
+                bump_freq(text)
+            end
         elseif #text >= 2 and #text <= 52 and text:match("^%a+%d*$") then
             local tl = text:lower()
             local il = input:lower()
