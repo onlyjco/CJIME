@@ -133,6 +133,7 @@ internal fun InputProfileSelectors(
                 val layoutName = enabledLayouts.firstOrNull { it.id == id }?.displayName ?: id
                 onRemoveBlocked?.invoke("「$layoutName」包含多个已启用方案，请切换到该布局后在方案行逐个关闭")
             }) else null,
+            enabledCount = enabledLayouts.size,
             disabledCount = allDisabledLayouts.size,
         ) { id ->
             if (id in disabledLayoutIds) {
@@ -180,6 +181,7 @@ internal fun InputProfileSelectors(
                 }
                 if (message != null) onRemoveBlocked?.invoke(message)
             }) else null,
+            enabledCount = enabledSchemes.size,
             disabledCount = allDisabledSchemes.size,
             onManage = onManage,
         ) { id ->
@@ -224,6 +226,7 @@ internal fun ProfileChoiceRow(
     removableIds: Set<String> = emptySet(),
     onRemove: ((String) -> Unit)? = null,
     onRemoveBlocked: ((String) -> Unit)? = null,
+    enabledCount: Int = 0,
     disabledCount: Int = 0,
     onSelect: (String) -> Unit,
 ) {
@@ -240,6 +243,7 @@ internal fun ProfileChoiceRow(
                 onToggleEditMode = onToggleEditMode,
                 contentColor = contentColor,
                 accentColor = accentColor,
+                enabledCount = enabledCount,
                 disabledCount = disabledCount,
             )
         }

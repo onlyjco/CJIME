@@ -119,7 +119,8 @@ internal fun LayoutPreviewChoices(
     onRemove: ((String) -> Unit)? = null,
     /** 编辑态下不可直接关闭但被点按时（如含多个启用方案的 26 键）回调提示。 */
     onRemoveBlocked: ((String) -> Unit)? = null,
-    /** 当前行尚未启用的项数，用于行头单一按钮提示「管理（N项未启用）」。 */
+    /** 当前行已启用与未启用的项数：非编辑态显示「N项未启用」，编辑态显示「已启用M项」保持视觉稳定。 */
+    enabledCount: Int = 0,
     disabledCount: Int = 0,
     onSelect: (String) -> Unit,
 ) {
@@ -141,6 +142,7 @@ internal fun LayoutPreviewChoices(
                 onToggleEditMode = onToggleEditMode,
                 contentColor = contentColor,
                 accentColor = accentColor,
+                enabledCount = enabledCount,
                 disabledCount = disabledCount,
             )
         }
@@ -241,8 +243,14 @@ internal fun ChoiceSectionHeader(
     onToggleEditMode: () -> Unit,
     contentColor: Color,
     accentColor: Color,
+    enabledCount: Int = 0,
     disabledCount: Int = 0,
 ) {
+    val hintText = when {
+        editMode && enabledCount > 0 -> "已启用${enabledCount}项"
+        !editMode && disabledCount > 0 -> "${disabledCount}项未启用"
+        else -> null
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -254,9 +262,9 @@ internal fun ChoiceSectionHeader(
             color = contentColor.copy(alpha = 0.85f),
             modifier = Modifier.weight(1f),
         )
-        if (!editMode && disabledCount > 0) {
+        if (hintText != null) {
             Text(
-                "${disabledCount}项未启用",
+                hintText,
                 style = MaterialTheme.typography.labelSmall,
                 color = contentColor.copy(alpha = 0.56f),
                 maxLines = 1,

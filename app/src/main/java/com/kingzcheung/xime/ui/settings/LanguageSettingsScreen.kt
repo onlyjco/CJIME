@@ -60,7 +60,6 @@ fun LanguageSettingsContent(
     var autoExpandedOnce by rememberSaveable { mutableStateOf(false) }
     var showManageLanguagesDialog by rememberSaveable { mutableStateOf(false) }
     var showUnlabeledDialog by rememberSaveable { mutableStateOf(false) }
-    var pendingEnableSchema by remember { mutableStateOf<SchemaInfo?>(null) }
     var pendingDisableSchema by remember { mutableStateOf<SchemaInfo?>(null) }
     var lastSaved by remember { mutableStateOf<Pair<InputLanguage, String>?>(null) }
     val profilesModel: com.kingzcheung.xime.viewmodel.SchemaSettingsViewModel =
@@ -291,18 +290,19 @@ fun LanguageSettingsContent(
                                     disabledEntries = disabledInlineProfiles,
                                     enableInlineManagement = true,
                                     onEnableDisabled = { entry ->
-                                        if (entry.schemaId == "pinyin_14jian") {
-                                            pendingEnableSchema = entry
-                                        } else {
-                                            val meta = profilesState.allSchemas.firstOrNull { it.schemaId == entry.schemaId }
-                                            if (meta != null && meta.schemaId !in enabledSet) {
-                                                profilesModel.toggleSchema(meta)
-                                                lastSaved = language to "已启用「${entry.selectionLabel}」，正在自动应用"
-                                            }
+                                        val meta = profilesState.allSchemas.firstOrNull { it.schemaId == entry.schemaId }
+                                        if (meta != null && meta.schemaId !in enabledSet) {
+                                            profilesModel.toggleSchema(meta)
+                                            val extra = if (entry.schemaId == "pinyin_14jian" &&
+                                                availableProfiles.any { it.profile.scheme == InputScheme.DOUBLE_PINYIN }) {
+                                                "（已开启双拼也会同步生成 14 键版本）"
+                                            } else ""
+                                            lastSaved = language to "已启用「${entry.selectionLabel}」$extra，正在自动应用"
                                         }
                                     },
                                     onDisableSchema = { entry ->
-                                        if (entry.schemaId == "pinyin_14jian") {
+                                        val hasActiveDoublePinyin = availableProfiles.any { it.profile.scheme == InputScheme.DOUBLE_PINYIN }
+                                        if (entry.schemaId == "pinyin_14jian" && hasActiveDoublePinyin) {
                                             pendingDisableSchema = entry
                                         } else {
                                             val meta = profilesState.allSchemas.firstOrNull { it.schemaId == entry.schemaId }
@@ -443,32 +443,6 @@ fun LanguageSettingsContent(
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
-    }
-
-    pendingEnableSchema?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingEnableSchema = null },
-            title = { Text("启用「${target.selectionLabel}」？") },
-            text = {
-                val extraNote = if (target.schemaId == "pinyin_14jian") {
-                    "\n\n启用后，已开启的双拼方案（如首道、小鹤）也会自动生成 14 键版本。"
-                } else ""
-                Text("启用后将自动应用并出现在「${target.profile.language.displayName}」的布局/方案列表中。$extraNote")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val meta = profilesState.allSchemas.firstOrNull { it.schemaId == target.schemaId }
-                    if (meta != null && meta.schemaId !in enabledSet) {
-                        profilesModel.toggleSchema(meta)
-                        lastSaved = target.profile.language to "已启用「${target.selectionLabel}」，正在自动应用"
-                    }
-                    pendingEnableSchema = null
-                }) { Text("启用") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingEnableSchema = null }) { Text("取消") }
-            },
-        )
     }
 
     pendingDisableSchema?.let { target ->
